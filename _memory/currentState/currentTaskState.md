@@ -35,6 +35,7 @@ INSTRUCTIONS: *(add notes here to record progress and reflections)*
 ## Action Log
 INSTRUCTIONS: *(add notes here to record major actions taken while working on the task and their results, newest actions at the top)*
 
+2026-08-10 f: Agent Hub design doc (Claude Design project c1ac4ceb-8b79-4df0-805f-dbad94ad6e48) decomposed into theBacklog.md — B1/B2 bugs from Alex's dogfooding, D1–D17 design items in M2, detached lane deferred to M3, 1d board and lane-model daemon question added to Open questions.
 2026-08-10 e: Memory bank created from the plan file, handoff.md, and session findings.
 2026-08-10 d: New-session creation + permission mode switching (61f6800); Alex verified approve/deny cards work.
 2026-08-10 c: F5 fix confirmed by Alex (errors he saw were other extensions in the EDH); committed env scrub + --disable-extensions (b1a212a).
