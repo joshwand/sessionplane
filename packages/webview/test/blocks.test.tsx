@@ -1,0 +1,105 @@
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import type { ChatItem } from '@vsagent/protocol';
+
+import { ChatItemView } from '../src/blocks.js';
+
+describe('ChatItemView', () => {
+  it('renders user markdown', () => {
+    const item: ChatItem = { kind: 'user', id: 'u1', text: 'fix the **widget**' };
+    render(<ChatItemView item={item} />);
+    expect(screen.getByText('widget')).toBeTruthy();
+  });
+
+  it('renders assistant text with sanitized markdown', () => {
+    const item: ChatItem = {
+      kind: 'assistant-text',
+      id: 'a1',
+      text: 'done `x` <script>alert(1)</script>',
+    };
+    const { container } = render(<ChatItemView item={item} />);
+    expect(container.querySelector('script')).toBeNull();
+    expect(container.querySelector('code')?.textContent).toBe('x');
+  });
+
+  it('renders a Bash tool with command and stdout', () => {
+    const item: ChatItem = {
+      kind: 'tool',
+      id: 't1',
+      name: 'Bash',
+      input: { command: 'ls -la' },
+      status: 'ok',
+      result: { stdout: 'total 0' },
+    };
+    const { container } = render(<ChatItemView item={item} />);
+    expect(container.querySelector('.tool-name')?.textContent).toBe('Bash');
+    expect(container.querySelector('pre.command')?.textContent).toContain('ls -la');
+    expect(container.querySelector('pre.stdout')?.textContent).toBe('total 0');
+  });
+
+  it('renders an Edit tool with a diff', () => {
+    const item: ChatItem = {
+      kind: 'tool',
+      id: 't2',
+      name: 'Edit',
+      input: { file_path: '/x/y.ts' },
+      status: 'ok',
+      file: {
+        filePath: '/x/y.ts',
+        structuredPatch: [
+          { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old line', '+new line'] },
+        ],
+      },
+    };
+    const { container } = render(<ChatItemView item={item} />);
+    expect(container.querySelector('.line.add')?.textContent).toBe('+new line');
+    expect(container.querySelector('.line.del')?.textContent).toBe('-old line');
+    expect(container.querySelector('.file-link-row a')?.textContent).toBe('/x/y.ts');
+  });
+
+  it('renders thinking collapsed with first line in summary', () => {
+    const item: ChatItem = { kind: 'thinking', id: 'th1', text: 'first line\nsecond line' };
+    const { container } = render(<ChatItemView item={item} />);
+    const details = container.querySelector('details');
+    expect(details?.open).toBe(false);
+    expect(details?.querySelector('summary')?.textContent).toContain('first line');
+  });
+
+  it('renders nested subagent items', () => {
+    const item: ChatItem = {
+      kind: 'subagent',
+      id: 's1',
+      agentType: 'Explore',
+      description: 'map the code',
+      status: 'ok',
+      items: [
+        { kind: 'assistant-text', id: 's1a', text: 'inner result' },
+        {
+          kind: 'tool',
+          id: 's1t',
+          name: 'Grep',
+          input: { pattern: 'foo' },
+          status: 'ok',
+          result: { text: '3 matches' },
+        },
+      ],
+    };
+    const { container } = render(<ChatItemView item={item} />);
+    expect(container.textContent).toContain('Explore');
+    expect(container.textContent).toContain('inner result');
+    expect(container.textContent).toContain('3 matches');
+  });
+
+  it('renders every kind without throwing', () => {
+    const items: ChatItem[] = [
+      { kind: 'compaction', id: 'c1', summary: 'earlier stuff' },
+      { kind: 'system', id: 'sys1', subtype: 'local_command', text: 'out' },
+      { kind: 'permission-request', id: 'p1', toolName: 'Bash', input: {} },
+      { kind: 'tool', id: 't3', name: 'Mystery', input: null, status: 'error', result: { isError: true } },
+    ];
+    for (const item of items) {
+      expect(() => render(<ChatItemView item={item} />)).not.toThrow();
+    }
+  });
+});

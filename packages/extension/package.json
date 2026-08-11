@@ -80,6 +80,7 @@
   "devDependencies": {
     "@types/vscode": "^1.95.0",
     "@types/ws": "^8.18.1",
-    "@vsagent/daemon": "workspace:*"
+    "@vsagent/daemon": "workspace:*",
+    "@vsagent/webview": "workspace:*"
   }
 }

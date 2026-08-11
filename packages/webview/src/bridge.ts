@@ -1,0 +1,43 @@
+// Typed postMessage bridge between the webview and the extension host.
+
+import type { ChatItem, Session } from '@vsagent/protocol';
+
+/** Host -> webview. */
+export type HostMessage =
+  | { type: 'snapshot'; session: Session; items: ChatItem[] }
+  | { type: 'append'; item: ChatItem }
+  | { type: 'replace'; item: ChatItem }
+  | { type: 'session'; session: Session }
+  | { type: 'error'; message: string };
+
+/** Webview -> host. */
+export type ViewMessage =
+  | { type: 'ready' }
+  | { type: 'openFile'; path: string; line?: number }
+  | { type: 'openDiff'; path: string; toolUseId: string };
+
+interface VsCodeApi {
+  postMessage(message: ViewMessage): void;
+}
+
+declare function acquireVsCodeApi(): VsCodeApi;
+
+let api: VsCodeApi | undefined;
+
+export function vscodeApi(): VsCodeApi {
+  if (api === undefined) {
+    api =
+      typeof acquireVsCodeApi === 'function'
+        ? acquireVsCodeApi()
+        : { postMessage: (m) => console.log('postMessage', m) }; // dev harness in a plain browser
+  }
+  return api;
+}
+
+export function onHostMessage(handler: (message: HostMessage) => void): () => void {
+  const listener = (event: MessageEvent): void => {
+    handler(event.data as HostMessage);
+  };
+  window.addEventListener('message', listener);
+  return () => window.removeEventListener('message', listener);
+}

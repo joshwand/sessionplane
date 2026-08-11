@@ -11,6 +11,15 @@ if (existsSync(daemonBundle)) {
   copyFileSync(daemonBundle, 'dist/daemon.mjs');
 }
 
+// Webview bundle (main.js/main.css) built by the webview package.
+const webviewDist = new URL('../webview/dist/', import.meta.url).pathname;
+for (const asset of ['main.js', 'main.css', 'main.js.map']) {
+  if (existsSync(webviewDist + asset)) {
+    mkdirSync('dist/webview', { recursive: true });
+    copyFileSync(webviewDist + asset, `dist/webview/${asset}`);
+  }
+}
+
 const ctx = await esbuild.context({
   entryPoints: ['src/extension.ts'],
   bundle: true,

@@ -3,10 +3,12 @@ import { join } from 'node:path';
 
 import * as vscode from 'vscode';
 
+import { ChatPanels } from './chat-panel.js';
 import { DaemonClient } from './daemon-client.js';
 import { SessionsTreeProvider } from './tree.js';
 
 let client: DaemonClient | undefined;
+let panels: ChatPanels | undefined;
 
 function findDaemonScript(context: vscode.ExtensionContext): string | undefined {
   const candidates = [
@@ -60,17 +62,24 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     onEvent: (method, params) => {
       if (method === 'session.updated') {
-        tree.upsert((params as { session: never }).session);
+        const session = (params as { session: import('@vsagent/protocol').Session }).session;
+        tree.upsert(session);
+        panels?.routeSessionUpdate(session);
+      } else if (method === 'chat.append' || method === 'chat.replace') {
+        panels?.routeEvent(
+          method,
+          params as { sessionId: string; item: import('@vsagent/protocol').ChatItem },
+        );
       }
     },
   });
-  context.subscriptions.push({ dispose: () => client?.dispose() });
+  panels = new ChatPanels(context, client, (m) => output.appendLine(m));
+  context.subscriptions.push({ dispose: () => client?.dispose() }, { dispose: () => panels?.disposeAll() });
 
   context.subscriptions.push(
     vscode.commands.registerCommand('vsagent.refreshSessions', () => void refresh()),
     vscode.commands.registerCommand('vsagent.openChat', (sessionId: string) => {
-      // Chat panel arrives with the webview milestone; deep-link the transcript for now.
-      void vscode.window.showInformationMessage(`Chat UI coming next (session ${sessionId})`);
+      void panels?.open(sessionId);
     }),
     vscode.commands.registerCommand('vsagent.revealTranscript', async (node: unknown) => {
       const session = (node as { session?: { transcriptPath?: string } })?.session;
