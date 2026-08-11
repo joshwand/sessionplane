@@ -24,29 +24,50 @@ export interface ReduceOptions {
 
 const INLINE_RESULT_LIMIT = 20_000;
 
-export function reduceChain(chain: RecordLine[], options: ReduceOptions = {}): ChatItem[] {
-  const items: ChatItem[] = [];
-  const toolItems = new Map<string, Extract<ChatItem, { kind: 'tool' }>>();
-  const subagentItems = new Map<string, Extract<ChatItem, { kind: 'subagent' }>>();
+export interface FeedResult {
+  /** Items appended to the conversation by this record. */
+  appended: ChatItem[];
+  /** Previously-emitted items mutated by this record (e.g. tool results). */
+  updated: ChatItem[];
+}
 
-  for (const record of chain) {
+/**
+ * Stateful reducer: feed records one at a time (cold chain walk or live tail)
+ * and receive appended/updated items suitable for chat.append / chat.replace.
+ */
+export class ChainReducer {
+  readonly items: ChatItem[] = [];
+  private readonly toolItems = new Map<string, Extract<ChatItem, { kind: 'tool' }>>();
+  private readonly subagentItems = new Map<string, Extract<ChatItem, { kind: 'subagent' }>>();
+
+  constructor(private readonly options: ReduceOptions = {}) {}
+
+  feed(record: RecordLine): FeedResult {
+    const before = this.items.length;
+    const updated: ChatItem[] = [];
     switch (record.kind) {
       case 'assistant':
-        reduceAssistant(record, items, toolItems, subagentItems, options);
+        reduceAssistant(record, this.items, this.toolItems, this.subagentItems, this.options);
         break;
       case 'user':
-        reduceUser(record, items, toolItems, subagentItems);
+        reduceUser(record, this.items, this.toolItems, this.subagentItems, updated);
         break;
       case 'system':
-        reduceSystem(record, items);
+        reduceSystem(record, this.items);
         break;
       case 'attachment':
       case 'progress':
         // Injected context and hook progress: hidden from the conversation view.
         break;
     }
+    return { appended: this.items.slice(before), updated };
   }
-  return items;
+}
+
+export function reduceChain(chain: RecordLine[], options: ReduceOptions = {}): ChatItem[] {
+  const reducer = new ChainReducer(options);
+  for (const record of chain) reducer.feed(record);
+  return reducer.items;
 }
 
 function reduceAssistant(
@@ -134,6 +155,7 @@ function reduceUser(
   items: ChatItem[],
   toolItems: Map<string, Extract<ChatItem, { kind: 'tool' }>>,
   subagentItems: Map<string, Extract<ChatItem, { kind: 'subagent' }>>,
+  updated: ChatItem[] = [],
 ): void {
   const line = record.line;
   const timestamp = line.timestamp;
@@ -164,9 +186,13 @@ function reduceUser(
         tool.result = view.result;
         tool.status = view.isError ? 'error' : 'ok';
         if (view.file !== undefined) tool.file = view.file;
+        updated.push(tool);
       } else {
         const subagent = subagentItems.get(toolUseId);
-        if (subagent) subagent.status = view.isError ? 'error' : 'ok';
+        if (subagent) {
+          subagent.status = view.isError ? 'error' : 'ok';
+          updated.push(subagent);
+        }
       }
     } else if (block.type === 'text' && typeof block.text === 'string') {
       textParts.push(block.text);

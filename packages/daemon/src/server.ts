@@ -1,0 +1,256 @@
+// WS JSON-RPC server. One HTTP server on loopback; /rpc upgrades to WebSocket
+// with bearer-token auth. Requests dispatch to handlers; server->client events
+// are JSON-RPC notifications carrying a per-connection seq.
+
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { randomBytes } from 'node:crypto';
+
+import { WebSocket, WebSocketServer } from 'ws';
+
+import type {
+  EventMap,
+  EventName,
+  JsonRpcRequest,
+  RpcMethod,
+  RpcRequestMap,
+} from '@vsagent/protocol';
+import { RpcErrorCodes } from '@vsagent/protocol';
+
+import { SessionService } from './sessions.js';
+import { SessionFeed } from './feed.js';
+import type { DaemonEnv } from './env.js';
+
+const DAEMON_VERSION = '0.0.1';
+
+export interface DaemonServerInfo {
+  port: number;
+  token: string;
+}
+
+interface Connection {
+  socket: WebSocket;
+  seq: number;
+  /** sessionId -> unsubscribe fn */
+  subscriptions: Map<string, () => void>;
+}
+
+export class DaemonServer {
+  readonly sessions: SessionService;
+  private readonly feeds = new Map<string, SessionFeed>();
+  private readonly connections = new Set<Connection>();
+  private http: Server | undefined;
+  private wss: WebSocketServer | undefined;
+  readonly token: string;
+
+  constructor(readonly env: DaemonEnv, token?: string) {
+    this.sessions = new SessionService(env);
+    this.token = token ?? randomBytes(32).toString('hex');
+  }
+
+  get clientCount(): number {
+    return this.connections.size;
+  }
+
+  async listen(port = 0): Promise<DaemonServerInfo> {
+    const http = createServer((req, res) => {
+      if (req.url === '/healthz') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, version: DAEMON_VERSION }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    const wss = new WebSocketServer({ noServer: true });
+
+    http.on('upgrade', (req, socket, head) => {
+      if (!this.authorized(req)) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+      if (pathname !== '/rpc') {
+        socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => this.onConnection(ws));
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      http.once('error', reject);
+      http.listen(port, '127.0.0.1', () => resolve());
+    });
+    this.http = http;
+    this.wss = wss;
+    const address = http.address();
+    if (address === null || typeof address === 'string') {
+      throw new Error('daemon: could not determine listen port');
+    }
+    return { port: address.port, token: this.token };
+  }
+
+  private authorized(req: IncomingMessage): boolean {
+    const header = req.headers['authorization'];
+    if (typeof header === 'string' && header === `Bearer ${this.token}`) return true;
+    // Browsers cannot set WS headers; accept the token via query param too.
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    return url.searchParams.get('token') === this.token;
+  }
+
+  private onConnection(socket: WebSocket): void {
+    const connection: Connection = { socket, seq: 0, subscriptions: new Map() };
+    this.connections.add(connection);
+    socket.on('message', (data) => void this.onMessage(connection, data));
+    socket.on('close', () => {
+      for (const unsubscribe of connection.subscriptions.values()) unsubscribe();
+      connection.subscriptions.clear();
+      this.connections.delete(connection);
+      this.reapFeeds();
+    });
+  }
+
+  private notify<E extends EventName>(connection: Connection, method: E, params: EventMap[E]): void {
+    if (connection.socket.readyState !== WebSocket.OPEN) return;
+    connection.seq += 1;
+    connection.socket.send(
+      JSON.stringify({ jsonrpc: '2.0', method, params: { ...params, seq: connection.seq } }),
+    );
+  }
+
+  private async onMessage(connection: Connection, data: unknown): Promise<void> {
+    let request: JsonRpcRequest;
+    try {
+      request = JSON.parse(String(data)) as JsonRpcRequest;
+    } catch {
+      this.sendError(connection, null, RpcErrorCodes.ParseError, 'invalid JSON');
+      return;
+    }
+    if (request.jsonrpc !== '2.0' || typeof request.method !== 'string') {
+      this.sendError(connection, request.id ?? null, RpcErrorCodes.InvalidRequest, 'not JSON-RPC 2.0');
+      return;
+    }
+    try {
+      const result = await this.dispatch(connection, request.method, request.params ?? {});
+      connection.socket.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }));
+    } catch (error) {
+      const known = error instanceof RpcError ? error : undefined;
+      this.sendError(
+        connection,
+        request.id,
+        known?.code ?? RpcErrorCodes.InternalError,
+        known?.message ?? String(error),
+      );
+    }
+  }
+
+  private sendError(
+    connection: Connection,
+    id: number | string | null,
+    code: number,
+    message: string,
+  ): void {
+    if (connection.socket.readyState !== WebSocket.OPEN) return;
+    connection.socket.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } }));
+  }
+
+  private async dispatch(
+    connection: Connection,
+    method: string,
+    params: unknown,
+  ): Promise<unknown> {
+    switch (method as RpcMethod) {
+      case 'daemon.status': {
+        const authRequired = await this.sessions.authRequired();
+        const status: RpcRequestMap['daemon.status']['result'] = {
+          version: DAEMON_VERSION,
+          pid: process.pid,
+        };
+        if (authRequired) status.authRequired = true;
+        return status;
+      }
+      case 'projects.list':
+        return this.sessions.listProjects();
+      case 'sessions.list': {
+        const p = params as RpcRequestMap['sessions.list']['params'];
+        return this.sessions.listSessions(p.projectPath);
+      }
+      case 'sessions.subscribe': {
+        const p = params as RpcRequestMap['sessions.subscribe']['params'];
+        return this.subscribe(connection, p.sessionId);
+      }
+      case 'sessions.unsubscribe': {
+        const p = params as RpcRequestMap['sessions.unsubscribe']['params'];
+        connection.subscriptions.get(p.sessionId)?.();
+        connection.subscriptions.delete(p.sessionId);
+        this.reapFeeds();
+        return { ok: true };
+      }
+      case 'sessions.resume':
+      case 'sessions.send':
+      case 'sessions.interrupt':
+      case 'permissions.respond':
+        throw new RpcError(RpcErrorCodes.NotAttached, `${method}: runner support not yet available`);
+      default:
+        throw new RpcError(RpcErrorCodes.MethodNotFound, `unknown method ${method}`);
+    }
+  }
+
+  private async subscribe(
+    connection: Connection,
+    sessionId: string,
+  ): Promise<RpcRequestMap['sessions.subscribe']['result']> {
+    const session = await this.sessions.findSession(sessionId);
+    if (session === undefined) {
+      throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
+    }
+
+    let feed = this.feeds.get(sessionId);
+    if (feed === undefined) {
+      feed = new SessionFeed(session.transcriptPath);
+      this.feeds.set(sessionId, feed);
+    }
+    const items = await feed.start();
+
+    connection.subscriptions.get(sessionId)?.();
+    const unsubscribe = feed.subscribe({
+      onAppend: (item) =>
+        this.notify(connection, 'chat.append', { sessionId, item, cursor: String(Date.now()) }),
+      onReplace: (item) =>
+        this.notify(connection, 'chat.replace', { sessionId, item, cursor: String(Date.now()) }),
+    });
+    connection.subscriptions.set(sessionId, unsubscribe);
+
+    return { items, cursor: String(Date.now()), session };
+  }
+
+  private reapFeeds(): void {
+    for (const [sessionId, feed] of this.feeds) {
+      if (feed.listenerCount === 0) {
+        feed.dispose();
+        this.feeds.delete(sessionId);
+      }
+    }
+  }
+
+  async close(): Promise<void> {
+    for (const feed of this.feeds.values()) feed.dispose();
+    this.feeds.clear();
+    for (const connection of this.connections) connection.socket.close();
+    this.wss?.close();
+    await new Promise<void>((resolve) => {
+      if (this.http === undefined) return resolve();
+      this.http.close(() => resolve());
+    });
+  }
+}
+
+export class RpcError extends Error {
+  constructor(
+    readonly code: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "@vsagent/daemon",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "./dist/main.js",
+  "scripts": {
+    "build": "tsc -b && node esbuild.mjs",
+    "watch": "tsc -b --watch",
+    "test": "vitest run",
+    "start": "tsc -b && node out/main.js"
+  },
+  "dependencies": {
+    "@vsagent/protocol": "workspace:*",
+    "@vsagent/transcript": "workspace:*",
+    "ws": "^8.18.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.13"
+  }
+}
