@@ -1,0 +1,84 @@
+#!/usr/bin/env node
+// Generate a redacted test fixture from a real ~/.claude transcript.
+// Preserves structure (types, uuids, ids, timestamps, paths, tool names,
+// usage numbers) while shortening and hashing free-text content so fixtures
+// are safe to commit. Also copies + scrubs subagent sidecars.
+//
+// Usage: node scrub-fixture.mjs <transcript.jsonl> <output-dir> [fixture-name]
+
+import { createHash } from 'node:crypto';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+
+const CONTENT_KEYS = new Set([
+  'text',
+  'thinking',
+  'summary',
+  'stdout',
+  'stderr',
+  'display',
+  'lastPrompt',
+  'snippet',
+]);
+const KEEP_SHORT_LIMIT = 96;
+
+function scrubString(value, keepPrefix) {
+  if (value.length <= keepPrefix) return value;
+  const hash = createHash('sha256').update(value).digest('hex').slice(0, 8);
+  return `${value.slice(0, keepPrefix)}…[scrubbed len=${value.length} sha=${hash}]`;
+}
+
+function scrubValue(value, key) {
+  if (typeof value === 'string') {
+    if (key === 'signature') return '[scrubbed-signature]';
+    if (key !== undefined && CONTENT_KEYS.has(key)) return scrubString(value, 48);
+    // content can be a plain string body on user lines
+    if (key === 'content') return scrubString(value, 48);
+    if (key === 'command') return scrubString(value, KEEP_SHORT_LIMIT);
+    return scrubString(value, 160);
+  }
+  if (Array.isArray(value)) return value.map((v) => scrubValue(v, key));
+  if (typeof value === 'object' && value !== null) {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = scrubValue(v, k);
+    return out;
+  }
+  return value;
+}
+
+function scrubJsonl(inputPath, outputPath) {
+  const lines = readFileSync(inputPath, 'utf8').split('\n');
+  const out = [];
+  for (const line of lines) {
+    if (line.trim().length === 0) continue;
+    try {
+      out.push(JSON.stringify(scrubValue(JSON.parse(line), undefined)));
+    } catch {
+      out.push(line.slice(0, 200)); // keep malformed lines malformed
+    }
+  }
+  writeFileSync(outputPath, out.join('\n') + '\n');
+}
+
+const [, , input, outputDir, fixtureName] = process.argv;
+if (!input || !outputDir) {
+  console.error('usage: scrub-fixture.mjs <transcript.jsonl> <output-dir> [fixture-name]');
+  process.exit(1);
+}
+
+const sessionId = basename(input, '.jsonl');
+const name = fixtureName ?? sessionId;
+mkdirSync(outputDir, { recursive: true });
+scrubJsonl(input, join(outputDir, `${name}.jsonl`));
+
+const subagentsDir = join(dirname(input), sessionId, 'subagents');
+if (existsSync(subagentsDir)) {
+  const outSub = join(outputDir, name, 'subagents');
+  mkdirSync(outSub, { recursive: true });
+  for (const entry of readdirSync(subagentsDir)) {
+    const src = join(subagentsDir, entry);
+    if (entry.endsWith('.meta.json')) copyFileSync(src, join(outSub, entry));
+    else if (entry.endsWith('.jsonl')) scrubJsonl(src, join(outSub, entry));
+  }
+}
+console.log(`fixture written: ${join(outputDir, `${name}.jsonl`)}`);
