@@ -1,0 +1,232 @@
+// Observer: live-status intelligence for sessions we don't host.
+// Sources, in priority order (see deriveExternalStatus):
+//   ~/.claude/sessions/<pid>.json  — live CLI processes (busy|idle|waiting),
+//     validated against PID liveness + procStart to guard PID reuse
+//   ~/.claude/jobs/<short>/state.json — background jobs (state, needs)
+//   ~/.claude/daemon-auth-status.json — global auth_required
+// Watching those directories gives near-real-time status for terminal- and
+// CC-daemon-owned sessions.
+
+import { execFile } from 'node:child_process';
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import type { SessionStatus } from '@vsagent/protocol';
+import { watchPath } from '@vsagent/transcript';
+
+import type { DaemonEnv } from './env.js';
+
+export interface ExternalSessionState {
+  sessionId: string;
+  status: SessionStatus;
+  /** What the session is blocked on, when known. */
+  needs?: string;
+  source: 'process' | 'job';
+  pid?: number;
+}
+
+interface LiveSessionFile {
+  pid?: number;
+  sessionId?: string;
+  status?: string; // busy | idle | waiting
+  waitingFor?: string;
+  procStart?: string;
+  kind?: string;
+}
+
+interface JobStateFile {
+  sessionId?: string;
+  state?: string; // working | blocked | done | failed | stopped
+  needs?: string | null;
+}
+
+export class Observer {
+  private states = new Map<string, ExternalSessionState>();
+  private authRequiredFlag = false;
+  private disposers: (() => void)[] = [];
+  private refreshing = false;
+  private refreshQueued = false;
+
+  constructor(
+    private readonly env: DaemonEnv,
+    private readonly onChange: (states: Map<string, ExternalSessionState>) => void,
+  ) {}
+
+  get authRequired(): boolean {
+    return this.authRequiredFlag;
+  }
+
+  lookup(sessionId: string): ExternalSessionState | undefined {
+    return this.states.get(sessionId);
+  }
+
+  snapshot(): Map<string, ExternalSessionState> {
+    return new Map(this.states);
+  }
+
+  async start(): Promise<void> {
+    const refresh = (): void => void this.refresh();
+    for (const path of [
+      join(this.env.claudeDir, 'sessions'),
+      join(this.env.claudeDir, 'jobs'),
+      join(this.env.claudeDir, 'daemon-auth-status.json'),
+    ]) {
+      this.disposers.push(watchPath(path, refresh, { pollMs: 5000 }));
+    }
+    await this.refresh();
+  }
+
+  async refresh(): Promise<void> {
+    if (this.refreshing) {
+      this.refreshQueued = true;
+      return;
+    }
+    this.refreshing = true;
+    try {
+      do {
+        this.refreshQueued = false;
+        const next = new Map<string, ExternalSessionState>();
+        await this.collectJobs(next); // lower priority first; process entries overwrite
+        await this.collectLiveProcesses(next);
+        await this.readAuthFlag();
+        const changed = !statesEqual(this.states, next);
+        this.states = next;
+        if (changed) this.onChange(this.snapshot());
+      } while (this.refreshQueued);
+    } finally {
+      this.refreshing = false;
+    }
+  }
+
+  private async collectLiveProcesses(out: Map<string, ExternalSessionState>): Promise<void> {
+    const dir = join(this.env.claudeDir, 'sessions');
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+      let info: LiveSessionFile;
+      try {
+        info = JSON.parse(await readFile(join(dir, entry.name), 'utf8')) as LiveSessionFile;
+      } catch {
+        continue;
+      }
+      if (typeof info.sessionId !== 'string' || typeof info.pid !== 'number') continue;
+      if (!(await pidMatches(info.pid, info.procStart))) continue; // stale file / PID reuse
+
+      const status: SessionStatus =
+        info.status === 'busy'
+          ? 'running'
+          : info.status === 'waiting'
+            ? 'needs-input'
+            : info.status === 'idle'
+              ? 'idle'
+              : 'unknown';
+      const state: ExternalSessionState = {
+        sessionId: info.sessionId,
+        status,
+        source: 'process',
+        pid: info.pid,
+      };
+      if (typeof info.waitingFor === 'string') state.needs = info.waitingFor;
+      out.set(info.sessionId, state);
+    }
+  }
+
+  private async collectJobs(out: Map<string, ExternalSessionState>): Promise<void> {
+    const dir = join(this.env.claudeDir, 'jobs');
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      let job: JobStateFile;
+      try {
+        job = JSON.parse(
+          await readFile(join(dir, entry.name, 'state.json'), 'utf8'),
+        ) as JobStateFile;
+      } catch {
+        continue;
+      }
+      if (typeof job.sessionId !== 'string') continue;
+      const status = jobStatus(job.state);
+      if (status === undefined) continue;
+      const state: ExternalSessionState = { sessionId: job.sessionId, status, source: 'job' };
+      if (typeof job.needs === 'string' && job.needs.length > 0) state.needs = job.needs;
+      out.set(job.sessionId, state);
+    }
+  }
+
+  private async readAuthFlag(): Promise<void> {
+    try {
+      const raw = await readFile(join(this.env.claudeDir, 'daemon-auth-status.json'), 'utf8');
+      this.authRequiredFlag = (JSON.parse(raw) as { status?: string }).status === 'auth_required';
+    } catch {
+      this.authRequiredFlag = false;
+    }
+  }
+
+  dispose(): void {
+    for (const dispose of this.disposers) dispose();
+    this.disposers = [];
+  }
+}
+
+function jobStatus(state: string | undefined): SessionStatus | undefined {
+  switch (state) {
+    case 'working':
+      return 'running';
+    case 'blocked':
+      return 'needs-input';
+    case 'idle':
+      return 'idle';
+    case 'done':
+    case 'stopped':
+      return 'done';
+    case 'failed':
+      return 'error';
+    default:
+      return undefined;
+  }
+}
+
+async function pidMatches(pid: number, procStart: string | undefined): Promise<boolean> {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  if (procStart === undefined) return true;
+  const actual = await new Promise<string>((resolve) => {
+    execFile('ps', ['-p', String(pid), '-o', 'lstart='], (error, stdout) =>
+      resolve(error ? '' : stdout.trim()),
+    );
+  });
+  if (actual.length === 0) return false;
+  return actual === procStart.trim();
+}
+
+function statesEqual(
+  a: Map<string, ExternalSessionState>,
+  b: Map<string, ExternalSessionState>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [key, valueA] of a) {
+    const valueB = b.get(key);
+    if (
+      valueB === undefined ||
+      valueA.status !== valueB.status ||
+      valueA.needs !== valueB.needs ||
+      valueA.pid !== valueB.pid
+    ) {
+      return false;
+    }
+  }
+  return true;
+}

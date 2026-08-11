@@ -21,6 +21,7 @@ import type { Session, SessionStatus } from '@vsagent/protocol';
 import { SessionService } from './sessions.js';
 import { SessionFeed } from './feed.js';
 import { listCommands } from './commands.js';
+import { Observer } from './observer.js';
 import { ClaudeSdkRunner } from './runners/claude-sdk.js';
 import type { Runner, RunnerStatus } from './runners/runner.js';
 import type { DaemonEnv } from './env.js';
@@ -54,9 +55,53 @@ export class DaemonServer {
   private wss: WebSocketServer | undefined;
   readonly token: string;
 
+  readonly observer: Observer;
+
   constructor(readonly env: DaemonEnv, token?: string) {
     this.sessions = new SessionService(env);
     this.token = token ?? randomBytes(32).toString('hex');
+    this.observer = new Observer(env, () => void this.onObserverChange());
+  }
+
+  private async onObserverChange(): Promise<void> {
+    // Push fresh decorated sessions for everything the observer knows about.
+    for (const state of this.observer.snapshot().values()) {
+      const session = await this.decoratedSession(state.sessionId);
+      if (session === undefined) continue;
+      for (const connection of this.connections) {
+        this.notify(connection, 'session.updated', { session });
+      }
+    }
+  }
+
+  /** Apply runner/external liveness on top of a cold session record. */
+  private decorate(session: Session): Session {
+    const runner = this.runners.get(session.sessionId);
+    if (runner !== undefined) {
+      return {
+        ...session,
+        status: mapRunnerStatus(runner.status),
+        liveness: 'attached',
+        origin: 'vsagent',
+      };
+    }
+    const external = this.observer.lookup(session.sessionId);
+    if (external !== undefined) {
+      const decorated: Session = {
+        ...session,
+        status: external.status,
+        liveness: 'observed',
+        origin: 'external',
+      };
+      if (external.needs !== undefined) decorated.needs = external.needs;
+      return decorated;
+    }
+    return session;
+  }
+
+  private async decoratedSession(sessionId: string): Promise<Session | undefined> {
+    const session = await this.sessions.findSession(sessionId);
+    return session === undefined ? undefined : this.decorate(session);
   }
 
   get clientCount(): number {
@@ -96,6 +141,7 @@ export class DaemonServer {
     });
     this.http = http;
     this.wss = wss;
+    await this.observer.start();
     const address = http.address();
     if (address === null || typeof address === 'string') {
       throw new Error('daemon: could not determine listen port');
@@ -174,7 +220,7 @@ export class DaemonServer {
   ): Promise<unknown> {
     switch (method as RpcMethod) {
       case 'daemon.status': {
-        const authRequired = await this.sessions.authRequired();
+        const authRequired = this.observer.authRequired || (await this.sessions.authRequired());
         const status: RpcRequestMap['daemon.status']['result'] = {
           version: DAEMON_VERSION,
           pid: process.pid,
@@ -186,7 +232,8 @@ export class DaemonServer {
         return this.sessions.listProjects();
       case 'sessions.list': {
         const p = params as RpcRequestMap['sessions.list']['params'];
-        return this.sessions.listSessions(p.projectPath);
+        const sessions = await this.sessions.listSessions(p.projectPath);
+        return sessions.map((s) => this.decorate(s));
       }
       case 'sessions.subscribe': {
         const p = params as RpcRequestMap['sessions.subscribe']['params'];
@@ -248,7 +295,7 @@ export class DaemonServer {
     connection: Connection,
     sessionId: string,
   ): Promise<RpcRequestMap['sessions.subscribe']['result']> {
-    const session = await this.sessions.findSession(sessionId);
+    const session = await this.decoratedSession(sessionId);
     if (session === undefined) {
       throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
     }
@@ -277,6 +324,14 @@ export class DaemonServer {
     const session = await this.sessions.findSession(sessionId);
     if (session === undefined) {
       throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
+    }
+    // One live driver per session: refuse while an external process owns it.
+    const external = this.observer.lookup(sessionId);
+    if (external?.source === 'process' && external.status === 'running') {
+      throw new RpcError(
+        RpcErrorCodes.SessionBusyElsewhere,
+        `session ${sessionId} is busy in another process (pid ${external.pid ?? '?'})`,
+      );
     }
     if (session.project.rootPath === '(unknown)') {
       throw new RpcError(RpcErrorCodes.InternalError, `session ${sessionId} has no known cwd`);
@@ -361,6 +416,7 @@ export class DaemonServer {
   }
 
   async close(): Promise<void> {
+    this.observer.dispose();
     for (const runner of this.runners.values()) {
       await runner.stop().catch(() => undefined);
     }
