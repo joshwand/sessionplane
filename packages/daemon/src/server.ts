@@ -16,8 +16,12 @@ import type {
 } from '@vsagent/protocol';
 import { RpcErrorCodes } from '@vsagent/protocol';
 
+import type { Session, SessionStatus } from '@vsagent/protocol';
+
 import { SessionService } from './sessions.js';
 import { SessionFeed } from './feed.js';
+import { ClaudeSdkRunner } from './runners/claude-sdk.js';
+import type { Runner, RunnerStatus } from './runners/runner.js';
 import type { DaemonEnv } from './env.js';
 
 const DAEMON_VERSION = '0.0.1';
@@ -34,10 +38,17 @@ interface Connection {
   subscriptions: Map<string, () => void>;
 }
 
+export interface RunnerFactory {
+  (events: ConstructorParameters<typeof ClaudeSdkRunner>[0]): Runner;
+}
+
 export class DaemonServer {
   readonly sessions: SessionService;
   private readonly feeds = new Map<string, SessionFeed>();
+  private readonly runners = new Map<string, Runner>();
   private readonly connections = new Set<Connection>();
+  /** Swappable for tests. */
+  runnerFactory: RunnerFactory = (events) => new ClaudeSdkRunner(events);
   private http: Server | undefined;
   private wss: WebSocketServer | undefined;
   readonly token: string;
@@ -187,11 +198,42 @@ export class DaemonServer {
         this.reapFeeds();
         return { ok: true };
       }
-      case 'sessions.resume':
-      case 'sessions.send':
-      case 'sessions.interrupt':
-      case 'permissions.respond':
-        throw new RpcError(RpcErrorCodes.NotAttached, `${method}: runner support not yet available`);
+      case 'sessions.resume': {
+        const p = params as RpcRequestMap['sessions.resume']['params'];
+        return this.resume(p.sessionId);
+      }
+      case 'sessions.send': {
+        const p = params as RpcRequestMap['sessions.send']['params'];
+        const runner = this.runners.get(p.sessionId);
+        if (runner === undefined) {
+          throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner; resume first`);
+        }
+        runner.send(p.text);
+        return { ok: true };
+      }
+      case 'sessions.interrupt': {
+        const p = params as RpcRequestMap['sessions.interrupt']['params'];
+        const runner = this.runners.get(p.sessionId);
+        if (runner === undefined) {
+          throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner`);
+        }
+        await runner.interrupt();
+        return { ok: true };
+      }
+      case 'permissions.respond': {
+        const p = params as RpcRequestMap['permissions.respond']['params'];
+        const runner = this.runners.get(p.sessionId);
+        const decision: Parameters<Runner['respondPermission']>[1] = { behavior: p.behavior };
+        if (p.updatedInput !== undefined) decision.updatedInput = p.updatedInput;
+        if (p.message !== undefined) decision.message = p.message;
+        if (runner === undefined || !runner.respondPermission(p.requestId, decision)) {
+          throw new RpcError(
+            RpcErrorCodes.NotAttached,
+            `no pending permission ${p.requestId} on session ${p.sessionId}`,
+          );
+        }
+        return { ok: true };
+      }
       default:
         throw new RpcError(RpcErrorCodes.MethodNotFound, `unknown method ${method}`);
     }
@@ -225,6 +267,85 @@ export class DaemonServer {
     return { items, cursor: String(Date.now()), session };
   }
 
+  private async resume(sessionId: string): Promise<{ ok: true }> {
+    if (this.runners.has(sessionId)) return { ok: true };
+    const session = await this.sessions.findSession(sessionId);
+    if (session === undefined) {
+      throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
+    }
+    if (session.project.rootPath === '(unknown)') {
+      throw new RpcError(RpcErrorCodes.InternalError, `session ${sessionId} has no known cwd`);
+    }
+
+    const runner = this.runnerFactory({
+      onStatus: (status) => {
+        if (status === 'exited') this.runners.delete(sessionId);
+        void this.broadcastSessionStatus(sessionId, mapRunnerStatus(status));
+        // A finished turn changes title/context; refresh list caches lazily.
+        this.sessions.invalidate();
+      },
+      onDelta: (channel, textDelta) => {
+        for (const connection of this.connections) {
+          if (!connection.subscriptions.has(sessionId)) continue;
+          this.notify(connection, 'chat.delta', {
+            sessionId,
+            itemId: `live:${sessionId}`,
+            channel,
+            textDelta,
+            cursor: String(Date.now()),
+          });
+        }
+      },
+      onPermissionRequest: (request) => {
+        for (const connection of this.connections) {
+          this.notify(connection, 'permission.request', {
+            request: {
+              sessionId,
+              requestId: request.requestId,
+              toolName: request.toolName,
+              input: request.input,
+            },
+          });
+        }
+      },
+      onPermissionResolved: (requestId) => {
+        for (const connection of this.connections) {
+          this.notify(connection, 'permission.resolved', { sessionId, requestId });
+        }
+      },
+    });
+
+    this.runners.set(sessionId, runner);
+    try {
+      await runner.start({ sessionId, cwd: session.project.rootPath });
+    } catch (error) {
+      this.runners.delete(sessionId);
+      throw new RpcError(RpcErrorCodes.InternalError, `resume failed: ${String(error)}`);
+    }
+    await this.broadcastSessionStatus(sessionId, 'idle');
+    return { ok: true };
+  }
+
+  private async broadcastSessionStatus(sessionId: string, status: SessionStatus): Promise<void> {
+    const base = await this.sessions.findSession(sessionId);
+    if (base === undefined) return;
+    const attached = this.runners.has(sessionId);
+    const session: Session = {
+      ...base,
+      status,
+      liveness: attached ? 'attached' : base.liveness,
+      origin: attached ? 'vsagent' : base.origin ?? 'external',
+    };
+    for (const connection of this.connections) {
+      this.notify(connection, 'session.updated', { session });
+    }
+  }
+
+  /** Expose runner-attachment so listSessions can mark attached sessions. */
+  runnerStatusFor(sessionId: string): RunnerStatus | undefined {
+    return this.runners.get(sessionId)?.status;
+  }
+
   private reapFeeds(): void {
     for (const [sessionId, feed] of this.feeds) {
       if (feed.listenerCount === 0) {
@@ -235,6 +356,10 @@ export class DaemonServer {
   }
 
   async close(): Promise<void> {
+    for (const runner of this.runners.values()) {
+      await runner.stop().catch(() => undefined);
+    }
+    this.runners.clear();
     for (const feed of this.feeds.values()) feed.dispose();
     this.feeds.clear();
     for (const connection of this.connections) connection.socket.close();
@@ -243,6 +368,22 @@ export class DaemonServer {
       if (this.http === undefined) return resolve();
       this.http.close(() => resolve());
     });
+  }
+}
+
+function mapRunnerStatus(status: RunnerStatus): SessionStatus {
+  switch (status) {
+    case 'starting':
+    case 'running':
+      return 'running';
+    case 'needs-input':
+      return 'needs-input';
+    case 'idle':
+      return 'idle';
+    case 'error':
+      return 'error';
+    case 'exited':
+      return 'done';
   }
 }
 
