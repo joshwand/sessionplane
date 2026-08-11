@@ -12,3 +12,4 @@ All read-only for us. Fuller context in `../designs/vsagent-plan.md`.
 - Titles: custom-title (last wins) → ai-title → summary → first user prompt. `history.jsonl` = cheap cross-project recency with real paths.
 - Worktree convention: `<repo>/.claude/worktrees/<name>`, branch `worktree-<name>`, settings `worktree.baseRef`.
 - Gotchas: `~/.claude.json` is CC-owned and strictly read-only for us; default `cleanupPeriodDays` 30 deletes transcripts (surface it); files are 0600; per-dir `sessions-index.json` is stale/legacy — we build our own index.
+- CLI visibility of SDK-created sessions (why vsagent sessions are hidden from `/resume` and `claude agents`, and why we accept that): see `cli-sdk-session-visibility.md`.
