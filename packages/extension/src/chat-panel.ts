@@ -20,7 +20,8 @@ type ViewMessage =
   | { type: 'respondPermission'; requestId: string; behavior: 'allow' | 'deny'; message?: string }
   | { type: 'queryFiles'; query: string }
   | { type: 'openFile'; path: string; line?: number }
-  | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string };
+  | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
+  | { type: 'setPermissionMode'; mode: string };
 
 export class ChatPanels {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
@@ -183,7 +184,26 @@ export class ChatPanels {
       case 'openDiff':
         await this.openDiff(sessionId, message.path, message.timestamp);
         break;
+      case 'setPermissionMode':
+        try {
+          await this.ensureResumed(sessionId);
+          await this.client.call('sessions.setPermissionMode', { sessionId, mode: message.mode });
+          void panel.webview.postMessage({ type: 'permissionMode', mode: message.mode });
+        } catch (error) {
+          this.log(`set permission mode failed for ${sessionId}: ${String(error)}`);
+          void panel.webview.postMessage({
+            type: 'error',
+            message: `Could not set permission mode: ${String(error)}`,
+          });
+        }
+        break;
     }
+  }
+
+  private async ensureResumed(sessionId: string): Promise<void> {
+    if (this.resumed.has(sessionId)) return;
+    await this.client.call('sessions.resume', { sessionId });
+    this.resumed.add(sessionId);
   }
 
   private async subscribe(sessionId: string, panel: vscode.WebviewPanel): Promise<void> {
@@ -214,10 +234,7 @@ export class ChatPanels {
     text: string,
   ): Promise<void> {
     try {
-      if (!this.resumed.has(sessionId)) {
-        await this.client.call('sessions.resume', { sessionId });
-        this.resumed.add(sessionId);
-      }
+      await this.ensureResumed(sessionId);
       await this.client.call('sessions.send', { sessionId, text });
     } catch (error) {
       this.resumed.delete(sessionId);

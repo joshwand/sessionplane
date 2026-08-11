@@ -18,8 +18,21 @@ export interface RpcRequestMap {
   'sessions.unsubscribe': { params: { sessionId: string }; result: { ok: true } };
   /** Attach a runner to an existing session so it can accept messages. */
   'sessions.resume': { params: { sessionId: string }; result: { ok: true } };
+  /**
+   * Start a brand-new session: attaches a live runner immediately; the
+   * transcript appears on disk after the first send.
+   */
+  'sessions.create': {
+    params: { cwd: string; model?: string; permissionMode?: string };
+    result: { session: Session };
+  };
   'sessions.send': { params: { sessionId: string; text: string }; result: { ok: true } };
   'sessions.interrupt': { params: { sessionId: string }; result: { ok: true } };
+  /** Change the live runner's permission mode (default | acceptEdits | plan | bypassPermissions). */
+  'sessions.setPermissionMode': {
+    params: { sessionId: string; mode: string };
+    result: { ok: true };
+  };
   'permissions.respond': { params: PermissionResponse; result: { ok: true } };
   /**
    * Pre-edit backups CC kept for a file in this session

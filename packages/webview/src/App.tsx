@@ -27,6 +27,7 @@ export function App(): JSX.Element {
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [fileSuggestions, setFileSuggestions] = useState<FileSuggestion[]>([]);
   const [error, setError] = useState<string | undefined>();
+  const [permissionMode, setPermissionMode] = useState('default');
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
 
@@ -74,6 +75,9 @@ export function App(): JSX.Element {
           break;
         case 'fileSuggestions':
           setFileSuggestions(message.files);
+          break;
+        case 'permissionMode':
+          setPermissionMode(message.mode);
           break;
         case 'sendFailed':
         case 'error':
@@ -155,6 +159,23 @@ export function App(): JSX.Element {
       {permissions.map((request) => (
         <PermissionCard key={request.requestId} request={request} />
       ))}
+      <div className="composer-toolbar">
+        <label htmlFor="permission-mode">Permissions</label>
+        <select
+          id="permission-mode"
+          value={permissionMode}
+          disabled={session === undefined}
+          onChange={(e) => {
+            setPermissionMode(e.target.value);
+            vscodeApi().postMessage({ type: 'setPermissionMode', mode: e.target.value });
+          }}
+        >
+          <option value="default">default (ask)</option>
+          <option value="acceptEdits">accept edits</option>
+          <option value="plan">plan</option>
+          <option value="bypassPermissions">bypass permissions</option>
+        </select>
+      </div>
       <Composer
         running={running === true}
         disabled={session === undefined}

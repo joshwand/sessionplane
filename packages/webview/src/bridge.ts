@@ -25,6 +25,7 @@ export type HostMessage =
   | { type: 'commands'; commands: CommandInfo[] }
   | { type: 'fileSuggestions'; query: string; files: FileSuggestion[] }
   | { type: 'sendFailed'; message: string }
+  | { type: 'permissionMode'; mode: string }
   | { type: 'error'; message: string };
 
 /** Webview -> host. */
@@ -35,7 +36,8 @@ export type ViewMessage =
   | { type: 'respondPermission'; requestId: string; behavior: 'allow' | 'deny'; message?: string }
   | { type: 'queryFiles'; query: string }
   | { type: 'openFile'; path: string; line?: number }
-  | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string };
+  | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
+  | { type: 'setPermissionMode'; mode: string };
 
 interface VsCodeApi {
   postMessage(message: ViewMessage): void;

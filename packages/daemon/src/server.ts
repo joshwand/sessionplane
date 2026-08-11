@@ -3,7 +3,11 @@
 // are JSON-RPC notifications carrying a per-connection seq.
 
 import { createServer, type IncomingMessage, type Server } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { basename } from 'node:path';
+
+import { transcriptPathFor } from '@vsagent/transcript';
 
 import { WebSocket, WebSocketServer } from 'ws';
 
@@ -24,7 +28,7 @@ import { listCommands } from './commands.js';
 import { listFileHistoryVersions, readFileHistoryVersion } from './file-history.js';
 import { Observer } from './observer.js';
 import { ClaudeSdkRunner } from './runners/claude-sdk.js';
-import type { Runner, RunnerStatus } from './runners/runner.js';
+import type { Runner, RunnerStartOptions, RunnerStatus } from './runners/runner.js';
 import type { DaemonEnv } from './env.js';
 
 const DAEMON_VERSION = '0.0.1';
@@ -49,6 +53,8 @@ export class DaemonServer {
   readonly sessions: SessionService;
   private readonly feeds = new Map<string, SessionFeed>();
   private readonly runners = new Map<string, Runner>();
+  /** Sessions we started that have no transcript on disk yet. */
+  private readonly created = new Map<string, Session>();
   private readonly connections = new Set<Connection>();
   /** Swappable for tests. */
   runnerFactory: RunnerFactory = (events) => new ClaudeSdkRunner(events);
@@ -101,7 +107,7 @@ export class DaemonServer {
   }
 
   private async decoratedSession(sessionId: string): Promise<Session | undefined> {
-    const session = await this.sessions.findSession(sessionId);
+    const session = await this.findSessionAnywhere(sessionId);
     return session === undefined ? undefined : this.decorate(session);
   }
 
@@ -234,6 +240,12 @@ export class DaemonServer {
       case 'sessions.list': {
         const p = params as RpcRequestMap['sessions.list']['params'];
         const sessions = await this.sessions.listSessions(p.projectPath);
+        const known = new Set(sessions.map((s) => s.sessionId));
+        for (const session of this.created.values()) {
+          if (known.has(session.sessionId)) continue;
+          if (p.projectPath !== undefined && session.project.rootPath !== p.projectPath) continue;
+          sessions.push(session);
+        }
         return sessions.map((s) => this.decorate(s));
       }
       case 'sessions.subscribe': {
@@ -251,6 +263,10 @@ export class DaemonServer {
         const p = params as RpcRequestMap['sessions.resume']['params'];
         return this.resume(p.sessionId);
       }
+      case 'sessions.create': {
+        const p = params as RpcRequestMap['sessions.create']['params'];
+        return this.create(p);
+      }
       case 'sessions.send': {
         const p = params as RpcRequestMap['sessions.send']['params'];
         const runner = this.runners.get(p.sessionId);
@@ -267,6 +283,18 @@ export class DaemonServer {
           throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner`);
         }
         await runner.interrupt();
+        return { ok: true };
+      }
+      case 'sessions.setPermissionMode': {
+        const p = params as RpcRequestMap['sessions.setPermissionMode']['params'];
+        const runner = this.runners.get(p.sessionId);
+        if (runner === undefined) {
+          throw new RpcError(
+            RpcErrorCodes.NotAttached,
+            `session ${p.sessionId} has no runner; resume first`,
+          );
+        }
+        await runner.setPermissionMode(p.mode);
         return { ok: true };
       }
       case 'permissions.respond': {
@@ -343,7 +371,7 @@ export class DaemonServer {
 
   private async resume(sessionId: string): Promise<{ ok: true }> {
     if (this.runners.has(sessionId)) return { ok: true };
-    const session = await this.sessions.findSession(sessionId);
+    const session = await this.findSessionAnywhere(sessionId);
     if (session === undefined) {
       throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
     }
@@ -359,6 +387,64 @@ export class DaemonServer {
       throw new RpcError(RpcErrorCodes.InternalError, `session ${sessionId} has no known cwd`);
     }
 
+    await this.attach(sessionId, { sessionId, cwd: session.project.rootPath });
+    await this.broadcastSessionStatus(sessionId, 'idle');
+    return { ok: true };
+  }
+
+  private async create(
+    params: RpcRequestMap['sessions.create']['params'],
+  ): Promise<RpcRequestMap['sessions.create']['result']> {
+    let cwdIsDir = false;
+    try {
+      cwdIsDir = statSync(params.cwd).isDirectory();
+    } catch {
+      // fall through to the error below
+    }
+    if (!cwdIsDir) {
+      throw new RpcError(RpcErrorCodes.InternalError, `cwd is not a directory: ${params.cwd}`);
+    }
+    const sessionId = randomUUID();
+    const session: Session = {
+      sessionId,
+      project: { rootPath: params.cwd, name: basename(params.cwd) },
+      title: 'New session',
+      status: 'idle',
+      liveness: 'attached',
+      origin: 'vsagent',
+      lastActivityAt: new Date().toISOString(),
+      transcriptPath: transcriptPathFor(this.env.claudeDir, params.cwd, sessionId),
+    };
+    if (params.model !== undefined) session.model = params.model;
+    this.created.set(sessionId, session);
+
+    const start: RunnerStartOptions = { sessionId, cwd: params.cwd, fresh: true };
+    if (params.model !== undefined) start.model = params.model;
+    if (params.permissionMode !== undefined) start.permissionMode = params.permissionMode;
+    try {
+      await this.attach(sessionId, start);
+    } catch (error) {
+      this.created.delete(sessionId);
+      throw error;
+    }
+    for (const connection of this.connections) {
+      this.notify(connection, 'session.updated', { session });
+    }
+    return { session };
+  }
+
+  /** The store knows sessions with transcripts; `created` covers new ones before their first send. */
+  private async findSessionAnywhere(sessionId: string): Promise<Session | undefined> {
+    const stored = await this.sessions.findSession(sessionId);
+    if (stored !== undefined) {
+      // The transcript materialized; the placeholder record is obsolete.
+      this.created.delete(sessionId);
+      return stored;
+    }
+    return this.created.get(sessionId);
+  }
+
+  private async attach(sessionId: string, start: RunnerStartOptions): Promise<void> {
     const runner = this.runnerFactory({
       onStatus: (status) => {
         if (status === 'exited') this.runners.delete(sessionId);
@@ -388,13 +474,11 @@ export class DaemonServer {
 
     this.runners.set(sessionId, runner);
     try {
-      await runner.start({ sessionId, cwd: session.project.rootPath });
+      await runner.start(start);
     } catch (error) {
       this.runners.delete(sessionId);
-      throw new RpcError(RpcErrorCodes.InternalError, `resume failed: ${String(error)}`);
+      throw new RpcError(RpcErrorCodes.InternalError, `runner start failed: ${String(error)}`);
     }
-    await this.broadcastSessionStatus(sessionId, 'idle');
-    return { ok: true };
   }
 
   private readonly deltaBuffers = new Map<string, { text: string; thinking: string }>();

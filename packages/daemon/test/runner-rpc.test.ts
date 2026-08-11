@@ -24,11 +24,18 @@ class FakeRunner implements Runner {
   status: RunnerStatus = 'starting';
   sent: string[] = [];
   interrupted = 0;
+  startOptions: RunnerStartOptions | undefined;
+  permissionMode: string | undefined;
   constructor(readonly events: RunnerEvents) {}
 
-  async start(_options: RunnerStartOptions): Promise<void> {
+  async start(options: RunnerStartOptions): Promise<void> {
+    this.startOptions = options;
     this.status = 'idle';
     this.events.onStatus('idle');
+  }
+
+  async setPermissionMode(mode: string): Promise<void> {
+    this.permissionMode = mode;
   }
 
   send(text: string): void {
@@ -192,6 +199,66 @@ describe('runner RPC plumbing', () => {
     await client.call('sessions.resume', { sessionId: SESSION });
     await client.call('sessions.interrupt', { sessionId: SESSION });
     expect(lastRunner?.interrupted).toBeGreaterThan(0);
+    client.close();
+  });
+
+  it('creates a fresh session: listed, subscribable, sendable before any transcript exists', async () => {
+    const client = await connect();
+    const { session } = await client.call<{
+      session: { sessionId: string; project: { rootPath: string }; liveness: string };
+    }>('sessions.create', {
+      cwd: fixtureRoot,
+      model: 'haiku',
+      permissionMode: 'acceptEdits',
+    });
+    expect(session.project.rootPath).toBe(fixtureRoot);
+    expect(session.liveness).toBe('attached');
+    expect(lastRunner?.startOptions).toMatchObject({
+      sessionId: session.sessionId,
+      cwd: fixtureRoot,
+      fresh: true,
+      model: 'haiku',
+      permissionMode: 'acceptEdits',
+    });
+
+    const listed = await client.call<{ sessionId: string }[]>('sessions.list', {});
+    expect(listed.map((s) => s.sessionId)).toContain(session.sessionId);
+
+    const snapshot = await client.call<{ items: unknown[] }>('sessions.subscribe', {
+      sessionId: session.sessionId,
+    });
+    expect(snapshot.items).toEqual([]);
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'first prompt' });
+    expect(lastRunner?.sent).toContain('first prompt');
+    client.close();
+  });
+
+  it('rejects sessions.create with a bogus cwd', async () => {
+    const client = await connect();
+    await expect(
+      client.call('sessions.create', { cwd: '/nonexistent/nowhere' }),
+    ).rejects.toThrow(/not a directory/);
+    client.close();
+  });
+
+  it('setPermissionMode reaches the runner and requires attachment', async () => {
+    const client = await connect();
+    // A fresh session so lastRunner is unambiguously this session's runner.
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+    });
+    await client.call('sessions.setPermissionMode', {
+      sessionId: session.sessionId,
+      mode: 'plan',
+    });
+    expect(lastRunner?.permissionMode).toBe('plan');
+    await expect(
+      client.call('sessions.setPermissionMode', {
+        sessionId: 'dddddddd-1111-2222-3333-444444444444',
+        mode: 'plan',
+      }),
+    ).rejects.toThrow(/-32002/);
     client.close();
   });
 

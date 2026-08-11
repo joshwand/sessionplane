@@ -111,7 +111,9 @@ export class ClaudeSdkRunner implements Runner {
 
   async start(options: RunnerStartOptions): Promise<void> {
     const sdkOptions: Options = {
-      resume: options.sessionId,
+      ...(options.fresh === true
+        ? { sessionId: options.sessionId }
+        : { resume: options.sessionId }),
       cwd: options.cwd,
       includePartialMessages: true,
       canUseTool: (toolName, input, { signal }) => this.onCanUseTool(toolName, input, signal),
@@ -239,6 +241,13 @@ export class ClaudeSdkRunner implements Runner {
       });
     }
     return true;
+  }
+
+  async setPermissionMode(mode: string): Promise<void> {
+    if (this.queryHandle === undefined) throw new Error('runner not started');
+    await this.queryHandle.setPermissionMode(
+      mode as Parameters<Query['setPermissionMode']>[0],
+    );
   }
 
   async interrupt(): Promise<void> {

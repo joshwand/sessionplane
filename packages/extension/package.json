@@ -35,6 +35,11 @@
     },
     "commands": [
       {
+        "command": "vsagent.newSession",
+        "title": "vsagent: New Session",
+        "icon": "$(add)"
+      },
+      {
         "command": "vsagent.refreshSessions",
         "title": "vsagent: Refresh Sessions",
         "icon": "$(refresh)"
@@ -50,6 +55,11 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "vsagent.newSession",
+          "when": "view == vsagent.sessions",
+          "group": "navigation@1"
+        },
         {
           "command": "vsagent.refreshSessions",
           "when": "view == vsagent.sessions",

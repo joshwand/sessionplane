@@ -59,14 +59,19 @@ export class SessionFeed {
     const reducer = new ChainReducer({ subagents });
 
     let fileSize = 0;
+    let exists = true;
     try {
       fileSize = (await stat(this.transcriptPath)).size;
     } catch {
-      // Missing file: treat as empty; the watcher picks it up if it appears.
+      // Not written yet (fresh session): serve an empty snapshot; the watcher
+      // starts draining once the file appears.
+      exists = false;
     }
 
     let tailOffset = 0;
-    if (fileSize > FULL_LOAD_LIMIT_BYTES) {
+    if (!exists) {
+      // nothing to load
+    } else if (fileSize > FULL_LOAD_LIMIT_BYTES) {
       // Huge file: reduce a recent window in file order. Within a recent
       // window, file order matches the active chain in practice.
       const window = await readTailWindow(this.transcriptPath, TAIL_SNAPSHOT_LINES);

@@ -42,6 +42,21 @@ export interface ProjectMeta {
   lastActivityMs: number;
 }
 
+/**
+ * CC's lossy cwd-to-directory-name mangling for ~/.claude/projects: every
+ * non-alphanumeric character becomes '-'. Verified against all on-disk
+ * project dirs; the real path must still come from record envelopes when
+ * reading, since the mangling cannot be reversed.
+ */
+export function mangleProjectPath(cwd: string): string {
+  return cwd.replace(/[^a-zA-Z0-9]/g, '-');
+}
+
+/** Where CC will write (or is writing) the transcript for a session. */
+export function transcriptPathFor(claudeDir: string, cwd: string, sessionId: string): string {
+  return join(claudeDir, 'projects', mangleProjectPath(cwd), `${sessionId}.jsonl`);
+}
+
 interface TitleParts {
   customTitle?: string;
   aiTitle?: string;

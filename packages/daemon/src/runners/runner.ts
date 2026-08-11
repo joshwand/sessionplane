@@ -27,6 +27,8 @@ export interface RunnerStartOptions {
   cwd: string;
   model?: string;
   permissionMode?: string;
+  /** True to start a new session with this id instead of resuming one. */
+  fresh?: boolean;
 }
 
 export interface PermissionDecision {
@@ -41,6 +43,7 @@ export interface Runner {
   start(options: RunnerStartOptions): Promise<void>;
   send(text: string): void;
   interrupt(): Promise<void>;
+  setPermissionMode(mode: string): Promise<void>;
   respondPermission(requestId: string, decision: PermissionDecision): boolean;
   stop(): Promise<void>;
 }
