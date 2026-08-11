@@ -23,7 +23,13 @@ export interface RpcRequestMap {
    * transcript appears on disk after the first send.
    */
   'sessions.create': {
-    params: { cwd: string; model?: string; permissionMode?: string };
+    params: {
+      cwd: string;
+      /** Create a fresh git worktree under <repo>/.claude/worktrees and run the session there. */
+      worktree?: boolean;
+      model?: string;
+      permissionMode?: string;
+    };
     result: { session: Session };
   };
   'sessions.send': { params: { sessionId: string; text: string }; result: { ok: true } };

@@ -1,6 +1,7 @@
 // Runner plumbing through the full RPC path, using a scripted FakeRunner.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -231,6 +232,47 @@ describe('runner RPC plumbing', () => {
 
     await client.call('sessions.send', { sessionId: session.sessionId, text: 'first prompt' });
     expect(lastRunner?.sent).toContain('first prompt');
+    client.close();
+  });
+
+  it('creates a session in a fresh worktree when asked', async () => {
+    const repoDir = join(fixtureRoot, 'repo');
+    mkdirSync(repoDir, { recursive: true });
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 't',
+      GIT_AUTHOR_EMAIL: 't@t',
+      GIT_COMMITTER_NAME: 't',
+      GIT_COMMITTER_EMAIL: 't@t',
+    };
+    execFileSync('git', ['-C', repoDir, 'init', '-q'], { env: gitEnv });
+    writeFileSync(join(repoDir, 'file.txt'), 'x\n');
+    execFileSync('git', ['-C', repoDir, 'add', '.'], { env: gitEnv });
+    execFileSync('git', ['-C', repoDir, 'commit', '-q', '-m', 'init'], { env: gitEnv });
+
+    const client = await connect();
+    const { session } = await client.call<{
+      session: {
+        sessionId: string;
+        project: { rootPath: string };
+        worktreePath?: string;
+        gitBranch?: string;
+      };
+    }>('sessions.create', { cwd: repoDir, worktree: true });
+
+    expect(session.worktreePath).toContain(join(repoDir, '.claude', 'worktrees'));
+    expect(session.gitBranch).toMatch(/^worktree-[0-9a-f]{8}$/);
+    expect(session.project.rootPath).toBe(session.worktreePath);
+    expect(lastRunner?.startOptions?.cwd).toBe(session.worktreePath);
+    // The worktree really exists on the right branch.
+    const branch = execFileSync('git', ['-C', session.worktreePath!, 'branch', '--show-current'], {
+      encoding: 'utf8',
+    }).trim();
+    expect(branch).toBe(session.gitBranch);
+
+    await expect(
+      client.call('sessions.create', { cwd: join(fixtureRoot, '.claude'), worktree: true }),
+    ).rejects.toThrow(/not a git repository/);
     client.close();
   });
 

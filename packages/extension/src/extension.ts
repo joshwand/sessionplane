@@ -105,26 +105,13 @@ export function activate(context: vscode.ExtensionContext): void {
         void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
         return;
       }
-      const cwd = await pickSessionCwd();
+      const cwd = await pickSessionCwd(client);
       if (cwd === undefined) return;
-      const model = await pickFromList('Model for the new session', [
-        { label: 'Default', value: undefined },
-        { label: 'Opus', value: 'opus' },
-        { label: 'Sonnet', value: 'sonnet' },
-        { label: 'Haiku', value: 'haiku' },
-      ]);
-      if (model === null) return;
-      const permissionMode = await pickFromList('Permission mode', [
-        { label: 'Default (ask for permissions)', value: undefined },
-        { label: 'Accept edits', value: 'acceptEdits' },
-        { label: 'Plan', value: 'plan' },
-        { label: 'Bypass permissions', value: 'bypassPermissions' },
-      ]);
-      if (permissionMode === null) return;
+      const worktree = await pickWorktreeChoice(cwd);
+      if (worktree === null) return;
       try {
-        const params: { cwd: string; model?: string; permissionMode?: string } = { cwd };
-        if (model !== undefined) params.model = model;
-        if (permissionMode !== undefined) params.permissionMode = permissionMode;
+        const params: { cwd: string; worktree?: boolean } = { cwd };
+        if (worktree) params.worktree = true;
         const { session } = await client.call('sessions.create', params);
         tree.upsert(session);
         await panels?.open(session.sessionId);
@@ -157,20 +144,30 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 }
 
-/** Folder for a new session: workspace folders first, or a directory picker. */
-async function pickSessionCwd(): Promise<string | undefined> {
-  const folders = vscode.workspace.workspaceFolders ?? [];
-  const browseItem = { label: '$(folder-opened) Browse…', description: 'pick any directory' };
-  const items = [
-    ...folders.map((f) => ({ label: f.name, description: f.uri.fsPath })),
+const RECENT_PROJECT_LIMIT = 15;
+
+/** Project for a new session: recent projects (activity-sorted), or browse anywhere. */
+async function pickSessionCwd(client: DaemonClient): Promise<string | undefined> {
+  const browseItem: vscode.QuickPickItem = {
+    label: '$(folder-opened) Open other folder…',
+    alwaysShow: true,
+  };
+  let recents: { rootPath: string; name: string }[] = [];
+  try {
+    recents = (await client.call('projects.list', {})).slice(0, RECENT_PROJECT_LIMIT);
+  } catch {
+    // Daemon hiccup: browse still works.
+  }
+  const items: vscode.QuickPickItem[] = [
+    ...recents.map((p) => ({ label: p.name, description: p.rootPath })),
     browseItem,
   ];
-  const choice =
-    items.length === 1
-      ? browseItem
-      : await vscode.window.showQuickPick(items, { placeHolder: 'Working directory for the new session' });
+  const choice = await vscode.window.showQuickPick(items, {
+    placeHolder: 'Project for the new session',
+    matchOnDescription: true,
+  });
   if (choice === undefined) return undefined;
-  if (choice !== browseItem && choice.description !== undefined) return choice.description;
+  if (choice !== browseItem) return choice.description;
   const picked = await vscode.window.showOpenDialog({
     canSelectFiles: false,
     canSelectFolders: true,
@@ -180,17 +177,26 @@ async function pickSessionCwd(): Promise<string | undefined> {
   return picked?.[0]?.fsPath;
 }
 
-/** QuickPick over label/value pairs; null = cancelled, undefined = "Default". */
-async function pickFromList(
-  placeHolder: string,
-  options: { label: string; value: string | undefined }[],
-): Promise<string | undefined | null> {
+/**
+ * Main checkout or a new worktree; skipped (main checkout) for non-git folders.
+ * Returns null on cancel. Later this becomes a per-project always/never/ask
+ * preference.
+ */
+async function pickWorktreeChoice(cwd: string): Promise<boolean | null> {
+  if (!existsSync(join(cwd, '.git'))) return false;
   const choice = await vscode.window.showQuickPick(
-    options.map((o) => ({ label: o.label })),
-    { placeHolder },
+    [
+      { label: '$(repo) Main checkout', description: cwd, worktree: false },
+      {
+        label: '$(git-branch) New worktree',
+        description: 'isolated checkout under .claude/worktrees',
+        worktree: true,
+      },
+    ],
+    { placeHolder: 'Where should this session work?' },
   );
   if (choice === undefined) return null;
-  return options.find((o) => o.label === choice.label)?.value;
+  return choice.worktree;
 }
 
 export function deactivate(): void {

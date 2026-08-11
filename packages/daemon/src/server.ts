@@ -26,6 +26,7 @@ import { SessionService } from './sessions.js';
 import { SessionFeed } from './feed.js';
 import { listCommands } from './commands.js';
 import { listFileHistoryVersions, readFileHistoryVersion } from './file-history.js';
+import { createWorktree, type WorktreeInfo } from './worktree.js';
 import { Observer } from './observer.js';
 import { ClaudeSdkRunner } from './runners/claude-sdk.js';
 import type { Runner, RunnerStartOptions, RunnerStatus } from './runners/runner.js';
@@ -404,21 +405,35 @@ export class DaemonServer {
     if (!cwdIsDir) {
       throw new RpcError(RpcErrorCodes.InternalError, `cwd is not a directory: ${params.cwd}`);
     }
+    let cwd = params.cwd;
+    let worktree: WorktreeInfo | undefined;
+    if (params.worktree === true) {
+      try {
+        worktree = await createWorktree(params.cwd);
+      } catch (error) {
+        throw new RpcError(RpcErrorCodes.InternalError, `worktree creation failed: ${String(error)}`);
+      }
+      cwd = worktree.path;
+    }
     const sessionId = randomUUID();
     const session: Session = {
       sessionId,
-      project: { rootPath: params.cwd, name: basename(params.cwd) },
+      project: { rootPath: cwd, name: basename(cwd) },
       title: 'New session',
       status: 'idle',
       liveness: 'attached',
       origin: 'vsagent',
       lastActivityAt: new Date().toISOString(),
-      transcriptPath: transcriptPathFor(this.env.claudeDir, params.cwd, sessionId),
+      transcriptPath: transcriptPathFor(this.env.claudeDir, cwd, sessionId),
     };
+    if (worktree !== undefined) {
+      session.worktreePath = worktree.path;
+      session.gitBranch = worktree.branch;
+    }
     if (params.model !== undefined) session.model = params.model;
     this.created.set(sessionId, session);
 
-    const start: RunnerStartOptions = { sessionId, cwd: params.cwd, fresh: true };
+    const start: RunnerStartOptions = { sessionId, cwd, fresh: true };
     if (params.model !== undefined) start.model = params.model;
     if (params.permissionMode !== undefined) start.permissionMode = params.permissionMode;
     try {
