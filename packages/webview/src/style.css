@@ -212,6 +212,11 @@ pre.stderr { color: var(--vscode-errorForeground); }
   text-decoration: none;
 }
 
+.file-link-row .open-diff {
+  margin-left: 0.75em;
+  opacity: 0.85;
+}
+
 .compaction > summary {
   justify-content: center;
   color: var(--vscode-descriptionForeground);

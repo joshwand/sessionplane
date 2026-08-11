@@ -21,6 +21,18 @@ export interface RpcRequestMap {
   'sessions.send': { params: { sessionId: string; text: string }; result: { ok: true } };
   'sessions.interrupt': { params: { sessionId: string }; result: { ok: true } };
   'permissions.respond': { params: PermissionResponse; result: { ok: true } };
+  /**
+   * Pre-edit backups CC kept for a file in this session
+   * (~/.claude/file-history), newest last. mtime is the backup write time.
+   */
+  'fileHistory.versions': {
+    params: { sessionId: string; filePath: string };
+    result: { versions: { version: number; mtime: string }[] };
+  };
+  'fileHistory.read': {
+    params: { sessionId: string; filePath: string; version: number };
+    result: { content: string };
+  };
   /** Slash commands available for a project (built-ins + user + project commands/skills). */
   'commands.list': {
     params: { projectPath?: string };

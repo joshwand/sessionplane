@@ -111,6 +111,25 @@ function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.
             >
               {filePath}
             </a>
+            {patch !== undefined && patch.length > 0 && (
+              <a
+                href="#"
+                className="open-diff"
+                onClick={(e) => {
+                  e.preventDefault();
+                  const message: {
+                    type: 'openDiff';
+                    path: string;
+                    toolUseId: string;
+                    timestamp?: string;
+                  } = { type: 'openDiff', path: filePath, toolUseId: item.id };
+                  if (item.timestamp !== undefined) message.timestamp = item.timestamp;
+                  vscodeApi().postMessage(message);
+                }}
+              >
+                open diff
+              </a>
+            )}
           </div>
         )}
         {patch !== undefined && patch.length > 0 && <DiffView hunks={patch} />}

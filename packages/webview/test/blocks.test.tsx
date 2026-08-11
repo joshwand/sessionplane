@@ -58,6 +58,37 @@ describe('ChatItemView', () => {
     expect(container.querySelector('.file-link-row a')?.textContent).toBe('/x/y.ts');
   });
 
+  it('posts openDiff with path, toolUseId, and timestamp from the open diff link', () => {
+    const posted: unknown[] = [];
+    (globalThis as { acquireVsCodeApi?: unknown }).acquireVsCodeApi = () => ({
+      postMessage: (m: unknown) => posted.push(m),
+    });
+    const item: ChatItem = {
+      kind: 'tool',
+      id: 'toolu_diff',
+      name: 'Edit',
+      input: { file_path: '/x/y.ts' },
+      status: 'ok',
+      timestamp: '2026-08-01T00:00:05.000Z',
+      file: {
+        filePath: '/x/y.ts',
+        structuredPatch: [
+          { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] },
+        ],
+      },
+    };
+    const { container } = render(<ChatItemView item={item} />);
+    const link = container.querySelector<HTMLAnchorElement>('.file-link-row .open-diff');
+    expect(link?.textContent).toBe('open diff');
+    link?.click();
+    expect(posted).toContainEqual({
+      type: 'openDiff',
+      path: '/x/y.ts',
+      toolUseId: 'toolu_diff',
+      timestamp: '2026-08-01T00:00:05.000Z',
+    });
+  });
+
   it('renders thinking collapsed with first line in summary', () => {
     const item: ChatItem = { kind: 'thinking', id: 'th1', text: 'first line\nsecond line' };
     const { container } = render(<ChatItemView item={item} />);

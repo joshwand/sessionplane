@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 
 import { ChatPanels } from './chat-panel.js';
 import { DaemonClient } from './daemon-client.js';
+import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-diff.js';
 import { SessionsTreeProvider } from './tree.js';
 
 let client: DaemonClient | undefined;
@@ -90,6 +91,12 @@ export function activate(context: vscode.ExtensionContext): void {
     },
   });
   panels = new ChatPanels(context, client, (m) => output.appendLine(m));
+  context.subscriptions.push(
+    vscode.workspace.registerTextDocumentContentProvider(
+      FILE_HISTORY_SCHEME,
+      new FileHistoryContentProvider(client),
+    ),
+  );
   context.subscriptions.push({ dispose: () => client?.dispose() }, { dispose: () => panels?.disposeAll() });
 
   context.subscriptions.push(

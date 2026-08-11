@@ -35,7 +35,7 @@ export type ViewMessage =
   | { type: 'respondPermission'; requestId: string; behavior: 'allow' | 'deny'; message?: string }
   | { type: 'queryFiles'; query: string }
   | { type: 'openFile'; path: string; line?: number }
-  | { type: 'openDiff'; path: string; toolUseId: string };
+  | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string };
 
 interface VsCodeApi {
   postMessage(message: ViewMessage): void;

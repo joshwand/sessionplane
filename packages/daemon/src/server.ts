@@ -21,6 +21,7 @@ import type { Session, SessionStatus } from '@vsagent/protocol';
 import { SessionService } from './sessions.js';
 import { SessionFeed } from './feed.js';
 import { listCommands } from './commands.js';
+import { listFileHistoryVersions, readFileHistoryVersion } from './file-history.js';
 import { Observer } from './observer.js';
 import { ClaudeSdkRunner } from './runners/claude-sdk.js';
 import type { Runner, RunnerStatus } from './runners/runner.js';
@@ -281,6 +282,27 @@ export class DaemonServer {
           );
         }
         return { ok: true };
+      }
+      case 'fileHistory.versions': {
+        const p = params as RpcRequestMap['fileHistory.versions']['params'];
+        const versions = await listFileHistoryVersions(this.env.claudeDir, p.sessionId, p.filePath);
+        return { versions };
+      }
+      case 'fileHistory.read': {
+        const p = params as RpcRequestMap['fileHistory.read']['params'];
+        const content = await readFileHistoryVersion(
+          this.env.claudeDir,
+          p.sessionId,
+          p.filePath,
+          p.version,
+        );
+        if (content === undefined) {
+          throw new RpcError(
+            RpcErrorCodes.SessionNotFound,
+            `no file-history backup v${p.version} for ${p.filePath} in session ${p.sessionId}`,
+          );
+        }
+        return { content };
       }
       case 'commands.list': {
         const p = params as RpcRequestMap['commands.list']['params'];

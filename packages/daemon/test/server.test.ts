@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ChatItem, Session } from '@vsagent/protocol';
 
 import { DaemonServer } from '../src/server.js';
+import { backupHashForPath } from '../src/file-history.js';
 import type { DaemonEnv } from '../src/env.js';
 
 const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-daemon-'));
@@ -245,6 +246,42 @@ describe('DaemonServer', () => {
       sessionId: SESSION_B,
     });
     expect(snapshot.items.length).toBeGreaterThan(10);
+    client.close();
+  });
+
+  it('lists and reads file-history backups for a session', async () => {
+    const editedFile = '/Users/test/projects/alpha/src/widget.ts';
+    const historyDir = join(claudeDir, 'file-history', SESSION_A);
+    mkdirSync(historyDir, { recursive: true });
+    const hash = backupHashForPath(editedFile);
+    writeFileSync(join(historyDir, `${hash}@v1`), 'original contents\n');
+    writeFileSync(join(historyDir, `${hash}@v2`), 'after first edit\n');
+    // A backup of some other file must not leak into this file's versions.
+    writeFileSync(join(historyDir, `${backupHashForPath('/other/file.ts')}@v1`), 'other\n');
+
+    const client = await connect();
+    const { versions } = await client.call<{ versions: { version: number; mtime: string }[] }>(
+      'fileHistory.versions',
+      { sessionId: SESSION_A, filePath: editedFile },
+    );
+    expect(versions.map((v) => v.version)).toEqual([1, 2]);
+
+    const v1 = await client.call<{ content: string }>('fileHistory.read', {
+      sessionId: SESSION_A,
+      filePath: editedFile,
+      version: 1,
+    });
+    expect(v1.content).toBe('original contents\n');
+
+    await expect(
+      client.call('fileHistory.read', { sessionId: SESSION_A, filePath: editedFile, version: 9 }),
+    ).rejects.toThrow(/no file-history backup/);
+
+    const empty = await client.call<{ versions: unknown[] }>('fileHistory.versions', {
+      sessionId: SESSION_B,
+      filePath: editedFile,
+    });
+    expect(empty.versions).toEqual([]);
     client.close();
   });
 });

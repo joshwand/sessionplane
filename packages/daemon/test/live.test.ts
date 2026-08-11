@@ -130,4 +130,95 @@ describeLive('live SDK runner (production daemon)', () => {
     },
     180_000,
   );
+
+  it(
+    'runs a permission round-trip: Bash tool call is held, approved via RPC, then executes',
+    async () => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/rpc?token=${token}`);
+      await new Promise<void>((resolve, reject) => {
+        socket.once('open', resolve);
+        socket.once('error', reject);
+      });
+      const notifications: { method: string; params: Record<string, unknown> }[] = [];
+      let nextId = 1;
+      const pending = new Map<number, (v: { result?: unknown; error?: { message: string } }) => void>();
+      socket.on('message', (data) => {
+        const m = JSON.parse(String(data));
+        if (m.id !== undefined) pending.get(m.id)?.(m);
+        else notifications.push({ method: m.method, params: m.params });
+      });
+      const call = async <T>(method: string, params: unknown): Promise<T> => {
+        const id = nextId++;
+        socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+        const response = await new Promise<{ result?: unknown; error?: { message: string } }>(
+          (resolve) => pending.set(id, resolve),
+        );
+        if (response.error) throw new Error(response.error.message);
+        return response.result as T;
+      };
+
+      await call('sessions.subscribe', { sessionId });
+      await call('sessions.resume', { sessionId });
+      // perl is not in typical Bash allowlists, so under default permission
+      // mode this must reach canUseTool rather than auto-approving.
+      await call('sessions.send', {
+        sessionId,
+        text:
+          'Use the Bash tool to run exactly this command and nothing else: ' +
+          `perl -e 'print "PERM-PROOF\\n"'`,
+      });
+
+      type PermissionRequestParams = {
+        request: { sessionId: string; requestId: string; toolName: string; input: unknown };
+      };
+      const findRequest = (): PermissionRequestParams['request'] | undefined =>
+        (
+          notifications.find((n) => n.method === 'permission.request')?.params as
+            | PermissionRequestParams
+            | undefined
+        )?.request;
+
+      const requestDeadline = Date.now() + 120_000;
+      while (Date.now() < requestDeadline && findRequest() === undefined) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      const request = findRequest();
+      expect(request).toBeDefined();
+      if (request === undefined) return;
+      expect(request.sessionId).toBe(sessionId);
+      expect(request.toolName).toBe('Bash');
+      expect(JSON.stringify(request.input)).toContain('PERM-PROOF');
+
+      await call('permissions.respond', {
+        sessionId,
+        requestId: request.requestId,
+        behavior: 'allow',
+      });
+
+      const resolvedAndRan = (): boolean =>
+        notifications.some((n) => n.method === 'permission.resolved') &&
+        notifications.some(
+          (n) =>
+            (n.method === 'chat.append' || n.method === 'chat.replace') &&
+            JSON.stringify(n.params).includes('PERM-PROOF') &&
+            JSON.stringify(n.params).includes('tool'),
+        );
+      const runDeadline = Date.now() + 120_000;
+      while (Date.now() < runDeadline && !resolvedAndRan()) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      expect(notifications.some((n) => n.method === 'permission.resolved')).toBe(true);
+      // The approved tool actually ran: its result (containing the marker
+      // output) landed in the transcript feed.
+      const toolItems = notifications
+        .filter((n) => n.method === 'chat.append' || n.method === 'chat.replace')
+        .map((n) => (n.params as { item?: { kind?: string } }).item)
+        .filter((item): item is { kind?: string } => item !== undefined)
+        .filter((item) => item.kind === 'tool');
+      expect(JSON.stringify(toolItems)).toContain('PERM-PROOF');
+
+      socket.close();
+    },
+    240_000,
+  );
 });

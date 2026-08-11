@@ -11,6 +11,7 @@ import * as vscode from 'vscode';
 import type { ChatItem, Session } from '@vsagent/protocol';
 
 import type { DaemonClient } from './daemon-client.js';
+import { openFileHistoryDiff } from './file-history-diff.js';
 
 type ViewMessage =
   | { type: 'ready' }
@@ -19,7 +20,7 @@ type ViewMessage =
   | { type: 'respondPermission'; requestId: string; behavior: 'allow' | 'deny'; message?: string }
   | { type: 'queryFiles'; query: string }
   | { type: 'openFile'; path: string; line?: number }
-  | { type: 'openDiff'; path: string; toolUseId: string };
+  | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string };
 
 export class ChatPanels {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
@@ -180,7 +181,7 @@ export class ChatPanels {
         await this.openFile(message.path, message.line);
         break;
       case 'openDiff':
-        await this.openFile(message.path);
+        await this.openDiff(sessionId, message.path, message.timestamp);
         break;
     }
   }
@@ -237,6 +238,24 @@ export class ChatPanels {
       void panel.webview.postMessage({ type: 'fileSuggestions', query, files });
     } catch (error) {
       this.log(`file query failed: ${String(error)}`);
+    }
+  }
+
+  private async openDiff(
+    sessionId: string,
+    path: string,
+    timestamp: string | undefined,
+  ): Promise<void> {
+    try {
+      const opened = await openFileHistoryDiff(this.client, sessionId, path, timestamp);
+      if (!opened) {
+        // No backups for this file (history pruned, or the edit never ran);
+        // fall back to just opening the file.
+        await this.openFile(path);
+      }
+    } catch (error) {
+      this.log(`open diff failed for ${path}: ${String(error)}`);
+      await this.openFile(path);
     }
   }
 
