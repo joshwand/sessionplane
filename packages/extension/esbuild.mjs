@@ -20,6 +20,18 @@ for (const asset of ['main.js', 'main.css', 'main.js.map']) {
   }
 }
 
+// Test-suite bundle for @vscode/test-electron.
+await esbuild.build({
+  entryPoints: ['src/test/suite.ts'],
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  target: 'node20',
+  outfile: 'dist/test-suite.js',
+  external: ['vscode'],
+  sourcemap: true,
+});
+
 const ctx = await esbuild.context({
   entryPoints: ['src/extension.ts'],
   bundle: true,
