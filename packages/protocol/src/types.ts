@@ -1,0 +1,144 @@
+// Core domain types shared by daemon, extension, and webview.
+// This package must stay free of Node and VS Code imports.
+
+export interface ProjectRef {
+  /** Real absolute path of the project root (never the mangled ~/.claude dir name). */
+  rootPath: string;
+  /** Display name, usually the basename of rootPath. */
+  name: string;
+}
+
+export type SessionStatus =
+  | 'running' // a turn is in flight
+  | 'needs-input' // permission request pending or agent asked a question
+  | 'idle' // live process waiting for a prompt
+  | 'done' // no live process; conversation ended normally
+  | 'error' // job failed, crash detected, or auth required
+  | 'unknown';
+
+/** Who owns the live process for this session, if any. */
+export type SessionOrigin = 'vsagent' | 'external';
+
+export type SessionLiveness =
+  | 'attached' // we host an SDK runner for it
+  | 'observed' // a process outside our daemon is running it
+  | 'cold'; // no live process
+
+export interface ContextUsage {
+  usedTokens: number;
+  maxTokens?: number;
+}
+
+export interface Session {
+  sessionId: string;
+  project: ProjectRef;
+  title: string;
+  status: SessionStatus;
+  origin?: SessionOrigin;
+  liveness: SessionLiveness;
+  model?: string;
+  gitBranch?: string;
+  worktreePath?: string;
+  /** ISO timestamp of last transcript activity. */
+  lastActivityAt: string;
+  contextUsage?: ContextUsage;
+  /** Best-effort fork lineage. */
+  parentSessionId?: string;
+  /** The question or need blocking the session, when status is needs-input. */
+  needs?: string;
+  /** Path to the transcript file backing this session. */
+  transcriptPath: string;
+}
+
+// ---------------------------------------------------------------------------
+// ChatItem: the rendering unit. The daemon reduces transcript lines / SDK
+// events into these; the webview never parses raw JSONL.
+// ---------------------------------------------------------------------------
+
+export interface DiffHunk {
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  lines: string[];
+}
+
+export interface ToolResultView {
+  text?: string;
+  stdout?: string;
+  stderr?: string;
+  isError?: boolean;
+  /** Path to spilled full output when too large to inline. */
+  persistedOutputPath?: string;
+}
+
+export interface ToolFileView {
+  /** Absolute path of the file this tool touched, when known. */
+  filePath?: string;
+  /** Structured diff for Edit/Write tools, straight from toolUseResult.structuredPatch. */
+  structuredPatch?: DiffHunk[];
+}
+
+export type ChatItem =
+  | { kind: 'user'; id: string; text: string; timestamp?: string }
+  | { kind: 'assistant-text'; id: string; text: string; model?: string; timestamp?: string }
+  | { kind: 'thinking'; id: string; text: string; timestamp?: string }
+  | {
+      kind: 'tool';
+      id: string; // toolUseId
+      name: string;
+      input: unknown;
+      status: 'pending' | 'ok' | 'error';
+      result?: ToolResultView;
+      file?: ToolFileView;
+      timestamp?: string;
+    }
+  | {
+      kind: 'subagent';
+      id: string; // toolUseId of the Task call
+      agentType: string;
+      description: string;
+      model?: string;
+      status: 'pending' | 'ok' | 'error';
+      items: ChatItem[];
+      timestamp?: string;
+    }
+  | { kind: 'compaction'; id: string; summary: string; timestamp?: string }
+  | { kind: 'system'; id: string; subtype?: string; text: string; timestamp?: string }
+  | {
+      kind: 'permission-request';
+      id: string; // requestId
+      toolName: string;
+      input: unknown;
+      timestamp?: string;
+    };
+
+export type ChatItemKind = ChatItem['kind'];
+
+// ---------------------------------------------------------------------------
+// Daemon status
+// ---------------------------------------------------------------------------
+
+export interface DaemonStatus {
+  version: string;
+  pid: number;
+  /** Set when Claude Code reports auth_required — background work will stall. */
+  authRequired?: boolean;
+}
+
+export interface PermissionRequestPayload {
+  sessionId: string;
+  requestId: string;
+  toolName: string;
+  input: unknown;
+}
+
+export type PermissionBehavior = 'allow' | 'deny';
+
+export interface PermissionResponse {
+  sessionId: string;
+  requestId: string;
+  behavior: PermissionBehavior;
+  updatedInput?: unknown;
+  message?: string;
+}

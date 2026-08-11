@@ -1,0 +1,32 @@
+// Server -> client notifications. Every event carries a monotonically increasing
+// per-connection seq so clients can detect gaps and resubscribe.
+
+import type { ChatItem, DaemonStatus, PermissionRequestPayload, Session } from './types.js';
+
+export interface EventEnvelope<T extends EventName = EventName> {
+  jsonrpc: '2.0';
+  method: T;
+  params: EventMap[T] & { seq: number };
+}
+
+export interface EventMap {
+  'session.updated': { session: Session };
+  'session.removed': { sessionId: string };
+  /** A complete new item appended to the conversation. */
+  'chat.append': { sessionId: string; item: ChatItem; cursor: string };
+  /** Streaming text growth on an existing item (assistant text or thinking). */
+  'chat.delta': {
+    sessionId: string;
+    itemId: string;
+    channel: 'text' | 'thinking';
+    textDelta: string;
+    cursor: string;
+  };
+  /** Authoritative replacement of an item (tool result arrived, subagent finished, delta coalescing fallback). */
+  'chat.replace': { sessionId: string; item: ChatItem; cursor: string };
+  'permission.request': { request: PermissionRequestPayload };
+  'permission.resolved': { sessionId: string; requestId: string };
+  'daemon.status': { status: DaemonStatus };
+}
+
+export type EventName = keyof EventMap;

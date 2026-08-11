@@ -1,0 +1,113 @@
+// The uuid/parentUuid chain in a transcript forms a tree: rewinds and branch
+// edits create multiple children under one parent. Rendering "the" conversation
+// means picking the active leaf and walking back to the root.
+
+import type { ParsedLine } from './parser.js';
+
+/** Any parsed line that participates in the message tree (has a uuid). */
+export type RecordLine = Extract<
+  ParsedLine,
+  { kind: 'assistant' | 'user' | 'attachment' | 'progress' | 'system' }
+>;
+
+export interface TranscriptTree {
+  byUuid: Map<string, RecordLine>;
+  children: Map<string, string[]>; // parentUuid -> child uuids in file order
+  roots: string[]; // uuids with parentUuid null/absent, in file order
+  /** leafUuid from the last `last-prompt` marker seen, if any. */
+  markedLeaf?: string;
+  /** uuid of the last record in file order (fallback leaf). */
+  lastRecordUuid?: string;
+}
+
+export function buildTree(lines: Iterable<ParsedLine>): TranscriptTree {
+  const byUuid = new Map<string, RecordLine>();
+  const children = new Map<string, string[]>();
+  const roots: string[] = [];
+  let markedLeaf: string | undefined;
+  let lastRecordUuid: string | undefined;
+
+  for (const parsed of lines) {
+    if (parsed.kind === 'marker') {
+      if (parsed.line.type === 'last-prompt' && typeof parsed.line['leafUuid'] === 'string') {
+        markedLeaf = parsed.line['leafUuid'] as string;
+      }
+      continue;
+    }
+    if (
+      parsed.kind !== 'assistant' &&
+      parsed.kind !== 'user' &&
+      parsed.kind !== 'attachment' &&
+      parsed.kind !== 'progress' &&
+      parsed.kind !== 'system'
+    ) {
+      continue;
+    }
+    const uuid = parsed.line.uuid;
+    if (typeof uuid !== 'string') continue;
+    // Forked transcripts can repeat uuids (copied history); first occurrence wins,
+    // later duplicates are the same content re-written with a new sessionId.
+    if (!byUuid.has(uuid)) {
+      byUuid.set(uuid, parsed);
+      const parent = parsed.line.parentUuid;
+      if (typeof parent === 'string') {
+        const list = children.get(parent);
+        if (list) list.push(uuid);
+        else children.set(parent, [uuid]);
+      } else {
+        roots.push(uuid);
+      }
+    }
+    lastRecordUuid = uuid;
+  }
+
+  const tree: TranscriptTree = { byUuid, children, roots };
+  if (markedLeaf !== undefined) tree.markedLeaf = markedLeaf;
+  if (lastRecordUuid !== undefined) tree.lastRecordUuid = lastRecordUuid;
+  return tree;
+}
+
+/**
+ * Resolve the active leaf: prefer the marked leaf when it exists in the tree,
+ * otherwise the last record in file order.
+ */
+export function activeLeaf(tree: TranscriptTree): string | undefined {
+  if (tree.markedLeaf !== undefined && tree.byUuid.has(tree.markedLeaf)) return tree.markedLeaf;
+  return tree.lastRecordUuid;
+}
+
+/**
+ * Walk from a leaf back to its root and return the chain in chronological
+ * (root-first) order. Cycles (which should never occur) are guarded against.
+ */
+export function chainToRoot(tree: TranscriptTree, leafUuid: string): RecordLine[] {
+  const chain: RecordLine[] = [];
+  const seen = new Set<string>();
+  let current: string | undefined = leafUuid;
+  while (current !== undefined && !seen.has(current)) {
+    seen.add(current);
+    const record = tree.byUuid.get(current);
+    if (!record) break;
+    chain.push(record);
+    const parent = record.line.parentUuid;
+    current = typeof parent === 'string' ? parent : undefined;
+  }
+  chain.reverse();
+  return chain;
+}
+
+/** The active conversation path for rendering. */
+export function activeChain(tree: TranscriptTree): RecordLine[] {
+  const leaf = activeLeaf(tree);
+  if (leaf === undefined) return [];
+  return chainToRoot(tree, leaf);
+}
+
+/** Uuids that have more than one child — branch/fork points. */
+export function forkPoints(tree: TranscriptTree): string[] {
+  const out: string[] = [];
+  for (const [parent, kids] of tree.children) {
+    if (kids.length > 1) out.push(parent);
+  }
+  return out;
+}

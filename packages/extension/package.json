@@ -1,0 +1,61 @@
+{
+  "name": "vsagent",
+  "displayName": "vsagent",
+  "description": "Manage coding-agent sessions (Claude Code and friends) from VS Code",
+  "version": "0.0.1",
+  "private": true,
+  "publisher": "joshwand",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": ["AI", "Other"],
+  "activationEvents": [],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "vsagent",
+          "title": "Agent Sessions",
+          "icon": "media/activity-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "vsagent": [
+        {
+          "id": "vsagent.sessions",
+          "name": "Sessions",
+          "icon": "media/activity-icon.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "vsagent.refreshSessions",
+        "title": "vsagent: Refresh Sessions",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "vsagent.refreshSessions",
+          "when": "view == vsagent.sessions",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -b && node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@vsagent/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.95.0"
+  }
+}
