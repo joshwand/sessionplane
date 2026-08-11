@@ -1,29 +1,99 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
 import * as vscode from 'vscode';
 
-class SessionsProvider implements vscode.TreeDataProvider<string> {
-  private readonly changeEmitter = new vscode.EventEmitter<string | undefined>();
-  readonly onDidChangeTreeData = this.changeEmitter.event;
+import { DaemonClient } from './daemon-client.js';
+import { SessionsTreeProvider } from './tree.js';
 
-  getTreeItem(element: string): vscode.TreeItem {
-    return new vscode.TreeItem(element);
-  }
+let client: DaemonClient | undefined;
 
-  getChildren(element?: string): string[] {
-    if (element) return [];
-    return [];
-  }
-
-  refresh(): void {
-    this.changeEmitter.fire(undefined);
-  }
+function findDaemonScript(context: vscode.ExtensionContext): string | undefined {
+  const candidates = [
+    context.asAbsolutePath(join('dist', 'daemon.mjs')),
+    // Monorepo dev layout: sibling daemon package.
+    context.asAbsolutePath(join('..', 'daemon', 'dist', 'daemon.js')),
+  ];
+  return candidates.find((p) => existsSync(p));
 }
 
 export function activate(context: vscode.ExtensionContext): void {
-  const provider = new SessionsProvider();
+  const output = vscode.window.createOutputChannel('vsagent');
+  const tree = new SessionsTreeProvider();
   context.subscriptions.push(
-    vscode.window.registerTreeDataProvider('vsagent.sessions', provider),
-    vscode.commands.registerCommand('vsagent.refreshSessions', () => provider.refresh()),
+    vscode.window.registerTreeDataProvider('vsagent.sessions', tree),
+    output,
   );
+
+  const daemonScriptPath = findDaemonScript(context);
+  if (daemonScriptPath === undefined) {
+    tree.setMessage('daemon bundle missing — run pnpm build');
+    output.appendLine('no daemon.js found; built the daemon package?');
+    return;
+  }
+
+  const refresh = async (): Promise<void> => {
+    if (client === undefined || !client.connected) return;
+    try {
+      const [sessions, status] = await Promise.all([
+        client.call('sessions.list', {}),
+        client.call('daemon.status', {}),
+      ]);
+      tree.setSessions(sessions);
+      if (status.authRequired === true) {
+        void vscode.window.showWarningMessage(
+          'Claude Code needs re-authentication — background sessions will stall. Run `claude` in a terminal to log in.',
+        );
+      }
+    } catch (error) {
+      output.appendLine(`refresh failed: ${String(error)}`);
+    }
+  };
+
+  client = new DaemonClient({
+    daemonScriptPath,
+    log: (m) => output.appendLine(m),
+    onStateChange: (state) => {
+      output.appendLine(`daemon: ${state}`);
+      if (state === 'connected') void refresh();
+      else if (state === 'disconnected') tree.setMessage('Reconnecting to daemon…');
+    },
+    onEvent: (method, params) => {
+      if (method === 'session.updated') {
+        tree.upsert((params as { session: never }).session);
+      }
+    },
+  });
+  context.subscriptions.push({ dispose: () => client?.dispose() });
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('vsagent.refreshSessions', () => void refresh()),
+    vscode.commands.registerCommand('vsagent.openChat', (sessionId: string) => {
+      // Chat panel arrives with the webview milestone; deep-link the transcript for now.
+      void vscode.window.showInformationMessage(`Chat UI coming next (session ${sessionId})`);
+    }),
+    vscode.commands.registerCommand('vsagent.revealTranscript', async (node: unknown) => {
+      const session = (node as { session?: { transcriptPath?: string } })?.session;
+      if (session?.transcriptPath !== undefined) {
+        const doc = await vscode.workspace.openTextDocument(session.transcriptPath);
+        await vscode.window.showTextDocument(doc, { preview: true });
+      }
+    }),
+    vscode.commands.registerCommand('vsagent.copySessionId', (node: unknown) => {
+      const session = (node as { session?: { sessionId?: string } })?.session;
+      if (session?.sessionId !== undefined) {
+        void vscode.env.clipboard.writeText(session.sessionId);
+      }
+    }),
+  );
+
+  void client.connect().catch((error) => {
+    tree.setMessage('Could not start daemon — see vsagent output');
+    output.appendLine(`connect failed: ${String(error)}`);
+  });
 }
 
-export function deactivate(): void {}
+export function deactivate(): void {
+  client?.dispose();
+  client = undefined;
+}

@@ -8,7 +8,10 @@
   "engines": {
     "vscode": "^1.95.0"
   },
-  "categories": ["AI", "Other"],
+  "categories": [
+    "AI",
+    "Other"
+  ],
   "activationEvents": [],
   "main": "./dist/extension.js",
   "contributes": {
@@ -35,6 +38,14 @@
         "command": "vsagent.refreshSessions",
         "title": "vsagent: Refresh Sessions",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "vsagent.revealTranscript",
+        "title": "Reveal Transcript"
+      },
+      {
+        "command": "vsagent.copySessionId",
+        "title": "Copy Session ID"
       }
     ],
     "menus": {
@@ -43,6 +54,16 @@
           "command": "vsagent.refreshSessions",
           "when": "view == vsagent.sessions",
           "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "vsagent.revealTranscript",
+          "when": "view == vsagent.sessions && viewItem == session"
+        },
+        {
+          "command": "vsagent.copySessionId",
+          "when": "view == vsagent.sessions && viewItem == session"
         }
       ]
     }
@@ -53,9 +74,12 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@vsagent/protocol": "workspace:*"
+    "@vsagent/protocol": "workspace:*",
+    "ws": "^8.21.3"
   },
   "devDependencies": {
-    "@types/vscode": "^1.95.0"
+    "@types/vscode": "^1.95.0",
+    "@types/ws": "^8.18.1",
+    "@vsagent/daemon": "workspace:*"
   }
 }

@@ -1,6 +1,15 @@
 import esbuild from 'esbuild';
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 
 const watch = process.argv.includes('--watch');
+
+// Ship the daemon bundle inside the extension so one artifact installs everything.
+const daemonBundle = new URL('../daemon/dist/daemon.js', import.meta.url).pathname;
+if (existsSync(daemonBundle)) {
+  mkdirSync('dist', { recursive: true });
+  // .mjs so node treats the ESM bundle correctly regardless of package type.
+  copyFileSync(daemonBundle, 'dist/daemon.mjs');
+}
 
 const ctx = await esbuild.context({
   entryPoints: ['src/extension.ts'],
