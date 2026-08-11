@@ -6,9 +6,22 @@
       "type": "extensionHost",
       "request": "launch",
       "args": [
+        "--disable-extensions",
         "--extensionDevelopmentPath=${workspaceFolder}/packages/extension"
       ],
       "outFiles": ["${workspaceFolder}/packages/extension/dist/**/*.js"],
+      "sourceMaps": true
+    },
+    {
+      "name": "Run Extension (with build)",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": [
+        "--disable-extensions",
+        "--extensionDevelopmentPath=${workspaceFolder}/packages/extension"
+      ],
+      "outFiles": ["${workspaceFolder}/packages/extension/dist/**/*.js"],
+      "sourceMaps": true,
       "preLaunchTask": "build"
     }
   ]

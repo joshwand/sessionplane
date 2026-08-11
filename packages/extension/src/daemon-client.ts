@@ -90,10 +90,16 @@ export class DaemonClient {
   }
 
   private async spawnDaemon(): Promise<void> {
+    // Scrub debugger/electron env: when the extension host runs under js-debug,
+    // NODE_OPTIONS carries its bootloader, which would instrument (and can
+    // wedge) the detached daemon.
+    const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
+    delete env['NODE_OPTIONS'];
+    delete env['VSCODE_INSPECTOR_OPTIONS'];
     const child = spawn(process.execPath, [this.options.daemonScriptPath], {
       detached: true,
       stdio: 'ignore',
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      env,
     });
     child.unref();
   }
