@@ -344,18 +344,7 @@ export class DaemonServer {
         // A finished turn changes title/context; refresh list caches lazily.
         this.sessions.invalidate();
       },
-      onDelta: (channel, textDelta) => {
-        for (const connection of this.connections) {
-          if (!connection.subscriptions.has(sessionId)) continue;
-          this.notify(connection, 'chat.delta', {
-            sessionId,
-            itemId: `live:${sessionId}`,
-            channel,
-            textDelta,
-            cursor: String(Date.now()),
-          });
-        }
-      },
+      onDelta: (channel, textDelta) => this.bufferDelta(sessionId, channel, textDelta),
       onPermissionRequest: (request) => {
         for (const connection of this.connections) {
           this.notify(connection, 'permission.request', {
@@ -384,6 +373,39 @@ export class DaemonServer {
     }
     await this.broadcastSessionStatus(sessionId, 'idle');
     return { ok: true };
+  }
+
+  private readonly deltaBuffers = new Map<string, { text: string; thinking: string }>();
+  private deltaFlushTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Coalesce streaming deltas on a short timer so bursts don't flood the WS. */
+  private bufferDelta(sessionId: string, channel: 'text' | 'thinking', textDelta: string): void {
+    let buffer = this.deltaBuffers.get(sessionId);
+    if (buffer === undefined) {
+      buffer = { text: '', thinking: '' };
+      this.deltaBuffers.set(sessionId, buffer);
+    }
+    buffer[channel] += textDelta;
+    this.deltaFlushTimer ??= setTimeout(() => {
+      this.deltaFlushTimer = undefined;
+      for (const [id, pending] of this.deltaBuffers) {
+        this.deltaBuffers.delete(id);
+        for (const channelKey of ['text', 'thinking'] as const) {
+          const chunk = pending[channelKey];
+          if (chunk.length === 0) continue;
+          for (const connection of this.connections) {
+            if (!connection.subscriptions.has(id)) continue;
+            this.notify(connection, 'chat.delta', {
+              sessionId: id,
+              itemId: `live:${id}`,
+              channel: channelKey,
+              textDelta: chunk,
+              cursor: String(Date.now()),
+            });
+          }
+        }
+      }
+    }, 40);
   }
 
   private async broadcastSessionStatus(sessionId: string, status: SessionStatus): Promise<void> {
@@ -416,6 +438,7 @@ export class DaemonServer {
   }
 
   async close(): Promise<void> {
+    if (this.deltaFlushTimer !== undefined) clearTimeout(this.deltaFlushTimer);
     this.observer.dispose();
     for (const runner of this.runners.values()) {
       await runner.stop().catch(() => undefined);

@@ -105,6 +105,14 @@ export class ChatPanels {
     void panel.webview.postMessage({ type: 'session', session });
   }
 
+  /** Re-establish daemon subscriptions after a reconnect. */
+  resubscribeAll(): void {
+    this.resumed.clear(); // runners died with the old daemon; resume lazily on next send
+    for (const [sessionId, panel] of this.panels) {
+      void this.subscribe(sessionId, panel);
+    }
+  }
+
   async open(sessionId: string): Promise<void> {
     const existing = this.panels.get(sessionId);
     if (existing !== undefined) {

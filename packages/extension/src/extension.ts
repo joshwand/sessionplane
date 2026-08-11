@@ -57,8 +57,12 @@ export function activate(context: vscode.ExtensionContext): void {
     log: (m) => output.appendLine(m),
     onStateChange: (state) => {
       output.appendLine(`daemon: ${state}`);
-      if (state === 'connected') void refresh();
-      else if (state === 'disconnected') tree.setMessage('Reconnecting to daemon…');
+      if (state === 'connected') {
+        void refresh();
+        panels?.resubscribeAll();
+      } else if (state === 'disconnected') {
+        tree.setMessage('Reconnecting to daemon…');
+      }
     },
     onEvent: (method, params) => {
       if (method === 'session.updated') {

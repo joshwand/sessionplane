@@ -101,7 +101,8 @@ export class SessionsTreeProvider implements vscode.TreeDataProvider<TreeNode> {
       case 'session': {
         const s = element.session;
         const item = new vscode.TreeItem(s.title, vscode.TreeItemCollapsibleState.None);
-        const parts = [relativeTime(s.lastActivityAt)];
+        const parts =
+          s.needs !== undefined ? [s.needs.slice(0, 40)] : [relativeTime(s.lastActivityAt)];
         if (s.contextUsage !== undefined) {
           parts.push(`${Math.round(s.contextUsage.usedTokens / 1000)}k`);
         }
