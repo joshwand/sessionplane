@@ -15,6 +15,7 @@ import type { SessionStatus } from '@vsagent/protocol';
 import { watchPath } from '@vsagent/transcript';
 
 import type { DaemonEnv } from './env.js';
+import { readAuthRequired } from './auth-status.js';
 
 export interface ExternalSessionState {
   sessionId: string;
@@ -164,12 +165,7 @@ export class Observer {
   }
 
   private async readAuthFlag(): Promise<void> {
-    try {
-      const raw = await readFile(join(this.env.claudeDir, 'daemon-auth-status.json'), 'utf8');
-      this.authRequiredFlag = (JSON.parse(raw) as { status?: string }).status === 'auth_required';
-    } catch {
-      this.authRequiredFlag = false;
-    }
+    this.authRequiredFlag = await readAuthRequired(this.env.claudeDir);
   }
 
   dispose(): void {

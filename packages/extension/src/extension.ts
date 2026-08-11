@@ -35,6 +35,7 @@ export function activate(context: vscode.ExtensionContext): void {
     return;
   }
 
+  let authWarned = false;
   const refresh = async (): Promise<void> => {
     if (client === undefined || !client.connected) return;
     try {
@@ -44,9 +45,14 @@ export function activate(context: vscode.ExtensionContext): void {
       ]);
       tree.setSessions(sessions);
       if (status.authRequired === true) {
-        void vscode.window.showWarningMessage(
-          'Claude Code needs re-authentication — background sessions will stall. Run `claude` in a terminal to log in.',
-        );
+        if (!authWarned) {
+          authWarned = true;
+          void vscode.window.showWarningMessage(
+            'Claude Code needs re-authentication — background sessions will stall. Run `claude` in a terminal to log in.',
+          );
+        }
+      } else {
+        authWarned = false;
       }
     } catch (error) {
       output.appendLine(`refresh failed: ${String(error)}`);

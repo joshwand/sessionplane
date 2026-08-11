@@ -9,6 +9,7 @@ import type { ProjectRef, Session, SessionStatus } from '@vsagent/protocol';
 import { ClaudeStore, type SessionMeta } from '@vsagent/transcript';
 
 import type { DaemonEnv } from './env.js';
+import { readAuthRequired } from './auth-status.js';
 
 const LIST_CACHE_TTL_MS = 5_000;
 
@@ -83,12 +84,6 @@ export class SessionService {
 
   /** Read CC's daemon auth flag; auth_required means background work stalls. */
   async authRequired(): Promise<boolean> {
-    try {
-      const raw = await readFile(join(this.env.claudeDir, 'daemon-auth-status.json'), 'utf8');
-      const parsed = JSON.parse(raw) as { status?: string };
-      return parsed.status === 'auth_required';
-    } catch {
-      return false;
-    }
+    return readAuthRequired(this.env.claudeDir);
   }
 }
