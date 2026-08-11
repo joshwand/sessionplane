@@ -1,12 +1,69 @@
 // Per-item renderers. Everything collapsible is a <details>, styled natively,
 // keyboard-accessible for free.
 
+import { useState } from 'react';
+
 import type { ChatItem, DiffHunk } from '@vsagent/protocol';
 
 import { Markdown } from './markdown.js';
 import { vscodeApi } from './bridge.js';
 
-export function ChatItemView({ item }: { item: ChatItem }): JSX.Element | null {
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const FORK_TOOLTIP =
+  'Fork from here — everything up to and including this message is kept in the new session';
+
+/**
+ * The transcript uuid a fork can branch at, for the turn-boundary items only.
+ * Tool cards are keyed by toolUseId and a fork mid-turn would strand a
+ * tool_use without its result, so they get no fork affordance.
+ */
+export function forkUuidFor(item: ChatItem): string | undefined {
+  if (item.kind !== 'user' && item.kind !== 'assistant-text') return undefined;
+  // Assistant items carry one id per content block: <uuid>:<blockIndex>.
+  const uuid = item.id.split(':')[0] ?? '';
+  return UUID_PATTERN.test(uuid) ? uuid : undefined;
+}
+
+function ForkFromHere({
+  item,
+  nested,
+}: {
+  item: ChatItem;
+  nested?: boolean | undefined;
+}): JSX.Element | null {
+  // One in-flight fork at a time: the button disarms on click and stays that
+  // way until the host replies (success replaces the view; failure banners).
+  const [disabled, setDisabled] = useState(false);
+  // Items nested under a subagent card come from sidecar transcripts; their
+  // uuids are not in the main transcript, so there is nothing to fork at.
+  if (nested === true) return null;
+  const uuid = forkUuidFor(item);
+  if (uuid === undefined) return null;
+  return (
+    <button
+      type="button"
+      className="fork-from"
+      title={FORK_TOOLTIP}
+      disabled={disabled}
+      onClick={() => {
+        setDisabled(true);
+        vscodeApi().postMessage({ type: 'forkFrom', atUuid: uuid });
+      }}
+    >
+      fork from here
+    </button>
+  );
+}
+
+export function ChatItemView({
+  item,
+  nested,
+}: {
+  item: ChatItem;
+  /** True for items rendered inside a subagent card. */
+  nested?: boolean;
+}): JSX.Element | null {
   switch (item.kind) {
     case 'user':
       return (
@@ -14,12 +71,14 @@ export function ChatItemView({ item }: { item: ChatItem }): JSX.Element | null {
           <div className="bubble user-bubble">
             <Markdown text={item.text} />
           </div>
+          <ForkFromHere item={item} nested={nested} />
         </div>
       );
     case 'assistant-text':
       return (
         <div className="item assistant">
           <Markdown text={item.text} />
+          <ForkFromHere item={item} nested={nested} />
         </div>
       );
     case 'thinking':
@@ -204,7 +263,7 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
       </summary>
       <div className="subagent-body">
         {item.items.map((child) => (
-          <ChatItemView key={child.id} item={child} />
+          <ChatItemView key={child.id} item={child} nested />
         ))}
       </div>
     </details>

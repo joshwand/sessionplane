@@ -44,7 +44,9 @@ export type ViewMessage =
   | { type: 'queryFiles'; query: string }
   | { type: 'openFile'; path: string; line?: number }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
-  | { type: 'setPermissionMode'; mode: string };
+  | { type: 'setPermissionMode'; mode: string }
+  /** Branch the session at this transcript message uuid (inclusive). */
+  | { type: 'forkFrom'; atUuid: string };
 
 interface VsCodeApi {
   postMessage(message: ViewMessage): void;

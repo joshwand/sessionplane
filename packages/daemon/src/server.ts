@@ -4,11 +4,18 @@
 
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { statSync } from 'node:fs';
-import { basename, resolve, sep } from 'node:path';
+import { existsSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 
-import { transcriptPathFor } from '@vsagent/transcript';
+import {
+  streamParsedLines,
+  transcriptPathFor,
+  type RawEnvelope,
+  type RawMessage,
+} from '@vsagent/transcript';
 
+import { forkSession } from '@anthropic-ai/claude-agent-sdk';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import type {
@@ -61,6 +68,28 @@ export interface RunnerFactory {
   (events: ConstructorParameters<typeof ClaudeSdkRunner>[0]): Runner;
 }
 
+/**
+ * Copies a session transcript into a new session file and returns the new id.
+ * Defaults to the SDK's forkSession; tests swap in a fixture-aware copier.
+ * No project dir is passed: the SDK locates the source transcript by session
+ * id across every project directory under its config root, which sidesteps
+ * cwd-mangling mismatches between a session's recorded cwd and the directory
+ * its transcript actually lives in.
+ */
+export interface ForkFn {
+  (sessionId: string, options: { upToMessageId?: string }): Promise<{ sessionId: string }>;
+}
+
+export interface DaemonServerOptions {
+  forkFn?: ForkFn;
+}
+
+/** Placeholder rootPath for sessions whose transcript never recorded a cwd. */
+const UNKNOWN_PROJECT_ROOT = '(unknown)';
+
+/** Appended to the source title when the store has not yet titled the fork. */
+const FORK_TITLE_SUFFIX = ' (fork)';
+
 export class DaemonServer {
   readonly sessions: SessionService;
   private readonly feeds = new Map<string, SessionFeed>();
@@ -70,16 +99,51 @@ export class DaemonServer {
   private readonly connections = new Set<Connection>();
   /** Swappable for tests. */
   runnerFactory: RunnerFactory = (events) => new ClaudeSdkRunner(events);
+  /** Swappable for tests; the default routes through the SDK's forkSession. */
+  readonly forkFn: ForkFn;
   private http: Server | undefined;
   private wss: WebSocketServer | undefined;
   readonly token: string;
 
   readonly observer: Observer;
 
-  constructor(readonly env: DaemonEnv, token?: string) {
+  constructor(
+    readonly env: DaemonEnv,
+    token?: string,
+    options: DaemonServerOptions = {},
+  ) {
     this.sessions = new SessionService(env);
     this.token = token ?? randomBytes(32).toString('hex');
     this.observer = new Observer(env, () => void this.onObserverChange());
+    this.forkFn = options.forkFn ?? ((sessionId, forkOptions) => this.sdkFork(sessionId, forkOptions));
+  }
+
+  /**
+   * Default ForkFn. The SDK resolves its session root from CLAUDE_CONFIG_DIR,
+   * falling back to ~/.claude, and exports no filesystem-backed SessionStore
+   * to point elsewhere (only InMemorySessionStore), so when the daemon's root
+   * differs the env var is set for the duration of the call and restored
+   * afterwards. The SDK memoizes its config-dir lookup keyed on the env var's
+   * value, so the override takes effect per call. Node is single-threaded,
+   * but unrelated async work that reads CLAUDE_CONFIG_DIR while this call is
+   * awaited would observe the override.
+   */
+  private async sdkFork(
+    sessionId: string,
+    forkOptions: { upToMessageId?: string },
+  ): Promise<{ sessionId: string }> {
+    const sdkRoot = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
+    if (resolve(this.env.claudeDir) === resolve(sdkRoot)) {
+      return forkSession(sessionId, forkOptions);
+    }
+    const saved = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = this.env.claudeDir;
+    try {
+      return await forkSession(sessionId, forkOptions);
+    } finally {
+      if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = saved;
+    }
   }
 
   private async onObserverChange(): Promise<void> {
@@ -279,6 +343,10 @@ export class DaemonServer {
         const p = params as RpcRequestMap['sessions.create']['params'];
         return this.create(p);
       }
+      case 'sessions.fork': {
+        const p = params as RpcRequestMap['sessions.fork']['params'];
+        return this.fork(p);
+      }
       case 'sessions.send': {
         const p = params as RpcRequestMap['sessions.send']['params'];
         const runner = this.runners.get(p.sessionId);
@@ -435,7 +503,7 @@ export class DaemonServer {
         `session ${sessionId} is busy in another process (pid ${external.pid ?? '?'})`,
       );
     }
-    if (session.project.rootPath === '(unknown)') {
+    if (session.project.rootPath === UNKNOWN_PROJECT_ROOT) {
       throw new RpcError(RpcErrorCodes.InternalError, `session ${sessionId} has no known cwd`);
     }
 
@@ -501,6 +569,92 @@ export class DaemonServer {
       this.notify(connection, 'session.updated', { session });
     }
     return { session };
+  }
+
+  /**
+   * Branch a session: the SDK copies the source transcript (optionally sliced
+   * at atUuid, inclusive) into a new session file in the same project
+   * directory, remapping message uuids. The fork gets no runner here; the
+   * first send resumes it through the ordinary sessions.resume path.
+   */
+  private async fork(
+    params: RpcRequestMap['sessions.fork']['params'],
+  ): Promise<RpcRequestMap['sessions.fork']['result']> {
+    const source = await this.findSessionAnywhere(params.sessionId);
+    if (source === undefined) {
+      throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${params.sessionId} not found`);
+    }
+    if (source.project.rootPath === UNKNOWN_PROJECT_ROOT) {
+      throw new RpcError(
+        RpcErrorCodes.InternalError,
+        `session ${params.sessionId} has no known project directory to fork into`,
+      );
+    }
+    if (!existsSync(source.transcriptPath)) {
+      // Freshly created sessions live in the created map until their first
+      // transcript line lands; there is nothing on disk to copy yet.
+      throw new RpcError(
+        RpcErrorCodes.InvalidParams,
+        `session ${params.sessionId} has no transcript yet`,
+      );
+    }
+    const forkOptions: { upToMessageId?: string } = {};
+    if (params.atUuid !== undefined) {
+      // Check the fork point here rather than interpreting an SDK failure:
+      // a uuid absent from the transcript is a bad request, not an internal
+      // error. The resolved point may sit past atUuid when slicing at atUuid
+      // would leave a tool_use without its tool_result.
+      const point = await resolveForkPoint(source.transcriptPath, params.atUuid);
+      if (!point.found) {
+        throw new RpcError(
+          RpcErrorCodes.InvalidParams,
+          `message ${params.atUuid} is not in session ${params.sessionId}`,
+        );
+      }
+      if (point.upToMessageId !== undefined) forkOptions.upToMessageId = point.upToMessageId;
+    }
+    const { sessionId } = await this.forkFn(params.sessionId, forkOptions);
+
+    // The fork's transcript exists as soon as forkFn resolves, but the list
+    // cache predates it.
+    this.sessions.invalidate();
+    const session: Session =
+      (await this.sessions.findSession(sessionId)) ?? this.synthesizeFork(source, sessionId);
+    for (const connection of this.connections) {
+      this.notify(connection, 'session.updated', { session });
+    }
+    return { session };
+  }
+
+  /**
+   * A fork record for the window where the store has not yet picked the new
+   * transcript up. It mirrors the source's project placement; the stored
+   * record supersedes it on the next list refresh. The SDK writes the fork
+   * next to the source transcript, so the path derives from the source's
+   * transcript directory rather than re-mangling the project cwd (the two can
+   * disagree for relocated sessions).
+   */
+  private synthesizeFork(source: Session, sessionId: string): Session {
+    const transcriptPath =
+      source.transcriptPath.length > 0
+        ? join(dirname(source.transcriptPath), `${sessionId}.jsonl`)
+        : transcriptPathFor(this.env.claudeDir, source.project.rootPath, sessionId);
+    const session: Session = {
+      sessionId,
+      project: source.project,
+      title: `${source.title}${FORK_TITLE_SUFFIX}`,
+      // No runner is attached to a fresh fork; 'done' is what the store
+      // reports for a cold transcript with no live driver.
+      status: 'done',
+      liveness: 'cold',
+      lastActivityAt: new Date().toISOString(),
+      transcriptPath,
+    };
+    if (source.model !== undefined) session.model = source.model;
+    if (source.gitBranch !== undefined) session.gitBranch = source.gitBranch;
+    if (source.worktreePath !== undefined) session.worktreePath = source.worktreePath;
+    if (source.repoRootPath !== undefined) session.repoRootPath = source.repoRootPath;
+    return session;
   }
 
   /** Resolve the repo root for an RPC repoPath, or fail with an RpcError. */
@@ -680,6 +834,77 @@ export class DaemonServer {
       this.http.close(() => resolve());
     });
   }
+}
+
+/** Record kinds the SDK's fork slices over; sidechain records are excluded. */
+const FORK_RECORD_KINDS = new Set(['user', 'assistant', 'attachment', 'system', 'progress']);
+
+interface ForkPoint {
+  /** Whether atUuid names a fork-eligible record in the transcript. */
+  found: boolean;
+  /** Effective slice end, inclusive; undefined copies the whole transcript. */
+  upToMessageId?: string;
+}
+
+/** A full transcript record with the fields the fork-point resolution reads. */
+type ForkRecord = RawEnvelope & { message?: RawMessage };
+
+/**
+ * Ids of a record's tool_use blocks, or the tool_use ids its tool_result
+ * blocks answer, depending on blockType.
+ */
+function toolBlockIds(record: ForkRecord, blockType: 'tool_use' | 'tool_result'): string[] {
+  const content = record.message?.content;
+  if (!Array.isArray(content)) return [];
+  const ids: string[] = [];
+  for (const block of content) {
+    if (block.type !== blockType) continue;
+    const id = blockType === 'tool_use' ? block.id : block.tool_use_id;
+    if (typeof id === 'string') ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * Locates atUuid in the transcript and resolves the slice end a fork at that
+ * message should use. Eligibility mirrors the SDK's fork filter: record kinds
+ * user/assistant/attachment/system/progress with isSidechain !== true.
+ *
+ * Pairing rule: an assistant record whose message content carries tool_use
+ * blocks is answered by later user records carrying tool_result blocks with
+ * matching tool_use_id. Slicing between the two would leave a dangling
+ * tool_use, so the slice end advances to the record whose tool_results clear
+ * the last outstanding tool_use — and keeps advancing if that record itself
+ * issues new tool_use blocks. When the transcript ends with tool_use still
+ * outstanding, the slice end is left undefined (whole-transcript copy).
+ */
+async function resolveForkPoint(transcriptPath: string, atUuid: string): Promise<ForkPoint> {
+  /** Outstanding tool_use ids past the fork point; undefined until atUuid is seen. */
+  let pending: Set<string> | undefined;
+  try {
+    for await (const parsed of streamParsedLines(transcriptPath)) {
+      if (!('line' in parsed) || !FORK_RECORD_KINDS.has(parsed.kind)) continue;
+      const record = parsed.line as ForkRecord;
+      if (typeof record.uuid !== 'string' || record.isSidechain === true) continue;
+      if (pending === undefined) {
+        if (record.uuid !== atUuid) continue;
+        pending = new Set(toolBlockIds(record, 'tool_use'));
+        if (pending.size === 0) return { found: true, upToMessageId: atUuid };
+        continue;
+      }
+      for (const id of toolBlockIds(record, 'tool_result')) pending.delete(id);
+      if (pending.size === 0) {
+        for (const id of toolBlockIds(record, 'tool_use')) pending.add(id);
+        if (pending.size === 0) return { found: true, upToMessageId: record.uuid };
+      }
+    }
+  } catch {
+    // Missing or unreadable transcript: treat the fork point as absent.
+    return { found: false };
+  }
+  // atUuid was found but its tool_use chain runs to the end of the file.
+  if (pending !== undefined) return { found: true };
+  return { found: false };
 }
 
 function mapRunnerStatus(status: RunnerStatus): SessionStatus {

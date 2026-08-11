@@ -91,6 +91,27 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* Turn-boundary fork affordance: revealed on hover or keyboard focus. */
+.fork-from {
+  display: block;
+  margin: 0 0 2px auto;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.85em;
+  cursor: pointer;
+  opacity: 0;
+}
+.item:hover .fork-from,
+.fork-from:focus-visible {
+  opacity: 1;
+}
+.fork-from:hover {
+  color: var(--vscode-textLink-foreground);
+  text-decoration: underline;
+}
+
 .user-bubble {
   background: var(--vscode-input-background);
   border: 1px solid var(--vscode-input-border, transparent);

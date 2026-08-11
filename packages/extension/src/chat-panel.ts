@@ -13,6 +13,11 @@ import type { ChatItem, Session } from '@vsagent/protocol';
 import type { DaemonClient } from './daemon-client.js';
 import { openFileHistoryDiff } from './file-history-diff.js';
 
+/** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 type ViewMessage =
   | { type: 'ready' }
   | { type: 'send'; text: string }
@@ -27,7 +32,8 @@ type ViewMessage =
   | { type: 'queryFiles'; query: string }
   | { type: 'openFile'; path: string; line?: number }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
-  | { type: 'setPermissionMode'; mode: string };
+  | { type: 'setPermissionMode'; mode: string }
+  | { type: 'forkFrom'; atUuid: string };
 
 export class ChatPanels {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
@@ -192,6 +198,9 @@ export class ChatPanels {
       case 'openDiff':
         await this.openDiff(sessionId, message.path, message.timestamp);
         break;
+      case 'forkFrom':
+        await this.forkFrom(sessionId, panel, message.atUuid);
+        break;
       case 'setPermissionMode':
         try {
           await this.ensureResumed(sessionId);
@@ -248,6 +257,29 @@ export class ChatPanels {
       this.resumed.delete(sessionId);
       this.log(`send failed for ${sessionId}: ${String(error)}`);
       void panel.webview.postMessage({ type: 'sendFailed', message: String(error) });
+    }
+  }
+
+  /**
+   * Branch this session at a transcript message. The daemon writes the forked
+   * transcript and broadcasts session.updated, which populates the sessions
+   * tree; here the fork just opens in its own panel, leaving the source
+   * session untouched.
+   */
+  private async forkFrom(
+    sessionId: string,
+    panel: vscode.WebviewPanel,
+    atUuid: string,
+  ): Promise<void> {
+    try {
+      const { session } = await this.client.call('sessions.fork', { sessionId, atUuid });
+      await this.open(session.sessionId);
+    } catch (error) {
+      this.log(`fork failed for ${sessionId} at ${atUuid}: ${String(error)}`);
+      void panel.webview.postMessage({
+        type: 'error',
+        message: `Could not fork session: ${errorMessage(error)}`,
+      });
     }
   }
 

@@ -1,9 +1,10 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import type { ChatItem } from '@vsagent/protocol';
 
 import { ChatItemView } from '../src/blocks.js';
+import { vscodeApi } from '../src/bridge.js';
 
 describe('ChatItemView', () => {
   it('renders user markdown', () => {
@@ -120,6 +121,84 @@ describe('ChatItemView', () => {
     expect(container.textContent).toContain('Explore');
     expect(container.textContent).toContain('inner result');
     expect(container.textContent).toContain('3 matches');
+  });
+
+  it('posts forkFrom with the message uuid from turn-boundary items only', () => {
+    // The bridge caches one api object for the module's lifetime, so capture
+    // through that object rather than through a second acquireVsCodeApi stub.
+    const posted: unknown[] = [];
+    const api = vscodeApi();
+    const originalPost = api.postMessage;
+    api.postMessage = (m) => posted.push(m);
+    try {
+      const uuid = '11111111-2222-3333-4444-555555555555';
+
+      const user: ChatItem = { kind: 'user', id: uuid, text: 'do the thing' };
+      const userView = render(<ChatItemView item={user} />);
+      userView.container.querySelector<HTMLButtonElement>('.fork-from')?.click();
+
+      // Assistant items are keyed <uuid>:<blockIndex>; the fork uses the uuid.
+      const assistant: ChatItem = { kind: 'assistant-text', id: `${uuid}:0`, text: 'done' };
+      const assistantView = render(<ChatItemView item={assistant} />);
+      assistantView.container.querySelector<HTMLButtonElement>('.fork-from')?.click();
+
+      expect(posted).toEqual([
+        { type: 'forkFrom', atUuid: uuid },
+        { type: 'forkFrom', atUuid: uuid },
+      ]);
+
+      // Tool cards carry a toolUseId, never a transcript uuid: no affordance.
+      const tool: ChatItem = {
+        kind: 'tool',
+        id: 'toolu_abc',
+        name: 'Bash',
+        input: { command: 'ls' },
+        status: 'ok',
+      };
+      const toolView = render(<ChatItemView item={tool} />);
+      expect(toolView.container.querySelector('.fork-from')).toBeNull();
+    } finally {
+      api.postMessage = originalPost;
+    }
+  });
+
+  it('disables the fork button after the first click', () => {
+    const posted: unknown[] = [];
+    const api = vscodeApi();
+    const originalPost = api.postMessage;
+    api.postMessage = (m) => posted.push(m);
+    try {
+      const uuid = '11111111-2222-3333-4444-666666666666';
+      const user: ChatItem = { kind: 'user', id: uuid, text: 'fork me once' };
+      const { container } = render(<ChatItemView item={user} />);
+      const button = container.querySelector<HTMLButtonElement>('.fork-from');
+      if (button === null) throw new Error('fork button not rendered');
+      fireEvent.click(button);
+      fireEvent.click(button);
+      expect(posted).toEqual([{ type: 'forkFrom', atUuid: uuid }]);
+      expect(container.querySelector<HTMLButtonElement>('.fork-from')?.disabled).toBe(true);
+    } finally {
+      api.postMessage = originalPost;
+    }
+  });
+
+  it('offers no fork button on items nested inside a subagent card', () => {
+    // Nested user/assistant items come from subagent sidecar transcripts;
+    // their uuids are absent from the main transcript.
+    const uuid = '11111111-2222-3333-4444-777777777777';
+    const item: ChatItem = {
+      kind: 'subagent',
+      id: 'sub1',
+      agentType: 'Explore',
+      description: 'look around',
+      status: 'ok',
+      items: [
+        { kind: 'user', id: uuid, text: 'nested prompt' },
+        { kind: 'assistant-text', id: `${uuid}:0`, text: 'nested answer' },
+      ],
+    };
+    const { container } = render(<ChatItemView item={item} />);
+    expect(container.querySelector('.fork-from')).toBeNull();
   });
 
   it('renders every kind without throwing', () => {

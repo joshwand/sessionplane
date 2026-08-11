@@ -32,6 +32,17 @@ export interface RpcRequestMap {
     };
     result: { session: Session };
   };
+  /**
+   * Branch a session into a new one. The fork is a copy of the source
+   * transcript with fresh message uuids, written into the same project
+   * directory; atUuid keeps everything up to and including that message
+   * (omitted copies the whole transcript). The fork starts unattached: the
+   * first send resumes it like any other cold session.
+   */
+  'sessions.fork': {
+    params: { sessionId: string; atUuid?: string };
+    result: { session: Session };
+  };
   'sessions.send': { params: { sessionId: string; text: string }; result: { ok: true } };
   'sessions.interrupt': { params: { sessionId: string }; result: { ok: true } };
   /** Change the live runner's permission mode (default | acceptEdits | plan | bypassPermissions). */
