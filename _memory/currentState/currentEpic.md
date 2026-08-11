@@ -1,6 +1,6 @@
 # Current Epic
 
-Milestone 2: post-chat-loop features. Items 1–3 (diff viewer, new-session UI, permission mode switching) are done and human-verified as of 2026-08-10. Next up in order: worktree support, then fork-from-message, setModel + context meter, config panel, pagination.
+Milestone 2: post-chat-loop features. Items 1–3 (diff viewer, new-session UI, permission mode switching) are done and human-verified as of 2026-08-10. Item 4 (worktree support) and bugs B1/B2 are code-complete on branch `worktree-kb-sdk-session-visibility` (commits f27f42a, 2a0d122) as of 2026-08-11, adversarially reviewed and green on tests, but NOT yet human-verified in the Extension Development Host or merged to main. Next up in order: human-verify and merge that branch, then fork-from-message (item 5, scoping in progress), setModel + context meter, config panel, pagination.
 
 Active considerations:
 

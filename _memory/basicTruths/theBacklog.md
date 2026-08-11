@@ -6,17 +6,17 @@ Ordered; from the plan's milestone breakdown. M1 is complete.
 
 1. ~~File-history diff viewer~~ — done (fe3de41), human-verified 2026-08-10.
 2. ~~New-session creation UI~~ — done (61f6800), simplified per Alex (3f30cce): recent-projects pick then checkout-or-worktree; no model/mode prompts.
-3. ~~Permission mode switching~~ — done (61f6800): composer dropdown, `sessions.setPermissionMode` RPC. Follow-up open: the dropdown always starts at "default"; it does not yet read the session's actual mode from `permission-mode` transcript markers.
-4. Worktree support: create is done (3f30cce, part of the new-session flow; branches from current HEAD, `worktree.baseRef` handling pending). Remaining: list/prune/merge, tree badges, grouping worktree sessions under the parent repo project, per-project always/never/ask worktree preference for new sessions.
-5. Fork from message (fork-point aware; CLI `--fork-session`, SDK `forkSession`).
+3. ~~Permission mode switching~~ — done (61f6800): composer dropdown, `sessions.setPermissionMode` RPC. Follow-up open: the dropdown always starts at "default" (it does not yet read the session's actual mode from `permission-mode` transcript markers) and also goes stale after plan approval, since there's no daemon-to-view mode push.
+4. ~~Worktree support~~ — create done (3f30cce, part of the new-session flow). Remaining scope done (2a0d122), NOT yet human-verified in the Extension Development Host: daemon RPCs `worktrees.list`/`remove`/`merge` (protocol `rpc.ts`; error codes WorktreeDirty -32004, RepoDirty -32005, MergeConflict -32006, BranchNotMerged -32007); prunable (deleted-on-disk) worktrees survive list/remove and get `git worktree prune`; attached runners stopped before removal; branch deletion always `-d` (force only affects worktree removal, never branch deletion); `Session.repoRootPath` (protocol `types.ts`) set for worktree creates and recovered string-wise for cold sessions (worktreePath truncated to the worktree root for deep cwds); tree groups by `repoRootPath ?? project.rootPath` with a "worktree <branch>" badge and `worktreeSession` contextValue; commands `vsagent.worktrees` / `worktreeRemove` / `worktreeMerge` / `resetWorktreePreference`; per-project always/never worktree preference in globalState key `vsagent.worktreePreferences`. Deliberately NOT set: `repoRootPath` for plain (non-worktree) creates — it split/merged tree groups (adversarial review finding). Follow-ups not yet done: `worktree.baseRef` setting still unhandled (creates always branch from current HEAD); worktree preference is keyed by exact cwd rather than repo root, so subdirectory cwds of the same repo don't share a preference; `worktrees.list` sessionIds stored-transcript branch is untested.
+5. Fork from message (fork-point aware; CLI `--fork-session`, SDK `forkSession`) — scoping in progress 2026-08-11.
 6. Mid-session `setModel`; context meter (`getContextUsage()` / last-usage sum).
 7. Per-session config panel (read CC settings chain; our overrides go in start options — never write `~/.claude.json`).
 8. Pagination ("load earlier" in chat); recent-activity quick-pick from `history.jsonl`.
 
 ### Bugs / gaps (found dogfooding 2026-08-10; slot before the design items)
 
-- B1. Tool prompt UI in the chat panel — AskUserQuestion and ExitPlanMode (plan approval) render nothing usable; Alex had to answer in a terminal, and two plan-approval requests timed out unseen. Render the question set (headers, options, multiSelect, "Other" free text) and the plan-approval prompt, and send the answer back.
-- B2. Expanded-item overflow — an expanded transcript item (tool fold, diff hunk, etc.) at the end of the chat extends under the composer, hiding the last lines. Bottom scroll inset must account for the composer and any prompt bar above it.
+- ~~B1~~. Tool prompt UI in the chat panel — done (f27f42a), NOT yet human-verified against a live SDK session. `permissions.tsx` renders AskUserQuestion (header chips, radio/multiselect, Other free text) answered via allow + `updatedInput` carrying an `answers` map keyed by question text (multi-select joined ", "); contract verified against SDK 0.3.226 `sdk-tools.d.ts`. ExitPlanMode plan-approval card (markdown, Approve/Reject). `updatedInput` threaded webview bridge to chat-panel to existing PermissionResponse plumbing; daemon test asserts `updatedInput` reaches the runner.
+- ~~B2~~. Expanded-item overflow — done (f27f42a), NOT yet human-verified in the EDH. Chat scroll container now ends above an in-flow dock; ResizeObserver re-pins bottom; stick-to-bottom keyed on virtualizer `getTotalSize()`.
 
 ### Agent Hub design items (from the Claude Design doc; ordered, sidebar first)
 
@@ -29,7 +29,7 @@ Mockups: https://claude.ai/design/p/PROJECT_ID — surviving lineage is 4a (side
 - D5. Auto-archive group — collapsed with count; heuristic from the mock: runs under 2 turns, no edits, older than a day.
 - D6. Tasks nested under their session row — expandable chevron only when the session has tasks; task rows show kind (SUB/SH/BG) and live metrics. Subagent/tool tasks only in M2; detached jobs arrive with the M3 substrate.
 - D7. Delegated fold — tool-call groups and subagents collapse inline in the transcript where they happened ("Explored the transcript protocol · 11 steps · 14s · grep, read, bash"); per-subagent open; "blocks the reply" tag while the turn waits on it; dies with the turn.
-- D8. Blocking bar at the composer edge — permission prompts (including subagent-raised ones), plan approval, diffs waiting on Keep. Anchor the existing permission cards (item 3, done) here rather than duplicating them. B1's prompt UI belongs here too.
+- D8. Blocking bar at the composer edge — permission prompts (including subagent-raised ones), plan approval, diffs waiting on Keep. Anchor the existing permission cards (item 3, done) here rather than duplicating them. B1's AskUserQuestion/ExitPlanMode prompt UI (done, not yet human-verified) is the card content this bar would anchor.
 - D9. Subagent expanded view (mock 3b) — phased detail with its own scroll, stat strip (steps, tokens, files read/edited), Open as session, Follow output, Cancel, "Parent resumes when this returns."
 - D10. Session header metrics — ctx tokens, spend, elapsed, Changes N button. Overlaps item 6's context meter — cross-reference, don't build twice.
 - D11. Plan card — checklist with ✓ / ◐ / ○ states and "M of N done".
@@ -38,7 +38,7 @@ Mockups: https://claude.ai/design/p/PROJECT_ID — surviving lineage is 4a (side
 - D14. Stop → "Interrupt turn" — rename and scope the stop control to interrupting the turn, distinct from stopping detached jobs (M3).
 - D15. Message queueing — replies typed mid-run queue in order and send when the turn yields; send button becomes "Queue ⏎"; queue stack with numbered items, remove, clear, attachment-bearing entries.
 - D16. Attachments and mentions — @-mention tokens for files and branches, image/file/editor-selection chips, pasted-blob cards with preview/expand, "+Nk attached" token accounting.
-- D17. Composer controls — model picker and mode picker in the composer footer with live "Nk / 200k · $X". Overlaps item 3 (mode dropdown, done — starts-at-default follow-up open) and item 6 (setModel) — cross-reference.
+- D17. Composer controls — model picker and mode picker in the composer footer with live "Nk / 200k · $X". Overlaps item 3 (mode dropdown, done — still starts at "default" AND goes stale after plan approval since there's no daemon-to-view mode push) and item 6 (setModel) — cross-reference.
 
 ## M3 (not scoped with Alex yet — do not start)
 
@@ -58,4 +58,5 @@ Detached lane, deferred here per Alex (2026-08-10):
 
 ## Recent changes
 
+- 2026-08-11 (branch `worktree-kb-sdk-session-visibility`, commits f27f42a, 2a0d122): B1 (AskUserQuestion/ExitPlanMode prompt UI) and B2 (expanded-item overflow) done; remaining worktree-support scope (item 4: list/remove/merge, tree badges, worktree preference) done. All subagent-built, adversarially reviewed by an opus reviewer. Build + tests green (transcript 25, webview 19, daemon 36 passed / 2 live-skipped). NOT yet human-verified in the Extension Development Host; not yet merged to main.
 - 2026-08-10: F5 launch fixed (env scrub + `--disable-extensions`, b1a212a); diff viewer + live permission round-trip test (fe3de41); new-session creation + permission mode switching (61f6800). Human-verified: F5, sessions tree, chat panel, diff viewer, permission approve/deny.
