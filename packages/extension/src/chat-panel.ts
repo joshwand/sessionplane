@@ -17,7 +17,13 @@ type ViewMessage =
   | { type: 'ready' }
   | { type: 'send'; text: string }
   | { type: 'interrupt' }
-  | { type: 'respondPermission'; requestId: string; behavior: 'allow' | 'deny'; message?: string }
+  | {
+      type: 'respondPermission';
+      requestId: string;
+      behavior: 'allow' | 'deny';
+      updatedInput?: unknown;
+      message?: string;
+    }
   | { type: 'queryFiles'; query: string }
   | { type: 'openFile'; path: string; line?: number }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
@@ -167,8 +173,10 @@ export class ChatPanels {
           sessionId: string;
           requestId: string;
           behavior: 'allow' | 'deny';
+          updatedInput?: unknown;
           message?: string;
         } = { sessionId, requestId: message.requestId, behavior: message.behavior };
+        if (message.updatedInput !== undefined) params.updatedInput = message.updatedInput;
         if (message.message !== undefined) params.message = message.message;
         await this.client
           .call('permissions.respond', params)

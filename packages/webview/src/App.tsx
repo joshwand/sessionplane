@@ -7,12 +7,12 @@ import { onHostMessage, vscodeApi, type CommandInfo, type FileSuggestion } from 
 import { ChatItemView } from './blocks.js';
 import { Composer } from './Composer.js';
 import { Markdown } from './markdown.js';
+import { PermissionCard, type PermissionRequestState } from './permissions.js';
 
-interface PermissionRequestState {
-  requestId: string;
-  toolName: string;
-  input: unknown;
-}
+/** Within this distance of the bottom, the view stays pinned as content grows. */
+const STICK_TO_BOTTOM_THRESHOLD_PX = 60;
+/** Breathing room between the last transcript item and the dock below the list. */
+const LIST_BOTTOM_GAP_PX = 8;
 
 interface LiveText {
   text: string;
@@ -29,6 +29,7 @@ export function App(): JSX.Element {
   const [error, setError] = useState<string | undefined>();
   const [permissionMode, setPermissionMode] = useState('default');
   const scrollRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
 
   useEffect(() => {
@@ -101,14 +102,36 @@ export function App(): JSX.Element {
   const onScroll = useCallback(() => {
     const el = scrollRef.current;
     if (el === null) return;
-    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+    stickToBottom.current =
+      el.scrollHeight - el.scrollTop - el.clientHeight < STICK_TO_BOTTOM_THRESHOLD_PX;
   }, []);
 
+  const scrollToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (el !== null) el.scrollTop = el.scrollHeight;
+  }, []);
+
+  // While pinned, follow content growth: new rows, streaming deltas, and rows
+  // that grow after render (an expanded tool fold or diff re-measures and
+  // changes totalSize). scrollTop = scrollHeight is exact, unlike
+  // scrollToIndex, which relies on cached row measurements.
+  const totalSize = virtualizer.getTotalSize();
   useEffect(() => {
-    if (stickToBottom.current && rowCount > 0) {
-      virtualizer.scrollToIndex(rowCount - 1, { align: 'end' });
-    }
-  }, [rowCount, live?.text.length, live?.thinking.length, virtualizer]);
+    if (stickToBottom.current && rowCount > 0) scrollToBottom();
+  }, [rowCount, live?.text.length, live?.thinking.length, totalSize, scrollToBottom]);
+
+  // The dock below the list (permission cards, toolbar, composer) grows and
+  // shrinks; when it grows the scroll viewport shrinks and would push the last
+  // lines out of view, so re-pin whenever its size changes.
+  useEffect(() => {
+    const dock = dockRef.current;
+    if (dock === null || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      if (stickToBottom.current) scrollToBottom();
+    });
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, [scrollToBottom]);
 
   const running = session?.status === 'running';
 
@@ -134,7 +157,7 @@ export function App(): JSX.Element {
         </div>
       )}
       <div className="scroll" ref={scrollRef} onScroll={onScroll}>
-        <div className="virtual-space" style={{ height: virtualizer.getTotalSize() }}>
+        <div className="virtual-space" style={{ height: totalSize + LIST_BOTTOM_GAP_PX }}>
           {virtualizer.getVirtualItems().map((row) => {
             const isLive = row.index >= items.length;
             const item = isLive ? undefined : items[row.index];
@@ -156,40 +179,42 @@ export function App(): JSX.Element {
           })}
         </div>
       </div>
-      {permissions.map((request) => (
-        <PermissionCard key={request.requestId} request={request} />
-      ))}
-      <div className="composer-toolbar">
-        <label htmlFor="permission-mode">Permissions</label>
-        <select
-          id="permission-mode"
-          value={permissionMode}
+      <div className="dock" ref={dockRef}>
+        {permissions.map((request) => (
+          <PermissionCard key={request.requestId} request={request} />
+        ))}
+        <div className="composer-toolbar">
+          <label htmlFor="permission-mode">Permissions</label>
+          <select
+            id="permission-mode"
+            value={permissionMode}
+            disabled={session === undefined}
+            onChange={(e) => {
+              setPermissionMode(e.target.value);
+              vscodeApi().postMessage({ type: 'setPermissionMode', mode: e.target.value });
+            }}
+          >
+            <option value="default">default (ask)</option>
+            <option value="acceptEdits">accept edits</option>
+            <option value="plan">plan</option>
+            <option value="bypassPermissions">bypass permissions</option>
+          </select>
+        </div>
+        <Composer
+          running={running === true}
           disabled={session === undefined}
-          onChange={(e) => {
-            setPermissionMode(e.target.value);
-            vscodeApi().postMessage({ type: 'setPermissionMode', mode: e.target.value });
-          }}
-        >
-          <option value="default">default (ask)</option>
-          <option value="acceptEdits">accept edits</option>
-          <option value="plan">plan</option>
-          <option value="bypassPermissions">bypass permissions</option>
-        </select>
+          placeholder={
+            session?.liveness === 'attached'
+              ? 'Message the agent — / for commands, @ for files'
+              : 'Send to resume this session — / for commands, @ for files'
+          }
+          commands={commands}
+          fileSuggestions={fileSuggestions}
+          onQueryFiles={(query) => vscodeApi().postMessage({ type: 'queryFiles', query })}
+          onSend={(text) => vscodeApi().postMessage({ type: 'send', text })}
+          onInterrupt={() => vscodeApi().postMessage({ type: 'interrupt' })}
+        />
       </div>
-      <Composer
-        running={running === true}
-        disabled={session === undefined}
-        placeholder={
-          session?.liveness === 'attached'
-            ? 'Message the agent — / for commands, @ for files'
-            : 'Send to resume this session — / for commands, @ for files'
-        }
-        commands={commands}
-        fileSuggestions={fileSuggestions}
-        onQueryFiles={(query) => vscodeApi().postMessage({ type: 'queryFiles', query })}
-        onSend={(text) => vscodeApi().postMessage({ type: 'send', text })}
-        onInterrupt={() => vscodeApi().postMessage({ type: 'interrupt' })}
-      />
     </div>
   );
 }
@@ -205,37 +230,6 @@ function LiveItem({ live }: { live: LiveText | undefined }): JSX.Element | null 
       <span className="live-cursor">▋</span>
     </div>
   );
-}
-
-function PermissionCard({ request }: { request: PermissionRequestState }): JSX.Element {
-  const respond = (behavior: 'allow' | 'deny'): void => {
-    vscodeApi().postMessage({ type: 'respondPermission', requestId: request.requestId, behavior });
-  };
-  return (
-    <div className="permission-card">
-      <div className="permission-header">
-        <span className="glyph">⚠</span> Agent wants to run <code>{request.toolName}</code>
-      </div>
-      <pre className="permission-input">{safeStringify(request.input)}</pre>
-      <div className="permission-actions">
-        <button className="allow" onClick={() => respond('allow')}>
-          Allow
-        </button>
-        <button className="deny" onClick={() => respond('deny')}>
-          Deny
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function safeStringify(value: unknown): string {
-  try {
-    const text = JSON.stringify(value, null, 2) ?? '';
-    return text.length > 2000 ? `${text.slice(0, 2000)}…` : text;
-  } catch {
-    return String(value);
-  }
 }
 
 function shortModel(model: string): string {

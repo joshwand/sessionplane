@@ -279,6 +279,7 @@ pre.stderr { color: var(--vscode-errorForeground); }
   border-radius: 4px;
 }
 .permission-actions { display: flex; gap: 8px; }
+.permission-actions button:disabled { opacity: 0.4; cursor: default; }
 .permission-actions button {
   border: none;
   border-radius: 4px;
@@ -293,6 +294,86 @@ pre.stderr { color: var(--vscode-errorForeground); }
 .permission-actions .deny {
   background: var(--vscode-button-secondaryBackground);
   color: var(--vscode-button-secondaryForeground);
+}
+
+/* Everything below the transcript list: permission cards, toolbar, composer.
+   In-flow, so the list always ends above it; App re-pins the scroll when it
+   resizes. */
+.dock {
+  flex: none;
+}
+
+/* AskUserQuestion card */
+.ask-card .ask-question {
+  margin: 8px 0 10px;
+}
+.ask-question-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.ask-chip {
+  flex: none;
+  font-size: 0.8em;
+  border: 1px solid var(--vscode-charts-yellow);
+  border-radius: 8px;
+  padding: 0 6px;
+  color: var(--vscode-descriptionForeground);
+  white-space: nowrap;
+}
+.ask-question-text {
+  font-weight: 600;
+}
+.ask-option {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 2px 0 2px 4px;
+  cursor: pointer;
+}
+.ask-option input[type='radio'],
+.ask-option input[type='checkbox'] {
+  flex: none;
+  margin: 0;
+}
+.ask-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.ask-option-label {
+  line-height: 1.4;
+}
+.ask-option-description {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.85em;
+}
+.ask-other-input {
+  width: 100%;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-family: inherit;
+  font-size: inherit;
+  outline: none;
+}
+.ask-other-input:focus {
+  border-color: var(--vscode-focusBorder);
+}
+
+/* ExitPlanMode card */
+.plan-card .plan-body {
+  max-height: 45vh;
+  overflow-y: auto;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  padding: 2px 10px;
+  margin-bottom: 8px;
+  background: var(--vscode-editor-background);
 }
 
 .composer {

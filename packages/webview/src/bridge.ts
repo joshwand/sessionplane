@@ -33,7 +33,14 @@ export type ViewMessage =
   | { type: 'ready' }
   | { type: 'send'; text: string }
   | { type: 'interrupt' }
-  | { type: 'respondPermission'; requestId: string; behavior: 'allow' | 'deny'; message?: string }
+  | {
+      type: 'respondPermission';
+      requestId: string;
+      behavior: 'allow' | 'deny';
+      /** For allow: tool input to run with (e.g. AskUserQuestion answers filled in). */
+      updatedInput?: unknown;
+      message?: string;
+    }
   | { type: 'queryFiles'; query: string }
   | { type: 'openFile'; path: string; line?: number }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
