@@ -5,7 +5,7 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, resolve, sep } from 'node:path';
 
 import { transcriptPathFor } from '@vsagent/transcript';
 
@@ -26,7 +26,18 @@ import { SessionService } from './sessions.js';
 import { SessionFeed } from './feed.js';
 import { listCommands } from './commands.js';
 import { listFileHistoryVersions, readFileHistoryVersion } from './file-history.js';
-import { createWorktree, type WorktreeInfo } from './worktree.js';
+import {
+  createWorktree,
+  gitRepoRoot,
+  listWorktrees,
+  mergeWorktree,
+  removeWorktree,
+  BranchNotMergedError,
+  MergeConflictError,
+  RepoDirtyError,
+  WorktreeDirtyError,
+  type WorktreeInfo,
+} from './worktree.js';
 import { Observer } from './observer.js';
 import { ClaudeSdkRunner } from './runners/claude-sdk.js';
 import type { Runner, RunnerStartOptions, RunnerStatus } from './runners/runner.js';
@@ -333,6 +344,46 @@ export class DaemonServer {
         }
         return { content };
       }
+      case 'worktrees.list': {
+        const p = params as RpcRequestMap['worktrees.list']['params'];
+        return this.listWorktrees(p.repoPath);
+      }
+      case 'worktrees.remove': {
+        const p = params as RpcRequestMap['worktrees.remove']['params'];
+        const repoRoot = await this.requireRepoRoot(p.repoPath);
+        const removeOptions: { force?: boolean; deleteBranch?: boolean } = {};
+        if (p.force !== undefined) removeOptions.force = p.force;
+        if (p.deleteBranch !== undefined) removeOptions.deleteBranch = p.deleteBranch;
+        await this.stopRunnersUnder(p.worktreePath);
+        try {
+          await removeWorktree(repoRoot, p.worktreePath, removeOptions);
+        } catch (error) {
+          if (error instanceof WorktreeDirtyError) {
+            throw new RpcError(RpcErrorCodes.WorktreeDirty, error.message);
+          }
+          if (error instanceof BranchNotMergedError) {
+            throw new RpcError(RpcErrorCodes.BranchNotMerged, error.message);
+          }
+          throw error;
+        }
+        return { removed: true };
+      }
+      case 'worktrees.merge': {
+        const p = params as RpcRequestMap['worktrees.merge']['params'];
+        const repoRoot = await this.requireRepoRoot(p.repoPath);
+        try {
+          const commit = await mergeWorktree(repoRoot, p.branch);
+          return { merged: true, commit };
+        } catch (error) {
+          if (error instanceof RepoDirtyError) {
+            throw new RpcError(RpcErrorCodes.RepoDirty, error.message);
+          }
+          if (error instanceof MergeConflictError) {
+            throw new RpcError(RpcErrorCodes.MergeConflict, error.message);
+          }
+          throw error;
+        }
+      }
       case 'commands.list': {
         const p = params as RpcRequestMap['commands.list']['params'];
         return listCommands(this.env.claudeDir, p.projectPath);
@@ -426,9 +477,13 @@ export class DaemonServer {
       lastActivityAt: new Date().toISOString(),
       transcriptPath: transcriptPathFor(this.env.claudeDir, cwd, sessionId),
     };
+    // repoRootPath only for worktree sessions: cold sessions derive it solely
+    // from the worktree path marker, so setting it for plain-repo creates
+    // would group them differently before and after the transcript appears.
     if (worktree !== undefined) {
       session.worktreePath = worktree.path;
       session.gitBranch = worktree.branch;
+      session.repoRootPath = worktree.repoRoot;
     }
     if (params.model !== undefined) session.model = params.model;
     this.created.set(sessionId, session);
@@ -446,6 +501,57 @@ export class DaemonServer {
       this.notify(connection, 'session.updated', { session });
     }
     return { session };
+  }
+
+  /** Resolve the repo root for an RPC repoPath, or fail with an RpcError. */
+  private async requireRepoRoot(repoPath: string): Promise<string> {
+    const repoRoot = await gitRepoRoot(repoPath);
+    if (repoRoot === undefined) {
+      throw new RpcError(RpcErrorCodes.InternalError, `not a git repository: ${repoPath}`);
+    }
+    return repoRoot;
+  }
+
+  private async listWorktrees(
+    repoPath: string,
+  ): Promise<RpcRequestMap['worktrees.list']['result']> {
+    const repoRoot = await this.requireRepoRoot(repoPath);
+    const entries = await listWorktrees(repoRoot);
+    // Known sessions (stored + freshly created) whose cwd lies inside a worktree.
+    const sessions = await this.sessions.listSessions();
+    for (const session of this.created.values()) {
+      if (!sessions.some((s) => s.sessionId === session.sessionId)) sessions.push(session);
+    }
+    const worktrees = entries.map((entry) => ({
+      ...entry,
+      sessionIds: sessions
+        .filter(
+          (s) =>
+            s.project.rootPath === entry.path || s.project.rootPath.startsWith(entry.path + sep),
+        )
+        .map((s) => s.sessionId),
+    }));
+    return { worktrees };
+  }
+
+  /**
+   * Stop and detach every live runner whose session cwd lies inside
+   * worktreePath, so worktree removal never pulls the directory out from
+   * under a running session. Exited runners broadcast their final status
+   * through the usual onStatus path.
+   */
+  private async stopRunnersUnder(worktreePath: string): Promise<void> {
+    const target = resolve(worktreePath);
+    for (const [sessionId, runner] of [...this.runners]) {
+      const session = await this.findSessionAnywhere(sessionId);
+      if (session === undefined) continue;
+      const cwd = resolve(session.project.rootPath);
+      if (cwd !== target && !cwd.startsWith(target + sep)) continue;
+      await runner.stop().catch(() => undefined);
+      // stop() normally emits 'exited', which already detaches the runner;
+      // delete defensively for runners that exit without the event.
+      this.runners.delete(sessionId);
+    }
   }
 
   /** The store knows sessions with transcripts; `created` covers new ones before their first send. */

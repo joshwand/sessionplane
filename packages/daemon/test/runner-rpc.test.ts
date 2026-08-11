@@ -24,6 +24,7 @@ class FakeRunner implements Runner {
   readonly kind = 'fake';
   status: RunnerStatus = 'starting';
   sent: string[] = [];
+  decisions: PermissionDecision[] = [];
   interrupted = 0;
   startOptions: RunnerStartOptions | undefined;
   permissionMode: string | undefined;
@@ -50,6 +51,7 @@ class FakeRunner implements Runner {
 
   respondPermission(requestId: string, decision: PermissionDecision): boolean {
     if (requestId !== 'req-1') return false;
+    this.decisions.push(decision);
     this.events.onPermissionResolved(requestId);
     this.events.onDelta('text', decision.behavior === 'allow' ? 'ran it' : 'skipped it');
     this.status = 'idle';
@@ -301,6 +303,25 @@ describe('runner RPC plumbing', () => {
         mode: 'plan',
       }),
     ).rejects.toThrow(/-32002/);
+    client.close();
+  });
+
+  it('permissions.respond carries updatedInput through to the runner intact', async () => {
+    const client = await connect();
+    // Fresh session so lastRunner is unambiguously this session's runner.
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+    });
+    // Trigger the scripted permission request (req-1).
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'go' });
+    const updatedInput = { command: 'ls -la', timeout: 5000 };
+    await client.call('permissions.respond', {
+      sessionId: session.sessionId,
+      requestId: 'req-1',
+      behavior: 'allow',
+      updatedInput,
+    });
+    expect(lastRunner?.decisions).toEqual([{ behavior: 'allow', updatedInput }]);
     client.close();
   });
 

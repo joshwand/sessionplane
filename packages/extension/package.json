@@ -51,6 +51,22 @@
       {
         "command": "vsagent.copySessionId",
         "title": "Copy Session ID"
+      },
+      {
+        "command": "vsagent.worktrees",
+        "title": "Worktrees..."
+      },
+      {
+        "command": "vsagent.worktreeMerge",
+        "title": "Merge Worktree Branch"
+      },
+      {
+        "command": "vsagent.worktreeRemove",
+        "title": "Remove Worktree"
+      },
+      {
+        "command": "vsagent.resetWorktreePreference",
+        "title": "vsagent: Reset Worktree Preference"
       }
     ],
     "menus": {
@@ -69,11 +85,37 @@
       "view/item/context": [
         {
           "command": "vsagent.revealTranscript",
-          "when": "view == vsagent.sessions && viewItem == session"
+          "when": "view == vsagent.sessions && viewItem =~ /^(session|worktreeSession)$/"
         },
         {
           "command": "vsagent.copySessionId",
-          "when": "view == vsagent.sessions && viewItem == session"
+          "when": "view == vsagent.sessions && viewItem =~ /^(session|worktreeSession)$/"
+        },
+        {
+          "command": "vsagent.worktrees",
+          "when": "view == vsagent.sessions && viewItem == project"
+        },
+        {
+          "command": "vsagent.worktreeMerge",
+          "when": "view == vsagent.sessions && viewItem == worktreeSession"
+        },
+        {
+          "command": "vsagent.worktreeRemove",
+          "when": "view == vsagent.sessions && viewItem == worktreeSession"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "vsagent.worktrees",
+          "when": "false"
+        },
+        {
+          "command": "vsagent.worktreeMerge",
+          "when": "false"
+        },
+        {
+          "command": "vsagent.worktreeRemove",
+          "when": "false"
         }
       ]
     }

@@ -1,12 +1,36 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import * as vscode from 'vscode';
 
+import { RpcErrorCodes } from '@vsagent/protocol';
+import type { Session } from '@vsagent/protocol';
+
 import { ChatPanels } from './chat-panel.js';
-import { DaemonClient } from './daemon-client.js';
+import { DaemonClient, DaemonRpcError } from './daemon-client.js';
 import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-diff.js';
 import { SessionsTreeProvider } from './tree.js';
+
+/** globalState key: map of absolute repo root path -> worktree preference. */
+const WORKTREE_PREF_KEY = 'vsagent.worktreePreferences';
+
+type WorktreePreference = 'always' | 'never';
+type WorktreePrefs = Record<string, WorktreePreference>;
+
+const SHORT_HEAD_LENGTH = 8;
+
+/** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * True when the daemon reports BranchNotMerged: the worktree was removed but
+ * the branch has unmerged commits, and branch deletion cannot be forced.
+ */
+function isBranchNotMerged(error: unknown): boolean {
+  return error instanceof DaemonRpcError && error.code === RpcErrorCodes.BranchNotMerged;
+}
 
 let client: DaemonClient | undefined;
 let panels: ChatPanels | undefined;
@@ -113,7 +137,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       const cwd = await pickSessionCwd(client);
       if (cwd === undefined) return;
-      const worktree = await pickWorktreeChoice(cwd);
+      const worktree = await pickWorktreeChoice(context, cwd);
       if (worktree === null) return;
       try {
         const params: { cwd: string; worktree?: boolean } = { cwd };
@@ -141,6 +165,57 @@ export function activate(context: vscode.ExtensionContext): void {
       if (session?.sessionId !== undefined) {
         void vscode.env.clipboard.writeText(session.sessionId);
       }
+    }),
+    vscode.commands.registerCommand('vsagent.worktrees', async (node: unknown) => {
+      const repoPath = (node as { project?: { rootPath?: string } })?.project?.rootPath;
+      if (repoPath === undefined || client === undefined || !client.connected) return;
+      await showWorktreesQuickPick(client, repoPath, refresh);
+    }),
+    vscode.commands.registerCommand('vsagent.worktreeMerge', async (node: unknown) => {
+      const session = (node as { session?: Session })?.session;
+      if (client === undefined || !client.connected) return;
+      if (session?.repoRootPath === undefined || session.gitBranch === undefined || session.gitBranch === '') {
+        void vscode.window.showWarningMessage(
+          'vsagent: this session has no worktree branch to merge',
+        );
+        return;
+      }
+      const merged = await mergeWorktreeBranch(client, session.repoRootPath, session.gitBranch);
+      if (merged) void refresh();
+    }),
+    vscode.commands.registerCommand('vsagent.worktreeRemove', async (node: unknown) => {
+      const session = (node as { session?: Session })?.session;
+      if (client === undefined || !client.connected) return;
+      if (session?.repoRootPath === undefined || session.worktreePath === undefined) {
+        void vscode.window.showWarningMessage('vsagent: this session has no worktree to remove');
+        return;
+      }
+      const removed = await removeWorktree(client, {
+        repoPath: session.repoRootPath,
+        worktreePath: session.worktreePath,
+        branch: session.gitBranch,
+        afterMerge: false,
+      });
+      if (removed) void refresh();
+    }),
+    vscode.commands.registerCommand('vsagent.resetWorktreePreference', async () => {
+      const prefs = context.globalState.get<WorktreePrefs>(WORKTREE_PREF_KEY, {});
+      const paths = Object.keys(prefs);
+      if (paths.length === 0) {
+        void vscode.window.showInformationMessage('vsagent: no stored worktree preferences');
+        return;
+      }
+      const choice = await vscode.window.showQuickPick(
+        paths.map((p) => ({ label: basename(p), description: `${prefs[p]} · ${p}`, path: p })),
+        { placeHolder: 'Clear the worktree preference for which project?' },
+      );
+      if (choice === undefined) return;
+      const next = { ...prefs };
+      delete next[choice.path];
+      await context.globalState.update(WORKTREE_PREF_KEY, next);
+      void vscode.window.showInformationMessage(
+        `vsagent: cleared worktree preference for ${choice.label}`,
+      );
     }),
   );
 
@@ -185,11 +260,17 @@ async function pickSessionCwd(client: DaemonClient): Promise<string | undefined>
 
 /**
  * Main checkout or a new worktree; skipped (main checkout) for non-git folders.
- * Returns null on cancel. Later this becomes a per-project always/never/ask
- * preference.
+ * A stored per-project always/never preference answers without prompting;
+ * "Always/Never for this project" items persist one. Returns null on cancel.
  */
-async function pickWorktreeChoice(cwd: string): Promise<boolean | null> {
+async function pickWorktreeChoice(
+  context: vscode.ExtensionContext,
+  cwd: string,
+): Promise<boolean | null> {
   if (!existsSync(join(cwd, '.git'))) return false;
+  const prefs = context.globalState.get<WorktreePrefs>(WORKTREE_PREF_KEY, {});
+  const stored = prefs[cwd];
+  if (stored !== undefined) return stored === 'always';
   const choice = await vscode.window.showQuickPick(
     [
       { label: '$(repo) Main checkout', description: cwd, worktree: false },
@@ -198,11 +279,231 @@ async function pickWorktreeChoice(cwd: string): Promise<boolean | null> {
         description: 'isolated checkout under .claude/worktrees',
         worktree: true,
       },
+      {
+        label: '$(pin) Always for this project',
+        description: 'always use a new worktree; remembered for this project',
+        worktree: true,
+        remember: 'always' as const,
+      },
+      {
+        label: '$(pinned) Never for this project',
+        description: 'always use the main checkout; remembered for this project',
+        worktree: false,
+        remember: 'never' as const,
+      },
     ],
     { placeHolder: 'Where should this session work?' },
   );
   if (choice === undefined) return null;
+  const remember = (choice as { remember?: WorktreePreference }).remember;
+  if (remember !== undefined) {
+    await context.globalState.update(WORKTREE_PREF_KEY, { ...prefs, [cwd]: remember });
+  }
   return choice.worktree;
+}
+
+interface RemoveWorktreeArgs {
+  repoPath: string;
+  worktreePath: string;
+  branch?: string | undefined;
+  /** After a successful merge the branch is deleted without asking. */
+  afterMerge: boolean;
+}
+
+/**
+ * Confirm and remove a worktree, offering force-remove when the daemon
+ * reports uncommitted changes. Returns true when the worktree was removed.
+ */
+async function removeWorktree(client: DaemonClient, args: RemoveWorktreeArgs): Promise<boolean> {
+  const name = basename(args.worktreePath);
+  // Attached runners are stopped on remove; surface the live session count.
+  let sessionCount = 0;
+  try {
+    const { worktrees } = await client.call('worktrees.list', { repoPath: args.repoPath });
+    sessionCount = worktrees.find((w) => w.path === args.worktreePath)?.sessionIds.length ?? 0;
+  } catch {
+    // The count is advisory; confirmation proceeds without it.
+  }
+  const detailLines = [args.worktreePath];
+  if (sessionCount > 0) {
+    detailLines.push(
+      sessionCount === 1
+        ? '1 active session is attached; it will be stopped.'
+        : `${sessionCount} active sessions are attached; they will be stopped.`,
+    );
+  }
+  const confirm = await vscode.window.showWarningMessage(
+    `Remove worktree ${name}?`,
+    { modal: true, detail: detailLines.join('\n') },
+    'Remove',
+  );
+  if (confirm !== 'Remove') return false;
+  let deleteBranch = false;
+  // A detached-HEAD worktree reports an empty branch; there is nothing to delete.
+  if (args.branch !== undefined && args.branch !== '') {
+    if (args.afterMerge) {
+      deleteBranch = true;
+    } else {
+      const branchChoice = await vscode.window.showWarningMessage(
+        `Also delete branch ${args.branch}?`,
+        { modal: true },
+        'Delete branch',
+        'Keep branch',
+      );
+      if (branchChoice === undefined) return false;
+      deleteBranch = branchChoice === 'Delete branch';
+    }
+  }
+  const params = {
+    repoPath: args.repoPath,
+    worktreePath: args.worktreePath,
+    deleteBranch,
+  };
+  try {
+    await client.call('worktrees.remove', params);
+  } catch (error) {
+    if (error instanceof DaemonRpcError && error.code === RpcErrorCodes.WorktreeDirty) {
+      const force = await vscode.window.showWarningMessage(
+        `Worktree ${name} has uncommitted changes.`,
+        { modal: true, detail: error.message },
+        'Force remove',
+      );
+      if (force !== 'Force remove') return false;
+      try {
+        await client.call('worktrees.remove', { ...params, force: true });
+      } catch (forceError) {
+        if (isBranchNotMerged(forceError)) {
+          void vscode.window.showWarningMessage(`vsagent: ${errorMessage(forceError)}`);
+          return true;
+        }
+        void vscode.window.showErrorMessage(
+          `vsagent: could not remove worktree: ${errorMessage(forceError)}`,
+        );
+        return false;
+      }
+    } else if (isBranchNotMerged(error)) {
+      // The worktree itself was removed; only the branch deletion was refused.
+      void vscode.window.showWarningMessage(`vsagent: ${errorMessage(error)}`);
+      return true;
+    } else {
+      void vscode.window.showErrorMessage(
+        `vsagent: could not remove worktree: ${errorMessage(error)}`,
+      );
+      return false;
+    }
+  }
+  void vscode.window.showInformationMessage(`vsagent: removed worktree ${name}`);
+  return true;
+}
+
+/**
+ * Merge a worktree branch into the main checkout. Dirty-repo and
+ * merge-conflict refusals surface the daemon's message as an error
+ * notification. Returns true when the merge landed.
+ */
+async function mergeWorktreeBranch(
+  client: DaemonClient,
+  repoPath: string,
+  branch: string,
+): Promise<boolean> {
+  try {
+    const { commit } = await client.call('worktrees.merge', { repoPath, branch });
+    void vscode.window.showInformationMessage(
+      `vsagent: merged ${branch} (${commit.slice(0, SHORT_HEAD_LENGTH)})`,
+    );
+    return true;
+  } catch (error) {
+    if (
+      error instanceof DaemonRpcError &&
+      (error.code === RpcErrorCodes.RepoDirty || error.code === RpcErrorCodes.MergeConflict)
+    ) {
+      void vscode.window.showErrorMessage(`vsagent: ${error.message}`);
+    } else {
+      void vscode.window.showErrorMessage(`vsagent: merge failed: ${errorMessage(error)}`);
+    }
+    return false;
+  }
+}
+
+/**
+ * QuickPick of a project's managed worktrees, then Remove / Merge /
+ * Merge & Remove actions for the picked one.
+ */
+async function showWorktreesQuickPick(
+  client: DaemonClient,
+  repoPath: string,
+  refresh: () => Promise<void>,
+): Promise<void> {
+  let worktrees;
+  try {
+    ({ worktrees } = await client.call('worktrees.list', { repoPath }));
+  } catch (error) {
+    void vscode.window.showErrorMessage(`vsagent: could not list worktrees: ${errorMessage(error)}`);
+    return;
+  }
+  if (worktrees.length === 0) {
+    void vscode.window.showInformationMessage('vsagent: no managed worktrees for this project');
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(
+    worktrees.map((w) => {
+      const prunable = w.prunable;
+      // Detached-HEAD worktrees have an empty branch; label them by name and short head.
+      const label =
+        w.branch !== '' ? w.branch : `${w.name} (detached ${w.head.slice(0, SHORT_HEAD_LENGTH)})`;
+      return {
+        label,
+        description: [
+          prunable ? 'missing on disk' : undefined,
+          w.dirty ? 'dirty' : undefined,
+          w.head.slice(0, SHORT_HEAD_LENGTH),
+          `${w.sessionIds.length} session${w.sessionIds.length === 1 ? '' : 's'}`,
+        ]
+          .filter((p) => p !== undefined)
+          .join(' · '),
+        detail: w.path,
+        worktree: w,
+        prunable,
+      };
+    }),
+    { placeHolder: 'Worktree', matchOnDescription: true, matchOnDetail: true },
+  );
+  if (picked === undefined) return;
+  // Merge needs a branch and a worktree that still exists on disk.
+  const mergeable = picked.worktree.branch !== '' && !picked.prunable;
+  const action = await vscode.window.showQuickPick(
+    [
+      { label: 'Remove', action: 'remove' as const },
+      ...(mergeable
+        ? [
+            { label: 'Merge', action: 'merge' as const },
+            { label: 'Merge & Remove', action: 'merge-remove' as const },
+          ]
+        : []),
+    ],
+    { placeHolder: `${picked.label} — what should happen to it?` },
+  );
+  if (action === undefined) return;
+  const w = picked.worktree;
+  let changed = false;
+  if (action.action === 'merge' || action.action === 'merge-remove') {
+    const merged = await mergeWorktreeBranch(client, repoPath, w.branch);
+    changed = merged;
+    if (!merged && action.action === 'merge-remove') {
+      // Merge failed; do not remove the worktree it came from.
+      return;
+    }
+  }
+  if (action.action === 'remove' || action.action === 'merge-remove') {
+    const removed = await removeWorktree(client, {
+      repoPath,
+      worktreePath: w.path,
+      branch: w.branch,
+      afterMerge: action.action === 'merge-remove',
+    });
+    changed = changed || removed;
+  }
+  if (changed) void refresh();
 }
 
 export function deactivate(): void {

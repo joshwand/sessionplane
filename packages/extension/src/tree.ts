@@ -1,8 +1,19 @@
 // Sessions tree: projects (by recency) -> sessions (with status badges).
 
+import { basename } from 'node:path';
+
 import * as vscode from 'vscode';
 
 import type { ProjectRef, Session, SessionStatus } from '@vsagent/protocol';
+
+/** True when the session runs inside a managed worktree of a parent repo. */
+export function isWorktreeSession(session: Session): boolean {
+  return (
+    session.worktreePath !== undefined &&
+    session.repoRootPath !== undefined &&
+    session.worktreePath !== session.repoRootPath
+  );
+}
 
 export type TreeNode =
   | { kind: 'project'; project: ProjectRef; sessions: Session[] }
@@ -60,11 +71,19 @@ export class SessionsTreeProvider implements vscode.TreeDataProvider<TreeNode> {
       if (this.message !== undefined) return [{ kind: 'message', text: this.message }];
       const byProject = new Map<string, { project: ProjectRef; sessions: Session[] }>();
       for (const session of this.sessions) {
-        const key = session.project.rootPath;
+        // Worktree sessions group under the parent repo, not the worktree dir.
+        const key = session.repoRootPath ?? session.project.rootPath;
         let group = byProject.get(key);
         if (group === undefined) {
-          group = { project: session.project, sessions: [] };
+          const project: ProjectRef =
+            session.project.rootPath === key
+              ? session.project
+              : { rootPath: key, name: basename(key) };
+          group = { project, sessions: [] };
           byProject.set(key, group);
+        } else if (session.project.rootPath === key) {
+          // Prefer the real ProjectRef over one synthesized from a worktree session.
+          group.project = session.project;
         }
         group.sessions.push(session);
       }
@@ -101,22 +120,35 @@ export class SessionsTreeProvider implements vscode.TreeDataProvider<TreeNode> {
       case 'session': {
         const s = element.session;
         const item = new vscode.TreeItem(s.title, vscode.TreeItemCollapsibleState.None);
+        const worktree = isWorktreeSession(s);
         const parts =
           s.needs !== undefined ? [s.needs.slice(0, 40)] : [relativeTime(s.lastActivityAt)];
         if (s.contextUsage !== undefined) {
           parts.push(`${Math.round(s.contextUsage.usedTokens / 1000)}k`);
         }
-        if (s.gitBranch !== undefined) parts.push(s.gitBranch);
+        if (worktree) {
+          // TreeItem.description renders plain text (no codicons), so the
+          // worktree badge is a text prefix on the branch name.
+          parts.push(`worktree ${s.gitBranch ?? basename(s.worktreePath ?? '')}`);
+        } else if (s.gitBranch !== undefined) {
+          parts.push(s.gitBranch);
+        }
         item.description = parts.join(' · ');
         item.iconPath = STATUS_ICONS[s.status];
-        item.tooltip = new vscode.MarkdownString(
-          `**${s.title}**\n\n` +
-            `- status: ${s.status}\n` +
-            `- session: \`${s.sessionId}\`\n` +
-            `- model: ${s.model ?? 'unknown'}\n` +
-            `- transcript: ${s.transcriptPath}`,
-        );
-        item.contextValue = 'session';
+        const tooltipLines = [
+          `**${s.title}**`,
+          '',
+          `- status: ${s.status}`,
+          `- session: \`${s.sessionId}\``,
+          `- model: ${s.model ?? 'unknown'}`,
+          `- transcript: ${s.transcriptPath}`,
+        ];
+        if (worktree) {
+          tooltipLines.push(`- worktree: ${s.worktreePath}`);
+          if (s.gitBranch !== undefined) tooltipLines.push(`- branch: ${s.gitBranch}`);
+        }
+        item.tooltip = new vscode.MarkdownString(tooltipLines.join('\n'));
+        item.contextValue = worktree ? 'worktreeSession' : 'session';
         item.command = {
           command: 'vsagent.openChat',
           title: 'Open Chat',

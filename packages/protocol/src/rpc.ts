@@ -52,6 +52,44 @@ export interface RpcRequestMap {
     params: { sessionId: string; filePath: string; version: number };
     result: { content: string };
   };
+  /**
+   * Managed worktrees of the repo containing repoPath (only those under
+   * <repoRoot>/.claude/worktrees). sessionIds lists known sessions whose cwd
+   * lies inside each worktree. prunable marks worktrees whose directory is
+   * gone (git flags them prunable); those always report dirty: false.
+   */
+  'worktrees.list': {
+    params: { repoPath: string };
+    result: {
+      worktrees: {
+        name: string;
+        path: string;
+        branch: string;
+        head: string;
+        dirty: boolean;
+        prunable: boolean;
+        sessionIds: string[];
+      }[];
+    };
+  };
+  /**
+   * Remove a managed worktree (git worktree remove). Refuses with WorktreeDirty
+   * unless force. deleteBranch also drops its worktree-* branch via -d only;
+   * an unmerged branch fails with BranchNotMerged even under force.
+   */
+  'worktrees.remove': {
+    params: { repoPath: string; worktreePath: string; force?: boolean; deleteBranch?: boolean };
+    result: { removed: true };
+  };
+  /**
+   * Merge a worktree branch into the main checkout at the repo root. Refuses
+   * with RepoDirty when the main checkout has uncommitted changes; on conflict
+   * the merge is aborted and MergeConflict lists the conflicting files.
+   */
+  'worktrees.merge': {
+    params: { repoPath: string; branch: string };
+    result: { merged: true; commit: string };
+  };
   /** Slash commands available for a project (built-ins + user + project commands/skills). */
   'commands.list': {
     params: { projectPath?: string };
@@ -99,4 +137,8 @@ export const RpcErrorCodes = {
   SessionBusyElsewhere: -32001, // an external live process owns this session
   NotAttached: -32002, // send/interrupt on a session with no runner
   AuthRequired: -32003,
+  WorktreeDirty: -32004, // worktree has uncommitted changes; pass force to remove anyway
+  RepoDirty: -32005, // main checkout has uncommitted changes; merge refused
+  MergeConflict: -32006, // merge aborted; message lists the conflicting files
+  BranchNotMerged: -32007, // branch delete (-d) refused; the branch has unmerged commits
 } as const;

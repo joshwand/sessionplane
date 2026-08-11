@@ -39,6 +39,11 @@ export interface Session {
   model?: string;
   gitBranch?: string;
   worktreePath?: string;
+  /**
+   * Root of the git repository the session belongs to. For sessions living in
+   * a managed worktree this is the parent repo root (not the worktree path).
+   */
+  repoRootPath?: string;
   /** ISO timestamp of last transcript activity. */
   lastActivityAt: string;
   contextUsage?: ContextUsage;
