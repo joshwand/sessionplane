@@ -1,0 +1,29 @@
+# System Architecture
+
+```
+VS Code extension (thin client) ──WS JSON-RPC + bearer token──> daemon (owns SDK sessions)
+        │                                                          │
+   webview (React chat UI)                                    ~/.claude (read-only)
+        │  typed postMessage bridge                           ~/.vsagent (our state)
+```
+
+**Daemon lifecycle:** extension checks `~/.vsagent/daemon.json` ({port, token, pid, procStart, version}), probes `/healthz`, spawns detached (`unref()`, env scrubbed of NODE_OPTIONS/VSCODE_INSPECTOR_OPTIONS) if stale. The daemon survives VS Code quitting because SDK `query()` loops live in it. A daemon predating a code change keeps running with old code — kill it so the next connect respawns the new bundle.
+
+**Dual rendering source, single reducer:** completed items always come from the transcript on disk through SessionFeed (identical for attached and external sessions); the runner only contributes streaming deltas, status, and permission requests. Both paths go through `transcript/src/reduce.ts`, so cold and live rendering are identical.
+
+**Runner abstraction** (`daemon/src/runners/runner.ts`): `start/send/interrupt/setPermissionMode/respondPermission/stop` + events (status, delta, permission request/resolved). ClaudeSdkRunner hosts one long-lived `query()` per attached session fed by an async-iterable input queue (multi-turn without re-invoking). `canUseTool` parks a promise keyed by requestId → `permission.request` notification → resolved by `permissions.respond`; deny-on-timeout (10 min) so a headless daemon never hangs. Fresh sessions pass `Options.sessionId`; resumed ones pass `resume`.
+
+**Created-session bookkeeping:** `sessions.create` attaches a runner before any transcript exists; the server tracks these in a `created` map (list/subscribe/send work immediately, SessionFeed serves an empty snapshot and starts draining when the file appears) until the store sees the transcript.
+
+**Observer:** watches `~/.claude/sessions/<pid>.json`, `daemon/roster.json`, `jobs/*/state.json`, `daemon-auth-status.json`. One prioritized `deriveStatus()`: authRequired → our runner → live pid entry (procStart-validated) → job state → cold tail. One-live-driver rule: `sessions.resume` refuses while an external process is busy on the session.
+
+**Backpressure:** streaming deltas coalesce on a ~40ms flush timer per session before hitting the WS.
+
+**Diff viewing:** CC keeps full pre-edit file contents at `~/.claude/file-history/<sessionId>/<hash>@vN` where hash = first 16 hex chars of sha256 of the absolute file path (verified against real data). The daemon serves versions over `fileHistory.versions/read`; the extension's `vsagent-fh` TextDocumentContentProvider feeds `vscode.diff` (before = that edit's backup, after = next backup or the on-disk file).
+
+**Key gotchas with reasons:**
+
+- The SDK suppresses its stream_event messages when `query()` runs inside a vitest worker; that is why `daemon/test/live.test.ts` spawns the built daemon as a subprocess. Do not move it in-process. Root cause never identified (SDK 0.3.226); characterize before upgrading if it matters.
+- The SDK cannot find its own CLI binary from inside an esbuild bundle, so claude-sdk.ts resolves the user's installed `claude` via `command -v` and passes `pathToClaudeCodeExecutable`; `VSAGENT_CLAUDE_EXECUTABLE` overrides.
+- The runner loads `settingSources: ['user', 'project', 'local']` so hooks, skills, and permission allowlists behave identically to the terminal CLI — which also means allowlisted tools never produce permission cards.
+- `tsc -b` is incremental and once kept a hand-edited `out/` file alive; delete tsbuildinfo files if output looks stale.
