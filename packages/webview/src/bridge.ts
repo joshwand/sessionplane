@@ -2,17 +2,38 @@
 
 import type { ChatItem, Session } from '@vsagent/protocol';
 
+export interface CommandInfo {
+  name: string;
+  description?: string;
+  source: string;
+}
+
+export interface FileSuggestion {
+  path: string;
+  relative: string;
+}
+
 /** Host -> webview. */
 export type HostMessage =
   | { type: 'snapshot'; session: Session; items: ChatItem[] }
   | { type: 'append'; item: ChatItem }
   | { type: 'replace'; item: ChatItem }
   | { type: 'session'; session: Session }
+  | { type: 'delta'; channel: 'text' | 'thinking'; textDelta: string }
+  | { type: 'permission'; requestId: string; toolName: string; input: unknown }
+  | { type: 'permissionResolved'; requestId: string }
+  | { type: 'commands'; commands: CommandInfo[] }
+  | { type: 'fileSuggestions'; query: string; files: FileSuggestion[] }
+  | { type: 'sendFailed'; message: string }
   | { type: 'error'; message: string };
 
 /** Webview -> host. */
 export type ViewMessage =
   | { type: 'ready' }
+  | { type: 'send'; text: string }
+  | { type: 'interrupt' }
+  | { type: 'respondPermission'; requestId: string; behavior: 'allow' | 'deny'; message?: string }
+  | { type: 'queryFiles'; query: string }
   | { type: 'openFile'; path: string; line?: number }
   | { type: 'openDiff'; path: string; toolUseId: string };
 

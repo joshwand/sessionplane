@@ -224,3 +224,125 @@ pre.stderr { color: var(--vscode-errorForeground); }
   border-radius: 6px;
   padding: 8px 12px;
 }
+
+.live-item { position: relative; }
+.live-thinking {
+  white-space: pre-wrap;
+  font-style: italic;
+  color: var(--vscode-descriptionForeground);
+}
+.live-cursor {
+  animation: blink 1s steps(1) infinite;
+  color: var(--vscode-descriptionForeground);
+}
+@keyframes blink { 50% { opacity: 0; } }
+
+.permission-card {
+  flex: none;
+  margin: 6px 12px;
+  border: 1px solid var(--vscode-charts-yellow);
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: var(--vscode-editorWidget-background);
+}
+.permission-header { margin-bottom: 6px; }
+.permission-input {
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.85em;
+  max-height: 140px;
+  overflow: auto;
+  background: var(--vscode-textCodeBlock-background);
+  padding: 6px;
+  border-radius: 4px;
+}
+.permission-actions { display: flex; gap: 8px; }
+.permission-actions button {
+  border: none;
+  border-radius: 4px;
+  padding: 4px 14px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.permission-actions .allow {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+.permission-actions .deny {
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+}
+
+.composer {
+  flex: none;
+  position: relative;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--vscode-panel-border);
+}
+.composer-row { display: flex; gap: 8px; align-items: flex-end; }
+.composer textarea {
+  flex: 1;
+  resize: none;
+  font-family: inherit;
+  font-size: inherit;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 6px;
+  padding: 7px 10px;
+  outline: none;
+}
+.composer textarea:focus { border-color: var(--vscode-focusBorder); }
+.composer-button {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  font-size: 14px;
+}
+.composer-button:disabled { opacity: 0.4; cursor: default; }
+.composer-button.interrupt { background: var(--vscode-charts-red); color: #fff; }
+
+.suggest-popover {
+  position: absolute;
+  bottom: 100%;
+  left: 12px;
+  right: 12px;
+  margin-bottom: 4px;
+  background: var(--vscode-editorWidget-background);
+  border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+  z-index: 10;
+}
+.suggest-option {
+  display: flex;
+  gap: 10px;
+  padding: 5px 10px;
+  cursor: pointer;
+  align-items: baseline;
+}
+.suggest-option.selected {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+.suggest-label { font-family: var(--vscode-editor-font-family); }
+.suggest-detail {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.85em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.error-banner .dismiss {
+  float: right;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+}

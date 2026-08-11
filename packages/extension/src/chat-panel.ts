@@ -1,9 +1,10 @@
 // One WebviewPanel per session. Subscribes through the daemon client, forwards
-// snapshot/append/replace to the webview, and services file-open requests.
+// snapshot/append/replace/delta/permission traffic, and services composer
+// requests (send with auto-resume, interrupt, file suggestions, file opens).
 
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 import * as vscode from 'vscode';
 
@@ -13,11 +14,16 @@ import type { DaemonClient } from './daemon-client.js';
 
 type ViewMessage =
   | { type: 'ready' }
+  | { type: 'send'; text: string }
+  | { type: 'interrupt' }
+  | { type: 'respondPermission'; requestId: string; behavior: 'allow' | 'deny'; message?: string }
+  | { type: 'queryFiles'; query: string }
   | { type: 'openFile'; path: string; line?: number }
   | { type: 'openDiff'; path: string; toolUseId: string };
 
 export class ChatPanels {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
+  private readonly resumed = new Set<string>();
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -25,7 +31,6 @@ export class ChatPanels {
     private readonly log: (message: string) => void,
   ) {}
 
-  /** Route a daemon chat event to the owning panel. */
   routeEvent(
     method: 'chat.append' | 'chat.replace',
     params: { sessionId: string; item: ChatItem },
@@ -36,6 +41,62 @@ export class ChatPanels {
       type: method === 'chat.append' ? 'append' : 'replace',
       item: params.item,
     });
+  }
+
+  routeDelta(params: { sessionId: string; channel: 'text' | 'thinking'; textDelta: string }): void {
+    const panel = this.panels.get(params.sessionId);
+    if (panel === undefined) return;
+    void panel.webview.postMessage({
+      type: 'delta',
+      channel: params.channel,
+      textDelta: params.textDelta,
+    });
+  }
+
+  routePermissionRequest(request: {
+    sessionId: string;
+    requestId: string;
+    toolName: string;
+    input: unknown;
+  }): void {
+    const panel = this.panels.get(request.sessionId);
+    if (panel !== undefined) {
+      void panel.webview.postMessage({
+        type: 'permission',
+        requestId: request.requestId,
+        toolName: request.toolName,
+        input: request.input,
+      });
+    }
+    // Surface a toast too, in case the panel is hidden.
+    if (panel === undefined || !panel.visible) {
+      void vscode.window
+        .showInformationMessage(
+          `Agent session requests permission: ${request.toolName}`,
+          'Allow',
+          'Deny',
+          'Open Chat',
+        )
+        .then((choice) => {
+          if (choice === 'Allow' || choice === 'Deny') {
+            void this.client
+              .call('permissions.respond', {
+                sessionId: request.sessionId,
+                requestId: request.requestId,
+                behavior: choice === 'Allow' ? 'allow' : 'deny',
+              })
+              .catch((error) => this.log(`permission respond failed: ${String(error)}`));
+          } else if (choice === 'Open Chat') {
+            void this.open(request.sessionId);
+          }
+        });
+    }
+  }
+
+  routePermissionResolved(params: { sessionId: string; requestId: string }): void {
+    const panel = this.panels.get(params.sessionId);
+    if (panel === undefined) return;
+    void panel.webview.postMessage({ type: 'permissionResolved', requestId: params.requestId });
   }
 
   routeSessionUpdate(session: Session): void {
@@ -68,21 +129,52 @@ export class ChatPanels {
     });
 
     panel.webview.onDidReceiveMessage((message: ViewMessage) => {
-      switch (message.type) {
-        case 'ready':
-          void this.subscribe(sessionId, panel);
-          break;
-        case 'openFile':
-          void this.openFile(message.path, message.line);
-          break;
-        case 'openDiff':
-          // Diff-vs-file-history arrives with the file-history provider.
-          void this.openFile(message.path);
-          break;
-      }
+      void this.onViewMessage(sessionId, panel, message);
     });
 
     panel.webview.html = this.html(panel.webview);
+  }
+
+  private async onViewMessage(
+    sessionId: string,
+    panel: vscode.WebviewPanel,
+    message: ViewMessage,
+  ): Promise<void> {
+    switch (message.type) {
+      case 'ready':
+        await this.subscribe(sessionId, panel);
+        break;
+      case 'send':
+        await this.send(sessionId, panel, message.text);
+        break;
+      case 'interrupt':
+        await this.client
+          .call('sessions.interrupt', { sessionId })
+          .catch((error) => this.log(`interrupt failed: ${String(error)}`));
+        break;
+      case 'respondPermission': {
+        const params: {
+          sessionId: string;
+          requestId: string;
+          behavior: 'allow' | 'deny';
+          message?: string;
+        } = { sessionId, requestId: message.requestId, behavior: message.behavior };
+        if (message.message !== undefined) params.message = message.message;
+        await this.client
+          .call('permissions.respond', params)
+          .catch((error) => this.log(`permission respond failed: ${String(error)}`));
+        break;
+      }
+      case 'queryFiles':
+        await this.queryFiles(panel, message.query);
+        break;
+      case 'openFile':
+        await this.openFile(message.path, message.line);
+        break;
+      case 'openDiff':
+        await this.openFile(message.path);
+        break;
+    }
   }
 
   private async subscribe(sessionId: string, panel: vscode.WebviewPanel): Promise<void> {
@@ -94,12 +186,49 @@ export class ChatPanels {
         session: snapshot.session,
         items: snapshot.items,
       });
+      const commands = await this.client.call('commands.list', {
+        projectPath: snapshot.session.project.rootPath,
+      });
+      void panel.webview.postMessage({ type: 'commands', commands });
     } catch (error) {
       this.log(`subscribe failed for ${sessionId}: ${String(error)}`);
       void panel.webview.postMessage({
         type: 'error',
         message: `Could not load session: ${String(error)}`,
       });
+    }
+  }
+
+  private async send(
+    sessionId: string,
+    panel: vscode.WebviewPanel,
+    text: string,
+  ): Promise<void> {
+    try {
+      if (!this.resumed.has(sessionId)) {
+        await this.client.call('sessions.resume', { sessionId });
+        this.resumed.add(sessionId);
+      }
+      await this.client.call('sessions.send', { sessionId, text });
+    } catch (error) {
+      this.resumed.delete(sessionId);
+      this.log(`send failed for ${sessionId}: ${String(error)}`);
+      void panel.webview.postMessage({ type: 'sendFailed', message: String(error) });
+    }
+  }
+
+  private async queryFiles(panel: vscode.WebviewPanel, query: string): Promise<void> {
+    try {
+      const pattern = query.length > 0 ? `**/*${query}*` : '**/*';
+      const uris = await vscode.workspace.findFiles(pattern, '**/node_modules/**', 50);
+      const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      const files = uris.map((uri) => ({
+        path: uri.fsPath,
+        relative: root !== undefined ? relative(root, uri.fsPath) : uri.fsPath,
+      }));
+      void panel.webview.postMessage({ type: 'fileSuggestions', query, files });
+    } catch (error) {
+      this.log(`file query failed: ${String(error)}`);
     }
   }
 

@@ -70,6 +70,18 @@ export function activate(context: vscode.ExtensionContext): void {
           method,
           params as { sessionId: string; item: import('@vsagent/protocol').ChatItem },
         );
+      } else if (method === 'chat.delta') {
+        panels?.routeDelta(
+          params as { sessionId: string; channel: 'text' | 'thinking'; textDelta: string },
+        );
+      } else if (method === 'permission.request') {
+        panels?.routePermissionRequest(
+          (params as {
+            request: { sessionId: string; requestId: string; toolName: string; input: unknown };
+          }).request,
+        );
+      } else if (method === 'permission.resolved') {
+        panels?.routePermissionResolved(params as { sessionId: string; requestId: string });
       }
     },
   });

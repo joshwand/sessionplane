@@ -20,6 +20,7 @@ import type { Session, SessionStatus } from '@vsagent/protocol';
 
 import { SessionService } from './sessions.js';
 import { SessionFeed } from './feed.js';
+import { listCommands } from './commands.js';
 import { ClaudeSdkRunner } from './runners/claude-sdk.js';
 import type { Runner, RunnerStatus } from './runners/runner.js';
 import type { DaemonEnv } from './env.js';
@@ -233,6 +234,10 @@ export class DaemonServer {
           );
         }
         return { ok: true };
+      }
+      case 'commands.list': {
+        const p = params as RpcRequestMap['commands.list']['params'];
+        return listCommands(this.env.claudeDir, p.projectPath);
       }
       default:
         throw new RpcError(RpcErrorCodes.MethodNotFound, `unknown method ${method}`);

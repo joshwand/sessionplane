@@ -3,12 +3,29 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 
 import type { ChatItem, Session } from '@vsagent/protocol';
 
-import { onHostMessage, vscodeApi } from './bridge.js';
+import { onHostMessage, vscodeApi, type CommandInfo, type FileSuggestion } from './bridge.js';
 import { ChatItemView } from './blocks.js';
+import { Composer } from './Composer.js';
+import { Markdown } from './markdown.js';
+
+interface PermissionRequestState {
+  requestId: string;
+  toolName: string;
+  input: unknown;
+}
+
+interface LiveText {
+  text: string;
+  thinking: string;
+}
 
 export function App(): JSX.Element {
   const [session, setSession] = useState<Session | undefined>();
   const [items, setItems] = useState<ChatItem[]>([]);
+  const [live, setLive] = useState<LiveText | undefined>();
+  const [permissions, setPermissions] = useState<PermissionRequestState[]>([]);
+  const [commands, setCommands] = useState<CommandInfo[]>([]);
+  const [fileSuggestions, setFileSuggestions] = useState<FileSuggestion[]>([]);
   const [error, setError] = useState<string | undefined>();
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
@@ -23,13 +40,42 @@ export function App(): JSX.Element {
           break;
         case 'append':
           setItems((prev) => [...prev, message.item]);
+          // An assistant item landing on disk supersedes the live stream view.
+          if (message.item.kind === 'assistant-text' || message.item.kind === 'thinking') {
+            setLive(undefined);
+          }
           break;
         case 'replace':
           setItems((prev) => prev.map((i) => (i.id === message.item.id ? message.item : i)));
           break;
         case 'session':
           setSession(message.session);
+          if (message.session.status !== 'running') setLive(undefined);
           break;
+        case 'delta':
+          setLive((prev) => {
+            const base = prev ?? { text: '', thinking: '' };
+            return message.channel === 'text'
+              ? { ...base, text: base.text + message.textDelta }
+              : { ...base, thinking: base.thinking + message.textDelta };
+          });
+          break;
+        case 'permission':
+          setPermissions((prev) => [
+            ...prev.filter((p) => p.requestId !== message.requestId),
+            { requestId: message.requestId, toolName: message.toolName, input: message.input },
+          ]);
+          break;
+        case 'permissionResolved':
+          setPermissions((prev) => prev.filter((p) => p.requestId !== message.requestId));
+          break;
+        case 'commands':
+          setCommands(message.commands);
+          break;
+        case 'fileSuggestions':
+          setFileSuggestions(message.files);
+          break;
+        case 'sendFailed':
         case 'error':
           setError(message.message);
           break;
@@ -39,12 +85,13 @@ export function App(): JSX.Element {
     return dispose;
   }, []);
 
+  const rowCount = items.length + (live !== undefined ? 1 : 0);
   const virtualizer = useVirtualizer({
-    count: items.length,
+    count: rowCount,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 80,
     overscan: 12,
-    getItemKey: (index) => items[index]?.id ?? index,
+    getItemKey: (index) => (index < items.length ? items[index]?.id ?? index : 'live'),
   });
 
   const onScroll = useCallback(() => {
@@ -54,10 +101,12 @@ export function App(): JSX.Element {
   }, []);
 
   useEffect(() => {
-    if (stickToBottom.current && items.length > 0) {
-      virtualizer.scrollToIndex(items.length - 1, { align: 'end' });
+    if (stickToBottom.current && rowCount > 0) {
+      virtualizer.scrollToIndex(rowCount - 1, { align: 'end' });
     }
-  }, [items.length, virtualizer]);
+  }, [rowCount, live?.text.length, live?.thinking.length, virtualizer]);
+
+  const running = session?.status === 'running';
 
   return (
     <div className="app">
@@ -72,12 +121,19 @@ export function App(): JSX.Element {
           {session?.gitBranch !== undefined && <span>{session.gitBranch}</span>}
         </span>
       </header>
-      {error !== undefined && <div className="error-banner">{error}</div>}
+      {error !== undefined && (
+        <div className="error-banner">
+          {error}
+          <button className="dismiss" onClick={() => setError(undefined)}>
+            ✕
+          </button>
+        </div>
+      )}
       <div className="scroll" ref={scrollRef} onScroll={onScroll}>
         <div className="virtual-space" style={{ height: virtualizer.getTotalSize() }}>
           {virtualizer.getVirtualItems().map((row) => {
-            const item = items[row.index];
-            if (item === undefined) return null;
+            const isLive = row.index >= items.length;
+            const item = isLive ? undefined : items[row.index];
             return (
               <div
                 key={row.key}
@@ -86,14 +142,79 @@ export function App(): JSX.Element {
                 className="virtual-row"
                 style={{ transform: `translateY(${row.start}px)` }}
               >
-                <ChatItemView item={item} />
+                {isLive ? (
+                  <LiveItem live={live} />
+                ) : item !== undefined ? (
+                  <ChatItemView item={item} />
+                ) : null}
               </div>
             );
           })}
         </div>
       </div>
+      {permissions.map((request) => (
+        <PermissionCard key={request.requestId} request={request} />
+      ))}
+      <Composer
+        running={running === true}
+        disabled={session === undefined}
+        placeholder={
+          session?.liveness === 'attached'
+            ? 'Message the agent — / for commands, @ for files'
+            : 'Send to resume this session — / for commands, @ for files'
+        }
+        commands={commands}
+        fileSuggestions={fileSuggestions}
+        onQueryFiles={(query) => vscodeApi().postMessage({ type: 'queryFiles', query })}
+        onSend={(text) => vscodeApi().postMessage({ type: 'send', text })}
+        onInterrupt={() => vscodeApi().postMessage({ type: 'interrupt' })}
+      />
     </div>
   );
+}
+
+function LiveItem({ live }: { live: LiveText | undefined }): JSX.Element | null {
+  if (live === undefined) return null;
+  return (
+    <div className="item live-item">
+      {live.thinking.length > 0 && live.text.length === 0 && (
+        <div className="thinking-body live-thinking">{live.thinking}</div>
+      )}
+      {live.text.length > 0 && <Markdown text={live.text} />}
+      <span className="live-cursor">▋</span>
+    </div>
+  );
+}
+
+function PermissionCard({ request }: { request: PermissionRequestState }): JSX.Element {
+  const respond = (behavior: 'allow' | 'deny'): void => {
+    vscodeApi().postMessage({ type: 'respondPermission', requestId: request.requestId, behavior });
+  };
+  return (
+    <div className="permission-card">
+      <div className="permission-header">
+        <span className="glyph">⚠</span> Agent wants to run <code>{request.toolName}</code>
+      </div>
+      <pre className="permission-input">{safeStringify(request.input)}</pre>
+      <div className="permission-actions">
+        <button className="allow" onClick={() => respond('allow')}>
+          Allow
+        </button>
+        <button className="deny" onClick={() => respond('deny')}>
+          Deny
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function safeStringify(value: unknown): string {
+  try {
+    const text = JSON.stringify(value, null, 2) ?? '';
+    return text.length > 2000 ? `${text.slice(0, 2000)}…` : text;
+  } catch {
+    return String(value);
+  }
 }
 
 function shortModel(model: string): string {

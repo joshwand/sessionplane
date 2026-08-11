@@ -21,6 +21,11 @@ export interface RpcRequestMap {
   'sessions.send': { params: { sessionId: string; text: string }; result: { ok: true } };
   'sessions.interrupt': { params: { sessionId: string }; result: { ok: true } };
   'permissions.respond': { params: PermissionResponse; result: { ok: true } };
+  /** Slash commands available for a project (built-ins + user + project commands/skills). */
+  'commands.list': {
+    params: { projectPath?: string };
+    result: { name: string; description?: string; source: string }[];
+  };
 }
 
 export type RpcMethod = keyof RpcRequestMap;
