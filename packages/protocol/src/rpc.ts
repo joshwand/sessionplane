@@ -50,6 +50,20 @@ export interface RpcRequestMap {
     params: { sessionId: string; mode: string };
     result: { ok: true };
   };
+  /** Change the live runner's model for subsequent turns. NotAttached without a runner. */
+  'sessions.setModel': {
+    params: { sessionId: string; model: string };
+    result: { ok: true };
+  };
+  /**
+   * Models available for selection. Served by the session's runner when
+   * attached, otherwise any attached runner, otherwise a daemon-lifetime
+   * cache; never throws for a missing runner — the list is just empty.
+   */
+  'models.list': {
+    params: { sessionId?: string };
+    result: { models: { value: string; displayName: string; description?: string }[] };
+  };
   'permissions.respond': { params: PermissionResponse; result: { ok: true } };
   /**
    * Pre-edit backups CC kept for a file in this session

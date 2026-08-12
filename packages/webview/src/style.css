@@ -256,6 +256,11 @@ pre.stderr { color: var(--vscode-errorForeground); }
   padding: 1px 2px;
 }
 
+.composer-toolbar .context-meter {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
 .compaction > summary {
   justify-content: center;
   color: var(--vscode-descriptionForeground);

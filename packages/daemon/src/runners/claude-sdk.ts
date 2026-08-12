@@ -6,11 +6,20 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 
-import { query, type Options, type PermissionResult, type Query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import {
+  query,
+  type Options,
+  type PermissionResult,
+  type Query,
+  type SDKResultMessage,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
 
 import type {
+  ModelChoice,
   PermissionDecision,
   Runner,
+  RunnerContextUsage,
   RunnerEvents,
   RunnerStartOptions,
   RunnerStatus,
@@ -96,6 +105,9 @@ export class ClaudeSdkRunner implements Runner {
   private queryHandle: Query | undefined;
   private readonly pendingPermissions = new Map<string, PendingPermission>();
   private consumeLoop: Promise<void> | undefined;
+  private currentModel: string | undefined;
+  private currentPermissionMode: string | undefined;
+  private modelListCache: ModelChoice[] | undefined;
 
   constructor(private readonly events: RunnerEvents) {}
 
@@ -124,6 +136,8 @@ export class ClaudeSdkRunner implements Runner {
     if (options.model !== undefined) sdkOptions.model = options.model;
     const mode = options.permissionMode as Exclude<Options['permissionMode'], undefined> | undefined;
     if (mode !== undefined) sdkOptions.permissionMode = mode;
+    if (options.model !== undefined) this.noteModel(options.model);
+    if (options.permissionMode !== undefined) this.notePermissionMode(options.permissionMode);
     const claudePath = findClaudeExecutable();
     if (claudePath !== undefined) sdkOptions.pathToClaudeCodeExecutable = claudePath;
 
@@ -171,9 +185,17 @@ export class ClaudeSdkRunner implements Runner {
             break;
           case 'result':
             this.setStatus('idle');
+            // Fire-and-forget: a stale meter is better than blocking the loop.
+            void this.refreshContextUsage(message);
             break;
           case 'system':
-            if (message.subtype === 'init') this.setStatus('idle');
+            if (message.subtype === 'init') {
+              this.setStatus('idle');
+              this.noteModel(message.model);
+              this.notePermissionMode(message.permissionMode);
+            } else if (message.subtype === 'status' && message.permissionMode !== undefined) {
+              this.notePermissionMode(message.permissionMode);
+            }
             break;
           default:
             break;
@@ -248,6 +270,86 @@ export class ClaudeSdkRunner implements Runner {
     await this.queryHandle.setPermissionMode(
       mode as Parameters<Query['setPermissionMode']>[0],
     );
+    this.notePermissionMode(mode);
+  }
+
+  async setModel(model: string): Promise<void> {
+    if (this.queryHandle === undefined) throw new Error('runner not started');
+    await this.queryHandle.setModel(model);
+    this.noteModel(model);
+  }
+
+  async listModels(): Promise<ModelChoice[]> {
+    if (this.queryHandle === undefined) throw new Error('runner not started');
+    if (this.modelListCache === undefined) {
+      const models = await this.queryHandle.supportedModels();
+      this.modelListCache = models.map((info) => {
+        const choice: ModelChoice = { value: info.value, displayName: info.displayName };
+        if (info.description.length > 0) choice.description = info.description;
+        return choice;
+      });
+    }
+    return this.modelListCache;
+  }
+
+  async getContextUsage(): Promise<RunnerContextUsage> {
+    if (this.queryHandle === undefined) throw new Error('runner not started');
+    const usage = await this.queryHandle.getContextUsage();
+    return { usedTokens: usage.totalTokens, maxTokens: usage.maxTokens };
+  }
+
+  /** Emit onModelChanged only when the model actually changed. */
+  private noteModel(model: string): void {
+    if (model === this.currentModel) return;
+    this.currentModel = model;
+    this.events.onModelChanged?.(model);
+  }
+
+  /** Emit onPermissionModeChanged only when the mode actually changed. */
+  private notePermissionMode(mode: string): void {
+    if (mode === this.currentPermissionMode) return;
+    this.currentPermissionMode = mode;
+    this.events.onPermissionModeChanged?.(mode);
+  }
+
+  /**
+   * Best-effort context meter update after a turn. Prefers the SDK's live
+   * breakdown; when that fails, falls back to the result message itself:
+   * its main-loop usage approximates current occupancy and modelUsage
+   * carries the context window size.
+   */
+  private async refreshContextUsage(result: SDKResultMessage): Promise<void> {
+    try {
+      const usage = await this.getContextUsage();
+      this.events.onContextUsage?.(usage);
+      return;
+    } catch {
+      // Fall through to the result-derived approximation.
+    }
+    const turnUsage = result.usage;
+    const usedTokens =
+      (turnUsage.input_tokens ?? 0) +
+      (turnUsage.cache_read_input_tokens ?? 0) +
+      (turnUsage.cache_creation_input_tokens ?? 0) +
+      (turnUsage.output_tokens ?? 0);
+    if (usedTokens <= 0) return;
+    // The window size that matters is the main-loop model's; subagents may run
+    // on larger-window models whose entries would inflate the denominator.
+    // Only when the current model has no modelUsage entry, fall back to the
+    // largest window seen.
+    let maxTokens = 0;
+    const currentEntry =
+      this.currentModel !== undefined ? result.modelUsage[this.currentModel] : undefined;
+    if (currentEntry !== undefined) {
+      maxTokens = currentEntry.contextWindow;
+    } else {
+      for (const entry of Object.values(result.modelUsage)) {
+        if (entry.contextWindow > maxTokens) maxTokens = entry.contextWindow;
+      }
+    }
+    const usage: RunnerContextUsage = { usedTokens };
+    if (maxTokens > 0) usage.maxTokens = maxTokens;
+    this.events.onContextUsage?.(usage);
   }
 
   async interrupt(): Promise<void> {

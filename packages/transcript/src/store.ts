@@ -27,6 +27,8 @@ export interface SessionMeta {
   title: string;
   gitBranch?: string;
   model?: string;
+  /** Last permission mode seen: 'permission-mode' markers and record envelopes both count. */
+  permissionMode?: string;
   sizeBytes: number;
   mtimeMs: number;
   /** Sum of last assistant usage fields — approximate current context occupancy. */
@@ -131,6 +133,7 @@ export class ClaudeStore {
     let cwd = '';
     let gitBranch: string | undefined;
     let model: string | undefined;
+    let permissionMode: string | undefined;
     let contextTokens: number | undefined;
     let endedWithAssistant = false;
 
@@ -138,7 +141,13 @@ export class ClaudeStore {
       for (const text of lines) {
         const parsed = parseLine(text);
         if (parsed === null) continue;
-        this.absorbMeta(parsed, titles, (v) => (cwd = v), (v) => (gitBranch = v));
+        this.absorbMeta(
+          parsed,
+          titles,
+          (v) => (cwd = v),
+          (v) => (gitBranch = v),
+          (v) => (permissionMode = v),
+        );
         if (parsed.kind === 'assistant') {
           const message = parsed.line.message;
           if (typeof message?.model === 'string' && message.model !== '<synthetic>') {
@@ -180,6 +189,7 @@ export class ClaudeStore {
     };
     if (gitBranch !== undefined) meta.gitBranch = gitBranch;
     if (model !== undefined) meta.model = model;
+    if (permissionMode !== undefined) meta.permissionMode = permissionMode;
     if (contextTokens !== undefined) meta.contextTokens = contextTokens;
     return meta;
   }
@@ -189,6 +199,7 @@ export class ClaudeStore {
     titles: TitleParts,
     setCwd: (v: string) => void,
     setBranch: (v: string) => void,
+    setPermissionMode: (v: string) => void,
   ): void {
     if (parsed.kind === 'marker') {
       const m = parsed.line;
@@ -198,6 +209,8 @@ export class ClaudeStore {
         titles.aiTitle = m.aiTitle;
       } else if (m.type === 'summary' && typeof m.summary === 'string') {
         titles.summary = m.summary;
+      } else if (m.type === 'permission-mode' && typeof m.permissionMode === 'string') {
+        setPermissionMode(m.permissionMode);
       }
       return;
     }
@@ -213,6 +226,12 @@ export class ClaudeStore {
       }
       if (typeof parsed.line.gitBranch === 'string' && parsed.line.gitBranch.length > 0) {
         setBranch(parsed.line.gitBranch);
+      }
+      if (
+        typeof parsed.line.permissionMode === 'string' &&
+        parsed.line.permissionMode.length > 0
+      ) {
+        setPermissionMode(parsed.line.permissionMode);
       }
     }
     if (parsed.kind === 'user' && titles.firstUserPrompt === undefined) {

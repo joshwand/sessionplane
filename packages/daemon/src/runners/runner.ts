@@ -14,12 +14,31 @@ export interface RunnerPermissionRequest {
   input: unknown;
 }
 
+/** A selectable model as reported by the substrate. */
+export interface ModelChoice {
+  value: string;
+  displayName: string;
+  description?: string;
+}
+
+/** Context-window occupancy for the attached session. */
+export interface RunnerContextUsage {
+  usedTokens: number;
+  maxTokens?: number;
+}
+
 export interface RunnerEvents {
   onStatus(status: RunnerStatus, detail?: string): void;
   /** Streaming text growth for the in-flight assistant turn. */
   onDelta(channel: 'text' | 'thinking', textDelta: string): void;
   onPermissionRequest(request: RunnerPermissionRequest): void;
   onPermissionResolved(requestId: string): void;
+  /** The substrate reported the session's active model (init or mid-session change). */
+  onModelChanged?(model: string): void;
+  /** The substrate reported the session's active permission mode. */
+  onPermissionModeChanged?(mode: string): void;
+  /** Fresh context-window occupancy, typically after a completed turn. */
+  onContextUsage?(usage: RunnerContextUsage): void;
 }
 
 export interface RunnerStartOptions {
@@ -44,6 +63,12 @@ export interface Runner {
   send(text: string): void;
   interrupt(): Promise<void>;
   setPermissionMode(mode: string): Promise<void>;
+  /** Switch the model for subsequent turns. Optional: not every substrate supports it. */
+  setModel?(model: string): Promise<void>;
+  /** Models the substrate can run. Optional: not every substrate can enumerate them. */
+  listModels?(): Promise<ModelChoice[]>;
+  /** Current context-window occupancy. Optional: not every substrate reports it. */
+  getContextUsage?(): Promise<RunnerContextUsage>;
   respondPermission(requestId: string, decision: PermissionDecision): boolean;
   stop(): Promise<void>;
 }

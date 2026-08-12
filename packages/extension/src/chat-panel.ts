@@ -33,11 +33,14 @@ type ViewMessage =
   | { type: 'openFile'; path: string; line?: number }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
+  | { type: 'setModel'; model: string }
   | { type: 'forkFrom'; atUuid: string };
 
 export class ChatPanels {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   private readonly resumed = new Set<string>();
+  /** Sessions whose last posted models list was empty; refetched once attached. */
+  private readonly emptyModelLists = new Set<string>();
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -117,6 +120,24 @@ export class ChatPanels {
     const panel = this.panels.get(session.sessionId);
     if (panel === undefined) return;
     void panel.webview.postMessage({ type: 'session', session });
+    // A fresh daemon has no model list until a runner attaches; once this
+    // session reports attached, retry the fetch that came back empty.
+    if (session.liveness === 'attached' && this.emptyModelLists.has(session.sessionId)) {
+      this.emptyModelLists.delete(session.sessionId);
+      void this.postModels(session.sessionId, panel);
+    }
+  }
+
+  /** Fetch and post the model list; best-effort, tracks empty results for retry. */
+  private async postModels(sessionId: string, panel: vscode.WebviewPanel): Promise<void> {
+    try {
+      const { models } = await this.client.call('models.list', { sessionId });
+      void panel.webview.postMessage({ type: 'models', models });
+      if (models.length === 0) this.emptyModelLists.add(sessionId);
+      else this.emptyModelLists.delete(sessionId);
+    } catch (error) {
+      this.log(`models list failed for ${sessionId}: ${String(error)}`);
+    }
   }
 
   /** Re-establish daemon subscriptions after a reconnect. */
@@ -147,6 +168,7 @@ export class ChatPanels {
     this.panels.set(sessionId, panel);
     panel.onDidDispose(() => {
       this.panels.delete(sessionId);
+      this.emptyModelLists.delete(sessionId);
       void this.client.call('sessions.unsubscribe', { sessionId }).catch(() => undefined);
     });
 
@@ -214,6 +236,18 @@ export class ChatPanels {
           });
         }
         break;
+      case 'setModel':
+        try {
+          await this.ensureResumed(sessionId);
+          await this.client.call('sessions.setModel', { sessionId, model: message.model });
+        } catch (error) {
+          this.log(`set model failed for ${sessionId}: ${String(error)}`);
+          void panel.webview.postMessage({
+            type: 'error',
+            message: `Could not set model: ${String(error)}`,
+          });
+        }
+        break;
     }
   }
 
@@ -236,6 +270,8 @@ export class ChatPanels {
         projectPath: snapshot.session.project.rootPath,
       });
       void panel.webview.postMessage({ type: 'commands', commands });
+      // Best-effort: the model picker degrades to the current model without it.
+      await this.postModels(sessionId, panel);
     } catch (error) {
       this.log(`subscribe failed for ${sessionId}: ${String(error)}`);
       void panel.webview.postMessage({

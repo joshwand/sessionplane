@@ -10,8 +10,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { DaemonServer } from '../src/server.js';
 import type {
+  ModelChoice,
   PermissionDecision,
   Runner,
+  RunnerContextUsage,
   RunnerEvents,
   RunnerStartOptions,
   RunnerStatus,
@@ -28,6 +30,12 @@ class FakeRunner implements Runner {
   interrupted = 0;
   startOptions: RunnerStartOptions | undefined;
   permissionMode: string | undefined;
+  model: string | undefined;
+  modelList: ModelChoice[] = [
+    { value: 'sonnet', displayName: 'Sonnet', description: 'balanced' },
+    { value: 'opus', displayName: 'Opus' },
+  ];
+  contextUsage: RunnerContextUsage = { usedTokens: 12_000, maxTokens: 200_000 };
   constructor(readonly events: RunnerEvents) {}
 
   async start(options: RunnerStartOptions): Promise<void> {
@@ -38,6 +46,20 @@ class FakeRunner implements Runner {
 
   async setPermissionMode(mode: string): Promise<void> {
     this.permissionMode = mode;
+    this.events.onPermissionModeChanged?.(mode);
+  }
+
+  async setModel(model: string): Promise<void> {
+    this.model = model;
+    this.events.onModelChanged?.(model);
+  }
+
+  async listModels(): Promise<ModelChoice[]> {
+    return this.modelList;
+  }
+
+  async getContextUsage(): Promise<RunnerContextUsage> {
+    return this.contextUsage;
   }
 
   send(text: string): void {
@@ -335,6 +357,185 @@ describe('runner RPC plumbing', () => {
         behavior: 'deny',
       }),
     ).rejects.toThrow(/-32002/);
+    client.close();
+  });
+});
+
+// Model and context plumbing on a dedicated server, so runner attachment is
+// fully controlled: the shared server above accumulates runners across tests.
+describe('model and context RPC plumbing', () => {
+  let modelServer: DaemonServer;
+  let modelPort: number;
+  let modelToken: string;
+  let modelRunner: FakeRunner | undefined;
+
+  // A cold session whose transcript carries a permission mode ('auto': a real
+  // value outside the picker's standard four, exercising passthrough).
+  const MODE_SESSION = 'dddddddd-1111-2222-3333-444444444444';
+  const MODE_SESSION_PERMISSION_MODE = 'auto';
+
+  beforeAll(async () => {
+    const projectDir = join(fixtureRoot, '.claude', 'projects', '-Users-test-beta');
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(
+      join(projectDir, `${MODE_SESSION}.jsonl`),
+      JSON.stringify({
+        type: 'user',
+        uuid: 'u1',
+        parentUuid: null,
+        sessionId: MODE_SESSION,
+        cwd: '/Users/test/beta',
+        permissionMode: MODE_SESSION_PERMISSION_MODE,
+        timestamp: '2026-08-01T00:00:00.000Z',
+        message: { role: 'user', content: 'hello' },
+      }) + '\n',
+    );
+    modelServer = new DaemonServer({
+      claudeDir: join(fixtureRoot, '.claude'),
+      claudeStateFile: join(fixtureRoot, '.claude.json'),
+      vsagentDir: join(fixtureRoot, '.vsagent'),
+    });
+    modelServer.runnerFactory = (events) => {
+      modelRunner = new FakeRunner(events);
+      return modelRunner;
+    };
+    const info = await modelServer.listen();
+    modelPort = info.port;
+    modelToken = info.token;
+  });
+
+  afterAll(async () => {
+    await modelServer.close();
+  });
+
+  async function connectModelServer() {
+    const socket = new WebSocket(`ws://127.0.0.1:${modelPort}/rpc?token=${modelToken}`);
+    await new Promise<void>((resolve, reject) => {
+      socket.once('open', resolve);
+      socket.once('error', reject);
+    });
+    let nextId = 1;
+    const pending = new Map<number, (v: { result?: unknown; error?: { code: number; message: string } }) => void>();
+    const notifications: { method: string; params: Record<string, unknown> }[] = [];
+    socket.on('message', (data) => {
+      const m = JSON.parse(String(data));
+      if (m.id !== undefined) pending.get(m.id)?.(m);
+      else notifications.push({ method: m.method, params: m.params });
+    });
+    return {
+      notifications,
+      close: () => socket.close(),
+      async call<T>(method: string, params: unknown = {}): Promise<T> {
+        const id = nextId++;
+        socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+        const response = await new Promise<{ result?: unknown; error?: { code: number; message: string } }>(
+          (resolve) => pending.set(id, resolve),
+        );
+        if (response.error) throw new Error(`${response.error.code}: ${response.error.message}`);
+        return response.result as T;
+      },
+    };
+  }
+
+  it('models.list is empty when no runner was ever attached', async () => {
+    const client = await connectModelServer();
+    const result = await client.call<{ models: unknown[] }>('models.list', {});
+    expect(result.models).toEqual([]);
+    client.close();
+  });
+
+  it('sessions.setModel without a runner fails with NotAttached', async () => {
+    const client = await connectModelServer();
+    await expect(
+      client.call('sessions.setModel', { sessionId: SESSION, model: 'opus' }),
+    ).rejects.toThrow(/-32002/);
+    client.close();
+  });
+
+  it('models.list serves the runner list and sessions.setModel reaches the runner', async () => {
+    const client = await connectModelServer();
+    await client.call('sessions.resume', { sessionId: SESSION });
+    const result = await client.call<{ models: { value: string }[] }>('models.list', {
+      sessionId: SESSION,
+    });
+    expect(result.models.map((m) => m.value)).toEqual(['sonnet', 'opus']);
+
+    await client.call('sessions.setModel', { sessionId: SESSION, model: 'opus' });
+    expect(modelRunner?.model).toBe('opus');
+    client.close();
+  });
+
+  it('runner-reported model, mode, and context arrive on session.updated and the snapshot', async () => {
+    const client = await connectModelServer();
+    await client.call('sessions.subscribe', { sessionId: SESSION });
+
+    modelRunner?.events.onPermissionModeChanged?.('plan');
+    modelRunner?.events.onModelChanged?.('claude-opus-4-7');
+    // Context arrives via the subscribe-time lazy refresh of getContextUsage.
+
+    const sessionsSeen = (): { permissionMode?: string; model?: string; contextUsage?: { usedTokens: number; maxTokens?: number } }[] =>
+      client.notifications
+        .filter((n) => n.method === 'session.updated')
+        .map((n) => (n.params as { session: { permissionMode?: string; model?: string; contextUsage?: { usedTokens: number; maxTokens?: number } } }).session);
+    await eventually(() => sessionsSeen().some((s) => s.permissionMode === 'plan'));
+    await eventually(() => sessionsSeen().some((s) => s.model === 'claude-opus-4-7'));
+    await eventually(() => sessionsSeen().some((s) => s.contextUsage?.usedTokens === 12_000));
+    const withContext = sessionsSeen().find((s) => s.contextUsage?.usedTokens === 12_000);
+    expect(withContext?.contextUsage?.maxTokens).toBe(200_000);
+    client.close();
+
+    // A fresh subscription's snapshot carries the accumulated runner state.
+    const second = await connectModelServer();
+    const snapshot = await second.call<{
+      session: { permissionMode?: string; model?: string; contextUsage?: { usedTokens: number; maxTokens?: number } };
+    }>('sessions.subscribe', { sessionId: SESSION });
+    expect(snapshot.session.permissionMode).toBe('plan');
+    expect(snapshot.session.model).toBe('claude-opus-4-7');
+    expect(snapshot.session.contextUsage).toEqual({ usedTokens: 12_000, maxTokens: 200_000 });
+    second.close();
+  });
+
+  it('models.list falls back to the cached list after the runner exits', async () => {
+    const client = await connectModelServer();
+    // Simulate the SDK loop ending: the server detaches the runner.
+    modelRunner?.events.onStatus('exited');
+    const result = await client.call<{ models: { value: string }[] }>('models.list', {});
+    expect(result.models.map((m) => m.value)).toEqual(['sonnet', 'opus']);
+    client.close();
+  });
+
+  it('resume passes the transcript-recorded permission mode to the runner', async () => {
+    const client = await connectModelServer();
+    await client.call('sessions.resume', { sessionId: MODE_SESSION });
+    expect(modelRunner?.startOptions?.sessionId).toBe(MODE_SESSION);
+    expect(modelRunner?.startOptions?.permissionMode).toBe(MODE_SESSION_PERMISSION_MODE);
+    client.close();
+  });
+
+  it('a runner error detaches it: setModel refuses, models.list uses the cache, no stale overlay', async () => {
+    const client = await connectModelServer();
+    await client.call('sessions.resume', { sessionId: SESSION });
+    const erroringRunner = modelRunner;
+    expect(erroringRunner?.startOptions?.sessionId).toBe(SESSION);
+    // Overlay some runner facts, then kill the transport.
+    erroringRunner?.events.onModelChanged?.('model-from-dead-runner');
+    erroringRunner?.events.onPermissionModeChanged?.('plan');
+    erroringRunner?.events.onStatus('error');
+
+    await expect(
+      client.call('sessions.setModel', { sessionId: SESSION, model: 'opus' }),
+    ).rejects.toThrow(/-32002/);
+    const result = await client.call<{ models: { value: string }[] }>('models.list', {
+      sessionId: SESSION,
+    });
+    expect(result.models.map((m) => m.value)).toEqual(['sonnet', 'opus']);
+
+    const snapshot = await client.call<{
+      session: { model?: string; permissionMode?: string; liveness?: string };
+    }>('sessions.subscribe', { sessionId: SESSION });
+    expect(snapshot.session.model).not.toBe('model-from-dead-runner');
+    expect(snapshot.session.permissionMode).not.toBe('plan');
+    expect(snapshot.session.liveness).not.toBe('attached');
     client.close();
   });
 });

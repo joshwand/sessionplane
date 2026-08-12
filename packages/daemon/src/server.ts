@@ -47,7 +47,13 @@ import {
 } from './worktree.js';
 import { Observer } from './observer.js';
 import { ClaudeSdkRunner } from './runners/claude-sdk.js';
-import type { Runner, RunnerStartOptions, RunnerStatus } from './runners/runner.js';
+import type {
+  ModelChoice,
+  Runner,
+  RunnerContextUsage,
+  RunnerStartOptions,
+  RunnerStatus,
+} from './runners/runner.js';
 import type { DaemonEnv } from './env.js';
 
 const DAEMON_VERSION = '0.0.1';
@@ -90,10 +96,21 @@ const UNKNOWN_PROJECT_ROOT = '(unknown)';
 /** Appended to the source title when the store has not yet titled the fork. */
 const FORK_TITLE_SUFFIX = ' (fork)';
 
+/** Live runner facts layered onto session records while a runner is attached. */
+interface RunnerState {
+  model?: string;
+  permissionMode?: string;
+  contextUsage?: RunnerContextUsage;
+}
+
 export class DaemonServer {
   readonly sessions: SessionService;
   private readonly feeds = new Map<string, SessionFeed>();
   private readonly runners = new Map<string, Runner>();
+  /** Runner-reported model/mode/context per attached session; cleared on runner exit. */
+  private readonly runnerState = new Map<string, RunnerState>();
+  /** Last non-empty model list any runner produced; served after runners exit. */
+  private modelListCache: ModelChoice[] | undefined;
   /** Sessions we started that have no transcript on disk yet. */
   private readonly created = new Map<string, Session>();
   private readonly connections = new Set<Connection>();
@@ -161,12 +178,12 @@ export class DaemonServer {
   private decorate(session: Session): Session {
     const runner = this.runners.get(session.sessionId);
     if (runner !== undefined) {
-      return {
+      return this.overlay({
         ...session,
         status: mapRunnerStatus(runner.status),
         liveness: 'attached',
         origin: 'vsagent',
-      };
+      });
     }
     const external = this.observer.lookup(session.sessionId);
     if (external !== undefined) {
@@ -177,9 +194,22 @@ export class DaemonServer {
         origin: 'external',
       };
       if (external.needs !== undefined) decorated.needs = external.needs;
-      return decorated;
+      return this.overlay(decorated);
     }
-    return session;
+    return this.overlay(session);
+  }
+
+  /** Layer runner-reported model/mode/context onto a session record. */
+  private overlay(session: Session): Session {
+    const state = this.runnerState.get(session.sessionId);
+    if (state === undefined) return session;
+    const merged: Session = { ...session };
+    if (state.model !== undefined) merged.model = state.model;
+    if (state.permissionMode !== undefined) merged.permissionMode = state.permissionMode;
+    if (state.contextUsage !== undefined) {
+      merged.contextUsage = { ...session.contextUsage, ...state.contextUsage };
+    }
+    return merged;
   }
 
   private async decoratedSession(sessionId: string): Promise<Session | undefined> {
@@ -377,6 +407,28 @@ export class DaemonServer {
         await runner.setPermissionMode(p.mode);
         return { ok: true };
       }
+      case 'sessions.setModel': {
+        const p = params as RpcRequestMap['sessions.setModel']['params'];
+        const runner = this.runners.get(p.sessionId);
+        if (runner === undefined) {
+          throw new RpcError(
+            RpcErrorCodes.NotAttached,
+            `session ${p.sessionId} has no runner; resume first`,
+          );
+        }
+        if (runner.setModel === undefined) {
+          throw new RpcError(
+            RpcErrorCodes.NotAttached,
+            `session ${p.sessionId}'s ${runner.kind} runner does not support model switching`,
+          );
+        }
+        await runner.setModel(p.model);
+        return { ok: true };
+      }
+      case 'models.list': {
+        const p = params as RpcRequestMap['models.list']['params'];
+        return { models: await this.listModels(p.sessionId) };
+      }
       case 'permissions.respond': {
         const p = params as RpcRequestMap['permissions.respond']['params'];
         const runner = this.runners.get(p.sessionId);
@@ -486,7 +538,61 @@ export class DaemonServer {
     });
     connection.subscriptions.set(sessionId, unsubscribe);
 
+    // Attached sessions with no runner-reported context yet: refresh lazily so
+    // the meter fills in shortly after the panel opens.
+    const runner = this.runners.get(sessionId);
+    if (runner?.getContextUsage !== undefined && this.runnerState.get(sessionId)?.contextUsage === undefined) {
+      void runner
+        .getContextUsage()
+        .then((usage) => this.updateRunnerState(sessionId, { contextUsage: usage }))
+        .catch(() => undefined);
+    }
+
     return { items, cursor: String(Date.now()), session };
+  }
+
+  /**
+   * Available models, preferring the target session's runner, then any
+   * attached runner, then the daemon-lifetime cache. Missing runners are not
+   * an error: callers get whatever list is known, possibly empty.
+   */
+  private async listModels(sessionId?: string): Promise<ModelChoice[]> {
+    const candidates: Runner[] = [];
+    if (sessionId !== undefined) {
+      const own = this.runners.get(sessionId);
+      if (own !== undefined) candidates.push(own);
+    }
+    for (const runner of this.runners.values()) {
+      if (!candidates.includes(runner)) candidates.push(runner);
+    }
+    for (const runner of candidates) {
+      if (runner.listModels === undefined) continue;
+      try {
+        const models = await runner.listModels();
+        if (models.length > 0) {
+          this.modelListCache = models;
+          return models;
+        }
+      } catch {
+        // A dead or busy runner cannot enumerate models; try the next one.
+      }
+    }
+    return this.modelListCache ?? [];
+  }
+
+  /** Record runner-reported facts and push the refreshed session to clients. */
+  private updateRunnerState(sessionId: string, patch: Partial<RunnerState>): void {
+    let state = this.runnerState.get(sessionId);
+    if (state === undefined) {
+      state = {};
+      this.runnerState.set(sessionId, state);
+    }
+    if (patch.model !== undefined) state.model = patch.model;
+    if (patch.permissionMode !== undefined) state.permissionMode = patch.permissionMode;
+    if (patch.contextUsage !== undefined) state.contextUsage = patch.contextUsage;
+    const runner = this.runners.get(sessionId);
+    const status = runner === undefined ? 'idle' : mapRunnerStatus(runner.status);
+    void this.broadcastSessionStatus(sessionId, status);
   }
 
   private async resume(sessionId: string): Promise<{ ok: true }> {
@@ -507,7 +613,11 @@ export class DaemonServer {
       throw new RpcError(RpcErrorCodes.InternalError, `session ${sessionId} has no known cwd`);
     }
 
-    await this.attach(sessionId, { sessionId, cwd: session.project.rootPath });
+    const start: RunnerStartOptions = { sessionId, cwd: session.project.rootPath };
+    // Carry the transcript-recorded permission mode into the runner so a cold
+    // session resumes in the mode it was left in, not the substrate default.
+    if (session.permissionMode !== undefined) start.permissionMode = session.permissionMode;
+    await this.attach(sessionId, start);
     await this.broadcastSessionStatus(sessionId, 'idle');
     return { ok: true };
   }
@@ -722,11 +832,22 @@ export class DaemonServer {
   private async attach(sessionId: string, start: RunnerStartOptions): Promise<void> {
     const runner = this.runnerFactory({
       onStatus: (status) => {
-        if (status === 'exited') this.runners.delete(sessionId);
+        // 'error' means the substrate transport died (e.g. the SDK consume
+        // loop threw); the runner is as gone as on 'exited', so detach it and
+        // drop its overlay while still broadcasting the error status below.
+        if (status === 'exited' || status === 'error') {
+          this.runners.delete(sessionId);
+          // Runner facts (model, mode, context) describe a live runner only.
+          this.runnerState.delete(sessionId);
+        }
         void this.broadcastSessionStatus(sessionId, mapRunnerStatus(status));
         // A finished turn changes title/context; refresh list caches lazily.
         this.sessions.invalidate();
       },
+      onModelChanged: (model) => this.updateRunnerState(sessionId, { model }),
+      onPermissionModeChanged: (mode) =>
+        this.updateRunnerState(sessionId, { permissionMode: mode }),
+      onContextUsage: (usage) => this.updateRunnerState(sessionId, { contextUsage: usage }),
       onDelta: (channel, textDelta) => this.bufferDelta(sessionId, channel, textDelta),
       onPermissionRequest: (request) => {
         for (const connection of this.connections) {
@@ -793,12 +914,14 @@ export class DaemonServer {
     const base = await this.sessions.findSession(sessionId);
     if (base === undefined) return;
     const attached = this.runners.has(sessionId);
-    const session: Session = {
+    // Hand-built rather than decorate(): the runner's mapped status is passed
+    // in, so only liveness/origin and the runner-state overlay apply here.
+    const session: Session = this.overlay({
       ...base,
       status,
       liveness: attached ? 'attached' : base.liveness,
       origin: attached ? 'vsagent' : base.origin ?? 'external',
-    };
+    });
     for (const connection of this.connections) {
       this.notify(connection, 'session.updated', { session });
     }
@@ -825,6 +948,7 @@ export class DaemonServer {
       await runner.stop().catch(() => undefined);
     }
     this.runners.clear();
+    this.runnerState.clear();
     for (const feed of this.feeds.values()) feed.dispose();
     this.feeds.clear();
     for (const connection of this.connections) connection.socket.close();

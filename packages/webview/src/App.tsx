@@ -3,9 +3,16 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 
 import type { ChatItem, Session } from '@vsagent/protocol';
 
-import { onHostMessage, vscodeApi, type CommandInfo, type FileSuggestion } from './bridge.js';
+import {
+  onHostMessage,
+  vscodeApi,
+  type CommandInfo,
+  type FileSuggestion,
+  type ModelChoice,
+} from './bridge.js';
 import { ChatItemView } from './blocks.js';
 import { Composer } from './Composer.js';
+import { ComposerToolbar } from './ComposerToolbar.js';
 import { Markdown } from './markdown.js';
 import { PermissionCard, type PermissionRequestState } from './permissions.js';
 
@@ -25,6 +32,7 @@ export function App(): JSX.Element {
   const [live, setLive] = useState<LiveText | undefined>();
   const [permissions, setPermissions] = useState<PermissionRequestState[]>([]);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
+  const [models, setModels] = useState<ModelChoice[]>([]);
   const [fileSuggestions, setFileSuggestions] = useState<FileSuggestion[]>([]);
   const [error, setError] = useState<string | undefined>();
   const [permissionMode, setPermissionMode] = useState('default');
@@ -73,6 +81,9 @@ export function App(): JSX.Element {
           break;
         case 'commands':
           setCommands(message.commands);
+          break;
+        case 'models':
+          setModels(message.models);
           break;
         case 'fileSuggestions':
           setFileSuggestions(message.files);
@@ -133,6 +144,13 @@ export function App(): JSX.Element {
     return () => observer.disconnect();
   }, [scrollToBottom]);
 
+  // The session record carries the authoritative permission mode (runner truth
+  // when attached, transcript truth when cold); re-sync the picker to it.
+  const sessionPermissionMode = session?.permissionMode;
+  useEffect(() => {
+    if (sessionPermissionMode !== undefined) setPermissionMode(sessionPermissionMode);
+  }, [sessionPermissionMode]);
+
   const running = session?.status === 'running';
 
   return (
@@ -183,23 +201,16 @@ export function App(): JSX.Element {
         {permissions.map((request) => (
           <PermissionCard key={request.requestId} request={request} />
         ))}
-        <div className="composer-toolbar">
-          <label htmlFor="permission-mode">Permissions</label>
-          <select
-            id="permission-mode"
-            value={permissionMode}
-            disabled={session === undefined}
-            onChange={(e) => {
-              setPermissionMode(e.target.value);
-              vscodeApi().postMessage({ type: 'setPermissionMode', mode: e.target.value });
-            }}
-          >
-            <option value="default">default (ask)</option>
-            <option value="acceptEdits">accept edits</option>
-            <option value="plan">plan</option>
-            <option value="bypassPermissions">bypass permissions</option>
-          </select>
-        </div>
+        <ComposerToolbar
+          session={session}
+          permissionMode={permissionMode}
+          models={models}
+          onSetPermissionMode={(mode) => {
+            setPermissionMode(mode);
+            vscodeApi().postMessage({ type: 'setPermissionMode', mode });
+          }}
+          onSetModel={(model) => vscodeApi().postMessage({ type: 'setModel', model })}
+        />
         <Composer
           running={running === true}
           disabled={session === undefined}

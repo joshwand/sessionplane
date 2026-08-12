@@ -37,6 +37,11 @@ export interface Session {
   origin?: SessionOrigin;
   liveness: SessionLiveness;
   model?: string;
+  /**
+   * Best-effort current permission mode: runner state when attached, the last
+   * transcript marker or user-envelope value when cold.
+   */
+  permissionMode?: string;
   gitBranch?: string;
   worktreePath?: string;
   /**

@@ -87,6 +87,7 @@ export class SessionService {
       session.worktreePath = meta.cwd.slice(0, afterMarker) + worktreeName;
     }
     if (meta.model !== undefined) session.model = meta.model;
+    if (meta.permissionMode !== undefined) session.permissionMode = meta.permissionMode;
     if (meta.gitBranch !== undefined) session.gitBranch = meta.gitBranch;
     if (meta.contextTokens !== undefined) {
       session.contextUsage = { usedTokens: meta.contextTokens };

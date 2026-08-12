@@ -13,6 +13,12 @@ export interface FileSuggestion {
   relative: string;
 }
 
+export interface ModelChoice {
+  value: string;
+  displayName: string;
+  description?: string;
+}
+
 /** Host -> webview. */
 export type HostMessage =
   | { type: 'snapshot'; session: Session; items: ChatItem[] }
@@ -23,6 +29,7 @@ export type HostMessage =
   | { type: 'permission'; requestId: string; toolName: string; input: unknown }
   | { type: 'permissionResolved'; requestId: string }
   | { type: 'commands'; commands: CommandInfo[] }
+  | { type: 'models'; models: ModelChoice[] }
   | { type: 'fileSuggestions'; query: string; files: FileSuggestion[] }
   | { type: 'sendFailed'; message: string }
   | { type: 'permissionMode'; mode: string }
@@ -45,6 +52,7 @@ export type ViewMessage =
   | { type: 'openFile'; path: string; line?: number }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
+  | { type: 'setModel'; model: string }
   /** Branch the session at this transcript message uuid (inclusive). */
   | { type: 'forkFrom'; atUuid: string };
 
