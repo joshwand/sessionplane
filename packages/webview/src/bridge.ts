@@ -19,6 +19,21 @@ export interface ModelChoice {
   description?: string;
 }
 
+/** One curated row of the resolved settings chain, with the tier that supplied it. */
+export interface SettingsEntry {
+  key: string;
+  value: unknown;
+  source: 'user' | 'project' | 'local' | 'managed' | 'flag';
+  /** Settings file the value came from, when it came from a file. */
+  path?: string;
+}
+
+/** Start-option facts held by the attached runner; lost on daemon restart. */
+export interface SettingsOverrides {
+  model?: string;
+  permissionMode?: string;
+}
+
 /** Host -> webview. */
 export type HostMessage =
   /** `earlier` present means the snapshot is a tail window; page back with loadEarlier. */
@@ -36,6 +51,14 @@ export type HostMessage =
   | { type: 'fileSuggestions'; query: string; files: FileSuggestion[] }
   | { type: 'sendFailed'; message: string }
   | { type: 'permissionMode'; mode: string }
+  | {
+      type: 'settings';
+      cwd: string;
+      entries: SettingsEntry[];
+      overrides: SettingsOverrides;
+    }
+  /** getSettings failed; the panel should show this instead of staying on the loading placeholder. */
+  | { type: 'settingsError'; message: string }
   | { type: 'error'; message: string };
 
 /** Webview -> host. */
@@ -56,6 +79,8 @@ export type ViewMessage =
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }
+  /** Read the session's resolved settings chain; answered with a 'settings' message. */
+  | { type: 'getSettings' }
   /** Branch the session at this transcript message uuid (inclusive). */
   | { type: 'forkFrom'; atUuid: string }
   /** Fetch the page of transcript items before this byte-offset cursor. */

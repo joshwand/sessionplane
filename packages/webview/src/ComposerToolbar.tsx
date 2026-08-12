@@ -1,7 +1,8 @@
-// Toolbar row above the composer: permission-mode picker, model picker, and
-// a context-usage meter. Selection state is optimistic — the host echoes the
-// permission mode and the daemon broadcasts model/context truth via session
-// updates, which re-sync the controls.
+// Toolbar row above the composer: permission-mode picker, model picker, a
+// context-usage meter, and a toggle for the read-only settings panel.
+// Selection state is optimistic — the host echoes the permission mode and the
+// daemon broadcasts model/context truth via session updates, which re-sync the
+// controls.
 
 import { useEffect, useState } from 'react';
 
@@ -13,6 +14,9 @@ import type { ModelChoice } from './bridge.js';
 const TOKENS_PER_KILOTOKEN = 1000;
 /** Ratio-to-percentage multiplier for the meter; also the displayed ceiling. */
 const PERCENT_SCALE = 100;
+
+/** Gear glyph on the settings-panel toggle. */
+const SETTINGS_TOGGLE_GLYPH = '⚙';
 
 /** The permission modes the picker always offers. */
 const STANDARD_PERMISSION_MODES: { value: string; label: string }[] = [
@@ -28,6 +32,9 @@ export interface ComposerToolbarProps {
   models: ModelChoice[];
   onSetPermissionMode: (mode: string) => void;
   onSetModel: (model: string) => void;
+  /** Whether the settings panel is currently open. */
+  settingsOpen: boolean;
+  onToggleSettings: () => void;
 }
 
 export function formatTokens(tokens: number): string {
@@ -108,6 +115,17 @@ export function ComposerToolbar(props: ComposerToolbarProps): JSX.Element {
       {props.session?.contextUsage !== undefined && (
         <span className="context-meter">{contextMeterText(props.session.contextUsage)}</span>
       )}
+      <button
+        type="button"
+        className="settings-toggle"
+        aria-label="Session config"
+        aria-expanded={props.settingsOpen}
+        title="Session config"
+        disabled={props.session === undefined}
+        onClick={props.onToggleSettings}
+      >
+        {SETTINGS_TOGGLE_GLYPH}
+      </button>
     </div>
   );
 }

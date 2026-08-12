@@ -29,6 +29,8 @@ function renderToolbar(overrides: {
   models?: ModelChoice[];
   onSetPermissionMode?: (mode: string) => void;
   onSetModel?: (model: string) => void;
+  settingsOpen?: boolean;
+  onToggleSettings?: () => void;
 } = {}) {
   return render(
     <ComposerToolbar
@@ -37,6 +39,8 @@ function renderToolbar(overrides: {
       models={overrides.models ?? models}
       onSetPermissionMode={overrides.onSetPermissionMode ?? (() => undefined)}
       onSetModel={overrides.onSetModel ?? (() => undefined)}
+      settingsOpen={overrides.settingsOpen ?? false}
+      onToggleSettings={overrides.onToggleSettings ?? (() => undefined)}
     />,
   );
 }
@@ -121,6 +125,22 @@ describe('ComposerToolbar: model picker', () => {
       'sonnet',
       'opus',
     ]);
+  });
+});
+
+describe('ComposerToolbar: settings toggle', () => {
+  it('reports the open state and invokes the callback on click', () => {
+    const onToggleSettings = vi.fn();
+    const { container } = renderToolbar({ onToggleSettings });
+    const toggle = container.querySelector('.settings-toggle') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
+    expect(onToggleSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('is disabled without a session', () => {
+    const { container } = renderToolbar({ session: undefined });
+    expect((container.querySelector('.settings-toggle') as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

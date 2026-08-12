@@ -9,11 +9,14 @@ import {
   type CommandInfo,
   type FileSuggestion,
   type ModelChoice,
+  type SettingsEntry,
+  type SettingsOverrides,
 } from './bridge.js';
 import { ChatItemView } from './blocks.js';
 import { Composer } from './Composer.js';
 import { ComposerToolbar } from './ComposerToolbar.js';
 import { Markdown } from './markdown.js';
+import { SettingsPanel } from './SettingsPanel.js';
 import { PermissionCard, type PermissionRequestState } from './permissions.js';
 
 /** Within this distance of the bottom, the view stays pinned as content grows. */
@@ -36,6 +39,13 @@ export function App(): JSX.Element {
   const [fileSuggestions, setFileSuggestions] = useState<FileSuggestion[]>([]);
   const [error, setError] = useState<string | undefined>();
   const [permissionMode, setPermissionMode] = useState('default');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Settings snapshot from the last getSettings; undefined until one arrives. */
+  const [settings, setSettings] = useState<
+    { cwd: string; entries: SettingsEntry[]; overrides: SettingsOverrides } | undefined
+  >();
+  /** Set when the last getSettings failed; cleared by a fresh request or a successful reply. */
+  const [settingsError, setSettingsError] = useState<string | undefined>();
   /** Byte-offset cursor for the next backward page; undefined hides the button. */
   const [earlierCursor, setEarlierCursor] = useState<string | undefined>();
   const [loadingEarlier, setLoadingEarlier] = useState(false);
@@ -121,6 +131,17 @@ export function App(): JSX.Element {
           break;
         case 'permissionMode':
           setPermissionMode(message.mode);
+          break;
+        case 'settings':
+          setSettings({
+            cwd: message.cwd,
+            entries: message.entries,
+            overrides: message.overrides,
+          });
+          setSettingsError(undefined);
+          break;
+        case 'settingsError':
+          setSettingsError(message.message);
           break;
         case 'sendFailed':
         case 'error':
@@ -271,10 +292,33 @@ export function App(): JSX.Element {
         {permissions.map((request) => (
           <PermissionCard key={request.requestId} request={request} />
         ))}
+        {settingsOpen && (
+          <SettingsPanel
+            cwd={settings?.cwd}
+            entries={settings?.entries ?? []}
+            overrides={settings?.overrides ?? {}}
+            loading={settings === undefined && settingsError === undefined}
+            error={settingsError}
+          />
+        )}
         <ComposerToolbar
           session={session}
           permissionMode={permissionMode}
           models={models}
+          settingsOpen={settingsOpen}
+          onToggleSettings={() => {
+            // Fetch-on-open: the panel shows a snapshot, it does not watch.
+            const opening = !settingsOpen;
+            setSettingsOpen(opening);
+            if (opening) {
+              // Reopening with a stale snapshot would show old values as if
+              // they were current; clear it so the panel shows loading (or
+              // the error) until the fresh reply lands.
+              setSettings(undefined);
+              setSettingsError(undefined);
+              vscodeApi().postMessage({ type: 'getSettings' });
+            }
+          }}
           onSetPermissionMode={(mode) => {
             setPermissionMode(mode);
             vscodeApi().postMessage({ type: 'setPermissionMode', mode });

@@ -82,6 +82,29 @@ export interface RpcRequestMap {
     params: { sessionId?: string };
     result: { models: { value: string; displayName: string; description?: string }[] };
   };
+  /**
+   * Read-only view of the settings a session's runner resolves at start: the
+   * on-disk settings chain (user/project/local files plus the managed policy
+   * tier) curated to the keys worth inspecting, each with the source tier and
+   * settings file that supplied it. List-valued permission keys concatenate
+   * across tiers, so those appear once per contributing tier. `overrides` are
+   * the attached runner's in-memory start-option facts, if any; they do not
+   * survive a daemon restart. Values are read from disk at call time — a
+   * running turn may have loaded older values.
+   */
+  'sessions.settings': {
+    params: { sessionId: string };
+    result: {
+      cwd: string;
+      entries: {
+        key: string;
+        value: unknown;
+        source: 'user' | 'project' | 'local' | 'managed' | 'flag';
+        path?: string;
+      }[];
+      overrides: { model?: string; permissionMode?: string };
+    };
+  };
   'permissions.respond': { params: PermissionResponse; result: { ok: true } };
   /**
    * Pre-edit backups CC kept for a file in this session

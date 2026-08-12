@@ -5,7 +5,6 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
 import {
@@ -56,6 +55,7 @@ import {
   type WorktreeInfo,
 } from './worktree.js';
 import { Observer } from './observer.js';
+import { readEffectiveSettings, withClaudeConfigDir } from './settings.js';
 import { ClaudeSdkRunner } from './runners/claude-sdk.js';
 import type {
   ModelChoice,
@@ -165,27 +165,15 @@ export class DaemonServer {
    * falling back to ~/.claude, and exports no filesystem-backed SessionStore
    * to point elsewhere (only InMemorySessionStore), so when the daemon's root
    * differs the env var is set for the duration of the call and restored
-   * afterwards. The SDK memoizes its config-dir lookup keyed on the env var's
-   * value, so the override takes effect per call. Node is single-threaded,
-   * but unrelated async work that reads CLAUDE_CONFIG_DIR while this call is
-   * awaited would observe the override.
+   * afterwards, via the same lock-serialized helper settings reads use. RPC
+   * dispatch does not await handlers, so concurrent callers of either seam
+   * could otherwise interleave their env mutations.
    */
   private async sdkFork(
     sessionId: string,
     forkOptions: { upToMessageId?: string },
   ): Promise<{ sessionId: string }> {
-    const sdkRoot = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
-    if (resolve(this.env.claudeDir) === resolve(sdkRoot)) {
-      return forkSession(sessionId, forkOptions);
-    }
-    const saved = process.env.CLAUDE_CONFIG_DIR;
-    process.env.CLAUDE_CONFIG_DIR = this.env.claudeDir;
-    try {
-      return await forkSession(sessionId, forkOptions);
-    } finally {
-      if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-      else process.env.CLAUDE_CONFIG_DIR = saved;
-    }
+    return withClaudeConfigDir(this.env.claudeDir, () => forkSession(sessionId, forkOptions));
   }
 
   private async onObserverChange(): Promise<void> {
@@ -453,6 +441,10 @@ export class DaemonServer {
         }
         await runner.setModel(p.model);
         return { ok: true };
+      }
+      case 'sessions.settings': {
+        const p = params as RpcRequestMap['sessions.settings']['params'];
+        return this.sessionSettings(p.sessionId);
       }
       case 'models.list': {
         const p = params as RpcRequestMap['models.list']['params'];
@@ -867,6 +859,28 @@ export class DaemonServer {
    * directory, remapping message uuids. The fork gets no runner here; the
    * first send resumes it through the ordinary sessions.resume path.
    */
+  /**
+   * The settings chain a session's runner resolves, read from disk now, plus
+   * the attached runner's in-memory model/mode facts. Sessions living in a
+   * managed worktree resolve against the worktree, which carries its own
+   * .claude directory.
+   */
+  private async sessionSettings(
+    sessionId: string,
+  ): Promise<RpcRequestMap['sessions.settings']['result']> {
+    const session = await this.findSessionAnywhere(sessionId);
+    if (session === undefined) {
+      throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
+    }
+    const cwd = session.worktreePath ?? session.project.rootPath;
+    const { entries } = await readEffectiveSettings(cwd, this.env.claudeDir);
+    const state = this.runnerState.get(sessionId);
+    const overrides: RpcRequestMap['sessions.settings']['result']['overrides'] = {};
+    if (state?.model !== undefined) overrides.model = state.model;
+    if (state?.permissionMode !== undefined) overrides.permissionMode = state.permissionMode;
+    return { cwd, entries, overrides };
+  }
+
   private async fork(
     params: RpcRequestMap['sessions.fork']['params'],
   ): Promise<RpcRequestMap['sessions.fork']['result']> {

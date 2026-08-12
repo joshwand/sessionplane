@@ -19,6 +19,10 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Shown when the daemon predates sessions.settings and answers MethodNotFound. */
+const OUTDATED_DAEMON_SETTINGS_MESSAGE =
+  'This daemon does not support reading settings yet. Restart the daemon to pick up the update.';
+
 type ViewMessage =
   | { type: 'ready' }
   | { type: 'send'; text: string }
@@ -35,6 +39,7 @@ type ViewMessage =
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }
+  | { type: 'getSettings' }
   | { type: 'forkFrom'; atUuid: string }
   | { type: 'loadEarlier'; cursor: string };
 
@@ -142,6 +147,34 @@ export class ChatPanels {
     }
   }
 
+  /**
+   * Fetch and post the session's resolved settings chain. Read-only, so it
+   * deliberately does not resume the session: a cold session reports the
+   * on-disk chain with no runner overrides.
+   */
+  private async postSettings(sessionId: string, panel: vscode.WebviewPanel): Promise<void> {
+    try {
+      const { cwd, entries, overrides } = await this.client.call('sessions.settings', {
+        sessionId,
+      });
+      void panel.webview.postMessage({ type: 'settings', cwd, entries, overrides });
+    } catch (error) {
+      if (error instanceof DaemonRpcError && error.code === RpcErrorCodes.MethodNotFound) {
+        this.log(`sessions.settings unsupported by this daemon (restart it to pick up new code)`);
+        void panel.webview.postMessage({
+          type: 'settingsError',
+          message: OUTDATED_DAEMON_SETTINGS_MESSAGE,
+        });
+        return;
+      }
+      this.log(`settings fetch failed for ${sessionId}: ${String(error)}`);
+      void panel.webview.postMessage({
+        type: 'settingsError',
+        message: `Could not read session settings: ${errorMessage(error)}`,
+      });
+    }
+  }
+
   /** Re-establish daemon subscriptions after a reconnect. */
   resubscribeAll(): void {
     this.resumed.clear(); // runners died with the old daemon; resume lazily on next send
@@ -240,6 +273,9 @@ export class ChatPanels {
             message: `Could not set permission mode: ${String(error)}`,
           });
         }
+        break;
+      case 'getSettings':
+        await this.postSettings(sessionId, panel);
         break;
       case 'setModel':
         try {

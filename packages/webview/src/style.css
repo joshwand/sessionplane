@@ -282,6 +282,107 @@ pre.stderr { color: var(--vscode-errorForeground); }
   white-space: nowrap;
 }
 
+.composer-toolbar .settings-toggle {
+  margin-left: auto;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 1px 4px;
+}
+
+/* The meter already collects the free space; the toggle sits beside it. */
+.composer-toolbar .context-meter + .settings-toggle {
+  margin-left: 0;
+}
+
+.composer-toolbar .settings-toggle[aria-expanded='true'] {
+  color: var(--vscode-foreground);
+}
+
+.settings-panel {
+  border: 1px solid var(--vscode-panel-border, transparent);
+  border-radius: 4px;
+  margin: 0 10px 4px;
+  padding: 6px 8px;
+  font-size: 11px;
+  max-height: 40vh;
+  overflow-y: auto;
+  color: var(--vscode-descriptionForeground);
+}
+
+.settings-cwd {
+  font-family: var(--vscode-editor-font-family, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-group-title {
+  margin: 6px 0 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.settings-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  padding: 1px 0;
+}
+
+.settings-key {
+  flex: 0 0 auto;
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-editor-font-family, monospace);
+}
+
+.settings-value {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--vscode-editor-font-family, monospace);
+}
+
+.settings-source {
+  flex: 0 0 auto;
+  border-radius: 2px;
+  padding: 0 4px;
+  font-size: 10px;
+  background: var(--vscode-badge-background);
+  color: var(--vscode-badge-foreground);
+}
+
+.settings-source-user { background: var(--vscode-charts-blue); }
+.settings-source-project { background: var(--vscode-charts-green); }
+.settings-source-local { background: var(--vscode-charts-purple); }
+.settings-source-flag { background: var(--vscode-charts-orange); }
+.settings-source-managed { background: var(--vscode-charts-red); }
+.settings-source-override { background: var(--vscode-charts-yellow); }
+
+.settings-source-user,
+.settings-source-project,
+.settings-source-local,
+.settings-source-flag,
+.settings-source-managed,
+.settings-source-override {
+  color: var(--vscode-editor-background);
+}
+
+.settings-empty,
+.settings-note {
+  padding: 2px 0;
+  font-style: italic;
+}
+
+.settings-error {
+  padding: 2px 0;
+  color: var(--vscode-errorForeground);
+}
+
 .compaction > summary {
   justify-content: center;
   color: var(--vscode-descriptionForeground);
