@@ -37,6 +37,8 @@ interface LiveSessionFile {
 
 interface JobStateFile {
   sessionId?: string;
+  /** Set after a job resumes; supersedes sessionId as the session the job is driving. */
+  resumeSessionId?: string;
   state?: string; // working | blocked | done | failed | stopped
   needs?: string | null;
 }
@@ -158,9 +160,13 @@ export class Observer {
       if (typeof job.sessionId !== 'string') continue;
       const status = jobStatus(job.state);
       if (status === undefined) continue;
-      const state: ExternalSessionState = { sessionId: job.sessionId, status, source: 'job' };
+      // A resumed job drives resumeSessionId, not the launch-time sessionId;
+      // attribute status to the session that is actually live.
+      const sessionId =
+        typeof job.resumeSessionId === 'string' ? job.resumeSessionId : job.sessionId;
+      const state: ExternalSessionState = { sessionId, status, source: 'job' };
       if (typeof job.needs === 'string' && job.needs.length > 0) state.needs = job.needs;
-      out.set(job.sessionId, state);
+      out.set(sessionId, state);
     }
   }
 
@@ -199,9 +205,14 @@ async function pidMatches(pid: number, procStart: string | undefined): Promise<b
     return false;
   }
   if (procStart === undefined) return true;
+  // The writer records procStart as `ps lstart` text rendered in UTC, so run
+  // our probe with TZ=UTC to make both sides render the same wall-clock text.
   const actual = await new Promise<string>((resolve) => {
-    execFile('ps', ['-p', String(pid), '-o', 'lstart='], (error, stdout) =>
-      resolve(error ? '' : stdout.trim()),
+    execFile(
+      'ps',
+      ['-p', String(pid), '-o', 'lstart='],
+      { env: { ...process.env, TZ: 'UTC' } },
+      (error, stdout) => resolve(error ? '' : stdout.trim()),
     );
   });
   if (actual.length === 0) return false;

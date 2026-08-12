@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,9 +21,12 @@ const env: DaemonEnv = {
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-function myProcStart(): string {
-  return execFileSync('ps', ['-p', String(process.pid), '-o', 'lstart='], {
+// The CLI writes procStart as `ps lstart` text rendered in UTC; build fixtures
+// the same way so they only validate if the observer also probes in UTC.
+function utcProcStart(pid: number): string {
+  return execFileSync('ps', ['-p', String(pid), '-o', 'lstart='], {
     encoding: 'utf8',
+    env: { ...process.env, TZ: 'UTC' },
   }).trim();
 }
 
@@ -36,7 +39,7 @@ describe('Observer', () => {
         pid: process.pid,
         sessionId: 'live-1111',
         status: 'busy',
-        procStart: myProcStart(),
+        procStart: utcProcStart(process.pid),
         kind: 'interactive',
       }),
     );
@@ -82,7 +85,7 @@ describe('Observer', () => {
         sessionId: 'dual-4444',
         status: 'waiting',
         waitingFor: 'input needed',
-        procStart: myProcStart(),
+        procStart: utcProcStart(process.pid),
       }),
     );
     mkdirSync(join(claudeDir, 'jobs', 'dual0000'), { recursive: true });
@@ -100,6 +103,49 @@ describe('Observer', () => {
     expect(state?.source).toBe('process');
     expect(observer.authRequired).toBe(false);
     observer.dispose();
+  });
+
+  it('resumed jobs attribute status to resumeSessionId, not the launch-time sessionId', async () => {
+    mkdirSync(join(claudeDir, 'jobs', 'resumed01'), { recursive: true });
+    writeFileSync(
+      join(claudeDir, 'jobs', 'resumed01', 'state.json'),
+      JSON.stringify({
+        sessionId: 'original-5555',
+        resumeSessionId: 'resumed-6666',
+        state: 'working',
+      }),
+    );
+
+    const observer = new Observer(env, () => undefined);
+    await observer.start();
+    expect(observer.lookup('resumed-6666')?.status).toBe('running');
+    expect(observer.lookup('resumed-6666')?.sessionId).toBe('resumed-6666');
+    expect(observer.lookup('original-5555')).toBeUndefined();
+    observer.dispose();
+  });
+
+  it('validates a live pid whose procStart was rendered in UTC', async () => {
+    // The CLI records lstart in UTC; spawn a real long-lived process and build
+    // the fixture from its UTC-rendered lstart, as the writer does.
+    const child = spawn('sleep', ['30'], { stdio: 'ignore' });
+    try {
+      writeFileSync(
+        join(claudeDir, 'sessions', `${child.pid}.json`),
+        JSON.stringify({
+          pid: child.pid,
+          sessionId: 'utc-7777',
+          status: 'busy',
+          procStart: utcProcStart(child.pid as number),
+        }),
+      );
+      const observer = new Observer(env, () => undefined);
+      await observer.start();
+      expect(observer.lookup('utc-7777')?.status).toBe('running');
+      expect(observer.lookup('utc-7777')?.pid).toBe(child.pid);
+      observer.dispose();
+    } finally {
+      child.kill();
+    }
   });
 
   it('job terminal states map to done/error', async () => {
