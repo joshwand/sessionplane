@@ -74,6 +74,27 @@ body {
   padding: 0 14px;
 }
 
+/* Backward-paging affordance above the virtualized list. */
+.load-earlier-row {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 4px;
+}
+
+.load-earlier {
+  padding: 3px 12px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 3px;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  cursor: pointer;
+}
+
+.load-earlier:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .virtual-space {
   position: relative;
   width: 100%;

@@ -10,6 +10,17 @@ export type RecordLine = Extract<
   { kind: 'assistant' | 'user' | 'attachment' | 'progress' | 'system' }
 >;
 
+/** Whether a parsed line is a transcript record (participates in the message tree). */
+export function isRecordLine(parsed: ParsedLine): parsed is RecordLine {
+  return (
+    parsed.kind === 'assistant' ||
+    parsed.kind === 'user' ||
+    parsed.kind === 'attachment' ||
+    parsed.kind === 'progress' ||
+    parsed.kind === 'system'
+  );
+}
+
 export interface TranscriptTree {
   byUuid: Map<string, RecordLine>;
   children: Map<string, string[]>; // parentUuid -> child uuids in file order

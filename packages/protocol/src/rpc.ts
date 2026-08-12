@@ -10,10 +10,28 @@ export interface RpcRequestMap {
   /**
    * Subscribe to a session's chat stream. Returns a snapshot of the most recent
    * items plus a cursor; subsequent changes arrive as chat.* notifications.
+   * `earlier` is present when the snapshot was a tail window of a large
+   * transcript; page backward with sessions.loadEarlier using its cursor.
    */
   'sessions.subscribe': {
     params: { sessionId: string; tail?: number };
-    result: { items: ChatItem[]; cursor: string; session: Session };
+    result: {
+      items: ChatItem[];
+      cursor: string;
+      session: Session;
+      earlier?: { cursor: string };
+    };
+  };
+  /**
+   * Page backward through a large transcript. `cursor` is a byte offset (as a
+   * string) into the transcript file: the start of the window most recently
+   * returned. The result's items end just before that offset, with the window
+   * start snapped forward to a turn boundary; an absent `earlier` means the
+   * beginning of the transcript was reached.
+   */
+  'sessions.loadEarlier': {
+    params: { sessionId: string; cursor: string; lines?: number };
+    result: { items: ChatItem[]; earlier?: { cursor: string } };
   };
   'sessions.unsubscribe': { params: { sessionId: string }; result: { ok: true } };
   /** Attach a runner to an existing session so it can accept messages. */
@@ -114,6 +132,18 @@ export interface RpcRequestMap {
   'worktrees.merge': {
     params: { repoPath: string; branch: string };
     result: { merged: true; commit: string };
+  };
+  /**
+   * Recent prompts across all projects, from ~/.claude/history.jsonl (read
+   * tail-only within a byte budget). Newest first, deduplicated by sessionId
+   * keeping the newest entry; entries without a sessionId are skipped.
+   * timestamp is an ISO-8601 string.
+   */
+  'history.list': {
+    params: { limit?: number; project?: string };
+    result: {
+      entries: { display: string; timestamp: string; project: string; sessionId: string }[];
+    };
   };
   /** Slash commands available for a project (built-ins + user + project commands/skills). */
   'commands.list': {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
 import type { ChatItem, Session } from '@vsagent/protocol';
@@ -36,9 +36,16 @@ export function App(): JSX.Element {
   const [fileSuggestions, setFileSuggestions] = useState<FileSuggestion[]>([]);
   const [error, setError] = useState<string | undefined>();
   const [permissionMode, setPermissionMode] = useState('default');
+  /** Byte-offset cursor for the next backward page; undefined hides the button. */
+  const [earlierCursor, setEarlierCursor] = useState<string | undefined>();
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  /** Bumped per prepend; keys the scroll-anchoring layout effect. */
+  const [prependCount, setPrependCount] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
+  /** Scroll metrics captured just before a prepend, consumed by the layout effect. */
+  const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number } | undefined>(undefined);
 
   useEffect(() => {
     const dispose = onHostMessage((message) => {
@@ -46,8 +53,32 @@ export function App(): JSX.Element {
         case 'snapshot':
           setSession(message.session);
           setItems(message.items);
+          setEarlierCursor(message.earlier?.cursor);
+          setLoadingEarlier(false);
           setError(undefined);
           break;
+        case 'earlier': {
+          // The user is reading history at the top; growth must not re-pin.
+          stickToBottom.current = false;
+          if (message.items.length > 0) {
+            // Anchor the viewport before the prepend so the content in view
+            // stays put; the layout effect below applies the height delta.
+            const el = scrollRef.current;
+            if (el !== null) {
+              prependAnchor.current = { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop };
+            }
+            const earlierItems = message.items;
+            setItems((prev) => [...earlierItems, ...prev]);
+            setPrependCount((n) => n + 1);
+          } else {
+            // An empty page (extension error/retry path) prepends nothing; a
+            // leftover anchor would skew the next real prepend's scroll fix-up.
+            prependAnchor.current = undefined;
+          }
+          setEarlierCursor(message.earlier?.cursor);
+          setLoadingEarlier(false);
+          break;
+        }
         case 'append':
           setItems((prev) => [...prev, message.item]);
           // An assistant item landing on disk supersedes the live stream view.
@@ -102,11 +133,23 @@ export function App(): JSX.Element {
   }, []);
 
   const rowCount = items.length + (live !== undefined ? 1 : 0);
+  // Offset of the virtualized list within the scroller's content: the
+  // load-earlier row above it shifts the list origin, and without a matching
+  // scrollMargin every row-range computation would be off by its height.
+  const virtualSpaceRef = useRef<HTMLDivElement>(null);
+  const [listScrollMargin, setListScrollMargin] = useState(0);
+  useLayoutEffect(() => {
+    const list = virtualSpaceRef.current;
+    const scroller = scrollRef.current;
+    if (list === null || scroller === null) return;
+    setListScrollMargin(list.offsetTop - scroller.offsetTop);
+  }, [earlierCursor, loadingEarlier]);
   const virtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 80,
     overscan: 12,
+    scrollMargin: listScrollMargin,
     getItemKey: (index) => (index < items.length ? items[index]?.id ?? index : 'live'),
   });
 
@@ -130,6 +173,22 @@ export function App(): JSX.Element {
   useEffect(() => {
     if (stickToBottom.current && rowCount > 0) scrollToBottom();
   }, [rowCount, live?.text.length, live?.thinking.length, totalSize, scrollToBottom]);
+
+  // After a prepend, shift scrollTop by the height the new rows added so the
+  // previously visible content does not jump.
+  useLayoutEffect(() => {
+    const anchor = prependAnchor.current;
+    const el = scrollRef.current;
+    if (anchor === undefined || el === null) return;
+    prependAnchor.current = undefined;
+    el.scrollTop = anchor.scrollTop + (el.scrollHeight - anchor.scrollHeight);
+  }, [prependCount]);
+
+  const onLoadEarlier = useCallback(() => {
+    if (earlierCursor === undefined) return;
+    setLoadingEarlier(true);
+    vscodeApi().postMessage({ type: 'loadEarlier', cursor: earlierCursor });
+  }, [earlierCursor]);
 
   // The dock below the list (permission cards, toolbar, composer) grows and
   // shrinks; when it grows the scroll viewport shrinks and would push the last
@@ -175,7 +234,18 @@ export function App(): JSX.Element {
         </div>
       )}
       <div className="scroll" ref={scrollRef} onScroll={onScroll}>
-        <div className="virtual-space" style={{ height: totalSize + LIST_BOTTOM_GAP_PX }}>
+        {earlierCursor !== undefined && (
+          <div className="load-earlier-row">
+            <button className="load-earlier" disabled={loadingEarlier} onClick={onLoadEarlier}>
+              {loadingEarlier ? 'Loading earlier messages…' : 'Load earlier messages'}
+            </button>
+          </div>
+        )}
+        <div
+          className="virtual-space"
+          ref={virtualSpaceRef}
+          style={{ height: totalSize + LIST_BOTTOM_GAP_PX }}
+        >
           {virtualizer.getVirtualItems().map((row) => {
             const isLive = row.index >= items.length;
             const item = isLive ? undefined : items[row.index];
@@ -185,7 +255,7 @@ export function App(): JSX.Element {
                 data-index={row.index}
                 ref={virtualizer.measureElement}
                 className="virtual-row"
-                style={{ transform: `translateY(${row.start}px)` }}
+                style={{ transform: `translateY(${row.start - listScrollMargin}px)` }}
               >
                 {isLive ? (
                   <LiveItem live={live} />

@@ -6,4 +6,5 @@ export * from './store.js';
 export * from './reduce.js';
 export * from './session.js';
 export * from './jsonl-tail.js';
+export * from './paging.js';
 export * from './watch.js';

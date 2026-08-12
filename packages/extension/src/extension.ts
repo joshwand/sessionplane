@@ -150,6 +150,13 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.commands.registerCommand('vsagent.refreshSessions', () => void refresh()),
+    vscode.commands.registerCommand('vsagent.recentActivity', async () => {
+      if (client === undefined || !client.connected) {
+        void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
+        return;
+      }
+      await showRecentActivityQuickPick(client, tree);
+    }),
     vscode.commands.registerCommand('vsagent.openChat', (sessionId: string) => {
       void panels?.open(sessionId);
     }),
@@ -226,6 +233,86 @@ export function activate(context: vscode.ExtensionContext): void {
 }
 
 const RECENT_PROJECT_LIMIT = 15;
+
+/** QuickPick label cap for a recent-activity prompt. */
+const HISTORY_LABEL_MAX_CHARS = 80;
+
+/** Milliseconds per unit for relative-time rendering, below a day. */
+const TIME_UNITS: { limitMs: number; unitMs: number; suffix: string }[] = [
+  { limitMs: 60_000, unitMs: 1_000, suffix: 's ago' },
+  { limitMs: 3_600_000, unitMs: 60_000, suffix: 'm ago' },
+  { limitMs: 86_400_000, unitMs: 3_600_000, suffix: 'h ago' },
+];
+
+/** Unit for anything a day old or older, past every TIME_UNITS limit. */
+const DAY_TIME_UNIT = { unitMs: 86_400_000, suffix: 'd ago' };
+
+function relativeTime(iso: string): string {
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return '';
+  const elapsed = Math.max(0, Date.now() - then);
+  for (const { limitMs, unitMs, suffix } of TIME_UNITS) {
+    if (elapsed < limitMs) return `${Math.floor(elapsed / unitMs)}${suffix}`;
+  }
+  return `${Math.floor(elapsed / DAY_TIME_UNIT.unitMs)}${DAY_TIME_UNIT.suffix}`;
+}
+
+function truncateLabel(text: string): string {
+  const flattened = text.replace(/\s+/g, ' ').trim();
+  if (flattened.length <= HISTORY_LABEL_MAX_CHARS) return flattened;
+  return `${flattened.slice(0, HISTORY_LABEL_MAX_CHARS)}…`;
+}
+
+/**
+ * Recent prompts across all projects (from the daemon's history.list), one
+ * per session; picking one opens the session's chat panel via the same path
+ * as the sessions tree (upsert into the tree, then open the panel).
+ */
+async function showRecentActivityQuickPick(
+  client: DaemonClient,
+  tree: SessionsTreeProvider,
+): Promise<void> {
+  let entries;
+  try {
+    ({ entries } = await client.call('history.list', {}));
+  } catch (error) {
+    void vscode.window.showErrorMessage(
+      `vsagent: could not load recent activity: ${errorMessage(error)}`,
+    );
+    return;
+  }
+  if (entries.length === 0) {
+    void vscode.window.showInformationMessage('vsagent: no recent activity found');
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(
+    entries.map((entry) => ({
+      label: truncateLabel(entry.display),
+      description: relativeTime(entry.timestamp),
+      detail: entry.project,
+      sessionId: entry.sessionId,
+    })),
+    { placeHolder: 'Recent prompts across all projects', matchOnDetail: true },
+  );
+  if (picked === undefined) return;
+  try {
+    // No sessions.get RPC exists; membership in sessions.list is the
+    // existence check, and the found record seeds the tree like the tree's
+    // own open path does.
+    const sessions = await client.call('sessions.list', {});
+    const session = sessions.find((s) => s.sessionId === picked.sessionId);
+    if (session === undefined) {
+      void vscode.window.showWarningMessage(
+        `vsagent: session for "${picked.label}" was not found (its transcript may have been removed)`,
+      );
+      return;
+    }
+    tree.upsert(session);
+    await panels?.open(session.sessionId);
+  } catch (error) {
+    void vscode.window.showErrorMessage(`vsagent: could not open session: ${errorMessage(error)}`);
+  }
+}
 
 /** Project for a new session: recent projects (activity-sorted), or browse anywhere. */
 async function pickSessionCwd(client: DaemonClient): Promise<string | undefined> {

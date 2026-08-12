@@ -21,7 +21,10 @@ export interface ModelChoice {
 
 /** Host -> webview. */
 export type HostMessage =
-  | { type: 'snapshot'; session: Session; items: ChatItem[] }
+  /** `earlier` present means the snapshot is a tail window; page back with loadEarlier. */
+  | { type: 'snapshot'; session: Session; items: ChatItem[]; earlier?: { cursor: string } }
+  /** A backward page: prepend items; absent `earlier` means the beginning was reached. */
+  | { type: 'earlier'; items: ChatItem[]; earlier?: { cursor: string } }
   | { type: 'append'; item: ChatItem }
   | { type: 'replace'; item: ChatItem }
   | { type: 'session'; session: Session }
@@ -54,7 +57,9 @@ export type ViewMessage =
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }
   /** Branch the session at this transcript message uuid (inclusive). */
-  | { type: 'forkFrom'; atUuid: string };
+  | { type: 'forkFrom'; atUuid: string }
+  /** Fetch the page of transcript items before this byte-offset cursor. */
+  | { type: 'loadEarlier'; cursor: string };
 
 interface VsCodeApi {
   postMessage(message: ViewMessage): void;

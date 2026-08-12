@@ -9,8 +9,9 @@ import { join, relative } from 'node:path';
 import * as vscode from 'vscode';
 
 import type { ChatItem, Session } from '@vsagent/protocol';
+import { RpcErrorCodes } from '@vsagent/protocol';
 
-import type { DaemonClient } from './daemon-client.js';
+import { DaemonRpcError, type DaemonClient } from './daemon-client.js';
 import { openFileHistoryDiff } from './file-history-diff.js';
 
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
@@ -34,7 +35,8 @@ type ViewMessage =
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }
-  | { type: 'forkFrom'; atUuid: string };
+  | { type: 'forkFrom'; atUuid: string }
+  | { type: 'loadEarlier'; cursor: string };
 
 export class ChatPanels {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
@@ -223,6 +225,9 @@ export class ChatPanels {
       case 'forkFrom':
         await this.forkFrom(sessionId, panel, message.atUuid);
         break;
+      case 'loadEarlier':
+        await this.loadEarlier(sessionId, panel, message.cursor);
+        break;
       case 'setPermissionMode':
         try {
           await this.ensureResumed(sessionId);
@@ -261,11 +266,14 @@ export class ChatPanels {
     try {
       const snapshot = await this.client.call('sessions.subscribe', { sessionId });
       panel.title = snapshot.session.title.slice(0, 40) || 'Agent Chat';
-      void panel.webview.postMessage({
-        type: 'snapshot',
-        session: snapshot.session,
-        items: snapshot.items,
-      });
+      const snapshotMessage: {
+        type: 'snapshot';
+        session: Session;
+        items: ChatItem[];
+        earlier?: { cursor: string };
+      } = { type: 'snapshot', session: snapshot.session, items: snapshot.items };
+      if (snapshot.earlier !== undefined) snapshotMessage.earlier = snapshot.earlier;
+      void panel.webview.postMessage(snapshotMessage);
       const commands = await this.client.call('commands.list', {
         projectPath: snapshot.session.project.rootPath,
       });
@@ -278,6 +286,39 @@ export class ChatPanels {
         type: 'error',
         message: `Could not load session: ${String(error)}`,
       });
+    }
+  }
+
+  /**
+   * Page backward through the transcript and hand the resulting items to the
+   * webview. A daemon predating sessions.loadEarlier answers MethodNotFound;
+   * that degrades to an empty page with no further cursor. Other failures
+   * return the same cursor so the button stays usable for a retry.
+   */
+  private async loadEarlier(
+    sessionId: string,
+    panel: vscode.WebviewPanel,
+    cursor: string,
+  ): Promise<void> {
+    const post = (items: ChatItem[], earlier?: { cursor: string }): void => {
+      const message: { type: 'earlier'; items: ChatItem[]; earlier?: { cursor: string } } = {
+        type: 'earlier',
+        items,
+      };
+      if (earlier !== undefined) message.earlier = earlier;
+      void panel.webview.postMessage(message);
+    };
+    try {
+      const result = await this.client.call('sessions.loadEarlier', { sessionId, cursor });
+      post(result.items, result.earlier);
+    } catch (error) {
+      if (error instanceof DaemonRpcError && error.code === RpcErrorCodes.MethodNotFound) {
+        this.log(`loadEarlier unsupported by this daemon (restart it to pick up new code)`);
+        post([]);
+        return;
+      }
+      this.log(`loadEarlier failed for ${sessionId}: ${String(error)}`);
+      post([], { cursor });
     }
   }
 

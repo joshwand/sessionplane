@@ -6,6 +6,9 @@ import { describe, expect, it } from 'vitest';
 import type { ChatItem } from '@vsagent/protocol';
 
 import { loadSessionItems, loadSubagents } from '../src/session.js';
+import { ChainReducer } from '../src/reduce.js';
+import { parseLine } from '../src/parser.js';
+import { isRecordLine } from '../src/tree.js';
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
@@ -88,5 +91,81 @@ describe('reduce over real (scrubbed) transcripts', () => {
         expect(curr).toBeGreaterThanOrEqual(prev - 5000);
       }
     }
+  });
+});
+
+describe('ChainReducer suffix behavior (mid-file windows)', () => {
+  function record(obj: object) {
+    const parsed = parseLine(JSON.stringify(obj));
+    if (parsed === null || !isRecordLine(parsed)) throw new Error('fixture line is not a record');
+    return parsed;
+  }
+
+  it('silently drops an orphan tool_result whose tool_use is outside the window', () => {
+    const reducer = new ChainReducer();
+    const { appended, updated } = reducer.feed(
+      record({
+        type: 'user',
+        uuid: 'r1',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: 'missing-tool', content: 'ok' }],
+        },
+      }),
+    );
+    expect(appended).toEqual([]);
+    expect(updated).toEqual([]);
+    expect(reducer.items).toEqual([]);
+  });
+
+  it('leaves a tool_use pending when its result falls outside the window', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(
+      record({
+        type: 'assistant',
+        uuid: 'a1',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }],
+        },
+      }),
+    );
+    const tool = reducer.items.find((i) => i.kind === 'tool');
+    expect(tool).toBeDefined();
+    expect(tool?.kind === 'tool' && tool.status).toBe('pending');
+  });
+});
+
+describe('fallback id namespacing across pages', () => {
+  function record(obj: object) {
+    const parsed = parseLine(JSON.stringify(obj));
+    if (parsed === null || !isRecordLine(parsed)) throw new Error('fixture line is not a record');
+    return parsed;
+  }
+
+  function pageIds(idNamespace?: string): string[] {
+    const reducer = new ChainReducer(idNamespace === undefined ? {} : { idNamespace });
+    // Records without uuids: every id below comes from a fallback path.
+    reducer.feed(record({ type: 'user', message: { role: 'user', content: 'hello' } }));
+    reducer.feed(
+      record({
+        type: 'assistant',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'hi there' }] },
+      }),
+    );
+    return reducer.items.map((i) => i.id);
+  }
+
+  it('keeps uuid-less ids unique across two separately reduced pages', () => {
+    const pageA = pageIds('4096');
+    const pageB = pageIds('8192');
+    expect(pageA.length).toBeGreaterThan(1);
+    expect(pageA).toEqual(pageIds('4096'));
+    const combined = new Set([...pageA, ...pageB]);
+    expect(combined.size).toBe(pageA.length + pageB.length);
+  });
+
+  it('keeps the historical fallback ids when no namespace is given', () => {
+    expect(pageIds()).toEqual(['anon:0', 'a:0']);
   });
 });

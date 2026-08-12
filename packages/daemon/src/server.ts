@@ -9,10 +9,20 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
 import {
+  ChainReducer,
+  DEFAULT_WINDOW_MAX_BYTES,
+  isRecordLine,
+  isTurnStart,
+  loadSubagents,
+  parseLine,
+  readTailWindow,
+  readWindowBefore,
+  snapWindowToTurnStart,
   streamParsedLines,
   transcriptPathFor,
   type RawEnvelope,
   type RawMessage,
+  type TailWindow,
 } from '@vsagent/transcript';
 
 import { forkSession } from '@anthropic-ai/claude-agent-sdk';
@@ -30,7 +40,7 @@ import { RpcErrorCodes } from '@vsagent/protocol';
 import type { Session, SessionStatus } from '@vsagent/protocol';
 
 import { SessionService } from './sessions.js';
-import { SessionFeed } from './feed.js';
+import { envInt, SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
 import { listCommands } from './commands.js';
 import { listFileHistoryVersions, readFileHistoryVersion } from './file-history.js';
 import {
@@ -95,6 +105,21 @@ const UNKNOWN_PROJECT_ROOT = '(unknown)';
 
 /** Appended to the source title when the store has not yet titled the fork. */
 const FORK_TITLE_SUFFIX = ' (fork)';
+
+/** ~/.claude/history.jsonl is read tail-only within this byte budget. */
+const HISTORY_READ_BUDGET_BYTES = 512 * 1024;
+
+/** Upper bound on the per-request line count for sessions.loadEarlier. */
+const LOAD_EARLIER_MAX_LINES = 5000;
+
+/**
+ * Byte cap on window growth while loadEarlier hunts backward for a turn start;
+ * past this the page is served unsnapped rather than read without bound.
+ */
+const SNAP_GROWTH_MAX_BYTES = 8 * 1024 * 1024;
+
+/** history.list entry cap when the caller does not pass a limit. */
+const HISTORY_DEFAULT_LIMIT = 50;
 
 /** Live runner facts layered onto session records while a runner is attached. */
 interface RunnerState {
@@ -358,6 +383,10 @@ export class DaemonServer {
         const p = params as RpcRequestMap['sessions.subscribe']['params'];
         return this.subscribe(connection, p.sessionId);
       }
+      case 'sessions.loadEarlier': {
+        const p = params as RpcRequestMap['sessions.loadEarlier']['params'];
+        return this.loadEarlier(p);
+      }
       case 'sessions.unsubscribe': {
         const p = params as RpcRequestMap['sessions.unsubscribe']['params'];
         connection.subscriptions.get(p.sessionId)?.();
@@ -504,6 +533,10 @@ export class DaemonServer {
           throw error;
         }
       }
+      case 'history.list': {
+        const p = params as RpcRequestMap['history.list']['params'];
+        return this.listHistory(p);
+      }
       case 'commands.list': {
         const p = params as RpcRequestMap['commands.list']['params'];
         return listCommands(this.env.claudeDir, p.projectPath);
@@ -548,7 +581,154 @@ export class DaemonServer {
         .catch(() => undefined);
     }
 
-    return { items, cursor: String(Date.now()), session };
+    const result: RpcRequestMap['sessions.subscribe']['result'] = {
+      items,
+      cursor: String(Date.now()),
+      session,
+    };
+    // Tail-window snapshots leave everything before the window unloaded;
+    // hand the client a paging cursor unless the window starts at byte 0.
+    const startOffset = feed.snapshotStartOffset;
+    if (startOffset !== undefined && startOffset > 0) {
+      result.earlier = { cursor: String(startOffset) };
+    }
+    return result;
+  }
+
+  /**
+   * Page backward from a byte-offset cursor: reduce the window of lines
+   * ending just before the cursor, snapped forward to a turn start so tool
+   * pairs stay within one page.
+   */
+  private async loadEarlier(
+    params: RpcRequestMap['sessions.loadEarlier']['params'],
+  ): Promise<RpcRequestMap['sessions.loadEarlier']['result']> {
+    const session = await this.findSessionAnywhere(params.sessionId);
+    if (session === undefined) {
+      throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${params.sessionId} not found`);
+    }
+    const offset = Number(params.cursor);
+    if (!Number.isInteger(offset) || offset < 0) {
+      throw new RpcError(
+        RpcErrorCodes.InvalidParams,
+        `cursor must be a non-negative integer byte offset, got ${JSON.stringify(params.cursor)}`,
+      );
+    }
+    const requestedLines = params.lines ?? TAIL_SNAPSHOT_LINES;
+    if (
+      !Number.isInteger(requestedLines) ||
+      requestedLines < 1 ||
+      requestedLines > LOAD_EARLIER_MAX_LINES
+    ) {
+      throw new RpcError(
+        RpcErrorCodes.InvalidParams,
+        `lines must be a positive integer at most ${LOAD_EARLIER_MAX_LINES}, got ${JSON.stringify(params.lines)}`,
+      );
+    }
+    const windowMaxBytes = envInt('VSAGENT_WINDOW_MAX_BYTES') ?? DEFAULT_WINDOW_MAX_BYTES;
+    const readPage = (lineCount: number): Promise<TailWindow> =>
+      // readWindowBefore clamps the cursor to the file size.
+      readWindowBefore(session.transcriptPath, offset, lineCount, windowMaxBytes);
+
+    let window;
+    try {
+      window = await readPage(requestedLines);
+    } catch (error) {
+      // Only a missing transcript (fresh session) means "nothing earlier";
+      // any other failure must surface so the client keeps its cursor and
+      // can retry instead of silently losing the rest of the history.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      return { items: [] };
+    }
+    if (window.lines.length === 0 && window.endOffset > 0) {
+      // A window that makes no progress would strand everything before the
+      // cursor; fail loudly so the client's retry path keeps the cursor.
+      throw new RpcError(
+        RpcErrorCodes.InternalError,
+        `empty page window at cursor ${params.cursor} (endOffset ${window.endOffset})`,
+      );
+    }
+    let snapped = snapWindowToTurnStart(window);
+    // Turns longer than the requested page leave no turn start to snap to and
+    // the page would open mid-turn (orphan tool_results, forever-pending
+    // tools). Grow the window until a turn start appears, the file start or
+    // the byte cap is reached, or growth stalls (oversized-line windows).
+    let lineCount = requestedLines;
+    while (
+      !windowStartsAtTurnStart(snapped) &&
+      window.startOffset > 0 &&
+      window.endOffset - window.startOffset < SNAP_GROWTH_MAX_BYTES
+    ) {
+      lineCount *= 2;
+      const wider = await readPage(lineCount);
+      if (wider.startOffset >= window.startOffset) break;
+      window = wider;
+      snapped = snapWindowToTurnStart(wider);
+    }
+
+    const subagents =
+      this.feeds.get(params.sessionId)?.subagentsCache ??
+      (await loadSubagents(session.transcriptPath));
+    // Namespaced fallback ids: each page has its own reducer, and without a
+    // namespace uuid-less records on different pages would mint colliding ids.
+    const reducer = new ChainReducer({ subagents, idNamespace: String(snapped.startOffset) });
+    for (const text of snapped.lines) {
+      const parsed = parseLine(text);
+      if (parsed !== null && isRecordLine(parsed)) reducer.feed(parsed);
+    }
+    const result: RpcRequestMap['sessions.loadEarlier']['result'] = { items: reducer.items };
+    if (snapped.lines.length > 0 && snapped.startOffset > 0) {
+      result.earlier = { cursor: String(snapped.startOffset) };
+    }
+    return result;
+  }
+
+  /**
+   * Recent prompts from ~/.claude/history.jsonl: tail-read within a byte
+   * budget, newest first, deduplicated by sessionId (newest kept), entries
+   * without a sessionId skipped. A missing file yields an empty list.
+   */
+  private async listHistory(
+    params: RpcRequestMap['history.list']['params'],
+  ): Promise<RpcRequestMap['history.list']['result']> {
+    const historyPath = join(this.env.claudeDir, 'history.jsonl');
+    let window;
+    try {
+      window = await readTailWindow(historyPath, Number.MAX_SAFE_INTEGER, HISTORY_READ_BUDGET_BYTES);
+    } catch {
+      return { entries: [] };
+    }
+    const limit = params.limit ?? HISTORY_DEFAULT_LIMIT;
+    const seen = new Set<string>();
+    const entries: RpcRequestMap['history.list']['result']['entries'] = [];
+    for (let i = window.lines.length - 1; i >= 0 && entries.length < limit; i--) {
+      const text = window.lines[i];
+      if (text === undefined) continue;
+      let raw: unknown;
+      try {
+        raw = JSON.parse(text);
+      } catch {
+        continue;
+      }
+      if (typeof raw !== 'object' || raw === null) continue;
+      const entry = raw as {
+        display?: unknown;
+        timestamp?: unknown;
+        project?: unknown;
+        sessionId?: unknown;
+      };
+      // Older history lines predate sessionId; without one there is nothing to open.
+      if (typeof entry.sessionId !== 'string') continue;
+      if (typeof entry.display !== 'string') continue;
+      const project = typeof entry.project === 'string' ? entry.project : '';
+      if (params.project !== undefined && project !== params.project) continue;
+      if (seen.has(entry.sessionId)) continue;
+      seen.add(entry.sessionId);
+      const timestamp =
+        typeof entry.timestamp === 'number' ? new Date(entry.timestamp).toISOString() : '';
+      entries.push({ display: entry.display, timestamp, project, sessionId: entry.sessionId });
+    }
+    return { entries };
   }
 
   /**
@@ -1045,6 +1225,14 @@ function mapRunnerStatus(status: RunnerStatus): SessionStatus {
     case 'exited':
       return 'done';
   }
+}
+
+/** True when the window's first line parses as a turn start. */
+function windowStartsAtTurnStart(window: TailWindow): boolean {
+  const first = window.lines[0];
+  if (first === undefined) return false;
+  const parsed = parseLine(first);
+  return parsed !== null && isTurnStart(parsed);
 }
 
 export class RpcError extends Error {

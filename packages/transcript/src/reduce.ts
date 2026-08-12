@@ -20,6 +20,13 @@ export interface SubagentSource {
 export interface ReduceOptions {
   /** Reduced subagent conversations keyed by spawning toolUseId. */
   subagents?: Map<string, SubagentSource>;
+  /**
+   * Mixed into fallback ids for records without a uuid. Each backward page is
+   * reduced by its own ChainReducer whose item indices restart at 0, so pages
+   * reduced without a namespace could mint colliding fallback ids; callers
+   * paging a transcript pass a per-page value (e.g. the page's byte offset).
+   */
+  idNamespace?: string;
 }
 
 const INLINE_RESULT_LIMIT = 20_000;
@@ -50,10 +57,17 @@ export class ChainReducer {
         reduceAssistant(record, this.items, this.toolItems, this.subagentItems, this.options);
         break;
       case 'user':
-        reduceUser(record, this.items, this.toolItems, this.subagentItems, updated);
+        reduceUser(
+          record,
+          this.items,
+          this.toolItems,
+          this.subagentItems,
+          updated,
+          this.options.idNamespace,
+        );
         break;
       case 'system':
-        reduceSystem(record, this.items);
+        reduceSystem(record, this.items, this.options.idNamespace);
         break;
       case 'attachment':
       case 'progress':
@@ -84,7 +98,12 @@ function reduceAssistant(
 
   if (line.isApiErrorMessage === true) {
     const text = typeof content === 'string' ? content : blocksText(content);
-    items.push(withTimestamp({ kind: 'system', id: idFor(line.uuid, items), subtype: 'api-error', text }, timestamp));
+    items.push(
+      withTimestamp(
+        { kind: 'system', id: idFor(line.uuid, items, options.idNamespace), subtype: 'api-error', text },
+        timestamp,
+      ),
+    );
     return;
   }
 
@@ -95,9 +114,12 @@ function reduceAssistant(
         ? content
         : [];
 
+  // Fallback stem for block ids on uuid-less records; namespaced so blocks
+  // from separately reduced pages cannot mint the same id.
+  const anonymousStem = options.idNamespace === undefined ? 'a' : `a:${options.idNamespace}`;
   let blockIndex = 0;
   for (const block of blocks) {
-    const id = `${line.uuid ?? 'a'}:${blockIndex}`;
+    const id = `${line.uuid ?? anonymousStem}:${blockIndex}`;
     blockIndex += 1;
     switch (block.type) {
       case 'thinking': {
@@ -156,6 +178,7 @@ function reduceUser(
   toolItems: Map<string, Extract<ChatItem, { kind: 'tool' }>>,
   subagentItems: Map<string, Extract<ChatItem, { kind: 'subagent' }>>,
   updated: ChatItem[] = [],
+  idNamespace?: string,
 ): void {
   const line = record.line;
   const timestamp = line.timestamp;
@@ -164,13 +187,21 @@ function reduceUser(
   if (line.isCompactSummary === true) {
     const text = typeof content === 'string' ? content : blocksText(content);
     items.push(
-      withTimestamp({ kind: 'compaction', id: idFor(line.uuid, items), summary: text }, timestamp),
+      withTimestamp(
+        { kind: 'compaction', id: idFor(line.uuid, items, idNamespace), summary: text },
+        timestamp,
+      ),
     );
     return;
   }
 
   if (typeof content === 'string') {
-    items.push(withTimestamp({ kind: 'user', id: idFor(line.uuid, items), text: content }, timestamp));
+    items.push(
+      withTimestamp(
+        { kind: 'user', id: idFor(line.uuid, items, idNamespace), text: content },
+        timestamp,
+      ),
+    );
     return;
   }
   if (!Array.isArray(content)) return;
@@ -200,12 +231,19 @@ function reduceUser(
   }
   if (textParts.length > 0) {
     items.push(
-      withTimestamp({ kind: 'user', id: idFor(line.uuid, items), text: textParts.join('\n') }, timestamp),
+      withTimestamp(
+        { kind: 'user', id: idFor(line.uuid, items, idNamespace), text: textParts.join('\n') },
+        timestamp,
+      ),
     );
   }
 }
 
-function reduceSystem(record: Extract<RecordLine, { kind: 'system' }>, items: ChatItem[]): void {
+function reduceSystem(
+  record: Extract<RecordLine, { kind: 'system' }>,
+  items: ChatItem[],
+  idNamespace?: string,
+): void {
   const line = record.line;
   // Hook summaries and turn timings are noise; local command output is worth showing.
   if (line.subtype !== 'local_command') return;
@@ -213,7 +251,7 @@ function reduceSystem(record: Extract<RecordLine, { kind: 'system' }>, items: Ch
   if (text.length === 0) return;
   const item: Extract<ChatItem, { kind: 'system' }> = {
     kind: 'system',
-    id: idFor(line.uuid, items),
+    id: idFor(line.uuid, items, idNamespace),
     text,
   };
   if (line.subtype !== undefined) item.subtype = line.subtype;
@@ -303,8 +341,9 @@ function blocksText(content: string | RawContentBlock[] | undefined): string {
     .join('\n');
 }
 
-function idFor(uuid: string | undefined, items: ChatItem[]): string {
-  return uuid ?? `anon:${items.length}`;
+function idFor(uuid: string | undefined, items: ChatItem[], namespace?: string): string {
+  if (uuid !== undefined) return uuid;
+  return namespace === undefined ? `anon:${items.length}` : `anon:${namespace}:${items.length}`;
 }
 
 function withTimestamp<T extends ChatItem>(item: T, timestamp: string | undefined): T {

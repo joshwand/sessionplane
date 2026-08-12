@@ -1,8 +1,9 @@
 // Incremental JSONL reading for live transcripts and windowed tail loads.
 //
-// Two pieces:
-//  - readTailWindow: load the last complete lines of a huge file by scanning
-//    backward in blocks from EOF (never the whole file).
+// Three pieces:
+//  - readWindowBefore: load complete lines ending at a byte offset by scanning
+//    backward in blocks (never the whole file) — the paging primitive.
+//  - readTailWindow: readWindowBefore anchored at EOF.
 //  - JsonlTailReader: byte-offset incremental reader that survives partial
 //    trailing lines and detects truncation/rotation via inode+size checks.
 
@@ -10,6 +11,8 @@ import { open, stat } from 'node:fs/promises';
 
 const BLOCK_SIZE = 256 * 1024;
 const NEWLINE = 0x0a;
+/** Upper bound on how many bytes one backward window scan may pull in. */
+export const DEFAULT_WINDOW_MAX_BYTES = 32 * 1024 * 1024;
 
 export interface TailWindow {
   lines: string[];
@@ -27,22 +30,38 @@ export interface TailWindow {
 export async function readTailWindow(
   path: string,
   minLines: number,
-  maxBytes = 32 * 1024 * 1024,
+  maxBytes = DEFAULT_WINDOW_MAX_BYTES,
+): Promise<TailWindow> {
+  return readWindowBefore(path, Infinity, minLines, maxBytes);
+}
+
+/**
+ * Read at least `minLines` complete lines whose bytes end at or before
+ * `endOffset` (clamped to the file size), scanning backward block by block.
+ * When the byte just before the effective end is not a newline — a partial
+ * trailing line being written, or a cursor that is not a line start — the
+ * window ends at the previous newline instead.
+ */
+export async function readWindowBefore(
+  path: string,
+  endOffset: number,
+  minLines: number,
+  maxBytes = DEFAULT_WINDOW_MAX_BYTES,
 ): Promise<TailWindow> {
   const handle = await open(path, 'r');
   try {
     const fileStat = await handle.stat();
     const size = fileStat.size;
-    if (size === 0) return { lines: [], startOffset: 0, endOffset: 0, fileSize: 0 };
+    const bound = Math.min(endOffset, size);
+    if (size === 0 || bound <= 0) return { lines: [], startOffset: 0, endOffset: 0, fileSize: size };
 
-    // Find the end of the last complete line: if the file doesn't end with \n,
-    // there is a partial line being written; exclude it.
-    let end = size;
+    // Find the end of the last complete line at or before `bound`.
+    let end = bound;
     {
       const lastByte = Buffer.alloc(1);
-      await handle.read(lastByte, 0, 1, size - 1);
+      await handle.read(lastByte, 0, 1, bound - 1);
       if (lastByte[0] !== NEWLINE) {
-        end = await findLastNewline(handle, size);
+        end = await findLastNewline(handle, bound);
         if (end < 0) return { lines: [], startOffset: 0, endOffset: 0, fileSize: size };
         end += 1; // just past the newline
       }
@@ -63,23 +82,33 @@ export async function readTailWindow(
       start = readStart;
     }
 
-    let text = Buffer.concat(chunks).toString('utf8');
+    const buf = Buffer.concat(chunks);
     let startOffset = start;
+    let windowBuf = buf;
     if (start > 0) {
-      // Drop the leading partial line.
-      const firstNewline = text.indexOf('\n');
-      if (firstNewline === -1) {
+      // Drop the leading partial line. All offset arithmetic stays in byte
+      // space: decoding first would turn orphan multi-byte UTF-8 sequences at
+      // the block boundary into U+FFFD replacements and skew the byte counts.
+      const firstNewline = buf.indexOf(NEWLINE);
+      if (firstNewline === -1 || firstNewline === buf.length - 1) {
+        if (end - start >= maxBytes) {
+          // The scan hit maxBytes inside a single line larger than the whole
+          // budget. Walk further back to that line's start and return it as a
+          // one-line window so paging cursors keep making progress past it.
+          // Awaited here so the finally block cannot close the handle first.
+          return await readOversizedLine(handle, start, end, size);
+        }
         return { lines: [], startOffset: end, endOffset: end, fileSize: size };
       }
-      startOffset = start + Buffer.byteLength(text.slice(0, firstNewline + 1), 'utf8');
-      text = text.slice(firstNewline + 1);
+      startOffset = start + firstNewline + 1;
+      windowBuf = buf.subarray(firstNewline + 1);
     }
     // Trim to the computed end (chunks may extend past it when end < size).
     const spanBytes = end - startOffset;
-    const textBuffer = Buffer.from(text, 'utf8');
-    if (textBuffer.length > spanBytes) {
-      text = textBuffer.subarray(0, spanBytes).toString('utf8');
+    if (windowBuf.length > spanBytes) {
+      windowBuf = windowBuf.subarray(0, spanBytes);
     }
+    const text = windowBuf.toString('utf8');
 
     const lines = text.split('\n').filter((l) => l.length > 0);
     const excess = lines.length - minLines;
@@ -92,6 +121,42 @@ export async function readTailWindow(
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * Recovery path for a line whose byte length exceeds the backward-scan budget:
+ * `blockScanStart` is where the block scan stopped, known to sit inside the
+ * line whose terminating newline is at `end - 1`. Locates the line's start by
+ * continuing backward past the budget and returns the full line alone, so the
+ * caller's next cursor lands before it and earlier content stays reachable.
+ */
+async function readOversizedLine(
+  handle: Awaited<ReturnType<typeof open>>,
+  blockScanStart: number,
+  end: number,
+  size: number,
+): Promise<TailWindow> {
+  const previousNewline = await findLastNewline(handle, blockScanStart);
+  const lineStart = previousNewline + 1; // -1 + 1 = 0 when the line opens the file
+  const lineBytes = end - 1 - lineStart; // exclude the terminating newline
+  const buffer = Buffer.alloc(lineBytes);
+  let filled = 0;
+  while (filled < lineBytes) {
+    const { bytesRead } = await handle.read(
+      buffer,
+      filled,
+      Math.min(BLOCK_SIZE, lineBytes - filled),
+      lineStart + filled,
+    );
+    if (bytesRead <= 0) break;
+    filled += bytesRead;
+  }
+  return {
+    lines: [buffer.toString('utf8')],
+    startOffset: lineStart,
+    endOffset: end,
+    fileSize: size,
+  };
 }
 
 async function findLastNewline(
