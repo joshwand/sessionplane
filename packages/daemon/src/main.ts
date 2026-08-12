@@ -4,10 +4,10 @@
 
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 
+import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
 import { daemonInfoPath, resolveEnv } from './env.js';
+import { IdleGovernor } from './idle.js';
 import { DaemonServer } from './server.js';
-
-const IDLE_EXIT_MS = 4 * 60 * 60 * 1000;
 
 async function main(): Promise<void> {
   const env = resolveEnv();
@@ -31,18 +31,18 @@ async function main(): Promise<void> {
     port,
     token,
     pid: process.pid,
-    version: '0.0.1',
-    startedAt: Date.now(),
+    version: DAEMON_VERSION,
+    buildId: BUILD_ID,
+    startedAt: server.startedAt,
   };
   await writeFile(infoPath, JSON.stringify(info, null, 2), { mode: 0o600 });
-  console.error(`vsagent daemon listening on 127.0.0.1:${port} (pid ${process.pid})`);
-
-  let lastActivity = Date.now();
-  const timers: ReturnType<typeof setInterval>[] = [];
+  console.error(
+    `vsagent daemon listening on 127.0.0.1:${port} (pid ${process.pid}, build ${BUILD_ID})`,
+  );
 
   const shutdown = async (reason: string): Promise<void> => {
     console.error(`vsagent daemon shutting down: ${reason}`);
-    for (const timer of timers) clearInterval(timer);
+    idle.stop();
     await server.close();
     try {
       await unlink(infoPath);
@@ -52,18 +52,20 @@ async function main(): Promise<void> {
     process.exit(0);
   };
 
-  const idleCheck = setInterval(() => {
-    if (Date.now() - lastActivity > IDLE_EXIT_MS) {
-      void shutdown('idle timeout');
-    }
-  }, 60_000);
-  idleCheck.unref();
-  // Any accepted connection counts as activity.
-  const activityPing = setInterval(() => {
-    if (server.clientCount > 0) lastActivity = Date.now();
-  }, 30_000);
-  activityPing.unref();
-  timers.push(idleCheck, activityPing);
+  // Exit only once no client is attached and no runner holds a live turn, so a
+  // background turn started before the editor quit runs to completion.
+  const idle = new IdleGovernor({
+    getWorkState: () => ({
+      hasClients: server.clientCount > 0,
+      hasRunningWork: server.hasRunningWork,
+      hasNeedsInput: server.hasNeedsInput,
+    }),
+    onExit: () => void shutdown('idle timeout'),
+  });
+  idle.start();
+
+  server.onShutdownRequested = (reason) => void shutdown(reason);
+  server.onRetireWhenIdle = () => idle.retireWhenIdle();
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   process.on('SIGINT', () => void shutdown('SIGINT'));
 }

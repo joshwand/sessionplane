@@ -5,10 +5,11 @@
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { WebSocket } from 'ws';
 
+import { RpcErrorCodes } from '@vsagent/protocol';
 import type { EventMap, EventName, RpcMethod, RpcRequestMap } from '@vsagent/protocol';
 
 const CONNECT_TIMEOUT_MS = 5_000;
@@ -16,12 +17,47 @@ const SPAWN_WAIT_MS = 4_000;
 const RECONNECT_BASE_MS = 500;
 const RECONNECT_MAX_MS = 15_000;
 const RPC_TIMEOUT_MS = 30_000;
+/** How long restartDaemon waits for the old process to release daemon.json. */
+const SHUTDOWN_WAIT_MS = 5_000;
+/** Poll interval while waiting for spawn or shutdown to take effect. */
+const POLL_INTERVAL_MS = 200;
+/** Build stamp written next to the daemon bundle by the daemon's esbuild step. */
+const BUILD_SIDECAR_FILENAME = 'daemon-build.json';
+/** Stands in for the buildId of a daemon built before stamping existed. */
+const PRE_STAMP_BUILD_KEY = 'unstamped';
+/**
+ * buildId a daemon reports when it runs from tsc output (unbundled dev
+ * layout) rather than a stamped esbuild bundle; matches DEV_BUILD_ID in
+ * packages/daemon/src/build-info.ts. A developer running that daemon chose
+ * it deliberately, so it never counts as skew.
+ */
+const DEV_DAEMON_BUILD_ID = 'dev';
+
+/** Human-readable text for a caught value. */
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 interface DaemonInfo {
   port: number;
   token: string;
   pid: number;
   version?: string;
+  /** Absent on daemons built before build stamping; treated as stale. */
+  buildId?: string;
+}
+
+/** Contents of the sidecar next to the daemon bundle this client would spawn. */
+interface DaemonBuildStamp {
+  buildId: string;
+}
+
+export interface VersionSkew {
+  /** Stamp the running daemon reports; undefined for a pre-stamp daemon. */
+  runningBuildId: string | undefined;
+  /** Stamp of the bundle this client would spawn. */
+  expectedBuildId: string;
+  pid: number;
 }
 
 type EventListener = <E extends EventName>(method: E, params: EventMap[E]) => void;
@@ -32,6 +68,12 @@ export interface DaemonClientOptions {
   vsagentDir?: string;
   onStateChange?: (state: 'connected' | 'connecting' | 'disconnected') => void;
   onEvent?: EventListener;
+  /**
+   * Called after connecting to a daemon whose build differs from the bundle
+   * this client would spawn. Reported once per distinct running build so a
+   * reconnect loop cannot spam the user.
+   */
+  onVersionSkew?: (skew: VersionSkew) => void;
   log?: (message: string) => void;
 }
 
@@ -45,6 +87,10 @@ export class DaemonClient {
   private reconnectDelay = RECONNECT_BASE_MS;
   private closed = false;
   private readonly vsagentDir: string;
+  /** Cached sidecar stamp; the bundle on disk cannot change while we run. */
+  private expectedBuildId: string | undefined | null = null;
+  /** Running build already reported as skewed, so reconnects stay quiet. */
+  private reportedSkewFor: string | undefined;
 
   constructor(private readonly options: DaemonClientOptions) {
     this.vsagentDir = options.vsagentDir ?? join(homedir(), '.vsagent');
@@ -56,6 +102,9 @@ export class DaemonClient {
 
   async connect(): Promise<void> {
     this.closed = false;
+    // Re-entry (a manual reconnect, or a restart) must not leave the previous
+    // socket open: the daemon would keep counting it as an attached client.
+    this.dropSocket();
     this.options.onStateChange?.('connecting');
     let info = await this.readInfo();
     if (info === undefined || !(await this.probe(info))) {
@@ -65,6 +114,121 @@ export class DaemonClient {
     }
     if (info === undefined) throw new Error('vsagent daemon did not start');
     await this.open(info);
+    await this.checkVersionSkew(info);
+  }
+
+  /**
+   * Compares the running daemon's stamp with the bundle this client would
+   * spawn. A daemon that predates stamping reports no buildId at all, which is
+   * by definition an older build. Connection is never blocked: an old daemon
+   * still serves most methods, and newer calls degrade via MethodNotFound.
+   */
+  private async checkVersionSkew(info: DaemonInfo): Promise<void> {
+    const expected = await this.readExpectedBuildId();
+    if (expected === undefined) return;
+    if (info.buildId === expected) return;
+    // An unbundled dev daemon was started deliberately (e.g. `tsc && node
+    // dist/main.js`); nagging its own developer about it is just noise.
+    if (info.buildId === DEV_DAEMON_BUILD_ID) return;
+    const key = info.buildId ?? PRE_STAMP_BUILD_KEY;
+    if (this.reportedSkewFor === key) return;
+    this.reportedSkewFor = key;
+    this.log(`daemon build skew: running ${info.buildId ?? 'unstamped'}, bundled ${expected}`);
+    this.options.onVersionSkew?.({
+      runningBuildId: info.buildId,
+      expectedBuildId: expected,
+      pid: info.pid,
+    });
+  }
+
+  private async readExpectedBuildId(): Promise<string | undefined> {
+    if (this.expectedBuildId !== null) return this.expectedBuildId;
+    const sidecar = join(dirname(this.options.daemonScriptPath), BUILD_SIDECAR_FILENAME);
+    try {
+      const stamp = JSON.parse(await readFile(sidecar, 'utf8')) as DaemonBuildStamp;
+      this.expectedBuildId = typeof stamp.buildId === 'string' ? stamp.buildId : undefined;
+    } catch {
+      // No sidecar (unbundled dev layout): nothing to compare against.
+      this.expectedBuildId = undefined;
+    }
+    return this.expectedBuildId;
+  }
+
+  /**
+   * Stops the running daemon and reconnects, which spawns the current bundle.
+   * `force` overrides the daemon's refusal to exit mid-turn. Daemons without
+   * the shutdown RPC are stopped with SIGTERM, which their signal handler turns
+   * into the same clean teardown.
+   */
+  async restartDaemon(force = false): Promise<void> {
+    const info = await this.readInfo();
+    // Suppress the backoff reconnect the imminent socket close would trigger;
+    // connect() below clears the flag and drives the reconnect itself.
+    this.closed = true;
+    try {
+      await this.call('daemon.shutdown', force ? { force: true } : {});
+    } catch (error) {
+      const busy = error instanceof DaemonRpcError && error.code === RpcErrorCodes.DaemonBusy;
+      const methodMissing =
+        error instanceof DaemonRpcError && error.code === RpcErrorCodes.MethodNotFound;
+      if (busy || info === undefined || !methodMissing) {
+        // A missing RPC (MethodNotFound) is the only signal that this is an
+        // old daemon predating daemon.shutdown; every other failure (rpc
+        // timeout, not connected, ...) says nothing about the running
+        // daemon, so it is surfaced rather than used to justify killing a
+        // pid. Nothing was torn down; hand the socket back to the reconnect
+        // logic.
+        this.closed = false;
+        throw error;
+      }
+      this.log(`daemon.shutdown unavailable (${errorText(error)}); sending SIGTERM`);
+      // Confirm the recorded pid is still this daemon before signaling it: a
+      // stale daemon.json could point at a pid the OS has since recycled for
+      // an unrelated process.
+      if (await this.probe(info)) {
+        try {
+          process.kill(info.pid, 'SIGTERM');
+        } catch {
+          // Already gone; fall through to the reconnect.
+        }
+      } else {
+        this.log(`daemon at pid ${info.pid} did not answer /healthz; treating it as already gone`);
+      }
+    }
+    if (info !== undefined) await this.waitForExit(info.pid);
+    this.reportedSkewFor = undefined;
+    await this.connect();
+  }
+
+  /**
+   * Closes the current socket without waking the reconnect path. Any RPCs
+   * still in flight on it are rejected immediately rather than left to time
+   * out after RPC_TIMEOUT_MS: the socket they were sent on is gone, so no
+   * reply will ever arrive for them.
+   */
+  private dropSocket(): void {
+    const socket = this.socket;
+    if (socket === undefined) return;
+    this.socket = undefined;
+    socket.onclose = null;
+    socket.onmessage = null;
+    socket.onerror = null;
+    socket.close();
+    this.failPending(new Error('daemon connection replaced'));
+  }
+
+  /** Resolves once the pid is gone or the wait budget runs out. */
+  private async waitForExit(pid: number): Promise<void> {
+    const deadline = Date.now() + SHUTDOWN_WAIT_MS;
+    while (Date.now() < deadline) {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        return;
+      }
+      await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
+    }
+    this.log(`daemon pid ${pid} still alive after ${SHUTDOWN_WAIT_MS}ms; reconnecting anyway`);
   }
 
   private async readInfo(): Promise<DaemonInfo | undefined> {
@@ -109,7 +273,7 @@ export class DaemonClient {
     while (Date.now() < deadline) {
       const info = await this.readInfo();
       if (info !== undefined && (await this.probe(info))) return info;
-      await new Promise((r) => setTimeout(r, 200));
+      await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
     }
     return undefined;
   }
@@ -214,8 +378,7 @@ export class DaemonClient {
   dispose(): void {
     this.closed = true;
     this.failPending(new Error('client disposed'));
-    this.socket?.close();
-    this.socket = undefined;
+    this.dropSocket();
   }
 }
 

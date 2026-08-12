@@ -1,5 +1,5 @@
 import esbuild from 'esbuild';
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 
 const watch = process.argv.includes('--watch');
 
@@ -9,6 +9,19 @@ if (existsSync(daemonBundle)) {
   mkdirSync('dist', { recursive: true });
   // .mjs so node treats the ESM bundle correctly regardless of package type.
   copyFileSync(daemonBundle, 'dist/daemon.mjs');
+}
+
+// Build stamp of the bundle above; the extension compares it against the stamp
+// the running daemon reports to detect that a rebuild has left a stale daemon.
+const daemonBuildSidecar = new URL('../daemon/dist/daemon-build.json', import.meta.url).pathname;
+if (existsSync(daemonBuildSidecar)) {
+  mkdirSync('dist', { recursive: true });
+  copyFileSync(daemonBuildSidecar, 'dist/daemon-build.json');
+} else if (existsSync('dist/daemon-build.json')) {
+  // No source sidecar for this build (e.g. the daemon package was cleaned):
+  // remove any copy left over from a previous build so the extension never
+  // reads a stamp describing a bundle it will not actually spawn.
+  rmSync('dist/daemon-build.json');
 }
 
 // Webview bundle (main.js/main.css) built by the webview package.

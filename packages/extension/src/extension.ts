@@ -7,7 +7,7 @@ import { RpcErrorCodes } from '@vsagent/protocol';
 import type { Session } from '@vsagent/protocol';
 
 import { ChatPanels } from './chat-panel.js';
-import { DaemonClient, DaemonRpcError } from './daemon-client.js';
+import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
 import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-diff.js';
 import { SessionsTreeProvider } from './tree.js';
 
@@ -18,6 +18,15 @@ type WorktreePreference = 'always' | 'never';
 type WorktreePrefs = Record<string, WorktreePreference>;
 
 const SHORT_HEAD_LENGTH = 8;
+
+/** Session states that a daemon restart would interrupt. */
+const MID_TURN_STATUSES: ReadonlySet<Session['status']> = new Set<Session['status']>([
+  'running',
+  'needs-input',
+]);
+
+/** Shown for a running daemon that predates build stamping. */
+const UNSTAMPED_BUILD_LABEL = 'unknown build';
 
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
 function errorMessage(error: unknown): string {
@@ -34,6 +43,71 @@ function isBranchNotMerged(error: unknown): boolean {
 
 let client: DaemonClient | undefined;
 let panels: ChatPanels | undefined;
+
+/**
+ * Offers to restart a daemon left over from an earlier build. Restarting kills
+ * live turns, so sessions mid-turn get a blunter prompt — but the choice stays
+ * the user's: this is a dev tool and the stale daemon is usually the problem.
+ */
+async function offerDaemonRestart(
+  skew: VersionSkew,
+  daemon: DaemonClient,
+  log: (message: string) => void,
+): Promise<void> {
+  const running = skew.runningBuildId ?? UNSTAMPED_BUILD_LABEL;
+  let midTurn: Session[] = [];
+  try {
+    const sessions = await daemon.call('sessions.list', {});
+    midTurn = sessions.filter((s) => s.liveness === 'attached' && MID_TURN_STATUSES.has(s.status));
+  } catch (error) {
+    log(`could not check for mid-turn sessions: ${errorMessage(error)}`);
+  }
+
+  const RESTART = 'Restart';
+  const RESTART_ANYWAY = 'Restart anyway';
+  const LATER = 'Not now';
+  const action =
+    midTurn.length > 0
+      ? await vscode.window.showWarningMessage(
+          `vsagent daemon is running an older build (${running}; installed ${skew.expectedBuildId}). ` +
+            `${midTurn.length} session(s) are mid-turn — restarting interrupts the current turn. ` +
+            'Transcripts are preserved and sessions can be resumed.',
+          { modal: false },
+          RESTART_ANYWAY,
+          LATER,
+        )
+      : await vscode.window.showWarningMessage(
+          `vsagent daemon is running an older build (${running}; installed ${skew.expectedBuildId}). Restart it?`,
+          RESTART,
+          LATER,
+        );
+  if (action !== RESTART && action !== RESTART_ANYWAY) return;
+
+  try {
+    await daemon.restartDaemon(action === RESTART_ANYWAY);
+    void vscode.window.showInformationMessage('vsagent daemon restarted on the current build.');
+  } catch (error) {
+    if (error instanceof DaemonRpcError && error.code === RpcErrorCodes.DaemonBusy) {
+      // A turn started between the session check and the shutdown request.
+      const retry = await vscode.window.showWarningMessage(
+        'The daemon started a turn while restarting; restarting now interrupts it.',
+        RESTART_ANYWAY,
+        LATER,
+      );
+      if (retry !== RESTART_ANYWAY) return;
+      try {
+        await daemon.restartDaemon(true);
+        void vscode.window.showInformationMessage('vsagent daemon restarted on the current build.');
+        return;
+      } catch (forced) {
+        log(`daemon restart failed: ${errorMessage(forced)}`);
+      }
+    } else {
+      log(`daemon restart failed: ${errorMessage(error)}`);
+    }
+    void vscode.window.showErrorMessage('vsagent: daemon restart failed — see the vsagent output.');
+  }
+}
 
 function findDaemonScript(context: vscode.ExtensionContext): string | undefined {
   const candidates = [
@@ -86,6 +160,10 @@ export function activate(context: vscode.ExtensionContext): void {
   client = new DaemonClient({
     daemonScriptPath,
     log: (m) => output.appendLine(m),
+    onVersionSkew: (skew) => {
+      if (client === undefined) return;
+      void offerDaemonRestart(skew, client, (m) => output.appendLine(m));
+    },
     onStateChange: (state) => {
       output.appendLine(`daemon: ${state}`);
       if (state === 'connected') {

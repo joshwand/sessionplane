@@ -5,6 +5,20 @@ import type { ChatItem, DaemonStatus, PermissionResponse, ProjectRef, Session } 
 
 export interface RpcRequestMap {
   'daemon.status': { params: Record<string, never>; result: DaemonStatus };
+  /**
+   * Ask the daemon to exit. Refused with DaemonBusy when any runner is
+   * mid-turn (starting, running, or waiting on a permission decision) unless
+   * `force` is set. With `whenIdle` the daemon stays up and retires as soon as
+   * it has no connections and no mid-turn runner, which lets a client hand a
+   * stale build off without interrupting live work. `whenIdle` takes
+   * precedence over `force` when both are passed: the request only arms
+   * retirement and never shuts the daemon down immediately, so `force` is
+   * ignored in that case.
+   */
+  'daemon.shutdown': {
+    params: { force?: boolean; whenIdle?: boolean };
+    result: { ok: true };
+  };
   'projects.list': { params: Record<string, never>; result: ProjectRef[] };
   'sessions.list': { params: { projectPath?: string }; result: Session[] };
   /**
@@ -219,4 +233,5 @@ export const RpcErrorCodes = {
   RepoDirty: -32005, // main checkout has uncommitted changes; merge refused
   MergeConflict: -32006, // merge aborted; message lists the conflicting files
   BranchNotMerged: -32007, // branch delete (-d) refused; the branch has unmerged commits
+  DaemonBusy: -32008, // shutdown refused; a runner is mid-turn. Pass force or whenIdle
 } as const;

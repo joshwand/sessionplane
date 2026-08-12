@@ -55,6 +55,8 @@ import {
   type WorktreeInfo,
 } from './worktree.js';
 import { Observer } from './observer.js';
+import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
+import { BUSY_RUNNER_STATUSES } from './idle.js';
 import { readEffectiveSettings, withClaudeConfigDir } from './settings.js';
 import { ClaudeSdkRunner } from './runners/claude-sdk.js';
 import type {
@@ -65,8 +67,6 @@ import type {
   RunnerStatus,
 } from './runners/runner.js';
 import type { DaemonEnv } from './env.js';
-
-const DAEMON_VERSION = '0.0.1';
 
 export interface DaemonServerInfo {
   port: number;
@@ -98,6 +98,14 @@ export interface ForkFn {
 
 export interface DaemonServerOptions {
   forkFn?: ForkFn;
+  /**
+   * Schedules the deferred daemon.shutdown teardown. Defaults to a real
+   * `setTimeout(fn, 0)`; tests override it to capture the callback and fire
+   * it under their own control, so a runner registered "between the reply
+   * and the deferred hook" can be reproduced deterministically instead of
+   * racing real timers against real sockets.
+   */
+  scheduleTeardown?: (fn: () => void) => void;
 }
 
 /** Placeholder rootPath for sessions whose transcript never recorded a cwd. */
@@ -143,9 +151,21 @@ export class DaemonServer {
   runnerFactory: RunnerFactory = (events) => new ClaudeSdkRunner(events);
   /** Swappable for tests; the default routes through the SDK's forkSession. */
   readonly forkFn: ForkFn;
+  /** Swappable for tests; see DaemonServerOptions.scheduleTeardown. */
+  private readonly scheduleTeardown: (fn: () => void) => void;
   private http: Server | undefined;
   private wss: WebSocketServer | undefined;
   readonly token: string;
+  /** Epoch ms this server object came up; reported in daemon.status. */
+  readonly startedAt = Date.now();
+  /**
+   * Invoked when a client asks the daemon to exit via daemon.shutdown. Set by
+   * the entry point to its shutdown routine; unset in tests, where the RPC
+   * validates and replies without tearing anything down.
+   */
+  onShutdownRequested: ((reason: string) => void) | undefined;
+  /** Invoked for daemon.shutdown {whenIdle}; wired to the IdleGovernor. */
+  onRetireWhenIdle: (() => void) | undefined;
 
   readonly observer: Observer;
 
@@ -158,6 +178,7 @@ export class DaemonServer {
     this.token = token ?? randomBytes(32).toString('hex');
     this.observer = new Observer(env, () => void this.onObserverChange());
     this.forkFn = options.forkFn ?? ((sessionId, forkOptions) => this.sdkFork(sessionId, forkOptions));
+    this.scheduleTeardown = options.scheduleTeardown ?? ((fn) => setTimeout(fn, 0));
   }
 
   /**
@@ -234,11 +255,40 @@ export class DaemonServer {
     return this.connections.size;
   }
 
+  /** True while any attached runner is mid-turn or waiting on a permission decision. */
+  get hasLiveWork(): boolean {
+    for (const runner of this.runners.values()) {
+      if (BUSY_RUNNER_STATUSES.has(runner.status)) return true;
+    }
+    return false;
+  }
+
+  /** True while any attached runner is starting or actively running a turn. */
+  get hasRunningWork(): boolean {
+    for (const runner of this.runners.values()) {
+      if (runner.status === 'starting' || runner.status === 'running') return true;
+    }
+    return false;
+  }
+
+  /** True while any attached runner is parked waiting on a permission decision. */
+  get hasNeedsInput(): boolean {
+    for (const runner of this.runners.values()) {
+      if (runner.status === 'needs-input') return true;
+    }
+    return false;
+  }
+
+  /** Idle-exit predicate: a busy daemon has clients attached or live work running. */
+  get busy(): boolean {
+    return this.connections.size > 0 || this.hasLiveWork;
+  }
+
   async listen(port = 0): Promise<DaemonServerInfo> {
     const http = createServer((req, res) => {
       if (req.url === '/healthz') {
         res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, version: DAEMON_VERSION }));
+        res.end(JSON.stringify({ ok: true, version: DAEMON_VERSION, buildId: BUILD_ID }));
         return;
       }
       res.writeHead(404);
@@ -317,7 +367,7 @@ export class DaemonServer {
     }
     try {
       const result = await this.dispatch(connection, request.method, request.params ?? {});
-      connection.socket.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }));
+      this.sendReply(connection, { jsonrpc: '2.0', id: request.id, result });
     } catch (error) {
       const known = error instanceof RpcError ? error : undefined;
       this.sendError(
@@ -329,14 +379,24 @@ export class DaemonServer {
     }
   }
 
+  /**
+   * Guarded send shared by success replies and errors: dispatch is async, so
+   * the socket can already be closing (client disconnect mid-request) by the
+   * time a reply is ready. Sending on a closed socket makes ws emit an
+   * unhandled 'error' instead of just dropping the write.
+   */
+  private sendReply(connection: Connection, payload: unknown): void {
+    if (connection.socket.readyState !== WebSocket.OPEN) return;
+    connection.socket.send(JSON.stringify(payload));
+  }
+
   private sendError(
     connection: Connection,
     id: number | string | null,
     code: number,
     message: string,
   ): void {
-    if (connection.socket.readyState !== WebSocket.OPEN) return;
-    connection.socket.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } }));
+    this.sendReply(connection, { jsonrpc: '2.0', id, error: { code, message } });
   }
 
   private async dispatch(
@@ -350,9 +410,43 @@ export class DaemonServer {
         const status: RpcRequestMap['daemon.status']['result'] = {
           version: DAEMON_VERSION,
           pid: process.pid,
+          buildId: BUILD_ID,
+          startedAt: this.startedAt,
         };
         if (authRequired) status.authRequired = true;
         return status;
+      }
+      case 'daemon.shutdown': {
+        const p = params as RpcRequestMap['daemon.shutdown']['params'];
+        if (p.whenIdle === true) {
+          this.onRetireWhenIdle?.();
+          return { ok: true };
+        }
+        if (p.force !== true && this.hasLiveWork) {
+          throw new RpcError(
+            RpcErrorCodes.DaemonBusy,
+            'daemon has sessions mid-turn; pass force to shut down anyway',
+          );
+        }
+        // Reply first: the hook closes every socket, so the response has to be
+        // on the wire before the teardown runs.
+        const hook = this.onShutdownRequested;
+        if (hook !== undefined) {
+          const forced = p.force === true;
+          this.scheduleTeardown(() => {
+            // A concurrent sessions.resume can register a runner between the
+            // reply above and this deferred teardown; re-check here so a
+            // non-forced shutdown never kills work that started after it was
+            // approved. The reply already said ok, so there is nothing left
+            // to do but log the abort and leave the daemon running.
+            if (!forced && this.hasLiveWork) {
+              console.error('daemon.shutdown rpc: aborted, live work appeared before teardown');
+              return;
+            }
+            hook('daemon.shutdown rpc');
+          });
+        }
+        return { ok: true };
       }
       case 'projects.list':
         return this.sessions.listProjects();

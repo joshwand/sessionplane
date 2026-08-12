@@ -134,6 +134,14 @@ export interface DaemonStatus {
   pid: number;
   /** Set when Claude Code reports auth_required — background work will stall. */
   authRequired?: boolean;
+  /**
+   * Build stamp of the running daemon bundle (git short SHA, `-dirty` when the
+   * tree had uncommitted changes, plus a build timestamp). Absent on daemons
+   * built before stamping existed, which clients treat as skewed.
+   */
+  buildId?: string;
+  /** Epoch ms when this daemon process started serving. */
+  startedAt?: number;
 }
 
 export interface PermissionRequestPayload {
