@@ -39,6 +39,7 @@ import { RpcErrorCodes } from '@vsagent/protocol';
 import type { Session, SessionStatus } from '@vsagent/protocol';
 
 import { SessionService } from './sessions.js';
+import { buildActivity, type ActivityInput } from './activity.js';
 import { envInt, SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
 import { listCommands } from './commands.js';
 import { listFileHistoryVersions, readFileHistoryVersion } from './file-history.js';
@@ -142,6 +143,10 @@ export class DaemonServer {
   private readonly runners = new Map<string, Runner>();
   /** Runner-reported model/mode/context per attached session; cleared on runner exit. */
   private readonly runnerState = new Map<string, RunnerState>();
+  /** When each attached runner last changed status, for "waiting 4m" clauses. */
+  private readonly runnerStatusSince = new Map<string, { status: RunnerStatus; at: number }>();
+  /** Undecided permission requests per attached session, keyed by request id. */
+  private readonly pendingPermissions = new Map<string, Map<string, string>>();
   /** Last non-empty model list any runner produced; served after runners exit. */
   private modelListCache: ModelChoice[] | undefined;
   /** Sessions we started that have no transcript on disk yet. */
@@ -174,7 +179,9 @@ export class DaemonServer {
     token?: string,
     options: DaemonServerOptions = {},
   ) {
-    this.sessions = new SessionService(env);
+    this.sessions = new SessionService(env, {
+      onDiffStatUpdate: (sessionId) => void this.pushSessionUpdate(sessionId),
+    });
     this.token = token ?? randomBytes(32).toString('hex');
     this.observer = new Observer(env, () => void this.onObserverChange());
     this.forkFn = options.forkFn ?? ((sessionId, forkOptions) => this.sdkFork(sessionId, forkOptions));
@@ -200,11 +207,16 @@ export class DaemonServer {
   private async onObserverChange(): Promise<void> {
     // Push fresh decorated sessions for everything the observer knows about.
     for (const state of this.observer.snapshot().values()) {
-      const session = await this.decoratedSession(state.sessionId);
-      if (session === undefined) continue;
-      for (const connection of this.connections) {
-        this.notify(connection, 'session.updated', { session });
-      }
+      await this.pushSessionUpdate(state.sessionId);
+    }
+  }
+
+  /** Broadcast one session's current decorated record to every client. */
+  private async pushSessionUpdate(sessionId: string): Promise<void> {
+    const session = await this.decoratedSession(sessionId);
+    if (session === undefined) return;
+    for (const connection of this.connections) {
+      this.notify(connection, 'session.updated', { session });
     }
   }
 
@@ -233,17 +245,57 @@ export class DaemonServer {
     return this.overlay(session);
   }
 
-  /** Layer runner-reported model/mode/context onto a session record. */
+  /**
+   * Layer runner-reported model/mode/context onto a session record, then
+   * rebuild its activity line. Every decorated path funnels through here, so
+   * the subtitle always describes the status the client is about to see
+   * rather than the cold status the store derived.
+   */
   private overlay(session: Session): Session {
     const state = this.runnerState.get(session.sessionId);
-    if (state === undefined) return session;
-    const merged: Session = { ...session };
-    if (state.model !== undefined) merged.model = state.model;
-    if (state.permissionMode !== undefined) merged.permissionMode = state.permissionMode;
-    if (state.contextUsage !== undefined) {
-      merged.contextUsage = { ...session.contextUsage, ...state.contextUsage };
+    let merged: Session = session;
+    if (state !== undefined) {
+      merged = { ...session };
+      if (state.model !== undefined) merged.model = state.model;
+      if (state.permissionMode !== undefined) merged.permissionMode = state.permissionMode;
+      if (state.contextUsage !== undefined) {
+        merged.contextUsage = { ...session.contextUsage, ...state.contextUsage };
+      }
     }
-    return merged;
+    return this.withActivity(merged);
+  }
+
+  /** Rebuild the activity subtitle for a session whose status may have changed. */
+  private withActivity(session: Session): Session {
+    const input: ActivityInput = {
+      status: session.status,
+      projectRoot: session.project.rootPath,
+    };
+    if (session.needs !== undefined) input.needs = session.needs;
+    if (session.diffStat !== undefined) input.diffStat = session.diffStat;
+    const lastToolUse = this.sessions.lastToolUse(session.sessionId);
+    if (lastToolUse !== undefined) input.lastToolUse = lastToolUse;
+    const statusSinceMs = this.statusSinceFor(session.sessionId);
+    if (statusSinceMs !== undefined) input.statusSinceMs = statusSinceMs;
+    const pending = this.pendingPermissions.get(session.sessionId);
+    if (pending !== undefined && pending.size > 0) {
+      input.pendingPermissions = { toolNames: [...pending.values()] };
+    }
+    const activity = buildActivity(input);
+    if (activity === undefined) {
+      if (session.activity === undefined) return session;
+      const stripped = { ...session };
+      delete stripped.activity;
+      return stripped;
+    }
+    return { ...session, activity };
+  }
+
+  /** When the session entered its current status: runner first, then observer. */
+  private statusSinceFor(sessionId: string): number | undefined {
+    const own = this.runnerStatusSince.get(sessionId);
+    if (own !== undefined) return own.at;
+    return this.observer.lookup(sessionId)?.sinceMs;
   }
 
   private async decoratedSession(sessionId: string): Promise<Session | undefined> {
@@ -1123,10 +1175,15 @@ export class DaemonServer {
         // 'error' means the substrate transport died (e.g. the SDK consume
         // loop threw); the runner is as gone as on 'exited', so detach it and
         // drop its overlay while still broadcasting the error status below.
+        const previous = this.runnerStatusSince.get(sessionId);
+        if (previous === undefined || previous.status !== status) {
+          this.runnerStatusSince.set(sessionId, { status, at: Date.now() });
+        }
         if (status === 'exited' || status === 'error') {
           this.runners.delete(sessionId);
           // Runner facts (model, mode, context) describe a live runner only.
           this.runnerState.delete(sessionId);
+          this.runnerStatusSince.delete(sessionId);
         }
         void this.broadcastSessionStatus(sessionId, mapRunnerStatus(status));
         // A finished turn changes title/context; refresh list caches lazily.
@@ -1138,6 +1195,12 @@ export class DaemonServer {
       onContextUsage: (usage) => this.updateRunnerState(sessionId, { contextUsage: usage }),
       onDelta: (channel, textDelta) => this.bufferDelta(sessionId, channel, textDelta),
       onPermissionRequest: (request) => {
+        let pending = this.pendingPermissions.get(sessionId);
+        if (pending === undefined) {
+          pending = new Map<string, string>();
+          this.pendingPermissions.set(sessionId, pending);
+        }
+        pending.set(request.requestId, request.toolName);
         for (const connection of this.connections) {
           this.notify(connection, 'permission.request', {
             request: {
@@ -1150,6 +1213,11 @@ export class DaemonServer {
         }
       },
       onPermissionResolved: (requestId) => {
+        const pending = this.pendingPermissions.get(sessionId);
+        if (pending !== undefined) {
+          pending.delete(requestId);
+          if (pending.size === 0) this.pendingPermissions.delete(sessionId);
+        }
         for (const connection of this.connections) {
           this.notify(connection, 'permission.resolved', { sessionId, requestId });
         }
@@ -1237,6 +1305,9 @@ export class DaemonServer {
     }
     this.runners.clear();
     this.runnerState.clear();
+    this.runnerStatusSince.clear();
+    this.pendingPermissions.clear();
+    this.sessions.diffStats.dispose();
     for (const feed of this.feeds.values()) feed.dispose();
     this.feeds.clear();
     for (const connection of this.connections) connection.socket.close();

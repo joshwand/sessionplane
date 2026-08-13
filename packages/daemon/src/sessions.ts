@@ -6,23 +6,47 @@ import { readFile } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
 
 import type { ProjectRef, Session, SessionStatus } from '@vsagent/protocol';
-import { ClaudeStore, type SessionMeta } from '@vsagent/transcript';
+import { ClaudeStore, type LastToolUse, type SessionMeta } from '@vsagent/transcript';
 
 import type { DaemonEnv } from './env.js';
+import { buildActivity } from './activity.js';
 import { readAuthRequired } from './auth-status.js';
+import { DiffStatIndex } from './diff-stat.js';
 import { WORKTREES_PATH_MARKER } from './worktree.js';
 
 const LIST_CACHE_TTL_MS = 5_000;
 
+export interface SessionServiceOptions {
+  /** Notified when a background diff-stat scan changes a session's totals. */
+  onDiffStatUpdate?: (sessionId: string) => void;
+}
+
 export class SessionService {
   readonly store: ClaudeStore;
+  readonly diffStats: DiffStatIndex;
   private cache: { at: number; sessions: SessionMeta[] } | undefined;
+  /**
+   * Last tool call per session, kept from the store scan so the server can
+   * rebuild an activity line synchronously while decorating a session.
+   */
+  private readonly lastTools = new Map<string, LastToolUse>();
 
-  constructor(readonly env: DaemonEnv) {
+  constructor(
+    readonly env: DaemonEnv,
+    options: SessionServiceOptions = {},
+  ) {
     this.store = new ClaudeStore({
       claudeDir: env.claudeDir,
       claudeStateFile: env.claudeStateFile,
     });
+    const indexOptions: ConstructorParameters<typeof DiffStatIndex>[0] = {};
+    if (options.onDiffStatUpdate !== undefined) indexOptions.onUpdate = options.onDiffStatUpdate;
+    this.diffStats = new DiffStatIndex(indexOptions);
+  }
+
+  /** The last tool a session invoked, as of the most recent store scan. */
+  lastToolUse(sessionId: string): LastToolUse | undefined {
+    return this.lastTools.get(sessionId);
   }
 
   private async allSessions(): Promise<SessionMeta[]> {
@@ -92,6 +116,27 @@ export class SessionService {
     if (meta.contextTokens !== undefined) {
       session.contextUsage = { usedTokens: meta.contextTokens };
     }
+    if (meta.turnCount !== undefined) session.turnCount = meta.turnCount;
+    if (meta.lastToolUse !== undefined) {
+      this.lastTools.set(meta.sessionId, meta.lastToolUse);
+    } else {
+      this.lastTools.delete(meta.sessionId);
+    }
+    const diffStat = this.diffStats.get({
+      sessionId: meta.sessionId,
+      transcriptPath: meta.transcriptPath,
+      sizeBytes: meta.sizeBytes,
+      mtimeMs: meta.mtimeMs,
+    });
+    if (diffStat !== undefined) session.diffStat = diffStat;
+    const activityInput: Parameters<typeof buildActivity>[0] = {
+      status,
+      projectRoot: project.rootPath,
+    };
+    if (diffStat !== undefined) activityInput.diffStat = diffStat;
+    if (meta.lastToolUse !== undefined) activityInput.lastToolUse = meta.lastToolUse;
+    const activity = buildActivity(activityInput);
+    if (activity !== undefined) session.activity = activity;
     return session;
   }
 

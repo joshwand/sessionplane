@@ -7,6 +7,7 @@ import { basename, join } from 'node:path';
 
 import { parseLine, type ParsedLine } from './parser.js';
 import { readHeadLines, readTailLines } from './io.js';
+import type { RawAssistantLine, RawContentBlock, RawUserLine } from './raw.js';
 
 const HEAD_SCAN_BYTES = 256 * 1024;
 const TAIL_SCAN_BYTES = 256 * 1024;
@@ -17,6 +18,19 @@ export interface StoreOptions {
   claudeDir?: string;
   /** Path to the CC state blob; defaults to ~/.claude.json (sibling of claudeDir's parent). */
   claudeStateFile?: string;
+}
+
+/** The most recent tool the session invoked, as seen by a bounded scan. */
+export interface LastToolUse {
+  name: string;
+  /** Tool-specific subject: a file path, a shell command, a search pattern. */
+  target?: string;
+  /**
+   * Which tool input the target came from. A hand-written 'description' is a
+   * whole phrase ("running tests"); a 'command' or 'file_path' is a bare noun
+   * that a caller has to introduce with a verb of its own.
+   */
+  targetField?: string;
 }
 
 export interface SessionMeta {
@@ -35,6 +49,16 @@ export interface SessionMeta {
   contextTokens?: number;
   /** True if the last visible record suggests the conversation completed a turn. */
   endedWithAssistant: boolean;
+  /**
+   * Exact number of user turns, and only for transcripts the head scan read in
+   * full (sizeBytes <= HEAD_SCAN_BYTES). Larger transcripts leave this absent
+   * rather than reporting a count that omits the unscanned middle. Consumers
+   * asking "did this session get more than a prompt or two" are asking about
+   * small transcripts, which are always fully scanned.
+   */
+  turnCount?: number;
+  /** Last tool invocation seen by the scan; the end of the file is always scanned. */
+  lastToolUse?: LastToolUse;
 }
 
 export interface ProjectMeta {
@@ -57,6 +81,73 @@ export function mangleProjectPath(cwd: string): string {
 /** Where CC will write (or is writing) the transcript for a session. */
 export function transcriptPathFor(claudeDir: string, cwd: string, sessionId: string): string {
   return join(claudeDir, 'projects', mangleProjectPath(cwd), `${sessionId}.jsonl`);
+}
+
+/**
+ * Input fields naming a tool call's subject, most specific first. Bash and
+ * Task carry a human-written description alongside the raw command or prompt;
+ * that reads better than the command line, so it wins where present.
+ */
+const TOOL_TARGET_KEYS = [
+  'file_path',
+  'notebook_path',
+  'description',
+  'pattern',
+  'query',
+  'url',
+  'command',
+  'path',
+  'subagent_type',
+] as const;
+
+/** Longest target string kept; callers render this inside a one-line subtitle. */
+const TOOL_TARGET_MAX_LENGTH = 120;
+
+/**
+ * A user record counts as a turn when it carries something the person typed.
+ * Tool results ride in user records too, and subagent (sidechain) records
+ * belong to the subagent's conversation, not this one's turn count.
+ */
+function isUserTurn(line: RawUserLine): boolean {
+  if (line.isSidechain === true || line.isCompactSummary === true) return false;
+  const content = line.message?.content;
+  if (typeof content === 'string') return content.length > 0;
+  if (!Array.isArray(content)) return false;
+  return content.some(
+    (block) => block.type === 'text' && typeof block.text === 'string' && block.text.length > 0,
+  );
+}
+
+function toolTarget(input: unknown): { field: string; value: string } | undefined {
+  if (typeof input !== 'object' || input === null) return undefined;
+  const record = input as Record<string, unknown>;
+  for (const key of TOOL_TARGET_KEYS) {
+    const value = record[key];
+    if (typeof value === 'string' && value.length > 0) {
+      const firstLine = value.split('\n', 1)[0] ?? '';
+      if (firstLine.length === 0) continue;
+      return { field: key, value: firstLine.slice(0, TOOL_TARGET_MAX_LENGTH) };
+    }
+  }
+  return undefined;
+}
+
+/** The last tool_use block of an assistant record, if it made any tool calls. */
+function lastToolUseIn(line: RawAssistantLine): LastToolUse | undefined {
+  const content = line.message?.content;
+  if (!Array.isArray(content)) return undefined;
+  let found: RawContentBlock | undefined;
+  for (const block of content) {
+    if (block.type === 'tool_use' && typeof block.name === 'string') found = block;
+  }
+  if (found === undefined) return undefined;
+  const tool: LastToolUse = { name: found.name as string };
+  const target = toolTarget(found.input);
+  if (target !== undefined) {
+    tool.target = target.value;
+    tool.targetField = target.field;
+  }
+  return tool;
 }
 
 interface TitleParts {
@@ -136,6 +227,8 @@ export class ClaudeStore {
     let permissionMode: string | undefined;
     let contextTokens: number | undefined;
     let endedWithAssistant = false;
+    let userTurns = 0;
+    let lastToolUse: LastToolUse | undefined;
 
     const scan = (lines: string[]): void => {
       for (const text of lines) {
@@ -162,8 +255,11 @@ export class ClaudeStore {
               (usage.output_tokens ?? 0);
             if (total > 0) contextTokens = total;
           }
+          const tool = lastToolUseIn(parsed.line);
+          if (tool !== undefined) lastToolUse = tool;
           endedWithAssistant = true;
         } else if (parsed.kind === 'user') {
+          if (isUserTurn(parsed.line)) userTurns += 1;
           endedWithAssistant = false;
         }
       }
@@ -191,6 +287,10 @@ export class ClaudeStore {
     if (model !== undefined) meta.model = model;
     if (permissionMode !== undefined) meta.permissionMode = permissionMode;
     if (contextTokens !== undefined) meta.contextTokens = contextTokens;
+    // Only an unbounded-by-truncation read yields a real count; a head+tail
+    // scan of a bigger file cannot see the turns in between.
+    if (fileStat.size <= HEAD_SCAN_BYTES) meta.turnCount = userTurns;
+    if (lastToolUse !== undefined) meta.lastToolUse = lastToolUse;
     return meta;
   }
 

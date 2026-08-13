@@ -24,6 +24,8 @@ export interface ExternalSessionState {
   needs?: string;
   source: 'process' | 'job';
   pid?: number;
+  /** Epoch ms this session was first seen in its current status. */
+  sinceMs?: number;
 }
 
 interface LiveSessionFile {
@@ -92,6 +94,7 @@ export class Observer {
         await this.collectJobs(next); // lower priority first; process entries overwrite
         await this.collectLiveProcesses(next);
         await this.readAuthFlag();
+        this.carryStatusSince(next);
         const changed = !statesEqual(this.states, next);
         this.states = next;
         if (changed) this.onChange(this.snapshot());
@@ -167,6 +170,22 @@ export class Observer {
       const state: ExternalSessionState = { sessionId, status, source: 'job' };
       if (typeof job.needs === 'string' && job.needs.length > 0) state.needs = job.needs;
       out.set(sessionId, state);
+    }
+  }
+
+  /**
+   * Stamp each state with when its status began: a session that held the same
+   * status across refreshes keeps its original timestamp, so "waiting 4m" is
+   * measured from the transition rather than from the last poll.
+   */
+  private carryStatusSince(next: Map<string, ExternalSessionState>): void {
+    const now = Date.now();
+    for (const [sessionId, state] of next) {
+      const previous = this.states.get(sessionId);
+      state.sinceMs =
+        previous !== undefined && previous.status === state.status && previous.sinceMs !== undefined
+          ? previous.sinceMs
+          : now;
     }
   }
 

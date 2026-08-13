@@ -79,3 +79,171 @@ describe('sessionMeta permission mode', () => {
     expect(meta?.permissionMode).toBe('plan');
   });
 });
+
+describe('sessionMeta turn count', () => {
+  it('counts user prompts and ignores tool results and sidechains', async () => {
+    const path = writeTranscript('turns.jsonl', [
+      {
+        type: 'user',
+        uuid: 'u1',
+        parentUuid: null,
+        cwd: '/p',
+        message: { role: 'user', content: 'first' },
+      },
+      {
+        type: 'assistant',
+        uuid: 'a1',
+        parentUuid: 'u1',
+        cwd: '/p',
+        message: {
+          role: 'assistant',
+          model: 'claude-x',
+          content: [
+            { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/p/src/foo.ts' } },
+          ],
+        },
+      },
+      {
+        type: 'user',
+        uuid: 'u2',
+        parentUuid: 'a1',
+        cwd: '/p',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }],
+        },
+      },
+      {
+        type: 'user',
+        uuid: 'u3',
+        parentUuid: 'a1',
+        cwd: '/p',
+        isSidechain: true,
+        message: { role: 'user', content: 'subagent prompt' },
+      },
+      {
+        type: 'user',
+        uuid: 'u4',
+        parentUuid: 'a1',
+        cwd: '/p',
+        message: { role: 'user', content: [{ type: 'text', text: 'second' }] },
+      },
+    ]);
+    const meta = await store.sessionMeta(path);
+    expect(meta?.turnCount).toBe(2);
+  });
+
+  it('a single-prompt transcript reports one turn', async () => {
+    const path = writeTranscript('one-turn.jsonl', [
+      {
+        type: 'user',
+        uuid: 'u1',
+        parentUuid: null,
+        cwd: '/p',
+        message: { role: 'user', content: 'only' },
+      },
+    ]);
+    const meta = await store.sessionMeta(path);
+    expect(meta?.turnCount).toBe(1);
+  });
+
+  it('omits the count once the transcript outgrows the head scan', async () => {
+    // The chosen semantics: exact or absent. Past the 256 KB head window the
+    // middle of the file goes unread, so no count is reported rather than one
+    // that silently omits turns. Heuristics about small sessions ("fewer than
+    // two turns") stay correct because small files are always read whole.
+    const filler = 'x'.repeat(4096);
+    const lines: object[] = [];
+    for (let i = 0; i < 80; i++) {
+      lines.push({
+        type: 'user',
+        uuid: `u${i}`,
+        parentUuid: null,
+        cwd: '/p',
+        message: { role: 'user', content: `${filler} ${i}` },
+      });
+    }
+    const path = writeTranscript('big.jsonl', lines);
+    const meta = await store.sessionMeta(path);
+    expect(meta?.sizeBytes).toBeGreaterThan(256 * 1024);
+    expect(meta?.turnCount).toBeUndefined();
+  });
+});
+
+describe('sessionMeta last tool use', () => {
+  it('reports the last tool call with its subject', async () => {
+    const path = writeTranscript('tools.jsonl', [
+      {
+        type: 'assistant',
+        uuid: 'a1',
+        parentUuid: null,
+        cwd: '/p',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/p/a.ts' } }],
+        },
+      },
+      {
+        type: 'assistant',
+        uuid: 'a2',
+        parentUuid: 'a1',
+        cwd: '/p',
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: 'now editing' },
+            { type: 'tool_use', id: 't2', name: 'Edit', input: { file_path: '/p/src/foo.ts' } },
+          ],
+        },
+      },
+    ]);
+    const meta = await store.sessionMeta(path);
+    expect(meta?.lastToolUse).toEqual({
+      name: 'Edit',
+      target: '/p/src/foo.ts',
+      targetField: 'file_path',
+    });
+  });
+
+  it('prefers a Bash description over the raw command', async () => {
+    const path = writeTranscript('bash.jsonl', [
+      {
+        type: 'assistant',
+        uuid: 'a1',
+        parentUuid: null,
+        cwd: '/p',
+        message: {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool_use',
+              id: 't1',
+              name: 'Bash',
+              input: { command: 'pnpm -r test', description: 'running tests' },
+            },
+          ],
+        },
+      },
+    ]);
+    const meta = await store.sessionMeta(path);
+    expect(meta?.lastToolUse).toEqual({
+      name: 'Bash',
+      target: 'running tests',
+      targetField: 'description',
+    });
+  });
+
+  it('a transcript with no tool calls reports none', async () => {
+    const path = writeTranscript('no-tools.jsonl', [
+      {
+        type: 'user',
+        uuid: 'u1',
+        parentUuid: null,
+        cwd: '/p',
+        message: { role: 'user', content: 'hi' },
+      },
+    ]);
+    const meta = await store.sessionMeta(path);
+    expect(meta?.lastToolUse).toBeUndefined();
+  });
+});
