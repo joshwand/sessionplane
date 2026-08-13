@@ -1,0 +1,431 @@
+// Attachments and mentions as the user drives them in the real App: the
+// mention picker against the host's answers, chips added by paste and by the
+// editor, and what an attached message does on its way through the queue.
+
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+
+import type { Attachment, Session, SessionStatus, TextAttachment } from '@vsagent/protocol';
+
+import { App } from '../src/App.js';
+import type { FileSuggestion, HostMessage, ViewMessage } from '../src/bridge.js';
+
+const posted: ViewMessage[] = [];
+
+beforeAll(() => {
+  (globalThis as Record<string, unknown>)['acquireVsCodeApi'] = () => ({
+    postMessage: (message: ViewMessage) => posted.push(message),
+  });
+  (globalThis as Record<string, unknown>)['ResizeObserver'] ??= class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  };
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get: () => 600,
+  });
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+    configurable: true,
+    get: () => 800,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  posted.length = 0;
+});
+
+const baseSession: Session = {
+  sessionId: 's1',
+  project: { rootPath: '/Users/test/alpha', name: 'alpha' },
+  title: 'Attachment test',
+  status: 'idle',
+  liveness: 'attached',
+  lastActivityAt: '2026-08-01T00:00:00.000Z',
+  transcriptPath: '/tmp/s1.jsonl',
+};
+
+/** A one-pixel PNG's leading bytes; enough for a File the reader can read. */
+const PNG_BYTES = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function dispatch(message: HostMessage): void {
+  act(() => {
+    window.dispatchEvent(new MessageEvent('message', { data: message }));
+  });
+}
+
+function start(status: SessionStatus = 'idle'): HTMLElement {
+  const { container } = render(<App />);
+  dispatch({ type: 'snapshot', session: { ...baseSession, status }, items: [] });
+  return container;
+}
+
+function setStatus(status: SessionStatus): void {
+  dispatch({ type: 'session', session: { ...baseSession, status } });
+}
+
+function textarea(container: HTMLElement): HTMLTextAreaElement {
+  const el = container.querySelector('textarea');
+  expect(el).not.toBeNull();
+  return el as HTMLTextAreaElement;
+}
+
+function type(container: HTMLElement, value: string): void {
+  fireEvent.change(textarea(container), { target: { value } });
+}
+
+function submit(container: HTMLElement): void {
+  fireEvent.keyDown(textarea(container), { key: 'Enter' });
+}
+
+function suggestion(relative: string): FileSuggestion {
+  const segments = relative.split('/');
+  return { path: `/Users/test/alpha/${relative}`, relative, name: segments[segments.length - 1] ?? relative };
+}
+
+function answerFiles(query: string, files: FileSuggestion[], extra: Partial<HostMessage> = {}): void {
+  dispatch({
+    type: 'fileSuggestions',
+    query,
+    files,
+    truncated: false,
+    limit: 50,
+    ...extra,
+  } as HostMessage);
+}
+
+function options(container: HTMLElement): string[] {
+  return [...container.querySelectorAll('.suggest-option')].map((o) => o.textContent ?? '');
+}
+
+function chips(container: HTMLElement): string[] {
+  return [...container.querySelectorAll('.attachment-chip')].map((c) => c.textContent ?? '');
+}
+
+function sends(): { text: string; attachments?: Attachment[] }[] {
+  return posted.filter((m) => m.type === 'send') as { text: string; attachments?: Attachment[] }[];
+}
+
+/** How many turns of the event loop a pasted file's read is given to land. */
+const READ_SETTLE_ATTEMPTS = 50;
+
+/**
+ * Pastes files into the composer and waits for the reads to land. Each file is
+ * read asynchronously, so the settled state is the one to assert against;
+ * `expected` is the number of chips that should appear, which is fewer than
+ * the files pasted when one of them is refused.
+ */
+async function paste(
+  container: HTMLElement,
+  files: File[],
+  expected = files.length,
+): Promise<void> {
+  await act(async () => {
+    fireEvent.paste(textarea(container), { clipboardData: { files } });
+  });
+  for (let i = 0; i < READ_SETTLE_ATTEMPTS; i += 1) {
+    if (container.querySelectorAll('.attachment-chip').length >= expected) break;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+}
+
+function selectionMessage(wholeFile: boolean): HostMessage {
+  const attachment: TextAttachment = {
+    kind: 'text',
+    text: 'const answer = 42;\n',
+    name: 'src/app.ts:10-12',
+  };
+  return { type: 'selectionAttachment', attachment, wholeFile };
+}
+
+describe('the mention picker', () => {
+  it('asks the host with the raw token and lists what comes back', () => {
+    const container = start();
+    type(container, 'look at @app');
+    expect(posted.filter((m) => m.type === 'queryFiles')).toEqual([
+      { type: 'queryFiles', query: 'app' },
+    ]);
+    answerFiles('app', [suggestion('src/app.ts'), suggestion('test/app.test.ts')]);
+    // Each row names the file and then the path it sits at.
+    expect(options(container)).toEqual(['app.tssrc/app.ts', 'app.test.tstest/app.test.ts']);
+  });
+
+  it('ignores an answer for a query the user has already typed past', () => {
+    const container = start();
+    type(container, 'see @ap');
+    type(container, 'see @app');
+    answerFiles('ap', [suggestion('src/apple.ts')]);
+    expect(options(container)).toEqual([]);
+  });
+
+  it('says the list is a window when the host dropped matches', () => {
+    const container = start();
+    type(container, 'see @a');
+    answerFiles(
+      'a',
+      Array.from({ length: 50 }, (_, i) => suggestion(`src/a${String(i)}.ts`)),
+      { truncated: true },
+    );
+    const footer = container.querySelector('.suggest-footer')?.textContent ?? '';
+    expect(footer).toContain('Showing 8 of the first 50 matches');
+    expect(footer).toContain('others were dropped');
+  });
+
+  it('says how many matches exist when it only shows the first rows', () => {
+    const container = start();
+    type(container, 'see @a');
+    answerFiles(
+      'a',
+      Array.from({ length: 12 }, (_, i) => suggestion(`src/a${String(i)}.ts`)),
+    );
+    expect(container.querySelector('.suggest-footer')?.textContent).toBe(
+      'Showing 8 of 12 matches.',
+    );
+  });
+
+  it('shows the host notice when there is nothing to match against', () => {
+    const container = start();
+    type(container, 'see @a');
+    answerFiles('a', [], { notice: 'No folder is open in this window.' });
+    expect(container.querySelector('.suggest-notice')?.textContent).toBe(
+      'No folder is open in this window.',
+    );
+    expect(options(container)).toEqual([]);
+  });
+
+  it('inserts the relative path as the mention text, quoting a path with spaces', () => {
+    const container = start();
+    type(container, 'read @app');
+    answerFiles('app', [suggestion('src/app.ts')]);
+    fireEvent.keyDown(textarea(container), { key: 'Tab' });
+    expect(textarea(container).value).toBe('read @src/app.ts ');
+
+    type(container, 'read @my');
+    answerFiles('my', [suggestion('docs/my notes.md')]);
+    fireEvent.keyDown(textarea(container), { key: 'Tab' });
+    expect(textarea(container).value).toBe('read @"docs/my notes.md" ');
+  });
+
+  it('sends the mention as plain text, with no attachment', () => {
+    const container = start();
+    type(container, 'read @app');
+    answerFiles('app', [suggestion('src/app.ts')]);
+    fireEvent.keyDown(textarea(container), { key: 'Tab' });
+    submit(container);
+    expect(sends()).toEqual([{ type: 'send', text: 'read @src/app.ts' }]);
+  });
+});
+
+describe('attachment chips', () => {
+  it('takes a pasted image, prices it as an estimate, and sends it', async () => {
+    const container = start();
+    await paste(container, [new File([PNG_BYTES], 'shot.png', { type: 'image/png' })]);
+    expect(chips(container).length).toBe(1);
+    expect(chips(container)[0]).toContain('shot.png');
+    // jsdom decodes no images, so the dimensions are unknown and the estimate
+    // says so rather than inventing pixels.
+    expect(container.querySelector('.attachment-estimate')?.textContent).toBe(
+      '+0 attached (estimated, at least)',
+    );
+
+    type(container, 'what is this');
+    submit(container);
+    const sent = sends();
+    expect(sent.length).toBe(1);
+    expect(sent[0]?.text).toBe('what is this');
+    expect(sent[0]?.attachments?.length).toBe(1);
+    expect(sent[0]?.attachments?.[0]?.kind).toBe('image');
+    expect(chips(container).length).toBe(0);
+  });
+
+  it('refuses a file the protocol has no block for, and says so', async () => {
+    const container = start();
+    await paste(container, [new File([PNG_BYTES], 'archive.zip', { type: 'application/zip' })], 0);
+    expect(chips(container).length).toBe(0);
+    expect(container.querySelector('.error-banner')?.textContent).toContain('archive.zip');
+  });
+
+  it('removes one chip and leaves the rest', async () => {
+    const container = start();
+    await paste(container, [
+      new File(['alpha'], 'a.txt', { type: 'text/plain' }),
+      new File(['beta'], 'b.txt', { type: 'text/plain' }),
+    ]);
+    expect(chips(container).length).toBe(2);
+    const remove = container.querySelectorAll('.attachment-remove');
+    act(() => {
+      fireEvent.click(remove[0] as Element);
+    });
+    expect(chips(container).length).toBe(1);
+    expect(chips(container)[0]).toContain('b.txt');
+  });
+
+  it('expands a pasted image to a preview and collapses it again', async () => {
+    const container = start();
+    await paste(container, [new File([PNG_BYTES], 'shot.png', { type: 'image/png' })]);
+    const expand = container.querySelector('.attachment-expand');
+    expect(expand).not.toBeNull();
+    expect(container.querySelector('.attachment-preview')).toBeNull();
+    act(() => {
+      fireEvent.click(expand as Element);
+    });
+    expect(container.querySelector('.attachment-preview')).not.toBeNull();
+    act(() => {
+      fireEvent.click(container.querySelector('.attachment-expand') as Element);
+    });
+    expect(container.querySelector('.attachment-preview')).toBeNull();
+  });
+
+  it('sends an attachment with no prose at all', async () => {
+    const container = start();
+    await paste(container, [new File(['alpha'], 'a.txt', { type: 'text/plain' })]);
+    submit(container);
+    expect(sends().length).toBe(1);
+    expect(sends()[0]?.text).toBe('');
+  });
+});
+
+describe('the editor selection', () => {
+  it('asks the host for the selection', () => {
+    const container = start();
+    fireEvent.click(container.querySelector('.composer-button.attach-selection') as Element);
+    expect(posted.filter((m) => m.type === 'captureSelection').length).toBe(1);
+  });
+
+  it('adopts a selection the host pushed without being asked', () => {
+    const container = start();
+    dispatch(selectionMessage(false));
+    expect(chips(container).length).toBe(1);
+    expect(chips(container)[0]).toContain('src/app.ts:10-12');
+    expect(chips(container)[0]).toContain('selection');
+    expect(chips(container)[0]).not.toContain('whole file');
+  });
+
+  it('says when the capture was the whole file rather than a selection', () => {
+    const container = start();
+    dispatch(selectionMessage(true));
+    expect(chips(container)[0]).toContain('whole file');
+  });
+
+  it('shows a capture failure as the host worded it', () => {
+    const container = start();
+    dispatch({ type: 'selectionAttachmentError', message: 'No editor is open to capture from.' });
+    expect(container.querySelector('.error-banner')?.textContent).toContain(
+      'No editor is open to capture from.',
+    );
+    expect(chips(container).length).toBe(0);
+  });
+
+  it('prices a selection on its text length', () => {
+    const container = start();
+    dispatch(selectionMessage(false));
+    expect(container.querySelector('.attachment-estimate')?.textContent).toBe(
+      '+5 attached (estimated)',
+    );
+  });
+});
+
+describe('attachments through the queue', () => {
+  it('carries the attachments with a queued message, clearing the composer', () => {
+    const container = start('running');
+    dispatch(selectionMessage(false));
+    type(container, 'later');
+    submit(container);
+    expect(sends()).toEqual([]);
+    expect(chips(container).length).toBe(0);
+    const row = container.querySelector('.message-queue-item')?.textContent ?? '';
+    expect(row).toContain('later');
+    expect(row).toContain('1 attachment: src/app.ts:10-12');
+  });
+
+  it('sends the queued attachments when the turn yields', () => {
+    const container = start('running');
+    dispatch(selectionMessage(false));
+    type(container, 'later');
+    submit(container);
+    setStatus('idle');
+    const sent = sends();
+    expect(sent.length).toBe(1);
+    expect(sent[0]?.text).toBe('later');
+    expect(sent[0]?.attachments?.length).toBe(1);
+    expect(sent[0]?.attachments?.[0]?.kind).toBe('text');
+  });
+
+  it('keeps a second message from taking the first message attachments', () => {
+    const container = start('running');
+    dispatch(selectionMessage(false));
+    type(container, 'first');
+    submit(container);
+    type(container, 'second');
+    submit(container);
+    const rows = [...container.querySelectorAll('.message-queue-item')].map(
+      (r) => r.textContent ?? '',
+    );
+    expect(rows.length).toBe(2);
+    expect(rows[0]).toContain('1 attachment');
+    expect(rows[1]).not.toContain('attachment');
+  });
+
+  it('restores the message and its attachments when the daemon rejects one', () => {
+    const container = start('idle');
+    dispatch(selectionMessage(false));
+    type(container, 'have a look');
+    submit(container);
+    expect(sends().length).toBe(1);
+    dispatch({
+      type: 'sendFailed',
+      message: 'That message was not sent. attachment 1: declared image/png but the payload is image/jpeg',
+    });
+    expect(container.querySelector('.error-banner')?.textContent).toContain('attachment 1');
+    const row = container.querySelector('.message-queue-item')?.textContent ?? '';
+    expect(row).toContain('have a look');
+    expect(row).toContain('1 attachment');
+    // Nothing was sent, so the queue holds rather than firing the same
+    // rejected attachment into the session again.
+    expect(container.querySelector('.message-queue-held')?.textContent).toBe(
+      'held after a failed send',
+    );
+  });
+
+  it('resends the restored message, attachments and all', () => {
+    const container = start('idle');
+    dispatch(selectionMessage(false));
+    type(container, 'have a look');
+    submit(container);
+    dispatch({ type: 'sendFailed', message: 'That message was not sent.' });
+    act(() => {
+      fireEvent.click(container.querySelector('.message-queue-resume') as Element);
+    });
+    const sent = sends();
+    expect(sent.length).toBe(2);
+    expect(sent[1]?.attachments?.length).toBe(1);
+  });
+});
+
+describe('the daemon token figure', () => {
+  it('shows what the last turn carried, marked as the daemon estimate', () => {
+    const container = start();
+    dispatch({ type: 'attachedTokens', tokens: 2100, partial: false });
+    expect(container.querySelector('.attachment-sent')?.textContent).toBe(
+      'Last turn: +2k attached (daemon estimate)',
+    );
+  });
+
+  it('marks a partial figure as a floor', () => {
+    const container = start();
+    dispatch({ type: 'attachedTokens', tokens: 2100, partial: true });
+    expect(container.querySelector('.attachment-sent')?.textContent).toBe(
+      'Last turn: +2k attached (daemon estimate, at least)',
+    );
+  });
+
+  it('drops the last turn figure once something new is attached', () => {
+    const container = start();
+    dispatch({ type: 'attachedTokens', tokens: 2100, partial: false });
+    dispatch(selectionMessage(false));
+    expect(container.querySelector('.attachment-sent')).toBeNull();
+  });
+});

@@ -921,6 +921,137 @@ pre.stderr { color: var(--vscode-errorForeground); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* What the picker is not showing, and why there is nothing to show. Both sit
+   below the rows so the list itself never claims to be the whole answer. */
+.suggest-footer,
+.suggest-notice {
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  border-top: 1px solid var(--vscode-panel-border);
+}
+
+/* Attachment chips above the composer row. The bar shrinks within the dock's
+   shared height budget and scrolls its own chips rather than pushing the
+   composer off screen. */
+.attachment-bar {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.attachment-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.attachment-chip {
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  padding: 3px 4px 3px 6px;
+  background: var(--vscode-editorWidget-background);
+  max-width: 100%;
+}
+
+.attachment-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.attachment-chip-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.attachment-chip-label {
+  color: var(--vscode-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-chip-detail {
+  font-size: 10px;
+}
+
+.attachment-thumb {
+  width: 24px;
+  height: 24px;
+  object-fit: cover;
+  border-radius: 3px;
+  flex: none;
+}
+
+/* Expanded pasted blob: bounded so a screenshot cannot take the panel over. */
+.attachment-preview {
+  display: block;
+  margin-top: 4px;
+  max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  border-radius: 3px;
+}
+
+.attachment-expand,
+.attachment-remove {
+  flex: none;
+  background: none;
+  border: none;
+  color: var(--vscode-descriptionForeground);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 11px;
+}
+
+.attachment-expand:hover,
+.attachment-remove:hover {
+  color: var(--vscode-foreground);
+}
+
+.attachment-estimate,
+.attachment-sent {
+  align-self: flex-start;
+  border-bottom: 1px dotted var(--vscode-descriptionForeground);
+  cursor: help;
+}
+
+/* The picker input is driven by the attach button; it is never shown. */
+.attachment-input {
+  display: none;
+}
+
+.composer-button.attach-selection {
+  width: auto;
+  padding: 0 8px;
+  font-family: inherit;
+  font-size: 11px;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+}
+
+.composer-button.attach {
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  font-size: 16px;
+}
+
+.message-queue-attachments {
+  flex: none;
+  color: var(--vscode-descriptionForeground);
+}
 
 .error-banner .dismiss {
   float: right;

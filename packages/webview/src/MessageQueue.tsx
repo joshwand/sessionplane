@@ -40,6 +40,18 @@ export function holdText(reason: HoldReason | undefined): string {
   return reason === undefined ? 'held' : HOLD_REASON_TEXT[reason];
 }
 
+/**
+ * What a queued row says about the attachments riding with it. They left the
+ * composer when the message was queued, so this row is the only place they are
+ * visible until it is sent.
+ */
+export function attachmentSummary(item: QueuedMessage): string | undefined {
+  const count = item.attachments.length;
+  if (count === 0) return undefined;
+  if (count === 1) return `1 attachment: ${item.attachments[0]?.label ?? ''}`;
+  return `${count} attachments`;
+}
+
 export function MessageQueue(props: MessageQueueProps): JSX.Element | null {
   // An ordinary send is in flight for a moment too, and boxing it up as
   // "Queued · 1" would be both noisy and wrong. The stack appears only when
@@ -72,9 +84,13 @@ export function MessageQueue(props: MessageQueueProps): JSX.Element | null {
       <ol className="message-queue-list">
         {rows.map((item) => {
           const sending = item.id === props.inFlight?.id;
+          const attachments = attachmentSummary(item);
           return (
             <li key={item.id} className={`message-queue-item${sending ? ' sending' : ''}`}>
               <span className="message-queue-text">{queuePreview(item.text)}</span>
+              {attachments !== undefined && (
+                <span className="message-queue-attachments">{attachments}</span>
+              )}
               {sending && <span className="message-queue-sending">sending…</span>}
               <button
                 type="button"

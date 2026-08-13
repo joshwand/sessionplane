@@ -1,17 +1,26 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
-import type { ChatItem, Session } from '@vsagent/protocol';
+import type { ChatItem, Session, TurnTokenEstimate } from '@vsagent/protocol';
 
 import {
   onHostMessage,
   vscodeApi,
   type CommandInfo,
-  type FileSuggestion,
+  type FileSuggestionState,
   type ModelChoice,
   type SettingsEntry,
   type SettingsOverrides,
+  type ViewMessage,
 } from './bridge.js';
+import {
+  attachmentFromFile,
+  probeImageDimensions,
+  wireAttachments,
+  type AttachmentSource,
+  type ImageDimensions,
+  type PendingAttachment,
+} from './attachments.js';
 import { BlockingBar } from './BlockingBar.js';
 import { ChatItemView, ToolChainView } from './blocks.js';
 import { DelegationProvider, type SubagentTranscript } from './delegation.js';
@@ -49,7 +58,11 @@ export function App(): JSX.Element {
   const [permissions, setPermissions] = useState<PermissionRequestState[]>([]);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [models, setModels] = useState<ModelChoice[]>([]);
-  const [fileSuggestions, setFileSuggestions] = useState<FileSuggestion[]>([]);
+  const [suggestions, setSuggestions] = useState<FileSuggestionState | undefined>();
+  /** Attachments the next turn will carry, in the order they were added. */
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  /** The daemon's estimate for the last turn that carried attachments. */
+  const [sentTokens, setSentTokens] = useState<TurnTokenEstimate | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [permissionMode, setPermissionMode] = useState('default');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -82,6 +95,8 @@ export function App(): JSX.Element {
   // handlers, both of which close over stale state; mirrors keep the reductions
   // reading current values.
   const queueRef = useRef<QueueState>(EMPTY_QUEUE);
+  /** Monotonic source of attachment ids, for list keys and per-chip removal. */
+  const nextAttachmentId = useRef(1);
   const statusRef = useRef<Session['status'] | undefined>(undefined);
   const scrollRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
@@ -108,10 +123,68 @@ export function App(): JSX.Element {
     const result = queueReduce(queueRef.current, event);
     queueRef.current = result.state;
     setQueue(result.state);
-    if (result.send !== undefined) {
-      vscodeApi().postMessage({ type: 'send', text: result.send });
+    const released = result.send;
+    if (released !== undefined) {
+      // A turn with no attachments sends exactly the message it always did:
+      // the field is left off rather than sent empty.
+      const wire = wireAttachments(released.attachments);
+      const message: ViewMessage =
+        wire.length > 0
+          ? { type: 'send', text: released.text, attachments: wire }
+          : { type: 'send', text: released.text };
+      vscodeApi().postMessage(message);
     }
   }, []);
+
+  /** Adds one attachment and drops the previous turn's token readout. */
+  const addAttachment = useCallback((pending: PendingAttachment) => {
+    setAttachments((prev) => [...prev, pending]);
+    setSentTokens(undefined);
+  }, []);
+
+  /** Mints the next attachment id. */
+  const mintAttachmentId = useCallback((): string => {
+    const id = `a${nextAttachmentId.current}`;
+    nextAttachmentId.current += 1;
+    return id;
+  }, []);
+
+  /**
+   * Records the real pixel dimensions of an attachment once the browser has
+   * decoded it. The chip is already on screen by then; this is what turns its
+   * estimate from a floor into a figure with a basis. A removed or already
+   * sent attachment is simply not there to update.
+   */
+  const measureAttachment = useCallback((id: string, size: ImageDimensions) => {
+    setAttachments((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, width: size.width, height: size.height } : a)),
+    );
+  }, []);
+
+  /**
+   * Turns picked or pasted files into attachments, one at a time so a file
+   * that cannot be read says so without taking the rest of the batch with it.
+   */
+  const attachFiles = useCallback(
+    async (files: File[], source: AttachmentSource): Promise<void> => {
+      for (const file of files) {
+        const result = await attachmentFromFile(file, mintAttachmentId(), source);
+        if (!result.ok) {
+          setError(result.message);
+          continue;
+        }
+        addAttachment(result.pending);
+        const preview = result.pending.previewUrl;
+        if (preview !== undefined) {
+          const id = result.pending.id;
+          void probeImageDimensions(preview).then((size) => {
+            if (size !== undefined) measureAttachment(id, size);
+          });
+        }
+      }
+    },
+    [addAttachment, measureAttachment, mintAttachmentId],
+  );
 
   /** Records a session status and lets the queue react to the transition. */
   const noteStatus = useCallback(
@@ -253,7 +326,31 @@ export function App(): JSX.Element {
           setModels(message.models);
           break;
         case 'fileSuggestions':
-          setFileSuggestions(message.files);
+          setSuggestions({
+            query: message.query,
+            files: message.files,
+            truncated: message.truncated,
+            limit: message.limit,
+            notice: message.notice,
+          });
+          break;
+        case 'selectionAttachment':
+          // Also arrives unprompted, from the attach-selection command and the
+          // editor context menu, so it is adopted wherever it lands rather
+          // than only as the answer to a captureSelection this composer sent.
+          addAttachment({
+            id: mintAttachmentId(),
+            source: 'selection',
+            attachment: message.attachment,
+            label: message.attachment.name ?? 'editor selection',
+            wholeFile: message.wholeFile,
+          });
+          break;
+        case 'selectionAttachmentError':
+          setError(message.message);
+          break;
+        case 'attachedTokens':
+          setSentTokens({ tokens: message.tokens, partial: message.partial });
           break;
         case 'permissionMode':
           setPermissionMode(message.mode);
@@ -282,7 +379,15 @@ export function App(): JSX.Element {
     });
     vscodeApi().postMessage({ type: 'ready' });
     return dispose;
-  }, [applyQueueEvent, applyStatusLineEvent, noteSessionForStatusLine, noteStatus, resetStatus]);
+  }, [
+    addAttachment,
+    applyQueueEvent,
+    applyStatusLineEvent,
+    mintAttachmentId,
+    noteSessionForStatusLine,
+    noteStatus,
+    resetStatus,
+  ]);
 
   // Runs of tool calls are one row rather than one row per call (D7), so the
   // list is virtualized over folded rows and not over raw items.
@@ -543,11 +648,23 @@ export function App(): JSX.Element {
               : 'Send to resume this session — / for commands, @ for files'
           }
           commands={commands}
-          fileSuggestions={fileSuggestions}
+          suggestions={suggestions}
+          attachments={attachments}
+          sentTokens={sentTokens}
           onQueryFiles={(query) => vscodeApi().postMessage({ type: 'queryFiles', query })}
-          onSend={(text) =>
-            applyQueueEvent({ type: 'submit', text, status: statusRef.current })
+          onAttachFiles={(files, source) => void attachFiles(files, source)}
+          onCaptureSelection={() => vscodeApi().postMessage({ type: 'captureSelection' })}
+          onRemoveAttachment={(id) =>
+            setAttachments((prev) => prev.filter((a) => a.id !== id))
           }
+          onSend={(text) => {
+            // The attachments go with this message, queued or sent: the
+            // composer is empty afterwards either way, and the queue row is
+            // where they live until the message goes out.
+            setSentTokens(undefined);
+            applyQueueEvent({ type: 'submit', text, status: statusRef.current, attachments });
+            setAttachments([]);
+          }}
           onInterrupt={() => {
             // The user stopped the turn on purpose; the queue holds rather than
             // flushing into the session they just interrupted.

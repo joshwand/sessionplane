@@ -14,10 +14,23 @@
 
 import type { SessionStatus } from '@vsagent/protocol';
 
+import type { PendingAttachment } from './attachments.js';
+
 export interface QueuedMessage {
   /** Stable identity for list keys and per-item removal. */
   id: string;
   text: string;
+  /**
+   * Attachments the message carries. They travel with the message rather than
+   * staying in the composer, because a queued message is sent whole and later:
+   * leaving the chips behind would attach them to whatever is typed next
+   * instead, and a second queued message would take them a second time.
+   *
+   * They are plain data (base64 payloads and data: URI previews, no Blobs), so
+   * a message that goes back into the queue after a failed send still renders
+   * and still sends.
+   */
+  attachments: PendingAttachment[];
 }
 
 /** Why the queue is holding, so the view can say what actually happened. */
@@ -47,7 +60,12 @@ export interface QueueState {
 
 export type QueueEvent =
   /** The user pressed Enter (or the send/queue button) with this text. */
-  | { type: 'submit'; text: string; status: SessionStatus | undefined }
+  | {
+      type: 'submit';
+      text: string;
+      status: SessionStatus | undefined;
+      attachments?: PendingAttachment[];
+    }
   | { type: 'remove'; id: string }
   | { type: 'clear' }
   /** The user interrupted the turn; the queue holds until they say otherwise. */
@@ -61,8 +79,8 @@ export type QueueEvent =
 
 export interface QueueResult {
   state: QueueState;
-  /** Text to hand to the host, when this event released one. */
-  send?: string;
+  /** The message to hand to the host, when this event released one. */
+  send?: QueuedMessage;
 }
 
 export const EMPTY_QUEUE: QueueState = { items: [], held: false, nextId: 1 };
@@ -113,15 +131,18 @@ export function queueReduce(state: QueueState, event: QueueEvent): QueueResult {
   switch (event.type) {
     case 'submit': {
       const text = event.text.trim();
-      if (text.length === 0) return { state };
+      const attachments = event.attachments ?? [];
+      // An attachment with no prose is still a turn; only a submission with
+      // neither is nothing at all.
+      if (text.length === 0 && attachments.length === 0) return { state };
       if (canRelease(state, event.status)) {
         // Enter sends exactly what was typed. It never releases a queued item
         // in its place: a stranded queue is drained by its own control, so the
         // composer can't send one message while the user is looking at another.
-        const [item, allocated] = mint(state, text);
-        return { state: { ...allocated, inFlight: item }, send: text };
+        const [item, allocated] = mint(state, text, attachments);
+        return { state: { ...allocated, inFlight: item }, send: item };
       }
-      return { state: append(state, text) };
+      return { state: append(state, text, attachments) };
     }
     case 'remove': {
       const items = state.items.filter((i) => i.id !== event.id);
@@ -135,8 +156,11 @@ export function queueReduce(state: QueueState, event: QueueEvent): QueueResult {
     case 'interrupted':
       return { state: normalize({ ...state, held: true, heldReason: 'interrupt' }) };
     case 'sendFailed': {
-      // The composer already cleared the textarea, so the released message
-      // exists only here; putting it back at the head is what keeps it alive.
+      // The composer already cleared the textarea and the chips, so the
+      // released message and its attachments exist only here; putting it back
+      // at the head is what keeps them alive. A rejected attachment means
+      // nothing was sent, so the whole message is still the user's to retry,
+      // edit or drop.
       const items =
         state.inFlight === undefined ? state.items : [state.inFlight, ...state.items];
       return {
@@ -170,13 +194,24 @@ export function queueReduce(state: QueueState, event: QueueEvent): QueueResult {
   }
 }
 
-/** Allocates an id for `text` without putting it in the queue. */
-function mint(state: QueueState, text: string): [QueuedMessage, QueueState] {
-  return [{ id: `q${state.nextId}`, text }, { ...state, nextId: state.nextId + 1 }];
+/** Allocates an id for a message without putting it in the queue. */
+function mint(
+  state: QueueState,
+  text: string,
+  attachments: PendingAttachment[],
+): [QueuedMessage, QueueState] {
+  return [
+    { id: `q${state.nextId}`, text, attachments },
+    { ...state, nextId: state.nextId + 1 },
+  ];
 }
 
-function append(state: QueueState, text: string): QueueState {
-  const [item, allocated] = mint(state, text);
+function append(
+  state: QueueState,
+  text: string,
+  attachments: PendingAttachment[],
+): QueueState {
+  const [item, allocated] = mint(state, text, attachments);
   return { ...allocated, items: [...allocated.items, item] };
 }
 
@@ -185,7 +220,7 @@ function drainHead(state: QueueState): QueueResult {
   if (head === undefined) return { state: normalize(state) };
   return {
     state: normalize({ ...state, items: state.items.slice(1), inFlight: head }),
-    send: head.text,
+    send: head,
   };
 }
 

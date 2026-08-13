@@ -1,15 +1,50 @@
-// Message composer with slash-command and @-file autocomplete.
+// Message composer with slash-command and @-file autocomplete, and the
+// attachments the next turn will carry.
 // Enter sends, Shift+Enter newline, Esc interrupts a running turn. While the
 // session is busy, Enter queues instead of sending; the queue itself lives in
-// App (see queue.ts).
+// App (see queue.ts). Attachments are owned by App as well, because the host
+// can push one in unprompted (the attach-selection command) with no composer
+// interaction to hang it off.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { CommandInfo, FileSuggestion } from './bridge.js';
+import type { TurnTokenEstimate } from '@vsagent/protocol';
+
+import { AttachmentChips } from './AttachmentChips.js';
+import { FILE_INPUT_ACCEPT, mentionToken, type PendingAttachment } from './attachments.js';
+import type { CommandInfo, FileSuggestionState } from './bridge.js';
 
 /** Label and glyph on the submit button, by whether the submission will queue. */
 const SEND_GLYPH = '↵';
 const QUEUE_LABEL = 'Queue';
+
+/** Rows of the suggestion popover shown at once. */
+const SUGGESTION_ROWS = 8;
+
+/** Controls for adding an attachment. */
+const ATTACH_FILE_GLYPH = '+';
+const ATTACH_FILE_TITLE = 'Attach an image, PDF or text file';
+const ATTACH_SELECTION_LABEL = 'Selection';
+const ATTACH_SELECTION_TITLE =
+  'Attach the editor selection. With nothing selected, the whole file is attached.';
+
+/**
+ * What the picker says about a result set it is only showing part of. Both the
+ * host's limit and this popover's row count cut the list down, and a picker
+ * that showed eight rows in silence would read as eight matches.
+ */
+export function suggestionFooter(
+  shown: number,
+  total: number,
+  truncated: boolean,
+  limit: number,
+): string | undefined {
+  if (truncated) {
+    return `Showing ${shown} of the first ${limit} matches; others were dropped. Narrow the query.`;
+  }
+  if (total > shown) return `Showing ${shown} of ${total} matches.`;
+  return undefined;
+}
 
 interface ComposerProps {
   /** A turn is in flight, so the interrupt control applies. */
@@ -19,8 +54,14 @@ interface ComposerProps {
   disabled: boolean;
   placeholder: string;
   commands: CommandInfo[];
-  fileSuggestions: FileSuggestion[];
+  suggestions: FileSuggestionState | undefined;
+  attachments: PendingAttachment[];
+  /** The daemon's estimate for the last turn that carried attachments. */
+  sentTokens: TurnTokenEstimate | undefined;
   onQueryFiles: (query: string) => void;
+  onAttachFiles: (files: File[], source: 'paste' | 'file') => void;
+  onCaptureSelection: () => void;
+  onRemoveAttachment: (id: string) => void;
   onSend: (text: string) => void;
   onInterrupt: () => void;
 }
@@ -36,13 +77,23 @@ export function Composer(props: ComposerProps): JSX.Element {
   const [popover, setPopover] = useState<Popover | undefined>();
   const [selected, setSelected] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // A reply for a query the user has already typed past would repopulate the
+  // list with matches for a token that is no longer under the cursor.
+  const suggestions =
+    props.suggestions !== undefined &&
+    popover?.kind === 'file' &&
+    props.suggestions.query === popover.query
+      ? props.suggestions
+      : undefined;
 
   const options: { label: string; detail?: string; insert: string }[] = (() => {
     if (popover === undefined) return [];
     if (popover.kind === 'command') {
       return props.commands
         .filter((c) => c.name.toLowerCase().startsWith(popover.query.toLowerCase()))
-        .slice(0, 8)
+        .slice(0, SUGGESTION_ROWS)
         .map((c) => {
           const option: { label: string; detail?: string; insert: string } = {
             label: `/${c.name}`,
@@ -52,11 +103,25 @@ export function Composer(props: ComposerProps): JSX.Element {
           return option;
         });
     }
-    return props.fileSuggestions.slice(0, 8).map((f) => ({
-      label: f.relative,
-      insert: `@${f.relative} `,
+    return (suggestions?.files ?? []).slice(0, SUGGESTION_ROWS).map((f) => ({
+      label: f.name,
+      detail: f.relative,
+      // The daemon expands nothing, so the accepted mention has to be text a
+      // model can act on: the workspace-relative path, marked with '@'.
+      insert: `${mentionToken(f.relative)} `,
     }));
   })();
+
+  const footer =
+    suggestions === undefined
+      ? undefined
+      : suggestionFooter(
+          options.length,
+          suggestions.files.length,
+          suggestions.truncated,
+          suggestions.limit,
+        );
+  const notice = suggestions?.notice;
 
   useEffect(() => {
     setSelected(0);
@@ -102,13 +167,16 @@ export function Composer(props: ComposerProps): JSX.Element {
     [options, popover, text],
   );
 
+  // An attachment on its own is a turn worth sending: an image with no prose
+  // asks the obvious question about it.
+  const empty = text.trim().length === 0 && props.attachments.length === 0;
+
   const send = useCallback(() => {
-    const trimmed = text.trim();
-    if (trimmed.length === 0 || props.disabled) return;
-    props.onSend(trimmed);
+    if (empty || props.disabled) return;
+    props.onSend(text.trim());
     setText('');
     setPopover(undefined);
-  }, [text, props]);
+  }, [empty, text, props]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     if (popover !== undefined && options.length > 0) {
@@ -144,13 +212,25 @@ export function Composer(props: ComposerProps): JSX.Element {
     }
   };
 
+  const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>): void => {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (files.length === 0) return;
+    // A pasted image carries no text to fall through to, and letting the
+    // default run would drop the browser's own placeholder into the prose.
+    event.preventDefault();
+    props.onAttachFiles(files, 'paste');
+  };
+
+  const popoverOpen =
+    popover !== undefined && (options.length > 0 || footer !== undefined || notice !== undefined);
+
   return (
     <div className="composer">
-      {popover !== undefined && options.length > 0 && (
+      {popoverOpen && (
         <div className="suggest-popover" role="listbox">
           {options.map((option, i) => (
             <div
-              key={option.label}
+              key={option.label + String(i)}
               role="option"
               aria-selected={i === selected}
               className={`suggest-option${i === selected ? ' selected' : ''}`}
@@ -163,9 +243,49 @@ export function Composer(props: ComposerProps): JSX.Element {
               {option.detail !== undefined && <span className="suggest-detail">{option.detail}</span>}
             </div>
           ))}
+          {notice !== undefined && <div className="suggest-notice">{notice}</div>}
+          {footer !== undefined && <div className="suggest-footer">{footer}</div>}
         </div>
       )}
+      <AttachmentChips
+        attachments={props.attachments}
+        sentTokens={props.sentTokens}
+        onRemove={props.onRemoveAttachment}
+      />
       <div className="composer-row">
+        <input
+          ref={fileInputRef}
+          type="file"
+          className="attachment-input"
+          multiple
+          accept={FILE_INPUT_ACCEPT}
+          aria-label={ATTACH_FILE_TITLE}
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            if (files.length > 0) props.onAttachFiles(files, 'file');
+            // Cleared so picking the same file twice in a row still fires.
+            e.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          className="composer-button attach"
+          title={ATTACH_FILE_TITLE}
+          aria-label={ATTACH_FILE_TITLE}
+          disabled={props.disabled}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          {ATTACH_FILE_GLYPH}
+        </button>
+        <button
+          type="button"
+          className="composer-button attach-selection"
+          title={ATTACH_SELECTION_TITLE}
+          disabled={props.disabled}
+          onClick={props.onCaptureSelection}
+        >
+          {ATTACH_SELECTION_LABEL}
+        </button>
         <textarea
           ref={textareaRef}
           value={text}
@@ -177,6 +297,7 @@ export function Composer(props: ComposerProps): JSX.Element {
             updatePopover(e.target.value, e.target.selectionStart);
           }}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
         />
         {props.running && (
           // Scoped to the current turn only. A control for stopping detached
@@ -193,7 +314,7 @@ export function Composer(props: ComposerProps): JSX.Element {
         <button
           className={`composer-button send${props.busy ? ' queueing' : ''}`}
           onClick={send}
-          disabled={props.disabled || text.trim().length === 0}
+          disabled={props.disabled || empty}
           title={props.busy ? 'Queue for the next turn (Enter)' : 'Send (Enter)'}
         >
           {props.busy ? `${QUEUE_LABEL} ${SEND_GLYPH}` : SEND_GLYPH}

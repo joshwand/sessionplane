@@ -26,14 +26,14 @@ function texts(state: QueueState): string[] {
 /** Sends the text and then acknowledges it, as a live session would. */
 function sendAndAck(state: QueueState, text: string): QueueState {
   const sent = submit(state, text, 'idle');
-  expect(sent.send).toBe(text);
+  expect(sent.send?.text).toBe(text);
   return queueReduce(sent.state, { type: 'status', previous: 'idle', next: 'running' }).state;
 }
 
 describe('queue: submitting', () => {
   it('sends immediately when the session is idle and the queue is empty', () => {
     const result = submit(EMPTY_QUEUE, 'first', 'idle');
-    expect(result.send).toBe('first');
+    expect(result.send?.text).toBe('first');
     expect(texts(result.state)).toEqual([]);
   });
 
@@ -70,7 +70,7 @@ describe('queue: submitting', () => {
     // queued items leave by their own control or the next turn yield.
     const queued = submit(submit(EMPTY_QUEUE, 'one', 'running').state, 'two', 'running').state;
     const result = submit(queued, 'three', 'idle');
-    expect(result.send).toBe('three');
+    expect(result.send?.text).toBe('three');
     expect(texts(result.state)).toEqual(['one', 'two']);
   });
 
@@ -78,7 +78,7 @@ describe('queue: submitting', () => {
     // Three fast returns on an idle session used to start three turns at once,
     // because the status only moves after a daemon round trip.
     const first = submit(EMPTY_QUEUE, 'one', 'idle');
-    expect(first.send).toBe('one');
+    expect(first.send?.text).toBe('one');
     const second = submit(first.state, 'two', 'idle');
     expect(second.send).toBeUndefined();
     const third = submit(second.state, 'three', 'idle');
@@ -98,7 +98,7 @@ describe('queue: draining on turn yield', () => {
     let state = submit(EMPTY_QUEUE, 'one', 'running').state;
     state = submit(state, 'two', 'running').state;
     const result = queueReduce(state, { type: 'status', previous: 'running', next: 'idle' });
-    expect(result.send).toBe('one');
+    expect(result.send?.text).toBe('one');
     expect(texts(result.state)).toEqual(['two']);
   });
 
@@ -127,7 +127,7 @@ describe('queue: draining on turn yield', () => {
       previous: 'running',
       next: 'idle',
     });
-    expect(yielded.send).toBe('one');
+    expect(yielded.send?.text).toBe('one');
   });
 
   it('does not drain on transitions that are not a turn yield', () => {
@@ -173,7 +173,7 @@ describe('queue: interrupt holds', () => {
     let state = submit(EMPTY_QUEUE, 'alpha', 'running').state;
     state = submit(state, 'beta', 'running').state;
     const drained = queueReduce(state, { type: 'status', previous: 'running', next: 'idle' });
-    expect(drained.send).toBe('alpha');
+    expect(drained.send?.text).toBe('alpha');
     expect(texts(drained.state)).toEqual(['beta']);
 
     const failed = queueReduce(drained.state, { type: 'sendFailed' });
@@ -185,7 +185,7 @@ describe('queue: interrupt holds', () => {
 
   it('restores a directly sent message too, which was never in the queue', () => {
     const sent = submit(EMPTY_QUEUE, 'only message', 'idle');
-    expect(sent.send).toBe('only message');
+    expect(sent.send?.text).toBe('only message');
     expect(texts(sent.state)).toEqual([]);
     const failed = queueReduce(sent.state, { type: 'sendFailed' });
     expect(texts(failed.state)).toEqual(['only message']);
@@ -204,7 +204,7 @@ describe('queue: interrupt holds', () => {
     state = submit(state, 'two', 'running').state;
     state = queueReduce(state, { type: 'interrupted' }).state;
     const result = queueReduce(state, { type: 'resume', status: 'idle' });
-    expect(result.send).toBe('one');
+    expect(result.send?.text).toBe('one');
     expect(result.state.held).toBe(false);
     expect(texts(result.state)).toEqual(['two']);
   });
@@ -224,7 +224,7 @@ describe('queue: interrupt holds', () => {
     let state = submit(EMPTY_QUEUE, 'one', 'running').state;
     state = queueReduce(state, { type: 'interrupted' }).state;
     const result = submit(state, 'two', 'idle');
-    expect(result.send).toBe('two');
+    expect(result.send?.text).toBe('two');
     expect(result.state.held).toBe(true);
     expect(texts(result.state)).toEqual(['one']);
   });
@@ -252,7 +252,7 @@ describe('queue: stranded after a terminal transition', () => {
       expect(state.held).toBe(false);
       expect(canRelease(state, terminal)).toBe(true);
       const result = queueReduce(state, { type: 'resume', status: terminal });
-      expect(result.send).toBe('one');
+      expect(result.send?.text).toBe('one');
     });
   }
 
@@ -266,7 +266,7 @@ describe('queue: stranded after a terminal transition', () => {
     state = queueReduce(state, { type: 'status', previous: 'needs-input', next: 'idle' }).state;
     expect(texts(state)).toEqual(['one']);
     const result = queueReduce(state, { type: 'resume', status: 'idle' });
-    expect(result.send).toBe('one');
+    expect(result.send?.text).toBe('one');
   });
 });
 

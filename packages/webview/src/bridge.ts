@@ -1,6 +1,12 @@
 // Typed postMessage bridge between the webview and the extension host.
 
-import type { ChainSummary, ChatItem, Session } from '@vsagent/protocol';
+import type {
+  Attachment,
+  ChainSummary,
+  ChatItem,
+  Session,
+  TextAttachment,
+} from '@vsagent/protocol';
 
 export interface CommandInfo {
   name: string;
@@ -9,8 +15,25 @@ export interface CommandInfo {
 }
 
 export interface FileSuggestion {
+  /** Absolute path, for opening the file and for building a mention. */
   path: string;
+  /** Path relative to its workspace folder, folder-prefixed in a multi-root workspace. */
   relative: string;
+  /** Final path segment, so the picker can show the name apart from its directory. */
+  name: string;
+}
+
+/**
+ * The last file-suggestion answer, kept whole rather than reduced to a list:
+ * the query it answers decides whether it is still current, and the truncation
+ * and notice decide what the picker says beneath the rows.
+ */
+export interface FileSuggestionState {
+  query: string;
+  files: FileSuggestion[];
+  truncated: boolean;
+  limit: number;
+  notice?: string | undefined;
 }
 
 export interface ModelChoice {
@@ -48,7 +71,40 @@ export type HostMessage =
   | { type: 'permissionResolved'; requestId: string }
   | { type: 'commands'; commands: CommandInfo[] }
   | { type: 'models'; models: ModelChoice[] }
-  | { type: 'fileSuggestions'; query: string; files: FileSuggestion[] }
+  /**
+   * Answer to one queryFiles, echoing the query it answers so a reply that
+   * arrives after the user typed on can be discarded rather than repopulating
+   * the picker with matches for a token that is no longer there.
+   *
+   * `truncated` means matches were dropped, so `files` is a window and not the
+   * whole set. `notice` is present only when there are no results for a reason
+   * worth saying out loud (no folder open, the search failed).
+   */
+  | {
+      type: 'fileSuggestions';
+      query: string;
+      files: FileSuggestion[];
+      truncated: boolean;
+      limit: number;
+      notice?: string;
+    }
+  /**
+   * The editor selection, captured as a text attachment ready to send.
+   * `wholeFile` means the selection was empty and the whole file was taken.
+   *
+   * Arrives both as the answer to captureSelection and unsolicited, from the
+   * attach-selection command and the editor context menu, so it is handled
+   * wherever it lands rather than as one half of a round trip.
+   */
+  | { type: 'selectionAttachment'; attachment: TextAttachment; wholeFile: boolean }
+  /** Nothing could be captured; the message says why and is shown as written. */
+  | { type: 'selectionAttachmentError'; message: string }
+  /**
+   * The daemon's token estimate for the attachments that rode along with the
+   * turn just sent. An estimate in every case; `partial` means at least one
+   * attachment could not be estimated, making the number a floor.
+   */
+  | { type: 'attachedTokens'; tokens: number; partial: boolean }
   | { type: 'sendFailed'; message: string }
   | { type: 'permissionMode'; mode: string }
   | {
@@ -87,7 +143,14 @@ export type HostMessage =
 /** Webview -> host. */
 export type ViewMessage =
   | { type: 'ready' }
-  | { type: 'send'; text: string }
+  /**
+   * One user turn. `attachments` is omitted for a text-only turn, which is
+   * exactly the send this bridge carried before attachments existed. The
+   * daemon validates every attachment before a runner sees it and refuses the
+   * whole turn on the first bad one, so nothing here is pre-screened: what the
+   * user attached is what goes, and the refusal comes back per index.
+   */
+  | { type: 'send'; text: string; attachments?: Attachment[] }
   | { type: 'interrupt' }
   | {
       type: 'respondPermission';
@@ -97,7 +160,14 @@ export type ViewMessage =
       updatedInput?: unknown;
       message?: string;
     }
+  /**
+   * Ask for file matches for a mention token. The token is sent raw: a leading
+   * '@', backslashes and surrounding whitespace are normalized on the host
+   * side, so normalizing here as well would only make the two disagree.
+   */
   | { type: 'queryFiles'; query: string }
+  /** Ask the host for the active editor's selection as a text attachment. */
+  | { type: 'captureSelection' }
   | { type: 'openFile'; path: string; line?: number }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
