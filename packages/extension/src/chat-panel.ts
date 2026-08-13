@@ -13,6 +13,7 @@ import { RpcErrorCodes } from '@vsagent/protocol';
 
 import { DaemonRpcError, type DaemonClient } from './daemon-client.js';
 import { openFileHistoryDiff } from './file-history-diff.js';
+import { stopTaskFailureMessage, subagentTranscriptFailureMessage } from './task-errors.js';
 
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
 function errorMessage(error: unknown): string {
@@ -41,7 +42,9 @@ type ViewMessage =
   | { type: 'setModel'; model: string }
   | { type: 'getSettings' }
   | { type: 'forkFrom'; atUuid: string }
-  | { type: 'loadEarlier'; cursor: string };
+  | { type: 'loadEarlier'; cursor: string }
+  | { type: 'loadSubagentTranscript'; agentId: string }
+  | { type: 'stopTask'; taskId: string };
 
 export class ChatPanels {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
@@ -261,6 +264,12 @@ export class ChatPanels {
       case 'loadEarlier':
         await this.loadEarlier(sessionId, panel, message.cursor);
         break;
+      case 'loadSubagentTranscript':
+        await this.loadSubagentTranscript(sessionId, panel, message.agentId);
+        break;
+      case 'stopTask':
+        await this.stopTask(sessionId, panel, message.taskId);
+        break;
       case 'setPermissionMode':
         try {
           await this.ensureResumed(sessionId);
@@ -355,6 +364,62 @@ export class ChatPanels {
       }
       this.log(`loadEarlier failed for ${sessionId}: ${String(error)}`);
       post([], { cursor });
+    }
+  }
+
+  /**
+   * Read a subagent's sidecar transcript for the row that asked for it. The
+   * agentId doubles as the live task id, so a running task row and a finished
+   * subagent card ask the same way. Read-only, so it deliberately does not
+   * resume the session: a sidecar is on disk whether or not a runner is up.
+   */
+  private async loadSubagentTranscript(
+    sessionId: string,
+    panel: vscode.WebviewPanel,
+    agentId: string,
+  ): Promise<void> {
+    try {
+      const result = await this.client.call('sessions.subagentTranscript', {
+        sessionId,
+        agentId,
+      });
+      void panel.webview.postMessage({
+        type: 'subagentTranscript',
+        agentId,
+        items: result.items,
+        summary: result.summary,
+      });
+    } catch (error) {
+      this.log(`subagent transcript failed for ${sessionId}/${agentId}: ${String(error)}`);
+      void panel.webview.postMessage({
+        type: 'subagentTranscriptError',
+        agentId,
+        message: subagentTranscriptFailureMessage(error),
+      });
+    }
+  }
+
+  /**
+   * Stop one delegated task, leaving the rest of the turn running. Success is
+   * silent: the substrate settles the task asynchronously and the session
+   * update carrying its stopped state is what the row reacts to. Only a
+   * refusal is posted back, because that is the case where the row would
+   * otherwise sit on a disabled Cancel waiting for a change that never comes.
+   */
+  private async stopTask(
+    sessionId: string,
+    panel: vscode.WebviewPanel,
+    taskId: string,
+  ): Promise<void> {
+    try {
+      await this.client.call('sessions.stopTask', { sessionId, taskId });
+    } catch (error) {
+      this.log(`stop task failed for ${sessionId}/${taskId}: ${String(error)}`);
+      void panel.webview.postMessage({
+        type: 'taskStopFailed',
+        taskId,
+        message: stopTaskFailureMessage(error),
+      });
     }
   }
 

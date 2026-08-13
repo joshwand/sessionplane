@@ -5,7 +5,7 @@
 
 import { basename, sep } from 'node:path';
 
-import type { ProjectRef, Session, SessionStatus } from '@vsagent/protocol';
+import type { ProjectRef, Session, SessionStatus, TaskSummary, TaskState } from '@vsagent/protocol';
 
 /** Scopes the sessions view can be filtered to. */
 export const SESSION_SCOPES = ['active', 'workspace', 'all'] as const;
@@ -182,6 +182,17 @@ export type TreeNode =
     }
   | { kind: 'session'; session: Session; groupId: string; pinned: boolean }
   | {
+      kind: 'task';
+      task: TaskSummary;
+      session: Session;
+      /**
+       * The group the parent session row is rendered under. Today lists a
+       * session its project group also lists, so both copies expand, and each
+       * copy's task rows need ids of their own.
+       */
+      groupId: string;
+    }
+  | {
       kind: 'other-project';
       project: ProjectRef;
       /** Sessions of this project the current scope hides. */
@@ -316,6 +327,166 @@ export function composeSessionDescription(session: Session, now: number = Date.n
     return truncate(trimmed, DESCRIPTION_MAX_CHARS);
   }
   return truncate(line, DESCRIPTION_MAX_CHARS);
+}
+
+// ---------------------------------------------------------------------------
+// Task rows (D6): the delegated work under a session row.
+// ---------------------------------------------------------------------------
+
+/**
+ * Badges for the task kinds that exist today. A kind this build has never
+ * heard of — the detached jobs of the M3 substrate, or anything else added
+ * later — falls back to an upper-cased form of the kind string rather than
+ * rendering blank or being filtered out, so a newer daemon's rows still say
+ * what they are against an older extension.
+ */
+const TASK_KIND_BADGES: Record<string, string> = {
+  subagent: 'SUB',
+  'tool-run': 'RUN',
+};
+
+/** Longest fallback badge derived from an unknown kind string. */
+const TASK_BADGE_MAX_CHARS = 4;
+
+const TASK_STATE_WORDS: Record<TaskState, string> = {
+  running: 'running',
+  ok: 'done',
+  error: 'failed',
+  stopped: 'stopped',
+};
+
+/** Character budget for a task row's description, matching the session rows. */
+const TASK_DESCRIPTION_MAX_CHARS = DESCRIPTION_MAX_CHARS;
+
+/** Raw cap on a task's live detail before the budget rules see it. */
+const TASK_DETAIL_MAX_CHARS = 40;
+
+/** The detail is never squeezed below this before other cuts apply. */
+const TASK_DETAIL_MIN_CHARS = 12;
+
+const TASK_STATE_PRIORITY = 100;
+const TASK_DETAIL_PRIORITY = 90;
+const TASK_ELAPSED_PRIORITY = 80;
+const TASK_STEPS_PRIORITY = 60;
+const TASK_TOKENS_PRIORITY = 40;
+
+const SECOND_MS = 1000;
+const MINUTE_MS = 60 * SECOND_MS;
+const HOUR_MS = 60 * MINUTE_MS;
+
+/** Order tasks render in: whatever is still running, then everything settled. */
+const TASK_STATE_ORDER: Record<TaskState, number> = {
+  running: 0,
+  error: 1,
+  stopped: 2,
+  ok: 3,
+};
+
+/** The badge shown at the head of a task row's label. */
+export function taskKindBadge(kind: string): string {
+  return TASK_KIND_BADGES[kind] ?? truncate(kind.toUpperCase(), TASK_BADGE_MAX_CHARS);
+}
+
+/** Elapsed wall time in the compact form the row has space for. */
+export function formatTaskElapsed(elapsedMs: number): string {
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return '';
+  if (elapsedMs < MINUTE_MS) return `${Math.floor(elapsedMs / SECOND_MS)}s`;
+  if (elapsedMs < HOUR_MS) return `${Math.floor(elapsedMs / MINUTE_MS)}m`;
+  return `${Math.floor(elapsedMs / HOUR_MS)}h`;
+}
+
+/**
+ * The tasks a session row expands into.
+ *
+ * Absent tasks and an empty array both produce no rows, but they are different
+ * facts: absent means no runner is attached and nothing is being watched, so
+ * the session's delegated work is simply unknown; empty means a runner is
+ * watching and has nothing to report. Neither gets a chevron — an unknown must
+ * not be drawn as a zero — and hasTaskRows is what the render layer asks.
+ *
+ * Retention is the daemon's to decide: it reports what its runner is driving
+ * or has driven this process lifetime, and this shows all of it rather than
+ * filtering settled tasks out, so a task that just finished does not vanish
+ * from under the user mid-glance.
+ */
+export function sessionTaskRows(session: Session): TaskSummary[] {
+  if (session.tasks === undefined) return [];
+  return [...session.tasks].sort(
+    (a, b) => (TASK_STATE_ORDER[a.state] ?? 0) - (TASK_STATE_ORDER[b.state] ?? 0),
+  );
+}
+
+/** True when the session row should offer a chevron to expand its task rows. */
+export function hasTaskRows(session: Session): boolean {
+  return session.tasks !== undefined && session.tasks.length > 0;
+}
+
+/** Label for a task row: the kind badge, then the task's own fixed label. */
+export function composeTaskLabel(task: TaskSummary): string {
+  return `${taskKindBadge(task.kind)} ${task.label}`;
+}
+
+function buildTaskSegments(task: TaskSummary): Segment[] {
+  const segments: Segment[] = [];
+  const stateWord = TASK_STATE_WORDS[task.state];
+  if (stateWord !== undefined && stateWord !== '') {
+    segments.push({ text: stateWord, priority: TASK_STATE_PRIORITY });
+  }
+
+  // What the task is doing right now: its own sub-step when the substrate
+  // reports one, the tool it last reached for otherwise.
+  const detail = task.detail ?? task.lastToolName;
+  if (detail !== undefined && detail.trim() !== '') {
+    segments.push({ text: flatten(detail, TASK_DETAIL_MAX_CHARS), priority: TASK_DETAIL_PRIORITY });
+  }
+
+  if (task.elapsedMs !== undefined) {
+    const elapsed = formatTaskElapsed(task.elapsedMs);
+    if (elapsed !== '') segments.push({ text: elapsed, priority: TASK_ELAPSED_PRIORITY });
+  }
+
+  if (task.stepCount !== undefined) {
+    segments.push({ text: plural(task.stepCount, 'step'), priority: TASK_STEPS_PRIORITY });
+  }
+
+  if (task.tokens !== undefined) {
+    const text =
+      task.tokens >= TOKENS_PER_K
+        ? `${Math.round(task.tokens / TOKENS_PER_K)}k tokens`
+        : `${task.tokens} tokens`;
+    segments.push({ text, priority: TASK_TOKENS_PRIORITY });
+  }
+  return segments;
+}
+
+/**
+ * The description line for a task row. A task row is a child, so it has a
+ * line of its own and none of this competes with the parent session's budget.
+ * Drop order is tokens, then step count; state and elapsed are never dropped,
+ * and the live detail is truncated rather than removed.
+ */
+export function composeTaskDescription(task: TaskSummary): string {
+  const segments = buildTaskSegments(task);
+  while (joinSegments(segments).length > TASK_DESCRIPTION_MAX_CHARS) {
+    const droppable = segments.filter((s) => s.priority < TASK_ELAPSED_PRIORITY);
+    if (droppable.length === 0) break;
+    const lowest = droppable.reduce((a, b) => (b.priority < a.priority ? b : a));
+    segments.splice(segments.indexOf(lowest), 1);
+  }
+
+  const line = joinSegments(segments);
+  if (line.length <= TASK_DESCRIPTION_MAX_CHARS) return line;
+
+  const detail = segments.find((s) => s.priority === TASK_DETAIL_PRIORITY);
+  if (detail !== undefined) {
+    const overflow = line.length - TASK_DESCRIPTION_MAX_CHARS;
+    const target = Math.max(TASK_DETAIL_MIN_CHARS, detail.text.length - overflow);
+    detail.text = flatten(detail.text, target);
+    const trimmed = joinSegments(segments);
+    if (trimmed.length <= TASK_DESCRIPTION_MAX_CHARS) return trimmed;
+    return truncate(trimmed, TASK_DESCRIPTION_MAX_CHARS);
+  }
+  return truncate(line, TASK_DESCRIPTION_MAX_CHARS);
 }
 
 /**

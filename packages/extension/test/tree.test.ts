@@ -5,16 +5,22 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Session } from '@vsagent/protocol';
+import type { Session, TaskSummary } from '@vsagent/protocol';
 
 import {
   buildSessionTree,
   composeSessionDescription,
+  composeTaskDescription,
+  composeTaskLabel,
   createRefreshTicker,
   createVisibilityCatchUp,
+  formatTaskElapsed,
+  hasTaskRows,
   isWorktreeSession,
   otherProjectDescription,
+  sessionTaskRows,
   shouldAutoArchive,
+  taskKindBadge,
   TREE_REFRESH_INTERVAL_MS,
   type BuildTreeOptions,
   type SessionScope,
@@ -694,5 +700,163 @@ describe('createRefreshTicker', () => {
     expect(composeSessionDescription(parked, NOW + 4 * MINUTE_MS)).toBe(
       'needs you · approve 3 file edits · 4m',
     );
+  });
+});
+
+describe('task rows', () => {
+  function task(overrides: Partial<TaskSummary> & { taskId: string }): TaskSummary {
+    return {
+      kind: 'subagent',
+      label: 'explore the transcript protocol',
+      state: 'running',
+      ...overrides,
+    };
+  }
+
+  it('gives no rows and no chevron when the session reports no tasks field', () => {
+    // Absent means no runner is watching, so whether the session has tasks is
+    // unknown; an unknown must not render as a chevron onto an empty list.
+    const cold = session({ sessionId: 'a' });
+    expect(cold.tasks).toBeUndefined();
+    expect(hasTaskRows(cold)).toBe(false);
+    expect(sessionTaskRows(cold)).toEqual([]);
+  });
+
+  it('gives no rows and no chevron when an attached runner reports an empty list', () => {
+    const attached = session({ sessionId: 'a', liveness: 'attached', tasks: [] });
+    expect(hasTaskRows(attached)).toBe(false);
+    expect(sessionTaskRows(attached)).toEqual([]);
+  });
+
+  it('gives a chevron as soon as one task is reported', () => {
+    const busy = session({
+      sessionId: 'a',
+      liveness: 'attached',
+      tasks: [task({ taskId: 't1' })],
+    });
+    expect(hasTaskRows(busy)).toBe(true);
+    expect(sessionTaskRows(busy).map((t) => t.taskId)).toEqual(['t1']);
+  });
+
+  it('keeps settled tasks in the list, running ones first', () => {
+    const busy = session({
+      sessionId: 'a',
+      liveness: 'attached',
+      tasks: [
+        task({ taskId: 'done', state: 'ok' }),
+        task({ taskId: 'stopped', state: 'stopped' }),
+        task({ taskId: 'live', state: 'running' }),
+        task({ taskId: 'failed', state: 'error' }),
+      ],
+    });
+    expect(sessionTaskRows(busy).map((t) => t.taskId)).toEqual([
+      'live',
+      'failed',
+      'stopped',
+      'done',
+    ]);
+  });
+
+  it('leaves the session own array in the order it arrived', () => {
+    const tasks = [task({ taskId: 'done', state: 'ok' }), task({ taskId: 'live' })];
+    const busy = session({ sessionId: 'a', tasks });
+    sessionTaskRows(busy);
+    expect(tasks.map((t) => t.taskId)).toEqual(['done', 'live']);
+  });
+
+  it('labels a row with its kind badge', () => {
+    expect(composeTaskLabel(task({ taskId: 't1', label: 'find the leak' }))).toBe(
+      'SUB find the leak',
+    );
+    expect(composeTaskLabel(task({ taskId: 't2', kind: 'tool-run', label: 'pnpm -r test' }))).toBe(
+      'RUN pnpm -r test',
+    );
+  });
+
+  it('derives a badge for a kind this build has never heard of', () => {
+    // Detached jobs arrive with the M3 substrate; a row from a newer daemon
+    // still has to say what it is rather than render blank.
+    expect(taskKindBadge('detached-job')).toBe('DET…');
+    expect(taskKindBadge('bg')).toBe('BG');
+  });
+
+  it('composes a live row from state, detail, elapsed, steps and tokens', () => {
+    const row = composeTaskDescription(
+      task({
+        taskId: 't1',
+        detail: 'reading tree-model.ts',
+        elapsedMs: 14_000,
+        stepCount: 11,
+        tokens: 12_400,
+      }),
+    );
+    expect(row).toBe('running · reading tree-model.ts · 14s · 11 steps · 12k tokens');
+  });
+
+  it('falls back to the last tool when the substrate reports no detail', () => {
+    const row = composeTaskDescription(
+      task({ taskId: 't1', lastToolName: 'Grep', elapsedMs: 90_000, stepCount: 1 }),
+    );
+    expect(row).toBe('running · Grep · 1m · 1 step');
+  });
+
+  it('says how a settled task ended', () => {
+    expect(composeTaskDescription(task({ taskId: 't1', state: 'ok', elapsedMs: 3_600_000 }))).toBe(
+      'done · 1h',
+    );
+    expect(composeTaskDescription(task({ taskId: 't2', state: 'error' }))).toBe('failed');
+    expect(composeTaskDescription(task({ taskId: 't3', state: 'stopped' }))).toBe('stopped');
+  });
+
+  it('reports nothing but the state for a task that has just started', () => {
+    expect(composeTaskDescription(task({ taskId: 't1' }))).toBe('running');
+  });
+
+  it('drops the token count before it cuts the detail, the time or the steps', () => {
+    const long = composeTaskDescription(
+      task({
+        taskId: 't1',
+        detail: 'writing the delegated task row description line',
+        elapsedMs: 125_000,
+        stepCount: 41,
+        tokens: 250_000,
+      }),
+    );
+    expect(long.length).toBeLessThanOrEqual(72);
+    expect(long).toBe('running · writing the delegated task row descript… · 2m · 41 steps');
+  });
+
+  it('truncates the detail rather than losing the elapsed time', () => {
+    const row = composeTaskDescription(
+      task({ taskId: 't1', state: 'stopped', detail: 'a'.repeat(120), elapsedMs: 3_000 }),
+    );
+    expect(row.length).toBeLessThanOrEqual(72);
+    expect(row.startsWith('stopped · aaa')).toBe(true);
+    expect(row.endsWith('· 3s')).toBe(true);
+  });
+
+  it('formats elapsed time in the unit the row has space for', () => {
+    expect(formatTaskElapsed(0)).toBe('0s');
+    expect(formatTaskElapsed(59_999)).toBe('59s');
+    expect(formatTaskElapsed(60_000)).toBe('1m');
+    expect(formatTaskElapsed(3_599_999)).toBe('59m');
+    expect(formatTaskElapsed(7_200_000)).toBe('2h');
+    expect(formatTaskElapsed(-1)).toBe('');
+  });
+
+  it('leaves the parent session description budget alone', () => {
+    // Task rows are children with a line of their own; adding them must not
+    // change what the parent row says.
+    const base = session({
+      sessionId: 'a',
+      status: 'running',
+      activity: { summary: 'editing tree-model.ts', kind: 'tool' },
+      gitBranch: 'worktree-dseries-batch1',
+    });
+    const withTasks: Session = {
+      ...base,
+      tasks: [task({ taskId: 't1', detail: 'reading files' })],
+    };
+    expect(composeSessionDescription(withTasks, NOW)).toBe(composeSessionDescription(base, NOW));
   });
 });

@@ -4,16 +4,20 @@
 
 import * as vscode from 'vscode';
 
-import type { Session, SessionStatus } from '@vsagent/protocol';
+import type { Session, SessionStatus, TaskState } from '@vsagent/protocol';
 
 import {
   DEFAULT_SCOPE,
   SCOPE_LABELS,
   buildSessionTree,
   composeSessionDescription,
+  composeTaskDescription,
+  composeTaskLabel,
+  hasTaskRows,
   isWorktreeSession,
   otherProjectDescription,
   projectDescription,
+  sessionTaskRows,
   type SessionScope,
   type StandaloneGroupId,
   type TreeNode,
@@ -37,6 +41,19 @@ const STATUS_ICONS: Record<SessionStatus, vscode.ThemeIcon> = {
   error: new vscode.ThemeIcon('error', new vscode.ThemeColor('charts.red')),
   unknown: new vscode.ThemeIcon('circle-slash', new vscode.ThemeColor('disabledForeground')),
 };
+
+const TASK_ICONS: Record<TaskState, vscode.ThemeIcon> = {
+  running: new vscode.ThemeIcon('sync~spin', new vscode.ThemeColor('charts.blue')),
+  ok: new vscode.ThemeIcon('check', new vscode.ThemeColor('disabledForeground')),
+  error: new vscode.ThemeIcon('error', new vscode.ThemeColor('charts.red')),
+  stopped: new vscode.ThemeIcon('debug-stop', new vscode.ThemeColor('disabledForeground')),
+};
+
+/** Icon for a task whose state this build does not know, from a newer daemon. */
+const UNKNOWN_TASK_ICON = new vscode.ThemeIcon(
+  'circle-slash',
+  new vscode.ThemeColor('disabledForeground'),
+);
 
 const GROUP_ICONS: Record<StandaloneGroupId, vscode.ThemeIcon> = {
   pinned: new vscode.ThemeIcon('pinned'),
@@ -132,6 +149,14 @@ export class SessionsTreeProvider implements vscode.TreeDataProvider<TreeNode> {
         pinned: this.isPinned(session.sessionId),
       }));
     }
+    if (element.kind === 'session') {
+      return sessionTaskRows(element.session).map((task) => ({
+        kind: 'task' as const,
+        task,
+        session: element.session,
+        groupId: element.groupId,
+      }));
+    }
     return [];
   }
 
@@ -187,7 +212,16 @@ export class SessionsTreeProvider implements vscode.TreeDataProvider<TreeNode> {
       }
       case 'session': {
         const s = element.session;
-        const item = new vscode.TreeItem(s.title, vscode.TreeItemCollapsibleState.None);
+        // A chevron only when the session reports tasks. A session with no
+        // attached runner reports no tasks field at all, which says nothing
+        // about whether it has any, so it gets no chevron rather than an
+        // expansion that would open onto an empty list.
+        const item = new vscode.TreeItem(
+          s.title,
+          hasTaskRows(s)
+            ? vscode.TreeItemCollapsibleState.Collapsed
+            : vscode.TreeItemCollapsibleState.None,
+        );
         // Today lists a session that its project group also lists, so the id
         // has to carry the group it is rendered under.
         item.id = `${element.groupId}/${s.sessionId}`;
@@ -227,6 +261,40 @@ export class SessionsTreeProvider implements vscode.TreeDataProvider<TreeNode> {
           command: 'vsagent.openChat',
           title: 'Open Chat',
           arguments: [s.sessionId],
+        };
+        return item;
+      }
+      case 'task': {
+        const t = element.task;
+        const item = new vscode.TreeItem(
+          composeTaskLabel(t),
+          vscode.TreeItemCollapsibleState.None,
+        );
+        // The parent session id is part of the id for the same reason the
+        // session row carries its group: Today renders a second copy of the
+        // session, and each copy's tasks expand on their own.
+        item.id = `${element.groupId}/${element.session.sessionId}/task:${t.taskId}`;
+        item.description = composeTaskDescription(t);
+        item.iconPath = TASK_ICONS[t.state] ?? UNKNOWN_TASK_ICON;
+        const tooltipLines = [
+          `**${t.label}**`,
+          '',
+          `- kind: ${t.kind}`,
+          `- state: ${t.state}`,
+          `- task: \`${t.taskId}\``,
+        ];
+        if (t.agentType !== undefined) tooltipLines.push(`- agent: ${t.agentType}`);
+        if (t.detail !== undefined) tooltipLines.push(`- doing: ${t.detail}`);
+        if (t.lastToolName !== undefined) tooltipLines.push(`- last tool: ${t.lastToolName}`);
+        if (t.startedAt !== undefined) tooltipLines.push(`- started: ${t.startedAt}`);
+        item.tooltip = new vscode.MarkdownString(tooltipLines.join('\n'));
+        item.contextValue = `task.${t.kind}`;
+        // Task rows have no actions of their own here; opening the chat is
+        // where a task can be followed, cancelled, or read.
+        item.command = {
+          command: 'vsagent.openChat',
+          title: 'Open Chat',
+          arguments: [element.session.sessionId],
         };
         return item;
       }
