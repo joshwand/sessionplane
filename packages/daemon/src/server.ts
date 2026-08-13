@@ -107,6 +107,8 @@ export interface DaemonServerOptions {
    * racing real timers against real sockets.
    */
   scheduleTeardown?: (fn: () => void) => void;
+  /** Overrides WAITING_REFRESH_MS; tests use a short interval. */
+  waitingRefreshMs?: number;
 }
 
 /** Placeholder rootPath for sessions whose transcript never recorded a cwd. */
@@ -130,6 +132,24 @@ const SNAP_GROWTH_MAX_BYTES = 8 * 1024 * 1024;
 /** history.list entry cap when the caller does not pass a limit. */
 const HISTORY_DEFAULT_LIMIT = 50;
 
+/**
+ * How often a session that is sitting on a question gets re-published so its
+ * "waiting 4m" clause advances. Nothing else changes about such a session, so
+ * without this tick the elapsed figure freezes at whatever it read when the
+ * session went quiet. The tick only runs while a client is connected and at
+ * least one session is actually blocked, both of which are in-memory checks.
+ */
+const WAITING_REFRESH_MS = 15_000;
+
+/**
+ * Sessions whose last published record is remembered, so the waiting tick can
+ * re-render an elapsed clause without going back to the store. Bounded because
+ * a long-lived daemon publishes for a lot of sessions over its life; the tick
+ * only ever needs the handful that are currently blocked, and a session that
+ * has fallen out takes the authoritative path instead.
+ */
+const PUBLISHED_CACHE_MAX = 200;
+
 /** Live runner facts layered onto session records while a runner is attached. */
 interface RunnerState {
   model?: string;
@@ -147,6 +167,8 @@ export class DaemonServer {
   private readonly runnerStatusSince = new Map<string, { status: RunnerStatus; at: number }>();
   /** Undecided permission requests per attached session, keyed by request id. */
   private readonly pendingPermissions = new Map<string, Map<string, string>>();
+  /** Most recent record broadcast per session; insertion-ordered for eviction. */
+  private readonly lastPublished = new Map<string, Session>();
   /** Last non-empty model list any runner produced; served after runners exit. */
   private modelListCache: ModelChoice[] | undefined;
   /** Sessions we started that have no transcript on disk yet. */
@@ -160,6 +182,9 @@ export class DaemonServer {
   private readonly scheduleTeardown: (fn: () => void) => void;
   private http: Server | undefined;
   private wss: WebSocketServer | undefined;
+  /** Drives the periodic re-publish of blocked sessions; see WAITING_REFRESH_MS. */
+  private waitingRefreshTimer: ReturnType<typeof setInterval> | undefined;
+  private readonly waitingRefreshMs: number;
   readonly token: string;
   /** Epoch ms this server object came up; reported in daemon.status. */
   readonly startedAt = Date.now();
@@ -186,6 +211,7 @@ export class DaemonServer {
     this.observer = new Observer(env, () => void this.onObserverChange());
     this.forkFn = options.forkFn ?? ((sessionId, forkOptions) => this.sdkFork(sessionId, forkOptions));
     this.scheduleTeardown = options.scheduleTeardown ?? ((fn) => setTimeout(fn, 0));
+    this.waitingRefreshMs = options.waitingRefreshMs ?? WAITING_REFRESH_MS;
   }
 
   /**
@@ -211,38 +237,121 @@ export class DaemonServer {
     }
   }
 
+  /**
+   * Session ids currently parked on a question, from either driver: a runner
+   * we host that reported needs-input, or an external process the observer
+   * saw waiting.
+   */
+  private blockedSessionIds(): Set<string> {
+    const blocked = new Set<string>();
+    for (const [sessionId, runner] of this.runners) {
+      if (runner.status === 'needs-input') blocked.add(sessionId);
+    }
+    for (const state of this.observer.snapshot().values()) {
+      if (state.status === 'needs-input') blocked.add(state.sessionId);
+    }
+    return blocked;
+  }
+
+  /** The status a session's live driver reports right now, if it has one. */
+  private liveStatusFor(sessionId: string): SessionStatus | undefined {
+    const runner = this.runners.get(sessionId);
+    if (runner !== undefined) return mapRunnerStatus(runner.status);
+    return this.observer.lookup(sessionId)?.status;
+  }
+
+  /**
+   * Re-publish every blocked session so its "waiting 4m" clause keeps up with
+   * the clock. The observer only pushes when a session's status, reason or pid
+   * changes, and none of those change while someone is simply not answering.
+   *
+   * All this needs to change is a rendered duration, so it re-renders the
+   * record already published rather than reading the store: going through
+   * findSession would rescan every transcript on disk on a timer, to move one
+   * number. The fast path only applies while the remembered record still
+   * agrees with the live driver about the status; anything else — a session
+   * whose status moved, or one we have never published — takes the
+   * authoritative path, so the tick cannot paper over a real update. Genuine
+   * changes still arrive through their own push, which refreshes what is
+   * remembered here.
+   */
+  private async refreshWaitingSessions(): Promise<void> {
+    if (this.connections.size === 0) return;
+    const blocked = this.blockedSessionIds();
+    if (blocked.size === 0) return;
+    for (const sessionId of blocked) {
+      const previous = this.lastPublished.get(sessionId);
+      if (previous === undefined || previous.status !== this.liveStatusFor(sessionId)) {
+        await this.pushSessionUpdate(sessionId);
+        continue;
+      }
+      const refreshed = this.withActivity(previous);
+      // Below a minute the clause reads in seconds and below an hour in
+      // minutes, so most ticks would re-send the identical sentence.
+      if (refreshed.activity?.summary === previous.activity?.summary) continue;
+      this.publish(refreshed);
+    }
+  }
+
   /** Broadcast one session's current decorated record to every client. */
   private async pushSessionUpdate(sessionId: string): Promise<void> {
     const session = await this.decoratedSession(sessionId);
     if (session === undefined) return;
+    this.publish(session);
+  }
+
+  /**
+   * Send a session record to every client and remember it. Every session.updated
+   * goes through here, so what is remembered is always the newest thing a client
+   * was told — which is what makes it safe for the waiting tick to re-render.
+   */
+  private publish(session: Session): void {
+    this.lastPublished.delete(session.sessionId);
+    this.lastPublished.set(session.sessionId, session);
+    if (this.lastPublished.size > PUBLISHED_CACHE_MAX) {
+      const oldest = this.lastPublished.keys().next();
+      if (oldest.done !== true) this.lastPublished.delete(oldest.value);
+    }
     for (const connection of this.connections) {
       this.notify(connection, 'session.updated', { session });
     }
   }
 
-  /** Apply runner/external liveness on top of a cold session record. */
-  private decorate(session: Session): Session {
+  /**
+   * Apply runner/external liveness on top of a cold session record. Every
+   * path that publishes a session goes through here, including the ones that
+   * already know the status: a runner status event passes its mapped status
+   * as statusOverride rather than hand-building a record, so the row a client
+   * receives cannot depend on which event produced it.
+   */
+  private decorate(session: Session, statusOverride?: SessionStatus): Session {
     const runner = this.runners.get(session.sessionId);
-    if (runner !== undefined) {
-      return this.overlay({
-        ...session,
-        status: mapRunnerStatus(runner.status),
-        liveness: 'attached',
-        origin: 'vsagent',
-      });
-    }
     const external = this.observer.lookup(session.sessionId);
-    if (external !== undefined) {
-      const decorated: Session = {
+    const attached = runner !== undefined;
+    const driverStatus =
+      statusOverride ?? (runner === undefined ? undefined : mapRunnerStatus(runner.status));
+    let decorated: Session = session;
+    if (driverStatus !== undefined) {
+      decorated = {
+        ...session,
+        status: driverStatus,
+        liveness: attached ? 'attached' : session.liveness,
+        origin: attached ? 'vsagent' : session.origin ?? 'external',
+      };
+    } else if (external !== undefined) {
+      decorated = {
         ...session,
         status: external.status,
         liveness: 'observed',
         origin: 'external',
       };
-      if (external.needs !== undefined) decorated.needs = external.needs;
-      return this.overlay(decorated);
     }
-    return this.overlay(session);
+    // A session we host reports what it is blocked on through its permission
+    // requests; the observer's reason describes sessions driven elsewhere.
+    if (!attached && external?.needs !== undefined) {
+      decorated = { ...decorated, needs: external.needs };
+    }
+    return this.overlay(decorated);
   }
 
   /**
@@ -369,6 +478,11 @@ export class DaemonServer {
     });
     this.http = http;
     this.wss = wss;
+    this.waitingRefreshTimer = setInterval(
+      () => void this.refreshWaitingSessions(),
+      this.waitingRefreshMs,
+    );
+    this.waitingRefreshTimer.unref?.();
     await this.observer.start();
     const address = http.address();
     if (address === null || typeof address === 'string') {
@@ -993,10 +1107,11 @@ export class DaemonServer {
       this.created.delete(sessionId);
       throw error;
     }
-    for (const connection of this.connections) {
-      this.notify(connection, 'session.updated', { session });
-    }
-    return { session };
+    // `created` holds the undecorated record; what goes out is decorated, so a
+    // new row reads the same as it will on the next list refresh.
+    const decorated = this.decorate(session);
+    this.publish(decorated);
+    return { session: decorated };
   }
 
   /**
@@ -1068,11 +1183,10 @@ export class DaemonServer {
     // The fork's transcript exists as soon as forkFn resolves, but the list
     // cache predates it.
     this.sessions.invalidate();
-    const session: Session =
+    const base: Session =
       (await this.sessions.findSession(sessionId)) ?? this.synthesizeFork(source, sessionId);
-    for (const connection of this.connections) {
-      this.notify(connection, 'session.updated', { session });
-    }
+    const session = this.decorate(base);
+    this.publish(session);
     return { session };
   }
 
@@ -1155,6 +1269,7 @@ export class DaemonServer {
       // stop() normally emits 'exited', which already detaches the runner;
       // delete defensively for runners that exit without the event.
       this.runners.delete(sessionId);
+      this.dropPendingPermissions(sessionId);
     }
   }
 
@@ -1184,6 +1299,7 @@ export class DaemonServer {
           // Runner facts (model, mode, context) describe a live runner only.
           this.runnerState.delete(sessionId);
           this.runnerStatusSince.delete(sessionId);
+          this.dropPendingPermissions(sessionId);
         }
         void this.broadcastSessionStatus(sessionId, mapRunnerStatus(status));
         // A finished turn changes title/context; refresh list caches lazily.
@@ -1229,7 +1345,26 @@ export class DaemonServer {
       await runner.start(start);
     } catch (error) {
       this.runners.delete(sessionId);
+      this.dropPendingPermissions(sessionId);
       throw new RpcError(RpcErrorCodes.InternalError, `runner start failed: ${String(error)}`);
+    }
+  }
+
+  /**
+   * Forget a dead runner's undecided permission requests. Nobody can answer
+   * them once the runner is gone, and an entry left behind outlives the
+   * process that created it: the next resume of the same session would count
+   * the phantom and tell the user to approve edits that no longer exist.
+   * Clients hear about each dropped request so their dialogs close with it.
+   */
+  private dropPendingPermissions(sessionId: string): void {
+    const pending = this.pendingPermissions.get(sessionId);
+    if (pending === undefined) return;
+    this.pendingPermissions.delete(sessionId);
+    for (const requestId of pending.keys()) {
+      for (const connection of this.connections) {
+        this.notify(connection, 'permission.resolved', { sessionId, requestId });
+      }
     }
   }
 
@@ -1267,20 +1402,12 @@ export class DaemonServer {
   }
 
   private async broadcastSessionStatus(sessionId: string, status: SessionStatus): Promise<void> {
-    const base = await this.sessions.findSession(sessionId);
+    // findSessionAnywhere, not findSession: a session created here has no
+    // transcript until its first turn lands, and a status broadcast that
+    // silently dropped it would leave the row frozen at its create-time text.
+    const base = await this.findSessionAnywhere(sessionId);
     if (base === undefined) return;
-    const attached = this.runners.has(sessionId);
-    // Hand-built rather than decorate(): the runner's mapped status is passed
-    // in, so only liveness/origin and the runner-state overlay apply here.
-    const session: Session = this.overlay({
-      ...base,
-      status,
-      liveness: attached ? 'attached' : base.liveness,
-      origin: attached ? 'vsagent' : base.origin ?? 'external',
-    });
-    for (const connection of this.connections) {
-      this.notify(connection, 'session.updated', { session });
-    }
+    this.publish(this.decorate(base, status));
   }
 
   /** Expose runner-attachment so listSessions can mark attached sessions. */
@@ -1299,6 +1426,10 @@ export class DaemonServer {
 
   async close(): Promise<void> {
     if (this.deltaFlushTimer !== undefined) clearTimeout(this.deltaFlushTimer);
+    if (this.waitingRefreshTimer !== undefined) {
+      clearInterval(this.waitingRefreshTimer);
+      this.waitingRefreshTimer = undefined;
+    }
     this.observer.dispose();
     for (const runner of this.runners.values()) {
       await runner.stop().catch(() => undefined);
@@ -1307,6 +1438,7 @@ export class DaemonServer {
     this.runnerState.clear();
     this.runnerStatusSince.clear();
     this.pendingPermissions.clear();
+    this.lastPublished.clear();
     this.sessions.diffStats.dispose();
     for (const feed of this.feeds.values()) feed.dispose();
     this.feeds.clear();

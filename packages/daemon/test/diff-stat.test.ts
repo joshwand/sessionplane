@@ -139,4 +139,60 @@ describe('DiffStatIndex', () => {
     expect(await index.compute(sourceFor('f', path))).toEqual({ added: 1, removed: 1, files: 1 });
     index.dispose();
   });
+
+  it('stops serving totals once the session ages out of the recency window', async () => {
+    // The index promises numbers for recently active transcripts. Serving a
+    // cached entry past that window made what a client sees depend on whether
+    // this daemon process happened to scan the session while it was fresh.
+    const path = writeTranscript('session-g.jsonl', [editRecord('/repo/a.ts', 8, 2)]);
+    const index = new DiffStatIndex({ recentWindowMs: 60_000 });
+    const fresh = sourceFor('g', path);
+    expect(await index.compute(fresh)).toEqual({ added: 8, removed: 2, files: 1 });
+    expect(index.get(fresh)).toEqual({ added: 8, removed: 2, files: 1 });
+
+    const aged = { ...fresh, mtimeMs: Date.now() - 10 * 60_000 };
+    expect(index.get(aged)).toBeUndefined();
+    index.dispose();
+  });
+
+  it('follows a session whose transcript moved to a new path', async () => {
+    // Relocation is a real state here: a fork lands next to its source rather
+    // than in the directory the project cwd mangles to. The reader was built
+    // once at entry creation, so the old path's numbers stuck forever.
+    const oldPath = writeTranscript('session-h-old.jsonl', [editRecord('/repo/a.ts', 9, 4)]);
+    const index = new DiffStatIndex();
+    expect(await index.compute(sourceFor('h', oldPath))).toEqual({ added: 9, removed: 4, files: 1 });
+
+    const newPath = writeTranscript('session-h-new.jsonl', [
+      editRecord('/repo/a.ts', 1, 0),
+      editRecord('/repo/b.ts', 2, 0),
+    ]);
+    expect(await index.compute(sourceFor('h', newPath))).toEqual({
+      added: 3,
+      removed: 0,
+      files: 2,
+    });
+    index.dispose();
+  });
+
+  it('does not reschedule a scan of a path that cannot be read', async () => {
+    // A dead path used to schedule a stat+open on every sessions.list forever,
+    // because scannedBytes never caught up with the source size.
+    const missing = join(root, 'session-i-missing.jsonl');
+    const index = new DiffStatIndex();
+    const source = { sessionId: 'i', transcriptPath: missing, sizeBytes: 400, mtimeMs: Date.now() };
+    expect(index.get(source)).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(index.scanAttempts).toBe(1);
+
+    for (let i = 0; i < 5; i++) expect(index.get(source)).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(index.scanAttempts).toBe(1);
+
+    // A file that changed size is worth another look.
+    expect(index.get({ ...source, sizeBytes: 900 })).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(index.scanAttempts).toBe(2);
+    index.dispose();
+  });
 });

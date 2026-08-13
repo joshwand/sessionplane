@@ -96,35 +96,30 @@ describe('buildActivity for a blocked session', () => {
   });
 });
 
-describe('buildActivity for a finished session', () => {
-  it('reports the diff stat sentence', () => {
-    const activity = buildActivity({
-      status: 'done',
-      diffStat: { added: 312, removed: 44, files: 7 },
-    });
-    expect(activity).toEqual({ summary: '+312 −44 · 7 files', kind: 'result' });
-  });
-
-  it('singularizes a one-file result', () => {
-    const activity = buildActivity({ status: 'error', diffStat: { added: 1, removed: 0, files: 1 } });
-    expect(activity?.summary).toBe('+1 −0 · 1 file');
-  });
-
-  it('says nothing when the session touched no files', () => {
+describe('buildActivity for a session that is neither running nor blocked', () => {
+  // Clients carry diffStat as a field and render it as a segment they can drop
+  // when the row runs out of width. A subtitle that repeated the numbers put
+  // them on the row twice, in two notations: "done · +312 −440 · 7 files · 3h ·
+  // +312 -440 · main". The daemon says nothing here instead.
+  it('says nothing for a finished session, edits or no edits', () => {
+    expect(buildActivity({ status: 'done', diffStat: { added: 312, removed: 44, files: 7 } })).toBeUndefined();
     expect(buildActivity({ status: 'done' })).toBeUndefined();
-    expect(buildActivity({ status: 'done', diffStat: { added: 0, removed: 0, files: 0 } })).toBeUndefined();
-  });
-});
-
-describe('buildActivity for an idle session', () => {
-  it('shows the edit footprint when there is one', () => {
-    const activity = buildActivity({ status: 'idle', diffStat: { added: 5, removed: 2, files: 2 } });
-    expect(activity).toEqual({ summary: '+5 −2 · 2 files', kind: 'idle' });
   });
 
-  it('omits the line for an idle session that changed nothing', () => {
+  it('says nothing for an errored session', () => {
+    expect(buildActivity({ status: 'error', diffStat: { added: 1, removed: 0, files: 1 } })).toBeUndefined();
+  });
+
+  it('says nothing for an idle or unknown session', () => {
+    expect(buildActivity({ status: 'idle', diffStat: { added: 5, removed: 2, files: 2 } })).toBeUndefined();
     expect(buildActivity({ status: 'idle' })).toBeUndefined();
     expect(buildActivity({ status: 'unknown' })).toBeUndefined();
+  });
+
+  it('never produces the result kind, which no builder claims right now', () => {
+    const statuses = ['done', 'error', 'idle', 'unknown', 'running', 'needs-input'] as const;
+    const kinds = statuses.map((status) => buildActivity({ status })?.kind);
+    expect(kinds).not.toContain('result');
   });
 });
 

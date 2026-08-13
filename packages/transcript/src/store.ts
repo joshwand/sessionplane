@@ -5,7 +5,10 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 
+import type { SessionDiffStat } from '@vsagent/protocol';
+
 import { parseLine, type ParsedLine } from './parser.js';
+import { diffStatFilePath, diffStatOfToolResult } from './diff-stat.js';
 import { readHeadLines, readTailLines } from './io.js';
 import type { RawAssistantLine, RawContentBlock, RawUserLine } from './raw.js';
 
@@ -57,6 +60,16 @@ export interface SessionMeta {
    * small transcripts, which are always fully scanned.
    */
   turnCount?: number;
+  /**
+   * Exact edit footprint, on the same terms as turnCount: present only when
+   * the head scan read the transcript in full, absent otherwise. Because the
+   * scan saw every record, a `{0, 0, 0}` here is a proof that the session
+   * edited nothing, not an admission that we did not look — which is the
+   * guarantee SessionDiffStat's protocol comment makes. Larger transcripts
+   * leave it absent and are costed separately by the daemon's incremental
+   * index.
+   */
+  diffStat?: SessionDiffStat;
   /** Last tool invocation seen by the scan; the end of the file is always scanned. */
   lastToolUse?: LastToolUse;
 }
@@ -104,17 +117,60 @@ const TOOL_TARGET_KEYS = [
 const TOOL_TARGET_MAX_LENGTH = 120;
 
 /**
+ * Wrappers CC writes as user records without anyone typing them. A slash
+ * command alone produces three: the caveat, the <command-name> echo, and the
+ * captured stdout. Matched as a prefix so a typed prompt that later embeds one
+ * of these tags still counts.
+ */
+const INJECTED_RECORD_PREFIXES = [
+  '<command-name>',
+  '<command-message>',
+  '<command-args>',
+  '<local-command-caveat>',
+  '<local-command-stdout>',
+  '<local-command-stderr>',
+  '<bash-input>',
+  '<bash-stdout>',
+  '<bash-stderr>',
+  '<task-notification>',
+  '<system-reminder>',
+  '<user-prompt-submit-hook>',
+] as const;
+
+/**
+ * Text CC substitutes for the prompt when the person cancels instead of
+ * typing. Pressing escape is not a turn.
+ */
+const INTERRUPT_MARKERS = [
+  '[Request interrupted by user]',
+  '[Request interrupted by user for tool use]',
+] as const;
+
+/** True when this text is something a person typed rather than something CC injected. */
+function isTypedText(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return false;
+  if (INTERRUPT_MARKERS.some((marker) => trimmed === marker)) return false;
+  return !INJECTED_RECORD_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+/**
  * A user record counts as a turn when it carries something the person typed.
- * Tool results ride in user records too, and subagent (sidechain) records
- * belong to the subagent's conversation, not this one's turn count.
+ * Tool results ride in user records too; subagent (sidechain) records belong
+ * to the subagent's conversation, not this one's turn count; and CC injects a
+ * pile of its own user records — slash-command echoes, command stdout, hook
+ * feedback, interrupt markers — that no one typed. Only what survives all of
+ * that is a turn, so a session with one prompt counts one.
  */
 function isUserTurn(line: RawUserLine): boolean {
-  if (line.isSidechain === true || line.isCompactSummary === true) return false;
+  if (line.isSidechain === true || line.isCompactSummary === true || line.isMeta === true) {
+    return false;
+  }
   const content = line.message?.content;
-  if (typeof content === 'string') return content.length > 0;
+  if (typeof content === 'string') return isTypedText(content);
   if (!Array.isArray(content)) return false;
   return content.some(
-    (block) => block.type === 'text' && typeof block.text === 'string' && block.text.length > 0,
+    (block) => block.type === 'text' && typeof block.text === 'string' && isTypedText(block.text),
   );
 }
 
@@ -229,6 +285,9 @@ export class ClaudeStore {
     let endedWithAssistant = false;
     let userTurns = 0;
     let lastToolUse: LastToolUse | undefined;
+    let addedLines = 0;
+    let removedLines = 0;
+    const editedFiles = new Set<string>();
 
     const scan = (lines: string[]): void => {
       for (const text of lines) {
@@ -260,6 +319,13 @@ export class ClaudeStore {
           endedWithAssistant = true;
         } else if (parsed.kind === 'user') {
           if (isUserTurn(parsed.line)) userTurns += 1;
+          const edit = diffStatOfToolResult(parsed.line.toolUseResult);
+          if (edit !== undefined) {
+            addedLines += edit.added;
+            removedLines += edit.removed;
+            const filePath = diffStatFilePath(parsed.line.toolUseResult);
+            if (filePath !== undefined) editedFiles.add(filePath);
+          }
           endedWithAssistant = false;
         }
       }
@@ -289,7 +355,10 @@ export class ClaudeStore {
     if (contextTokens !== undefined) meta.contextTokens = contextTokens;
     // Only an unbounded-by-truncation read yields a real count; a head+tail
     // scan of a bigger file cannot see the turns in between.
-    if (fileStat.size <= HEAD_SCAN_BYTES) meta.turnCount = userTurns;
+    if (fileStat.size <= HEAD_SCAN_BYTES) {
+      meta.turnCount = userTurns;
+      meta.diffStat = { added: addedLines, removed: removedLines, files: editedFiles.size };
+    }
     if (lastToolUse !== undefined) meta.lastToolUse = lastToolUse;
     return meta;
   }

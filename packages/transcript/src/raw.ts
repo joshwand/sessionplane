@@ -92,6 +92,11 @@ export interface RawUserLine extends RawEnvelope {
   toolUseResult?: RawToolUseResult | string;
   sourceToolAssistantUUID?: string;
   isCompactSummary?: boolean;
+  /**
+   * CC's flag for records it injected itself rather than the person typing:
+   * slash-command caveats, skill preambles, hook feedback. Never a user turn.
+   */
+  isMeta?: boolean;
   isVisibleInTranscriptOnly?: boolean;
   logicalParentUuid?: string | null;
   origin?: { kind?: string };

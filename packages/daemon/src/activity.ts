@@ -39,6 +39,7 @@ export interface ActivityInput {
   pendingPermissions?: PendingPermissions;
   /** Epoch ms the session entered its current status, when known. */
   statusSinceMs?: number;
+  /** Edit footprint. Carried for callers, not spoken: clients render it themselves. */
   diffStat?: SessionDiffStat;
   lastToolUse?: LastToolUse;
   /** Project root, used to shorten absolute paths in the sentence. */
@@ -49,8 +50,14 @@ export interface ActivityInput {
 
 /**
  * The subtitle for a session, or undefined when there is nothing worth saying.
- * Absent is a valid answer: an idle session that has made no edits gets no
- * line rather than a filler one.
+ * Absent is a valid answer, and the usual one: a session that is not running
+ * and not blocked gets no line rather than a filler one.
+ *
+ * The edit counts are deliberately not said here. Clients carry diffStat as a
+ * field of its own and render it as a segment they can drop when the row runs
+ * out of width; repeating it inside the subtitle put the same numbers on the
+ * row twice, in two different notations. The 'result' kind stays in the
+ * protocol union for a future sentence to claim, but nothing produces it now.
  */
 export function buildActivity(input: ActivityInput): SessionActivity | undefined {
   switch (input.status) {
@@ -58,22 +65,16 @@ export function buildActivity(input: ActivityInput): SessionActivity | undefined
       return { summary: clamp(runningSummary(input)), kind: 'running' };
     case 'needs-input':
       return { summary: clamp(needsInputSummary(input)), kind: 'needs-input' };
-    case 'done':
-    case 'error': {
-      const sentence = diffStatSentence(input.diffStat);
-      return sentence === undefined ? undefined : { summary: clamp(sentence), kind: 'result' };
-    }
-    case 'idle':
-    case 'unknown': {
-      const sentence = diffStatSentence(input.diffStat);
-      return sentence === undefined ? undefined : { summary: clamp(sentence), kind: 'idle' };
-    }
     default:
       return undefined;
   }
 }
 
-/** "+312 −44 · 7 files", or undefined when the session touched nothing. */
+/**
+ * "+312 −44 · 7 files", or undefined when the session touched nothing. No
+ * longer part of any subtitle (see buildActivity); kept as the canonical
+ * rendering of a SessionDiffStat for callers that want the sentence.
+ */
 export function diffStatSentence(diffStat: SessionDiffStat | undefined): string | undefined {
   if (diffStat === undefined) return undefined;
   if (diffStat.files === 0) return undefined;

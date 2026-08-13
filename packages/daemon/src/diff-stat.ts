@@ -9,6 +9,12 @@
 // original paths cannot even be recovered from the names. The patches are
 // already sitting in the transcript in exactly the form needed.
 //
+// Precedence: this index is the fallback, not the primary. ClaudeStore's
+// bounded head scan already reads small transcripts end to end and reports an
+// exact SessionDiffStat for them, zeros included; SessionService prefers that
+// number and only consults this index for the transcripts too large for the
+// head window. Nothing here can beat an exact store-derived stat.
+//
 // Cost control: a session's transcript is scanned once, off the request path,
 // and afterwards only its newly appended bytes are read. Scanning is bounded
 // three ways — recently active sessions only, a size ceiling per transcript,
@@ -16,7 +22,13 @@
 // did not already need. Sessions outside those bounds simply have no diffStat.
 
 import type { SessionDiffStat } from '@vsagent/protocol';
-import { JsonlTailReader, parseLine, type RawStructuredPatchHunk } from '@vsagent/transcript';
+import { diffStatOfToolResult, JsonlTailReader, parseLine } from '@vsagent/transcript';
+
+// The per-result arithmetic lives in @vsagent/transcript so the store's
+// bounded head scan can compute an exact footprint for small transcripts;
+// this index only covers the ones too large for that scan. Re-exported here
+// because the daemon's callers and tests have always found it at this path.
+export { diffStatOfToolResult } from '@vsagent/transcript';
 
 /** Transcripts idle longer than this are never scanned. */
 const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -32,8 +44,16 @@ interface Entry {
   removed: number;
   files: Set<string>;
   reader: JsonlTailReader;
+  /** Path the reader is following; a session that moves gets a fresh reader. */
+  transcriptPath: string;
   /** File size at the end of the last completed scan. */
   scannedBytes: number;
+  /**
+   * Source size at the last scan attempt, successful or not. An attempt that
+   * threw must not be retried on every list: without this, an entry whose file
+   * cannot be opened schedules a stat+open forever.
+   */
+  attemptedBytes: number;
   /** True once a scan has completed, so the totals mean something. */
   ready: boolean;
   scanning: boolean;
@@ -56,48 +76,6 @@ export interface DiffStatIndexOptions {
   now?: () => number;
 }
 
-/** Line counts carried by one file-tool result, or undefined for other tools. */
-export function diffStatOfToolResult(result: unknown): SessionDiffStat | undefined {
-  if (typeof result !== 'object' || result === null) return undefined;
-  const record = result as {
-    type?: unknown;
-    filePath?: unknown;
-    content?: unknown;
-    originalFile?: unknown;
-    structuredPatch?: unknown;
-  };
-  const filePath = typeof record.filePath === 'string' ? record.filePath : undefined;
-  if (filePath === undefined) return undefined;
-  const hunks = Array.isArray(record.structuredPatch)
-    ? (record.structuredPatch as RawStructuredPatchHunk[])
-    : undefined;
-  if (hunks === undefined) return undefined;
-
-  let added = 0;
-  let removed = 0;
-  for (const hunk of hunks) {
-    if (!Array.isArray(hunk?.lines)) continue;
-    for (const line of hunk.lines) {
-      if (typeof line !== 'string') continue;
-      if (line.startsWith('+')) added += 1;
-      else if (line.startsWith('-')) removed += 1;
-    }
-  }
-  // Writing a new file records an empty patch and carries the whole file as
-  // content instead, so the patch alone would score the write as zero lines.
-  if (hunks.length === 0 && record.type === 'create') {
-    added = countLines(record.content);
-    removed = countLines(record.originalFile);
-  }
-  return { added, removed, files: 1 };
-}
-
-function countLines(value: unknown): number {
-  if (typeof value !== 'string' || value.length === 0) return 0;
-  const withoutTrailingNewline = value.endsWith('\n') ? value.slice(0, -1) : value;
-  return withoutTrailingNewline.split('\n').length;
-}
-
 export class DiffStatIndex {
   private readonly entries = new Map<string, Entry>();
   private readonly queue: DiffStatSource[] = [];
@@ -107,6 +85,12 @@ export class DiffStatIndex {
   private readonly now: () => number;
   private draining = false;
   private disposed = false;
+  private scans = 0;
+
+  /** Scans attempted since construction; observable so the bounds are testable. */
+  get scanAttempts(): number {
+    return this.scans;
+  }
 
   constructor(options: DiffStatIndexOptions = {}) {
     this.recentWindowMs = options.recentWindowMs ?? RECENT_WINDOW_MS;
@@ -119,17 +103,33 @@ export class DiffStatIndex {
    * Totals for a session if they have already been computed, scheduling a
    * background scan when they are missing or stale. Never blocks, and never
    * guesses: an unscanned session reports nothing.
+   *
+   * Eligibility is re-checked on every read, not only before a scan. The
+   * index promises numbers for recently active transcripts within the size
+   * ceiling; serving a cached entry after the session aged out of that window
+   * would make what a client sees depend on whether this daemon process
+   * happened to scan the session while it was still fresh. A session outside
+   * the window reports nothing here and gets its exact totals from the store's
+   * head scan instead, when it is small enough for one.
    */
   get(source: DiffStatSource): SessionDiffStat | undefined {
     const entry = this.entries.get(source.sessionId);
+    if (!this.eligible(source)) return undefined;
     if (entry !== undefined) {
       entry.lastUsedMs = this.now();
-      if (entry.scannedBytes !== source.sizeBytes) this.schedule(source);
+      if (this.isStale(entry, source)) this.schedule(source);
       if (!entry.ready) return undefined;
       return { added: entry.added, removed: entry.removed, files: entry.files.size };
     }
     this.schedule(source);
     return undefined;
+  }
+
+  /** True when the entry no longer describes the file the source names. */
+  private isStale(entry: Entry, source: DiffStatSource): boolean {
+    if (entry.transcriptPath !== source.transcriptPath) return true;
+    if (entry.attemptedBytes !== source.sizeBytes) return true;
+    return entry.ready && entry.scannedBytes !== source.sizeBytes;
   }
 
   /** Totals for a session, computed now if they are missing. Used by tests and eager callers. */
@@ -177,15 +177,31 @@ export class DiffStatIndex {
         removed: 0,
         files: new Set<string>(),
         reader: new JsonlTailReader(source.transcriptPath),
+        transcriptPath: source.transcriptPath,
         scannedBytes: 0,
+        attemptedBytes: -1,
         ready: false,
         scanning: false,
         lastUsedMs: this.now(),
       };
       this.entries.set(source.sessionId, entry);
       this.evictOverflow();
+    } else if (entry.transcriptPath !== source.transcriptPath) {
+      // The session's transcript moved (a relocated project dir, or a fork
+      // written next to its source). The reader is pinned to the path it was
+      // built with, and its inode check only catches replacement in place, so
+      // the totals from here on would describe a file nobody is reading.
+      entry.reader = new JsonlTailReader(source.transcriptPath);
+      entry.transcriptPath = source.transcriptPath;
+      entry.added = 0;
+      entry.removed = 0;
+      entry.files = new Set<string>();
+      entry.scannedBytes = 0;
+      entry.ready = false;
     }
     entry.scanning = true;
+    entry.attemptedBytes = source.sizeBytes;
+    this.scans += 1;
     const before = `${entry.added}/${entry.removed}/${entry.files.size}`;
     try {
       const { lines, reset } = await entry.reader.read();
@@ -210,7 +226,10 @@ export class DiffStatIndex {
       // The reader's offset, not a fresh stat: bytes appended during the scan
       // must still look unscanned so the next pass picks them up.
       entry.scannedBytes = entry.reader.currentOffset;
-      entry.ready = true;
+      // A vanished file reads as zero lines without throwing, which would
+      // otherwise publish {0,0,0} as though the scan had proven it. Totals
+      // only mean something once bytes have actually gone through the reader.
+      if (entry.reader.currentOffset > 0 || source.sizeBytes === 0) entry.ready = true;
     } catch {
       // Unreadable or vanished mid-scan: leave what we have, retry on the
       // next list that still finds the session eligible.

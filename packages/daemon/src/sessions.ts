@@ -9,7 +9,6 @@ import type { ProjectRef, Session, SessionStatus } from '@vsagent/protocol';
 import { ClaudeStore, type LastToolUse, type SessionMeta } from '@vsagent/transcript';
 
 import type { DaemonEnv } from './env.js';
-import { buildActivity } from './activity.js';
 import { readAuthRequired } from './auth-status.js';
 import { DiffStatIndex } from './diff-stat.js';
 import { WORKTREES_PATH_MARKER } from './worktree.js';
@@ -55,6 +54,13 @@ export class SessionService {
       return this.cache.sessions;
     }
     const sessions = await this.store.listAllSessions();
+    // A full scan is also the only moment we know which sessions still exist,
+    // so it is where the last-tool map sheds sessions whose transcript is
+    // gone. toSession repopulates every survivor on the way out.
+    const alive = new Set(sessions.map((s) => s.sessionId));
+    for (const sessionId of this.lastTools.keys()) {
+      if (!alive.has(sessionId)) this.lastTools.delete(sessionId);
+    }
     this.cache = { at: now, sessions };
     return sessions;
   }
@@ -122,21 +128,24 @@ export class SessionService {
     } else {
       this.lastTools.delete(meta.sessionId);
     }
-    const diffStat = this.diffStats.get({
-      sessionId: meta.sessionId,
-      transcriptPath: meta.transcriptPath,
-      sizeBytes: meta.sizeBytes,
-      mtimeMs: meta.mtimeMs,
-    });
+    // An exact store-derived footprint wins over an index-derived one, and
+    // makes the index scan unnecessary: the head scan read this transcript in
+    // full, so its totals — zeros included — are proven rather than pending.
+    // Only transcripts too large for that scan fall through to the index.
+    const diffStat =
+      meta.diffStat ??
+      this.diffStats.get({
+        sessionId: meta.sessionId,
+        transcriptPath: meta.transcriptPath,
+        sizeBytes: meta.sizeBytes,
+        mtimeMs: meta.mtimeMs,
+      });
     if (diffStat !== undefined) session.diffStat = diffStat;
-    const activityInput: Parameters<typeof buildActivity>[0] = {
-      status,
-      projectRoot: project.rootPath,
-    };
-    if (diffStat !== undefined) activityInput.diffStat = diffStat;
-    if (meta.lastToolUse !== undefined) activityInput.lastToolUse = meta.lastToolUse;
-    const activity = buildActivity(activityInput);
-    if (activity !== undefined) session.activity = activity;
+    // No activity subtitle here. This record has no idea whether a runner is
+    // attached, what permission requests are pending, or when the status
+    // began, so a sentence built from it would contradict the one the daemon
+    // builds on every other publish path. DaemonServer.withActivity is the
+    // single builder; it runs over every session before it reaches a client.
     return session;
   }
 

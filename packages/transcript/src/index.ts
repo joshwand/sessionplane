@@ -3,6 +3,7 @@ export * from './parser.js';
 export * from './tree.js';
 export * from './io.js';
 export * from './store.js';
+export * from './diff-stat.js';
 export * from './reduce.js';
 export * from './session.js';
 export * from './jsonl-tail.js';

@@ -1,0 +1,181 @@
+// "waiting 4m" has to advance on its own. Nothing about a session changes
+// while someone simply does not answer it, so the observer never pushed and
+// the row froze at "waiting 0s" until an unrelated event came along.
+
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { WebSocket } from 'ws';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { DaemonServer } from '../src/server.js';
+import type {
+  PermissionDecision,
+  Runner,
+  RunnerEvents,
+  RunnerStartOptions,
+  RunnerStatus,
+} from '../src/runners/runner.js';
+import type { Session } from '@vsagent/protocol';
+
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-waiting-'));
+const PROJECT_CWD = join(fixtureRoot, 'repo');
+const TICK_MS = 60;
+
+class ScriptedRunner implements Runner {
+  static last: ScriptedRunner | undefined;
+  readonly kind = 'scripted';
+  status: RunnerStatus = 'starting';
+
+  constructor(readonly events: RunnerEvents) {
+    ScriptedRunner.last = this;
+  }
+
+  async start(_options: RunnerStartOptions): Promise<void> {
+    this.status = 'idle';
+    this.events.onStatus('idle');
+  }
+
+  send(_text: string): void {}
+
+  to(status: RunnerStatus): void {
+    this.status = status;
+    this.events.onStatus(status);
+  }
+
+  requestPermission(requestId: string, toolName: string): void {
+    this.events.onPermissionRequest({ requestId, toolName, input: {} });
+  }
+
+  respondPermission(_requestId: string, _decision: PermissionDecision): boolean {
+    return true;
+  }
+
+  async interrupt(): Promise<void> {}
+  async setPermissionMode(_mode: string): Promise<void> {}
+  async stop(): Promise<void> {
+    this.to('exited');
+  }
+}
+
+let server: DaemonServer;
+let port: number;
+let token: string;
+
+beforeAll(async () => {
+  mkdirSync(PROJECT_CWD, { recursive: true });
+  mkdirSync(join(fixtureRoot, '.claude', 'projects'), { recursive: true });
+  server = new DaemonServer(
+    {
+      claudeDir: join(fixtureRoot, '.claude'),
+      claudeStateFile: join(fixtureRoot, '.claude.json'),
+      vsagentDir: join(fixtureRoot, '.vsagent'),
+    },
+    undefined,
+    { waitingRefreshMs: TICK_MS },
+  );
+  server.runnerFactory = (events) => new ScriptedRunner(events);
+  const info = await server.listen();
+  port = info.port;
+  token = info.token;
+});
+
+afterAll(async () => {
+  await server.close();
+  rmSync(fixtureRoot, { recursive: true, force: true });
+});
+
+async function connect() {
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/rpc?token=${token}`);
+  await new Promise<void>((resolve, reject) => {
+    socket.once('open', resolve);
+    socket.once('error', reject);
+  });
+  let nextId = 1;
+  const pending = new Map<number, (v: { result?: unknown; error?: unknown }) => void>();
+  const updates: Session[] = [];
+  socket.on('message', (data) => {
+    const m = JSON.parse(String(data));
+    if (m.id !== undefined) pending.get(m.id)?.(m);
+    else if (m.method === 'session.updated') updates.push(m.params.session as Session);
+  });
+  return {
+    updates,
+    close: () => socket.close(),
+    async call<T>(method: string, params: unknown = {}): Promise<T> {
+      const id = nextId++;
+      socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+      const response = await new Promise<{ result?: unknown; error?: unknown }>((resolve) =>
+        pending.set(id, resolve),
+      );
+      if (response.error) throw new Error(JSON.stringify(response.error));
+      return response.result as T;
+    },
+  };
+}
+
+describe('a session parked on a question', () => {
+  it('keeps getting re-published so its waited clause advances, without touching the store', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: Session }>('sessions.create', {
+      cwd: PROJECT_CWD,
+    });
+    const runner = ScriptedRunner.last;
+    runner?.requestPermission('req-1', 'Edit');
+    runner?.to('needs-input');
+
+    const blockedFor = (): Session[] =>
+      client.updates.filter((s) => s.sessionId === session.sessionId && s.status === 'needs-input');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(blockedFor().length).toBeGreaterThan(0);
+
+    // The tick has one job: re-render a duration. Reaching the store for that
+    // would rescan every transcript on disk on a timer, so count the lookups
+    // and require none of them.
+    const service = server.sessions;
+    const original = service.findSession.bind(service);
+    let lookups = 0;
+    service.findSession = async (sessionId: string) => {
+      lookups += 1;
+      return original(sessionId);
+    };
+    await new Promise((r) => setTimeout(r, 2600));
+    service.findSession = original;
+
+    // A tick that would render the same sentence again publishes nothing, so
+    // what reaches the client is one push per second the clause actually
+    // ticks over, not one per tick.
+    const waited = [
+      ...new Set(
+        blockedFor()
+          .map((s) => s.activity?.summary ?? '')
+          .filter((summary) => summary.includes('waiting')),
+      ),
+    ];
+    expect(waited.length).toBeGreaterThan(1);
+    expect(waited.every((summary) => /^approve 1 file edit · waiting \d+s$/.test(summary))).toBe(
+      true,
+    );
+    expect(lookups).toBe(0);
+    client.close();
+  });
+
+  it('stops re-publishing once the session is no longer blocked', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: Session }>('sessions.create', {
+      cwd: PROJECT_CWD,
+    });
+    const runner = ScriptedRunner.last;
+    runner?.requestPermission('req-2', 'Edit');
+    runner?.to('needs-input');
+    await new Promise((r) => setTimeout(r, 400));
+
+    runner?.to('running');
+    await new Promise((r) => setTimeout(r, 200));
+    const settled = client.updates.filter((s) => s.sessionId === session.sessionId).length;
+    await new Promise((r) => setTimeout(r, 400));
+    expect(client.updates.filter((s) => s.sessionId === session.sessionId).length).toBe(settled);
+    client.close();
+  });
+});

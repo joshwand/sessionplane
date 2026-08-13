@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -164,5 +164,46 @@ describe('Observer', () => {
       expect(observer.lookup(`${dir}-session`)?.status).toBe(expected);
       observer.dispose();
     }
+  });
+
+  it('dates a wait from the state file, so a daemon restart does not reset the clock', async () => {
+    // The old code stamped Date.now() for every session it had not seen
+    // before, which zeroed every waiting clock on restart — exactly when a
+    // long wait matters most. CC rewrites the state file on each transition,
+    // so its mtime is evidence of when the wait began.
+    const dir = join(claudeDir, 'jobs', 'j-since');
+    mkdirSync(dir, { recursive: true });
+    const statePath = join(dir, 'state.json');
+    writeFileSync(
+      statePath,
+      JSON.stringify({ sessionId: 'since-session', state: 'blocked', needs: 'which branch?' }),
+    );
+    const waitStarted = Date.now() - 45 * 60_000;
+    utimesSync(statePath, new Date(waitStarted), new Date(waitStarted));
+
+    const observer = new Observer(env, () => undefined);
+    await observer.start();
+    const since = observer.lookup('since-session')?.sinceMs;
+    expect(since).toBeDefined();
+    expect(Math.abs((since ?? 0) - waitStarted)).toBeLessThan(2000);
+    observer.dispose();
+  });
+
+  it('keeps the original start time while a status holds across refreshes', async () => {
+    const dir = join(claudeDir, 'jobs', 'j-hold');
+    mkdirSync(dir, { recursive: true });
+    const statePath = join(dir, 'state.json');
+    writeFileSync(statePath, JSON.stringify({ sessionId: 'hold-session', state: 'blocked' }));
+    const waitStarted = Date.now() - 10 * 60_000;
+    utimesSync(statePath, new Date(waitStarted), new Date(waitStarted));
+
+    const observer = new Observer(env, () => undefined);
+    await observer.start();
+    const first = observer.lookup('hold-session')?.sinceMs;
+    // A heartbeat rewrite that changes nothing must not restart the clock.
+    utimesSync(statePath, new Date(), new Date());
+    await observer.refresh();
+    expect(observer.lookup('hold-session')?.sinceMs).toBe(first);
+    observer.dispose();
   });
 });

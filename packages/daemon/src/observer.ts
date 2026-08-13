@@ -8,7 +8,7 @@
 // CC-daemon-owned sessions.
 
 import { execFile } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { SessionStatus } from '@vsagent/protocol';
@@ -24,8 +24,17 @@ export interface ExternalSessionState {
   needs?: string;
   source: 'process' | 'job';
   pid?: number;
-  /** Epoch ms this session was first seen in its current status. */
+  /** Epoch ms this session entered its current status. */
   sinceMs?: number;
+}
+
+/** Timestamp of the state file backing a session, or undefined if unreadable. */
+async function fileMtimeMs(path: string): Promise<number | undefined> {
+  try {
+    return (await stat(path)).mtimeMs;
+  } catch {
+    return undefined;
+  }
 }
 
 interface LiveSessionFile {
@@ -114,9 +123,10 @@ export class Observer {
     }
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+      const path = join(dir, entry.name);
       let info: LiveSessionFile;
       try {
-        info = JSON.parse(await readFile(join(dir, entry.name), 'utf8')) as LiveSessionFile;
+        info = JSON.parse(await readFile(path, 'utf8')) as LiveSessionFile;
       } catch {
         continue;
       }
@@ -138,6 +148,11 @@ export class Observer {
         pid: info.pid,
       };
       if (typeof info.waitingFor === 'string') state.needs = info.waitingFor;
+      // CC rewrites this file on each status change, so its mtime is when the
+      // status began — evidence that survives a daemon restart, unlike a
+      // timestamp we stamp the first time we happen to look.
+      const observedAt = await fileMtimeMs(path);
+      if (observedAt !== undefined) state.sinceMs = observedAt;
       out.set(info.sessionId, state);
     }
   }
@@ -152,11 +167,10 @@ export class Observer {
     }
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
+      const path = join(dir, entry.name, 'state.json');
       let job: JobStateFile;
       try {
-        job = JSON.parse(
-          await readFile(join(dir, entry.name, 'state.json'), 'utf8'),
-        ) as JobStateFile;
+        job = JSON.parse(await readFile(path, 'utf8')) as JobStateFile;
       } catch {
         continue;
       }
@@ -169,23 +183,34 @@ export class Observer {
         typeof job.resumeSessionId === 'string' ? job.resumeSessionId : job.sessionId;
       const state: ExternalSessionState = { sessionId, status, source: 'job' };
       if (typeof job.needs === 'string' && job.needs.length > 0) state.needs = job.needs;
+      const observedAt = await fileMtimeMs(path);
+      if (observedAt !== undefined) state.sinceMs = observedAt;
       out.set(sessionId, state);
     }
   }
 
   /**
-   * Stamp each state with when its status began: a session that held the same
-   * status across refreshes keeps its original timestamp, so "waiting 4m" is
-   * measured from the transition rather than from the last poll.
+   * Settle when each status began. A session that held the same status across
+   * refreshes keeps its original timestamp, so "waiting 4m" is measured from
+   * the transition rather than from the last poll. Otherwise the collectors'
+   * evidence stands: the mtime of the state file CC rewrote when the status
+   * changed. `now` is the last resort, for a state file we could not stat —
+   * stamping it unconditionally reset every waiting clock to zero whenever the
+   * daemon restarted, which is precisely when a long wait matters most.
    */
   private carryStatusSince(next: Map<string, ExternalSessionState>): void {
     const now = Date.now();
     for (const [sessionId, state] of next) {
       const previous = this.states.get(sessionId);
-      state.sinceMs =
-        previous !== undefined && previous.status === state.status && previous.sinceMs !== undefined
-          ? previous.sinceMs
-          : now;
+      if (
+        previous !== undefined &&
+        previous.status === state.status &&
+        previous.sinceMs !== undefined
+      ) {
+        state.sinceMs = previous.sinceMs;
+      } else if (state.sinceMs === undefined) {
+        state.sinceMs = now;
+      }
     }
   }
 
