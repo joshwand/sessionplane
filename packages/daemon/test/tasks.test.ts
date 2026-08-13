@@ -29,12 +29,12 @@ function started(overrides: Partial<TaskEvent> = {}): TaskEvent {
 }
 
 describe('isTaskEvent', () => {
-  it('accepts the four task subtypes and nothing else', () => {
-    expect(isTaskEvent({ subtype: 'task_started' })).toBe(true);
-    expect(isTaskEvent({ subtype: 'task_progress' })).toBe(true);
-    expect(isTaskEvent({ subtype: 'task_updated' })).toBe(true);
-    expect(isTaskEvent({ subtype: 'task_notification' })).toBe(true);
-    expect(isTaskEvent({ subtype: 'background_tasks_changed' })).toBe(false);
+  it('accepts the four task subtypes with an id, and nothing else', () => {
+    expect(isTaskEvent({ subtype: 'task_started', task_id: TASK_ID })).toBe(true);
+    expect(isTaskEvent({ subtype: 'task_progress', task_id: TASK_ID })).toBe(true);
+    expect(isTaskEvent({ subtype: 'task_updated', task_id: TASK_ID })).toBe(true);
+    expect(isTaskEvent({ subtype: 'task_notification', task_id: TASK_ID })).toBe(true);
+    expect(isTaskEvent({ subtype: 'background_tasks_changed', task_id: TASK_ID })).toBe(false);
     expect(isTaskEvent({ subtype: 'init' })).toBe(false);
     expect(isTaskEvent({})).toBe(false);
   });
@@ -249,5 +249,141 @@ describe('TaskTracker', () => {
     });
     expect(snapshot[0]?.stepCount).toBeUndefined();
     expect(tracker.list()[0]?.stepCount).toBe(7);
+  });
+});
+
+// The ways a row went wrong before: housekeeping tasks that came back through
+// a later event, events with no usable id, and the orderings that left a task
+// spinning for the rest of the session.
+describe('TaskTracker ordering and identity', () => {
+  it('keeps a housekeeping task filtered when its later events omit the flag', () => {
+    const tracker = new TaskTracker();
+    expect(
+      tracker.apply({
+        subtype: 'task_started',
+        task_id: 'acompact-1',
+        description: 'compacting',
+        skip_transcript: true,
+      } as TaskEvent),
+    ).toBe(false);
+    // The substrate stamps skip_transcript on the start and not on the rest.
+    expect(tracker.apply({ subtype: 'task_progress', task_id: 'acompact-1' })).toBe(false);
+    expect(
+      tracker.apply({
+        subtype: 'task_updated',
+        task_id: 'acompact-1',
+        patch: { status: 'running' },
+      }),
+    ).toBe(false);
+    expect(
+      tracker.apply({ subtype: 'task_notification', task_id: 'acompact-1', status: 'completed' }),
+    ).toBe(false);
+    expect(tracker.list()).toEqual([]);
+  });
+
+  it('still settles a tracked task whose completion carries the housekeeping flag', () => {
+    const tracker = new TaskTracker();
+    tracker.apply(started());
+    expect(
+      tracker.apply({
+        subtype: 'task_notification',
+        task_id: TASK_ID,
+        status: 'completed',
+        skip_transcript: true,
+      }),
+    ).toBe(true);
+    expect(tracker.list()[0]?.state).toBe('ok');
+  });
+
+  it('refuses task events with no usable id, at the boundary and at the fold', () => {
+    expect(isTaskEvent({ subtype: 'task_started' })).toBe(false);
+    expect(isTaskEvent({ subtype: 'task_started', task_id: '' })).toBe(false);
+    expect(isTaskEvent({ subtype: 'task_started', task_id: 42 })).toBe(false);
+    expect(isTaskEvent({ subtype: 'task_started', task_id: 'x' })).toBe(true);
+
+    const tracker = new TaskTracker();
+    expect(
+      tracker.apply({ subtype: 'task_started', description: 'nameless' } as unknown as TaskEvent),
+    ).toBe(false);
+    expect(tracker.apply({ subtype: 'task_progress', task_id: '' } as TaskEvent)).toBe(false);
+    expect(tracker.list()).toEqual([]);
+  });
+
+  it('settles a task whose notification overtook its own start event', () => {
+    const tracker = new TaskTracker();
+    expect(
+      tracker.apply({ subtype: 'task_notification', task_id: TASK_ID, status: 'completed' }),
+    ).toBe(false);
+    expect(tracker.apply(started())).toBe(true);
+    expect(tracker.list()[0]?.state).toBe('ok');
+    expect(tracker.isRunning(TASK_ID)).toBe(false);
+  });
+
+  it('settles a task whose terminal update overtook the progress that created it', () => {
+    const tracker = new TaskTracker();
+    tracker.apply({ subtype: 'task_updated', task_id: 'late', patch: { status: 'failed' } });
+    tracker.apply({ subtype: 'task_progress', task_id: 'late', description: 'working' });
+    expect(tracker.list()[0]?.state).toBe('error');
+  });
+
+  it('starts a settled task over when the substrate reuses its id', () => {
+    const tracker = new TaskTracker();
+    tracker.apply(started());
+    tracker.apply({ subtype: 'task_notification', task_id: TASK_ID, status: 'completed' });
+    expect(tracker.apply(started({ description: 'second run' } as Partial<TaskEvent>))).toBe(true);
+    const task = tracker.list()[0];
+    expect(task?.label).toBe('second run');
+    expect(task?.state).toBe('running');
+    expect(tracker.isRunning(TASK_ID)).toBe(true);
+    expect(tracker.list()).toHaveLength(1);
+  });
+
+  it('does not revive a settled task on a late running update', () => {
+    const tracker = new TaskTracker();
+    tracker.apply(started());
+    tracker.apply({ subtype: 'task_notification', task_id: TASK_ID, status: 'completed' });
+    for (const status of ['running', 'pending', 'paused'] as const) {
+      expect(tracker.apply({ subtype: 'task_updated', task_id: TASK_ID, patch: { status } })).toBe(
+        false,
+      );
+      expect(tracker.list()[0]?.state).toBe('ok');
+    }
+  });
+
+  it('settles whatever is still running when the turn ends', () => {
+    const tracker = new TaskTracker();
+    tracker.apply(started());
+    tracker.apply(started({ task_id: 'other', description: 'second' } as Partial<TaskEvent>));
+    tracker.apply({ subtype: 'task_notification', task_id: 'other', status: 'completed' });
+    expect(tracker.settleRunning()).toBe(true);
+    expect(tracker.list().map((task) => task.state)).toEqual(['stopped', 'ok']);
+    // Nothing left running, so a second sweep is not a change.
+    expect(tracker.settleRunning()).toBe(false);
+  });
+
+  it('puts a swept task back to running when it turns out to still be working', () => {
+    const tracker = new TaskTracker();
+    tracker.apply(started());
+    tracker.settleRunning();
+    expect(tracker.apply({ subtype: 'task_progress', task_id: TASK_ID })).toBe(true);
+    expect(tracker.list()[0]?.state).toBe('running');
+    expect(tracker.isRunning(TASK_ID)).toBe(true);
+    // Settled by the substrate this time, so a late running update is refused.
+    tracker.apply({ subtype: 'task_notification', task_id: TASK_ID, status: 'completed' });
+    tracker.apply({ subtype: 'task_updated', task_id: TASK_ID, patch: { status: 'running' } });
+    expect(tracker.list()[0]?.state).toBe('ok');
+  });
+
+  it('stops treating a swept task as swept once the substrate settles it', () => {
+    const tracker = new TaskTracker();
+    tracker.apply(started());
+    tracker.settleRunning();
+    // The substrate's own verdict lands with no progress event in between.
+    tracker.apply({ subtype: 'task_notification', task_id: TASK_ID, status: 'completed' });
+    expect(tracker.list()[0]?.state).toBe('ok');
+    expect(
+      tracker.apply({ subtype: 'task_updated', task_id: TASK_ID, patch: { status: 'running' } }),
+    ).toBe(false);
+    expect(tracker.list()[0]?.state).toBe('ok');
   });
 });

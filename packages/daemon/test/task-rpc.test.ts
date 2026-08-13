@@ -339,6 +339,25 @@ describe('Session.tasks', () => {
     expect(session.tasks ?? []).toEqual([]);
     client.close();
   });
+
+  it('carries no task list at all once the runner has exited, in either event order', async () => {
+    const client = await connect();
+    await client.call('sessions.resume', { sessionId: SESSION });
+    const runner = lastRunner!;
+    runner.emitTasks([RUNNING_TASK]);
+    await waitForSession(client, (s) => (s.tasks?.length ?? 0) > 0);
+    // A runner can report its final, empty list after its exit was announced.
+    // A session with no runner carries no tasks field, so the late report must
+    // not put one back: nothing is watching to say the list is empty.
+    runner.events.onStatus('exited');
+    runner.events.onTasksChanged?.([]);
+    const sessions = await client.call<{ sessionId: string; tasks?: TaskSummary[] }[]>(
+      'sessions.list',
+      {},
+    );
+    expect(sessions.find((s) => s.sessionId === SESSION)?.tasks).toBeUndefined();
+    client.close();
+  });
 });
 
 describe('sessions.stopTask', () => {

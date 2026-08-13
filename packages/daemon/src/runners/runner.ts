@@ -8,6 +8,8 @@
 
 import type { TaskSummary } from '@vsagent/protocol';
 
+import type { UserContentBlock } from '../attachments.js';
+
 export type RunnerStatus = 'starting' | 'idle' | 'running' | 'needs-input' | 'error' | 'exited';
 
 export interface RunnerPermissionRequest {
@@ -76,7 +78,12 @@ export interface Runner {
   readonly kind: string;
   readonly status: RunnerStatus;
   start(options: RunnerStartOptions): Promise<void>;
-  send(text: string): void;
+  /**
+   * Send a user turn. `attachments` are already-validated content blocks that
+   * ride after the prose in the same message; omitting them sends the plain
+   * string a runner has always sent.
+   */
+  send(text: string, attachments?: readonly UserContentBlock[]): void;
   interrupt(): Promise<void>;
   setPermissionMode(mode: string): Promise<void>;
   /** Switch the model for subsequent turns. Optional: not every substrate supports it. */

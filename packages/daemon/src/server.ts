@@ -10,6 +10,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
   agentIdFromToolResult,
   ChainReducer,
+  DEFAULT_SIDECAR_MAX_BYTES,
   DEFAULT_WINDOW_MAX_BYTES,
   isRecordLine,
   isTurnStart,
@@ -42,6 +43,7 @@ import { isPermissionMode, PERMISSION_MODES, RpcErrorCodes } from '@vsagent/prot
 
 import type { Session, SessionStatus, TaskSummary } from '@vsagent/protocol';
 
+import { AttachmentError, validateAttachments, type ValidatedAttachments } from './attachments.js';
 import { SessionService } from './sessions.js';
 import { buildActivity, type ActivityInput } from './activity.js';
 import { envInt, SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
@@ -762,12 +764,32 @@ export class DaemonServer {
       }
       case 'sessions.send': {
         const p = params as RpcRequestMap['sessions.send']['params'];
+        // Validate before the runner lookup so a client learns its attachment
+        // is bad whether or not the session happens to be attached, and gets
+        // the same answer either way.
+        let validated: ValidatedAttachments | undefined;
+        if (p.attachments !== undefined && p.attachments !== null) {
+          if (!Array.isArray(p.attachments)) {
+            throw new RpcError(RpcErrorCodes.InvalidParams, 'attachments must be an array');
+          }
+          try {
+            validated = validateAttachments(p.attachments);
+          } catch (error) {
+            if (error instanceof AttachmentError) {
+              throw new RpcError(RpcErrorCodes.InvalidParams, error.message);
+            }
+            throw error;
+          }
+          // An empty array is the same turn as no attachments at all, and
+          // reports no estimate rather than an estimate of zero.
+          if (validated.blocks.length === 0) validated = undefined;
+        }
         const runner = this.runners.get(p.sessionId);
         if (runner === undefined) {
           throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner; resume first`);
         }
-        runner.send(p.text);
-        return { ok: true };
+        runner.send(p.text, validated?.blocks);
+        return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
       }
       case 'sessions.interrupt': {
         const p = params as RpcRequestMap['sessions.interrupt']['params'];
@@ -1148,6 +1170,15 @@ export class DaemonServer {
   private updateRunnerState(sessionId: string, patch: Partial<RunnerState>): void {
     let state = this.runnerState.get(sessionId);
     if (state === undefined) {
+      // No runner and no overlay means nothing to record: a runner that
+      // reports its final facts on the way out (stop() clears its task list)
+      // can land here after 'exited' already dropped the entry, and creating
+      // one for it would leave a runner-less session carrying runner facts
+      // forever.
+      if (!this.runners.has(sessionId)) {
+        this.publishRunnerFacts(sessionId);
+        return;
+      }
       state = {};
       this.runnerState.set(sessionId, state);
     }
@@ -1266,7 +1297,12 @@ export class DaemonServer {
     }
     if (toolUseId === undefined) toolUseId = ref.toolUseId;
 
-    const items = await loadSidecarItems(ref);
+    // Bounded: a sidecar is as big as the work it recorded, and the whole
+    // reduction crosses this socket in one response. A truncated read leads
+    // with a system item saying so, which is what tells a client it is looking
+    // at the end of a conversation rather than all of it.
+    const maxBytes = envInt('VSAGENT_SIDECAR_MAX_BYTES') ?? DEFAULT_SIDECAR_MAX_BYTES;
+    const items = await loadSidecarItems(ref, { maxBytes });
     const result: RpcRequestMap['sessions.subagentTranscript']['result'] = {
       agentId: ref.agentId,
       items,
@@ -1559,8 +1595,12 @@ export class DaemonServer {
       if (cwd !== target && !cwd.startsWith(target + sep)) continue;
       await runner.stop().catch(() => undefined);
       // stop() normally emits 'exited', which already detaches the runner;
-      // delete defensively for runners that exit without the event.
+      // delete defensively for runners that exit without the event. The
+      // overlay goes with the runner: facts like the task list describe a live
+      // runner, and one left behind here would keep being broadcast.
       this.runners.delete(sessionId);
+      this.runnerState.delete(sessionId);
+      this.runnerStatusSince.delete(sessionId);
       this.dropPendingPermissions(sessionId);
     }
   }

@@ -1,6 +1,7 @@
 // JSON-RPC 2.0 surface between clients (VS Code extension, future web) and the daemon.
 // Requests flow client -> daemon; notifications flow daemon -> client (see events.ts).
 
+import type { Attachment, TurnTokenEstimate } from './attachments.js';
 import type {
   ChainSummary,
   ChatItem,
@@ -87,7 +88,31 @@ export interface RpcRequestMap {
     params: { sessionId: string; atUuid?: string };
     result: { session: Session };
   };
-  'sessions.send': { params: { sessionId: string; text: string }; result: { ok: true } };
+  /**
+   * Send a user turn. `text` alone is the whole message, which is what every
+   * client sent before attachments existed and still the shape a client that
+   * has nothing to attach should use.
+   *
+   * With `attachments`, the turn becomes a content-block array: the prose
+   * first, then the attachments in the order given. Order is fixed by the
+   * daemon so the transcript on disk, the model's view, and the client's echo
+   * cannot drift apart. An empty array is treated as no attachments.
+   *
+   * Rejected with InvalidParams before anything reaches the SDK when an
+   * attachment is unsupported, malformed, or over the size ceilings in
+   * attachments.ts — the failure modes upstream are silent (a bad payload
+   * comes back as model prose, an unknown block type as an assistant message
+   * reading "API Error: 400" under a successful result), so a clear error
+   * here is the only one a client can act on.
+   *
+   * `attachedTokens` estimates what the attachments added to the turn, and is
+   * present only when attachments were. It is an estimate in every case: no
+   * API response or transcript record attributes tokens to a single block.
+   */
+  'sessions.send': {
+    params: { sessionId: string; text: string; attachments?: Attachment[] };
+    result: { ok: true; attachedTokens?: TurnTokenEstimate };
+  };
   'sessions.interrupt': { params: { sessionId: string }; result: { ok: true } };
   /**
    * Stop one delegated task without interrupting the turn. `taskId` is a

@@ -11,6 +11,9 @@ import {
   loadSidecarItems,
   loadSubagents,
   subagentsDirFor,
+  SIDECAR_TRUNCATION_ID_PREFIX,
+  SIDECAR_TRUNCATION_SUBTYPE,
+  type SidecarRef,
 } from '../src/session.js';
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -128,6 +131,65 @@ describe('listSidecars', () => {
 
   it('returns nothing for a session with no subagents directory', async () => {
     expect(await listSidecars(join(fixturesDir, 'compaction-and-patch.jsonl'))).toEqual([]);
+  });
+});
+
+// A sidecar is as big as the work it recorded — 8.0 MB is the largest in
+// ~/.claude/projects — and every byte read here is reduced, sent over the RPC
+// socket and rendered whole by a client.
+describe('loadSidecarItems bounds', () => {
+  const BIG = 'a4444444444444444';
+  let bigRef: SidecarRef;
+
+  beforeAll(() => {
+    const dir = subagentsDirFor(transcriptPath);
+    const records: Record<string, unknown>[] = [
+      {
+        type: 'user',
+        uuid: 'big-0',
+        parentUuid: null,
+        isSidechain: true,
+        sessionId: SESSION,
+        timestamp: '2026-08-13T00:00:00.000Z',
+        message: { role: 'user', content: 'go look' },
+      },
+    ];
+    for (let i = 1; i <= 400; i += 1) {
+      records.push({
+        type: 'assistant',
+        uuid: `big-${i}`,
+        parentUuid: `big-${i - 1}`,
+        sessionId: SESSION,
+        timestamp: '2026-08-13T00:00:00.000Z',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(200) }] },
+      });
+    }
+    writeFileSync(join(dir, `agent-${BIG}.jsonl`), jsonl(records));
+    bigRef = { agentId: BIG, jsonlPath: join(dir, `agent-${BIG}.jsonl`) };
+  });
+
+  it('reads a sidecar under the cap whole, with nothing prepended', async () => {
+    const items = await loadSidecarItems(bigRef, { maxBytes: 8 * 1024 * 1024 });
+    expect(items).toHaveLength(401);
+    expect(items[0]?.kind).toBe('user');
+  });
+
+  it('keeps the end of an oversized sidecar and says so in the items', async () => {
+    const items = await loadSidecarItems(bigRef, { maxBytes: 16 * 1024 });
+    const notice = items[0];
+    expect(notice?.kind).toBe('system');
+    expect(notice).toMatchObject({ subtype: SIDECAR_TRUNCATION_SUBTYPE });
+    expect(notice?.id).toBe(`${SIDECAR_TRUNCATION_ID_PREFIX}:${BIG}`);
+    // Bounded by the cap, and it is the end of the conversation that survives.
+    expect(items.length).toBeLessThan(120);
+    expect(items.length).toBeGreaterThan(1);
+    expect(items.some((item) => item.kind === 'user')).toBe(false);
+  });
+
+  it('bounds the sidecars stitched into a session as well', async () => {
+    const map = await loadSubagents(transcriptPath, { maxBytes: 16 * 1024 });
+    expect(map.size).toBeGreaterThan(0);
+    for (const source of map.values()) expect(source.items.length).toBeGreaterThan(0);
   });
 });
 

@@ -18,8 +18,10 @@ import type { ChainSummary, ChatItem } from '@vsagent/protocol';
  * Duration is the span between the earliest and latest time any record in the
  * chain carries — a tool's call and its return both count, so a chain ending
  * in a long-running tool is measured to when that tool returned rather than
- * to when it started. A chain whose records carry no timestamps reports no
- * duration rather than zero.
+ * to when it started, and a nested subagent contributes the times of its own
+ * records, so a chain ending in one is measured to when that subagent stopped
+ * working rather than to when it was spawned. A chain whose records carry no
+ * timestamps reports no duration rather than zero.
  */
 export function summarizeChain(items: readonly ChatItem[]): ChainSummary {
   let stepCount = 0;
@@ -41,12 +43,23 @@ export function summarizeChain(items: readonly ChatItem[]): ChainSummary {
     if (latest === undefined || at > latest) latest = at;
   };
 
+  const noteEnds = (chain: readonly ChatItem[]): void => {
+    for (const item of chain) {
+      note(item.timestamp);
+      // A tool's return is a separate record from its call, and a chain that
+      // ends in a long-running tool would otherwise be measured only up to the
+      // moment that tool was invoked.
+      if (item.kind === 'tool') note(item.completedAt);
+      // A subagent item carries only its spawn time; the work it did is in its
+      // own records, and the last of those is when the subagent finished. A
+      // chain ending in a nested subagent would otherwise be measured to the
+      // moment that subagent was launched.
+      if (item.kind === 'subagent') noteEnds(item.items);
+    }
+  };
+
   for (const item of items) {
-    note(item.timestamp);
-    // A tool's return is a separate record from its call, and a chain that
-    // ends in a long-running tool would otherwise be measured only up to the
-    // moment that tool was invoked.
-    if (item.kind === 'tool') note(item.completedAt);
+    noteEnds([item]);
 
     if (item.kind === 'tool') {
       stepCount += 1;

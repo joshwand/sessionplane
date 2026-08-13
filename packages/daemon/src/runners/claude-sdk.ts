@@ -19,6 +19,8 @@ import { isPermissionMode, type TaskSummary } from '@vsagent/protocol';
 
 import { TaskTracker, isTaskEvent, type TaskEvent } from './tasks.js';
 
+import type { UserContentBlock } from '../attachments.js';
+
 import type {
   ModelChoice,
   PermissionDecision,
@@ -232,6 +234,15 @@ export class ClaudeSdkRunner implements Runner {
           case 'result':
             this.setStatus('idle');
             this.noteCost(message);
+            // A turn cannot end with a foreground subagent still going, so
+            // anything the tracker still calls running finished without a
+            // completion event this runner saw. Settling it here is what
+            // keeps a missed notification from leaving a row spinning until
+            // the runner exits; an async task that is genuinely still working
+            // goes back to running on its next event.
+            if (this.taskTracker.settleRunning()) {
+              this.events.onTasksChanged?.(this.taskTracker.list());
+            }
             // Fire-and-forget: a stale meter is better than blocking the loop.
             void this.refreshContextUsage(message);
             break;
@@ -260,11 +271,22 @@ export class ClaudeSdkRunner implements Runner {
     }
   }
 
-  send(text: string): void {
+  /**
+   * A turn with no attachments goes over as a plain string, byte for byte what
+   * this runner has always sent. With attachments it becomes a content-block
+   * array, prose first: that ordering was measured round-tripping through the
+   * SDK and lands in the transcript verbatim, so the file on disk and the
+   * model's view of the turn agree.
+   */
+  send(text: string, attachments?: readonly UserContentBlock[]): void {
     this.setStatus('running');
+    const content =
+      attachments === undefined || attachments.length === 0
+        ? text
+        : [{ type: 'text' as const, text }, ...attachments];
     this.input.push({
       type: 'user',
-      message: { role: 'user', content: text },
+      message: { role: 'user', content },
       parent_tool_use_id: null,
     } as SDKUserMessage);
   }

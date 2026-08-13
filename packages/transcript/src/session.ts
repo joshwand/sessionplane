@@ -3,12 +3,13 @@
 // file in one buffer. Windowed tail-loading for huge files layers on top later.
 
 import { createReadStream } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 import type { ChatItem } from '@vsagent/protocol';
 
+import { readTailLines } from './io.js';
 import { parseLine, type ParsedLine } from './parser.js';
 import { reduceChain, type SubagentSource } from './reduce.js';
 import { activeChain, buildTree } from './tree.js';
@@ -129,12 +130,81 @@ export async function listSidecars(transcriptPath: string): Promise<SidecarRef[]
   return refs;
 }
 
-/** Read and reduce one sidecar's conversation. Unreadable sidecars reduce to nothing. */
-export async function loadSidecarItems(ref: SidecarRef): Promise<ChatItem[]> {
+/**
+ * How much of a sidecar transcript is read. Sidecars are as unbounded as the
+ * work they record — the largest in ~/.claude/projects is 8.0 MB — and every
+ * byte read here is reduced, crossed over the RPC socket and handed to a
+ * client that renders the lot. Past this, the newest bytes are kept and the
+ * rest is dropped, which is the same end of the file the main transcript's
+ * paging starts from.
+ */
+export const DEFAULT_SIDECAR_MAX_BYTES = 4 * 1024 * 1024;
+
+/** Id of the marker item a truncated sidecar leads with, minus its agent id. */
+export const SIDECAR_TRUNCATION_ID_PREFIX = 'sidecar-truncated';
+
+/** Subtype on that marker, so a client can recognize it rather than parse prose. */
+export const SIDECAR_TRUNCATION_SUBTYPE = 'transcript-truncated';
+
+export interface SidecarReadOptions {
+  /** Bytes of the sidecar to read, newest first. Defaults to DEFAULT_SIDECAR_MAX_BYTES. */
+  maxBytes?: number;
+}
+
+function byteLengthOfLines(lines: readonly string[]): number {
+  let total = 0;
+  for (const line of lines) total += Buffer.byteLength(line, 'utf8') + 1;
+  return total;
+}
+
+/**
+ * The item a truncated read leads with. It is a real ChatItem rather than a
+ * flag beside the list because every path that carries these items — the
+ * subagent RPC, and a sidecar stitched into its parent transcript — carries
+ * items and nothing else, and a reader who is shown part of a conversation
+ * has to be told that is what they are looking at.
+ */
+function truncationNotice(agentId: string, droppedBytes: number, totalBytes: number): ChatItem {
+  const droppedMb = (droppedBytes / (1024 * 1024)).toFixed(1);
+  const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+  return {
+    kind: 'system',
+    id: `${SIDECAR_TRUNCATION_ID_PREFIX}:${agentId}`,
+    subtype: SIDECAR_TRUNCATION_SUBTYPE,
+    text:
+      `This subagent transcript is ${totalMb} MB; the earliest ${droppedMb} MB are not shown. ` +
+      `What follows is the end of the conversation.`,
+  };
+}
+
+/**
+ * Read and reduce one sidecar's conversation, bounded to maxBytes. Unreadable
+ * sidecars reduce to nothing. A truncated read leads with a system item saying
+ * so, so a partial conversation never reads as a whole one.
+ */
+export async function loadSidecarItems(
+  ref: SidecarRef,
+  options: SidecarReadOptions = {},
+): Promise<ChatItem[]> {
+  const maxBytes = options.maxBytes ?? DEFAULT_SIDECAR_MAX_BYTES;
   try {
+    const { size } = await stat(ref.jsonlPath);
+    if (size <= maxBytes) {
+      const lines: ParsedLine[] = [];
+      for await (const parsed of streamParsedLines(ref.jsonlPath)) lines.push(parsed);
+      return reduceChain(activeChain(buildTree(lines)));
+    }
+    const rawLines = await readTailLines(ref.jsonlPath, maxBytes);
     const lines: ParsedLine[] = [];
-    for await (const parsed of streamParsedLines(ref.jsonlPath)) lines.push(parsed);
-    return reduceChain(activeChain(buildTree(lines)));
+    for (const text of rawLines) {
+      const parsed = parseLine(text);
+      if (parsed !== null) lines.push(parsed);
+    }
+    // The chain walks back from the newest record and stops where the window
+    // does: a parent outside the window simply ends the walk.
+    const items = reduceChain(activeChain(buildTree(lines)));
+    const dropped = Math.max(size - byteLengthOfLines(rawLines), 0);
+    return [truncationNotice(ref.agentId, dropped, size), ...items];
   } catch {
     return [];
   }
@@ -147,7 +217,10 @@ export async function loadSidecarItems(ref: SidecarRef): Promise<ChatItem[]> {
  * They remain readable through listSidecars, which is how the daemon serves a
  * sidecar addressed by agentId.
  */
-export async function loadSubagents(transcriptPath: string): Promise<Map<string, SubagentSource>> {
+export async function loadSubagents(
+  transcriptPath: string,
+  options: SidecarReadOptions = {},
+): Promise<Map<string, SubagentSource>> {
   const out = new Map<string, SubagentSource>();
   for (const ref of await listSidecars(transcriptPath)) {
     if (ref.toolUseId === undefined) continue;
@@ -156,7 +229,7 @@ export async function loadSubagents(transcriptPath: string): Promise<Map<string,
       agentId: ref.agentId,
       agentType: ref.agentType ?? 'agent',
       description: ref.description ?? '',
-      items: await loadSidecarItems(ref),
+      items: await loadSidecarItems(ref, options),
     };
     if (ref.model !== undefined) source.model = ref.model;
     out.set(ref.toolUseId, source);

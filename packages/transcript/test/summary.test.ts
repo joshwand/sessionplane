@@ -62,6 +62,30 @@ describe('summarizeChain', () => {
     expect(summary.elapsedMs).toBe(30_000);
   });
 
+  it('measures a nested subagent to the end of its own work, not to its spawn', () => {
+    // A subagent item carries only the time the Task call was made; what the
+    // subagent then did is in its own records, and a chain that ends in one
+    // would otherwise stop measuring the moment it was launched.
+    const summary = summarizeChain([
+      tool('t1', 'Grep', { timestamp: '2026-08-13T00:00:00.000Z' }),
+      {
+        kind: 'subagent',
+        id: 's1',
+        agentType: 'Explore',
+        description: 'look around',
+        status: 'ok',
+        timestamp: '2026-08-13T00:00:05.000Z',
+        items: [
+          tool('n1', 'Read', {
+            timestamp: '2026-08-13T00:00:06.000Z',
+            completedAt: '2026-08-13T00:02:00.000Z',
+          }),
+        ],
+      },
+    ]);
+    expect(summary.elapsedMs).toBe(120_000);
+  });
+
   it('reports no elapsed when fewer than two items carry a timestamp', () => {
     const only = summarizeChain([tool('t1', 'Grep', { timestamp: '2026-08-13T00:00:00.000Z' })]);
     expect(only.elapsedMs).toBeUndefined();

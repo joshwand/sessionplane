@@ -286,6 +286,31 @@ describe('worktree RPCs', () => {
     client.close();
   });
 
+  it('drops the runner overlay of a runner that exits without saying so', async () => {
+    // NullRunner.stop() never emits 'exited', which is the case the removal
+    // path deletes defensively for. Runner facts describe a live runner, so
+    // the session must come back carrying none once its runner is gone.
+    const repo = makeRepo('repo-live-tasks');
+    const client = await connect();
+    const { session } = await client.call<{
+      session: { sessionId: string; worktreePath?: string };
+    }>('sessions.create', { cwd: repo, worktree: true });
+    lastRunner!.events.onTasksChanged?.([
+      { taskId: 'a1010101010101010', kind: 'subagent', label: 'map the store', state: 'running' },
+    ]);
+    const before = await client.call<{ sessionId: string; tasks?: unknown[] }[]>('sessions.list', {});
+    expect(before.find((s) => s.sessionId === session.sessionId)?.tasks).toHaveLength(1);
+
+    await client.call('worktrees.remove', {
+      repoPath: repo,
+      worktreePath: session.worktreePath!,
+      deleteBranch: true,
+    });
+    const after = await client.call<{ sessionId: string; tasks?: unknown[] }[]>('sessions.list', {});
+    expect(after.find((s) => s.sessionId === session.sessionId)?.tasks).toBeUndefined();
+    client.close();
+  });
+
   it('refuses to remove a path outside the managed worktrees dir', async () => {
     const repo = makeRepo('repo-remove-outside');
     const client = await connect();
