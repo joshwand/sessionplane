@@ -180,8 +180,9 @@ describe('ComposerToolbar: context meter', () => {
   });
 });
 
-// costUsd is optional on the wire: only sessions the daemon has costed carry
-// it, so these cases pin the render-only-when-present contract.
+// costUsd is only ever spend this daemon watched live: transcripts carry no
+// cost data, so absent is the common case and a present value is a floor on the
+// session's lifetime cost, never the total. These cases pin both halves.
 describe('ComposerToolbar: spend readout', () => {
   it('renders nothing when the session carries no cost', () => {
     const { container } = renderToolbar();
@@ -189,11 +190,34 @@ describe('ComposerToolbar: spend readout', () => {
     expect(readCostUsd(baseSession)).toBeUndefined();
   });
 
+  it('leaves the rest of the footer intact when there is no spend to show', () => {
+    const { container } = renderToolbar({
+      session: { ...baseSession, contextUsage: { usedTokens: 12_000, maxTokens: 200_000 } },
+    });
+    const readouts = container.querySelector('.toolbar-readouts');
+    expect(readouts?.textContent).toBe('12k / 200k · 6%⚙');
+  });
+
   it('renders the dollar amount when the daemon reports one', () => {
     const { container } = renderToolbar({
       session: { ...baseSession, costUsd: 1.2345 } as Session,
     });
-    expect(container.querySelector('.spend-meter')?.textContent).toBe('$1.23');
+    expect(container.querySelector('.spend-meter')?.textContent).toBe('$1.23+');
+  });
+
+  it('marks the amount as a floor rather than the session total', () => {
+    const { container } = renderToolbar({
+      session: { ...baseSession, costUsd: 0.05 } as Session,
+    });
+    const meter = container.querySelector('.spend-meter');
+    // Visible qualifier, so a quick read cannot take it for a lifetime total.
+    expect(meter?.textContent?.endsWith('+')).toBe(true);
+    // And the full explanation on hover, also exposed to assistive tech.
+    const title = meter?.getAttribute('title') ?? '';
+    expect(title).toContain('At least this much');
+    expect(title).toContain('since it attached');
+    expect(title).toContain('Not the session total.');
+    expect(meter?.getAttribute('aria-label')).toBe(title);
   });
 
   it('ignores a non-numeric or non-finite cost rather than showing a placeholder', () => {
@@ -202,8 +226,11 @@ describe('ComposerToolbar: spend readout', () => {
     expect(readCostUsd(undefined)).toBeUndefined();
   });
 
-  it('formats to cents', () => {
-    expect(spendText(0)).toBe('$0.00');
-    expect(spendText(12.5)).toBe('$12.50');
+  it('formats to cents, keeping the floor marker at every magnitude', () => {
+    // The daemon rounds to six decimals and omits the field entirely when
+    // nothing was spent, so a sub-cent value is real spend, not a zero.
+    expect(spendText(0.004321)).toBe('$0.00+');
+    expect(spendText(12.5)).toBe('$12.50+');
+    expect(spendText(1234.567)).toBe('$1234.57+');
   });
 });

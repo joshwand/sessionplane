@@ -22,6 +22,20 @@ const SETTINGS_TOGGLE_GLYPH = '⚙';
 /** Decimal places on the spend readout. */
 const SPEND_DECIMALS = 2;
 
+/**
+ * Suffix marking the spend readout as a lower bound. The footer is a single
+ * non-wrapping 11px row that already carries two pickers and the context meter,
+ * so the always-visible qualifier has to be a glyph rather than a word; the
+ * full sentence lives in the hover title, which the dotted underline advertises.
+ */
+const SPEND_FLOOR_SUFFIX = '+';
+
+/** Hover text for the spend readout, spelling out what the number is not. */
+const SPEND_TITLE =
+  'At least this much — spend vsagent watched since it attached to this session. ' +
+  'Transcripts carry no cost, so turns run from a terminal, or before vsagent ' +
+  'attached, are not counted. Not the session total.';
+
 /** The permission modes the picker always offers. */
 const STANDARD_PERMISSION_MODES: { value: string; label: string }[] = [
   { value: 'default', label: 'default (ask)' },
@@ -61,19 +75,23 @@ export function contextMeterText(usage: ContextUsage): string {
 }
 
 /**
- * Session spend, when the daemon reports it. An older daemon, or a session with
- * no result message yet, sends no cost at all; that renders nothing rather than
- * a placeholder number. The value arrives as untyped JSON over postMessage and
- * the field is optional on Session, so it is read structurally and checked
- * rather than trusted.
+ * Spend this daemon watched, when it reports any. Absent is the normal case,
+ * not the edge case: transcripts carry no cost data, so every session that
+ * predates the daemon's watch sends nothing and renders nothing rather than a
+ * placeholder number. The value still arrives as untyped JSON over postMessage,
+ * so the declared type is checked at runtime rather than trusted.
  */
 export function readCostUsd(session: Session | undefined): number | undefined {
-  const value = (session as { costUsd?: unknown } | undefined)?.costUsd;
+  const value: unknown = session?.costUsd;
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
+/**
+ * "$0.05+" — a floor on the session's lifetime cost, never a total, so the
+ * readout always carries the suffix that says so.
+ */
 export function spendText(costUsd: number): string {
-  return `$${costUsd.toFixed(SPEND_DECIMALS)}`;
+  return `$${costUsd.toFixed(SPEND_DECIMALS)}${SPEND_FLOOR_SUFFIX}`;
 }
 
 export function ComposerToolbar(props: ComposerToolbarProps): JSX.Element {
@@ -141,7 +159,7 @@ export function ComposerToolbar(props: ComposerToolbarProps): JSX.Element {
           <span className="context-meter">{contextMeterText(props.session.contextUsage)}</span>
         )}
         {costUsd !== undefined && (
-          <span className="spend-meter" title="Session spend">
+          <span className="spend-meter" title={SPEND_TITLE} aria-label={SPEND_TITLE}>
             {spendText(costUsd)}
           </span>
         )}

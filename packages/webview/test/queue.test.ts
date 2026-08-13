@@ -4,14 +4,30 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { EMPTY_QUEUE, isBlocked, isTurnYield, queueReduce, type QueueState } from '../src/queue.js';
+import type { SessionStatus } from '@vsagent/protocol';
 
-function submit(state: QueueState, text: string, status: 'running' | 'idle' | 'needs-input') {
+import {
+  EMPTY_QUEUE,
+  canRelease,
+  isBlocked,
+  isTurnYield,
+  queueReduce,
+  type QueueState,
+} from '../src/queue.js';
+
+function submit(state: QueueState, text: string, status: SessionStatus) {
   return queueReduce(state, { type: 'submit', text, status });
 }
 
 function texts(state: QueueState): string[] {
   return state.items.map((i) => i.text);
+}
+
+/** Sends the text and then acknowledges it, as a live session would. */
+function sendAndAck(state: QueueState, text: string): QueueState {
+  const sent = submit(state, text, 'idle');
+  expect(sent.send).toBe(text);
+  return queueReduce(sent.state, { type: 'status', previous: 'idle', next: 'running' }).state;
 }
 
 describe('queue: submitting', () => {
@@ -48,12 +64,32 @@ describe('queue: submitting', () => {
     expect(texts(result.state)).toEqual(['padded']);
   });
 
-  it('keeps FIFO order when submitting while items are already queued', () => {
+  it('sends the text just typed, never a queued one in its place', () => {
+    // A stranded queue (W2) must not turn Enter into "send something else":
+    // the user is looking at what they typed, so that is what goes out. The
+    // queued items leave by their own control or the next turn yield.
     const queued = submit(submit(EMPTY_QUEUE, 'one', 'running').state, 'two', 'running').state;
     const result = submit(queued, 'three', 'idle');
-    // The head goes first; the new message stays last.
-    expect(result.send).toBe('one');
-    expect(texts(result.state)).toEqual(['two', 'three']);
+    expect(result.send).toBe('three');
+    expect(texts(result.state)).toEqual(['one', 'two']);
+  });
+
+  it('queues rather than sending while an earlier send is unacknowledged', () => {
+    // Three fast returns on an idle session used to start three turns at once,
+    // because the status only moves after a daemon round trip.
+    const first = submit(EMPTY_QUEUE, 'one', 'idle');
+    expect(first.send).toBe('one');
+    const second = submit(first.state, 'two', 'idle');
+    expect(second.send).toBeUndefined();
+    const third = submit(second.state, 'three', 'idle');
+    expect(third.send).toBeUndefined();
+    expect(texts(third.state)).toEqual(['two', 'three']);
+  });
+
+  it('releases again once the session acknowledges the send', () => {
+    const acked = sendAndAck(EMPTY_QUEUE, 'one');
+    expect(acked.inFlight).toBeUndefined();
+    expect(canRelease(acked, 'idle')).toBe(true);
   });
 });
 
@@ -131,10 +167,36 @@ describe('queue: interrupt holds', () => {
     expect(texts(result.state)).toEqual(['one']);
   });
 
+  it('a failed send puts the released message back rather than losing it', () => {
+    // The composer has already cleared the textarea by now, so if the reducer
+    // drops this text it exists nowhere at all.
+    let state = submit(EMPTY_QUEUE, 'alpha', 'running').state;
+    state = submit(state, 'beta', 'running').state;
+    const drained = queueReduce(state, { type: 'status', previous: 'running', next: 'idle' });
+    expect(drained.send).toBe('alpha');
+    expect(texts(drained.state)).toEqual(['beta']);
+
+    const failed = queueReduce(drained.state, { type: 'sendFailed' });
+    expect(texts(failed.state)).toEqual(['alpha', 'beta']);
+    expect(failed.state.inFlight).toBeUndefined();
+    expect(failed.state.held).toBe(true);
+    expect(failed.state.heldReason).toBe('send-failed');
+  });
+
+  it('restores a directly sent message too, which was never in the queue', () => {
+    const sent = submit(EMPTY_QUEUE, 'only message', 'idle');
+    expect(sent.send).toBe('only message');
+    expect(texts(sent.state)).toEqual([]);
+    const failed = queueReduce(sent.state, { type: 'sendFailed' });
+    expect(texts(failed.state)).toEqual(['only message']);
+  });
+
   it('a failed send holds the rest of the queue', () => {
     let state = submit(EMPTY_QUEUE, 'one', 'running').state;
     state = queueReduce(state, { type: 'sendFailed' }).state;
-    expect(queueReduce(state, { type: 'status', previous: 'running', next: 'idle' }).send).toBeUndefined();
+    expect(
+      queueReduce(state, { type: 'status', previous: 'running', next: 'idle' }).send,
+    ).toBeUndefined();
   });
 
   it('resume releases the head when the session can take it', () => {
@@ -147,22 +209,64 @@ describe('queue: interrupt holds', () => {
     expect(texts(result.state)).toEqual(['two']);
   });
 
-  it('resume while still busy clears the hold without sending', () => {
+  it('resume while still busy changes nothing at all', () => {
+    // The control is disabled in this state; clearing the hold without sending
+    // would drop the explanation while the message stayed put.
     let state = submit(EMPTY_QUEUE, 'one', 'running').state;
     state = queueReduce(state, { type: 'interrupted' }).state;
     const result = queueReduce(state, { type: 'resume', status: 'running' });
     expect(result.send).toBeUndefined();
-    expect(result.state.held).toBe(false);
+    expect(result.state.held).toBe(true);
+    expect(texts(result.state)).toEqual(['one']);
   });
 
-  it('an explicit submit is a deliberate continuation and releases the hold', () => {
+  it('a submit while held sends only what was typed and keeps the hold', () => {
     let state = submit(EMPTY_QUEUE, 'one', 'running').state;
     state = queueReduce(state, { type: 'interrupted' }).state;
     const result = submit(state, 'two', 'idle');
-    // Order is preserved: the queued head goes first, not the new message.
+    expect(result.send).toBe('two');
+    expect(result.state.held).toBe(true);
+    expect(texts(result.state)).toEqual(['one']);
+  });
+
+  it('names the cause of the hold', () => {
+    const interrupted = queueReduce(submit(EMPTY_QUEUE, 'one', 'running').state, {
+      type: 'interrupted',
+    });
+    expect(interrupted.state.heldReason).toBe('interrupt');
+    const failed = queueReduce(submit(EMPTY_QUEUE, 'one', 'running').state, {
+      type: 'sendFailed',
+    });
+    expect(failed.state.heldReason).toBe('send-failed');
+  });
+});
+
+describe('queue: stranded after a terminal transition', () => {
+  // running -> done, running -> error, and running -> needs-input -> idle all
+  // leave items queued with no automatic drain, so the release control has to
+  // work in exactly those states.
+  for (const terminal of ['done', 'error'] as const) {
+    it(`releases on demand after running to ${terminal}`, () => {
+      let state = submit(EMPTY_QUEUE, 'one', 'running').state;
+      state = queueReduce(state, { type: 'status', previous: 'running', next: terminal }).state;
+      expect(state.held).toBe(false);
+      expect(canRelease(state, terminal)).toBe(true);
+      const result = queueReduce(state, { type: 'resume', status: terminal });
+      expect(result.send).toBe('one');
+    });
+  }
+
+  it('releases on demand after running to needs-input to idle', () => {
+    let state = submit(EMPTY_QUEUE, 'one', 'running').state;
+    state = queueReduce(state, {
+      type: 'status',
+      previous: 'running',
+      next: 'needs-input',
+    }).state;
+    state = queueReduce(state, { type: 'status', previous: 'needs-input', next: 'idle' }).state;
+    expect(texts(state)).toEqual(['one']);
+    const result = queueReduce(state, { type: 'resume', status: 'idle' });
     expect(result.send).toBe('one');
-    expect(result.state.held).toBe(false);
-    expect(texts(result.state)).toEqual(['two']);
   });
 });
 
@@ -191,12 +295,31 @@ describe('queue: editing', () => {
     expect(state.items[0]?.id).not.toBe(first);
   });
 
-  it('clear empties the queue but leaves the hold flag alone', () => {
+  it('clear drops the hold with the messages, leaving nothing latent', () => {
+    // A hold on an empty queue is invisible in the view, and would surprise
+    // whatever arrived next.
     let state = submit(EMPTY_QUEUE, 'one', 'running').state;
     state = queueReduce(state, { type: 'interrupted' }).state;
     const result = queueReduce(state, { type: 'clear' });
     expect(texts(result.state)).toEqual([]);
-    expect(result.state.held).toBe(true);
+    expect(result.state.held).toBe(false);
+    expect(result.state.heldReason).toBeUndefined();
+  });
+
+  it('removing the last held message drops the hold too', () => {
+    let state = submit(EMPTY_QUEUE, 'one', 'running').state;
+    state = queueReduce(state, { type: 'interrupted' }).state;
+    const result = queueReduce(state, { type: 'remove', id: state.items[0]!.id });
+    expect(result.state.held).toBe(false);
+  });
+
+  it('dismissing an unacknowledged send lets the queue release again', () => {
+    const sent = submit(EMPTY_QUEUE, 'one', 'idle');
+    const stuck = sent.state;
+    expect(canRelease(stuck, 'idle')).toBe(false);
+    const dismissed = queueReduce(stuck, { type: 'remove', id: stuck.inFlight!.id });
+    expect(dismissed.state.inFlight).toBeUndefined();
+    expect(canRelease(dismissed.state, 'idle')).toBe(true);
   });
 });
 

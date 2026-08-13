@@ -57,6 +57,23 @@ function setStatus(status: SessionStatus): void {
   dispatch({ type: 'session', session: { ...baseSession, status } });
 }
 
+/** A full turn: the send is acknowledged by running, then the turn yields. */
+function runAndYield(): void {
+  setStatus('running');
+  setStatus('idle');
+}
+
+function queueRows(container: HTMLElement): string[] {
+  return [...container.querySelectorAll('.message-queue-item')].map((r) => r.textContent ?? '');
+}
+
+/** Queue rows still waiting to be sent, i.e. everything but the in-flight one. */
+function pendingRows(container: HTMLElement): string[] {
+  return [...container.querySelectorAll('.message-queue-item:not(.sending)')].map((r) =>
+    (r.textContent ?? '').replace('✕', ''),
+  );
+}
+
 function sends(): string[] {
   return posted.filter((m) => m.type === 'send').map((m) => (m as { text: string }).text);
 }
@@ -110,6 +127,19 @@ describe('composer queueing', () => {
     setStatus('idle');
     expect(sends()).toEqual(['first queued', 'second queued']);
     expect(container.querySelector('.message-queue')).toBeNull();
+  });
+
+  it('shows the released message as sending until the session acknowledges it', () => {
+    const container = startRunning();
+    type(container, 'first queued');
+    type(container, 'second queued');
+    setStatus('idle');
+    // The head is out but unacknowledged, so it stays visible rather than
+    // vanishing from every surface at once.
+    expect(queueRows(container)[0]).toContain('sending…');
+    expect(queueRows(container)[0]).toContain('first queued');
+    setStatus('running');
+    expect(queueRows(container).some((r) => r.includes('sending…'))).toBe(false);
   });
 
   it('holds the queue after an interrupt', () => {
@@ -166,17 +196,88 @@ describe('composer queueing', () => {
     expect(sends()).toEqual([]);
   });
 
-  it('a failed send holds the rest of the queue', () => {
+  it('a failed send keeps the message and holds the rest of the queue', () => {
+    const container = startRunning();
+    type(container, 'alpha');
+    type(container, 'beta');
+    setStatus('idle');
+    expect(sends()).toEqual(['alpha']);
+    dispatch({ type: 'sendFailed', message: 'daemon unreachable' });
+    // alpha left the textarea and the daemon refused it, so the queue is the
+    // only place it can still exist.
+    expect(pendingRows(container)).toEqual(['alpha', 'beta']);
+    runAndYield();
+    expect(sends()).toEqual(['alpha']);
+    expect(container.querySelector('.message-queue-held')).not.toBeNull();
+  });
+
+  it('says which cause put the queue on hold', () => {
     const container = startRunning();
     type(container, 'one');
-    type(container, 'two');
-    setStatus('idle');
-    expect(sends()).toEqual(['one']);
     dispatch({ type: 'sendFailed', message: 'daemon unreachable' });
-    setStatus('running');
-    setStatus('idle');
-    expect(sends()).toEqual(['one']);
+    expect(container.querySelector('.message-queue-held')?.textContent).toBe(
+      'held after a failed send',
+    );
+  });
+
+  it('a stranded queue keeps a working release control', () => {
+    // running -> done never produces a turn yield, so without this control the
+    // messages would sit there with only Remove and Clear all.
+    const container = startRunning();
+    type(container, 'stranded');
+    setStatus('done');
+    expect(sends()).toEqual([]);
+    const resume = container.querySelector('.message-queue-resume') as HTMLButtonElement;
+    expect(resume.disabled).toBe(false);
+    fireEvent.click(resume);
+    expect(sends()).toEqual(['stranded']);
+  });
+
+  it('disables the release control while the session is busy', () => {
+    const container = startRunning();
+    type(container, 'one');
+    const resume = container.querySelector('.message-queue-resume') as HTMLButtonElement;
+    expect(resume.disabled).toBe(true);
+    fireEvent.click(resume);
+    expect(sends()).toEqual([]);
+    // And the hold explanation is still there afterwards, not silently dropped.
+    fireEvent.click(container.querySelector('.composer-button.interrupt')!);
+    fireEvent.click(container.querySelector('.message-queue-resume')!);
     expect(container.querySelector('.message-queue-held')).not.toBeNull();
+  });
+
+  it('sends what was typed, never a queued message in its place', () => {
+    const container = startRunning();
+    type(container, 'queued earlier');
+    setStatus('done');
+    type(container, 'typed just now');
+    expect(sends()).toEqual(['typed just now']);
+    expect(pendingRows(container)).toEqual(['queued earlier']);
+  });
+
+  it('does not start several turns from a burst of returns on an idle session', () => {
+    const container = startRunning('idle');
+    type(container, 'one');
+    type(container, 'two');
+    type(container, 'three');
+    expect(sends()).toEqual(['one']);
+    expect(pendingRows(container)).toEqual(['two', 'three']);
+    runAndYield();
+    expect(sends()).toEqual(['one', 'two']);
+  });
+
+  it('treats a resubscribe snapshot as a restatement, not a turn yield', () => {
+    // The extension re-posts a snapshot to every panel after a daemon
+    // reconnect. Reading that as running -> idle would send a message the user
+    // never released, into a session the send path would silently resume.
+    const container = startRunning();
+    type(container, 'queued while running');
+    dispatch({ type: 'snapshot', session: { ...baseSession, status: 'idle' }, items: [] });
+    expect(sends()).toEqual([]);
+    expect(pendingRows(container)).toEqual(['queued while running']);
+    // A real transition from the restated status still drains.
+    runAndYield();
+    expect(sends()).toEqual(['queued while running']);
   });
 });
 

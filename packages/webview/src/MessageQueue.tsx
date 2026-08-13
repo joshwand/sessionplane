@@ -1,15 +1,29 @@
-// The queued-messages stack shown above the composer while a turn is in flight.
-// Numbered in send order, each row removable, with a clear-all; when the queue
-// is holding after an interrupt it says so and offers to continue.
+// The queued-messages stack shown above the composer. Numbered in send order,
+// each row removable, with a clear-all and an explicit release control so a
+// queue is never stranded with no way out.
 
-import type { QueuedMessage } from './queue.js';
+import type { HoldReason, QueuedMessage } from './queue.js';
 
 /** Cap on the preview of a queued message before it is elided. */
 const PREVIEW_MAX_CHARS = 160;
 
+/** Why the queue is holding, in the user's terms. */
+const HOLD_REASON_TEXT: Record<HoldReason, string> = {
+  interrupt: 'held after interrupt',
+  'send-failed': 'held after a failed send',
+};
+
+/** Why the release control is unavailable, when it is. */
+const RELEASE_BLOCKED_TITLE = 'The session is busy; the queue releases when the turn yields.';
+
 export interface MessageQueueProps {
   items: QueuedMessage[];
+  /** Sent but not yet acknowledged; shown so a message is never invisible. */
+  inFlight: QueuedMessage | undefined;
   held: boolean;
+  heldReason: HoldReason | undefined;
+  /** Whether the session can take a message right now. */
+  canSend: boolean;
   onRemove: (id: string) => void;
   onClear: () => void;
   onResume: () => void;
@@ -22,36 +36,57 @@ export function queuePreview(text: string): string {
     : oneLine;
 }
 
+export function holdText(reason: HoldReason | undefined): string {
+  return reason === undefined ? 'held' : HOLD_REASON_TEXT[reason];
+}
+
 export function MessageQueue(props: MessageQueueProps): JSX.Element | null {
+  // An ordinary send is in flight for a moment too, and boxing it up as
+  // "Queued · 1" would be both noisy and wrong. The stack appears only when
+  // something is actually waiting — and then it shows the in-flight message as
+  // well, so a send the session never acknowledged is visible and dismissable
+  // rather than silently freezing the queue.
   if (props.items.length === 0) return null;
+  const rows = props.inFlight === undefined ? props.items : [props.inFlight, ...props.items];
   return (
     <div className="message-queue" role="region" aria-label="Queued messages">
       <div className="message-queue-header">
-        <span>Queued · {props.items.length}</span>
-        {props.held && <span className="message-queue-held">held after interrupt</span>}
-        {props.held && (
-          <button type="button" className="message-queue-resume" onClick={props.onResume}>
-            Send next
-          </button>
-        )}
+        <span>Queued · {rows.length}</span>
+        {props.held && <span className="message-queue-held">{holdText(props.heldReason)}</span>}
+        {/* Always offered, because a queue can be left full with no automatic
+            drain coming: the turn can end in done, error, or a needs-input
+            detour that never returns through a yield. */}
+        <button
+          type="button"
+          className="message-queue-resume"
+          disabled={!props.canSend}
+          title={props.canSend ? undefined : RELEASE_BLOCKED_TITLE}
+          onClick={props.onResume}
+        >
+          Send next
+        </button>
         <button type="button" className="message-queue-clear" onClick={props.onClear}>
           Clear all
         </button>
       </div>
       <ol className="message-queue-list">
-        {props.items.map((item) => (
-          <li key={item.id} className="message-queue-item">
-            <span className="message-queue-text">{queuePreview(item.text)}</span>
-            <button
-              type="button"
-              className="message-queue-remove"
-              aria-label={`Remove queued message: ${queuePreview(item.text)}`}
-              onClick={() => props.onRemove(item.id)}
-            >
-              ✕
-            </button>
-          </li>
-        ))}
+        {rows.map((item) => {
+          const sending = item.id === props.inFlight?.id;
+          return (
+            <li key={item.id} className={`message-queue-item${sending ? ' sending' : ''}`}>
+              <span className="message-queue-text">{queuePreview(item.text)}</span>
+              {sending && <span className="message-queue-sending">sending…</span>}
+              <button
+                type="button"
+                className="message-queue-remove"
+                aria-label={`Remove queued message: ${queuePreview(item.text)}`}
+                onClick={() => props.onRemove(item.id)}
+              >
+                ✕
+              </button>
+            </li>
+          );
+        })}
       </ol>
     </div>
   );

@@ -15,7 +15,7 @@
 // waiting on Keep exist (D12), they become an additional term in that count and
 // a row in this same list.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { PermissionCard, parseQuestions, type PermissionRequestState } from './permissions.js';
 
@@ -67,30 +67,53 @@ export function activeRequest(
 export function BlockingBar(props: BlockingBarProps): JSX.Element | null {
   const [chosenId, setChosenId] = useState<string | undefined>();
 
+  // The bar stays mounted through empty periods, so a choice would otherwise
+  // outlive the prompts it referred to and could match a later reused id.
+  const pending = props.requests.length;
+  useEffect(() => {
+    if (pending === 0) setChosenId(undefined);
+  }, [pending]);
+
   if (props.requests.length === 0) return null;
   const active = activeRequest(props.requests, chosenId);
   if (active === undefined) return null;
-  const waiting = props.requests.filter((r) => r.requestId !== active.requestId);
 
   return (
     <div className="blocking-bar" role="region" aria-label="Waiting on you">
       <div className="blocking-bar-header">{blockingHeaderText(props.requests.length)}</div>
+      {/* Every card stays mounted. Unmounting the one being peeked away from
+          would discard a half-typed AskUserQuestion answer, so the inactive
+          ones are hidden rather than removed. */}
       <div className="blocking-bar-body">
-        <PermissionCard key={active.requestId} request={active} />
+        {props.requests.map((request) => {
+          const isActive = request.requestId === active.requestId;
+          return (
+            <div
+              key={request.requestId}
+              hidden={!isActive}
+              data-active={isActive}
+              className="blocking-bar-card"
+            >
+              <PermissionCard request={request} />
+            </div>
+          );
+        })}
       </div>
-      {waiting.length > 0 && (
+      {props.requests.length > 1 && (
         <ul className="blocking-waiting">
-          {waiting.map((request) => (
-            <li key={request.requestId}>
-              <button
-                type="button"
-                className="blocking-waiting-row"
-                onClick={() => setChosenId(request.requestId)}
-              >
-                {promptSummary(request)}
-              </button>
-            </li>
-          ))}
+          {props.requests
+            .filter((r) => r.requestId !== active.requestId)
+            .map((request) => (
+              <li key={request.requestId}>
+                <button
+                  type="button"
+                  className="blocking-waiting-row"
+                  onClick={() => setChosenId(request.requestId)}
+                >
+                  {promptSummary(request)}
+                </button>
+              </li>
+            ))}
         </ul>
       )}
     </div>

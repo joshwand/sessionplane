@@ -20,7 +20,7 @@ import { Markdown } from './markdown.js';
 import { MessageQueue } from './MessageQueue.js';
 import { SettingsPanel } from './SettingsPanel.js';
 import { type PermissionRequestState } from './permissions.js';
-import { EMPTY_QUEUE, isBlocked, queueReduce, type QueueEvent, type QueueState } from './queue.js';
+import { EMPTY_QUEUE, canRelease, queueReduce, type QueueEvent, type QueueState } from './queue.js';
 
 /** Within this distance of the bottom, the view stays pinned as content grows. */
 const STICK_TO_BOTTOM_THRESHOLD_PX = 60;
@@ -87,12 +87,24 @@ export function App(): JSX.Element {
     [applyQueueEvent],
   );
 
+  /**
+   * Adopts a status without telling the queue a transition happened. A snapshot
+   * restates the session — the extension re-posts one for every subscriber
+   * after a daemon reconnect — and a restatement that happens to read 'idle'
+   * after a 'running' one is not a turn that yielded. Feeding it to the queue
+   * would release a message the user never asked to send, into a session the
+   * send path would silently resume.
+   */
+  const resetStatus = useCallback((next: Session['status']) => {
+    statusRef.current = next;
+  }, []);
+
   useEffect(() => {
     const dispose = onHostMessage((message) => {
       switch (message.type) {
         case 'snapshot':
           setSession(message.session);
-          noteStatus(message.session.status);
+          resetStatus(message.session.status);
           setItems(message.items);
           setEarlierCursor(message.earlier?.cursor);
           setLoadingEarlier(false);
@@ -144,10 +156,21 @@ export function App(): JSX.Element {
           });
           break;
         case 'permission':
-          setPermissions((prev) => [
-            ...prev.filter((p) => p.requestId !== message.requestId),
-            { requestId: message.requestId, toolName: message.toolName, input: message.input },
-          ]);
+          setPermissions((prev) => {
+            const incoming: PermissionRequestState = {
+              requestId: message.requestId,
+              toolName: message.toolName,
+              input: message.input,
+            };
+            // A re-delivered request keeps its place in the queue. Moving it to
+            // the end would change which card the blocking bar expands, and a
+            // card can swap under a cursor already travelling towards Allow.
+            const at = prev.findIndex((p) => p.requestId === message.requestId);
+            if (at < 0) return [...prev, incoming];
+            const next = [...prev];
+            next[at] = incoming;
+            return next;
+          });
           break;
         case 'permissionResolved':
           setPermissions((prev) => prev.filter((p) => p.requestId !== message.requestId));
@@ -188,7 +211,7 @@ export function App(): JSX.Element {
     });
     vscodeApi().postMessage({ type: 'ready' });
     return dispose;
-  }, [applyQueueEvent, noteStatus]);
+  }, [applyQueueEvent, noteStatus, resetStatus]);
 
   const rowCount = items.length + (live !== undefined ? 1 : 0);
   // Offset of the virtualized list within the scroller's content: the
@@ -338,10 +361,19 @@ export function App(): JSX.Element {
         )}
         <MessageQueue
           items={queue.items}
+          inFlight={queue.inFlight}
           held={queue.held}
+          heldReason={queue.heldReason}
+          // Rendering reads render state; the handlers below read statusRef.
+          // The two are written from the same host message before React
+          // re-renders, so they agree — the ref exists for the message
+          // listener, whose closure is registered once and would go stale.
+          canSend={canRelease(queue, session?.status)}
           onRemove={(id) => applyQueueEvent({ type: 'remove', id })}
           onClear={() => applyQueueEvent({ type: 'clear' })}
-          onResume={() => applyQueueEvent({ type: 'resume', status: session?.status })}
+          // Status comes from the ref, the same value the host-message handler
+          // reduces against; the render closure's copy can be a beat behind.
+          onResume={() => applyQueueEvent({ type: 'resume', status: statusRef.current })}
         />
         <ComposerToolbar
           session={session}
@@ -369,7 +401,7 @@ export function App(): JSX.Element {
         />
         <Composer
           running={running === true}
-          busy={isBlocked(session?.status)}
+          busy={!canRelease(queue, session?.status)}
           disabled={session === undefined}
           placeholder={
             session?.liveness === 'attached'
@@ -379,7 +411,9 @@ export function App(): JSX.Element {
           commands={commands}
           fileSuggestions={fileSuggestions}
           onQueryFiles={(query) => vscodeApi().postMessage({ type: 'queryFiles', query })}
-          onSend={(text) => applyQueueEvent({ type: 'submit', text, status: session?.status })}
+          onSend={(text) =>
+            applyQueueEvent({ type: 'submit', text, status: statusRef.current })
+          }
           onInterrupt={() => {
             // The user stopped the turn on purpose; the queue holds rather than
             // flushing into the session they just interrupted.
