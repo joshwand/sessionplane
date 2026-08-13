@@ -2,19 +2,38 @@
 // extension host. Only the members chat-panel.ts touches at import time are
 // here; anything a test actually drives is passed in as a fake instead.
 
+/**
+ * Mutable stand-ins a test can point at its own fakes. The extension host
+ * members are read through this object at call time, so a test can set
+ * `window.activeTextEditor` or `workspace.workspaceFolders` before driving the
+ * code under test and reset it afterwards.
+ */
 export const window = {
   createWebviewPanel: () => {
     throw new Error('createWebviewPanel is not available outside the extension host');
   },
   showInformationMessage: () => Promise.resolve(undefined),
-  showWarningMessage: () => Promise.resolve(undefined),
+  showWarningMessage: (message: string) => {
+    window.warnings.push(message);
+    return Promise.resolve(undefined);
+  },
   showTextDocument: () => Promise.resolve(undefined),
+  /** Messages showWarningMessage was called with, in order. */
+  warnings: [] as string[],
+  activeTextEditor: undefined as unknown,
+  onDidChangeActiveTextEditor: (_listener: (editor: unknown) => void) => ({
+    dispose: () => undefined,
+  }),
 };
 
 export const workspace = {
-  findFiles: () => Promise.resolve([]),
+  findFiles: (_include: unknown, _exclude?: unknown, _maxResults?: number) =>
+    Promise.resolve([] as { fsPath: string }[]),
   openTextDocument: () => Promise.resolve(undefined),
-  workspaceFolders: undefined,
+  workspaceFolders: undefined as unknown,
+  getConfiguration: (_section: string) => ({ get: (_key: string) => undefined as unknown }),
+  asRelativePath: (target: unknown, _includeWorkspaceFolder?: boolean): string =>
+    typeof target === 'string' ? target : String((target as { fsPath?: string }).fsPath),
 };
 
 export const ViewColumn = { Active: -1 } as const;

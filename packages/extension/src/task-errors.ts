@@ -1,6 +1,6 @@
-// Wording for the two delegated-task RPCs that can fail in ways the user has
-// to act on differently. Kept free of the vscode module so it can be unit
-// tested; chat-panel.ts posts whatever these return straight to the webview.
+// Wording for the RPCs that can fail in ways the user has to act on
+// differently. Kept free of the vscode module so it can be unit tested;
+// chat-panel.ts posts whatever these return straight to the webview.
 
 import { RpcErrorCodes } from '@vsagent/protocol';
 
@@ -45,6 +45,17 @@ const SUBAGENT_TRANSCRIPT_BAD_REQUEST =
 /** Anything else. The raw failure goes to the log, not into the panel. */
 const SUBAGENT_TRANSCRIPT_FAILED =
   'Could not read the subagent transcript. The vsagent log has the details.';
+
+/**
+ * A send the daemon refused before it reached a runner. The only refusal it
+ * raises with these arguments is a bad attachment, and its message names the
+ * offending one by index, so it is repeated verbatim rather than summarized.
+ */
+const SEND_REJECTED_PREFIX = 'That message was not sent.';
+
+/** A send that arrived with no runner behind the session. */
+const SEND_NO_RUNNER =
+  'This session has no running agent, so the message was not sent. Try again to restart it.';
 
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
 function errorMessage(error: unknown): string {
@@ -99,5 +110,25 @@ export function subagentTranscriptFailureMessage(error: unknown): string {
       return SUBAGENT_TRANSCRIPT_UNSUPPORTED_DAEMON;
     default:
       return SUBAGENT_TRANSCRIPT_FAILED;
+  }
+}
+
+/**
+ * What to tell the user about a failed `sessions.send`.
+ *
+ * InvalidParams is the attachment path: the daemon validates every attachment
+ * before the runner sees it and refuses the whole turn on the first bad one,
+ * naming it as "attachment 2: ..." so a composer holding several chips can
+ * point at the right one. That wording is passed through untouched, since
+ * nothing this side knows about the payload could improve on it.
+ */
+export function sendFailureMessage(error: unknown): string {
+  switch (rpcCode(error)) {
+    case RpcErrorCodes.InvalidParams:
+      return `${SEND_REJECTED_PREFIX} ${errorMessage(error)}`;
+    case RpcErrorCodes.NotAttached:
+      return SEND_NO_RUNNER;
+    default:
+      return `Could not send the message: ${errorMessage(error)}`;
   }
 }

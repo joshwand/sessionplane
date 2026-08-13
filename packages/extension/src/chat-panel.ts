@@ -4,16 +4,35 @@
 
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { basename, join } from 'node:path';
 
 import * as vscode from 'vscode';
 
-import type { ChainSummary, ChatItem, Session } from '@vsagent/protocol';
+import type { Attachment, ChainSummary, ChatItem, Session } from '@vsagent/protocol';
 import { RpcErrorCodes } from '@vsagent/protocol';
 
 import { DaemonRpcError, type DaemonClient } from './daemon-client.js';
+import {
+  ActiveEditorTracker,
+  selectionAttachment,
+  selectionLines,
+  type CapturedRange,
+  type SelectionCapture,
+} from './editor-selection.js';
 import { openFileHistoryDiff } from './file-history-diff.js';
-import { stopTaskFailureMessage, subagentTranscriptFailureMessage } from './task-errors.js';
+import {
+  FILE_SEARCH_CANDIDATE_LIMIT,
+  FILE_SEARCH_LIMIT,
+  excludeGlob,
+  fileSearchGlob,
+  rankFileMatches,
+  type FileCandidate,
+} from './file-search.js';
+import {
+  sendFailureMessage,
+  stopTaskFailureMessage,
+  subagentTranscriptFailureMessage,
+} from './task-errors.js';
 
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
 function errorMessage(error: unknown): string {
@@ -24,9 +43,19 @@ function errorMessage(error: unknown): string {
 const OUTDATED_DAEMON_SETTINGS_MESSAGE =
   'This daemon does not support reading settings yet. Restart the daemon to pick up the update.';
 
+/** Shown when the @-mention picker asks for files with no folder open. */
+const NO_WORKSPACE_MESSAGE =
+  'No folder is open in this window, so there are no workspace files to mention.';
+
+/** Shown when the attach-selection command runs with no chat panel to attach to. */
+const NO_CHAT_PANEL_MESSAGE = 'Open an agent chat first, then attach the selection to it.';
+
+/** Settings sections whose exclude globs the file picker honors. */
+const EXCLUDE_SETTING_SECTIONS = ['files', 'search'] as const;
+
 type ViewMessage =
   | { type: 'ready' }
-  | { type: 'send'; text: string }
+  | { type: 'send'; text: string; attachments?: Attachment[] }
   | { type: 'interrupt' }
   | {
       type: 'respondPermission';
@@ -36,6 +65,7 @@ type ViewMessage =
       message?: string;
     }
   | { type: 'queryFiles'; query: string }
+  | { type: 'captureSelection' }
   | { type: 'openFile'; path: string; line?: number }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
@@ -51,6 +81,9 @@ export class ChatPanels {
   private readonly resumed = new Set<string>();
   /** Sessions whose last posted models list was empty; refetched once attached. */
   private readonly emptyModelLists = new Set<string>();
+  /** Session whose panel was last focused, for commands that target "the chat". */
+  private lastFocusedSessionId: string | undefined;
+  private readonly editors = new ActiveEditorTracker();
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -204,9 +237,14 @@ export class ChatPanels {
       },
     );
     this.panels.set(sessionId, panel);
+    this.lastFocusedSessionId = sessionId;
+    panel.onDidChangeViewState(() => {
+      if (panel.active) this.lastFocusedSessionId = sessionId;
+    });
     panel.onDidDispose(() => {
       this.panels.delete(sessionId);
       this.emptyModelLists.delete(sessionId);
+      if (this.lastFocusedSessionId === sessionId) this.lastFocusedSessionId = undefined;
       void this.client.call('sessions.unsubscribe', { sessionId }).catch(() => undefined);
     });
 
@@ -227,7 +265,7 @@ export class ChatPanels {
         await this.subscribe(sessionId, panel);
         break;
       case 'send':
-        await this.send(sessionId, panel, message.text);
+        await this.send(sessionId, panel, message.text, message.attachments);
         break;
       case 'interrupt':
         await this.client
@@ -251,6 +289,9 @@ export class ChatPanels {
       }
       case 'queryFiles':
         await this.queryFiles(panel, message.query);
+        break;
+      case 'captureSelection':
+        this.postSelection(panel);
         break;
       case 'openFile':
         await this.openFile(message.path, message.line);
@@ -450,18 +491,43 @@ export class ChatPanels {
     }
   }
 
+  /**
+   * Send one user turn, with whatever the composer attached to it.
+   *
+   * The daemon validates attachments before any runner sees them and refuses
+   * the whole turn on the first bad one, so a failure here means nothing was
+   * sent and the composer still owns the text. Its per-index wording is
+   * carried back untouched. On success the turn's token estimate is posted
+   * when the daemon returned one, which it does only when attachments rode
+   * along.
+   */
   private async send(
     sessionId: string,
     panel: vscode.WebviewPanel,
     text: string,
+    attachments?: readonly Attachment[],
   ): Promise<void> {
     try {
       await this.ensureResumed(sessionId);
-      await this.client.call('sessions.send', { sessionId, text });
+      const params: { sessionId: string; text: string; attachments?: Attachment[] } = {
+        sessionId,
+        text,
+      };
+      if (attachments !== undefined && attachments.length > 0) {
+        params.attachments = [...attachments];
+      }
+      const result = await this.client.call('sessions.send', params);
+      if (result.attachedTokens !== undefined) {
+        void panel.webview.postMessage({
+          type: 'attachedTokens',
+          tokens: result.attachedTokens.tokens,
+          partial: result.attachedTokens.partial,
+        });
+      }
     } catch (error) {
       this.resumed.delete(sessionId);
       this.log(`send failed for ${sessionId}: ${String(error)}`);
-      void panel.webview.postMessage({ type: 'sendFailed', message: String(error) });
+      void panel.webview.postMessage({ type: 'sendFailed', message: sendFailureMessage(error) });
     }
   }
 
@@ -488,19 +554,159 @@ export class ChatPanels {
     }
   }
 
+  /**
+   * Answer the @-mention picker's file query.
+   *
+   * The glob can only narrow on the file name, so a generous candidate set is
+   * fetched and ranked here against the whole relative path; the answer says
+   * both how many it kept and whether it dropped any. In a multi-root
+   * workspace the relative path is prefixed with its folder's name, since the
+   * same relative path can exist under more than one root.
+   */
   private async queryFiles(panel: vscode.WebviewPanel, query: string): Promise<void> {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (folders.length === 0) {
+      void panel.webview.postMessage({
+        type: 'fileSuggestions',
+        query,
+        files: [],
+        truncated: false,
+        limit: FILE_SEARCH_LIMIT,
+        notice: NO_WORKSPACE_MESSAGE,
+      });
+      return;
+    }
     try {
-      const pattern = query.length > 0 ? `**/*${query}*` : '**/*';
-      const uris = await vscode.workspace.findFiles(pattern, '**/node_modules/**', 50);
-      const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-      const files = uris.map((uri) => ({
+      const exclude = excludeGlob(
+        ...EXCLUDE_SETTING_SECTIONS.map(
+          (section) =>
+            vscode.workspace.getConfiguration(section).get<Record<string, unknown>>('exclude') ?? {},
+        ),
+      );
+      const uris = await vscode.workspace.findFiles(
+        fileSearchGlob(query),
+        exclude,
+        FILE_SEARCH_CANDIDATE_LIMIT,
+      );
+      const multiRoot = folders.length > 1;
+      const candidates: FileCandidate[] = uris.map((uri) => ({
         path: uri.fsPath,
-        relative: root !== undefined ? relative(root, uri.fsPath) : uri.fsPath,
+        relative: vscode.workspace.asRelativePath(uri, multiRoot),
       }));
-      void panel.webview.postMessage({ type: 'fileSuggestions', query, files });
+      const result = rankFileMatches(candidates, query, {
+        limit: FILE_SEARCH_LIMIT,
+        candidatesTruncated: uris.length >= FILE_SEARCH_CANDIDATE_LIMIT,
+      });
+      void panel.webview.postMessage({
+        type: 'fileSuggestions',
+        query,
+        files: result.files,
+        truncated: result.truncated,
+        limit: result.limit,
+      });
     } catch (error) {
       this.log(`file query failed: ${String(error)}`);
+      void panel.webview.postMessage({
+        type: 'fileSuggestions',
+        query,
+        files: [],
+        truncated: false,
+        limit: FILE_SEARCH_LIMIT,
+        notice: `Could not search the workspace: ${errorMessage(error)}`,
+      });
     }
+  }
+
+  /**
+   * Capture the active editor's selection as a text attachment.
+   *
+   * An empty selection captures the whole file: a cursor sitting in a document
+   * with nothing selected means the file itself, and refusing would leave the
+   * user with nothing to do but select all by hand. The answer says which
+   * happened so the chip can be labelled honestly.
+   *
+   * Only the primary selection is taken. VS Code allows several at once, but a
+   * multi-cursor capture would have to invent an order and a set of separators
+   * for the text, and the label could no longer name one line range.
+   */
+  captureSelection(): SelectionCapture {
+    const editor = this.editors.current();
+    if (editor === undefined) return selectionAttachment(undefined);
+    const { document, selection } = editor;
+    const wholeFile = selection.isEmpty;
+    const text = wholeFile ? document.getText() : document.getText(selection);
+    const lines = wholeFile
+      ? { startLine: 1, endLine: document.lineCount }
+      : selectionLines(selection.start.line, selection.end.line, selection.end.character);
+    const range: CapturedRange = {
+      text,
+      startLine: lines.startLine,
+      endLine: lines.endLine,
+      label: this.documentLabel(document),
+      wholeFile,
+    };
+    return selectionAttachment(range);
+  }
+
+  /**
+   * How the attachment names the document.
+   *
+   * A file inside the workspace is named by its workspace-relative path. An
+   * untitled buffer or a non-file scheme has no such path — asRelativePath
+   * hands those back unchanged, which for an untitled document is the URI's
+   * path (its editor tab name) and for anything else could be an absolute one,
+   * so those fall back to the last path segment. The text is self-contained
+   * either way, so an unsaved buffer is still worth attaching; only its name
+   * is less precise.
+   */
+  private documentLabel(document: vscode.TextDocument): string {
+    if (document.uri.scheme === 'file') {
+      const multiRoot = (vscode.workspace.workspaceFolders ?? []).length > 1;
+      return vscode.workspace.asRelativePath(document.uri, multiRoot);
+    }
+    return basename(document.uri.path) || document.uri.toString();
+  }
+
+  /** Answer a composer's captureSelection with the attachment or the reason there is none. */
+  private postSelection(panel: vscode.WebviewPanel): void {
+    const capture = this.captureSelection();
+    if (capture.ok) {
+      void panel.webview.postMessage({
+        type: 'selectionAttachment',
+        attachment: capture.attachment,
+        wholeFile: capture.wholeFile,
+      });
+      return;
+    }
+    void panel.webview.postMessage({
+      type: 'selectionAttachmentError',
+      message: capture.message,
+    });
+  }
+
+  /**
+   * Attach the editor's selection to the chat the user last had focused, for
+   * the command palette and editor context menu. The panel is revealed without
+   * taking focus, so the editor keeps it and a second selection can follow.
+   */
+  attachSelectionToChat(): void {
+    const sessionId = this.lastFocusedSessionId;
+    const panel = sessionId === undefined ? undefined : this.panels.get(sessionId);
+    if (panel === undefined) {
+      void vscode.window.showWarningMessage(NO_CHAT_PANEL_MESSAGE);
+      return;
+    }
+    const capture = this.captureSelection();
+    if (!capture.ok) {
+      void vscode.window.showWarningMessage(capture.message);
+      return;
+    }
+    panel.reveal(panel.viewColumn, true);
+    void panel.webview.postMessage({
+      type: 'selectionAttachment',
+      attachment: capture.attachment,
+      wholeFile: capture.wholeFile,
+    });
   }
 
   private async openDiff(
@@ -563,5 +769,6 @@ export class ChatPanels {
   disposeAll(): void {
     for (const panel of this.panels.values()) panel.dispose();
     this.panels.clear();
+    this.editors.dispose();
   }
 }

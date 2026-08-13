@@ -6,7 +6,11 @@ import { describe, expect, it } from 'vitest';
 import { RpcErrorCodes } from '@vsagent/protocol';
 
 import { DaemonRpcError } from '../src/daemon-client.js';
-import { stopTaskFailureMessage, subagentTranscriptFailureMessage } from '../src/task-errors.js';
+import {
+  sendFailureMessage,
+  stopTaskFailureMessage,
+  subagentTranscriptFailureMessage,
+} from '../src/task-errors.js';
 
 describe('stopTaskFailureMessage', () => {
   it('says the task already finished when the daemon has no live task under that id', () => {
@@ -106,5 +110,31 @@ describe('subagentTranscriptFailureMessage', () => {
     );
     expect(message).toBe('Could not read the subagent transcript. The vsagent log has the details.');
     expect(subagentTranscriptFailureMessage(new Error('socket hang up'))).toBe(message);
+  });
+});
+
+describe('sendFailureMessage', () => {
+  it('repeats the daemon wording for a refused attachment, index and all', () => {
+    const message = sendFailureMessage(
+      new DaemonRpcError(
+        RpcErrorCodes.InvalidParams,
+        'attachment 2: 6291456 bytes exceeds the 5242880-byte per-attachment limit',
+      ),
+    );
+    expect(message).toBe(
+      'That message was not sent. attachment 2: 6291456 bytes exceeds the 5242880-byte per-attachment limit',
+    );
+  });
+
+  it('says the message never left when the session has no runner', () => {
+    expect(sendFailureMessage(new DaemonRpcError(RpcErrorCodes.NotAttached, 'no runner'))).toBe(
+      'This session has no running agent, so the message was not sent. Try again to restart it.',
+    );
+  });
+
+  it('reports anything else with the underlying failure', () => {
+    expect(sendFailureMessage(new Error('socket hang up'))).toBe(
+      'Could not send the message: socket hang up',
+    );
   });
 });

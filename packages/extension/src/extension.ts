@@ -288,6 +288,13 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('vsagent.openChat', (sessionId: string) => {
       void panels?.open(sessionId);
     }),
+    vscode.commands.registerCommand('vsagent.attachSelection', () => {
+      if (panels === undefined) {
+        void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
+        return;
+      }
+      panels.attachSelectionToChat();
+    }),
     vscode.commands.registerCommand('vsagent.revealTranscript', async (node: unknown) => {
       const session = (node as { session?: { transcriptPath?: string } })?.session;
       if (session?.transcriptPath !== undefined) {

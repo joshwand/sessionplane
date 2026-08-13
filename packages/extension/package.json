@@ -49,6 +49,10 @@
         "title": "vsagent: Recent Activity..."
       },
       {
+        "command": "vsagent.attachSelection",
+        "title": "vsagent: Attach Editor Selection to Chat"
+      },
+      {
         "command": "vsagent.revealTranscript",
         "title": "Reveal Transcript"
       },
@@ -104,6 +108,13 @@
           "command": "vsagent.refreshSessions",
           "when": "view == vsagent.sessions",
           "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "vsagent.attachSelection",
+          "when": "editorTextFocus",
+          "group": "9_cutcopypaste"
         }
       ],
       "view/item/context": [

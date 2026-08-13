@@ -1,0 +1,96 @@
+// Turning a captured editor range into a text attachment: the label the model
+// sees, and the cases where there is nothing worth attaching.
+
+import { describe, expect, it } from 'vitest';
+
+import { MAX_ATTACHMENT_BYTES } from '@vsagent/protocol';
+
+import {
+  EMPTY_FILE_MESSAGE,
+  EMPTY_SELECTION_MESSAGE,
+  NO_ACTIVE_EDITOR_MESSAGE,
+  selectionAttachment,
+  selectionLines,
+  type CapturedRange,
+} from '../src/editor-selection.js';
+
+const RANGE: CapturedRange = {
+  text: 'const answer = 42;',
+  startLine: 10,
+  endLine: 12,
+  label: 'src/answer.ts',
+  wholeFile: false,
+};
+
+describe('the line numbers a selection is labelled with', () => {
+  it('counts from one', () => {
+    expect(selectionLines(0, 0, 5)).toEqual({ startLine: 1, endLine: 1 });
+  });
+
+  it('drops a trailing line whose text the selection does not reach into', () => {
+    // Dragging to the start of line 13 (0-based 12) selects through line 12.
+    expect(selectionLines(9, 12, 0)).toEqual({ startLine: 10, endLine: 12 });
+  });
+
+  it('keeps a single line selected from its start', () => {
+    expect(selectionLines(4, 4, 0)).toEqual({ startLine: 5, endLine: 5 });
+  });
+});
+
+describe('building the attachment', () => {
+  it('names the document and the lines it came from', () => {
+    const capture = selectionAttachment(RANGE);
+    expect(capture).toEqual({
+      ok: true,
+      wholeFile: false,
+      attachment: { kind: 'text', text: 'const answer = 42;', name: 'src/answer.ts:10-12' },
+    });
+  });
+
+  it('says so when the whole file was captured', () => {
+    const capture = selectionAttachment({ ...RANGE, wholeFile: true, startLine: 1, endLine: 40 });
+    expect(capture).toEqual({
+      ok: true,
+      wholeFile: true,
+      attachment: { kind: 'text', text: 'const answer = 42;', name: 'src/answer.ts:1-40' },
+    });
+  });
+
+  it('refuses when there is no editor to capture from', () => {
+    expect(selectionAttachment(undefined)).toEqual({
+      ok: false,
+      message: NO_ACTIVE_EDITOR_MESSAGE,
+    });
+  });
+
+  it('refuses a selection of nothing but whitespace', () => {
+    expect(selectionAttachment({ ...RANGE, text: '   \n\t' })).toEqual({
+      ok: false,
+      message: EMPTY_SELECTION_MESSAGE,
+    });
+  });
+
+  it('refuses an empty file, and says file rather than selection', () => {
+    expect(selectionAttachment({ ...RANGE, text: '', wholeFile: true })).toEqual({
+      ok: false,
+      message: EMPTY_FILE_MESSAGE,
+    });
+  });
+
+  it('refuses an oversized range rather than truncating it, and reports both numbers', () => {
+    const text = 'x'.repeat(MAX_ATTACHMENT_BYTES + 1);
+    const capture = selectionAttachment({ ...RANGE, text });
+    expect(capture.ok).toBe(false);
+    if (capture.ok) return;
+    expect(capture.message).toContain(String(MAX_ATTACHMENT_BYTES + 1));
+    expect(capture.message).toContain(String(MAX_ATTACHMENT_BYTES));
+    expect(capture.message).toContain('That selection is');
+  });
+
+  it('measures the ceiling in bytes, not characters', () => {
+    // Three bytes each, so this is over the limit while its length is not.
+    const text = 'あ'.repeat(Math.ceil(MAX_ATTACHMENT_BYTES / 2));
+    expect(text.length).toBeLessThan(MAX_ATTACHMENT_BYTES);
+    expect(selectionAttachment({ ...RANGE, text }).ok).toBe(false);
+  });
+});
