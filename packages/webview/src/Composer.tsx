@@ -1,12 +1,21 @@
 // Message composer with slash-command and @-file autocomplete.
-// Enter sends, Shift+Enter newline, Esc interrupts a running turn.
+// Enter sends, Shift+Enter newline, Esc interrupts a running turn. While the
+// session is busy, Enter queues instead of sending; the queue itself lives in
+// App (see queue.ts).
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { CommandInfo, FileSuggestion } from './bridge.js';
 
+/** Label and glyph on the submit button, by whether the submission will queue. */
+const SEND_GLYPH = '↵';
+const QUEUE_LABEL = 'Queue';
+
 interface ComposerProps {
+  /** A turn is in flight, so the interrupt control applies. */
   running: boolean;
+  /** The session cannot take a message right now, so a submit will queue. */
+  busy: boolean;
   disabled: boolean;
   placeholder: string;
   commands: CommandInfo[];
@@ -169,20 +178,26 @@ export function Composer(props: ComposerProps): JSX.Element {
           }}
           onKeyDown={onKeyDown}
         />
-        {props.running ? (
-          <button className="composer-button interrupt" onClick={props.onInterrupt} title="Interrupt (Esc)">
-            ◼
-          </button>
-        ) : (
+        {props.running && (
+          // Scoped to the current turn only. A control for stopping detached
+          // jobs arrives separately and must stay visually distinct, so this
+          // one is a labelled text button rather than a glyph.
           <button
-            className="composer-button send"
-            onClick={send}
-            disabled={props.disabled || text.trim().length === 0}
-            title="Send (Enter)"
+            className="composer-button interrupt"
+            onClick={props.onInterrupt}
+            title="Interrupt turn (Esc)"
           >
-            ↵
+            Interrupt turn
           </button>
         )}
+        <button
+          className={`composer-button send${props.busy ? ' queueing' : ''}`}
+          onClick={send}
+          disabled={props.disabled || text.trim().length === 0}
+          title={props.busy ? 'Queue for the next turn (Enter)' : 'Send (Enter)'}
+        >
+          {props.busy ? `${QUEUE_LABEL} ${SEND_GLYPH}` : SEND_GLYPH}
+        </button>
       </div>
     </div>
   );

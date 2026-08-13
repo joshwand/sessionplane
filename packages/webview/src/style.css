@@ -277,13 +277,25 @@ pre.stderr { color: var(--vscode-errorForeground); }
   padding: 1px 2px;
 }
 
-.composer-toolbar .context-meter {
+/* Pickers on the left, live readouts and the settings gear on the right. */
+.composer-toolbar .toolbar-pickers,
+.composer-toolbar .toolbar-readouts {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  min-width: 0;
+}
+
+.composer-toolbar .toolbar-readouts {
   margin-left: auto;
+}
+
+.composer-toolbar .context-meter,
+.composer-toolbar .spend-meter {
   white-space: nowrap;
 }
 
 .composer-toolbar .settings-toggle {
-  margin-left: auto;
   background: none;
   border: none;
   color: inherit;
@@ -291,11 +303,6 @@ pre.stderr { color: var(--vscode-errorForeground); }
   font-size: 12px;
   line-height: 1;
   padding: 1px 4px;
-}
-
-/* The meter already collects the free space; the toggle sits beside it. */
-.composer-toolbar .context-meter + .settings-toggle {
-  margin-left: 0;
 }
 
 .composer-toolbar .settings-toggle[aria-expanded='true'] {
@@ -451,6 +458,128 @@ pre.stderr { color: var(--vscode-errorForeground); }
   flex: none;
 }
 
+/* Blocking bar: prompts anchored at the composer edge. It caps its own height
+   so a long plan card scrolls inside the bar instead of squeezing the
+   transcript out of the panel. */
+.blocking-bar {
+  flex: none;
+  border-top: 1px solid var(--vscode-charts-yellow);
+  background: var(--vscode-editorWidget-background);
+}
+
+.blocking-bar-header {
+  padding: 4px 12px 0;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.blocking-bar-body {
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.blocking-waiting {
+  list-style: none;
+  margin: 0 12px 6px;
+  padding: 0;
+}
+
+.blocking-waiting-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: var(--vscode-descriptionForeground);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.blocking-waiting-row:hover {
+  background: var(--vscode-list-hoverBackground);
+  color: var(--vscode-foreground);
+}
+
+/* Queued composer messages, above the toolbar. */
+.message-queue {
+  flex: none;
+  margin: 0 12px 6px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.message-queue-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.message-queue-held {
+  color: var(--vscode-charts-yellow);
+}
+
+.message-queue-resume {
+  margin-left: auto;
+}
+
+.message-queue-clear {
+  margin-left: auto;
+}
+
+/* When both are shown the resume button already takes the free space. */
+.message-queue-resume + .message-queue-clear {
+  margin-left: 0;
+}
+
+.message-queue-resume,
+.message-queue-clear,
+.message-queue-remove {
+  background: none;
+  border: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.message-queue-resume:hover,
+.message-queue-clear:hover,
+.message-queue-remove:hover {
+  color: var(--vscode-foreground);
+}
+
+.message-queue-list {
+  margin: 0;
+  padding: 4px 8px 4px 26px;
+  max-height: 20vh;
+  overflow-y: auto;
+}
+
+.message-queue-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 1px 0;
+}
+
+.message-queue-text {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* AskUserQuestion card */
 .ask-card .ask-question {
   margin: 8px 0 10px;
@@ -556,7 +685,25 @@ pre.stderr { color: var(--vscode-errorForeground); }
   font-size: 14px;
 }
 .composer-button:disabled { opacity: 0.4; cursor: default; }
-.composer-button.interrupt { background: var(--vscode-charts-red); color: #fff; }
+/* Turn-scoped stop. Text-labelled and red so it cannot be mistaken for a
+   control that stops longer-lived work. */
+.composer-button.interrupt {
+  background: var(--vscode-charts-red);
+  color: #fff;
+  width: auto;
+  padding: 0 10px;
+  font-family: inherit;
+  font-size: 12px;
+}
+/* Submitting while the session is busy queues instead of sending. */
+.composer-button.send.queueing {
+  width: auto;
+  padding: 0 10px;
+  font-family: inherit;
+  font-size: 12px;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+}
 
 .suggest-popover {
   position: absolute;

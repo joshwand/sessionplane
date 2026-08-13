@@ -1,0 +1,98 @@
+// The bar that holds everything blocking the session, anchored at the composer
+// edge so a prompt is always reachable without scrolling the transcript.
+//
+// It sits at the top of the in-flow dock, so it shortens the scroll viewport
+// rather than covering it, and App re-pins the scroll when it resizes.
+//
+// Stacking: prompts queue in arrival order. The oldest one is expanded and
+// answerable; later ones collapse to one summary row each and can be brought
+// forward by clicking. Oldest-first because that is the call the agent has been
+// blocked on the longest, and because prompts raised by subagents arrive
+// interleaved with the parent's — arrival order is the only ordering the
+// webview can know, since a permission request carries no originator.
+//
+// The bar's header line is built from a count of what is blocking; when diffs
+// waiting on Keep exist (D12), they become an additional term in that count and
+// a row in this same list.
+
+import { useState } from 'react';
+
+import { PermissionCard, parseQuestions, type PermissionRequestState } from './permissions.js';
+
+/** Tools whose summary rows get their own wording. */
+const ASK_USER_QUESTION_TOOL = 'AskUserQuestion';
+const EXIT_PLAN_MODE_TOOL = 'ExitPlanMode';
+
+/** Cap on a collapsed row's question text before it is elided. */
+const SUMMARY_MAX_CHARS = 80;
+
+export interface BlockingBarProps {
+  requests: PermissionRequestState[];
+}
+
+/** Header wording for the bar, e.g. "Waiting on you" or "Waiting on you · 3". */
+export function blockingHeaderText(count: number): string {
+  return count > 1 ? `Waiting on you · ${count}` : 'Waiting on you';
+}
+
+/** One-line description of a prompt, used for the collapsed rows. */
+export function promptSummary(request: PermissionRequestState): string {
+  if (request.toolName === ASK_USER_QUESTION_TOOL) {
+    const questions = parseQuestions(request.input);
+    const first = questions?.[0];
+    if (first !== undefined) {
+      const header = first.header.length > 0 ? `${first.header}: ` : '';
+      return elide(`${header}${first.question}`);
+    }
+  }
+  if (request.toolName === EXIT_PLAN_MODE_TOOL) return 'Plan approval';
+  return `Run ${request.toolName}`;
+}
+
+function elide(text: string): string {
+  return text.length > SUMMARY_MAX_CHARS ? `${text.slice(0, SUMMARY_MAX_CHARS - 1)}…` : text;
+}
+
+/**
+ * Which prompt is expanded: the one the user brought forward, or the oldest
+ * still-pending one once a chosen prompt has been answered and removed.
+ */
+export function activeRequest(
+  requests: PermissionRequestState[],
+  chosenId: string | undefined,
+): PermissionRequestState | undefined {
+  return requests.find((r) => r.requestId === chosenId) ?? requests[0];
+}
+
+export function BlockingBar(props: BlockingBarProps): JSX.Element | null {
+  const [chosenId, setChosenId] = useState<string | undefined>();
+
+  if (props.requests.length === 0) return null;
+  const active = activeRequest(props.requests, chosenId);
+  if (active === undefined) return null;
+  const waiting = props.requests.filter((r) => r.requestId !== active.requestId);
+
+  return (
+    <div className="blocking-bar" role="region" aria-label="Waiting on you">
+      <div className="blocking-bar-header">{blockingHeaderText(props.requests.length)}</div>
+      <div className="blocking-bar-body">
+        <PermissionCard key={active.requestId} request={active} />
+      </div>
+      {waiting.length > 0 && (
+        <ul className="blocking-waiting">
+          {waiting.map((request) => (
+            <li key={request.requestId}>
+              <button
+                type="button"
+                className="blocking-waiting-row"
+                onClick={() => setChosenId(request.requestId)}
+              >
+                {promptSummary(request)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

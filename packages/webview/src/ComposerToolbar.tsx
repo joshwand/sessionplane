@@ -1,5 +1,6 @@
-// Toolbar row above the composer: permission-mode picker, model picker, a
-// context-usage meter, and a toggle for the read-only settings panel.
+// Toolbar row above the composer: the model and permission-mode pickers on the
+// left, then the live readouts (context meter, spend) and the settings toggle
+// pushed to the right edge.
 // Selection state is optimistic — the host echoes the permission mode and the
 // daemon broadcasts model/context truth via session updates, which re-sync the
 // controls.
@@ -17,6 +18,9 @@ const PERCENT_SCALE = 100;
 
 /** Gear glyph on the settings-panel toggle. */
 const SETTINGS_TOGGLE_GLYPH = '⚙';
+
+/** Decimal places on the spend readout. */
+const SPEND_DECIMALS = 2;
 
 /** The permission modes the picker always offers. */
 const STANDARD_PERMISSION_MODES: { value: string; label: string }[] = [
@@ -56,6 +60,22 @@ export function contextMeterText(usage: ContextUsage): string {
   return `${formatTokens(usage.usedTokens)} / ${formatTokens(usage.maxTokens)} · ${percentage}%`;
 }
 
+/**
+ * Session spend, when the daemon reports it. An older daemon, or a session with
+ * no result message yet, sends no cost at all; that renders nothing rather than
+ * a placeholder number. The value arrives as untyped JSON over postMessage and
+ * the field is optional on Session, so it is read structurally and checked
+ * rather than trusted.
+ */
+export function readCostUsd(session: Session | undefined): number | undefined {
+  const value = (session as { costUsd?: unknown } | undefined)?.costUsd;
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+export function spendText(costUsd: number): string {
+  return `$${costUsd.toFixed(SPEND_DECIMALS)}`;
+}
+
 export function ComposerToolbar(props: ComposerToolbarProps): JSX.Element {
   // Optimistic model selection, re-synced whenever the session reports a model.
   const [model, setModel] = useState<string | undefined>(props.session?.model);
@@ -81,51 +101,62 @@ export function ComposerToolbar(props: ComposerToolbarProps): JSX.Element {
     modeOptions.unshift({ value: props.permissionMode, label: props.permissionMode });
   }
 
+  const costUsd = readCostUsd(props.session);
+
   return (
     <div className="composer-toolbar">
-      <label htmlFor="permission-mode">Permissions</label>
-      <select
-        id="permission-mode"
-        value={props.permissionMode}
-        disabled={props.session === undefined}
-        onChange={(e) => props.onSetPermissionMode(e.target.value)}
-      >
-        {modeOptions.map((m) => (
-          <option key={m.value} value={m.value}>
-            {m.label}
-          </option>
-        ))}
-      </select>
-      <label htmlFor="model-select">Model</label>
-      <select
-        id="model-select"
-        value={current ?? ''}
-        disabled={props.session === undefined || options.length === 0}
-        onChange={(e) => {
-          setModel(e.target.value);
-          props.onSetModel(e.target.value);
-        }}
-      >
-        {options.map((m) => (
-          <option key={m.value} value={m.value} title={m.description}>
-            {m.displayName}
-          </option>
-        ))}
-      </select>
-      {props.session?.contextUsage !== undefined && (
-        <span className="context-meter">{contextMeterText(props.session.contextUsage)}</span>
-      )}
-      <button
-        type="button"
-        className="settings-toggle"
-        aria-label="Session config"
-        aria-expanded={props.settingsOpen}
-        title="Session config"
-        disabled={props.session === undefined}
-        onClick={props.onToggleSettings}
-      >
-        {SETTINGS_TOGGLE_GLYPH}
-      </button>
+      <div className="toolbar-pickers">
+        <label htmlFor="model-select">Model</label>
+        <select
+          id="model-select"
+          value={current ?? ''}
+          disabled={props.session === undefined || options.length === 0}
+          onChange={(e) => {
+            setModel(e.target.value);
+            props.onSetModel(e.target.value);
+          }}
+        >
+          {options.map((m) => (
+            <option key={m.value} value={m.value} title={m.description}>
+              {m.displayName}
+            </option>
+          ))}
+        </select>
+        <label htmlFor="permission-mode">Permissions</label>
+        <select
+          id="permission-mode"
+          value={props.permissionMode}
+          disabled={props.session === undefined}
+          onChange={(e) => props.onSetPermissionMode(e.target.value)}
+        >
+          {modeOptions.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="toolbar-readouts">
+        {props.session?.contextUsage !== undefined && (
+          <span className="context-meter">{contextMeterText(props.session.contextUsage)}</span>
+        )}
+        {costUsd !== undefined && (
+          <span className="spend-meter" title="Session spend">
+            {spendText(costUsd)}
+          </span>
+        )}
+        <button
+          type="button"
+          className="settings-toggle"
+          aria-label="Session config"
+          aria-expanded={props.settingsOpen}
+          title="Session config"
+          disabled={props.session === undefined}
+          onClick={props.onToggleSettings}
+        >
+          {SETTINGS_TOGGLE_GLYPH}
+        </button>
+      </div>
     </div>
   );
 }

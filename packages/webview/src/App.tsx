@@ -12,12 +12,15 @@ import {
   type SettingsEntry,
   type SettingsOverrides,
 } from './bridge.js';
+import { BlockingBar } from './BlockingBar.js';
 import { ChatItemView } from './blocks.js';
 import { Composer } from './Composer.js';
 import { ComposerToolbar } from './ComposerToolbar.js';
 import { Markdown } from './markdown.js';
+import { MessageQueue } from './MessageQueue.js';
 import { SettingsPanel } from './SettingsPanel.js';
-import { PermissionCard, type PermissionRequestState } from './permissions.js';
+import { type PermissionRequestState } from './permissions.js';
+import { EMPTY_QUEUE, isBlocked, queueReduce, type QueueEvent, type QueueState } from './queue.js';
 
 /** Within this distance of the bottom, the view stays pinned as content grows. */
 const STICK_TO_BOTTOM_THRESHOLD_PX = 60;
@@ -51,17 +54,45 @@ export function App(): JSX.Element {
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   /** Bumped per prepend; keys the scroll-anchoring layout effect. */
   const [prependCount, setPrependCount] = useState(0);
+  /** Composer submissions waiting for the current turn to yield. */
+  const [queue, setQueue] = useState<QueueState>(EMPTY_QUEUE);
+  // The queue machine is driven from the host-message listener and from event
+  // handlers, both of which close over stale state; mirrors keep the reductions
+  // reading current values.
+  const queueRef = useRef<QueueState>(EMPTY_QUEUE);
+  const statusRef = useRef<Session['status'] | undefined>(undefined);
   const scrollRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   /** Scroll metrics captured just before a prepend, consumed by the layout effect. */
   const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number } | undefined>(undefined);
 
+  /** Runs one queue reduction and performs the send it releases, if any. */
+  const applyQueueEvent = useCallback((event: QueueEvent) => {
+    const result = queueReduce(queueRef.current, event);
+    queueRef.current = result.state;
+    setQueue(result.state);
+    if (result.send !== undefined) {
+      vscodeApi().postMessage({ type: 'send', text: result.send });
+    }
+  }, []);
+
+  /** Records a session status and lets the queue react to the transition. */
+  const noteStatus = useCallback(
+    (next: Session['status']) => {
+      const previous = statusRef.current;
+      statusRef.current = next;
+      if (previous !== next) applyQueueEvent({ type: 'status', previous, next });
+    },
+    [applyQueueEvent],
+  );
+
   useEffect(() => {
     const dispose = onHostMessage((message) => {
       switch (message.type) {
         case 'snapshot':
           setSession(message.session);
+          noteStatus(message.session.status);
           setItems(message.items);
           setEarlierCursor(message.earlier?.cursor);
           setLoadingEarlier(false);
@@ -101,6 +132,7 @@ export function App(): JSX.Element {
           break;
         case 'session':
           setSession(message.session);
+          noteStatus(message.session.status);
           if (message.session.status !== 'running') setLive(undefined);
           break;
         case 'delta':
@@ -144,6 +176,11 @@ export function App(): JSX.Element {
           setSettingsError(message.message);
           break;
         case 'sendFailed':
+          // The rest of the queue would fire into the same broken session;
+          // hold it so the user decides.
+          applyQueueEvent({ type: 'sendFailed' });
+          setError(message.message);
+          break;
         case 'error':
           setError(message.message);
           break;
@@ -151,7 +188,7 @@ export function App(): JSX.Element {
     });
     vscodeApi().postMessage({ type: 'ready' });
     return dispose;
-  }, []);
+  }, [applyQueueEvent, noteStatus]);
 
   const rowCount = items.length + (live !== undefined ? 1 : 0);
   // Offset of the virtualized list within the scroller's content: the
@@ -289,9 +326,7 @@ export function App(): JSX.Element {
         </div>
       </div>
       <div className="dock" ref={dockRef}>
-        {permissions.map((request) => (
-          <PermissionCard key={request.requestId} request={request} />
-        ))}
+        <BlockingBar requests={permissions} />
         {settingsOpen && (
           <SettingsPanel
             cwd={settings?.cwd}
@@ -301,6 +336,13 @@ export function App(): JSX.Element {
             error={settingsError}
           />
         )}
+        <MessageQueue
+          items={queue.items}
+          held={queue.held}
+          onRemove={(id) => applyQueueEvent({ type: 'remove', id })}
+          onClear={() => applyQueueEvent({ type: 'clear' })}
+          onResume={() => applyQueueEvent({ type: 'resume', status: session?.status })}
+        />
         <ComposerToolbar
           session={session}
           permissionMode={permissionMode}
@@ -327,6 +369,7 @@ export function App(): JSX.Element {
         />
         <Composer
           running={running === true}
+          busy={isBlocked(session?.status)}
           disabled={session === undefined}
           placeholder={
             session?.liveness === 'attached'
@@ -336,8 +379,13 @@ export function App(): JSX.Element {
           commands={commands}
           fileSuggestions={fileSuggestions}
           onQueryFiles={(query) => vscodeApi().postMessage({ type: 'queryFiles', query })}
-          onSend={(text) => vscodeApi().postMessage({ type: 'send', text })}
-          onInterrupt={() => vscodeApi().postMessage({ type: 'interrupt' })}
+          onSend={(text) => applyQueueEvent({ type: 'submit', text, status: session?.status })}
+          onInterrupt={() => {
+            // The user stopped the turn on purpose; the queue holds rather than
+            // flushing into the session they just interrupted.
+            applyQueueEvent({ type: 'interrupted' });
+            vscodeApi().postMessage({ type: 'interrupt' });
+          }}
         />
       </div>
     </div>

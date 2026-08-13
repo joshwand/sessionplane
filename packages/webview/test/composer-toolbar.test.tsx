@@ -3,7 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '@vsagent/protocol';
 
-import { ComposerToolbar, contextMeterText } from '../src/ComposerToolbar.js';
+import {
+  ComposerToolbar,
+  contextMeterText,
+  readCostUsd,
+  spendText,
+} from '../src/ComposerToolbar.js';
 import type { ModelChoice } from '../src/bridge.js';
 
 afterEach(cleanup);
@@ -172,5 +177,33 @@ describe('ComposerToolbar: context meter', () => {
     expect(contextMeterText({ usedTokens: 250_000, maxTokens: 200_000 })).toBe(
       '250k / 200k · 100%',
     );
+  });
+});
+
+// costUsd is optional on the wire: only sessions the daemon has costed carry
+// it, so these cases pin the render-only-when-present contract.
+describe('ComposerToolbar: spend readout', () => {
+  it('renders nothing when the session carries no cost', () => {
+    const { container } = renderToolbar();
+    expect(container.querySelector('.spend-meter')).toBeNull();
+    expect(readCostUsd(baseSession)).toBeUndefined();
+  });
+
+  it('renders the dollar amount when the daemon reports one', () => {
+    const { container } = renderToolbar({
+      session: { ...baseSession, costUsd: 1.2345 } as Session,
+    });
+    expect(container.querySelector('.spend-meter')?.textContent).toBe('$1.23');
+  });
+
+  it('ignores a non-numeric or non-finite cost rather than showing a placeholder', () => {
+    expect(readCostUsd({ ...baseSession, costUsd: 'lots' } as unknown as Session)).toBeUndefined();
+    expect(readCostUsd({ ...baseSession, costUsd: NaN } as unknown as Session)).toBeUndefined();
+    expect(readCostUsd(undefined)).toBeUndefined();
+  });
+
+  it('formats to cents', () => {
+    expect(spendText(0)).toBe('$0.00');
+    expect(spendText(12.5)).toBe('$12.50');
   });
 });
