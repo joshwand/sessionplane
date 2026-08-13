@@ -20,6 +20,7 @@ import {
   IMAGE_MEDIA_TYPES,
   MAX_ATTACHMENTS_PER_TURN,
   MAX_ATTACHMENT_BYTES,
+  MAX_IMAGE_DIMENSION,
   MAX_TURN_ATTACHMENT_BYTES,
   estimateImageTokens,
   estimateTextTokens,
@@ -55,11 +56,33 @@ export type UserContentBlock =
         | { type: 'text'; media_type: 'text/plain'; data: string };
     };
 
-const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
-const DATA_URI_PATTERN = /^data:([^;,]+)(;base64)?,/;
+const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+/**
+ * The prefix of a data: URI, up to and including the comma. The part before
+ * the comma is a media type followed by any number of `;parameter` clauses,
+ * one of which may be the `;base64` encoding marker. Parsing the whole prefix
+ * rather than matching a fixed `type[;base64]` shape keeps
+ * `data:image/png;charset=utf-8;base64,...` from falling through to the base64
+ * decoder and being blamed on its payload.
+ */
+const DATA_URI_PATTERN = /^data:([^,]*),/;
+
+/** Media type a data: URI means when it names none, per RFC 2397. */
+const DATA_URI_DEFAULT_MEDIA_TYPE = 'text/plain';
 
 /** Bytes of file header worth keeping for format sniffing. */
 const SNIFF_BYTES = 64;
+
+/** Bytes at the end of a file searched for its end-of-file marker. */
+const TRAILER_WINDOW_BYTES = 32;
+
+/** The value a caller sent where a base64 string was required. */
+function requireString(value: unknown, label: string): string {
+  if (typeof value !== 'string') {
+    throw new AttachmentError(`${label}: data must be a base64 string, got ${typeof value}`);
+  }
+  return value;
+}
 
 /**
  * Strip a data: URI wrapper if the client sent one, cross-checking its
@@ -67,15 +90,21 @@ const SNIFF_BYTES = 64;
  * from a browser FileReader get a data: URI by default, so accepting it is
  * worth the few lines; accepting it silently while it disagreed with the
  * declared type would not be.
+ *
+ * Media types are compared case-insensitively: RFC 2045 makes the type,
+ * subtype, and parameter names case-insensitive, so `data:IMAGE/PNG` and
+ * `image/png` name the same format and refusing the pair would be wrong.
  */
 function unwrapDataUri(data: string, declaredMediaType: string, label: string): string {
   const match = DATA_URI_PATTERN.exec(data);
   if (match === null) return data;
-  const uriMediaType = match[1] ?? '';
-  if (match[2] === undefined) {
+  const [mediaType = '', ...parameters] = (match[1] ?? '').split(';');
+  const isBase64 = parameters.some((parameter) => parameter.trim().toLowerCase() === 'base64');
+  if (!isBase64) {
     throw new AttachmentError(`${label}: data: URI is not base64-encoded; send base64 payload bytes`);
   }
-  if (uriMediaType !== declaredMediaType) {
+  const uriMediaType = mediaType.trim() === '' ? DATA_URI_DEFAULT_MEDIA_TYPE : mediaType.trim();
+  if (uriMediaType.toLowerCase() !== declaredMediaType.toLowerCase()) {
     throw new AttachmentError(
       `${label}: data: URI declares ${uriMediaType} but the attachment declares ${declaredMediaType}`,
     );
@@ -87,11 +116,24 @@ function unwrapDataUri(data: string, declaredMediaType: string, label: string): 
  * Decode base64 strictly. Node's decoder discards characters it does not
  * recognize rather than failing, so a truncated or mangled payload would
  * otherwise decode to plausible-looking garbage and be billed as a real turn.
+ *
+ * Padding is optional, which is what the protocol's `data` field documents:
+ * `=` characters carry no information, and a client that strips them is
+ * sending the same bytes. What is refused is a length that cannot be a whole
+ * number of bytes (4n+1 encoded characters), padding that disagrees with the
+ * length, and any character outside the standard alphabet.
  */
 function decodeBase64(data: string, label: string): Buffer {
   const compact = data.replace(/\s+/g, '');
   if (compact.length === 0) throw new AttachmentError(`${label}: empty payload`);
-  if (compact.length % 4 !== 0 || !BASE64_PATTERN.test(compact)) {
+  if (!BASE64_PATTERN.test(compact)) {
+    throw new AttachmentError(`${label}: payload is not valid base64`);
+  }
+  const padding = compact.length - compact.replace(/=+$/, '').length;
+  if (padding > 0 && compact.length % 4 !== 0) {
+    throw new AttachmentError(`${label}: payload is not valid base64`);
+  }
+  if ((compact.length - padding) % 4 === 1) {
     throw new AttachmentError(`${label}: payload is not valid base64`);
   }
   return Buffer.from(compact, 'base64');
@@ -100,7 +142,8 @@ function decodeBase64(data: string, label: string): Buffer {
 function assertSize(bytes: number, label: string): void {
   if (bytes > MAX_ATTACHMENT_BYTES) {
     throw new AttachmentError(
-      `${label}: ${bytes} bytes exceeds the ${MAX_ATTACHMENT_BYTES}-byte per-attachment limit`,
+      `${label}: ${bytes} bytes exceeds the ${MAX_ATTACHMENT_BYTES}-byte per-attachment limit ` +
+        `by ${bytes - MAX_ATTACHMENT_BYTES} bytes`,
     );
   }
 }
@@ -163,24 +206,35 @@ function jpegDimensions(bytes: Buffer): ImageDimensions | undefined {
   // carrying the frame size. SOF0..SOF15 minus the non-frame markers that
   // share the range (DHT 0xc4, JPG 0xc8, DAC 0xcc).
   let offset = 2;
-  while (offset + 9 < bytes.length) {
+  while (offset + 1 < bytes.length) {
     if (bytes[offset] !== 0xff) {
       offset += 1;
       continue;
     }
-    const marker = bytes[offset + 1] ?? 0;
-    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
-      offset += 2;
+    // Any number of 0xff fill bytes may precede a marker, so the marker is the
+    // first byte after the run, not the byte after the first 0xff. Reading the
+    // second 0xff of a run as the marker gives a nonsense segment length and
+    // walks straight off the end of a legal file.
+    let markerAt = offset + 1;
+    while (markerAt < bytes.length && bytes[markerAt] === 0xff) markerAt += 1;
+    if (markerAt >= bytes.length) return undefined;
+    const marker = bytes[markerAt] ?? 0;
+    // 0xff00 is a stuffed 0xff inside entropy-coded data, not a marker.
+    if (marker === 0x00 || marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset = markerAt + 1;
       continue;
     }
-    const segmentLength = bytes.readUInt16BE(offset + 2);
+    if (marker === 0xd9) return undefined; // end of image, no frame seen
+    if (markerAt + 2 >= bytes.length) return undefined;
+    const segmentLength = bytes.readUInt16BE(markerAt + 1);
     const isFrame =
       marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
     if (isFrame) {
-      return { width: bytes.readUInt16BE(offset + 7), height: bytes.readUInt16BE(offset + 5) };
+      if (markerAt + 8 >= bytes.length) return undefined;
+      return { width: bytes.readUInt16BE(markerAt + 6), height: bytes.readUInt16BE(markerAt + 4) };
     }
     if (segmentLength < 2) return undefined;
-    offset += 2 + segmentLength;
+    offset = markerAt + 1 + segmentLength;
   }
   return undefined;
 }
@@ -225,6 +279,45 @@ export function readImageDimensions(
   return dimensions;
 }
 
+/**
+ * Whether a buffer carries the end-of-file marker its format requires.
+ *
+ * This is deliberately not a decode. A full decode would need a codec per
+ * format and would still not tell the daemon anything it acts on differently.
+ * What it catches is the case the file's header comment names as failure mode
+ * 2: a payload that is a plausible header and nothing else — a screenshot that
+ * lost its tail in transit, a truncated upload, a hand-built 24-byte PNG. Every
+ * accepted format terminates in a fixed marker, so its absence means the bytes
+ * are not a whole file, and a whole file is what the API is being billed to
+ * read.
+ *
+ * The marker is looked for in a short trailing window rather than at the exact
+ * end, because trailing padding after the marker is common in the wild
+ * (scanner-written JPEGs, GIFs with appended metadata) and is not corruption.
+ *
+ * What this deliberately does not do is infer a minimum byte count from the
+ * declared dimensions. Compression ratios are unbounded: a 4000x4000 PNG of one
+ * flat colour is a few kilobytes, so any such floor would refuse real files.
+ */
+function hasTrailerMarker(mediaType: ImageMediaType, bytes: Buffer): boolean {
+  const window = bytes.subarray(Math.max(0, bytes.length - TRAILER_WINDOW_BYTES));
+  switch (mediaType) {
+    case 'image/png':
+      // The IEND chunk: length 0, type, CRC.
+      return window.includes(Buffer.from('IEND', 'latin1'));
+    case 'image/jpeg':
+      return window.includes(Buffer.from([0xff, 0xd9]));
+    case 'image/gif':
+      return window.includes(0x3b);
+    case 'image/webp': {
+      // RIFF carries its own length instead of a trailer: the field is the byte
+      // count after it, so a truncated file declares more than it has.
+      if (bytes.length < 12) return false;
+      return bytes.readUInt32LE(4) + 8 <= bytes.length;
+    }
+  }
+}
+
 function validateImage(
   attachment: Extract<Attachment, { kind: 'image' }>,
   label: string,
@@ -234,7 +327,7 @@ function validateImage(
       `${label}: unsupported image type ${String(attachment.mediaType)}; accepted: ${IMAGE_MEDIA_TYPES.join(', ')}`,
     );
   }
-  const raw = unwrapDataUri(attachment.data, attachment.mediaType, label);
+  const raw = unwrapDataUri(requireString(attachment.data, label), attachment.mediaType, label);
   const bytes = decodeBase64(raw, label);
   assertSize(bytes.length, label);
   const sniffed = sniffImageMediaType(bytes.subarray(0, SNIFF_BYTES));
@@ -246,7 +339,21 @@ function validateImage(
       `${label}: declared ${attachment.mediaType} but the payload is ${sniffed}`,
     );
   }
+  if (!hasTrailerMarker(sniffed, bytes)) {
+    throw new AttachmentError(
+      `${label}: ${sniffed} payload is truncated or incomplete; its end-of-file marker is missing`,
+    );
+  }
   const dimensions = readImageDimensions(sniffed, bytes);
+  if (
+    dimensions !== undefined &&
+    (dimensions.width > MAX_IMAGE_DIMENSION || dimensions.height > MAX_IMAGE_DIMENSION)
+  ) {
+    throw new AttachmentError(
+      `${label}: image is ${dimensions.width}x${dimensions.height}, over the ` +
+        `${MAX_IMAGE_DIMENSION}x${MAX_IMAGE_DIMENSION} limit the API accepts; resize it before attaching`,
+    );
+  }
   const estimate: AttachmentTokenEstimate =
     dimensions === undefined
       ? { tokens: 0, basis: 'unknown' }
@@ -287,7 +394,7 @@ function validatePdf(
   attachment: Extract<Attachment, { kind: 'pdf' }>,
   label: string,
 ): { block: UserContentBlock; bytes: number; estimate: AttachmentTokenEstimate } {
-  const raw = unwrapDataUri(attachment.data, 'application/pdf', label);
+  const raw = unwrapDataUri(requireString(attachment.data, label), 'application/pdf', label);
   const bytes = decodeBase64(raw, label);
   assertSize(bytes.length, label);
   if (!looksLikePdf(bytes.subarray(0, SNIFF_BYTES))) {
@@ -369,8 +476,11 @@ export function validateAttachments(attachments: readonly Attachment[]): Validat
     }
     totalBytes += checked.bytes;
     if (totalBytes > MAX_TURN_ATTACHMENT_BYTES) {
+      // Named by index as well as by total, because the client's useful move is
+      // to drop or shrink this attachment, not the whole turn.
       throw new AttachmentError(
-        `attachments total ${totalBytes} bytes, over the ${MAX_TURN_ATTACHMENT_BYTES}-byte per-turn limit`,
+        `${label}: attachments total ${totalBytes} bytes, over the ` +
+          `${MAX_TURN_ATTACHMENT_BYTES}-byte per-turn limit by ${totalBytes - MAX_TURN_ATTACHMENT_BYTES} bytes`,
       );
     }
     blocks.push(checked.block);

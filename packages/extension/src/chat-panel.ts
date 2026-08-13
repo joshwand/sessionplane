@@ -576,6 +576,19 @@ export class ChatPanels {
       });
       return;
     }
+    const include = fileSearchGlob(query);
+    if (include === undefined) {
+      // Nothing in the query can narrow a glob, and ranking matches literally,
+      // so a search would walk the workspace to return an empty list.
+      void panel.webview.postMessage({
+        type: 'fileSuggestions',
+        query,
+        files: [],
+        truncated: false,
+        limit: FILE_SEARCH_LIMIT,
+      });
+      return;
+    }
     try {
       const exclude = excludeGlob(
         ...EXCLUDE_SETTING_SECTIONS.map(
@@ -583,11 +596,7 @@ export class ChatPanels {
             vscode.workspace.getConfiguration(section).get<Record<string, unknown>>('exclude') ?? {},
         ),
       );
-      const uris = await vscode.workspace.findFiles(
-        fileSearchGlob(query),
-        exclude,
-        FILE_SEARCH_CANDIDATE_LIMIT,
-      );
+      const uris = await vscode.workspace.findFiles(include, exclude, FILE_SEARCH_CANDIDATE_LIMIT);
       const multiRoot = folders.length > 1;
       const candidates: FileCandidate[] = uris.map((uri) => ({
         path: uri.fsPath,

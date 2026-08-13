@@ -86,7 +86,19 @@ export class SessionFeed {
     return this.subagents;
   }
 
-  /** Load the snapshot and begin watching. Idempotent across subscribers. */
+  /**
+   * Load the snapshot and begin watching. Idempotent across subscribers.
+   *
+   * The ChainReducer built here lives as long as the feed does, and the
+   * reducer carries the inline-image budget for everything it emits. So the
+   * budget is per feed, not per snapshot: a live session that attaches more
+   * than the budget's worth of screenshots has every later image elided for
+   * the rest of the feed's life, and a second subscriber to a live feed is
+   * served the snapshot that spend already produced. Ending the last
+   * subscription is what resets it — the server reaps a feed with no
+   * listeners, and `dispose` drops the reducer so even a retained feed cannot
+   * restart on a spent budget.
+   */
   async start(): Promise<ChatItem[]> {
     if (this.reducer !== undefined) return this.reducer.items;
 
@@ -175,9 +187,21 @@ export class SessionFeed {
     }
   }
 
+  /**
+   * Stop watching and drop the reduced state.
+   *
+   * The reducer goes with it deliberately: it holds the spent inline-image
+   * budget, so keeping it would let a feed that is started again serve a
+   * snapshot whose images are already elided by a previous subscription's
+   * spend, with no way for the user to get them back.
+   */
   dispose(): void {
     this.stopWatching?.();
     this.stopWatching = undefined;
     this.listeners.clear();
+    this.reducer = undefined;
+    this.reader = undefined;
+    this.subagents = undefined;
+    this.startOffset = undefined;
   }
 }

@@ -232,6 +232,45 @@ describe('sessions.send with attachments', () => {
     client.close();
   });
 
+  it('refuses a non-string payload with InvalidParams rather than an internal error', async () => {
+    // decodeBase64 used to call data.replace on whatever arrived, so a number
+    // escaped as a TypeError past the InvalidParams mapping.
+    const client = await connect();
+    await client.call('sessions.resume', { sessionId: SESSION });
+    await expect(
+      client.call('sessions.send', {
+        sessionId: SESSION,
+        text: 'hi',
+        attachments: [{ kind: 'image', mediaType: 'image/png', data: 42 }],
+      }),
+    ).rejects.toMatchObject({ code: RpcErrorCodes.InvalidParams });
+    client.close();
+  });
+
+  it('refuses a non-string turn text with InvalidParams', async () => {
+    const client = await connect();
+    await client.call('sessions.resume', { sessionId: SESSION });
+    await expect(
+      client.call('sessions.send', { sessionId: SESSION, text: 7 }),
+    ).rejects.toMatchObject({ code: RpcErrorCodes.InvalidParams });
+    client.close();
+  });
+
+  it('carries an attachment-only turn with no prose', async () => {
+    const client = await connect();
+    await client.call('sessions.resume', { sessionId: SESSION });
+    const result = await client.call<{ ok: true; attachedTokens?: TurnTokenEstimate }>('sessions.send', {
+      sessionId: SESSION,
+      text: '',
+      attachments: [{ kind: 'image', mediaType: 'image/png', data: png.toString('base64') }],
+    });
+    expect(result.ok).toBe(true);
+    const turn = lastRunner?.turns.at(-1);
+    expect(turn?.text).toBe('');
+    expect(turn?.attachments).toHaveLength(1);
+    client.close();
+  });
+
   it('rejects a bad attachment the same way whether or not the session is attached', async () => {
     const client = await connect();
     await expect(

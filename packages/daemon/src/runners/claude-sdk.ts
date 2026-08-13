@@ -277,13 +277,23 @@ export class ClaudeSdkRunner implements Runner {
    * array, prose first: that ordering was measured round-tripping through the
    * SDK and lands in the transcript verbatim, so the file on disk and the
    * model's view of the turn agree.
+   *
+   * An attachment-only turn carries no text block at all. The composer lets a
+   * user send attachments with nothing typed, and the Messages API rejects an
+   * empty text block — a rejection that arrives as assistant prose beginning
+   * "API Error: 400" under a result whose subtype is still "success", so
+   * nothing downstream could tell it from an answer. The corpus agrees on the
+   * shape: across 1272 transcripts and 34,648 user block-array records, an
+   * empty text block appears zero times, while an attachment-only turn written
+   * by Claude Code itself is the image block alone.
    */
   send(text: string, attachments?: readonly UserContentBlock[]): void {
     this.setStatus('running');
+    const prose = text.trim() === '' ? [] : [{ type: 'text' as const, text }];
     const content =
       attachments === undefined || attachments.length === 0
         ? text
-        : [{ type: 'text' as const, text }, ...attachments];
+        : [...prose, ...attachments];
     this.input.push({
       type: 'user',
       message: { role: 'user', content },

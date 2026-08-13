@@ -63,7 +63,8 @@ export function normalizeFileQuery(query: string): string {
 }
 
 /**
- * The include glob to search with.
+ * The include glob to search with, or undefined when no search is worth
+ * running.
  *
  * Only the query's last segment can go into the glob, because a glob `*` does
  * not cross a path separator: a query of "src/chat" has to be searched as
@@ -71,13 +72,25 @@ export function normalizeFileQuery(query: string): string {
  * the first glob metacharacter rather than escaped or stripped, so the glob
  * stays a superset of what the query means — stripping "[" out of "a[1]" would
  * search for a name that no file has.
+ *
+ * A query whose last segment opens with a metacharacter ("*.ts") cuts to
+ * nothing. Searching "**\/*" for it fetches the candidate ceiling's worth of
+ * paths that then all score undefined, because ranking matches the query
+ * literally and no file name contains "*". That is answered as no matches
+ * without a search rather than by walking the workspace to reach the same
+ * answer. An empty query is different: it means "offer me anything", and does
+ * search.
  */
-export function fileSearchGlob(query: string): string {
+export function fileSearchGlob(query: string): string | undefined {
   const normalized = normalizeFileQuery(query);
   const lastSegment = normalized.slice(normalized.lastIndexOf('/') + 1);
+  // "" (offer anything) and "src/" (everything under a directory, ranked on
+  // the directory part) both search; only a segment that exists and cuts to
+  // nothing is unsearchable.
+  if (lastSegment.length === 0) return '**/*';
   const special = GLOB_SPECIAL.exec(lastSegment);
   const searchable = special === null ? lastSegment : lastSegment.slice(0, special.index);
-  return searchable.length === 0 ? '**/*' : `**/*${searchable}*`;
+  return searchable.length === 0 ? undefined : `**/*${searchable}*`;
 }
 
 /**
@@ -111,7 +124,11 @@ export function excludeGlob(...settings: readonly Record<string, unknown>[]): st
  */
 function score(relative: string, query: string): number | undefined {
   if (query.length === 0) return 3;
-  const haystack = relative.toLowerCase();
+  // asRelativePath returns the platform's own separator, so on Windows a
+  // candidate reads "src\chat-panel.ts" while the query has already been
+  // normalized to forward slashes. Without this, every query with a directory
+  // part matches nothing there.
+  const haystack = relative.replace(/\\/g, '/').toLowerCase();
   const name = basenameOf(haystack);
   if (name === query) return 0;
   if (name.startsWith(query)) return 1;

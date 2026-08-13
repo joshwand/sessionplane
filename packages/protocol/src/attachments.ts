@@ -86,6 +86,20 @@ export const MAX_TURN_ATTACHMENT_BYTES = 24 * 1024 * 1024;
 export const MAX_ATTACHMENTS_PER_TURN = 20;
 
 /**
+ * Ceiling on either pixel dimension of an image. The Messages API documents
+ * 8000x8000 as the largest image it accepts (1000x1000 when a request carries
+ * more than 20 images, which this build's attachment ceiling already forbids).
+ * An image over it is rejected upstream, and that rejection arrives as
+ * "API Error: 400" prose under a success result, so the daemon enforces it.
+ *
+ * The bound is also what keeps a header-declared size from being believed: a
+ * 24-byte PNG that declares 0xFFFFFFFF square is a well-formed header, and
+ * estimating it produces a number in the quadrillions that a UI would post as
+ * a definitive token count.
+ */
+export const MAX_IMAGE_DIMENSION = 8000;
+
+/**
  * Pixels per token for image input, from the Messages API's documented
  * width * height / 750 formula. Confirmed against a live turn: an 840x216 PNG
  * moved cache_creation_input_tokens by 253 over the same turn without it,

@@ -65,6 +65,25 @@ describe('ClaudeSdkRunner.send', () => {
     ]);
   });
 
+  it('omits the text block entirely when an attachment-only turn has no prose', async () => {
+    // The Messages API refuses an empty text block, and the refusal arrives as
+    // assistant prose beginning "API Error: 400" under a success result. Real
+    // Claude Code writes this turn as the image block alone: across 1272
+    // transcripts and 34,648 user block-array records, an empty text block
+    // occurs zero times.
+    const runner = new ClaudeSdkRunner(noopEvents);
+    runner.send('', [imageBlock]);
+    const message = await drainInput(runner);
+    expect(message.message.content).toEqual([imageBlock]);
+  });
+
+  it('treats whitespace-only prose as no prose', async () => {
+    const runner = new ClaudeSdkRunner(noopEvents);
+    runner.send('   \n ', [imageBlock]);
+    const message = await drainInput(runner);
+    expect(message.message.content).toEqual([imageBlock]);
+  });
+
   it('reports the turn as running either way', () => {
     const runner = new ClaudeSdkRunner(noopEvents);
     runner.send('go', [imageBlock]);

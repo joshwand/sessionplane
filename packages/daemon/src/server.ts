@@ -764,6 +764,12 @@ export class DaemonServer {
       }
       case 'sessions.send': {
         const p = params as RpcRequestMap['sessions.send']['params'];
+        // The prose is a string or the request is malformed; a runner that
+        // inspects it (an attachment-only turn carries no text block) would
+        // otherwise fail with a TypeError reported as an internal error.
+        if (typeof p.text !== 'string') {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'text must be a string');
+        }
         // Validate before the runner lookup so a client learns its attachment
         // is bad whether or not the session happens to be attached, and gets
         // the same answer either way.

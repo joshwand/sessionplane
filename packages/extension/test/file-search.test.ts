@@ -37,6 +37,17 @@ describe('the glob a query is searched with', () => {
     expect(fileSearchGlob('foo*bar')).toBe('**/*foo*');
   });
 
+  it('asks for no search at all when the segment cuts to nothing', () => {
+    // "**/*" here fetched the whole candidate ceiling for a query that ranking
+    // then scored to zero matches, since no file name contains "*".
+    expect(fileSearchGlob('*.ts')).toBeUndefined();
+    expect(fileSearchGlob('src/?')).toBeUndefined();
+  });
+
+  it('still searches a query that only names a directory', () => {
+    expect(fileSearchGlob('src/')).toBe('**/*');
+  });
+
   it('reads the query the way the picker means it', () => {
     expect(normalizeFileQuery('@src\\chat ')).toBe('src/chat');
   });
@@ -139,6 +150,19 @@ describe('ranking the candidates', () => {
       'b.ts',
       'src/deep/thing.ts',
     ]);
+  });
+
+  it('matches a Windows-style candidate against a query with a directory part', () => {
+    // asRelativePath hands back the platform separator, so on Windows the
+    // candidate arrives with backslashes while the query is already
+    // normalized. Matching them raw finds nothing.
+    const windows: FileCandidate = {
+      path: 'C:\\work\\src\\chat-panel.ts',
+      relative: 'src\\chat-panel.ts',
+    };
+    const result = rankFileMatches([windows], 'src/chat');
+    expect(result.files).toHaveLength(1);
+    expect(result.files[0]?.name).toBe('chat-panel.ts');
   });
 
   it('ranks the same query the same way twice, breaking ties alphabetically', () => {
