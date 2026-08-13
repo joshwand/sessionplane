@@ -126,6 +126,21 @@ describeLive('live SDK runner (production daemon)', () => {
       }
       expect(lastStatus()).toBe('idle');
 
+      // Spend: the SDK's own dollar figure for the turn we just paid for.
+      // Nothing on disk carries cost, so this is the only path that can
+      // produce it, and the only place it can be checked against reality.
+      const lastSession = ([...notifications]
+        .reverse()
+        .find((n) => n.method === 'session.updated')?.params as
+        | { session: { costUsd?: number } }
+        | undefined)?.session;
+      console.log('live costUsd after one haiku turn:', lastSession?.costUsd);
+      expect(typeof lastSession?.costUsd).toBe('number');
+      expect(lastSession?.costUsd).toBeGreaterThan(0);
+      // A haiku turn this small is fractions of a cent; a figure in dollars
+      // would mean the running total was being summed instead of replaced.
+      expect(lastSession?.costUsd).toBeLessThan(1);
+
       socket.close();
     },
     180_000,

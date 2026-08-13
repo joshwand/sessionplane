@@ -39,6 +39,14 @@ export interface RunnerEvents {
   onPermissionModeChanged?(mode: string): void;
   /** Fresh context-window occupancy, typically after a completed turn. */
   onContextUsage?(usage: RunnerContextUsage): void;
+  /**
+   * Estimated spend for the current run, in US dollars, as the substrate
+   * reports it at the end of a turn. A running total, not a per-turn delta:
+   * each report supersedes the last rather than adding to it. Runs start over
+   * from zero, so a report smaller than the one before it means a new run (or
+   * a mid-session reset), not a refund.
+   */
+  onCostUsd?(costUsd: number): void;
 }
 
 export interface RunnerStartOptions {

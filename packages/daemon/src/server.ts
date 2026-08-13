@@ -157,12 +157,38 @@ interface RunnerState {
   contextUsage?: RunnerContextUsage;
 }
 
+/**
+ * What this daemon has watched a session spend. Runners report a running
+ * total for the run they are driving, and a run starts over from zero on
+ * every resume and on a mid-session reset, so the figure a client sees is the
+ * finished runs plus the live one rather than whichever run reported last.
+ */
+interface SessionCost {
+  /** Runs that have ended, or been superseded by a reset. */
+  baseUsd: number;
+  /** Latest running total from the run in progress. */
+  runUsd: number;
+}
+
+/**
+ * Decimal places kept when totalling spend. Repeated addition of the
+ * substrate's figures otherwise leaves 0.30000000000000004 in a field a
+ * client renders next to a dollar sign; six places is far below a cent.
+ */
+const COST_DECIMALS = 6;
+
 export class DaemonServer {
   readonly sessions: SessionService;
   private readonly feeds = new Map<string, SessionFeed>();
   private readonly runners = new Map<string, Runner>();
   /** Runner-reported model/mode/context per attached session; cleared on runner exit. */
   private readonly runnerState = new Map<string, RunnerState>();
+  /**
+   * Spend per session, kept for as long as this daemon runs. Unlike the model
+   * and context overlay it outlives its runner: money a turn cost stays spent
+   * after the runner that spent it goes away.
+   */
+  private readonly sessionCost = new Map<string, SessionCost>();
   /** When each attached runner last changed status, for "waiting 4m" clauses. */
   private readonly runnerStatusSince = new Map<string, { status: RunnerStatus; at: number }>();
   /** Undecided permission requests per attached session, keyed by request id. */
@@ -404,6 +430,13 @@ export class DaemonServer {
       if (state.contextUsage !== undefined) {
         merged.contextUsage = { ...session.contextUsage, ...state.contextUsage };
       }
+    }
+    // Spend is layered here rather than read from the store because no
+    // transcript on disk carries it; see costFor.
+    const costUsd = this.costFor(session.sessionId);
+    if (costUsd !== undefined) {
+      if (merged === session) merged = { ...session };
+      merged.costUsd = costUsd;
     }
     return this.withActivity(merged);
   }
@@ -1056,9 +1089,65 @@ export class DaemonServer {
     if (patch.model !== undefined) state.model = patch.model;
     if (patch.permissionMode !== undefined) state.permissionMode = patch.permissionMode;
     if (patch.contextUsage !== undefined) state.contextUsage = patch.contextUsage;
+    this.publishRunnerFacts(sessionId);
+  }
+
+  /** Push the refreshed session after a runner-reported fact changed. */
+  private publishRunnerFacts(sessionId: string): void {
     const runner = this.runners.get(sessionId);
     const status = runner === undefined ? 'idle' : mapRunnerStatus(runner.status);
     void this.broadcastSessionStatus(sessionId, status);
+  }
+
+  /**
+   * Fold a runner's latest running total into what the session has spent.
+   * Each run reports cumulatively, so the total replaces this run's previous
+   * figure rather than adding to it; a figure smaller than the last one means
+   * the run started over (a resume, or a mid-session reset), which banks what
+   * the previous run reached instead of losing it.
+   */
+  private noteSessionCost(sessionId: string, runUsd: number): void {
+    if (!Number.isFinite(runUsd) || runUsd <= 0) return;
+    const cost = this.sessionCost.get(sessionId) ?? { baseUsd: 0, runUsd: 0 };
+    if (runUsd < cost.runUsd) {
+      cost.baseUsd += cost.runUsd;
+      cost.runUsd = runUsd;
+    } else {
+      cost.runUsd = runUsd;
+    }
+    this.sessionCost.set(sessionId, cost);
+    this.publishRunnerFacts(sessionId);
+  }
+
+  /**
+   * Bank the run in progress, so the next run's cumulative figures add to it
+   * rather than replacing it. Called when a runner attaches: the run that
+   * reported before it has ended, whatever it last said stands.
+   */
+  private bankSessionCost(sessionId: string): void {
+    const cost = this.sessionCost.get(sessionId);
+    if (cost === undefined || cost.runUsd === 0) return;
+    cost.baseUsd += cost.runUsd;
+    cost.runUsd = 0;
+  }
+
+  /**
+   * What this daemon has seen a session spend, or undefined if it has seen
+   * nothing. A floor, not a lifetime total, and deliberately so: transcripts
+   * on disk carry no cost at all — no result records, no cost fields on any
+   * record, and CC's own stats cache is global, stale and zero-valued — so
+   * spend from before this daemon attached, or from turns driven by the CLI,
+   * is not recoverable from anywhere. A session this daemon has never driven
+   * therefore reports nothing rather than zero, which is why no cost threads
+   * through SessionMeta or toSession.
+   */
+  private costFor(sessionId: string): number | undefined {
+    const cost = this.sessionCost.get(sessionId);
+    if (cost === undefined) return undefined;
+    const total = cost.baseUsd + cost.runUsd;
+    if (total <= 0) return undefined;
+    const scale = 10 ** COST_DECIMALS;
+    return Math.round(total * scale) / scale;
   }
 
   private async resume(sessionId: string): Promise<{ ok: true }> {
@@ -1319,6 +1408,9 @@ export class DaemonServer {
   }
 
   private async attach(sessionId: string, start: RunnerStartOptions): Promise<void> {
+    // Whatever the previous run spent is final; the run about to start reports
+    // its own running total from zero.
+    this.bankSessionCost(sessionId);
     const runner = this.runnerFactory({
       onStatus: (status) => {
         // 'error' means the substrate transport died (e.g. the SDK consume
@@ -1343,6 +1435,7 @@ export class DaemonServer {
       onPermissionModeChanged: (mode) =>
         this.updateRunnerState(sessionId, { permissionMode: mode }),
       onContextUsage: (usage) => this.updateRunnerState(sessionId, { contextUsage: usage }),
+      onCostUsd: (costUsd) => this.noteSessionCost(sessionId, costUsd),
       onDelta: (channel, textDelta) => this.bufferDelta(sessionId, channel, textDelta),
       onPermissionRequest: (request) => {
         let pending = this.pendingPermissions.get(sessionId);
@@ -1472,6 +1565,7 @@ export class DaemonServer {
     }
     this.runners.clear();
     this.runnerState.clear();
+    this.sessionCost.clear();
     this.runnerStatusSince.clear();
     this.pendingPermissions.clear();
     this.lastPublished.clear();

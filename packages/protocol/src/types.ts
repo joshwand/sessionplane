@@ -97,6 +97,16 @@ export interface Session {
    * substantial work, so turnCount alone does not establish triviality.
    */
   assistantTurnCount?: number;
+  /**
+   * Spend in US dollars that this daemon has watched, which is a floor on the
+   * session's lifetime cost rather than the whole of it. Transcripts carry no
+   * cost data at all, so turns run before the daemon attached, or run from a
+   * terminal, leave nothing to read; the SDK also resets its running total on
+   * resume and on a mid-session clear. Absent when nothing has been spent
+   * under our watch, never zero, and clients must label it as partial rather
+   * than presenting it as the session total.
+   */
+  costUsd?: number;
   /** Path to the transcript file backing this session. */
   transcriptPath: string;
 }

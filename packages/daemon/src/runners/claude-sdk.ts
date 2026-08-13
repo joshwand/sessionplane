@@ -28,6 +28,36 @@ import type {
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
+ * The run's spend so far, in US dollars, as a result message reports it.
+ *
+ * total_cost_usd is the SDK's own dollar figure for the query() call and the
+ * field to use: it covers the same calls modelUsage does, subagents and
+ * sidechains included, and it arrives already priced. Deriving dollars from
+ * token counts here would mean carrying a rate table that goes quietly wrong
+ * the next time prices move. Summed modelUsage is the fallback for a result
+ * that carries per-model dollars but no total.
+ *
+ * Returns undefined for a result that reports nothing: the SDK documents
+ * crash and startup-error results as carrying zeroed values, and a zero there
+ * is an absence of information rather than a free turn. Cumulative for the
+ * run, so callers replace rather than add.
+ */
+export function costUsdOfResult(result: SDKResultMessage): number | undefined {
+  const reported = result.total_cost_usd;
+  if (typeof reported === 'number' && Number.isFinite(reported) && reported > 0) {
+    return reported;
+  }
+  let summed = 0;
+  for (const entry of Object.values(result.modelUsage ?? {})) {
+    const perModel = entry?.costUSD;
+    if (typeof perModel === 'number' && Number.isFinite(perModel) && perModel > 0) {
+      summed += perModel;
+    }
+  }
+  return summed > 0 ? summed : undefined;
+}
+
+/**
  * The SDK's own native CLI binary is resolved relative to the SDK module path,
  * which breaks inside a single-file bundle. Fall back to the user's installed
  * `claude` — required for a populated ~/.claude anyway, and it keeps the CLI
@@ -185,6 +215,7 @@ export class ClaudeSdkRunner implements Runner {
             break;
           case 'result':
             this.setStatus('idle');
+            this.noteCost(message);
             // Fire-and-forget: a stale meter is better than blocking the loop.
             void this.refreshContextUsage(message);
             break;
@@ -310,6 +341,13 @@ export class ClaudeSdkRunner implements Runner {
     if (mode === this.currentPermissionMode) return;
     this.currentPermissionMode = mode;
     this.events.onPermissionModeChanged?.(mode);
+  }
+
+  /** Report what the finished turn brought the run's spend to. */
+  private noteCost(result: SDKResultMessage): void {
+    const costUsd = costUsdOfResult(result);
+    if (costUsd === undefined) return;
+    this.events.onCostUsd?.(costUsd);
   }
 
   /**
