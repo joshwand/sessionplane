@@ -9,10 +9,18 @@ import type { Session } from '@vsagent/protocol';
 import { ChatPanels } from './chat-panel.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
 import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-diff.js';
-import { SessionsTreeProvider } from './tree.js';
+import {
+  SCOPE_LABELS,
+  SESSION_SCOPES,
+  SessionsTreeProvider,
+  type SessionScope,
+} from './tree.js';
 
 /** globalState key: map of absolute repo root path -> worktree preference. */
 const WORKTREE_PREF_KEY = 'vsagent.worktreePreferences';
+
+/** globalState key: session ids the user pinned to the top of the tree. */
+const PINNED_SESSIONS_KEY = 'vsagent.pinnedSessions';
 
 type WorktreePreference = 'always' | 'never';
 type WorktreePrefs = Record<string, WorktreePreference>;
@@ -27,6 +35,18 @@ const MID_TURN_STATUSES: ReadonlySet<Session['status']> = new Set<Session['statu
 
 /** Shown for a running daemon that predates build stamping. */
 const UNSTAMPED_BUILD_LABEL = 'unknown build';
+
+/** Quick-pick hint for each filter scope. */
+const SCOPE_DESCRIPTIONS: Record<SessionScope, string> = {
+  active: 'running, waiting on you, or live and idle',
+  workspace: 'sessions under an open workspace folder',
+  all: 'every session the daemon knows about',
+};
+
+/** The session id behind a tree node, for context-menu commands. */
+function sessionIdOf(node: unknown): string | undefined {
+  return (node as { session?: { sessionId?: string } })?.session?.sessionId;
+}
 
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
 function errorMessage(error: unknown): string {
@@ -121,10 +141,15 @@ function findDaemonScript(context: vscode.ExtensionContext): string | undefined 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('vsagent');
   const tree = new SessionsTreeProvider();
-  context.subscriptions.push(
-    vscode.window.registerTreeDataProvider('vsagent.sessions', tree),
-    output,
-  );
+  tree.setPinnedSessionIds(context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []));
+  const view = vscode.window.createTreeView('vsagent.sessions', { treeDataProvider: tree });
+  // The active scope rides in the view title so a filtered tree never reads as
+  // an empty one.
+  const showScope = (): void => {
+    view.description = SCOPE_LABELS[tree.getScope()];
+  };
+  showScope();
+  context.subscriptions.push(view, output);
 
   const daemonScriptPath = findDaemonScript(context);
   if (daemonScriptPath === undefined) {
@@ -132,6 +157,11 @@ export function activate(context: vscode.ExtensionContext): void {
     output.appendLine('no daemon.js found; built the daemon package?');
     return;
   }
+
+  const setPinnedSessions = async (ids: string[]): Promise<void> => {
+    await context.globalState.update(PINNED_SESSIONS_KEY, ids);
+    tree.setPinnedSessionIds(ids);
+  };
 
   let authWarned = false;
   const refresh = async (): Promise<void> => {
@@ -142,6 +172,11 @@ export function activate(context: vscode.ExtensionContext): void {
         client.call('daemon.status', {}),
       ]);
       tree.setSessions(sessions);
+      // sessions.list is the existence check: a pin for a session that is gone
+      // (transcript removed) would otherwise sit in globalState forever.
+      const pinned = context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []);
+      const live = pinned.filter((id) => sessions.some((s) => s.sessionId === id));
+      if (live.length !== pinned.length) await setPinnedSessions(live);
       if (status.authRequired === true) {
         if (!authWarned) {
           authWarned = true;
@@ -282,6 +317,42 @@ export function activate(context: vscode.ExtensionContext): void {
         afterMerge: false,
       });
       if (removed) void refresh();
+    }),
+    vscode.commands.registerCommand('vsagent.pinSession', async (node: unknown) => {
+      const sessionId = sessionIdOf(node);
+      if (sessionId === undefined) return;
+      const pinned = context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []);
+      if (pinned.includes(sessionId)) return;
+      await setPinnedSessions([...pinned, sessionId]);
+    }),
+    vscode.commands.registerCommand('vsagent.unpinSession', async (node: unknown) => {
+      const sessionId = sessionIdOf(node);
+      if (sessionId === undefined) return;
+      const pinned = context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []);
+      await setPinnedSessions(pinned.filter((id) => id !== sessionId));
+    }),
+    vscode.commands.registerCommand('vsagent.filterSessions', async (preset: unknown) => {
+      const direct =
+        typeof preset === 'string'
+          ? SESSION_SCOPES.find((scope) => scope === preset)
+          : undefined;
+      if (direct !== undefined) {
+        tree.setScope(direct);
+        showScope();
+        return;
+      }
+      const current = tree.getScope();
+      const picked = await vscode.window.showQuickPick(
+        SESSION_SCOPES.map((scope) => ({
+          label: SCOPE_LABELS[scope],
+          description: scope === current ? 'current' : SCOPE_DESCRIPTIONS[scope],
+          scope,
+        })),
+        { placeHolder: 'Which sessions should the tree show?' },
+      );
+      if (picked === undefined) return;
+      tree.setScope(picked.scope);
+      showScope();
     }),
     vscode.commands.registerCommand('vsagent.resetWorktreePreference', async () => {
       const prefs = context.globalState.get<WorktreePrefs>(WORKTREE_PREF_KEY, {});

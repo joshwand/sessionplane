@@ -71,6 +71,21 @@
       {
         "command": "vsagent.resetWorktreePreference",
         "title": "vsagent: Reset Worktree Preference"
+      },
+      {
+        "command": "vsagent.filterSessions",
+        "title": "vsagent: Filter Sessions",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "vsagent.pinSession",
+        "title": "Pin Session",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "vsagent.unpinSession",
+        "title": "Unpin Session",
+        "icon": "$(pinned)"
       }
     ],
     "menus": {
@@ -81,6 +96,11 @@
           "group": "navigation@1"
         },
         {
+          "command": "vsagent.filterSessions",
+          "when": "view == vsagent.sessions",
+          "group": "navigation@2"
+        },
+        {
           "command": "vsagent.refreshSessions",
           "when": "view == vsagent.sessions",
           "group": "navigation"
@@ -88,12 +108,22 @@
       ],
       "view/item/context": [
         {
+          "command": "vsagent.pinSession",
+          "when": "view == vsagent.sessions && viewItem =~ /^(session|worktreeSession)\\.unpinned$/",
+          "group": "inline"
+        },
+        {
+          "command": "vsagent.unpinSession",
+          "when": "view == vsagent.sessions && viewItem =~ /^(session|worktreeSession)\\.pinned$/",
+          "group": "inline"
+        },
+        {
           "command": "vsagent.revealTranscript",
-          "when": "view == vsagent.sessions && viewItem =~ /^(session|worktreeSession)$/"
+          "when": "view == vsagent.sessions && viewItem =~ /^(session|worktreeSession)\\./"
         },
         {
           "command": "vsagent.copySessionId",
-          "when": "view == vsagent.sessions && viewItem =~ /^(session|worktreeSession)$/"
+          "when": "view == vsagent.sessions && viewItem =~ /^(session|worktreeSession)\\./"
         },
         {
           "command": "vsagent.worktrees",
@@ -101,14 +131,22 @@
         },
         {
           "command": "vsagent.worktreeMerge",
-          "when": "view == vsagent.sessions && viewItem == worktreeSession"
+          "when": "view == vsagent.sessions && viewItem =~ /^worktreeSession\\./"
         },
         {
           "command": "vsagent.worktreeRemove",
-          "when": "view == vsagent.sessions && viewItem == worktreeSession"
+          "when": "view == vsagent.sessions && viewItem =~ /^worktreeSession\\./"
         }
       ],
       "commandPalette": [
+        {
+          "command": "vsagent.pinSession",
+          "when": "false"
+        },
+        {
+          "command": "vsagent.unpinSession",
+          "when": "false"
+        },
         {
           "command": "vsagent.worktrees",
           "when": "false"
