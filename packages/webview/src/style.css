@@ -993,6 +993,17 @@ pre.stderr { color: var(--vscode-errorForeground); }
   padding: 2px 0;
 }
 
+/* Says the conversation above it is missing, so it reads as a banner rather
+   than as one more line of the transcript it is heading. */
+.transcript-truncated {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.85em;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  padding: 3px 6px;
+  margin: 2px 0 4px;
+}
+
 /* The panel scrolls on its own, so a long subagent run does not push the rest
    of the turn out of reach. */
 .subagent-scroll {

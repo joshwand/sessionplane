@@ -125,6 +125,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^4.3.4
         version: 4.7.0(supports-color@8.1.1)(vite@6.4.3(@types/node@22.20.1))
+      '@vsagent/transcript':
+        specifier: workspace:*
+        version: link:../transcript
       jsdom:
         specifier: ^30.0.1
         version: 30.0.1

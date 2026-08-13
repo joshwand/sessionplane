@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChainSummary, ChatItem, TaskSummary } from '@vsagent/protocol';
 
-import { ChatItemView, ToolChainView } from '../src/blocks.js';
+import { ChatItemView, SIDECAR_TRUNCATION_SUBTYPE, ToolChainView } from '../src/blocks.js';
 import { vscodeApi } from '../src/bridge.js';
 import {
   DelegationProvider,
@@ -396,17 +396,63 @@ describe('subagent controls', () => {
     expect(container.querySelector('.delegation-control.open-transcript')).toBeNull();
   });
 
-  it('caps the rendered subagent body and says how much it is showing', () => {
-    const items = Array.from({ length: 250 }, (_, i) => ({
+  const lines = (count: number, from = 0): ChatItem[] =>
+    Array.from({ length: count }, (_, i) => ({
       kind: 'assistant-text' as const,
-      id: `x${i}`,
-      text: `line ${i}`,
+      id: `x${from + i}`,
+      text: `line ${from + i}`,
     }));
-    const { container } = withDelegation(<ChatItemView item={subagent({ items })} />);
-    expect(container.querySelectorAll('.subagent-scroll .item').length).toBe(200);
+
+  it('caps the rendered subagent body, keeping the newest records', () => {
+    const { container } = withDelegation(<ChatItemView item={subagent({ items: lines(250) })} />);
+    const rendered = [...container.querySelectorAll('.subagent-scroll .item')];
+    expect(rendered.length).toBe(200);
+    // The panel follows live output and the daemon bounds its reads from the
+    // tail, so the end of the conversation is the part worth keeping.
+    expect(rendered[0]?.textContent).toContain('line 50');
+    expect(rendered[199]?.textContent).toContain('line 249');
     expect(container.querySelector('.body-truncated')?.textContent).toBe(
-      'Showing the first 200 of 250 records.',
+      'Showing the last 200 of 250 records in this transcript.',
     );
+  });
+
+  it('shows the daemon truncation notice as a banner rather than a folded system row', () => {
+    const notice: ChatItem = {
+      kind: 'system',
+      id: 'sidecar-truncated:agent-1',
+      subtype: SIDECAR_TRUNCATION_SUBTYPE,
+      text: 'This subagent transcript is 8.0 MB; the earliest 4.0 MB are not shown. What follows is the end of the conversation.',
+    };
+    const { container } = withDelegation(
+      <ChatItemView item={subagent({ items: [notice, ...lines(3)] })} />,
+    );
+    const banner = container.querySelector('.transcript-truncated');
+    expect(banner?.textContent).toContain('the earliest 4.0 MB are not shown');
+    // Not a <details> the reader has to find and open.
+    expect(container.querySelector('details.system')).toBeNull();
+  });
+
+  it('says both truncations, distinctly, when both apply', () => {
+    const notice: ChatItem = {
+      kind: 'system',
+      id: 'sidecar-truncated:agent-1',
+      subtype: SIDECAR_TRUNCATION_SUBTYPE,
+      text: 'This subagent transcript is 9.0 MB; the earliest 5.0 MB are not shown. What follows is the end of the conversation.',
+    };
+    const { container } = withDelegation(
+      <ChatItemView item={subagent({ items: [notice, ...lines(250)] })} />,
+    );
+    // The daemon's fact: the payload is missing the start of the conversation.
+    expect(container.querySelector('.transcript-truncated')?.textContent).toContain(
+      'the earliest 5.0 MB are not shown',
+    );
+    // This view's fact: the payload holds more than is drawn. Counted over the
+    // records, not including the notice itself.
+    expect(container.querySelector('.body-truncated')?.textContent).toBe(
+      'Showing the last 200 of 250 records in this transcript.',
+    );
+    // The cap can never drop the notice, which leads the payload.
+    expect(container.querySelectorAll('.subagent-scroll .item').length).toBe(201);
   });
 
   it('asks the host for the sidecar transcript and renders what comes back', () => {

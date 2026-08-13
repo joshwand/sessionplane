@@ -74,8 +74,15 @@ export function groupRows(
  * Duration spans the earliest to the latest time any record in the chain
  * carries, and a tool's call and its return are two such records, so a chain
  * ending in a long command is measured to when that command returned rather
- * than to when it started. A chain whose items carry no timestamps reports no
- * duration rather than zero.
+ * than to when it started. A nested subagent carries only its spawn time, so
+ * its own records are read too — a chain ending in one is measured to when
+ * that subagent stopped working, not to when it was launched. A chain whose
+ * items carry no timestamps reports no duration rather than zero.
+ *
+ * This has to agree with the transcript package's `summarizeChain` on
+ * identical input: the same collapsed row is worded by whichever of the two
+ * produced its numbers, and a reader must not see the figure change when a
+ * fetched sidecar replaces a locally grouped run.
  */
 export function summarizeItems(items: readonly ChatItem[]): ChainSummary {
   let stepCount = 0;
@@ -97,10 +104,20 @@ export function summarizeItems(items: readonly ChatItem[]): ChainSummary {
     if (latest === undefined || at > latest) latest = at;
   };
 
+  const noteEnds = (chain: readonly ChatItem[]): void => {
+    for (const item of chain) {
+      note(item.timestamp);
+      // A tool's return is a separate record from its call.
+      if (item.kind === 'tool') note(item.completedAt);
+      // A subagent item carries only its spawn time; when it finished is in
+      // the last of its own records.
+      if (item.kind === 'subagent') noteEnds(item.items);
+    }
+  };
+
   for (const item of items) {
-    note(item.timestamp);
+    noteEnds([item]);
     if (item.kind === 'tool') {
-      note(item.completedAt);
       stepCount += 1;
       if (!seenNames.has(item.name)) {
         seenNames.add(item.name);

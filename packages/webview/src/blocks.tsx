@@ -123,6 +123,17 @@ export function ChatItemView({
         </details>
       );
     case 'system':
+      // A truncated sidecar read says so in-band, as the first item of the
+      // transcript. Folded away under a "transcript-truncated" summary it
+      // would be a footnote; what it says is that the conversation above this
+      // point is missing, which a reader has to see without opening anything.
+      if (item.subtype === SIDECAR_TRUNCATION_SUBTYPE) {
+        return (
+          <div className="item transcript-truncated">
+            <span className="glyph">⚠</span> {item.text}
+          </div>
+        );
+      }
       return (
         <details className="item system">
           <summary>{item.subtype ?? 'system'}</summary>
@@ -306,9 +317,31 @@ const STOP_UNSETTLED_NOTE =
  * How many records of a subagent's body are rendered. The sidecar behind a
  * long-running subagent can run to megabytes, and this body is a plain list
  * inside one virtualized row, so the whole of it would be built and measured
- * at once.
+ * at once. The newest records are the ones kept: the panel follows live
+ * output, and it is the same end of the conversation the daemon keeps when it
+ * bounds the read.
  */
 const SUBAGENT_BODY_MAX_ITEMS = 200;
+
+/**
+ * Marks the system item a truncated sidecar read leads with. The daemon cannot
+ * add a field to the RPC result, so the fact travels in-band as the first item
+ * of the transcript; this is the subtype it carries.
+ *
+ * Mirrors `SIDECAR_TRUNCATION_SUBTYPE` in the transcript package, which cannot
+ * be imported here — its module graph reaches node:fs, and this bundle runs in
+ * a webview. `folds.test.tsx` pins the two together.
+ */
+export const SIDECAR_TRUNCATION_SUBTYPE = 'transcript-truncated';
+
+type SystemItem = Extract<ChatItem, { kind: 'system' }>;
+
+/** The daemon's "you are seeing the end of a longer transcript" marker, if it leads the list. */
+function truncationNotice(items: readonly ChatItem[]): SystemItem | undefined {
+  const first = items[0];
+  if (first?.kind !== 'system') return undefined;
+  return first.subtype === SIDECAR_TRUNCATION_SUBTYPE ? first : undefined;
+}
 
 const OPEN_TRANSCRIPT_TITLE =
   'Read this subagent’s own transcript. Read-only: its records carry the ' +
@@ -376,9 +409,17 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   const running = task?.state === 'running';
   const stopError = task === undefined ? undefined : delegation.taskErrors?.[task.taskId];
   const children = fetchedReady?.items ?? item.items;
-  const shown = children.length > SUBAGENT_BODY_MAX_ITEMS
-    ? children.slice(0, SUBAGENT_BODY_MAX_ITEMS)
-    : children;
+  // Two different truncations can apply to one panel, and they are different
+  // facts: the daemon's says the payload itself is missing the beginning of
+  // the conversation, this view's says the payload holds more records than it
+  // is drawing. The daemon's notice is lifted out of the list so the cap can
+  // never drop it.
+  const notice = truncationNotice(children);
+  const body = notice === undefined ? children : children.slice(1);
+  const shown =
+    body.length > SUBAGENT_BODY_MAX_ITEMS
+      ? body.slice(body.length - SUBAGENT_BODY_MAX_ITEMS)
+      : body;
   // Either identifier opens the sidecar: the daemon resolves a toolUseId
   // through the Agent call's result text when no sidecar metadata named an
   // agentId, which is about a third of them.
@@ -463,14 +504,15 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
           <div className="delegation-error">{fetched.message}</div>
         )}
         <div className="subagent-body subagent-scroll" ref={scrollRef}>
+          {notice !== undefined && <ChatItemView item={notice} nested />}
+          {shown.length < body.length && (
+            <div className="delegation-note body-truncated">
+              Showing the last {shown.length} of {body.length} records in this transcript.
+            </div>
+          )}
           {shown.map((child) => (
             <ChatItemView key={child.id} item={child} nested />
           ))}
-          {shown.length < children.length && (
-            <div className="delegation-note body-truncated">
-              Showing the first {shown.length} of {children.length} records.
-            </div>
-          )}
         </div>
       </div>
     </details>
