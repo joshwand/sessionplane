@@ -63,7 +63,9 @@ export interface Session {
   model?: string;
   /**
    * Best-effort current permission mode: runner state when attached, the last
-   * transcript marker or user-envelope value when cold.
+   * transcript marker or user-envelope value when cold. Usually one of
+   * PERMISSION_MODES, but stays a plain string because a transcript written
+   * by another Claude Code version can name a mode this build does not know.
    */
   permissionMode?: string;
   gitBranch?: string;
@@ -203,6 +205,74 @@ export interface PermissionRequestPayload {
 }
 
 export type PermissionBehavior = 'allow' | 'deny';
+
+/**
+ * Permission modes the Claude Agent SDK accepts, in the order clients should
+ * offer them. Mirrors the SDK's PermissionMode union (sdk.d.ts, 0.3.226);
+ * a session may still report a mode outside this list when its transcript
+ * was written by a different Claude Code version, so values arriving on the
+ * wire are preserved as written rather than narrowed to this set.
+ */
+export const PERMISSION_MODES = [
+  'default',
+  'acceptEdits',
+  'plan',
+  'dontAsk',
+  'auto',
+  'bypassPermissions',
+] as const;
+
+export type PermissionMode = (typeof PERMISSION_MODES)[number];
+
+/** Whether a wire value names a permission mode this build knows how to set. */
+export function isPermissionMode(value: string): value is PermissionMode {
+  return (PERMISSION_MODES as readonly string[]).includes(value);
+}
+
+export interface PermissionModeChoice {
+  value: PermissionMode;
+  /** Short label for a picker row. */
+  label: string;
+  /** What the mode does to permission prompts. */
+  description: string;
+}
+
+/**
+ * Picker presentation for the supported modes, so every client names them the
+ * same way. Descriptions follow the SDK's documented behavior.
+ */
+export const PERMISSION_MODE_CHOICES: readonly PermissionModeChoice[] = [
+  {
+    value: 'default',
+    label: 'Default',
+    description: 'Prompt for anything not already allowed',
+  },
+  {
+    value: 'acceptEdits',
+    label: 'Accept edits',
+    description: 'Auto-accept file edits, prompt for everything else',
+  },
+  {
+    value: 'plan',
+    label: 'Plan',
+    description: 'Plan only; no tools run',
+  },
+  {
+    value: 'dontAsk',
+    label: "Don't ask",
+    description: 'Never prompt; deny anything not pre-approved',
+  },
+  {
+    value: 'auto',
+    label: 'Auto',
+    description: 'A model classifier approves or denies each prompt',
+  },
+  {
+    value: 'bypassPermissions',
+    label: 'Bypass permissions',
+    description: 'Skip all permission checks',
+  },
+];
 
 export interface PermissionResponse {
   sessionId: string;

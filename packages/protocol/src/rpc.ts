@@ -60,6 +60,11 @@ export interface RpcRequestMap {
       /** Create a fresh git worktree under <repo>/.claude/worktrees and run the session there. */
       worktree?: boolean;
       model?: string;
+      /**
+       * A PERMISSION_MODES value. Typed as a string because it crosses the
+       * wire from clients this build does not compile; the daemon rejects
+       * anything outside the set with InvalidParams.
+       */
       permissionMode?: string;
     };
     result: { session: Session };
@@ -77,7 +82,13 @@ export interface RpcRequestMap {
   };
   'sessions.send': { params: { sessionId: string; text: string }; result: { ok: true } };
   'sessions.interrupt': { params: { sessionId: string }; result: { ok: true } };
-  /** Change the live runner's permission mode (default | acceptEdits | plan | bypassPermissions). */
+  /**
+   * Change the live runner's permission mode. `mode` must be one of
+   * PERMISSION_MODES; an unsupported value is refused with InvalidParams
+   * rather than handed to the SDK. String-typed for the same reason as
+   * sessions.create's permissionMode: the wire carries values from clients
+   * built against other versions of this package.
+   */
   'sessions.setPermissionMode': {
     params: { sessionId: string; mode: string };
     result: { ok: true };

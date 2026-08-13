@@ -34,7 +34,7 @@ import type {
   RpcMethod,
   RpcRequestMap,
 } from '@vsagent/protocol';
-import { RpcErrorCodes } from '@vsagent/protocol';
+import { isPermissionMode, PERMISSION_MODES, RpcErrorCodes } from '@vsagent/protocol';
 
 import type { Session, SessionStatus } from '@vsagent/protocol';
 
@@ -149,6 +149,20 @@ const WAITING_REFRESH_MS = 15_000;
  * has fallen out takes the authoritative path instead.
  */
 const PUBLISHED_CACHE_MAX = 200;
+
+/**
+ * Refuse a permission mode this build cannot set. Modes travel as plain
+ * strings on the wire, so a client (or an older extension) can name one the
+ * SDK would not accept; saying so is better than passing it down and having
+ * the substrate decide what it means.
+ */
+function assertSupportedPermissionMode(mode: string): void {
+  if (isPermissionMode(mode)) return;
+  throw new RpcError(
+    RpcErrorCodes.InvalidParams,
+    `unsupported permission mode '${mode}'; expected one of ${PERMISSION_MODES.join(', ')}`,
+  );
+}
 
 /** Live runner facts layered onto session records while a runner is attached. */
 interface RunnerState {
@@ -741,6 +755,7 @@ export class DaemonServer {
       }
       case 'sessions.setPermissionMode': {
         const p = params as RpcRequestMap['sessions.setPermissionMode']['params'];
+        assertSupportedPermissionMode(p.mode);
         const runner = this.runners.get(p.sessionId);
         if (runner === undefined) {
           throw new RpcError(
@@ -1180,6 +1195,8 @@ export class DaemonServer {
   private async create(
     params: RpcRequestMap['sessions.create']['params'],
   ): Promise<RpcRequestMap['sessions.create']['result']> {
+    // Before any worktree gets created, so a bad mode costs nothing.
+    if (params.permissionMode !== undefined) assertSupportedPermissionMode(params.permissionMode);
     let cwdIsDir = false;
     try {
       cwdIsDir = statSync(params.cwd).isDirectory();

@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { PERMISSION_MODES } from '@vsagent/protocol';
+
 import { DaemonServer } from '../src/server.js';
 import type {
   ModelChoice,
@@ -328,6 +330,54 @@ describe('runner RPC plumbing', () => {
     client.close();
   });
 
+  it('setPermissionMode accepts every mode the SDK supports', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+    });
+    for (const mode of PERMISSION_MODES) {
+      await client.call('sessions.setPermissionMode', { sessionId: session.sessionId, mode });
+      expect(lastRunner?.permissionMode).toBe(mode);
+    }
+    client.close();
+  });
+
+  it('setPermissionMode refuses an unsupported mode without touching the runner', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+    });
+    await client.call('sessions.setPermissionMode', {
+      sessionId: session.sessionId,
+      mode: 'dontAsk',
+    });
+    await expect(
+      client.call('sessions.setPermissionMode', {
+        sessionId: session.sessionId,
+        mode: 'yolo',
+      }),
+    ).rejects.toThrow(/-32602.*unsupported permission mode 'yolo'/);
+    // The refusal left the last accepted mode in place.
+    expect(lastRunner?.permissionMode).toBe('dontAsk');
+    client.close();
+  });
+
+  it('sessions.create starts in a first-class mode and refuses an unsupported one', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      permissionMode: 'auto',
+    });
+    expect(lastRunner?.startOptions).toMatchObject({
+      sessionId: session.sessionId,
+      permissionMode: 'auto',
+    });
+    await expect(
+      client.call('sessions.create', { cwd: fixtureRoot, permissionMode: 'yolo' }),
+    ).rejects.toThrow(/-32602.*unsupported permission mode 'yolo'/);
+    client.close();
+  });
+
   it('permissions.respond carries updatedInput through to the runner intact', async () => {
     const client = await connect();
     // Fresh session so lastRunner is unambiguously this session's runner.
@@ -369,10 +419,13 @@ describe('model and context RPC plumbing', () => {
   let modelToken: string;
   let modelRunner: FakeRunner | undefined;
 
-  // A cold session whose transcript carries a permission mode ('auto': a real
-  // value outside the picker's standard four, exercising passthrough).
+  // A cold session whose transcript carries a first-class permission mode.
   const MODE_SESSION = 'dddddddd-1111-2222-3333-444444444444';
   const MODE_SESSION_PERMISSION_MODE = 'auto';
+  // A cold session whose transcript names a mode this build does not know, as
+  // a transcript from another Claude Code version can.
+  const ALIEN_MODE_SESSION = 'eeeeeeee-1111-2222-3333-444444444444';
+  const ALIEN_PERMISSION_MODE = 'someFutureMode';
 
   beforeAll(async () => {
     const projectDir = join(fixtureRoot, '.claude', 'projects', '-Users-test-beta');
@@ -386,6 +439,19 @@ describe('model and context RPC plumbing', () => {
         sessionId: MODE_SESSION,
         cwd: '/Users/test/beta',
         permissionMode: MODE_SESSION_PERMISSION_MODE,
+        timestamp: '2026-08-01T00:00:00.000Z',
+        message: { role: 'user', content: 'hello' },
+      }) + '\n',
+    );
+    writeFileSync(
+      join(projectDir, `${ALIEN_MODE_SESSION}.jsonl`),
+      JSON.stringify({
+        type: 'user',
+        uuid: 'u1',
+        parentUuid: null,
+        sessionId: ALIEN_MODE_SESSION,
+        cwd: '/Users/test/beta',
+        permissionMode: ALIEN_PERMISSION_MODE,
         timestamp: '2026-08-01T00:00:00.000Z',
         message: { role: 'user', content: 'hello' },
       }) + '\n',
@@ -509,6 +575,19 @@ describe('model and context RPC plumbing', () => {
     await client.call('sessions.resume', { sessionId: MODE_SESSION });
     expect(modelRunner?.startOptions?.sessionId).toBe(MODE_SESSION);
     expect(modelRunner?.startOptions?.permissionMode).toBe(MODE_SESSION_PERMISSION_MODE);
+    client.close();
+  });
+
+  it('keeps a transcript mode this build does not know and resumes with it', async () => {
+    const client = await connectModelServer();
+    const listed = await client.call<{ sessionId: string; permissionMode?: string }[]>(
+      'sessions.list',
+      {},
+    );
+    const alien = listed.find((s) => s.sessionId === ALIEN_MODE_SESSION);
+    expect(alien?.permissionMode).toBe(ALIEN_PERMISSION_MODE);
+    await client.call('sessions.resume', { sessionId: ALIEN_MODE_SESSION });
+    expect(modelRunner?.startOptions?.permissionMode).toBe(ALIEN_PERMISSION_MODE);
     client.close();
   });
 

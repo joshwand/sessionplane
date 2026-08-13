@@ -15,6 +15,8 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 
+import { isPermissionMode } from '@vsagent/protocol';
+
 import type {
   ModelChoice,
   PermissionDecision,
@@ -164,10 +166,21 @@ export class ClaudeSdkRunner implements Runner {
       settingSources: ['user', 'project', 'local'],
     };
     if (options.model !== undefined) sdkOptions.model = options.model;
-    const mode = options.permissionMode as Exclude<Options['permissionMode'], undefined> | undefined;
-    if (mode !== undefined) sdkOptions.permissionMode = mode;
+    // A cold session's mode comes off a transcript that may have been written
+    // by another Claude Code version, so a name this build does not know can
+    // reach here. Such a mode is left off the start options rather than handed
+    // to the SDK, and the session's real mode arrives with the init message.
+    if (options.permissionMode !== undefined) {
+      if (isPermissionMode(options.permissionMode)) {
+        sdkOptions.permissionMode = options.permissionMode;
+        this.notePermissionMode(options.permissionMode);
+      } else {
+        console.error(
+          `[runner] ignoring unsupported permission mode '${options.permissionMode}' at start`,
+        );
+      }
+    }
     if (options.model !== undefined) this.noteModel(options.model);
-    if (options.permissionMode !== undefined) this.notePermissionMode(options.permissionMode);
     const claudePath = findClaudeExecutable();
     if (claudePath !== undefined) sdkOptions.pathToClaudeCodeExecutable = claudePath;
 
@@ -298,9 +311,10 @@ export class ClaudeSdkRunner implements Runner {
 
   async setPermissionMode(mode: string): Promise<void> {
     if (this.queryHandle === undefined) throw new Error('runner not started');
-    await this.queryHandle.setPermissionMode(
-      mode as Parameters<Query['setPermissionMode']>[0],
-    );
+    if (!isPermissionMode(mode)) {
+      throw new Error(`unsupported permission mode '${mode}'`);
+    }
+    await this.queryHandle.setPermissionMode(mode);
     this.notePermissionMode(mode);
   }
 
