@@ -3,8 +3,15 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { formatChainSummary, formatDuration, type ChatItem, type ToolResultView } from '@vsagent/protocol';
+import {
+  formatChainSummary,
+  formatDuration,
+  type ChatAttachment,
+  type ChatItem,
+  type ToolResultView,
+} from '@vsagent/protocol';
 
+import { formatBytes } from './attachments.js';
 import { Markdown } from './markdown.js';
 import { vscodeApi } from './bridge.js';
 import {
@@ -90,7 +97,8 @@ export function ChatItemView({
       return (
         <div className="item user">
           <div className="bubble user-bubble">
-            <Markdown text={item.text} />
+            {item.text.length > 0 && <Markdown text={item.text} />}
+            <ChatAttachments attachments={item.attachments} />
           </div>
           <ForkFromHere item={item} nested={nested} />
         </div>
@@ -149,6 +157,79 @@ export function ChatItemView({
     default:
       return null;
   }
+}
+
+/** What a row says about a file whose bytes the reducer withheld. */
+export function elisionText(attachment: ChatAttachment): string {
+  switch (attachment.elided) {
+    case 'too-large':
+      return 'too large to show inline';
+    case 'over-budget':
+      return 'not shown inline: this load already carried its limit of images';
+    case 'no-inline-view':
+      return 'attached, no preview in the panel';
+    default:
+      return '';
+  }
+}
+
+/** The caption under an attachment: what it is and how big it was. */
+export function attachmentCaption(attachment: ChatAttachment): string {
+  const parts = [attachment.mediaType, formatBytes(attachment.byteSize)];
+  const elision = elisionText(attachment);
+  if (elision.length > 0) parts.push(elision);
+  return parts.join(' · ');
+}
+
+/**
+ * Images a user attached to their turn, drawn under the prose.
+ *
+ * A thumbnail expands on click rather than opening at full size, for the same
+ * reason the composer's chips do: an unbounded screenshot takes the whole
+ * panel. Both states are height-bounded in CSS so the virtualizer measures a
+ * stable row before the data: URI has finished decoding.
+ */
+function ChatAttachments({
+  attachments,
+}: {
+  attachments: ChatAttachment[] | undefined;
+}): JSX.Element | null {
+  const [expanded, setExpanded] = useState<number | undefined>();
+  if (attachments === undefined || attachments.length === 0) return null;
+  return (
+    <ul className="chat-attachments" aria-label="Attachments">
+      {attachments.map((attachment, index) => {
+        const caption = attachmentCaption(attachment);
+        const isExpanded = expanded === index;
+        return (
+          <li key={`${attachment.mediaType}:${index}`} className="chat-attachment">
+            {attachment.data === undefined ? (
+              <span className="chat-attachment-elided">
+                <span className="glyph">▤</span> {caption}
+              </span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={`chat-attachment-button${isExpanded ? ' expanded' : ''}`}
+                  aria-expanded={isExpanded}
+                  title={isExpanded ? 'Shrink image' : 'Enlarge image'}
+                  onClick={() => setExpanded(isExpanded ? undefined : index)}
+                >
+                  <img
+                    className="chat-attachment-image"
+                    src={`data:${attachment.mediaType};base64,${attachment.data}`}
+                    alt={`Attached image, ${caption}`}
+                  />
+                </button>
+                <span className="chat-attachment-caption">{caption}</span>
+              </>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function statusGlyph(status: 'pending' | 'ok' | 'error'): string {

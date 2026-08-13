@@ -278,8 +278,47 @@ export interface ToolFileView {
   structuredPatch?: DiffHunk[];
 }
 
+/**
+ * Why an attachment arrived without its bytes.
+ *
+ * 'too-large' — the single payload was over the reducer's per-image ceiling.
+ * 'over-budget' — earlier images in the same load had already spent the
+ * reducer's inline budget for the whole chain.
+ * 'no-inline-view' — the panel has no renderer for this media type, so the
+ * bytes would have crossed the wire only to be dropped. Documents take this.
+ */
+export type ChatAttachmentElision = 'too-large' | 'over-budget' | 'no-inline-view';
+
+/**
+ * A file attached to a user turn, as it survives into the transcript.
+ *
+ * The transcript stores images and documents as base64 content blocks that run
+ * to hundreds of kilobytes each, and every one of them would ride the RPC
+ * socket and the webview postMessage on each transcript load. So `data` is
+ * carried only for what the panel can actually draw and only while the load's
+ * budget allows: when it is absent, `elided` says which rule withheld it, and
+ * `byteSize` still reports how big the file was.
+ */
+export interface ChatAttachment {
+  kind: 'image' | 'document';
+  /** Media type as the transcript declared it, e.g. image/png. */
+  mediaType: string;
+  /** Standard base64 of the file bytes, with no data: URI prefix. */
+  data?: string;
+  /** Decoded size of the file, present whether or not `data` is. */
+  byteSize: number;
+  elided?: ChatAttachmentElision;
+}
+
 export type ChatItem =
-  | { kind: 'user'; id: string; text: string; timestamp?: string }
+  | {
+      kind: 'user';
+      id: string;
+      text: string;
+      /** Images and documents the user attached to this turn. */
+      attachments?: ChatAttachment[];
+      timestamp?: string;
+    }
   | { kind: 'assistant-text'; id: string; text: string; model?: string; timestamp?: string }
   | { kind: 'thinking'; id: string; text: string; timestamp?: string }
   | {

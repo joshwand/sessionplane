@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ChatItem } from '@vsagent/protocol';
 
-import { ChatItemView } from '../src/blocks.js';
+import { ChatItemView, elisionText } from '../src/blocks.js';
 import { vscodeApi } from '../src/bridge.js';
 
 describe('ChatItemView', () => {
@@ -11,6 +11,72 @@ describe('ChatItemView', () => {
     const item: ChatItem = { kind: 'user', id: 'u1', text: 'fix the **widget**' };
     render(<ChatItemView item={item} />);
     expect(screen.getByText('widget')).toBeTruthy();
+  });
+
+  it('renders an attached image as a data URI with its caption', () => {
+    const item: ChatItem = {
+      kind: 'user',
+      id: 'u2',
+      text: 'see this',
+      attachments: [{ kind: 'image', mediaType: 'image/png', byteSize: 2048, data: 'AAAA' }],
+    };
+    const { container } = render(<ChatItemView item={item} />);
+    const img = container.querySelector('img.chat-attachment-image');
+    expect(img?.getAttribute('src')).toBe('data:image/png;base64,AAAA');
+    expect(container.querySelector('.chat-attachment-caption')?.textContent).toBe('image/png · 2 KB');
+  });
+
+  it('expands and shrinks an attached image on click', () => {
+    const item: ChatItem = {
+      kind: 'user',
+      id: 'u3',
+      text: '',
+      attachments: [{ kind: 'image', mediaType: 'image/png', byteSize: 2048, data: 'AAAA' }],
+    };
+    const { container } = render(<ChatItemView item={item} />);
+    const button = container.querySelector('button.chat-attachment-button');
+    expect(button?.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(button!);
+    expect(
+      container.querySelector('button.chat-attachment-button')?.getAttribute('aria-expanded'),
+    ).toBe('true');
+    fireEvent.click(container.querySelector('button.chat-attachment-button')!);
+    expect(
+      container.querySelector('button.chat-attachment-button')?.getAttribute('aria-expanded'),
+    ).toBe('false');
+  });
+
+  it('says why an elided attachment has no image, and draws none', () => {
+    const item: ChatItem = {
+      kind: 'user',
+      id: 'u4',
+      text: 'big one',
+      attachments: [
+        { kind: 'image', mediaType: 'image/png', byteSize: 6 * 1024 * 1024, elided: 'too-large' },
+        { kind: 'document', mediaType: 'application/pdf', byteSize: 1024, elided: 'no-inline-view' },
+      ],
+    };
+    const { container } = render(<ChatItemView item={item} />);
+    expect(container.querySelector('img.chat-attachment-image')).toBeNull();
+    const rows = [...container.querySelectorAll('.chat-attachment-elided')].map(
+      (n) => n.textContent ?? '',
+    );
+    expect(rows[0]).toContain('too large to show inline');
+    expect(rows[0]).toContain('6.0 MB');
+    expect(rows[1]).toContain('application/pdf');
+    expect(rows[1]).toContain('no preview in the panel');
+  });
+
+  it('renders no attachment list when a user turn has none', () => {
+    const item: ChatItem = { kind: 'user', id: 'u5', text: 'plain' };
+    const { container } = render(<ChatItemView item={item} />);
+    expect(container.querySelector('.chat-attachments')).toBeNull();
+  });
+
+  it('describes the over-budget elision as a limit on the load', () => {
+    expect(
+      elisionText({ kind: 'image', mediaType: 'image/png', byteSize: 1, elided: 'over-budget' }),
+    ).toContain('already carried its limit');
   });
 
   it('renders assistant text with sanitized markdown', () => {

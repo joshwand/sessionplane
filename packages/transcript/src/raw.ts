@@ -46,6 +46,19 @@ export interface RawContentBlock {
   tool_use_id?: string;
   content?: unknown;
   is_error?: boolean;
+  // image / document. Every such block in the corpus is a base64 source
+  // carrying media_type and data; url and file_id sources are documented by
+  // the Messages API but were not observed on disk.
+  source?: RawBlockSource;
+  [key: string]: unknown;
+}
+
+/** Source of an image or document block. */
+export interface RawBlockSource {
+  type?: string; // 'base64' | 'url' | 'file' | ...
+  media_type?: string;
+  data?: string;
+  url?: string;
   [key: string]: unknown;
 }
 

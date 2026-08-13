@@ -136,6 +136,150 @@ describe('ChainReducer suffix behavior (mid-file windows)', () => {
   });
 });
 
+describe('user attachments', () => {
+  function record(obj: object) {
+    const parsed = parseLine(JSON.stringify(obj));
+    if (parsed === null || !isRecordLine(parsed)) throw new Error('fixture line is not a record');
+    return parsed;
+  }
+
+  // A real 1x1 PNG. The corpus shape is exactly this: type 'image', a base64
+  // source with media_type and data, sitting on a user record beside text.
+  const PNG_BASE64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  function imageRecord(uuid: string, data = PNG_BASE64, text?: string) {
+    const content: unknown[] = [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }];
+    if (text !== undefined) content.unshift({ type: 'text', text });
+    return record({ type: 'user', uuid, message: { role: 'user', content } });
+  }
+
+  it('carries an image block onto the user item', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(imageRecord('u1', PNG_BASE64, 'look at this'));
+    const [item] = reducer.items;
+    expect(item?.kind).toBe('user');
+    if (item?.kind !== 'user') return;
+    expect(item.text).toBe('look at this');
+    expect(item.attachments).toEqual([
+      { kind: 'image', mediaType: 'image/png', byteSize: 70, data: PNG_BASE64 },
+    ]);
+  });
+
+  it('emits a user item for an image sent with no prose', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(imageRecord('u1'));
+    expect(reducer.items).toHaveLength(1);
+    const [item] = reducer.items;
+    expect(item?.kind === 'user' && item.text).toBe('');
+    expect(item?.kind === 'user' && item.attachments?.length).toBe(1);
+  });
+
+  it('leaves the attachments field off a turn with no attachments', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(record({ type: 'user', uuid: 'u1', message: { role: 'user', content: 'plain' } }));
+    const [item] = reducer.items;
+    expect(item?.kind === 'user' && 'attachments' in item).toBe(false);
+  });
+
+  it('elides an image over the per-image ceiling but keeps its size', () => {
+    const reducer = new ChainReducer({ maxInlineImageBase64: 32 });
+    reducer.feed(imageRecord('u1'));
+    const [item] = reducer.items;
+    expect(item?.kind === 'user' && item.attachments).toEqual([
+      { kind: 'image', mediaType: 'image/png', byteSize: 70, elided: 'too-large' },
+    ]);
+  });
+
+  it('spends a whole-chain budget and elides what is past it', () => {
+    // Room for one payload of this size, not two.
+    const reducer = new ChainReducer({ maxChainImageBase64: PNG_BASE64.length + 1 });
+    reducer.feed(imageRecord('u1'));
+    reducer.feed(imageRecord('u2'));
+    const [first, second] = reducer.items;
+    expect(first?.kind === 'user' && first.attachments?.[0]?.data).toBe(PNG_BASE64);
+    expect(second?.kind === 'user' && second.attachments?.[0]?.data).toBeUndefined();
+    expect(second?.kind === 'user' && second.attachments?.[0]?.elided).toBe('over-budget');
+  });
+
+  it('gives each reducer its own budget, so a page is bounded on its own', () => {
+    const options = { maxChainImageBase64: PNG_BASE64.length + 1 };
+    const pageA = new ChainReducer(options);
+    pageA.feed(imageRecord('u1'));
+    const pageB = new ChainReducer(options);
+    pageB.feed(imageRecord('u2'));
+    expect(pageA.items[0]?.kind === 'user' && pageA.items[0].attachments?.[0]?.data).toBe(PNG_BASE64);
+    expect(pageB.items[0]?.kind === 'user' && pageB.items[0].attachments?.[0]?.data).toBe(PNG_BASE64);
+  });
+
+  it('names a document without carrying its bytes', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(
+      record({
+        type: 'user',
+        uuid: 'u1',
+        message: {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'read this' },
+            {
+              type: 'document',
+              source: { type: 'base64', media_type: 'application/pdf', data: PNG_BASE64 },
+            },
+          ],
+        },
+      }),
+    );
+    const [item] = reducer.items;
+    expect(item?.kind === 'user' && item.attachments).toEqual([
+      { kind: 'document', mediaType: 'application/pdf', byteSize: 70, elided: 'no-inline-view' },
+    ]);
+  });
+
+  it('ignores a source shape it cannot render from', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(
+      record({
+        type: 'user',
+        uuid: 'u1',
+        message: {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'hi' },
+            { type: 'image', source: { type: 'url', url: 'https://example.com/x.png' } },
+          ],
+        },
+      }),
+    );
+    const [item] = reducer.items;
+    expect(item?.kind === 'user' && item.text).toBe('hi');
+    expect(item?.kind === 'user' && 'attachments' in item).toBe(false);
+  });
+
+  it('does not turn a tool_result record into a user turn', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(
+      record({
+        type: 'user',
+        uuid: 'u1',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'missing-tool',
+              content: [
+                { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_BASE64 } },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    expect(reducer.items).toEqual([]);
+  });
+});
+
 describe('fallback id namespacing across pages', () => {
   function record(obj: object) {
     const parsed = parseLine(JSON.stringify(obj));

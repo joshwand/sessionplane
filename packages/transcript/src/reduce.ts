@@ -2,7 +2,14 @@
 // units the webview consumes. The same reducer serves cold transcript loads and
 // (later) live SDK streams, so rendering is identical in both paths.
 
-import type { ChatItem, DiffHunk, ToolFileView, ToolResultView } from '@vsagent/protocol';
+import type {
+  ChatAttachment,
+  ChatAttachmentElision,
+  ChatItem,
+  DiffHunk,
+  ToolFileView,
+  ToolResultView,
+} from '@vsagent/protocol';
 
 import type { RawContentBlock, RawToolUseResult } from './raw.js';
 import { summarizeChain } from './summary.js';
@@ -33,9 +40,74 @@ export interface ReduceOptions {
    * paging a transcript pass a per-page value (e.g. the page's byte offset).
    */
   idNamespace?: string;
+  /** Per-image ceiling on inlined base64. Defaults to MAX_INLINE_IMAGE_BASE64. */
+  maxInlineImageBase64?: number;
+  /** Whole-chain ceiling on inlined base64. Defaults to MAX_CHAIN_IMAGE_BASE64. */
+  maxChainImageBase64?: number;
 }
 
 const INLINE_RESULT_LIMIT = 20_000;
+
+/**
+ * Ceiling on one image's base64 payload, in base64 characters, which is what
+ * the image costs on the RPC socket and again on the postMessage into the
+ * webview. Over this the image reduces to a placeholder.
+ *
+ * A 1MB ceiling admits every user-attached image measured across the local
+ * corpus (1270 transcripts, 50 such images in 17 of them, 16.5KB to 501.5KB of
+ * base64, 208KB mean). It is there to stop one pathological paste dominating a
+ * load, not to trim ordinary screenshots.
+ */
+export const MAX_INLINE_IMAGE_BASE64 = 1024 * 1024;
+
+/**
+ * Ceiling on inlined base64 across everything one reducer produces, matching
+ * the 4MB bound batch 4 put on sidecar reads. The heaviest transcript in the
+ * corpus carries 7 user images totalling about 1.5MB, so nothing real hits
+ * this today; a session of twenty screenshots would, and past the line they
+ * become placeholders rather than quietly adding megabytes to every load.
+ *
+ * The budget belongs to the reducer instance, so a backward page reduced by
+ * its own ChainReducer gets its own 4MB — right, since each page is a separate
+ * message to the webview.
+ */
+export const MAX_CHAIN_IMAGE_BASE64 = 4 * 1024 * 1024;
+
+/** Base64 characters per group, and the raw bytes each group encodes. */
+const BASE64_GROUP_CHARS = 4;
+const BASE64_GROUP_BYTES = 3;
+
+/** Decoded size of a base64 payload, discounting any '=' padding. */
+function base64ByteLength(data: string): number {
+  let padding = 0;
+  for (let i = data.length - 1; i >= 0 && data[i] === '='; i -= 1) padding += 1;
+  return Math.max(
+    Math.floor((data.length / BASE64_GROUP_CHARS) * BASE64_GROUP_BYTES) - padding,
+    0,
+  );
+}
+
+/**
+ * Spends one reducer's inline-image allowance. `admit` returns undefined when
+ * the payload may be carried, or the reason it may not.
+ */
+class InlineImageBudget {
+  private remaining: number;
+
+  constructor(
+    private readonly perImage: number,
+    total: number,
+  ) {
+    this.remaining = total;
+  }
+
+  admit(base64Length: number): ChatAttachmentElision | undefined {
+    if (base64Length > this.perImage) return 'too-large';
+    if (base64Length > this.remaining) return 'over-budget';
+    this.remaining -= base64Length;
+    return undefined;
+  }
+}
 
 export interface FeedResult {
   /** Items appended to the conversation by this record. */
@@ -52,8 +124,14 @@ export class ChainReducer {
   readonly items: ChatItem[] = [];
   private readonly toolItems = new Map<string, Extract<ChatItem, { kind: 'tool' }>>();
   private readonly subagentItems = new Map<string, Extract<ChatItem, { kind: 'subagent' }>>();
+  private readonly imageBudget: InlineImageBudget;
 
-  constructor(private readonly options: ReduceOptions = {}) {}
+  constructor(private readonly options: ReduceOptions = {}) {
+    this.imageBudget = new InlineImageBudget(
+      options.maxInlineImageBase64 ?? MAX_INLINE_IMAGE_BASE64,
+      options.maxChainImageBase64 ?? MAX_CHAIN_IMAGE_BASE64,
+    );
+  }
 
   feed(record: RecordLine): FeedResult {
     const before = this.items.length;
@@ -69,6 +147,7 @@ export class ChainReducer {
           this.toolItems,
           this.subagentItems,
           updated,
+          this.imageBudget,
           this.options.idNamespace,
         );
         break;
@@ -174,7 +253,9 @@ function reduceAssistant(
         break;
       }
       default:
-        // image and unknown block types: skip in v1 (image support arrives with the webview).
+        // Unknown block types: skipped. Attachments are a user-turn shape —
+        // no assistant record in the corpus carries an image or a document
+        // block — so they are handled in reduceUser, not here.
         break;
     }
   }
@@ -186,6 +267,10 @@ function reduceUser(
   toolItems: Map<string, Extract<ChatItem, { kind: 'tool' }>>,
   subagentItems: Map<string, Extract<ChatItem, { kind: 'subagent' }>>,
   updated: ChatItem[] = [],
+  imageBudget: InlineImageBudget = new InlineImageBudget(
+    MAX_INLINE_IMAGE_BASE64,
+    MAX_CHAIN_IMAGE_BASE64,
+  ),
   idNamespace?: string,
 ): void {
   const line = record.line;
@@ -215,8 +300,12 @@ function reduceUser(
   if (!Array.isArray(content)) return;
 
   const textParts: string[] = [];
+  const attachments: ChatAttachment[] = [];
   for (const block of content) {
-    if (block.type === 'tool_result') {
+    if (block.type === 'image' || block.type === 'document') {
+      const attachment = attachmentFor(block, imageBudget);
+      if (attachment !== undefined) attachments.push(attachment);
+    } else if (block.type === 'tool_result') {
       const toolUseId = typeof block.tool_use_id === 'string' ? block.tool_use_id : undefined;
       if (toolUseId === undefined) continue;
       const view = resultView(block, line.toolUseResult);
@@ -240,14 +329,48 @@ function reduceUser(
       textParts.push(block.text);
     }
   }
-  if (textParts.length > 0) {
-    items.push(
-      withTimestamp(
-        { kind: 'user', id: idFor(line.uuid, items, idNamespace), text: textParts.join('\n') },
-        timestamp,
-      ),
-    );
+  // An attached screenshot is often sent with no prose at all, so attachments
+  // alone are enough to emit the turn.
+  if (textParts.length > 0 || attachments.length > 0) {
+    const item: Extract<ChatItem, { kind: 'user' }> = {
+      kind: 'user',
+      id: idFor(line.uuid, items, idNamespace),
+      text: textParts.join('\n'),
+    };
+    if (attachments.length > 0) item.attachments = attachments;
+    items.push(withTimestamp(item, timestamp));
   }
+}
+
+/**
+ * One image or document content block as an attachment on the user's turn.
+ *
+ * Only base64 sources are recognized, which is every image and document block
+ * in the local corpus; anything else (a URL image, a file-id source) has no
+ * bytes here to render and is dropped rather than shown as an empty box.
+ *
+ * Document bytes are never carried: the panel has no PDF renderer, so the
+ * payload would cross two message boundaries only to be thrown away. What the
+ * user gets is a row saying a PDF of that size was attached, which at least
+ * does not make the file vanish from their own transcript.
+ */
+function attachmentFor(
+  block: RawContentBlock,
+  imageBudget: InlineImageBudget,
+): ChatAttachment | undefined {
+  const source = block.source;
+  if (typeof source !== 'object' || source === null) return undefined;
+  const { type, media_type: mediaType, data } = source;
+  if (type !== 'base64' || typeof mediaType !== 'string' || typeof data !== 'string') {
+    return undefined;
+  }
+  const byteSize = base64ByteLength(data);
+  if (block.type === 'document') {
+    return { kind: 'document', mediaType, byteSize, elided: 'no-inline-view' };
+  }
+  const elided = imageBudget.admit(data.length);
+  if (elided !== undefined) return { kind: 'image', mediaType, byteSize, elided };
+  return { kind: 'image', mediaType, byteSize, data };
 }
 
 function reduceSystem(

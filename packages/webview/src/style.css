@@ -152,6 +152,58 @@ body {
   margin: 6px 0;
 }
 
+/* Images attached to a user turn. Both the thumbnail and its expanded form
+   have a fixed height so the virtualizer measures the row to its final size
+   before the data: URI decodes; width follows the image's own aspect ratio. */
+.chat-attachments {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chat-attachment {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chat-attachment-button {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  background: none;
+  cursor: zoom-in;
+  overflow: hidden;
+  line-height: 0;
+}
+
+.chat-attachment-button.expanded {
+  cursor: zoom-out;
+}
+
+.chat-attachment-image {
+  height: 120px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.chat-attachment-button.expanded .chat-attachment-image {
+  height: 420px;
+}
+
+.chat-attachment-caption,
+.chat-attachment-elided {
+  font-size: 10px;
+  color: var(--vscode-descriptionForeground);
+}
+
 .markdown p:first-child { margin-top: 4px; }
 .markdown p:last-child { margin-bottom: 4px; }
 .markdown pre {
