@@ -302,6 +302,14 @@ pre.stderr { color: var(--vscode-errorForeground); }
   margin-left: auto;
 }
 
+/* Running with no permission checks at all is a state worth seeing without
+   reading the dropdown. Option rows cannot be styled reliably across
+   platforms, so the marking lives on the control and in the label text. */
+.composer-toolbar select.unchecked-mode {
+  border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-charts-red));
+  color: var(--vscode-charts-red);
+}
+
 .composer-toolbar .context-meter,
 .composer-toolbar .spend-meter {
   white-space: nowrap;

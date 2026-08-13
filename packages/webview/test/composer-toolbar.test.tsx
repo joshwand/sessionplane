@@ -1,11 +1,16 @@
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Session } from '@vsagent/protocol';
+import {
+  PERMISSION_MODES,
+  PERMISSION_MODE_CHOICES,
+  type Session,
+} from '@vsagent/protocol';
 
 import {
   ComposerToolbar,
   contextMeterText,
+  modeOptionsFor,
   readCostUsd,
   spendText,
 } from '../src/ComposerToolbar.js';
@@ -65,23 +70,78 @@ describe('ComposerToolbar: permission mode', () => {
     expect(select(container, 'permission-mode').value).toBe('plan');
   });
 
-  it('a mode outside the standard options renders selected via its own option', () => {
+  it('offers every supported mode, in the protocol order', () => {
+    const { container } = renderToolbar();
+    expect([...select(container, 'permission-mode').options].map((o) => o.value)).toEqual([
+      ...PERMISSION_MODES,
+    ]);
+  });
+
+  it('selects dontAsk and auto like any other supported mode', () => {
+    for (const mode of ['dontAsk', 'auto'] as const) {
+      const { container, unmount } = renderToolbar({
+        session: { ...baseSession, permissionMode: mode },
+        permissionMode: mode,
+      });
+      expect(select(container, 'permission-mode').value).toBe(mode);
+      unmount();
+    }
+  });
+
+  it('explains each mode on its option and on the control', () => {
+    // dontAsk and auto do not explain themselves by name, and picking one
+    // blind hands the session more autonomy than the label suggests.
     const { container } = renderToolbar({
       session: { ...baseSession, permissionMode: 'auto' },
       permissionMode: 'auto',
     });
     const picker = select(container, 'permission-mode');
-    expect(picker.value).toBe('auto');
-    const autoOption = [...picker.options].find((o) => o.value === 'auto');
-    expect(autoOption?.textContent).toBe('auto');
-    // The standard modes stay available alongside the synthesized one.
-    expect([...picker.options].map((o) => o.value)).toEqual([
-      'auto',
-      'default',
-      'acceptEdits',
-      'plan',
-      'bypassPermissions',
-    ]);
+    const titles = Object.fromEntries(
+      [...picker.options].map((o) => [o.value, o.getAttribute('title') ?? '']),
+    );
+    for (const choice of PERMISSION_MODE_CHOICES) {
+      expect(titles[choice.value]).toBe(choice.description);
+    }
+    // A native popup does not show option titles on every platform, so the
+    // active mode's description is on the control too.
+    expect(picker.getAttribute('title')).toBe('A model classifier approves or denies each prompt');
+  });
+
+  it('marks the mode that runs with no permission checks', () => {
+    const { container } = renderToolbar();
+    const bypass = [...select(container, 'permission-mode').options].find(
+      (o) => o.value === 'bypassPermissions',
+    );
+    expect(bypass?.textContent).toBe('⚠ Bypass permissions');
+    // Unmarked until it is the one in force.
+    expect(select(container, 'permission-mode').className).toBe('');
+
+    const { container: chosen } = renderToolbar({
+      session: { ...baseSession, permissionMode: 'bypassPermissions' },
+      permissionMode: 'bypassPermissions',
+    });
+    expect(select(chosen, 'permission-mode').className).toBe('unchecked-mode');
+  });
+
+  it('keeps a mode this build does not know, and says where it came from', () => {
+    // Only the session record can produce one: the picker cannot set it.
+    const { container } = renderToolbar({
+      session: { ...baseSession, permissionMode: 'plan-v2' },
+      permissionMode: 'plan-v2',
+    });
+    const picker = select(container, 'permission-mode');
+    expect(picker.value).toBe('plan-v2');
+    const kept = [...picker.options][0];
+    expect(kept?.value).toBe('plan-v2');
+    expect(kept?.textContent).toBe('plan-v2 (unrecognized)');
+    expect(kept?.getAttribute('title')).toContain('Recorded by another Claude Code version');
+    // The supported modes stay available alongside it.
+    expect([...picker.options].map((o) => o.value)).toEqual(['plan-v2', ...PERMISSION_MODES]);
+  });
+
+  it('adds no synthesized option for a supported or empty mode', () => {
+    expect(modeOptionsFor('plan').map((m) => m.value)).toEqual([...PERMISSION_MODES]);
+    expect(modeOptionsFor('').map((m) => m.value)).toEqual([...PERMISSION_MODES]);
   });
 
   it('mode change invokes the callback', () => {

@@ -7,7 +7,12 @@
 
 import { useEffect, useState } from 'react';
 
-import type { ContextUsage, Session } from '@vsagent/protocol';
+import {
+  PERMISSION_MODE_CHOICES,
+  isPermissionMode,
+  type ContextUsage,
+  type Session,
+} from '@vsagent/protocol';
 
 import type { ModelChoice } from './bridge.js';
 
@@ -36,13 +41,31 @@ const SPEND_TITLE =
   'Transcripts carry no cost, so turns run from a terminal, or before vsagent ' +
   'attached, are not counted. Not the session total.';
 
-/** The permission modes the picker always offers. */
-const STANDARD_PERMISSION_MODES: { value: string; label: string }[] = [
-  { value: 'default', label: 'default (ask)' },
-  { value: 'acceptEdits', label: 'accept edits' },
-  { value: 'plan', label: 'plan' },
-  { value: 'bypassPermissions', label: 'bypass permissions' },
-];
+/**
+ * The one mode that turns every permission check off. It gets a marked label
+ * and a marked control because an option list gives no other signal that one
+ * row is not like the others, and picking it is not recoverable by noticing
+ * afterwards.
+ */
+const UNCHECKED_PERMISSION_MODE = 'bypassPermissions';
+/** Marker on the label of the mode that runs without permission checks. */
+const DANGER_MARKER = '⚠';
+
+/**
+ * A mode this build does not know can only have come from the session record —
+ * this picker cannot set one — so the option says where it came from rather
+ * than presenting it as a choice someone made here.
+ */
+const UNRECOGNIZED_MODE_SUFFIX = ' (unrecognized)';
+const UNRECOGNIZED_MODE_DESCRIPTION =
+  'Recorded by another Claude Code version and kept as written. ' +
+  'Choosing any other mode replaces it.';
+
+interface ModeOption {
+  value: string;
+  label: string;
+  description: string;
+}
 
 export interface ComposerToolbarProps {
   session: Session | undefined;
@@ -94,6 +117,34 @@ export function spendText(costUsd: number): string {
   return `$${costUsd.toFixed(SPEND_DECIMALS)}${SPEND_FLOOR_SUFFIX}`;
 }
 
+/**
+ * The modes to offer, given whatever mode the session currently reports. The
+ * supported set comes from the protocol so every client names the modes the
+ * same way; a mode outside it is kept and labelled rather than narrowed away,
+ * because a transcript from a different Claude Code version can name one this
+ * build has never heard of and dropping it would silently misreport the
+ * session.
+ */
+export function modeOptionsFor(permissionMode: string): ModeOption[] {
+  const options: ModeOption[] = PERMISSION_MODE_CHOICES.map((choice) => ({
+    value: choice.value,
+    label:
+      choice.value === UNCHECKED_PERMISSION_MODE
+        ? `${DANGER_MARKER} ${choice.label}`
+        : choice.label,
+    description: choice.description,
+  }));
+  if (permissionMode.length === 0 || isPermissionMode(permissionMode)) return options;
+  return [
+    {
+      value: permissionMode,
+      label: `${permissionMode}${UNRECOGNIZED_MODE_SUFFIX}`,
+      description: UNRECOGNIZED_MODE_DESCRIPTION,
+    },
+    ...options,
+  ];
+}
+
 export function ComposerToolbar(props: ComposerToolbarProps): JSX.Element {
   // Optimistic model selection, re-synced whenever the session reports a model.
   const [model, setModel] = useState<string | undefined>(props.session?.model);
@@ -109,15 +160,12 @@ export function ComposerToolbar(props: ComposerToolbarProps): JSX.Element {
     options.unshift({ value: current, displayName: current });
   }
 
-  // Sessions can carry modes beyond the standard four (e.g. 'auto' from a
-  // transcript); the current mode always gets an option so the select shows it.
-  const modeOptions = [...STANDARD_PERMISSION_MODES];
-  if (
-    props.permissionMode.length > 0 &&
-    !modeOptions.some((m) => m.value === props.permissionMode)
-  ) {
-    modeOptions.unshift({ value: props.permissionMode, label: props.permissionMode });
-  }
+  const modeOptions = modeOptionsFor(props.permissionMode);
+  // Option titles are the natural home for the descriptions, but a native
+  // popup does not show them on every platform, so the control itself always
+  // carries the active mode's description.
+  const activeMode = modeOptions.find((m) => m.value === props.permissionMode);
+  const unchecked = props.permissionMode === UNCHECKED_PERMISSION_MODE;
 
   const costUsd = readCostUsd(props.session);
 
@@ -143,12 +191,14 @@ export function ComposerToolbar(props: ComposerToolbarProps): JSX.Element {
         <label htmlFor="permission-mode">Permissions</label>
         <select
           id="permission-mode"
+          className={unchecked ? 'unchecked-mode' : undefined}
           value={props.permissionMode}
+          title={activeMode?.description}
           disabled={props.session === undefined}
           onChange={(e) => props.onSetPermissionMode(e.target.value)}
         >
           {modeOptions.map((m) => (
-            <option key={m.value} value={m.value}>
+            <option key={m.value} value={m.value} title={m.description}>
               {m.label}
             </option>
           ))}
