@@ -123,6 +123,9 @@ export class SessionService {
       session.contextUsage = { usedTokens: meta.contextTokens };
     }
     if (meta.turnCount !== undefined) session.turnCount = meta.turnCount;
+    if (meta.assistantTurnCount !== undefined) {
+      session.assistantTurnCount = meta.assistantTurnCount;
+    }
     if (meta.lastToolUse !== undefined) {
       this.lastTools.set(meta.sessionId, meta.lastToolUse);
     } else {

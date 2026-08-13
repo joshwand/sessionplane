@@ -189,21 +189,48 @@ describe('Observer', () => {
     observer.dispose();
   });
 
-  it('keeps the original start time while a status holds across refreshes', async () => {
+  it('redates the wait when the state file was rewritten, status unchanged or not', async () => {
+    // The watcher falls back to a 5s poll, so a session can go waiting → busy
+    // → waiting between two refreshes and still read as the same status. The
+    // stamp carried over from the previous refresh would then describe a wait
+    // that already ended, and the row would say "waiting 45m" for a wait ten
+    // seconds old. The file CC rewrote at the transition knows better.
     const dir = join(claudeDir, 'jobs', 'j-hold');
     mkdirSync(dir, { recursive: true });
     const statePath = join(dir, 'state.json');
     writeFileSync(statePath, JSON.stringify({ sessionId: 'hold-session', state: 'blocked' }));
-    const waitStarted = Date.now() - 10 * 60_000;
-    utimesSync(statePath, new Date(waitStarted), new Date(waitStarted));
+    const firstSeen = Date.now() - 45 * 60_000;
+    utimesSync(statePath, new Date(firstSeen), new Date(firstSeen));
 
     const observer = new Observer(env, () => undefined);
     await observer.start();
-    const first = observer.lookup('hold-session')?.sinceMs;
-    // A heartbeat rewrite that changes nothing must not restart the clock.
-    utimesSync(statePath, new Date(), new Date());
+    expect(Math.abs((observer.lookup('hold-session')?.sinceMs ?? 0) - firstSeen)).toBeLessThan(2000);
+
+    const restarted = Date.now() - 10_000;
+    utimesSync(statePath, new Date(restarted), new Date(restarted));
     await observer.refresh();
-    expect(observer.lookup('hold-session')?.sinceMs).toBe(first);
+    const since = observer.lookup('hold-session')?.sinceMs ?? 0;
+    expect(Math.abs(since - restarted)).toBeLessThan(2000);
+    observer.dispose();
+  });
+
+  it('treats a state file dated in the future as beginning now', async () => {
+    // Clock skew, or a sync service touching the file — this tree lives in
+    // Dropbox. A future stamp measures a negative duration, and consumers
+    // suppressing that would drop the waiting clause for the whole life of
+    // the status.
+    const dir = join(claudeDir, 'jobs', 'j-future');
+    mkdirSync(dir, { recursive: true });
+    const statePath = join(dir, 'state.json');
+    writeFileSync(statePath, JSON.stringify({ sessionId: 'future-session', state: 'blocked' }));
+    const ahead = Date.now() + 60 * 60_000;
+    utimesSync(statePath, new Date(ahead), new Date(ahead));
+
+    const observer = new Observer(env, () => undefined);
+    await observer.start();
+    const since = observer.lookup('future-session')?.sinceMs ?? 0;
+    expect(since).toBeLessThanOrEqual(Date.now());
+    expect(since).toBeGreaterThan(Date.now() - 60_000);
     observer.dispose();
   });
 });

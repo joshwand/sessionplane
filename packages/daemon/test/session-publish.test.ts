@@ -217,4 +217,44 @@ describe('pending permissions do not outlive their runner', () => {
     expect(blocked?.activity?.summary).toMatch(/^approve 1 file edit/);
     client.close();
   });
+
+  it('resolves each request once, even when a dying runner answers it late', async () => {
+    // A runner can decide a request on its way out and report it after the
+    // exit callback has already dropped and announced the same one. Clients
+    // are idempotent, so this was never visible, but a request that is no
+    // longer on the books has nothing left to announce.
+    const client = await connect();
+    const { session } = await client.call<{ session: Session }>('sessions.create', {
+      cwd: PROJECT_CWD,
+    });
+    const runner = ScriptedRunner.last;
+    expect(runner).toBeDefined();
+
+    runner?.requestPermission('req-late', 'Edit');
+    await eventually(() =>
+      client.events.some(
+        (e) => e.method === 'permission.request' && e.params.request !== undefined,
+      ),
+    );
+    const before = client.events.filter(
+      (e) => e.method === 'permission.resolved' && e.params.requestId === 'req-late',
+    ).length;
+    expect(before).toBe(0);
+
+    runner?.to('exited');
+    await eventually(() =>
+      client.events.some(
+        (e) => e.method === 'permission.resolved' && e.params.requestId === 'req-late',
+      ),
+    );
+    // The runner's own resolution lands after the drop.
+    runner?.events.onPermissionResolved('req-late');
+    await new Promise((r) => setTimeout(r, 100));
+    const resolved = client.events.filter(
+      (e) => e.method === 'permission.resolved' && e.params.requestId === 'req-late',
+    );
+    expect(resolved.length).toBe(1);
+    expect(resolved[0]?.params.sessionId).toBe(session.sessionId);
+    client.close();
+  });
 });

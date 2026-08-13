@@ -167,8 +167,10 @@ export class DaemonServer {
   private readonly runnerStatusSince = new Map<string, { status: RunnerStatus; at: number }>();
   /** Undecided permission requests per attached session, keyed by request id. */
   private readonly pendingPermissions = new Map<string, Map<string, string>>();
-  /** Most recent record broadcast per session; insertion-ordered for eviction. */
+  /** Most recent record any client received per session; insertion-ordered for eviction. */
   private readonly lastPublished = new Map<string, Session>();
+  /** True while a waiting-tick pass is in flight, so passes cannot overlap. */
+  private refreshingWaiting = false;
   /** Last non-empty model list any runner produced; served after runners exit. */
   private modelListCache: ModelChoice[] | undefined;
   /** Sessions we started that have no transcript on disk yet. */
@@ -266,30 +268,43 @@ export class DaemonServer {
    * changes, and none of those change while someone is simply not answering.
    *
    * All this needs to change is a rendered duration, so it re-renders the
-   * record already published rather than reading the store: going through
-   * findSession would rescan every transcript on disk on a timer, to move one
-   * number. The fast path only applies while the remembered record still
-   * agrees with the live driver about the status; anything else — a session
-   * whose status moved, or one we have never published — takes the
-   * authoritative path, so the tick cannot paper over a real update. Genuine
-   * changes still arrive through their own push, which refreshes what is
-   * remembered here.
+   * record the client already holds rather than reading the store: going
+   * through findSession would rescan every transcript on disk on a timer, to
+   * move one number. What it re-renders is whatever any path last handed a
+   * client — every such path runs through decorate, and decorate remembers its
+   * result — so the tick can only ever re-send fields the client already has.
+   * The fast path additionally requires that the remembered record still agree
+   * with the live driver about the status; anything else — a session whose
+   * status moved, or one nobody has been told about — takes the authoritative
+   * path.
+   *
+   * Re-rendering goes through decorate rather than withActivity so the runner
+   * overlay and the observer's `needs` are re-applied too, and the tick is
+   * non-reentrant: the authoritative branch awaits a store read that can
+   * outlast the interval, and two of them in flight could otherwise land out
+   * of order and leave the older record remembered.
    */
   private async refreshWaitingSessions(): Promise<void> {
+    if (this.refreshingWaiting) return;
     if (this.connections.size === 0) return;
     const blocked = this.blockedSessionIds();
     if (blocked.size === 0) return;
-    for (const sessionId of blocked) {
-      const previous = this.lastPublished.get(sessionId);
-      if (previous === undefined || previous.status !== this.liveStatusFor(sessionId)) {
-        await this.pushSessionUpdate(sessionId);
-        continue;
+    this.refreshingWaiting = true;
+    try {
+      for (const sessionId of blocked) {
+        const previous = this.lastPublished.get(sessionId);
+        if (previous === undefined || previous.status !== this.liveStatusFor(sessionId)) {
+          await this.pushSessionUpdate(sessionId);
+          continue;
+        }
+        const refreshed = this.decorate(previous);
+        // Below a minute the clause reads in seconds and below an hour in
+        // minutes, so most ticks would re-send the identical sentence.
+        if (refreshed.activity?.summary === previous.activity?.summary) continue;
+        this.publish(refreshed);
       }
-      const refreshed = this.withActivity(previous);
-      // Below a minute the clause reads in seconds and below an hour in
-      // minutes, so most ticks would re-send the identical sentence.
-      if (refreshed.activity?.summary === previous.activity?.summary) continue;
-      this.publish(refreshed);
+    } finally {
+      this.refreshingWaiting = false;
     }
   }
 
@@ -301,19 +316,32 @@ export class DaemonServer {
   }
 
   /**
-   * Send a session record to every client and remember it. Every session.updated
-   * goes through here, so what is remembered is always the newest thing a client
-   * was told — which is what makes it safe for the waiting tick to re-render.
+   * Send a session record to every client and remember it. Every
+   * session.updated goes through here.
    */
   private publish(session: Session): void {
+    this.remember(session);
+    for (const connection of this.connections) {
+      this.notify(connection, 'session.updated', { session });
+    }
+  }
+
+  /**
+   * Keep the newest record a client could be holding for a session. The
+   * waiting tick re-renders from here, so anything a client learns by any
+   * route has to land here too, not only what went out as session.updated: a
+   * sessions.list reply carries a title, an activity timestamp, a diff stat
+   * and a context reading just as a push does, and a cache that missed them
+   * would have the tick broadcast the older values back over them on every
+   * tick for as long as the session stayed blocked. decorate() is the one
+   * choke point every client-bound record passes through, so it records here.
+   */
+  private remember(session: Session): void {
     this.lastPublished.delete(session.sessionId);
     this.lastPublished.set(session.sessionId, session);
     if (this.lastPublished.size > PUBLISHED_CACHE_MAX) {
       const oldest = this.lastPublished.keys().next();
       if (oldest.done !== true) this.lastPublished.delete(oldest.value);
-    }
-    for (const connection of this.connections) {
-      this.notify(connection, 'session.updated', { session });
     }
   }
 
@@ -323,6 +351,10 @@ export class DaemonServer {
    * already know the status: a runner status event passes its mapped status
    * as statusOverride rather than hand-building a record, so the row a client
    * receives cannot depend on which event produced it.
+   *
+   * The result is remembered as the newest record a client could hold, since
+   * every route to a client — session.updated pushes, the sessions.list reply,
+   * the sessions.create and sessions.fork replies — ends here.
    */
   private decorate(session: Session, statusOverride?: SessionStatus): Session {
     const runner = this.runners.get(session.sessionId);
@@ -351,7 +383,9 @@ export class DaemonServer {
     if (!attached && external?.needs !== undefined) {
       decorated = { ...decorated, needs: external.needs };
     }
-    return this.overlay(decorated);
+    const result = this.overlay(decorated);
+    this.remember(result);
+    return result;
   }
 
   /**
@@ -1330,10 +1364,12 @@ export class DaemonServer {
       },
       onPermissionResolved: (requestId) => {
         const pending = this.pendingPermissions.get(sessionId);
-        if (pending !== undefined) {
-          pending.delete(requestId);
-          if (pending.size === 0) this.pendingPermissions.delete(sessionId);
-        }
+        // A runner that resolves a request as it dies can emit this after
+        // dropPendingPermissions already announced the same request. Announce
+        // only requests still on the books, so each is resolved once.
+        if (pending === undefined || !pending.has(requestId)) return;
+        pending.delete(requestId);
+        if (pending.size === 0) this.pendingPermissions.delete(sessionId);
         for (const connection of this.connections) {
           this.notify(connection, 'permission.resolved', { sessionId, requestId });
         }

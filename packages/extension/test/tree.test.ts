@@ -11,7 +11,9 @@ import {
   buildSessionTree,
   composeSessionDescription,
   createRefreshTicker,
+  createVisibilityCatchUp,
   isWorktreeSession,
+  otherProjectDescription,
   shouldAutoArchive,
   TREE_REFRESH_INTERVAL_MS,
   type BuildTreeOptions,
@@ -310,6 +312,7 @@ describe('shouldAutoArchive', () => {
     sessionId: 'a',
     status: 'done' as const,
     turnCount: 1,
+    assistantTurnCount: 1,
     diffStat: { added: 0, removed: 0, files: 0 },
     lastActivityAt: iso(2 * DAY_MS),
   };
@@ -321,6 +324,27 @@ describe('shouldAutoArchive', () => {
   it('never archives when turnCount is absent, however old and edit-free', () => {
     const { turnCount: _turnCount, ...withoutTurns } = archivable;
     expect(shouldAutoArchive(session(withoutTurns), NOW)).toBe(false);
+  });
+
+  it('never archives when assistantTurnCount is absent, as an older daemon proves nothing', () => {
+    const { assistantTurnCount: _count, ...withoutReplies } = archivable;
+    expect(shouldAutoArchive(session(withoutReplies), NOW)).toBe(false);
+    // Neither count present: an older daemon archives nothing at all.
+    const { turnCount: _turns, ...withNeither } = withoutReplies;
+    expect(shouldAutoArchive(session(withNeither), NOW)).toBe(false);
+  });
+
+  it('keeps a slash-command-driven session the assistant worked hard on', () => {
+    // The project-b case: one /command invocation, 6 distinct assistant
+    // responses. Few human turns alone must never make a session look trivial.
+    expect(
+      shouldAutoArchive(session({ ...archivable, turnCount: 1, assistantTurnCount: 6 }), NOW),
+    ).toBe(false);
+    // The threshold itself. Responses are deduplicated by message id, so 2
+    // covers a question answered after one tool round-trip and 3 is already a
+    // conversation: archived just under the line, kept at it.
+    expect(shouldAutoArchive(session({ ...archivable, assistantTurnCount: 2 }), NOW)).toBe(true);
+    expect(shouldAutoArchive(session({ ...archivable, assistantTurnCount: 3 }), NOW)).toBe(false);
   });
 
   it('never archives when diffStat is absent, since nothing proves it made no edits', () => {
@@ -409,6 +433,7 @@ describe('buildSessionTree grouping', () => {
         session({
           sessionId: 'stale',
           turnCount: 1,
+          assistantTurnCount: 1,
           diffStat: { added: 0, removed: 0, files: 0 },
           lastActivityAt: iso(4 * DAY_MS),
         }),
@@ -541,6 +566,33 @@ describe('buildSessionTree scopes', () => {
     // Alpha has no project header of its own (its live session is pinned away),
     // so its hidden session has to be accounted for by a footer.
     expect(groupIds(nodes)).toContain('other:alpha');
+    // Alpha is on screen under Pinned, though, so the footer speaks for the
+    // remainder rather than for the whole project.
+    const footer = nodes.find((n) => n.kind === 'other-project');
+    expect(footer?.kind === 'other-project' && footer.partlyShown).toBe(true);
+    expect(footer?.kind === 'other-project' && otherProjectDescription(footer)).toBe(
+      '1 more hidden',
+    );
+  });
+
+  it('words a footer for a wholly hidden project as the project itself', () => {
+    const nodes = build({
+      sessions: [
+        session({ sessionId: 'alpha-one', status: 'running' }),
+        session({
+          sessionId: 'beta-one',
+          status: 'needs-input',
+          project: { rootPath: '/repos/beta', name: 'beta' },
+        }),
+      ],
+      scope: 'workspace',
+      workspaceRoots: ['/repos/alpha'],
+    });
+    const footer = nodes.find((n) => n.kind === 'other-project');
+    expect(footer?.kind === 'other-project' && footer.partlyShown).toBe(false);
+    expect(footer?.kind === 'other-project' && otherProjectDescription(footer)).toBe(
+      '1 hidden · 1 need you',
+    );
   });
 
   it('still footers a project whose only visible session is auto-archived', () => {
@@ -554,6 +606,7 @@ describe('buildSessionTree scopes', () => {
           repoRootPath: '/repos/alpha',
           worktreePath: '/repos/alpha/.claude/worktrees/x',
           turnCount: 1,
+          assistantTurnCount: 1,
           diffStat: { added: 0, removed: 0, files: 0 },
           lastActivityAt: iso(2 * DAY_MS),
         }),
@@ -602,6 +655,31 @@ describe('createRefreshTicker', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('catches up once when the view becomes visible, and not when it hides', () => {
+    let listener: ((e: { visible: boolean }) => void) | undefined;
+    let disposed = false;
+    const view = {
+      onDidChangeVisibility(l: (e: { visible: boolean }) => void) {
+        listener = l;
+        return {
+          dispose: () => {
+            disposed = true;
+          },
+        };
+      },
+    };
+    let refreshes = 0;
+    const subscription = createVisibilityCatchUp(view, () => {
+      refreshes += 1;
+    });
+    listener?.({ visible: false });
+    expect(refreshes).toBe(0);
+    listener?.({ visible: true });
+    expect(refreshes).toBe(1);
+    subscription.dispose();
+    expect(disposed).toBe(true);
   });
 
   it('re-renders a parked session with an advanced relative time', () => {

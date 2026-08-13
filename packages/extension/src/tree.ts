@@ -21,6 +21,7 @@ import {
 
 export {
   createRefreshTicker,
+  createVisibilityCatchUp,
   isWorktreeSession,
   SCOPE_LABELS,
   SESSION_SCOPES,
@@ -171,7 +172,10 @@ export class SessionsTreeProvider implements vscode.TreeDataProvider<TreeNode> {
         );
         item.id = `other:${element.project.rootPath}`;
         item.description = otherProjectDescription(element);
-        item.tooltip = `${element.project.rootPath}\nHidden by the ${SCOPE_LABELS[this.scope]} filter — select to show all sessions.`;
+        const hidden = element.partlyShown
+          ? `${element.hiddenCount} further session(s) of this project, beyond the rows already listed above, hidden`
+          : `${element.hiddenCount} session(s) hidden`;
+        item.tooltip = `${element.project.rootPath}\n${hidden} by the ${SCOPE_LABELS[this.scope]} filter — select to show all sessions.`;
         item.iconPath = OTHER_PROJECT_ICON;
         item.contextValue = 'otherProject';
         item.command = {
@@ -203,7 +207,11 @@ export class SessionsTreeProvider implements vscode.TreeDataProvider<TreeNode> {
           const d = s.diffStat;
           tooltipLines.push(`- edits: +${d.added} -${d.removed} in ${d.files} file(s)`);
         }
-        if (s.turnCount !== undefined) tooltipLines.push(`- turns: ${s.turnCount}`);
+        if (s.turnCount !== undefined) {
+          const replies =
+            s.assistantTurnCount === undefined ? '' : `, ${s.assistantTurnCount} replies`;
+          tooltipLines.push(`- turns: ${s.turnCount}${replies}`);
+        }
         if (worktree) {
           tooltipLines.push(`- worktree: ${s.worktreePath}`);
           if (s.gitBranch !== undefined) tooltipLines.push(`- branch: ${s.gitBranch}`);

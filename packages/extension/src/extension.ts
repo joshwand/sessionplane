@@ -14,6 +14,7 @@ import {
   SESSION_SCOPES,
   SessionsTreeProvider,
   createRefreshTicker,
+  createVisibilityCatchUp,
   type SessionScope,
 } from './tree.js';
 
@@ -158,7 +159,12 @@ export function activate(context: vscode.ExtensionContext): void {
     if (!view.visible) return;
     tree.refreshView();
   });
-  context.subscriptions.push(view, output, ticker);
+  // A view hidden through several ticks comes back carrying the times it had
+  // when it went away, so becoming visible earns one catch-up render.
+  const visibilityCatchUp = createVisibilityCatchUp(view, () => {
+    tree.refreshView();
+  });
+  context.subscriptions.push(view, output, ticker, visibilityCatchUp);
 
   const daemonScriptPath = findDaemonScript(context);
   if (daemonScriptPath === undefined) {

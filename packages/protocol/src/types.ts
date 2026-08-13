@@ -85,10 +85,18 @@ export interface Session {
   /** Aggregate edit footprint, when it could be computed. */
   diffStat?: SessionDiffStat;
   /**
-   * Number of user turns in the transcript. Best-effort: derived from a
-   * bounded transcript scan, so it may undercount very long sessions.
+   * Number of human-initiated turns in the transcript: typed prompts and
+   * slash-command invocations alike, since both are the person driving.
+   * Exact or absent — reported only when the scan read the whole file, so a
+   * present value is never an undercount.
    */
   turnCount?: number;
+  /**
+   * Number of assistant responses, on the same exact-or-absent rule. A
+   * session can be driven entirely through slash commands and still be
+   * substantial work, so turnCount alone does not establish triviality.
+   */
+  assistantTurnCount?: number;
   /** Path to the transcript file backing this session. */
   transcriptPath: string;
 }

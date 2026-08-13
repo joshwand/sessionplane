@@ -161,6 +161,91 @@ describe('a session parked on a question', () => {
     client.close();
   });
 
+  it('never re-sends a field older than what a client already received', async () => {
+    // The tick re-renders the last record a client was given. A sessions.list
+    // reply is one of those, and it used not to count: the tick kept
+    // re-rendering the older cached snapshot and broadcasting it, so a title,
+    // an activity timestamp or a diff stat the client learned from a list was
+    // reverted on the next tick — and again on every tick after it, for as
+    // long as the session stayed blocked.
+    const client = await connect();
+    const { session } = await client.call<{ session: Session }>('sessions.create', {
+      cwd: PROJECT_CWD,
+    });
+    const runner = ScriptedRunner.last;
+    runner?.requestPermission('req-3', 'Edit');
+    runner?.to('needs-input');
+    await new Promise((r) => setTimeout(r, 200));
+
+    const service = server.sessions;
+    const originalList = service.listSessions.bind(service);
+    const renamed = 'RENAMED BY USER';
+    const listedAt = new Date(Date.now() + 60_000).toISOString();
+    service.listSessions = async (projectPath?: string) => {
+      const listed = await originalList(projectPath);
+      return [
+        ...listed,
+        {
+          ...session,
+          title: renamed,
+          lastActivityAt: listedAt,
+          diffStat: { added: 12, removed: 3, files: 2 },
+        },
+      ];
+    };
+    try {
+      const rows = await client.call<Session[]>('sessions.list', {});
+      expect(rows.find((s) => s.sessionId === session.sessionId)?.title).toBe(renamed);
+    } finally {
+      service.listSessions = originalList;
+    }
+
+    const from = client.updates.length;
+    // Long enough for the seconds in the waited clause to tick over, since a
+    // tick that would re-send the same sentence publishes nothing.
+    await new Promise((r) => setTimeout(r, 1600));
+    const after = client.updates.slice(from).filter((s) => s.sessionId === session.sessionId);
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.every((s) => s.title === renamed)).toBe(true);
+    expect(after.every((s) => s.lastActivityAt === listedAt)).toBe(true);
+    expect(after.every((s) => s.diffStat?.added === 12)).toBe(true);
+    client.close();
+  });
+
+  it('re-applies the runner overlay on every tick, not just the activity line', async () => {
+    // The tick used to rebuild only the subtitle, so anything the runner
+    // reported between pushes — model, context usage — was dropped from the
+    // record it broadcast.
+    const client = await connect();
+    const { session } = await client.call<{ session: Session }>('sessions.create', {
+      cwd: PROJECT_CWD,
+    });
+    const runner = ScriptedRunner.last;
+    runner?.requestPermission('req-4', 'Edit');
+    runner?.to('needs-input');
+    await new Promise((r) => setTimeout(r, 200));
+
+    // Set the runner state without announcing it, which is what a push would
+    // otherwise do for us; the tick has to pick it up on its own.
+    const internals = server as unknown as {
+      runnerState: Map<string, { model?: string; contextUsage?: { usedTokens?: number } }>;
+    };
+    internals.runnerState.set(session.sessionId, {
+      model: 'claude-opus-4-6',
+      contextUsage: { usedTokens: 4242 },
+    });
+
+    const from = client.updates.length;
+    // Long enough for the seconds in the waited clause to tick over, since a
+    // tick that would re-send the same sentence publishes nothing.
+    await new Promise((r) => setTimeout(r, 1600));
+    const after = client.updates.slice(from).filter((s) => s.sessionId === session.sessionId);
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.every((s) => s.model === 'claude-opus-4-6')).toBe(true);
+    expect(after.every((s) => s.contextUsage?.usedTokens === 4242)).toBe(true);
+    client.close();
+  });
+
   it('stops re-publishing once the session is no longer blocked', async () => {
     const client = await connect();
     const { session } = await client.call<{ session: Session }>('sessions.create', {

@@ -4,17 +4,24 @@
 
 ## Current goal
 
-Milestone 2's numbered backlog (items 1-9, plus bugs B1/B2) is now entirely code-complete and merged to main. Backlog items 7 (per-session config panel) and 9 (daemon version skew) landed most recently: item 7 merged to main as 16c3e67 (via merge commit 9018cc3), item 9 merged to main as d72c158. Item 8 (pagination + recent-activity quick-pick, 746c64c) was already done and merged before this pair. **None of items 4-9 or B1/B2 have been human-verified in the Extension Development Host yet.** M2 has no unstarted implementation items left in the numbered backlog; the still-unbuilt work is the Agent Hub design items (D1-D17 in theBacklog.md), which have not been scoped for a build order yet. Do not start or plan M3.
+Milestone 2's numbered backlog (items 1-9, plus bugs B1/B2) is entirely code-complete and merged to main (main at d72c158). The Agent Hub design items are now in progress, batched per Alex's 2026-08-12 decisions (theBacklog.md "D-series decisions" section): batch 1 is sidebar (D1, D2, D4, D5, D3-reduced). Batch 1 is done in worktree `dseries-batch1` (branch `worktree-dseries-batch1`, commits 706482f/166d8fd/a3f9605/15aa8b5/177ee92/22bf3d6) but **NOT YET MERGED to main and NOT human-verified**. **Nothing since item 4 (worktree support remaining scope) has been human-verified in the Extension Development Host**, including all of batch 1. Do not start or plan M3.
 
 ## Current mode:
 INSTRUCTIONS: *(choose from: ANALYZE, PLAN, ACT, VERIFY, REFLECT, DOCUMENT)*
 
-**VERIFY** — every M2 numbered backlog item and both dogfooding bugs are built, adversarially reviewed, and merged to main; nothing is human-verified in the EDH yet. The running daemon also needs a manual restart to pick up the new `sessions.settings`, `daemon.shutdown`, and build-stamp RPCs before any of that can be exercised live.
+**ACT/VERIFY** — batch 1 of the D-series (sidebar: D1/D2/D3-reduced/D4/D5) is built, adversarially reviewed, fixed, and tested green in worktree `dseries-batch1`, but not yet merged to main and not yet human-verified. A second adversarial pass over the fixes was started but its findings are not yet incorporated — check whether that pass has landed before merging. Everything from M2 item 4 onward (items 4-9, B1/B2, and now D-series batch 1) still needs EDH human verification; that backlog keeps growing.
 
 ## Current Status
 INSTRUCTIONS: *(describe the current state of the task, including any recent changes or progress)
 
-main is at d72c158 (item 9, daemon version skew). Working process in effect since roughly 2026-08-11: background sessions keep the worktree isolation guard ON; each backlog item is implemented in its own short-lived worktree and fast-forward merged into main immediately after subagent review, fixes, and a full-workspace test sweep — items no longer accumulate on one long-lived branch the way items 4-6 did. Subagent model assignment per repo CLAUDE.md: Fable plans, Opus implements, Fable reviews adversarially, Sonnet applies the review fixes.
+main is at d72c158 (item 9, daemon version skew) — D-series batch 1 has NOT been merged into main yet, it lives on `worktree-dseries-batch1`. Working process in effect since roughly 2026-08-11: background sessions keep the worktree isolation guard ON; each backlog item (now: each D-series batch) is implemented in its own short-lived worktree and fast-forward merged into main immediately after subagent review, fixes, and a full-workspace test sweep. Subagent model assignment per repo CLAUDE.md: Fable plans, Opus implements, Fable reviews adversarially, Sonnet applies the review fixes.
+
+### D-series batch 1 (sidebar), worktree `dseries-batch1`, NOT merged, NOT human-verified:
+- Commits: 706482f (protocol: additive `Session.activity`, `Session.diffStat`, `Session.turnCount`), 166d8fd (memory: D-series decisions), a3f9605 (extension: D1 status rows, D2 groups, D4 pinning, D5 auto-archive, D3-reduced filter), 15aa8b5 (daemon: populating the three fields), 177ee92 (extension review fixes), 22bf3d6 (daemon review fixes).
+- Full technical detail lives in theBacklog.md's D1/D2/D3-reduced/D4/D5 entries — see there rather than duplicating here: `tree-model.ts` pure-function tree shaping, pinning in globalState `vsagent.pinnedSessions`, move-vs-duplicate group semantics, description-line priority budget and its constants, `createTreeView` scope-in-title, exact-or-absent `turnCount`/`diffStat` via the 256KB head-scan window, `DiffStatIndex` for oversized transcripts, `buildActivity`, the `lastPublished` republish cache, and the tightened user-turn predicate (measured 308→405 under-2-turns sessions over 465 transcripts).
+- Process: built by two parallel Opus subagents (extension/daemon split), adversarially reviewed by a Fable subagent (13 findings), fixed by two Opus subagents. A second adversarial pass over the fixes is running as of this writing; its findings are NOT yet incorporated — resolve that before merging to main.
+- Test state: `pnpm -r build` clean; `pnpm -r test` 295 passed, 2 skipped (pre-existing gated `live.test.ts` cases). Reported as independently verified (not just subagent-reported) by the orchestrating session that ran this batch; this memory update did not itself re-run the suite.
+- NOT verified: nothing run in a live EDH. No human check of pin/unpin, the filter quick-pick, group rendering, the archive group actually populating, or activity subtitles against a live session.
 
 Leftover worktree `kb-sdk-session-visibility` (the old items-4-6 branch) is fully merged but its directory is currently locked by another live claude session on this machine — remove it once that session releases the lock.
 
@@ -50,7 +57,8 @@ Design calls explicitly deferred to Alex (see theBacklog.md Open questions): add
 INSTRUCTIONS: *(from high-level to low-level; treat as an inverted stack. the bottom-most level is the current working level, and you can only add or remove the bottom-most level)*
 
 - Level 1: Milestone 2 of vsagent
-- Level 2: numbered backlog items 1-9 and bugs B1/B2 all built and merged to main; awaiting human verification in the EDH
+- Level 2: Agent Hub design items (D-series), batched per Alex's 2026-08-12 decisions
+- Level 3: D-series batch 1 (sidebar: D1, D2, D4, D5, D3-reduced) — built and tested in worktree `dseries-batch1`, not yet merged to main, awaiting a second adversarial pass and human verification in the EDH
 
 ## Scratchpad
 INSTRUCTIONS: *(add notes here to record progress and reflections)*
@@ -62,9 +70,10 @@ INSTRUCTIONS: *(add notes here to record progress and reflections)*
 - `setModel` does not persist across a daemon restart — no persisted per-session override yet.
 - Restart the daemon (pid in `~/.vsagent/daemon.json`) after daemon-code changes; the extension happily reconnects to a stale one. This is now especially true for items 7 and 9: the running daemon must be restarted to serve `sessions.settings`, `daemon.shutdown`, and the build-stamp fields at all — until then the skew-detection mechanism itself can't be exercised.
 - Leftover worktree `kb-sdk-session-visibility` is merged but locked by another live claude session's directory handle — remove once free.
+- D-series batch 1 (`worktree-dseries-batch1`) is unmerged; a second adversarial pass over its review fixes was started but its findings are not yet incorporated — check status before merging to main.
 
 **Outstanding for Alex** *(accumulate here so nothing is lost across sessions)*:
-- Everything from backlog items 4 through 9 and bugs B1/B2 needs EDH human verification — none of it has been exercised against a live SDK session or the actual extension UI yet.
+- Everything from backlog items 4 through 9, bugs B1/B2, and now D-series batch 1 (D1/D2/D3-reduced/D4/D5) needs EDH human verification — none of it has been exercised against a live SDK session or the actual extension UI yet.
 - The running daemon needs a manual restart to serve the new RPCs (`sessions.settings`, `daemon.shutdown`, build-stamp fields); after that restart, the skew-detection/restart mechanism itself handles future daemon restarts automatically.
 - Design defaults taken that need sign-off:
   - Item 7 (config panel): name-pattern (KEY/TOKEN/SECRET/PASSWORD) env redaction; settings overrides shown in the panel are ephemeral only, no persistence.
@@ -72,14 +81,17 @@ INSTRUCTIONS: *(add notes here to record progress and reflections)*
   - Older deferred questions (repeated from theBacklog.md Open questions so they aren't lost): `dontAsk`/`auto` as standing permission modes; inferring a permission-mode change from ExitPlanMode approval; `models.list` cross-session fallback/staleness; `setModel` persistence across a daemon restart; cost/spend display blocked on wiring `Session.costUsd`.
 
 **Next Steps:**
-1. Human verification in the Extension Development Host, covering the full merged surface: worktree list/remove/merge flows; AskUserQuestion/ExitPlanMode prompt cards against a live SDK session; the chat-overflow fix; fork-from-message end to end (including the no-file-history limitation); setModel + context meter + mode-dropdown correctness across attach/resume; the observer fix; the settings panel (item 7); load-earlier pagination and the recent-activity quick-pick (item 8); and the daemon version-skew notification/restart flow plus idle-exit behavior (item 9).
-2. Restart the running daemon so it serves the new RPCs before any of the above can be tested live.
-3. Remove the leftover `kb-sdk-session-visibility` worktree directory once its lock is released by the other live session.
-4. Once verified, decide next scope: M2's numbered backlog is exhausted, so the next work is either scoping the Agent Hub design items (D1-D17 in theBacklog.md) or addressing verification findings. Do not start M3.
+1. Check whether the second adversarial pass on D-series batch 1 (`worktree-dseries-batch1`) has landed; incorporate its findings if so.
+2. Fast-forward merge `worktree-dseries-batch1` into main once the above is clear, following the established per-batch merge process.
+3. Start D-series batch 2 (composer/blocking: D8, D14, D15, D17-remainder, `Session.costUsd`, `dontAsk`/`auto` modes) per the batch order in theBacklog.md's D-series decisions section — only after batch 1 is merged.
+4. Human verification in the Extension Development Host, covering the full surface built so far: worktree list/remove/merge flows; AskUserQuestion/ExitPlanMode prompt cards against a live SDK session; the chat-overflow fix; fork-from-message end to end (including the no-file-history limitation); setModel + context meter + mode-dropdown correctness across attach/resume; the observer fix; the settings panel (item 7); load-earlier pagination and the recent-activity quick-pick (item 8, known non-engaging bug deferred); the daemon version-skew notification/restart flow plus idle-exit behavior (item 9); and D-series batch 1 (pin/unpin, filter scope, group rendering, auto-archive population, activity subtitles).
+5. Restart the running daemon so it serves the newer RPCs before any of the above can be tested live.
+6. Remove the leftover `kb-sdk-session-visibility` worktree directory once its lock is released by the other live session.
 
 ## Action Log
 INSTRUCTIONS: *(add notes here to record major actions taken while working on the task and their results, newest actions at the top)*
 
+2026-08-12: D-series batch 1 (sidebar: D1 status rows, D2 project-grouped tree, D3-reduced filter, D4 pinning, D5 auto-archive) built in worktree `dseries-batch1` (branch `worktree-dseries-batch1`), commits 706482f/166d8fd/a3f9605/15aa8b5/177ee92/22bf3d6. Built by two parallel Opus subagents (extension/daemon split), adversarially reviewed by a Fable subagent (13 findings), fixed by two Opus subagents; a second adversarial pass over the fixes was started but not yet incorporated. `pnpm -r build` clean, `pnpm -r test` 295 passed / 2 skipped. NOT human-verified, NOT merged to main. Full detail in theBacklog.md D1/D2/D3-reduced/D4/D5 entries.
 2026-08-12: Backlog item 9 (daemon version skew) done and merged to main as d72c158: build stamp (esbuild define + `daemon-build.json` sidecar), additive `daemon.shutdown {force?, whenIdle?}` with `DaemonBusy -32008` and a teardown-time liveness re-check, extension skew notification with restart offer and gated SIGTERM fallback, `IdleGovernor` replacing the old 4h connection-only timer, plus the `DaemonClient.connect()` re-entry socket-orphan fix. Built in a short-lived worktree, adversarially reviewed by Fable, fixes applied by Sonnet, fast-forward merged. NOT human-verified.
 2026-08-12: Backlog item 7 (per-session config panel) done and merged to main as 16c3e67 via merge commit 9018cc3: read-only settings inspector (`sessions.settings` RPC, daemon `settings.ts` wrapping the SDK alpha `resolveSettings`/`filterEscalatingDefaultMode`, `SettingsPanel` behind a `ComposerToolbar` gear). Built in a short-lived worktree, adversarially reviewed by Fable (shared `CLAUDE_CONFIG_DIR` mutex with `sessions.fork`, safe lower-tier `defaultMode` recovery, in-panel error states), fixes applied by Sonnet, fast-forward merged. NOT human-verified.
 2026-08-11: Branch `worktree-kb-sdk-session-visibility`, commit 2478822 — observer bug fix (wrong session spinning, from Alex's live bug report): `collectJobs` keys on `resumeSessionId ?? sessionId`; `pidMatches` runs `ps` with `TZ=UTC` to match the CLI's UTC `lstart` format (previously broke `collectLiveProcesses` on non-UTC machines). Subagent-built, adversarially reviewed. NOT human-verified, NOT merged.

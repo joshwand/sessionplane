@@ -195,4 +195,35 @@ describe('DiffStatIndex', () => {
     expect(index.scanAttempts).toBe(2);
     index.dispose();
   });
+
+  it('rescans a file that comes back at the same size after a failed read', async () => {
+    // A transient failure — EMFILE, a permission blip, a file moved while a
+    // project is relocated — used to poison the entry for the life of the
+    // daemon: the attempt recorded the size it never managed to read, so the
+    // entry looked current forever and the session lost its diff stat until
+    // the file changed size or the process restarted.
+    const path = join(root, 'session-j.jsonl');
+    const records = [editRecord('/repo/a.ts', 2, 1)];
+    const present = writeTranscript('session-j.jsonl', records);
+    const source = sourceFor('j', present);
+    rmSync(path);
+
+    const index = new DiffStatIndex({ failedRetryMs: 20 });
+    expect(await index.compute(source)).toBeUndefined();
+    // Still gone, and still inside the backoff: no second stat+open.
+    const attemptsAfterFailure = index.scanAttempts;
+    for (let i = 0; i < 5; i++) expect(index.get(source)).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(index.scanAttempts).toBe(attemptsAfterFailure);
+
+    // The file is back, unchanged, at exactly the size the failed attempt saw.
+    writeTranscript('session-j.jsonl', records);
+    expect(sourceFor('j', path).sizeBytes).toBe(source.sizeBytes);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(index.get(source)).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(index.scanAttempts).toBeGreaterThan(attemptsAfterFailure);
+    expect(index.get(source)).toEqual({ added: 2, removed: 1, files: 1 });
+    index.dispose();
+  });
 });

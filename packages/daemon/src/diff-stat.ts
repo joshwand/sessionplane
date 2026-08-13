@@ -39,6 +39,9 @@ const MAX_SCAN_BYTES = 16 * 1024 * 1024;
 /** Sessions kept in the index; the least recently touched are evicted first. */
 const MAX_ENTRIES = 500;
 
+/** How long a failed scan suppresses retries of the same unchanged file. */
+const FAILED_RETRY_MS = 30 * 1000;
+
 interface Entry {
   added: number;
   removed: number;
@@ -54,6 +57,16 @@ interface Entry {
    * cannot be opened schedules a stat+open forever.
    */
   attemptedBytes: number;
+  /**
+   * When the last attempt failed to read anything it could stand behind —
+   * threw, or came back with no bytes for a file that has some. An attempt
+   * proves nothing about a file it never read, so the size it attempted must
+   * not be treated as covered; this timestamp bounds the retry instead, so a
+   * transient EMFILE or a file moved mid-relocation costs one attempt per
+   * backoff window rather than either a stat+open per list or a dead entry for
+   * the life of the process.
+   */
+  failedAtMs?: number;
   /** True once a scan has completed, so the totals mean something. */
   ready: boolean;
   scanning: boolean;
@@ -70,6 +83,8 @@ export interface DiffStatSource {
 export interface DiffStatIndexOptions {
   recentWindowMs?: number;
   maxScanBytes?: number;
+  /** Backoff before a failed scan of an unchanged file is attempted again. */
+  failedRetryMs?: number;
   /** Called after a scan changes a session's totals. */
   onUpdate?: (sessionId: string) => void;
   /** Injectable clock, for tests. */
@@ -81,6 +96,7 @@ export class DiffStatIndex {
   private readonly queue: DiffStatSource[] = [];
   private readonly recentWindowMs: number;
   private readonly maxScanBytes: number;
+  private readonly failedRetryMs: number;
   private readonly onUpdate: ((sessionId: string) => void) | undefined;
   private readonly now: () => number;
   private draining = false;
@@ -95,6 +111,7 @@ export class DiffStatIndex {
   constructor(options: DiffStatIndexOptions = {}) {
     this.recentWindowMs = options.recentWindowMs ?? RECENT_WINDOW_MS;
     this.maxScanBytes = options.maxScanBytes ?? MAX_SCAN_BYTES;
+    this.failedRetryMs = options.failedRetryMs ?? FAILED_RETRY_MS;
     this.onUpdate = options.onUpdate;
     this.now = options.now ?? Date.now;
   }
@@ -128,6 +145,13 @@ export class DiffStatIndex {
   /** True when the entry no longer describes the file the source names. */
   private isStale(entry: Entry, source: DiffStatSource): boolean {
     if (entry.transcriptPath !== source.transcriptPath) return true;
+    if (entry.failedAtMs !== undefined) {
+      // The file may well be readable again — it may never have been the file
+      // that was at fault. A changed size is fresh evidence and reopens the
+      // question immediately; otherwise the backoff decides.
+      if (entry.attemptedBytes !== source.sizeBytes) return true;
+      return this.now() - entry.failedAtMs >= this.failedRetryMs;
+    }
     if (entry.attemptedBytes !== source.sizeBytes) return true;
     return entry.ready && entry.scannedBytes !== source.sizeBytes;
   }
@@ -229,10 +253,17 @@ export class DiffStatIndex {
       // A vanished file reads as zero lines without throwing, which would
       // otherwise publish {0,0,0} as though the scan had proven it. Totals
       // only mean something once bytes have actually gone through the reader.
-      if (entry.reader.currentOffset > 0 || source.sizeBytes === 0) entry.ready = true;
+      if (entry.reader.currentOffset > 0 || source.sizeBytes === 0) {
+        entry.ready = true;
+        delete entry.failedAtMs;
+      } else {
+        entry.failedAtMs = this.now();
+      }
     } catch {
-      // Unreadable or vanished mid-scan: leave what we have, retry on the
-      // next list that still finds the session eligible.
+      // Unreadable or vanished mid-scan: leave what we have and retry once the
+      // backoff has passed, on the next list that still finds the session
+      // eligible.
+      entry.failedAtMs = this.now();
     } finally {
       entry.scanning = false;
     }

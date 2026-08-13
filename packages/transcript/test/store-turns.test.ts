@@ -36,8 +36,23 @@ function writeTranscript(name: string, lines: object[]): string {
   return path;
 }
 
+function assistantRecord(
+  content: unknown,
+  extra: Record<string, unknown> = {},
+): object {
+  return {
+    type: 'assistant',
+    uuid: `a${nextUuid++}`,
+    parentUuid: null,
+    cwd: '/p',
+    timestamp: '2026-08-01T00:00:00.000Z',
+    message: { role: 'assistant', model: 'claude-opus-4', id: `msg_${nextUuid}`, content },
+    ...extra,
+  };
+}
+
 describe('sessionMeta turn count, injected records', () => {
-  it('one typed prompt behind a slash command still counts one turn', async () => {
+  it('a typed prompt and the slash command before it each count', async () => {
     // Verbatim record shapes from ~/.claude/projects: running /clear before
     // typing produces a meta caveat, a <command-name> echo and a stdout
     // record, none of which the person typed.
@@ -53,7 +68,7 @@ describe('sessionMeta turn count, injected records', () => {
       userRecord('please fix the parser'),
     ]);
     const meta = await store.sessionMeta(path);
-    expect(meta?.turnCount).toBe(1);
+    expect(meta?.turnCount).toBe(2);
   });
 
   it('interrupting a tool call is not a turn', async () => {
@@ -95,13 +110,55 @@ describe('sessionMeta turn count, injected records', () => {
     expect(meta?.turnCount).toBe(1);
   });
 
-  it('a session of nothing but slash commands reports zero turns', async () => {
+  it('a slash command counts once, not once per companion record', async () => {
+    // The person typed /exit, so the session is not empty — but the caveat and
+    // the captured stdout CC wrote around it are not turns of their own.
     const path = writeTranscript('commands-only.jsonl', [
       userRecord('<local-command-caveat>Caveat: …</local-command-caveat>', { isMeta: true }),
       userRecord('<command-name>/exit</command-name>'),
       userRecord('<local-command-stdout>Bye!</local-command-stdout>'),
     ]);
     const meta = await store.sessionMeta(path);
-    expect(meta?.turnCount).toBe(0);
+    expect(meta?.turnCount).toBe(1);
+  });
+
+  it('a command-driven session keeps the instruction the person gave', async () => {
+    // Shape taken from ~/.claude/projects/-Users-dev-work-project-b: the only
+    // trace of what was asked for is the args inside the command record.
+    // Scoring that zero made a 21-response session look never-used, and the
+    // extension archives on turn count.
+    const path = writeTranscript('command-args.jsonl', [
+      userRecord(
+        '<command-name>/project-b</command-name>\n<command-message>project-b</command-message>\n<command-args>contacto hightouch</command-args>',
+      ),
+      assistantRecord([{ type: 'text', text: 'looking' }]),
+      assistantRecord([{ type: 'tool_use', name: 'Read', input: { file_path: '/p/a.md' } }]),
+    ]);
+    const meta = await store.sessionMeta(path);
+    expect(meta?.turnCount).toBe(1);
+    expect(meta?.assistantTurnCount).toBe(2);
+  });
+
+  it('counts assistant responses, not the records one response is split across', async () => {
+    const shared = { role: 'assistant', model: 'claude-opus-4', id: 'msg_same', content: [] };
+    const path = writeTranscript('assistant-turns.jsonl', [
+      userRecord('go'),
+      { ...assistantRecord([]), message: { ...shared, content: [{ type: 'text', text: 'ok' }] } },
+      {
+        ...assistantRecord([]),
+        message: {
+          ...shared,
+          content: [{ type: 'tool_use', name: 'Bash', input: { command: 'ls' } }],
+        },
+      },
+      assistantRecord([{ type: 'text', text: 'done' }]),
+      // A subagent's replies belong to its own conversation.
+      assistantRecord([{ type: 'text', text: 'subagent' }], { isSidechain: true }),
+      // API error placeholders are not something the assistant said.
+      assistantRecord([{ type: 'text', text: 'API Error: 500' }], { isApiErrorMessage: true }),
+    ]);
+    const meta = await store.sessionMeta(path);
+    expect(meta?.turnCount).toBe(1);
+    expect(meta?.assistantTurnCount).toBe(2);
   });
 });

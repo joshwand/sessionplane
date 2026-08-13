@@ -30,6 +30,19 @@ const DAY_MS = 86_400_000;
 
 /** Auto-archive: strictly fewer than this many user turns. */
 const ARCHIVE_MAX_TURNS = 2;
+/**
+ * Auto-archive: strictly fewer than this many assistant responses.
+ *
+ * The daemon counts responses deduplicated by message id, not transcript
+ * records: one API response arrives as several records — thinking, text, one
+ * per tool call — and counting those would measure tool use rather than how
+ * much the assistant said. So the numbers here are small. A trivial session is
+ * one question answered once, which costs 1 response, or 2 when the assistant
+ * takes a tool round-trip before answering; 3 is the first count that means a
+ * conversation. Sessions driven entirely through slash commands report few
+ * human turns and many responses, and land above this line.
+ */
+const ARCHIVE_MAX_ASSISTANT_TURNS = 3;
 /** Auto-archive: last activity at least this long ago. */
 const ARCHIVE_MIN_AGE_MS = DAY_MS;
 
@@ -94,6 +107,26 @@ export function createRefreshTicker(
   };
 }
 
+/** The slice of a vscode TreeView the visibility catch-up needs. */
+export interface VisibilitySource {
+  onDidChangeVisibility(listener: (e: { visible: boolean }) => void): { dispose: () => void };
+}
+
+/**
+ * One catch-up render when a view becomes visible again. The ticker skips
+ * hidden views, so a view parked for an hour would otherwise show the times it
+ * had when it was parked until the next tick came round. Lives here, typed
+ * against the shape rather than the vscode module, so it can be tested.
+ */
+export function createVisibilityCatchUp(
+  view: VisibilitySource,
+  onVisible: () => void,
+): { dispose: () => void } {
+  return view.onDidChangeVisibility((e) => {
+    if (e.visible) onVisible();
+  });
+}
+
 /**
  * Description-line priorities. Segments render in the order built below; when
  * the line is over budget the lowest-priority segment is dropped first, so the
@@ -155,6 +188,11 @@ export type TreeNode =
       hiddenCount: number;
       /** How many of those hidden sessions are waiting on the user. */
       needsYouCount: number;
+      /**
+       * True when the project already has rows on screen — under Pinned or
+       * Auto-archived — so the footer speaks only for the hidden remainder.
+       */
+      partlyShown: boolean;
     }
   | { kind: 'message'; text: string };
 
@@ -282,14 +320,23 @@ export function composeSessionDescription(session: Session, now: number = Date.n
 
 /**
  * Client-side auto-archive heuristic: a session barely used, that changed
- * nothing, and has been quiet for over a day. Both turnCount and diffStat must
- * be present and prove the case — an older daemon that sends neither leaves
- * every session unarchived, since absence of evidence is not evidence of a
- * short session.
+ * nothing, and has been quiet for over a day. A session counts as trivial only
+ * when the human barely drove it AND the assistant barely responded; a few
+ * slash commands can drive a long, substantial session, so a low turnCount on
+ * its own proves nothing. turnCount, assistantTurnCount and diffStat must all
+ * be present and prove the case — an older daemon that sends none of them
+ * leaves every session unarchived, since absence of evidence is not evidence
+ * of a short session.
  */
 export function shouldAutoArchive(session: Session, now: number = Date.now()): boolean {
   if (ACTIVE_STATUSES.has(session.status)) return false;
   if (session.turnCount === undefined || session.turnCount >= ARCHIVE_MAX_TURNS) return false;
+  if (
+    session.assistantTurnCount === undefined ||
+    session.assistantTurnCount >= ARCHIVE_MAX_ASSISTANT_TURNS
+  ) {
+    return false;
+  }
   const diff = session.diffStat;
   if (diff === undefined) return false;
   if (diff.added > 0 || diff.removed > 0 || diff.files > 0) return false;
@@ -461,6 +508,11 @@ export function buildSessionTree(options: BuildTreeOptions): TreeNode[] {
   // whose only visible sessions are pinned or auto-archived still needs a
   // footer, or its hidden sessions go unaccounted for.
   const shownKeys = new Set(live.map(sessionGroupKey));
+  // A project can also be on screen through the Pinned or Auto-archived
+  // groups. That still leaves its hidden sessions unaccounted for, so the
+  // footer stays — but it says "more hidden", since the row above is about
+  // the remainder rather than the whole project.
+  const elsewhereKeys = new Set([...pinned, ...archived].map(sessionGroupKey));
   for (const group of groupByProject(hidden)) {
     if (shownKeys.has(group.project.rootPath)) continue;
     nodes.push({
@@ -468,6 +520,7 @@ export function buildSessionTree(options: BuildTreeOptions): TreeNode[] {
       project: group.project,
       hiddenCount: group.sessions.length,
       needsYouCount: countNeedsYou(group.sessions),
+      partlyShown: elsewhereKeys.has(group.project.rootPath),
     });
   }
   // A filter that left no sessions on screen must say so; footer rows alone
@@ -486,8 +539,9 @@ export function buildSessionTree(options: BuildTreeOptions): TreeNode[] {
 export function otherProjectDescription(node: {
   hiddenCount: number;
   needsYouCount: number;
+  partlyShown?: boolean;
 }): string {
-  const parts = [`${node.hiddenCount} hidden`];
+  const parts = [`${node.hiddenCount}${node.partlyShown === true ? ' more' : ''} hidden`];
   if (node.needsYouCount > 0) parts.push(`${node.needsYouCount} need you`);
   return parts.join(DESCRIPTION_SEPARATOR);
 }

@@ -88,6 +88,19 @@ describe('buildActivity for a blocked session', () => {
     expect(activity?.summary).toBe('Which branch should I use? · waiting 1h 30m');
   });
 
+  it('renders no negative duration for a start time in the future', () => {
+    // A skewed clock or a sync service touching the state file can date the
+    // status ahead of now. The row still has to say what it is doing.
+    const activity = buildActivity({
+      status: 'needs-input',
+      needs: 'Which branch should I use?',
+      statusSinceMs: NOW + 60 * 60 * 1000,
+      nowMs: NOW,
+    });
+    expect(activity?.summary).toBe('Which branch should I use?');
+    expect(activity?.summary).not.toContain('-');
+  });
+
   it('says something even with neither a reason nor a start time', () => {
     expect(buildActivity({ status: 'needs-input' })).toEqual({
       summary: 'waiting for input',

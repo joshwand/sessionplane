@@ -9,7 +9,7 @@ import type { SessionDiffStat } from '@vsagent/protocol';
 
 import { parseLine, type ParsedLine } from './parser.js';
 import { diffStatFilePath, diffStatOfToolResult } from './diff-stat.js';
-import { readHeadLines, readTailLines } from './io.js';
+import { readHead, readTailLines } from './io.js';
 import type { RawAssistantLine, RawContentBlock, RawUserLine } from './raw.js';
 
 const HEAD_SCAN_BYTES = 256 * 1024;
@@ -53,13 +53,20 @@ export interface SessionMeta {
   /** True if the last visible record suggests the conversation completed a turn. */
   endedWithAssistant: boolean;
   /**
-   * Exact number of user turns, and only for transcripts the head scan read in
-   * full (sizeBytes <= HEAD_SCAN_BYTES). Larger transcripts leave this absent
-   * rather than reporting a count that omits the unscanned middle. Consumers
-   * asking "did this session get more than a prompt or two" are asking about
-   * small transcripts, which are always fully scanned.
+   * Exact number of human-initiated turns — typed prompts and slash-command
+   * invocations alike — and only for transcripts the head read reached the end
+   * of. Larger transcripts leave this absent rather than reporting a count that
+   * omits the unscanned middle; on this machine that is roughly two transcripts
+   * in five, so a consumer asking "did this session get more than a prompt or
+   * two" has to handle the absent case rather than treat it as zero.
    */
   turnCount?: number;
+  /**
+   * Number of assistant responses, on the same exact-or-absent terms. A
+   * session driven entirely through slash commands scores few human turns and
+   * can still be substantial work, so triviality needs both counts.
+   */
+  assistantTurnCount?: number;
   /**
    * Exact edit footprint, on the same terms as turnCount: present only when
    * the head scan read the transcript in full, absent otherwise. Because the
@@ -117,13 +124,23 @@ const TOOL_TARGET_KEYS = [
 const TOOL_TARGET_MAX_LENGTH = 120;
 
 /**
+ * The record CC writes when someone runs a slash command. It carries the
+ * command and its arguments — `<command-name>/project-b</command-name>` with
+ * `<command-args>contacto hightouch</command-args>` — which for a
+ * command-driven session is the only trace of what the person asked for.
+ * Nobody typed the angle brackets, but a person typed the instruction inside
+ * them, so this counts as a turn where its machine-written companions below
+ * do not.
+ */
+const SLASH_COMMAND_PREFIX = '<command-name>';
+
+/**
  * Wrappers CC writes as user records without anyone typing them. A slash
- * command alone produces three: the caveat, the <command-name> echo, and the
- * captured stdout. Matched as a prefix so a typed prompt that later embeds one
- * of these tags still counts.
+ * command alone produces three records: the caveat, the command echo counted
+ * above, and the captured stdout. Matched as a prefix so a typed prompt that
+ * later embeds one of these tags still counts.
  */
 const INJECTED_RECORD_PREFIXES = [
-  '<command-name>',
   '<command-message>',
   '<command-args>',
   '<local-command-caveat>',
@@ -150,17 +167,19 @@ const INTERRUPT_MARKERS = [
 function isTypedText(text: string): boolean {
   const trimmed = text.trim();
   if (trimmed.length === 0) return false;
+  if (trimmed.startsWith(SLASH_COMMAND_PREFIX)) return true;
   if (INTERRUPT_MARKERS.some((marker) => trimmed === marker)) return false;
   return !INJECTED_RECORD_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
 }
 
 /**
- * A user record counts as a turn when it carries something the person typed.
- * Tool results ride in user records too; subagent (sidechain) records belong
- * to the subagent's conversation, not this one's turn count; and CC injects a
- * pile of its own user records — slash-command echoes, command stdout, hook
- * feedback, interrupt markers — that no one typed. Only what survives all of
- * that is a turn, so a session with one prompt counts one.
+ * A user record counts as a turn when the person drove it: a typed prompt, or
+ * a slash command they invoked. Tool results ride in user records too;
+ * subagent (sidechain) records belong to the subagent's conversation, not this
+ * one's turn count; and CC injects a pile of its own user records — the
+ * command caveat, command stdout, hook feedback, interrupt markers — that no
+ * one asked for. Only what survives all of that is a turn, so a session with
+ * one prompt counts one and a session of nothing but /clear counts one too.
  */
 function isUserTurn(line: RawUserLine): boolean {
   if (line.isSidechain === true || line.isCompactSummary === true || line.isMeta === true) {
@@ -172,6 +191,21 @@ function isUserTurn(line: RawUserLine): boolean {
   return content.some(
     (block) => block.type === 'text' && typeof block.text === 'string' && isTypedText(block.text),
   );
+}
+
+/**
+ * The API response an assistant record belongs to. One response arrives as
+ * several records — thinking, then text, then each tool call — all sharing the
+ * message id, so counting records would report a number that tracks tool use
+ * rather than how much the assistant said. Records with no id fall back to
+ * their own uuid and count once each.
+ */
+function assistantResponseId(line: RawAssistantLine): string | undefined {
+  if (line.isSidechain === true || line.isApiErrorMessage === true) return undefined;
+  const message = line.message;
+  if (message?.model === '<synthetic>') return undefined;
+  if (typeof message?.id === 'string' && message.id.length > 0) return message.id;
+  return typeof line.uuid === 'string' ? line.uuid : undefined;
 }
 
 function toolTarget(input: unknown): { field: string; value: string } | undefined {
@@ -266,12 +300,16 @@ export class ClaudeStore {
 
     let headLines: string[];
     let tailLines: string[];
+    // Whether the head read reached the end of the file, as that read saw it.
+    // The stat above is a separate observation: a transcript just under the
+    // window can cross it in between, and trusting the stat would publish
+    // counts taken from a prefix as though they covered the whole file.
+    let readWholeFile: boolean;
     try {
-      headLines = await readHeadLines(transcriptPath, HEAD_SCAN_BYTES);
-      tailLines =
-        fileStat.size > HEAD_SCAN_BYTES
-          ? await readTailLines(transcriptPath, TAIL_SCAN_BYTES)
-          : [];
+      const head = await readHead(transcriptPath, HEAD_SCAN_BYTES);
+      headLines = head.lines;
+      readWholeFile = head.complete;
+      tailLines = readWholeFile ? [] : await readTailLines(transcriptPath, TAIL_SCAN_BYTES);
     } catch {
       return undefined;
     }
@@ -284,6 +322,7 @@ export class ClaudeStore {
     let contextTokens: number | undefined;
     let endedWithAssistant = false;
     let userTurns = 0;
+    const assistantResponses = new Set<string>();
     let lastToolUse: LastToolUse | undefined;
     let addedLines = 0;
     let removedLines = 0;
@@ -316,6 +355,8 @@ export class ClaudeStore {
           }
           const tool = lastToolUseIn(parsed.line);
           if (tool !== undefined) lastToolUse = tool;
+          const responseId = assistantResponseId(parsed.line);
+          if (responseId !== undefined) assistantResponses.add(responseId);
           endedWithAssistant = true;
         } else if (parsed.kind === 'user') {
           if (isUserTurn(parsed.line)) userTurns += 1;
@@ -353,10 +394,11 @@ export class ClaudeStore {
     if (model !== undefined) meta.model = model;
     if (permissionMode !== undefined) meta.permissionMode = permissionMode;
     if (contextTokens !== undefined) meta.contextTokens = contextTokens;
-    // Only an unbounded-by-truncation read yields a real count; a head+tail
-    // scan of a bigger file cannot see the turns in between.
-    if (fileStat.size <= HEAD_SCAN_BYTES) {
+    // Only a read that reached the end of the file yields a real count; a
+    // head+tail scan of a bigger file cannot see the turns in between.
+    if (readWholeFile) {
       meta.turnCount = userTurns;
+      meta.assistantTurnCount = assistantResponses.size;
       meta.diffStat = { added: addedLines, removed: removedLines, files: editedFiles.size };
     }
     if (lastToolUse !== undefined) meta.lastToolUse = lastToolUse;

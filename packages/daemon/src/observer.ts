@@ -190,25 +190,35 @@ export class Observer {
   }
 
   /**
-   * Settle when each status began. A session that held the same status across
-   * refreshes keeps its original timestamp, so "waiting 4m" is measured from
-   * the transition rather than from the last poll. Otherwise the collectors'
-   * evidence stands: the mtime of the state file CC rewrote when the status
-   * changed. `now` is the last resort, for a state file we could not stat —
-   * stamping it unconditionally reset every waiting clock to zero whenever the
-   * daemon restarted, which is precisely when a long wait matters most.
+   * Settle when each status began. The collectors' evidence wins wherever they
+   * have any: CC rewrites the state file on each status change, so its mtime
+   * dates the current status directly, and it survives a daemon restart —
+   * unlike a stamp taken the first time we happened to look.
+   *
+   * Deferring to a carried-over stamp instead would go wrong precisely where
+   * the mtime is worth having. The watcher falls back to a 5s poll, so a
+   * session can go waiting → busy → waiting between two refreshes; the status
+   * we see is unchanged, but the wait it names started seconds ago, and the
+   * carried stamp would have the row read "waiting 45m".
+   *
+   * A carried stamp is the fallback for a state file we could not stat, and
+   * `now` the last resort: stamping now unconditionally reset every waiting
+   * clock to zero whenever the daemon restarted, which is when a long wait
+   * matters most. A stamp from the future — clock skew, or a sync service
+   * touching the file — is not evidence of anything and reads as this moment,
+   * since a duration measured from it would be negative and every consumer
+   * would have to guard the same case.
    */
   private carryStatusSince(next: Map<string, ExternalSessionState>): void {
     const now = Date.now();
     for (const [sessionId, state] of next) {
       const previous = this.states.get(sessionId);
-      if (
-        previous !== undefined &&
-        previous.status === state.status &&
-        previous.sinceMs !== undefined
-      ) {
-        state.sinceMs = previous.sinceMs;
-      } else if (state.sinceMs === undefined) {
+      if (state.sinceMs === undefined) {
+        state.sinceMs =
+          previous !== undefined && previous.status === state.status && previous.sinceMs !== undefined
+            ? previous.sinceMs
+            : now;
+      } else if (state.sinceMs > now) {
         state.sinceMs = now;
       }
     }

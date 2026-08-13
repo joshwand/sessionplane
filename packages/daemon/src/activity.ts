@@ -167,7 +167,13 @@ function permissionNoun(toolName: string): string {
 function waitedClause(statusSinceMs: number | undefined, nowMs: number | undefined): string | undefined {
   if (statusSinceMs === undefined) return undefined;
   const now = nowMs ?? Date.now();
-  const elapsed = now - statusSinceMs;
+  // A stamp from the future measures a negative duration. Clamped rather than
+  // left to fall through the sub-second suppression below by accident: what
+  // that suppression means is "too early to say", and that is exactly the
+  // right reading here. Producers clamp future stamps of their own (see the
+  // observer's carryStatusSince), so the clause is not lost for the life of
+  // the status; this only guarantees no negative duration is ever rendered.
+  const elapsed = Math.max(0, now - statusSinceMs);
   if (elapsed < MS_PER_SECOND) return undefined;
   return `waiting ${formatDuration(elapsed)}`;
 }
