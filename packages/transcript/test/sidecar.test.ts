@@ -1,0 +1,167 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import {
+  agentIdFromToolResult,
+  listSidecars,
+  loadSidecarItems,
+  loadSubagents,
+  subagentsDirFor,
+} from '../src/session.js';
+
+const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
+
+const SESSION = 'ffffffff-1111-2222-3333-444444444444';
+const WITH_META = 'a1111111111111111';
+const NO_META = 'a2222222222222222';
+const META_NO_TOOL_USE_ID = 'a3333333333333333';
+const HOUSEKEEPING = 'prompt_suggestion-a74ac3';
+
+let root: string;
+let transcriptPath: string;
+
+function jsonl(records: Record<string, unknown>[]): string {
+  return records.map((r) => JSON.stringify(r)).join('\n') + '\n';
+}
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'vsagent-sidecar-'));
+  transcriptPath = join(root, `${SESSION}.jsonl`);
+  writeFileSync(
+    transcriptPath,
+    jsonl([
+      {
+        type: 'user',
+        uuid: 'u1',
+        parentUuid: null,
+        sessionId: SESSION,
+        cwd: root,
+        message: { role: 'user', content: 'delegate it' },
+      },
+    ]),
+  );
+
+  const dir = subagentsDirFor(transcriptPath);
+  mkdirSync(dir, { recursive: true });
+
+  const conversation = jsonl([
+    {
+      type: 'user',
+      uuid: 's1',
+      parentUuid: null,
+      isSidechain: true,
+      sessionId: SESSION,
+      timestamp: '2026-08-13T00:00:00.000Z',
+      message: { role: 'user', content: 'go look' },
+    },
+    {
+      type: 'assistant',
+      uuid: 's2',
+      parentUuid: 's1',
+      sessionId: SESSION,
+      timestamp: '2026-08-13T00:00:03.000Z',
+      message: {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'toolu_inner', name: 'Grep', input: { pattern: 'x' } }],
+      },
+    },
+  ]);
+
+  for (const agentId of [WITH_META, NO_META, META_NO_TOOL_USE_ID, HOUSEKEEPING]) {
+    writeFileSync(join(dir, `agent-${agentId}.jsonl`), conversation);
+  }
+  writeFileSync(
+    join(dir, `agent-${WITH_META}.meta.json`),
+    JSON.stringify({
+      agentType: 'Explore',
+      description: 'map the store',
+      toolUseId: 'toolu_outer',
+      spawnDepth: 1,
+      model: 'sonnet',
+    }),
+  );
+  writeFileSync(
+    join(dir, `agent-${META_NO_TOOL_USE_ID}.meta.json`),
+    JSON.stringify({ agentType: 'general-purpose', description: 'no tool use id here' }),
+  );
+});
+
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe('listSidecars', () => {
+  it('finds sidecars with and without a metadata file', async () => {
+    const refs = await listSidecars(transcriptPath);
+    const ids = refs.map((r) => r.agentId).sort();
+    expect(ids).toEqual([WITH_META, NO_META, META_NO_TOOL_USE_ID].sort());
+  });
+
+  it('drops the CLI housekeeping sidecars nobody delegated', async () => {
+    const refs = await listSidecars(transcriptPath);
+    expect(refs.some((r) => r.agentId.includes('prompt_suggestion'))).toBe(false);
+  });
+
+  it('carries the metadata through when there is one', async () => {
+    const refs = await listSidecars(transcriptPath);
+    const ref = refs.find((r) => r.agentId === WITH_META);
+    expect(ref?.toolUseId).toBe('toolu_outer');
+    expect(ref?.agentType).toBe('Explore');
+    expect(ref?.description).toBe('map the store');
+    expect(ref?.model).toBe('sonnet');
+    expect(ref?.spawnDepth).toBe(1);
+  });
+
+  it('still reports a sidecar whose metadata file is missing', async () => {
+    const refs = await listSidecars(transcriptPath);
+    const ref = refs.find((r) => r.agentId === NO_META);
+    expect(ref).toBeDefined();
+    expect(ref?.metaPath).toBeUndefined();
+    expect(ref?.toolUseId).toBeUndefined();
+    // The conversation is readable whether or not the metadata survived.
+    expect((await loadSidecarItems(ref!)).length).toBeGreaterThan(0);
+  });
+
+  it('returns nothing for a session with no subagents directory', async () => {
+    expect(await listSidecars(join(fixturesDir, 'compaction-and-patch.jsonl'))).toEqual([]);
+  });
+});
+
+describe('loadSubagents', () => {
+  it('keys only the sidecars whose metadata names a spawning tool call', async () => {
+    const map = await loadSubagents(transcriptPath);
+    expect([...map.keys()]).toEqual(['toolu_outer']);
+  });
+
+  it('carries the sidecar agentId through to the stitched source', async () => {
+    const map = await loadSubagents(transcriptPath);
+    expect(map.get('toolu_outer')?.agentId).toBe(WITH_META);
+  });
+
+  it('still populates agentId on the real fixture', async () => {
+    const map = await loadSubagents(join(fixturesDir, 'forked.jsonl'));
+    expect(map.size).toBeGreaterThan(0);
+    for (const source of map.values()) {
+      expect(source.agentId).toMatch(/^[0-9a-f]+$/);
+    }
+  });
+});
+
+describe('agentIdFromToolResult', () => {
+  it('reads the agentId the Agent tool reports back', () => {
+    const text =
+      'Async agent launched successfully. (This tool result is internal metadata — never quote' +
+      ' or paste any part of it, including the agentId below, into a user-facing reply.)\n' +
+      'agentId: a955bb59d0c0de81e (internal ID - do not mention)';
+    expect(agentIdFromToolResult(text)).toBe('a955bb59d0c0de81e');
+  });
+
+  it('reports nothing for a result that names no agent', () => {
+    expect(agentIdFromToolResult('the file contains hello world')).toBeUndefined();
+    expect(agentIdFromToolResult('')).toBeUndefined();
+  });
+});

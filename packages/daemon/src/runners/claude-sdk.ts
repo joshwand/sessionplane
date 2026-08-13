@@ -15,7 +15,9 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 
-import { isPermissionMode } from '@vsagent/protocol';
+import { isPermissionMode, type TaskSummary } from '@vsagent/protocol';
+
+import { TaskTracker, isTaskEvent, type TaskEvent } from './tasks.js';
 
 import type {
   ModelChoice,
@@ -140,6 +142,7 @@ export class ClaudeSdkRunner implements Runner {
   private currentModel: string | undefined;
   private currentPermissionMode: string | undefined;
   private modelListCache: ModelChoice[] | undefined;
+  private readonly taskTracker = new TaskTracker();
 
   constructor(private readonly events: RunnerEvents) {}
 
@@ -239,6 +242,12 @@ export class ClaudeSdkRunner implements Runner {
               this.notePermissionMode(message.permissionMode);
             } else if (message.subtype === 'status' && message.permissionMode !== undefined) {
               this.notePermissionMode(message.permissionMode);
+            } else if (isTaskEvent(message)) {
+              // Delegated work: subagents and substrate-tracked tool runs.
+              // The tracker owns the whole list, so a change republishes it.
+              if (this.taskTracker.apply(message as unknown as TaskEvent)) {
+                this.events.onTasksChanged?.(this.taskTracker.list());
+              }
             }
             break;
           default:
@@ -404,6 +413,27 @@ export class ClaudeSdkRunner implements Runner {
     this.events.onContextUsage?.(usage);
   }
 
+  tasks(): TaskSummary[] {
+    return this.taskTracker.list();
+  }
+
+  /**
+   * Stop one delegated task. The SDK addresses tasks by the task_id its
+   * task_started/task_notification events carry, which is exactly what the
+   * tracker holds — so an id we do not know is refused here rather than
+   * forwarded and left to fail somewhere less legible.
+   *
+   * A task that has already settled is refused too: the substrate would have
+   * nothing to stop, and reporting success would tell a client its cancel
+   * landed when nothing happened.
+   */
+  async stopTask(taskId: string): Promise<boolean> {
+    if (this.queryHandle === undefined) return false;
+    if (!this.taskTracker.isRunning(taskId)) return false;
+    await this.queryHandle.stopTask(taskId);
+    return true;
+  }
+
   async interrupt(): Promise<void> {
     await this.queryHandle?.interrupt();
     this.setStatus('idle');
@@ -416,6 +446,10 @@ export class ClaudeSdkRunner implements Runner {
       this.events.onPermissionResolved(requestId);
     }
     this.pendingPermissions.clear();
+    // Task ids belong to the CLI process this runner drove; once it is gone
+    // none of them address anything, so the list goes rather than going stale.
+    this.taskTracker.reset();
+    this.events.onTasksChanged?.([]);
     this.input.close();
     try {
       await this.queryHandle?.interrupt();

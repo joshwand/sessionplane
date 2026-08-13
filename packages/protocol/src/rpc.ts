@@ -1,7 +1,14 @@
 // JSON-RPC 2.0 surface between clients (VS Code extension, future web) and the daemon.
 // Requests flow client -> daemon; notifications flow daemon -> client (see events.ts).
 
-import type { ChatItem, DaemonStatus, PermissionResponse, ProjectRef, Session } from './types.js';
+import type {
+  ChainSummary,
+  ChatItem,
+  DaemonStatus,
+  PermissionResponse,
+  ProjectRef,
+  Session,
+} from './types.js';
 
 export interface RpcRequestMap {
   'daemon.status': { params: Record<string, never>; result: DaemonStatus };
@@ -82,6 +89,46 @@ export interface RpcRequestMap {
   };
   'sessions.send': { params: { sessionId: string; text: string }; result: { ok: true } };
   'sessions.interrupt': { params: { sessionId: string }; result: { ok: true } };
+  /**
+   * Stop one delegated task without interrupting the turn. `taskId` is a
+   * `Session.tasks[].taskId` — the substrate's own handle, which exists only
+   * while the runner that minted it is alive. NotAttached without a runner;
+   * TaskNotFound when the daemon has no live task under that id, which
+   * includes a task that already settled.
+   *
+   * Returning means the substrate accepted the stop, not that the task is
+   * already gone: it settles asynchronously, and the session.updated carrying
+   * its 'stopped' state follows. A stop that could not be attempted is an
+   * error rather than a `stopped: false`, so a client never has to tell the
+   * two apart by reading a boolean.
+   */
+  'sessions.stopTask': {
+    params: { sessionId: string; taskId: string };
+    result: { stopped: true };
+  };
+  /**
+   * Read a subagent's sidecar transcript. Sidecars live beside the session at
+   * <project>/<sessionId>/subagents/agent-<agentId>.jsonl and are addressed
+   * by that agentId — which is also the live task id, so a running task row
+   * and a finished transcript row open the same way.
+   *
+   * Read-only by construction, not by policy: sidecar records carry the
+   * PARENT session's sessionId, so there is no id to resume and no session to
+   * open. Pass `toolUseId` instead of `agentId` to address the sidecar by the
+   * Agent tool call that spawned it; when both are given, `agentId` wins.
+   */
+  'sessions.subagentTranscript': {
+    params: { sessionId: string; agentId?: string; toolUseId?: string };
+    result: {
+      agentId: string;
+      toolUseId?: string;
+      agentType?: string;
+      description?: string;
+      model?: string;
+      items: ChatItem[];
+      summary: ChainSummary;
+    };
+  };
   /**
    * Change the live runner's permission mode. `mode` must be one of
    * PERMISSION_MODES; an unsupported value is refused with InvalidParams
@@ -245,4 +292,5 @@ export const RpcErrorCodes = {
   MergeConflict: -32006, // merge aborted; message lists the conflicting files
   BranchNotMerged: -32007, // branch delete (-d) refused; the branch has unmerged commits
   DaemonBusy: -32008, // shutdown refused; a runner is mid-turn. Pass force or whenIdle
+  TaskNotFound: -32009, // no live task under that id, or no sidecar transcript for it
 } as const;

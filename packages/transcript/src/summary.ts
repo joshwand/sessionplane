@@ -1,0 +1,83 @@
+// Roll a reduced chain up into the handful of numbers a collapsed delegated
+// row shows: how many steps, how long, which tools, how it ended. The reducer
+// already owns the chain, so this runs where the records are rather than
+// making every client re-walk the items it was just sent.
+
+import type { ChainSummary, ChatItem } from '@vsagent/protocol';
+
+/**
+ * Summarize a chain of reduced items — a subagent's conversation, or a run of
+ * tool calls a client has grouped.
+ *
+ * Steps are tool calls and subagent spawns, which is what a reader counts as
+ * work done; assistant text and thinking are not steps. A nested subagent
+ * contributes its agentType to the tool-name list, because "Explore" is what
+ * a reader recognizes there and the tool name behind it ('Agent' or, in older
+ * transcripts, 'Task') is an implementation detail that says nothing.
+ *
+ * Duration is the span between the earliest and latest time any record in the
+ * chain carries — a tool's call and its return both count, so a chain ending
+ * in a long-running tool is measured to when that tool returned rather than
+ * to when it started. A chain whose records carry no timestamps reports no
+ * duration rather than zero.
+ */
+export function summarizeChain(items: readonly ChatItem[]): ChainSummary {
+  let stepCount = 0;
+  const toolNames: string[] = [];
+  const seenNames = new Set<string>();
+  const files = new Set<string>();
+  let sawError = false;
+  let sawPending = false;
+  let earliest: number | undefined;
+  let latest: number | undefined;
+  let timestamps = 0;
+
+  const note = (value: string | undefined): void => {
+    if (value === undefined) return;
+    const at = Date.parse(value);
+    if (!Number.isFinite(at)) return;
+    timestamps += 1;
+    if (earliest === undefined || at < earliest) earliest = at;
+    if (latest === undefined || at > latest) latest = at;
+  };
+
+  for (const item of items) {
+    note(item.timestamp);
+    // A tool's return is a separate record from its call, and a chain that
+    // ends in a long-running tool would otherwise be measured only up to the
+    // moment that tool was invoked.
+    if (item.kind === 'tool') note(item.completedAt);
+
+    if (item.kind === 'tool') {
+      stepCount += 1;
+      if (!seenNames.has(item.name)) {
+        seenNames.add(item.name);
+        toolNames.push(item.name);
+      }
+      const filePath = item.file?.filePath;
+      if (filePath !== undefined) files.add(filePath);
+      if (item.status === 'error') sawError = true;
+      else if (item.status === 'pending') sawPending = true;
+    } else if (item.kind === 'subagent') {
+      stepCount += 1;
+      const name = item.agentType.length > 0 ? item.agentType : 'agent';
+      if (!seenNames.has(name)) {
+        seenNames.add(name);
+        toolNames.push(name);
+      }
+      if (item.status === 'error') sawError = true;
+      else if (item.status === 'pending') sawPending = true;
+    }
+  }
+
+  const summary: ChainSummary = {
+    stepCount,
+    toolNames,
+    status: sawError ? 'error' : sawPending ? 'pending' : 'ok',
+  };
+  if (timestamps >= 2 && earliest !== undefined && latest !== undefined) {
+    summary.elapsedMs = latest - earliest;
+  }
+  if (files.size > 0) summary.filesTouched = files.size;
+  return summary;
+}

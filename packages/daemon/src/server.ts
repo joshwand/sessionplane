@@ -8,12 +8,16 @@ import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
 import {
+  agentIdFromToolResult,
   ChainReducer,
   DEFAULT_WINDOW_MAX_BYTES,
   isRecordLine,
   isTurnStart,
+  listSidecars,
+  loadSidecarItems,
   loadSubagents,
   parseLine,
+  summarizeChain,
   readTailWindow,
   readWindowBefore,
   snapWindowToTurnStart,
@@ -36,7 +40,7 @@ import type {
 } from '@vsagent/protocol';
 import { isPermissionMode, PERMISSION_MODES, RpcErrorCodes } from '@vsagent/protocol';
 
-import type { Session, SessionStatus } from '@vsagent/protocol';
+import type { Session, SessionStatus, TaskSummary } from '@vsagent/protocol';
 
 import { SessionService } from './sessions.js';
 import { buildActivity, type ActivityInput } from './activity.js';
@@ -169,6 +173,13 @@ interface RunnerState {
   model?: string;
   permissionMode?: string;
   contextUsage?: RunnerContextUsage;
+  /**
+   * Delegated tasks the runner is tracking. Lives here rather than beside
+   * cost because a task id only means anything to the CLI process that minted
+   * it: when the runner goes, so does every id, and this map is already the
+   * one cleared on runner exit.
+   */
+  tasks?: TaskSummary[];
 }
 
 /**
@@ -444,6 +455,20 @@ export class DaemonServer {
       if (state.contextUsage !== undefined) {
         merged.contextUsage = { ...session.contextUsage, ...state.contextUsage };
       }
+    }
+    // Tasks are live-only: an attached runner reports its list, and a session
+    // with no runner carries no tasks field at all rather than an empty one,
+    // because nothing is watching to say the list is empty. The stripping
+    // branch matters because the waiting tick re-decorates the record a client
+    // already holds — without it, a runner's task list would outlive the
+    // runner and keep being broadcast back.
+    const tasks = state?.tasks;
+    if (tasks !== undefined) {
+      if (merged === session) merged = { ...session };
+      merged.tasks = tasks;
+    } else if (merged.tasks !== undefined) {
+      if (merged === session) merged = { ...session };
+      delete merged.tasks;
     }
     // Spend is layered here rather than read from the store because no
     // transcript on disk carries it; see costFor.
@@ -752,6 +777,31 @@ export class DaemonServer {
         }
         await runner.interrupt();
         return { ok: true };
+      }
+      case 'sessions.stopTask': {
+        const p = params as RpcRequestMap['sessions.stopTask']['params'];
+        const runner = this.runners.get(p.sessionId);
+        if (runner === undefined) {
+          throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner`);
+        }
+        if (runner.stopTask === undefined) {
+          throw new RpcError(
+            RpcErrorCodes.NotAttached,
+            `session ${p.sessionId}'s ${runner.kind} runner cannot stop a single task`,
+          );
+        }
+        const stopped = await runner.stopTask(p.taskId);
+        if (!stopped) {
+          throw new RpcError(
+            RpcErrorCodes.TaskNotFound,
+            `session ${p.sessionId} has no running task ${p.taskId}`,
+          );
+        }
+        return { stopped: true };
+      }
+      case 'sessions.subagentTranscript': {
+        const p = params as RpcRequestMap['sessions.subagentTranscript']['params'];
+        return this.subagentTranscript(p);
       }
       case 'sessions.setPermissionMode': {
         const p = params as RpcRequestMap['sessions.setPermissionMode']['params'];
@@ -1104,6 +1154,7 @@ export class DaemonServer {
     if (patch.model !== undefined) state.model = patch.model;
     if (patch.permissionMode !== undefined) state.permissionMode = patch.permissionMode;
     if (patch.contextUsage !== undefined) state.contextUsage = patch.contextUsage;
+    if (patch.tasks !== undefined) state.tasks = patch.tasks;
     this.publishRunnerFacts(sessionId);
   }
 
@@ -1163,6 +1214,107 @@ export class DaemonServer {
     if (total <= 0) return undefined;
     const scale = 10 ** COST_DECIMALS;
     return Math.round(total * scale) / scale;
+  }
+
+  /**
+   * Serve one subagent's sidecar transcript.
+   *
+   * Read-only by construction rather than by policy: a sidecar's records
+   * carry the PARENT session's sessionId, so there is no id to resume and no
+   * session to open — the sidecar is a conversation, not a session.
+   *
+   * Two ways in, because neither reaches every subagent on disk. The sidecar
+   * metadata names the spawning tool call, but a quarter of sidecars have no
+   * metadata file at all; the Agent tool's own result text names the agentId,
+   * which covers most of the rest. Measured over ~/.claude/projects on
+   * 2026-08-13: metadata alone reached 69.7% of Agent calls that had a
+   * result, the result text alone 92.4%, the two together 94.5%.
+   */
+  private async subagentTranscript(
+    params: RpcRequestMap['sessions.subagentTranscript']['params'],
+  ): Promise<RpcRequestMap['sessions.subagentTranscript']['result']> {
+    const session = await this.findSessionAnywhere(params.sessionId);
+    if (session === undefined) {
+      throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${params.sessionId} not found`);
+    }
+    if (params.agentId === undefined && params.toolUseId === undefined) {
+      throw new RpcError(
+        RpcErrorCodes.InvalidParams,
+        'sessions.subagentTranscript needs an agentId or a toolUseId',
+      );
+    }
+    const sidecars = await listSidecars(session.transcriptPath);
+
+    let ref = params.agentId === undefined
+      ? undefined
+      : sidecars.find((candidate) => candidate.agentId === params.agentId);
+    let toolUseId = params.toolUseId;
+    if (ref === undefined && toolUseId !== undefined) {
+      ref = sidecars.find((candidate) => candidate.toolUseId === toolUseId);
+      if (ref === undefined) {
+        const agentId = await this.agentIdForToolUse(session.transcriptPath, toolUseId);
+        if (agentId !== undefined) {
+          ref = sidecars.find((candidate) => candidate.agentId === agentId);
+        }
+      }
+    }
+    if (ref === undefined) {
+      throw new RpcError(
+        RpcErrorCodes.TaskNotFound,
+        `session ${params.sessionId} has no subagent transcript for ${params.agentId ?? params.toolUseId ?? '(nothing)'}`,
+      );
+    }
+    if (toolUseId === undefined) toolUseId = ref.toolUseId;
+
+    const items = await loadSidecarItems(ref);
+    const result: RpcRequestMap['sessions.subagentTranscript']['result'] = {
+      agentId: ref.agentId,
+      items,
+      summary: summarizeChain(items),
+    };
+    if (toolUseId !== undefined) result.toolUseId = toolUseId;
+    if (ref.agentType !== undefined) result.agentType = ref.agentType;
+    if (ref.description !== undefined) result.description = ref.description;
+    if (ref.model !== undefined) result.model = ref.model;
+    return result;
+  }
+
+  /**
+   * Recover a subagent's agentId from the main transcript, for the sidecars
+   * whose metadata file is missing or does not name the spawning tool call.
+   * The Agent tool's result text carries it verbatim.
+   */
+  private async agentIdForToolUse(
+    transcriptPath: string,
+    toolUseId: string,
+  ): Promise<string | undefined> {
+    try {
+      for await (const parsed of streamParsedLines(transcriptPath)) {
+        if (parsed.kind !== 'user') continue;
+        const content = parsed.line.message?.content;
+        if (!Array.isArray(content)) continue;
+        for (const block of content) {
+          if (block.type !== 'tool_result' || block.tool_use_id !== toolUseId) continue;
+          const text =
+            typeof block.content === 'string'
+              ? block.content
+              : Array.isArray(block.content)
+                ? block.content
+                    .map((part) =>
+                      typeof (part as { text?: unknown }).text === 'string'
+                        ? ((part as { text: string }).text)
+                        : '',
+                    )
+                    .join('\n')
+                : '';
+          const agentId = agentIdFromToolResult(text);
+          if (agentId !== undefined) return agentId;
+        }
+      }
+    } catch {
+      // Transcript unreadable: the caller reports the subagent as not found.
+    }
+    return undefined;
   }
 
   private async resume(sessionId: string): Promise<{ ok: true }> {
@@ -1452,6 +1604,7 @@ export class DaemonServer {
       onPermissionModeChanged: (mode) =>
         this.updateRunnerState(sessionId, { permissionMode: mode }),
       onContextUsage: (usage) => this.updateRunnerState(sessionId, { contextUsage: usage }),
+      onTasksChanged: (tasks) => this.updateRunnerState(sessionId, { tasks }),
       onCostUsd: (costUsd) => this.noteSessionCost(sessionId, costUsd),
       onDelta: (channel, textDelta) => this.bufferDelta(sessionId, channel, textDelta),
       onPermissionRequest: (request) => {

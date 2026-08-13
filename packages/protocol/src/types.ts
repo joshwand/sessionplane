@@ -109,8 +109,71 @@ export interface Session {
    * than presenting it as the session total.
    */
   costUsd?: number;
+  /**
+   * Delegated work the session's live runner is driving or has driven this
+   * process lifetime: subagents and backgrounded tool runs. Live-only — a
+   * session with no attached runner has no tasks field at all, because the
+   * substrate's task ids exist only in the running CLI process. Absent and
+   * empty mean different things: absent is "nothing is watching", `[]` is
+   * "watching, and there is nothing running".
+   */
+  tasks?: TaskSummary[];
   /** Path to the transcript file backing this session. */
   transcriptPath: string;
+}
+
+/**
+ * What kind of delegated work a task row describes. Detached jobs (the M3
+ * substrate) are deliberately not in this union: nothing produces them yet,
+ * and a client that switched on a value nothing emits would be dead code.
+ */
+export type TaskKind = 'subagent' | 'tool-run';
+
+/**
+ * Lifecycle of a delegated task as the substrate reports it. 'stopped' is a
+ * cancel that landed, distinct from 'error' so a client can word it as the
+ * user's own doing rather than a failure.
+ */
+export type TaskState = 'running' | 'ok' | 'error' | 'stopped';
+
+/**
+ * One row of delegated work under a session: a subagent, or a tool run the
+ * substrate tracks as a task. Metrics are whatever the substrate has reported
+ * so far and grow as the task runs, so every one of them is optional — a task
+ * that has just started reports none of them.
+ */
+export interface TaskSummary {
+  /**
+   * The substrate's task id. This is the handle `sessions.stopTask` takes,
+   * and for a subagent it is also the sidecar transcript's agentId — the two
+   * are the same string, which is what makes `sessions.subagentTranscript`
+   * addressable from a live task row.
+   */
+  taskId: string;
+  /** The tool_use block that started this task, when the substrate reported one. */
+  toolUseId?: string;
+  kind: TaskKind;
+  /** Short human label: the task's description, or the tool name. */
+  label: string;
+  state: TaskState;
+  /** Subagent type name (e.g. 'general-purpose'). Subagent tasks only. */
+  agentType?: string;
+  /** Tool calls the task has made so far, as the substrate counts them. */
+  stepCount?: number;
+  /** Wall time the substrate reports for the task, in milliseconds. */
+  elapsedMs?: number;
+  /** Total tokens the task has spent, as the substrate reports them. */
+  tokens?: number;
+  /** Name of the most recent tool the task invoked. */
+  lastToolName?: string;
+  /**
+   * What the task is doing right now, as the substrate last described it —
+   * a live sub-step, not the task's identity. `label` stays fixed for the
+   * task's whole life; this changes as it works.
+   */
+  detail?: string;
+  /** ISO timestamp of when this daemon first saw the task start. */
+  startedAt?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -135,6 +198,79 @@ export interface ToolResultView {
   persistedOutputPath?: string;
 }
 
+/**
+ * Rollup of a delegated chain — a subagent's conversation, or a run of tool
+ * calls a client groups together — so a collapsed row can say what happened
+ * without the reader expanding it.
+ *
+ * Every field is derived from records already in hand, so a summary is exact
+ * for what it saw. elapsedMs and filesTouched are absent rather than zero
+ * when the chain gave nothing to measure: a chain whose records carry no
+ * timestamps has an unknown duration, which is not the same as an instant one.
+ */
+export interface ChainSummary {
+  /** Tool calls and subagent spawns in the chain. */
+  stepCount: number;
+  /** Distinct tool names, in the order they were first used. */
+  toolNames: string[];
+  /** Last timestamp minus first, when at least two records carried one. */
+  elapsedMs?: number;
+  /** Distinct file paths the chain's tools touched, when any did. */
+  filesTouched?: number;
+  /** Worst outcome in the chain: an error anywhere makes the whole chain an error. */
+  status: 'pending' | 'ok' | 'error';
+}
+
+/**
+ * The metrics tail of a collapsed delegated row — "11 steps · 14s · grep,
+ * read, bash". The caller supplies its own lead ("Explored the transcript
+ * protocol") and joins the two, because the lead is a description and this is
+ * arithmetic. Returns an empty string when the summary has nothing to report.
+ *
+ * Lives here rather than in the reducer so the daemon and every client word
+ * the same numbers identically.
+ */
+export function formatChainSummary(
+  summary: ChainSummary,
+  options: { maxToolNames?: number } = {},
+): string {
+  const parts: string[] = [];
+  if (summary.stepCount > 0) {
+    parts.push(`${summary.stepCount} ${summary.stepCount === 1 ? 'step' : 'steps'}`);
+  }
+  if (summary.elapsedMs !== undefined) parts.push(formatDuration(summary.elapsedMs));
+  const limit = options.maxToolNames ?? DEFAULT_SUMMARY_TOOL_NAMES;
+  if (summary.toolNames.length > 0) {
+    const shown = summary.toolNames.slice(0, limit);
+    const extra = summary.toolNames.length - shown.length;
+    parts.push(extra > 0 ? `${shown.join(', ')} +${extra}` : shown.join(', '));
+  }
+  return parts.join(' · ');
+}
+
+/** How many tool names a collapsed row lists before it starts counting the rest. */
+export const DEFAULT_SUMMARY_TOOL_NAMES = 4;
+
+const MS_PER_SECOND = 1000;
+const SECONDS_PER_MINUTE = 60;
+const MINUTES_PER_HOUR = 60;
+
+/** Compact duration for a collapsed row: 800ms, 14s, 3m 5s, 1h 12m. */
+export function formatDuration(elapsedMs: number): string {
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return '';
+  if (elapsedMs < MS_PER_SECOND) return `${Math.round(elapsedMs)}ms`;
+  const totalSeconds = Math.round(elapsedMs / MS_PER_SECOND);
+  if (totalSeconds < SECONDS_PER_MINUTE) return `${totalSeconds}s`;
+  const totalMinutes = Math.floor(totalSeconds / SECONDS_PER_MINUTE);
+  const seconds = totalSeconds % SECONDS_PER_MINUTE;
+  if (totalMinutes < MINUTES_PER_HOUR) {
+    return seconds === 0 ? `${totalMinutes}m` : `${totalMinutes}m ${seconds}s`;
+  }
+  const hours = Math.floor(totalMinutes / MINUTES_PER_HOUR);
+  const minutes = totalMinutes % MINUTES_PER_HOUR;
+  return minutes === 0 ? `${hours}h` : `${hours}h ${minutes}m`;
+}
+
 export interface ToolFileView {
   /** Absolute path of the file this tool touched, when known. */
   filePath?: string;
@@ -155,15 +291,32 @@ export type ChatItem =
       result?: ToolResultView;
       file?: ToolFileView;
       timestamp?: string;
+      /**
+       * When the result came back. `timestamp` is when the tool was called,
+       * so a long-running tool's two ends are far apart and a chain measured
+       * on call times alone would undercount its duration by the length of
+       * its last call. Absent while the tool is still pending.
+       */
+      completedAt?: string;
     }
   | {
       kind: 'subagent';
       id: string; // toolUseId of the Task call
+      /**
+       * Sidecar transcript id: the `agentId` in
+       * <project>/<sessionId>/subagents/agent-<agentId>.jsonl, and the same
+       * string the substrate uses as a live task id. Present whenever the
+       * sidecar was located, which is what `sessions.subagentTranscript`
+       * needs to open it.
+       */
+      agentId?: string;
       agentType: string;
       description: string;
       model?: string;
       status: 'pending' | 'ok' | 'error';
       items: ChatItem[];
+      /** Rollup of `items`, so a collapsed row needs no second pass. */
+      summary?: ChainSummary;
       timestamp?: string;
     }
   | { kind: 'compaction'; id: string; summary: string; timestamp?: string }

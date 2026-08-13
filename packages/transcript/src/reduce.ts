@@ -5,11 +5,17 @@
 import type { ChatItem, DiffHunk, ToolFileView, ToolResultView } from '@vsagent/protocol';
 
 import type { RawContentBlock, RawToolUseResult } from './raw.js';
+import { summarizeChain } from './summary.js';
 import type { RecordLine } from './tree.js';
 
 export interface SubagentSource {
   /** toolUseId of the Task call that spawned this subagent. */
   toolUseId: string;
+  /**
+   * Sidecar id from the transcript filename, when the sidecar was located.
+   * The same string the running CLI uses as this subagent's task id.
+   */
+  agentId?: string;
   agentType: string;
   description: string;
   model?: string;
@@ -148,7 +154,9 @@ function reduceAssistant(
             description: subagent.description,
             status: 'pending',
             items: subagent.items,
+            summary: summarizeChain(subagent.items),
           };
+          if (subagent.agentId !== undefined) item.agentId = subagent.agentId;
           if (subagent.model !== undefined) item.model = subagent.model;
           items.push(withTimestamp(item, timestamp));
           subagentItems.set(toolUseId, item);
@@ -217,6 +225,9 @@ function reduceUser(
         tool.result = view.result;
         tool.status = view.isError ? 'error' : 'ok';
         if (view.file !== undefined) tool.file = view.file;
+        // The call and its return are separate records; keeping both ends
+        // lets a chain be measured over the time the tool actually took.
+        if (timestamp !== undefined) tool.completedAt = timestamp;
         updated.push(tool);
       } else {
         const subagent = subagentItems.get(toolUseId);

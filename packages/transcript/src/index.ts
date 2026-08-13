@@ -5,6 +5,7 @@ export * from './io.js';
 export * from './store.js';
 export * from './diff-stat.js';
 export * from './reduce.js';
+export * from './summary.js';
 export * from './session.js';
 export * from './jsonl-tail.js';
 export * from './paging.js';

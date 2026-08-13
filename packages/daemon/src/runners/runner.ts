@@ -6,6 +6,8 @@
 // external sessions. The runner owns lifecycle, input, streaming deltas,
 // permission requests, and turn status.
 
+import type { TaskSummary } from '@vsagent/protocol';
+
 export type RunnerStatus = 'starting' | 'idle' | 'running' | 'needs-input' | 'error' | 'exited';
 
 export interface RunnerPermissionRequest {
@@ -47,6 +49,12 @@ export interface RunnerEvents {
    * a mid-session reset), not a refund.
    */
   onCostUsd?(costUsd: number): void;
+  /**
+   * The delegated tasks this runner is tracking, whole-list, after any change
+   * to any of them. Replace rather than merge: the runner owns the list and a
+   * consumer that merged would keep tasks the runner has already forgotten.
+   */
+  onTasksChanged?(tasks: TaskSummary[]): void;
 }
 
 export interface RunnerStartOptions {
@@ -78,5 +86,16 @@ export interface Runner {
   /** Current context-window occupancy. Optional: not every substrate reports it. */
   getContextUsage?(): Promise<RunnerContextUsage>;
   respondPermission(requestId: string, decision: PermissionDecision): boolean;
+  /**
+   * Delegated tasks this runner knows about right now. Empty when the
+   * substrate reports none; an empty list is a real answer, not an absence.
+   */
+  tasks?(): TaskSummary[];
+  /**
+   * Stop one delegated task without ending the turn. Resolves false when the
+   * runner has no live task under that id. Optional: not every substrate can
+   * address a single task.
+   */
+  stopTask?(taskId: string): Promise<boolean>;
   stop(): Promise<void>;
 }
