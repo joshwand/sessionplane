@@ -166,11 +166,11 @@ describe('Observer', () => {
     }
   });
 
-  it('dates a wait from the state file, so a daemon restart does not reset the clock', async () => {
+  it('dates a wait from the state file when nothing recorded the transition', async () => {
     // The old code stamped Date.now() for every session it had not seen
     // before, which zeroed every waiting clock on restart — exactly when a
-    // long wait matters most. CC rewrites the state file on each transition,
-    // so its mtime is evidence of when the wait began.
+    // long wait matters most. A job with no timeline beside it has only its
+    // write time to offer, and that beats stamping now.
     const dir = join(claudeDir, 'jobs', 'j-since');
     mkdirSync(dir, { recursive: true });
     const statePath = join(dir, 'state.json');
@@ -189,28 +189,99 @@ describe('Observer', () => {
     observer.dispose();
   });
 
-  it('redates the wait when the state file was rewritten, status unchanged or not', async () => {
-    // The watcher falls back to a 5s poll, so a session can go waiting → busy
-    // → waiting between two refreshes and still read as the same status. The
-    // stamp carried over from the previous refresh would then describe a wait
-    // that already ended, and the row would say "waiting 45m" for a wait ten
-    // seconds old. The file CC rewrote at the transition knows better.
+  it('ignores a heartbeat rewrite of a job state file', async () => {
+    // Measured on this machine: CC rewrites jobs/<short>/state.json every few
+    // seconds with the state unchanged (five rewrites in 63 seconds, state
+    // "working" throughout, updatedAt moving each time). Dating a wait from
+    // that mtime would restart the clock on every refresh.
     const dir = join(claudeDir, 'jobs', 'j-hold');
     mkdirSync(dir, { recursive: true });
     const statePath = join(dir, 'state.json');
     writeFileSync(statePath, JSON.stringify({ sessionId: 'hold-session', state: 'blocked' }));
-    const firstSeen = Date.now() - 45 * 60_000;
-    utimesSync(statePath, new Date(firstSeen), new Date(firstSeen));
+    const waitStarted = Date.now() - 45 * 60_000;
+    writeFileSync(
+      join(dir, 'timeline.jsonl'),
+      [
+        { at: new Date(Date.now() - 60 * 60_000).toISOString(), state: 'working' },
+        { at: new Date(waitStarted).toISOString(), state: 'blocked' },
+        // Heartbeats: same state, later timestamps.
+        { at: new Date(Date.now() - 30 * 60_000).toISOString(), state: 'blocked' },
+        { at: new Date(Date.now() - 10_000).toISOString(), state: 'blocked' },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join('\n') + '\n',
+    );
 
     const observer = new Observer(env, () => undefined);
     await observer.start();
-    expect(Math.abs((observer.lookup('hold-session')?.sinceMs ?? 0) - firstSeen)).toBeLessThan(2000);
+    expect(Math.abs((observer.lookup('hold-session')?.sinceMs ?? 0) - waitStarted)).toBeLessThan(2000);
 
-    const restarted = Date.now() - 10_000;
-    utimesSync(statePath, new Date(restarted), new Date(restarted));
+    // A rewrite that changes nothing must not move the clock.
+    writeFileSync(statePath, JSON.stringify({ sessionId: 'hold-session', state: 'blocked' }));
     await observer.refresh();
-    const since = observer.lookup('hold-session')?.sinceMs ?? 0;
-    expect(Math.abs(since - restarted)).toBeLessThan(2000);
+    expect(Math.abs((observer.lookup('hold-session')?.sinceMs ?? 0) - waitStarted)).toBeLessThan(2000);
+    observer.dispose();
+  });
+
+  it('redates the wait from the timeline when a status round-trips between refreshes', async () => {
+    // The watcher falls back to a 5s poll, so a job can go blocked → working →
+    // blocked between two refreshes and still read as the same status. The
+    // stamp carried over from the previous refresh would describe a wait that
+    // already ended, and the row would say "waiting 45m" for a wait ten
+    // seconds old. The timeline records the round trip.
+    const dir = join(claudeDir, 'jobs', 'j-roundtrip');
+    mkdirSync(dir, { recursive: true });
+    const statePath = join(dir, 'state.json');
+    const timelinePath = join(dir, 'timeline.jsonl');
+    writeFileSync(statePath, JSON.stringify({ sessionId: 'trip-session', state: 'blocked' }));
+    const firstWait = Date.now() - 45 * 60_000;
+    const entry = (at: number, state: string): string => JSON.stringify({ at: new Date(at).toISOString(), state });
+    writeFileSync(timelinePath, entry(firstWait, 'blocked') + '\n');
+
+    const observer = new Observer(env, () => undefined);
+    await observer.start();
+    expect(Math.abs((observer.lookup('trip-session')?.sinceMs ?? 0) - firstWait)).toBeLessThan(2000);
+
+    // Answered, ran, and asked again — all between two refreshes.
+    const secondWait = Date.now() - 10_000;
+    writeFileSync(
+      timelinePath,
+      [
+        entry(firstWait, 'blocked'),
+        entry(Date.now() - 20 * 60_000, 'working'),
+        entry(secondWait, 'blocked'),
+      ].join('\n') + '\n',
+    );
+    await observer.refresh();
+    const since = observer.lookup('trip-session')?.sinceMs ?? 0;
+    expect(Math.abs(since - secondWait)).toBeLessThan(2000);
+    observer.dispose();
+  });
+
+  it('dates a live process from statusUpdatedAt, not from its last write', async () => {
+    // The process file carries both: updatedAt moves on every rewrite,
+    // statusUpdatedAt only on a transition. Verbatim from this machine, an
+    // idle session had updatedAt 1786423790808 against statusUpdatedAt
+    // 1786423790206.
+    const waitStarted = Date.now() - 45 * 60_000;
+    writeFileSync(
+      join(claudeDir, 'sessions', `${process.pid}.json`),
+      JSON.stringify({
+        pid: process.pid,
+        sessionId: 'stamped-session',
+        status: 'waiting',
+        waitingFor: 'which branch?',
+        procStart: utcProcStart(process.pid),
+        statusUpdatedAt: waitStarted,
+        updatedAt: Date.now(),
+      }),
+    );
+
+    const observer = new Observer(env, () => undefined);
+    await observer.start();
+    const state = observer.lookup('stamped-session');
+    expect(state?.status).toBe('needs-input');
+    expect(Math.abs((state?.sinceMs ?? 0) - waitStarted)).toBeLessThan(2000);
     observer.dispose();
   });
 
