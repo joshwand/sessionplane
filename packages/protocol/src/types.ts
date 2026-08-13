@@ -29,6 +29,30 @@ export interface ContextUsage {
   maxTokens?: number;
 }
 
+/**
+ * Aggregate edit footprint of a session, summed over the edits it made.
+ * Absent when nothing is known; zeroed only when the session provably made
+ * no edits.
+ */
+export interface SessionDiffStat {
+  added: number;
+  removed: number;
+  files: number;
+}
+
+/**
+ * One-line subtitle describing what the session is doing or last did. The
+ * daemon owns the wording so every client renders the same sentence.
+ */
+export interface SessionActivity {
+  summary: string;
+  /**
+   * Coarse source of the summary, so clients can style or filter without
+   * re-parsing the text.
+   */
+  kind: 'running' | 'needs-input' | 'result' | 'idle';
+}
+
 export interface Session {
   sessionId: string;
   project: ProjectRef;
@@ -56,6 +80,15 @@ export interface Session {
   parentSessionId?: string;
   /** The question or need blocking the session, when status is needs-input. */
   needs?: string;
+  /** Third-line activity subtitle for session rows. */
+  activity?: SessionActivity;
+  /** Aggregate edit footprint, when it could be computed. */
+  diffStat?: SessionDiffStat;
+  /**
+   * Number of user turns in the transcript. Best-effort: derived from a
+   * bounded transcript scan, so it may undercount very long sessions.
+   */
+  turnCount?: number;
   /** Path to the transcript file backing this session. */
   transcriptPath: string;
 }
