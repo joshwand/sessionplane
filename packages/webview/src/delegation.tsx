@@ -19,6 +19,16 @@ export type SubagentTranscript =
   | { status: 'ready'; items: ChatItem[]; summary: ChainSummary }
   | { status: 'error'; message: string };
 
+/**
+ * How a sidecar transcript is addressed. Either identifier locates it: the
+ * agentId names the sidecar file directly, the toolUseId is the Agent call
+ * whose result text names the agent the daemon then resolves.
+ */
+export interface TranscriptRef {
+  agentId?: string;
+  toolUseId?: string;
+}
+
 export interface DelegationContextValue {
   /**
    * The session's live task rows. Absent means no runner is attached and
@@ -26,9 +36,10 @@ export interface DelegationContextValue {
    * with nothing running — that is an empty array.
    */
   tasks?: TaskSummary[] | undefined;
-  /** True while the session has a turn in flight. */
-  running: boolean;
-  /** Fetched sidecar transcripts, keyed by agentId. */
+  /**
+   * Fetched sidecar transcripts, keyed by every identifier they are known
+   * under — the agentId, the spawning toolUseId, or both.
+   */
   transcripts: Record<string, SubagentTranscript>;
   /**
    * Stops the daemon refused, keyed by taskId. A refusal is usually a task
@@ -36,17 +47,22 @@ export interface DelegationContextValue {
    * disabled button waiting for a state change that will never come.
    */
   taskErrors?: Record<string, string>;
-  /** Ask the host to read a subagent's sidecar transcript. */
-  requestTranscript: (agentId: string) => void;
+  /**
+   * Ask the host to read a subagent's sidecar transcript, by whichever
+   * identifier the row holds. Roughly 30% of subagent rows never get an
+   * agentId — their sidecar has no `.meta.json` — but the daemon can still
+   * find the sidecar from the Agent call that spawned it, so the toolUseId
+   * travels alongside.
+   */
+  requestTranscript: (ref: TranscriptRef) => void;
   /** Ask the host to stop one delegated task, leaving the session running. */
   stopTask: (taskId: string) => void;
 }
 
 const DEFAULT_CONTEXT: DelegationContextValue = {
-  running: false,
   transcripts: {},
-  requestTranscript: (agentId) =>
-    vscodeApi().postMessage({ type: 'loadSubagentTranscript', agentId }),
+  requestTranscript: (ref) =>
+    vscodeApi().postMessage({ type: 'loadSubagentTranscript', ...ref }),
   stopTask: (taskId) => vscodeApi().postMessage({ type: 'stopTask', taskId }),
 };
 
@@ -130,17 +146,37 @@ export function delegationStats(
 }
 
 /**
- * True when the parent turn is waiting on this call to return.
- *
- * The Agent tool launches most subagents asynchronously on this CLI: the
- * parent's tool_result is an acknowledgement that names the new agentId, and
- * the reply goes on without it. Some calls still return the subagent's whole
- * report as the tool_result, and those the parent does wait for. The
- * difference is visible in exactly one place — whether the call has its
- * result yet — so this reads that rather than claiming a rule about the
- * version: a call still pending inside a running turn is a call the turn has
- * not been handed back.
+ * The identifiers a row can open its sidecar transcript with. The subagent
+ * item's own id IS the toolUseId of the Agent call that spawned it, so a row
+ * with no agentId is still addressable; a row holding neither is not.
  */
-export function blocksParentReply(item: SubagentItem, running: boolean): boolean {
-  return running && item.status === 'pending';
+export function transcriptRef(item: SubagentItem): TranscriptRef {
+  const ref: TranscriptRef = {};
+  if (item.agentId !== undefined) ref.agentId = item.agentId;
+  if (item.id.length > 0) ref.toolUseId = item.id;
+  return ref;
+}
+
+/**
+ * Where a row looks its fetched transcript up. A fetch asked for by toolUseId
+ * only learns the agentId from the answer, so both identifiers key the same
+ * entry and the row reads whichever it has.
+ */
+export function transcriptKeys(item: SubagentItem): string[] {
+  const keys: string[] = [];
+  if (item.agentId !== undefined) keys.push(item.agentId);
+  if (item.id.length > 0) keys.push(item.id);
+  return keys;
+}
+
+/** The fetched transcript for a row, under either of its identifiers. */
+export function findTranscript(
+  item: SubagentItem,
+  transcripts: Record<string, SubagentTranscript>,
+): SubagentTranscript | undefined {
+  for (const key of transcriptKeys(item)) {
+    const found = transcripts[key];
+    if (found !== undefined) return found;
+  }
+  return undefined;
 }

@@ -54,6 +54,10 @@ function userItem(id: string, text: string): ChatItem {
   return { kind: 'user', id, text };
 }
 
+function toolItem(id: string): ChatItem {
+  return { kind: 'tool', id, name: 'Bash', input: { command: `echo ${id}` }, status: 'ok' };
+}
+
 function dispatch(message: HostMessage): void {
   act(() => {
     window.dispatchEvent(new MessageEvent('message', { data: message }));
@@ -152,5 +156,35 @@ describe('backward paging UI', () => {
     expect(queryAllByText('recovered prompt').length).toBe(1);
     expect(queryAllByText('current prompt').length).toBe(1);
     expect(getByText('Load earlier messages')).toBeDefined();
+  });
+});
+
+describe('a page that lands inside a fold', () => {
+  it('adds rows and leaves the fold the reader is on alone', () => {
+    const { container, getByText } = render(<App />);
+    dispatch({
+      type: 'snapshot',
+      session,
+      items: [toolItem('t1'), toolItem('t2'), toolItem('t3')],
+      earlier: { cursor: '4096' },
+    });
+    // One row: the folded run.
+    expect(container.querySelectorAll('.virtual-row').length).toBe(1);
+    const foldedBefore = container.querySelector('details.tool-chain');
+    expect(foldedBefore?.querySelector('.chain-metrics')?.textContent).toBe('3 steps · Bash');
+
+    fireEvent.click(getByText('Load earlier messages'));
+    dispatch({
+      type: 'earlier',
+      items: [toolItem('t-2'), toolItem('t-1'), toolItem('t0')],
+      earlier: { cursor: '1024' },
+    });
+
+    // The prepended page is its own fold, so the load is visible and the
+    // existing fold keeps its identity (and its measured height).
+    const rows = [...container.querySelectorAll('details.tool-chain')];
+    expect(rows.length).toBe(2);
+    expect(container.querySelectorAll('.virtual-row').length).toBe(2);
+    expect(rows[1]?.querySelector('.chain-metrics')?.textContent).toBe('3 steps · Bash');
   });
 });

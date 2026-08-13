@@ -944,15 +944,6 @@ pre.stderr { color: var(--vscode-errorForeground); }
   flex: none;
 }
 
-.blocking-tag {
-  font-size: 0.8em;
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 4px;
-  padding: 0 4px;
-  color: var(--vscode-charts-yellow);
-  flex: none;
-}
-
 .subagent-panel {
   margin: 4px 0 4px 18px;
 }

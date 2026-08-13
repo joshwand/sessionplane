@@ -64,6 +64,12 @@ export function App(): JSX.Element {
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   /** Bumped per prepend; keys the scroll-anchoring layout effect. */
   const [prependCount, setPrependCount] = useState(0);
+  /**
+   * Items that headed the loaded window when a page was prepended above them.
+   * They start their own row so a prepended run of tool calls cannot merge
+   * into the fold the reader is anchored on.
+   */
+  const [pageSeams, setPageSeams] = useState<ReadonlySet<string>>(() => new Set());
   /** Composer submissions waiting for the current turn to yield. */
   const [queue, setQueue] = useState<QueueState>(EMPTY_QUEUE);
   /** What the live status line at the transcript tail says (D13). */
@@ -137,6 +143,8 @@ export function App(): JSX.Element {
           resetStatus(message.session.status);
           noteSessionForStatusLine(message.session);
           setItems(message.items);
+          // A fresh window has no pages above it yet.
+          setPageSeams(new Set());
           setEarlierCursor(message.earlier?.cursor);
           setLoadingEarlier(false);
           setError(undefined);
@@ -152,7 +160,15 @@ export function App(): JSX.Element {
               prependAnchor.current = { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop };
             }
             const earlierItems = message.items;
-            setItems((prev) => [...earlierItems, ...prev]);
+            setItems((prev) => {
+              const seam = prev[0]?.id;
+              if (seam !== undefined) {
+                setPageSeams((seams) =>
+                  seams.has(seam) ? seams : new Set([...seams, seam]),
+                );
+              }
+              return [...earlierItems, ...prev];
+            });
             setPrependCount((n) => n + 1);
           } else {
             // An empty page (extension error/retry path) prepends nothing; a
@@ -182,20 +198,21 @@ export function App(): JSX.Element {
           if (message.session.status !== 'running') setLive(undefined);
           break;
         case 'subagentTranscript':
-          setTranscripts((prev) => ({
-            ...prev,
-            [message.agentId]: {
+          setTranscripts((prev) =>
+            storeTranscript(prev, [message.agentId, message.toolUseId], {
               status: 'ready',
               items: message.items,
               summary: message.summary,
-            },
-          }));
+            }),
+          );
           break;
         case 'subagentTranscriptError':
-          setTranscripts((prev) => ({
-            ...prev,
-            [message.agentId]: { status: 'error', message: message.message },
-          }));
+          setTranscripts((prev) =>
+            storeTranscript(prev, [message.agentId, message.toolUseId], {
+              status: 'error',
+              message: message.message,
+            }),
+          );
           break;
         case 'taskStopFailed':
           setTaskErrors((prev) => ({ ...prev, [message.taskId]: message.message }));
@@ -269,7 +286,7 @@ export function App(): JSX.Element {
 
   // Runs of tool calls are one row rather than one row per call (D7), so the
   // list is virtualized over folded rows and not over raw items.
-  const rows = useMemo(() => groupRows(items), [items]);
+  const rows = useMemo(() => groupRows(items, pageSeams), [items, pageSeams]);
   const rowCount = rows.length + (live !== undefined ? 1 : 0);
   // Offset of the virtualized list within the scroller's content: the
   // load-earlier row above it shifts the list origin, and without a matching
@@ -414,12 +431,13 @@ export function App(): JSX.Element {
         <DelegationProvider
           value={{
             tasks: session?.tasks,
-            running,
             transcripts,
             taskErrors,
-            requestTranscript: (agentId) => {
-              setTranscripts((prev) => ({ ...prev, [agentId]: { status: 'loading' } }));
-              vscodeApi().postMessage({ type: 'loadSubagentTranscript', agentId });
+            requestTranscript: (ref) => {
+              setTranscripts((prev) =>
+                storeTranscript(prev, [ref.agentId, ref.toolUseId], { status: 'loading' }),
+              );
+              vscodeApi().postMessage({ type: 'loadSubagentTranscript', ...ref });
             },
             stopTask: (taskId) => {
               // A retry starts from a clean slate: the previous refusal is no
@@ -540,6 +558,23 @@ export function App(): JSX.Element {
       </div>
     </div>
   );
+}
+
+/**
+ * File one transcript state under every identifier it answers to. A row that
+ * asked by toolUseId and an answer that came back naming an agentId are the
+ * same fetch, so both keys point at it and either lookup finds it.
+ */
+function storeTranscript(
+  previous: Record<string, SubagentTranscript>,
+  keys: readonly (string | undefined)[],
+  value: SubagentTranscript,
+): Record<string, SubagentTranscript> {
+  const next = { ...previous };
+  for (const key of keys) {
+    if (key !== undefined && key.length > 0) next[key] = value;
+  }
+  return next;
 }
 
 function LiveItem({ live }: { live: LiveText | undefined }): JSX.Element | null {

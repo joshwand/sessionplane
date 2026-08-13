@@ -96,7 +96,11 @@ describe('delegation in the transcript', () => {
     const open = container.querySelector<HTMLButtonElement>('.delegation-control.open-transcript');
     if (open === null) throw new Error('open transcript not rendered');
     fireEvent.click(open);
-    expect(posted).toContainEqual({ type: 'loadSubagentTranscript', agentId: 'agent-1' });
+    expect(posted).toContainEqual({
+      type: 'loadSubagentTranscript',
+      agentId: 'agent-1',
+      toolUseId: 'toolu_task',
+    });
     expect(container.querySelector('.delegation-note')?.textContent).toBe('Reading transcript…');
 
     dispatch({
@@ -108,6 +112,43 @@ describe('delegation in the transcript', () => {
     expect(container.querySelector('.subagent-scroll')?.textContent).toContain('the sidecar body');
     const stats = [...container.querySelectorAll('.stat')].map((el) => el.textContent);
     expect(stats).toContain('5 files read/edited');
+  });
+
+  it('opens a sidecar the row can only address by its tool use id', () => {
+    // No .meta.json beside the sidecar means reduce.ts never learned an
+    // agentId; the daemon resolves the same sidecar from the Agent call's
+    // result text, and the answer carries the agentId back.
+    const { container } = render(<App />);
+    dispatch({
+      type: 'snapshot',
+      session,
+      items: [
+        {
+          kind: 'subagent',
+          id: 'toolu_task',
+          agentType: 'Explore',
+          description: 'Explored the transcript protocol',
+          status: 'ok',
+          items: [],
+        },
+      ],
+    });
+    const open = container.querySelector<HTMLButtonElement>('.delegation-control.open-transcript');
+    if (open === null) throw new Error('open transcript not rendered');
+    fireEvent.click(open);
+    expect(posted).toContainEqual({ type: 'loadSubagentTranscript', toolUseId: 'toolu_task' });
+    expect(container.querySelector('.delegation-note')?.textContent).toBe('Reading transcript…');
+
+    dispatch({
+      type: 'subagentTranscript',
+      agentId: 'agent-resolved',
+      toolUseId: 'toolu_task',
+      items: [{ kind: 'assistant-text', id: 'x1', text: 'resolved by tool use id' }],
+      summary: { stepCount: 2, toolNames: ['Read'], status: 'ok' },
+    });
+    expect(container.querySelector('.subagent-scroll')?.textContent).toContain(
+      'resolved by tool use id',
+    );
   });
 
   it('cancels a live subagent by its task id and reports a refusal', () => {

@@ -26,6 +26,26 @@ const SUBAGENT_TRANSCRIPT_NO_RUNNER =
 const SUBAGENT_TRANSCRIPT_UNSUPPORTED_DAEMON =
   'This daemon does not support reading subagent transcripts yet. Restart the daemon to pick up the update.';
 
+/**
+ * The session the read was addressed to is gone from the daemon's index — a
+ * transcript deleted or a daemon that has forgotten it since the panel opened.
+ */
+const SUBAGENT_TRANSCRIPT_SESSION_GONE =
+  'This session is no longer known to the daemon, so its subagent transcripts cannot be read.';
+
+/**
+ * The daemon refused the arguments. Reachable when a row asks with neither an
+ * agentId nor a toolUseId, which is a bug in this extension rather than
+ * anything the user did — hence a plain statement instead of the daemon's own
+ * wording, with the detail left to the log.
+ */
+const SUBAGENT_TRANSCRIPT_BAD_REQUEST =
+  'This subagent could not be identified, so its transcript could not be read.';
+
+/** Anything else. The raw failure goes to the log, not into the panel. */
+const SUBAGENT_TRANSCRIPT_FAILED =
+  'Could not read the subagent transcript. The vsagent log has the details.';
+
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -56,16 +76,28 @@ export function stopTaskFailureMessage(error: unknown): string {
   }
 }
 
-/** What to tell the user about a failed `sessions.subagentTranscript` read. */
+/**
+ * What to tell the user about a failed `sessions.subagentTranscript` read.
+ *
+ * Every code the daemon actually throws is answered here, including the two
+ * that used to fall through and put a raw daemon string in the panel. The
+ * default is a sentence rather than that string: chat-panel.ts logs the real
+ * error on every one of these paths, so nothing is lost by keeping daemon
+ * internals out of the transcript.
+ */
 export function subagentTranscriptFailureMessage(error: unknown): string {
   switch (rpcCode(error)) {
     case RpcErrorCodes.TaskNotFound:
       return SUBAGENT_TRANSCRIPT_MISSING;
+    case RpcErrorCodes.SessionNotFound:
+      return SUBAGENT_TRANSCRIPT_SESSION_GONE;
+    case RpcErrorCodes.InvalidParams:
+      return SUBAGENT_TRANSCRIPT_BAD_REQUEST;
     case RpcErrorCodes.NotAttached:
       return SUBAGENT_TRANSCRIPT_NO_RUNNER;
     case RpcErrorCodes.MethodNotFound:
       return SUBAGENT_TRANSCRIPT_UNSUPPORTED_DAEMON;
     default:
-      return `Could not read the subagent transcript: ${errorMessage(error)}`;
+      return SUBAGENT_TRANSCRIPT_FAILED;
   }
 }

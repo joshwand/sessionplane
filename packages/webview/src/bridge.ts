@@ -59,10 +59,24 @@ export type HostMessage =
     }
   /** getSettings failed; the panel should show this instead of staying on the loading placeholder. */
   | { type: 'settingsError'; message: string }
-  /** A subagent's sidecar transcript, answering loadSubagentTranscript. */
-  | { type: 'subagentTranscript'; agentId: string; items: ChatItem[]; summary: ChainSummary }
-  /** The sidecar read failed; the row that asked for it shows this. */
-  | { type: 'subagentTranscriptError'; agentId: string; message: string }
+  /**
+   * A subagent's sidecar transcript, answering loadSubagentTranscript. Both
+   * identifiers come back when they are known — a request addressed by
+   * toolUseId learns its agentId only here, and the row that asked may hold
+   * only the other one.
+   */
+  | {
+      type: 'subagentTranscript';
+      agentId: string;
+      toolUseId?: string;
+      items: ChatItem[];
+      summary: ChainSummary;
+    }
+  /**
+   * The sidecar read failed; the row that asked for it shows this. Echoes the
+   * identifiers the request carried, since a failed read resolves neither.
+   */
+  | { type: 'subagentTranscriptError'; agentId?: string; toolUseId?: string; message: string }
   /**
    * A stopTask the daemon refused. The row re-arms its Cancel and explains,
    * rather than leaving a disabled button that will never settle.
@@ -96,10 +110,13 @@ export type ViewMessage =
   | { type: 'loadEarlier'; cursor: string }
   /**
    * Read a subagent's sidecar transcript, addressed by the agentId that is
-   * also its live task id. Read-only: a sidecar carries the parent session's
-   * id, so there is no session behind it to open.
+   * also its live task id, by the toolUseId of the Agent call that spawned
+   * it, or by both. About a third of subagents have no sidecar metadata and
+   * so no agentId in the transcript; the daemon reaches those through the
+   * agentId named in the Agent call's result text. Read-only: a sidecar
+   * carries the parent session's id, so there is no session behind it to open.
    */
-  | { type: 'loadSubagentTranscript'; agentId: string }
+  | { type: 'loadSubagentTranscript'; agentId?: string; toolUseId?: string }
   /** Stop one delegated task, leaving the rest of the turn running. */
   | { type: 'stopTask'; taskId: string };
 

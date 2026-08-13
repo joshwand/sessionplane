@@ -8,9 +8,10 @@ import { formatChainSummary, formatDuration, type ChatItem, type ToolResultView 
 import { Markdown } from './markdown.js';
 import { vscodeApi } from './bridge.js';
 import {
-  blocksParentReply,
   delegationStats,
   findTask,
+  findTranscript,
+  transcriptRef,
   useDelegation,
   type DelegationStats,
 } from './delegation.js';
@@ -276,10 +277,38 @@ function renderInput(item: Extract<ChatItem, { kind: 'tool' }>): JSX.Element | n
 const LIVE_STATS_TITLE = 'Reported by the running task, and still growing.';
 const COLD_STATS_TITLE = 'Counted from the subagent transcript.';
 
-const BLOCKING_NOTE = 'Parent resumes when this returns';
-const BLOCKING_TAG = 'blocks the reply';
-const BLOCKING_TITLE =
-  'This call has not returned yet, so the reply that made it is waiting on it.';
+/**
+ * There is deliberately no "blocks the reply" tag here.
+ *
+ * Most Agent calls on this CLI launch asynchronously: the tool_result is an
+ * acknowledgement naming the new agent and the parent's reply carries on
+ * without it, taking a median of ~5s (p90 ~12s) to arrive. A few calls return
+ * the subagent's whole report instead, and those the parent really does wait
+ * for. Both classes look identical to this view while they are pending — the
+ * reducer keeps the call's status, not the result text that would tell them
+ * apart — and the session's `running` flag says nothing about which pending
+ * call the current turn is on, so a call left pending by an interrupt would
+ * claim to block a turn started minutes later. Saying nothing is better than
+ * asserting something this view cannot know.
+ */
+
+/**
+ * How long a Cancel waits for the task to actually settle before it re-arms.
+ * `stopTask` returns on acceptance, not on settlement, and nothing else is
+ * posted on the success path, so without this the button would sit disabled
+ * forever whenever the substrate takes the request and the task never ends.
+ */
+const STOP_SETTLE_TIMEOUT_MS = 15_000;
+const STOP_UNSETTLED_NOTE =
+  'The stop was accepted, but this task has not ended yet. You can ask again.';
+
+/**
+ * How many records of a subagent's body are rendered. The sidecar behind a
+ * long-running subagent can run to megabytes, and this body is a plain list
+ * inside one virtualized row, so the whole of it would be built and measured
+ * at once.
+ */
+const SUBAGENT_BODY_MAX_ITEMS = 200;
 
 const OPEN_TRANSCRIPT_TITLE =
   'Read this subagent’s own transcript. Read-only: its records carry the ' +
@@ -331,21 +360,43 @@ function StatStrip({ stats }: { stats: DelegationStats }): JSX.Element | null {
  */
 function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> }): JSX.Element {
   const delegation = useDelegation();
-  const [stopRequested, setStopRequested] = useState(false);
+  /** Which stop attempt is outstanding, and which one gave up waiting; 0 is none. */
+  const [stopAttempt, setStopAttempt] = useState(0);
+  const [stalledAttempt, setStalledAttempt] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(false);
 
   const task = findTask(item, delegation.tasks);
-  const fetched = item.agentId === undefined ? undefined : delegation.transcripts[item.agentId];
+  const fetched = findTranscript(item, delegation.transcripts);
   const fetchedReady = fetched?.status === 'ready' ? fetched : undefined;
   const stats = delegationStats(item, task, fetchedReady?.summary);
   const summary = fetchedReady?.summary ?? item.summary ?? summarizeItems(item.items);
   const metrics = formatChainSummary(summary);
   const lead = item.description.length > 0 ? item.description : item.agentType;
-  const blocking = blocksParentReply(item, delegation.running);
   const running = task?.state === 'running';
   const stopError = task === undefined ? undefined : delegation.taskErrors?.[task.taskId];
   const children = fetchedReady?.items ?? item.items;
+  const shown = children.length > SUBAGENT_BODY_MAX_ITEMS
+    ? children.slice(0, SUBAGENT_BODY_MAX_ITEMS)
+    : children;
+  // Either identifier opens the sidecar: the daemon resolves a toolUseId
+  // through the Agent call's result text when no sidecar metadata named an
+  // agentId, which is about a third of them.
+  const ref = transcriptRef(item);
+  const addressable = ref.agentId !== undefined || ref.toolUseId !== undefined;
+
+  const stopPending = stopAttempt > 0 && stopError === undefined;
+  const stopStalled = stopPending && stalledAttempt === stopAttempt;
+
+  // A stop the daemon accepted is not a stop that happened: the RPC settles on
+  // acceptance and nothing is posted on the success path, so the only thing
+  // that would clear this button is the task ending. Give up waiting after a
+  // while and hand the control back rather than disabling it forever.
+  useEffect(() => {
+    if (!stopPending || !running) return undefined;
+    const timer = setTimeout(() => setStalledAttempt(stopAttempt), STOP_SETTLE_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [stopAttempt, stopPending, running]);
 
   // Following means the panel tracks its own newest line as the subagent
   // works; it is a per-panel choice, so it lives here rather than in the
@@ -364,11 +415,6 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
         {metrics.length > 0 && <span className="chain-metrics">{metrics}</span>}
         <span className="agent-type">{item.agentType}</span>
         {item.model !== undefined && <span className="model-tag">{item.model}</span>}
-        {blocking && (
-          <span className="blocking-tag" title={BLOCKING_TITLE}>
-            {BLOCKING_TAG}
-          </span>
-        )}
       </summary>
       <div className="subagent-panel">
         <StatStrip stats={stats} />
@@ -388,21 +434,21 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
               type="button"
               className="delegation-control cancel"
               title={CANCEL_TITLE}
-              disabled={stopRequested && stopError === undefined}
+              disabled={stopPending && !stopStalled}
               onClick={() => {
-                setStopRequested(true);
+                setStopAttempt((n) => n + 1);
                 delegation.stopTask(task.taskId);
               }}
             >
-              {stopRequested && stopError === undefined ? 'Cancelling…' : 'Cancel'}
+              {stopPending && !stopStalled ? 'Cancelling…' : 'Cancel'}
             </button>
           )}
-          {item.agentId !== undefined && fetched === undefined && (
+          {addressable && fetched === undefined && (
             <button
               type="button"
               className="delegation-control open-transcript"
               title={OPEN_TRANSCRIPT_TITLE}
-              onClick={() => delegation.requestTranscript(item.agentId!)}
+              onClick={() => delegation.requestTranscript(ref)}
             >
               Open transcript
             </button>
@@ -411,15 +457,20 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
             <span className="delegation-note">Reading transcript…</span>
           )}
         </div>
-        {blocking && <div className="delegation-note blocking-note">{BLOCKING_NOTE}</div>}
+        {stopStalled && <div className="delegation-note stop-stalled">{STOP_UNSETTLED_NOTE}</div>}
         {stopError !== undefined && <div className="delegation-error">{stopError}</div>}
         {fetched?.status === 'error' && (
           <div className="delegation-error">{fetched.message}</div>
         )}
         <div className="subagent-body subagent-scroll" ref={scrollRef}>
-          {children.map((child) => (
+          {shown.map((child) => (
             <ChatItemView key={child.id} item={child} nested />
           ))}
+          {shown.length < children.length && (
+            <div className="delegation-note body-truncated">
+              Showing the first {shown.length} of {children.length} records.
+            </div>
+          )}
         </div>
       </div>
     </details>
@@ -434,10 +485,20 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
  * A run that is still going, or that contains a failure, opens by default:
  * folding live work out of sight hides the thing the reader is waiting on,
  * and folding a failure hides the thing they need.
+ *
+ * That is a default, not a standing assertion. Driving `open` straight off the
+ * status would close the fold the moment its last tool returned — snapping the
+ * just-arrived output shut under the reader — and would re-open a fold the
+ * reader had collapsed as soon as a later call failed. So the status only ever
+ * opens the fold, never closes it, and a toggle by the reader wins outright.
  */
 export function ToolChainView({ items }: { items: ToolItem[] }): JSX.Element {
   const summary = useMemo(() => summarizeItems(items), [items]);
   const status = chainStatus(items);
+  const [readerOpen, setReaderOpen] = useState<boolean | undefined>(undefined);
+  const openedByStatus = useRef(false);
+  if (status !== 'ok') openedByStatus.current = true;
+  const open = readerOpen ?? openedByStatus.current;
   const first = items[0];
   const lead =
     first === undefined
@@ -447,7 +508,11 @@ export function ToolChainView({ items }: { items: ToolItem[] }): JSX.Element {
           return arg.length > 0 ? `${first.name} ${arg}` : first.name;
         })();
   return (
-    <details className={`item tool-chain tool-chain-${status}`} open={status !== 'ok'}>
+    <details
+      className={`item tool-chain tool-chain-${status}`}
+      open={open}
+      onToggle={(event) => setReaderOpen(event.currentTarget.open)}
+    >
       <summary>
         <span className={`glyph status-${status}`}>{statusGlyph(status)}</span>
         <span className="tool-name">{truncateMiddle(lead, SUMMARY_ARG_MAX)}</span>

@@ -78,9 +78,33 @@ describe('subagentTranscriptFailureMessage', () => {
     ).toContain('Restart the daemon');
   });
 
-  it('carries the daemon message through for anything else', () => {
-    expect(
-      subagentTranscriptFailureMessage(new DaemonRpcError(RpcErrorCodes.InternalError, 'EACCES')),
-    ).toBe('Could not read the subagent transcript: EACCES');
+  it('answers the two codes the read really throws instead of leaking a daemon string', () => {
+    // server.subagentTranscript throws SessionNotFound and InvalidParams; both
+    // used to fall through to a default that printed the daemon's own message.
+    const gone = subagentTranscriptFailureMessage(
+      new DaemonRpcError(RpcErrorCodes.SessionNotFound, 'session s9 not in the index'),
+    );
+    expect(gone).toBe(
+      'This session is no longer known to the daemon, so its subagent transcripts cannot be read.',
+    );
+    const bad = subagentTranscriptFailureMessage(
+      new DaemonRpcError(
+        RpcErrorCodes.InvalidParams,
+        'sessions.subagentTranscript needs an agentId or a toolUseId',
+      ),
+    );
+    expect(bad).toBe('This subagent could not be identified, so its transcript could not be read.');
+    for (const message of [gone, bad]) {
+      expect(message).not.toContain('sessions.subagentTranscript');
+      expect(message).not.toContain('not in the index');
+    }
+  });
+
+  it('says something a person can read for anything else, leaving the raw error to the log', () => {
+    const message = subagentTranscriptFailureMessage(
+      new DaemonRpcError(RpcErrorCodes.InternalError, 'EACCES'),
+    );
+    expect(message).toBe('Could not read the subagent transcript. The vsagent log has the details.');
+    expect(subagentTranscriptFailureMessage(new Error('socket hang up'))).toBe(message);
   });
 });

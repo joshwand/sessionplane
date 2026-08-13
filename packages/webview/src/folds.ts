@@ -29,8 +29,18 @@ export type TranscriptRow =
  * own row. A chain's id is its first call's id, so the row keeps its identity
  * as later calls join it and the virtualizer does not remount the fold under
  * the reader.
+ *
+ * `startsRow` names items that must begin their own row rather than joining
+ * the run before them. Backward paging uses it to hold the seam between the
+ * loaded window and a page prepended above it: without the seam a prepended
+ * run of tool calls merges into the leading fold, which changes that fold's
+ * id — remounting it and discarding its measured height — and adds no row, so
+ * a page can load with nothing to show for it.
  */
-export function groupRows(items: readonly ChatItem[]): TranscriptRow[] {
+export function groupRows(
+  items: readonly ChatItem[],
+  startsRow?: ReadonlySet<string>,
+): TranscriptRow[] {
   const rows: TranscriptRow[] = [];
   let run: ToolItem[] = [];
 
@@ -45,6 +55,7 @@ export function groupRows(items: readonly ChatItem[]): TranscriptRow[] {
 
   for (const item of items) {
     if (item.kind === 'tool') {
+      if (startsRow?.has(item.id) === true) flush();
       run.push(item);
       continue;
     }

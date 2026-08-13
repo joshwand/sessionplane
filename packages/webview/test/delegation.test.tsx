@@ -1,5 +1,5 @@
-import { fireEvent, render } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChainSummary, ChatItem, TaskSummary } from '@vsagent/protocol';
 
@@ -7,13 +7,13 @@ import { ChatItemView, ToolChainView } from '../src/blocks.js';
 import { vscodeApi } from '../src/bridge.js';
 import {
   DelegationProvider,
-  blocksParentReply,
   delegationStats,
   findTask,
+  transcriptRef,
   type DelegationContextValue,
   type SubagentTranscript,
 } from '../src/delegation.js';
-import { MIN_FOLDED_CHAIN_TOOLS, groupRows, summarizeItems } from '../src/folds.js';
+import { MIN_FOLDED_CHAIN_TOOLS, groupRows, summarizeItems, type ToolItem } from '../src/folds.js';
 
 function tool(id: string, name: string, extra: Partial<Extract<ChatItem, { kind: 'tool' }>> = {}) {
   return {
@@ -43,7 +43,6 @@ function withDelegation(
   overrides: Partial<DelegationContextValue> = {},
 ): ReturnType<typeof render> {
   const value: DelegationContextValue = {
-    running: false,
     transcripts: {},
     requestTranscript: () => undefined,
     stopTask: () => undefined,
@@ -352,16 +351,69 @@ describe('subagent controls', () => {
     expect(cold.container.querySelector('.delegation-control.follow')).toBeNull();
   });
 
-  it('hides Open transcript when the subagent has no agentId to open', () => {
-    const { container } = withDelegation(<ChatItemView item={subagent()} />);
+  it('offers Open transcript by toolUseId when the row has no agentId', () => {
+    // About a third of sidecars carry no metadata file, so reduce.ts never
+    // learns their agentId; the row's own id is the Agent call that spawned
+    // them, which the daemon resolves to the same sidecar.
+    const asked: { agentId?: string; toolUseId?: string }[] = [];
+    const { container } = withDelegation(<ChatItemView item={subagent()} />, {
+      requestTranscript: (ref) => asked.push(ref),
+    });
+    const open = container.querySelector<HTMLButtonElement>('.delegation-control.open-transcript');
+    if (open === null) throw new Error('open transcript not rendered');
+    fireEvent.click(open);
+    expect(asked).toEqual([{ toolUseId: 'toolu_task' }]);
+  });
+
+  it('sends both identifiers when the row holds both', () => {
+    const asked: { agentId?: string; toolUseId?: string }[] = [];
+    const { container } = withDelegation(
+      <ChatItemView item={subagent({ agentId: 'agent-1' })} />,
+      { requestTranscript: (ref) => asked.push(ref) },
+    );
+    container.querySelector<HTMLButtonElement>('.delegation-control.open-transcript')?.click();
+    expect(asked).toEqual([{ agentId: 'agent-1', toolUseId: 'toolu_task' }]);
+  });
+
+  it('hides Open transcript when the row has neither identifier', () => {
+    const { container } = withDelegation(<ChatItemView item={subagent({ id: '' })} />);
     expect(container.querySelector('.delegation-control.open-transcript')).toBeNull();
+  });
+
+  it('finds a transcript fetched under the toolUseId', () => {
+    const { container } = withDelegation(<ChatItemView item={subagent()} />, {
+      transcripts: {
+        toolu_task: {
+          status: 'ready',
+          items: [{ kind: 'assistant-text', id: 'x1', text: 'body by tool use id' }],
+          summary: { stepCount: 1, toolNames: ['Read'], status: 'ok' },
+        },
+      },
+    });
+    expect(container.querySelector('.subagent-scroll')?.textContent).toContain(
+      'body by tool use id',
+    );
+    expect(container.querySelector('.delegation-control.open-transcript')).toBeNull();
+  });
+
+  it('caps the rendered subagent body and says how much it is showing', () => {
+    const items = Array.from({ length: 250 }, (_, i) => ({
+      kind: 'assistant-text' as const,
+      id: `x${i}`,
+      text: `line ${i}`,
+    }));
+    const { container } = withDelegation(<ChatItemView item={subagent({ items })} />);
+    expect(container.querySelectorAll('.subagent-scroll .item').length).toBe(200);
+    expect(container.querySelector('.body-truncated')?.textContent).toBe(
+      'Showing the first 200 of 250 records.',
+    );
   });
 
   it('asks the host for the sidecar transcript and renders what comes back', () => {
     const asked: string[] = [];
     const item = subagent({ agentId: 'agent-1' });
     const { container } = withDelegation(<ChatItemView item={item} />, {
-      requestTranscript: (agentId) => asked.push(agentId),
+      requestTranscript: (ref) => asked.push(ref.agentId ?? ''),
     });
     const open = container.querySelector<HTMLButtonElement>('.delegation-control.open-transcript');
     if (open === null) throw new Error('open transcript not rendered');
@@ -402,38 +454,157 @@ describe('subagent controls', () => {
     try {
       const { container } = render(<ChatItemView item={subagent({ agentId: 'agent-1' })} />);
       container.querySelector<HTMLButtonElement>('.delegation-control.open-transcript')?.click();
-      expect(posted).toEqual([{ type: 'loadSubagentTranscript', agentId: 'agent-1' }]);
+      expect(posted).toEqual([
+        { type: 'loadSubagentTranscript', agentId: 'agent-1', toolUseId: 'toolu_task' },
+      ]);
     } finally {
       api.postMessage = originalPost;
     }
   });
 });
 
-describe('blocks the reply tag', () => {
-  it('marks only a call the running turn has not been handed back', () => {
-    const pending = subagent({ status: 'pending' }) as Extract<ChatItem, { kind: 'subagent' }>;
-    const settled = subagent({ status: 'ok' }) as Extract<ChatItem, { kind: 'subagent' }>;
-    expect(blocksParentReply(pending, true)).toBe(true);
-    // The async launch path: the parent has its acknowledgement and moved on
-    // while the subagent keeps working.
-    expect(blocksParentReply(settled, true)).toBe(false);
-    expect(blocksParentReply(pending, false)).toBe(false);
+describe('what a pending delegation claims', () => {
+  const liveTask: TaskSummary = {
+    taskId: 'agent-1',
+    kind: 'subagent',
+    label: 'Explored the transcript protocol',
+    state: 'running',
+  };
+
+  it('never tells the reader a pending call is blocking the reply', () => {
+    // Most Agent calls launch asynchronously and settle a few seconds later,
+    // and the session's running flag covers the whole session, so a call left
+    // pending by an interrupt would claim to block a turn started long after
+    // it. The view holds nothing that separates the two classes, so it says
+    // nothing rather than guessing.
+    const pending = withDelegation(<ChatItemView item={subagent({ status: 'pending' })} />, {
+      tasks: [liveTask],
+    });
+    expect(pending.container.querySelector('.blocking-tag')).toBeNull();
+    expect(pending.container.querySelector('.blocking-note')).toBeNull();
+    expect(pending.container.textContent).not.toContain('blocks the reply');
+
+    const stale = withDelegation(<ChatItemView item={subagent({ status: 'pending' })} />);
+    expect(stale.container.querySelector('.blocking-tag')).toBeNull();
   });
 
-  it('renders the tag and the note only while the reply is waiting', () => {
-    const waiting = withDelegation(<ChatItemView item={subagent({ status: 'pending' })} />, {
-      running: true,
+  it('transcriptRef offers whichever identifiers the item holds', () => {
+    expect(transcriptRef(subagent() as never)).toEqual({ toolUseId: 'toolu_task' });
+    expect(transcriptRef(subagent({ agentId: 'a1' }) as never)).toEqual({
+      agentId: 'a1',
+      toolUseId: 'toolu_task',
     });
-    expect(waiting.container.querySelector('.blocking-tag')?.textContent).toBe('blocks the reply');
-    expect(waiting.container.querySelector('.blocking-note')?.textContent).toBe(
-      'Parent resumes when this returns',
-    );
+    expect(transcriptRef(subagent({ id: '' }) as never)).toEqual({});
+  });
+});
 
-    const launched = withDelegation(<ChatItemView item={subagent({ status: 'ok' })} />, {
-      running: true,
-      tasks: [{ taskId: 'agent-1', kind: 'subagent', label: 'work', state: 'running' }],
+describe('a folded tool run', () => {
+  const chainOf = (...statuses: ('pending' | 'ok' | 'error')[]): ToolItem[] =>
+    statuses.map((status, i) => tool(`t${i}`, 'Bash', { status })) as ToolItem[];
+
+  it('does not close itself when its last tool returns', () => {
+    const live = chainOf('ok', 'ok', 'pending');
+    const { container, rerender } = render(<ToolChainView items={live} />);
+    const details = container.querySelector('details.tool-chain');
+    expect(details?.hasAttribute('open')).toBe(true);
+    // The tail tool returns: the fold must not snap shut over the output that
+    // just arrived.
+    rerender(<ToolChainView items={chainOf('ok', 'ok', 'ok')} />);
+    expect(container.querySelector('details.tool-chain')?.hasAttribute('open')).toBe(true);
+  });
+
+  it('stays closed on a reader who closed it, even when a later call fails', () => {
+    const { container, rerender } = render(<ToolChainView items={chainOf('ok', 'ok', 'pending')} />);
+    const details = container.querySelector<HTMLDetailsElement>('details.tool-chain');
+    if (details === null) throw new Error('chain not rendered');
+    act(() => {
+      details.open = false;
+      details.dispatchEvent(new Event('toggle'));
     });
-    expect(launched.container.querySelector('.blocking-tag')).toBeNull();
-    expect(launched.container.querySelector('.blocking-note')).toBeNull();
+    expect(container.querySelector('details.tool-chain')?.hasAttribute('open')).toBe(false);
+    rerender(<ToolChainView items={chainOf('ok', 'ok', 'error')} />);
+    expect(container.querySelector('details.tool-chain')?.hasAttribute('open')).toBe(false);
+  });
+
+  it('keeps a fold the reader opened open once the run finishes clean', () => {
+    const { container, rerender } = render(<ToolChainView items={chainOf('ok', 'ok', 'ok')} />);
+    const details = container.querySelector<HTMLDetailsElement>('details.tool-chain');
+    if (details === null) throw new Error('chain not rendered');
+    act(() => {
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+    });
+    // A new call joins the run and then returns: neither transition may take
+    // the fold away from the reader who opened it.
+    rerender(<ToolChainView items={chainOf('ok', 'ok', 'ok', 'pending')} />);
+    rerender(<ToolChainView items={chainOf('ok', 'ok', 'ok', 'ok')} />);
+    expect(container.querySelector('details.tool-chain')?.hasAttribute('open')).toBe(true);
+  });
+
+  it('starts closed for a run that was already finished and clean', () => {
+    const { container } = render(<ToolChainView items={chainOf('ok', 'ok', 'ok')} />);
+    expect(container.querySelector('details.tool-chain')?.hasAttribute('open')).toBe(false);
+  });
+});
+
+describe('a stop that never settles', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('re-arms Cancel and says so when the task has not ended', () => {
+    vi.useFakeTimers();
+    const task: TaskSummary = {
+      taskId: 'agent-1',
+      kind: 'subagent',
+      label: 'work',
+      state: 'running',
+    };
+    const { container } = withDelegation(
+      <ChatItemView item={subagent({ agentId: 'agent-1', status: 'pending' })} />,
+      { tasks: [task] },
+    );
+    const cancel = container.querySelector<HTMLButtonElement>('.delegation-control.cancel');
+    if (cancel === null) throw new Error('cancel not rendered');
+    fireEvent.click(cancel);
+    expect(
+      container.querySelector<HTMLButtonElement>('.delegation-control.cancel')?.disabled,
+    ).toBe(true);
+    // stopTask resolves on acceptance, not settlement, and success posts
+    // nothing; without a way out the button would stay disabled forever.
+    act(() => {
+      vi.advanceTimersByTime(15_000);
+    });
+    const after = container.querySelector<HTMLButtonElement>('.delegation-control.cancel');
+    expect(after?.disabled).toBe(false);
+    expect(after?.textContent).toBe('Cancel');
+    expect(container.querySelector('.stop-stalled')?.textContent).toBe(
+      'The stop was accepted, but this task has not ended yet. You can ask again.',
+    );
+  });
+});
+
+describe('folding across a prepended page', () => {
+  it('keeps the leading fold\'s identity and adds rows when a page loads', () => {
+    const window: ChatItem[] = [tool('t1', 'Bash'), tool('t2', 'Bash'), tool('t3', 'Bash')];
+    const before = groupRows(window);
+    expect(before.map((row) => row.id)).toEqual(['chain:t1']);
+
+    // The page above is prepended and t1 is the seam: without it the new calls
+    // merge into the leading fold, whose id then moves to the prepended call —
+    // remounting the row the reader is anchored on — and no row is added at
+    // all, so the load has nothing to show for itself.
+    const seams = new Set(['t1']);
+    const after = groupRows(
+      [tool('t-1', 'Bash'), tool('t0', 'Bash'), tool('t00', 'Bash'), ...window],
+      seams,
+    );
+    expect(after.map((row) => row.id)).toEqual(['chain:t-1', 'chain:t1']);
+    expect(after.length).toBeGreaterThan(before.length);
+  });
+
+  it('leaves grouping alone when no seam is given', () => {
+    const rows = groupRows([tool('t1', 'Bash'), tool('t2', 'Bash'), tool('t3', 'Bash')], new Set());
+    expect(rows.map((row) => row.id)).toEqual(['chain:t1']);
   });
 });

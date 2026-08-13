@@ -8,7 +8,7 @@ import { join, relative } from 'node:path';
 
 import * as vscode from 'vscode';
 
-import type { ChatItem, Session } from '@vsagent/protocol';
+import type { ChainSummary, ChatItem, Session } from '@vsagent/protocol';
 import { RpcErrorCodes } from '@vsagent/protocol';
 
 import { DaemonRpcError, type DaemonClient } from './daemon-client.js';
@@ -43,7 +43,7 @@ type ViewMessage =
   | { type: 'getSettings' }
   | { type: 'forkFrom'; atUuid: string }
   | { type: 'loadEarlier'; cursor: string }
-  | { type: 'loadSubagentTranscript'; agentId: string }
+  | { type: 'loadSubagentTranscript'; agentId?: string; toolUseId?: string }
   | { type: 'stopTask'; taskId: string };
 
 export class ChatPanels {
@@ -265,7 +265,10 @@ export class ChatPanels {
         await this.loadEarlier(sessionId, panel, message.cursor);
         break;
       case 'loadSubagentTranscript':
-        await this.loadSubagentTranscript(sessionId, panel, message.agentId);
+        await this.loadSubagentTranscript(sessionId, panel, {
+          ...(message.agentId !== undefined ? { agentId: message.agentId } : {}),
+          ...(message.toolUseId !== undefined ? { toolUseId: message.toolUseId } : {}),
+        });
         break;
       case 'stopTask':
         await this.stopTask(sessionId, panel, message.taskId);
@@ -370,32 +373,56 @@ export class ChatPanels {
   /**
    * Read a subagent's sidecar transcript for the row that asked for it. The
    * agentId doubles as the live task id, so a running task row and a finished
-   * subagent card ask the same way. Read-only, so it deliberately does not
-   * resume the session: a sidecar is on disk whether or not a runner is up.
+   * subagent card ask the same way — but roughly a third of sidecars carry no
+   * metadata file, and those rows have no agentId to ask with. They send the
+   * toolUseId of the Agent call instead, which the daemon resolves through the
+   * agentId named in that call's result text. Read-only, so it deliberately
+   * does not resume the session: a sidecar is on disk whether or not a runner
+   * is up.
    */
   private async loadSubagentTranscript(
     sessionId: string,
     panel: vscode.WebviewPanel,
-    agentId: string,
+    ref: { agentId?: string; toolUseId?: string },
   ): Promise<void> {
+    const label = ref.agentId ?? ref.toolUseId ?? '(nothing)';
     try {
       const result = await this.client.call('sessions.subagentTranscript', {
         sessionId,
-        agentId,
+        ...ref,
       });
-      void panel.webview.postMessage({
+      const message: {
+        type: 'subagentTranscript';
+        agentId: string;
+        toolUseId?: string;
+        items: ChatItem[];
+        summary: ChainSummary;
+      } = {
         type: 'subagentTranscript',
-        agentId,
+        // The daemon answers with the agentId it resolved, which is the one the
+        // asking row may not have had.
+        agentId: result.agentId,
         items: result.items,
         summary: result.summary,
-      });
+      };
+      // Echo the id the row asked under so it finds its own answer.
+      const toolUseId = result.toolUseId ?? ref.toolUseId;
+      if (toolUseId !== undefined) message.toolUseId = toolUseId;
+      void panel.webview.postMessage(message);
     } catch (error) {
-      this.log(`subagent transcript failed for ${sessionId}/${agentId}: ${String(error)}`);
-      void panel.webview.postMessage({
+      this.log(`subagent transcript failed for ${sessionId}/${label}: ${String(error)}`);
+      const failure: {
+        type: 'subagentTranscriptError';
+        agentId?: string;
+        toolUseId?: string;
+        message: string;
+      } = {
         type: 'subagentTranscriptError',
-        agentId,
         message: subagentTranscriptFailureMessage(error),
-      });
+      };
+      if (ref.agentId !== undefined) failure.agentId = ref.agentId;
+      if (ref.toolUseId !== undefined) failure.toolUseId = ref.toolUseId;
+      void panel.webview.postMessage(failure);
     }
   }
 
