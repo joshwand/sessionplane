@@ -13,6 +13,7 @@ import {
   SCOPE_LABELS,
   SESSION_SCOPES,
   SessionsTreeProvider,
+  createRefreshTicker,
   type SessionScope,
 } from './tree.js';
 
@@ -149,7 +150,15 @@ export function activate(context: vscode.ExtensionContext): void {
     view.description = SCOPE_LABELS[tree.getScope()];
   };
   showScope();
-  context.subscriptions.push(view, output);
+  // Rows carry elapsed times ("waiting 4m", "3h"), and the daemon only speaks
+  // when something happens, so a parked session would otherwise keep showing
+  // the age it had when it parked. Re-rendering what is already in hand costs
+  // nothing on the wire; a hidden view skips even that.
+  const ticker = createRefreshTicker(() => {
+    if (!view.visible) return;
+    tree.refreshView();
+  });
+  context.subscriptions.push(view, output, ticker);
 
   const daemonScriptPath = findDaemonScript(context);
   if (daemonScriptPath === undefined) {

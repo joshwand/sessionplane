@@ -40,8 +40,22 @@ const ARCHIVE_MIN_AGE_MS = DAY_MS;
  */
 const DESCRIPTION_MAX_CHARS = 72;
 
-/** Raw cap on the activity sentence before the budget rules see it. */
-const ACTIVITY_MAX_CHARS = 56;
+/**
+ * Raw cap on the activity sentence before the budget rules see it.
+ *
+ * Fifty-four is the most that can render beside the segments that are never
+ * dropped: the widest status word ("needs you", 9) plus two separators (6) plus
+ * a three-character relative time ("now", "59m", "23h") uses the other 18 of
+ * the 72. A wider status word or a longer time form (a session parked for
+ * hundreds of days reads "400d") simply pushes the line into the overflow path,
+ * which shortens the activity further rather than dropping the time.
+ *
+ * The daemon clamps its summary at 80 characters for transport; this narrower
+ * clamp is the row's presentation budget. Truncating twice is harmless because
+ * the daemon's cut lands well past the 54th character, so its ellipsis is
+ * never part of what renders.
+ */
+const ACTIVITY_MAX_CHARS = 54;
 
 /** The activity sentence is never squeezed below this before other cuts apply. */
 const ACTIVITY_MIN_CHARS = 20;
@@ -51,11 +65,43 @@ const DESCRIPTION_SEPARATOR = ' · ';
 const ELLIPSIS = '…';
 
 /**
+ * Minus sign for the diff stat (U+2212), matching the design mock's "+312 −44".
+ * The extension owns the diff numbers on a session row: it is the side that has
+ * to drop them when the line runs over budget.
+ */
+const MINUS_SIGN = '−';
+
+/** How often the view re-renders itself so elapsed times keep advancing. */
+export const TREE_REFRESH_INTERVAL_MS = 30_000;
+
+/**
+ * Periodic tick used to re-render the tree without asking the daemon anything.
+ * Lives here rather than in tree.ts so it can be tested without the vscode
+ * module; the caller supplies what a tick should do and disposes the ticker
+ * with the extension.
+ */
+export function createRefreshTicker(
+  onTick: () => void,
+  intervalMs: number = TREE_REFRESH_INTERVAL_MS,
+): { dispose: () => void } {
+  const timer = setInterval(onTick, intervalMs);
+  // A pending timer must not hold a host process open on shutdown.
+  timer.unref?.();
+  return {
+    dispose: () => {
+      clearInterval(timer);
+    },
+  };
+}
+
+/**
  * Description-line priorities. Segments render in the order built below; when
  * the line is over budget the lowest-priority segment is dropped first, so the
- * effective drop order is context badge, branch/worktree, diff stat, relative
- * time. The activity sentence is truncated rather than dropped, and the status
- * word is never cut.
+ * effective drop order is context badge, branch/worktree, diff stat. Below that
+ * nothing else is dropped: the activity sentence is truncated instead, and the
+ * status word and the relative time are never cut. Keeping the time out of the
+ * drop set is what makes a parked session still say how long it has been
+ * parked, however wide the status word or the activity sentence grows.
  */
 const STATUS_PRIORITY = 100;
 const ACTIVITY_PRIORITY = 90;
@@ -137,10 +183,25 @@ export function relativeTime(iso: string, now: number = Date.now()): string {
   return `${Math.floor(hours / 24)}d`;
 }
 
+/**
+ * Cuts to at most maxChars UTF-16 code units, ending in an ellipsis. Whole code
+ * points only: slicing an emoji or other non-BMP character (common in tool
+ * summaries and file paths) in half leaves a lone surrogate that VS Code draws
+ * as a replacement glyph.
+ */
+function truncate(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const budget = Math.max(0, maxChars - ELLIPSIS.length);
+  let out = '';
+  for (const codePoint of text) {
+    if (out.length + codePoint.length > budget) break;
+    out += codePoint;
+  }
+  return `${out}${ELLIPSIS}`;
+}
+
 function flatten(text: string, maxChars: number): string {
-  const collapsed = text.replace(/\s+/g, ' ').trim();
-  if (collapsed.length <= maxChars) return collapsed;
-  return `${collapsed.slice(0, maxChars - 1)}${ELLIPSIS}`;
+  return truncate(text.replace(/\s+/g, ' ').trim(), maxChars);
 }
 
 interface Segment {
@@ -169,7 +230,10 @@ function buildSegments(session: Session, now: number): Segment[] {
 
   const diff = session.diffStat;
   if (diff !== undefined && (diff.added > 0 || diff.removed > 0)) {
-    segments.push({ text: `+${diff.added} -${diff.removed}`, priority: DIFF_PRIORITY });
+    segments.push({
+      text: `+${diff.added} ${MINUS_SIGN}${diff.removed}`,
+      priority: DIFF_PRIORITY,
+    });
   }
 
   if (isWorktreeSession(session)) {
@@ -195,7 +259,7 @@ function buildSegments(session: Session, now: number): Segment[] {
 export function composeSessionDescription(session: Session, now: number = Date.now()): string {
   const segments = buildSegments(session, now);
   while (joinSegments(segments).length > DESCRIPTION_MAX_CHARS) {
-    const droppable = segments.filter((s) => s.priority < ACTIVITY_PRIORITY);
+    const droppable = segments.filter((s) => s.priority < TIME_PRIORITY);
     if (droppable.length === 0) break;
     const lowest = droppable.reduce((a, b) => (b.priority < a.priority ? b : a));
     segments.splice(segments.indexOf(lowest), 1);
@@ -211,9 +275,9 @@ export function composeSessionDescription(session: Session, now: number = Date.n
     activity.text = flatten(activity.text, target);
     const trimmed = joinSegments(segments);
     if (trimmed.length <= DESCRIPTION_MAX_CHARS) return trimmed;
-    return `${trimmed.slice(0, DESCRIPTION_MAX_CHARS - 1)}${ELLIPSIS}`;
+    return truncate(trimmed, DESCRIPTION_MAX_CHARS);
   }
-  return `${line.slice(0, DESCRIPTION_MAX_CHARS - 1)}${ELLIPSIS}`;
+  return truncate(line, DESCRIPTION_MAX_CHARS);
 }
 
 /**
@@ -392,9 +456,11 @@ export function buildSessionTree(options: BuildTreeOptions): TreeNode[] {
       expanded: false,
     });
   }
-  // Footers stand in for projects the filter hid entirely; a project already on
-  // screen does not also get one.
-  const shownKeys = new Set(visible.map(sessionGroupKey));
+  // Footers stand in for projects with no header row of their own. Only the
+  // project groups carry a header, so the keys come from `live`: a project
+  // whose only visible sessions are pinned or auto-archived still needs a
+  // footer, or its hidden sessions go unaccounted for.
+  const shownKeys = new Set(live.map(sessionGroupKey));
   for (const group of groupByProject(hidden)) {
     if (shownKeys.has(group.project.rootPath)) continue;
     nodes.push({

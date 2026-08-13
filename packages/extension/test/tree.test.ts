@@ -3,15 +3,17 @@
 // tree-model.ts, which SessionsTreeProvider delegates to; the provider itself
 // needs the vscode module and is covered by the extension-host suite.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '@vsagent/protocol';
 
 import {
   buildSessionTree,
   composeSessionDescription,
+  createRefreshTicker,
   isWorktreeSession,
   shouldAutoArchive,
+  TREE_REFRESH_INTERVAL_MS,
   type BuildTreeOptions,
   type SessionScope,
   type TreeNode,
@@ -141,7 +143,101 @@ describe('composeSessionDescription', () => {
       }),
       NOW,
     );
-    expect(line).toBe('idle · 1m · +312 -44 · 41k');
+    expect(line).toBe('idle · 1m · +312 −44 · 41k');
+  });
+
+  it('writes the diff stat with a real minus sign, once', () => {
+    const line = composeSessionDescription(
+      session({
+        sessionId: 'a',
+        status: 'done',
+        lastActivityAt: iso(3 * HOUR_MS),
+        diffStat: { added: 312, removed: 440, files: 7 },
+        gitBranch: 'main',
+      }),
+      NOW,
+    );
+    // A current daemon sends no activity sentence for a finished session, so
+    // the extension's own diff segment is the only place the counts appear.
+    expect(line).toBe('done · 3h · +312 −440 · main');
+    expect(line).not.toContain('-440');
+    expect(line.match(/\+312/g)).toHaveLength(1);
+  });
+
+  it('truncates on whole code points, never splitting a surrogate pair', () => {
+    const line = composeSessionDescription(
+      session({
+        sessionId: 'a',
+        status: 'running',
+        lastActivityAt: iso(3 * HOUR_MS),
+        activity: { summary: `${'😀'.repeat(40)} tail`, kind: 'running' },
+      }),
+      NOW,
+    );
+    expect(line.length).toBeLessThanOrEqual(72);
+    const hasLoneSurrogate = [...line].some((ch) => {
+      const code = ch.charCodeAt(0);
+      return ch.length === 1 && code >= 0xd800 && code <= 0xdfff;
+    });
+    expect(hasLoneSurrogate).toBe(false);
+    expect(line).toContain('…');
+  });
+
+  it('keeps the relative time alongside a maximally long activity sentence', () => {
+    const line = composeSessionDescription(
+      session({
+        sessionId: 'a',
+        status: 'needs-input',
+        lastActivityAt: iso(3 * HOUR_MS),
+        activity: {
+          summary: 'approve 3 file edits in packages/daemon/src/server.ts and elsewhere',
+          kind: 'needs-input',
+        },
+      }),
+      NOW,
+    );
+    expect(line.length).toBeLessThanOrEqual(72);
+    expect(line.startsWith('needs you · approve 3 file edits')).toBe(true);
+    expect(line.endsWith(' · 3h')).toBe(true);
+  });
+
+  it('truncates the activity rather than dropping the time, whatever the widths', () => {
+    // The widest status word, a long relative time, and an activity long enough
+    // that the three together overflow the line even after every droppable
+    // segment is gone. The time segment is not in the drop set, so the overflow
+    // has to come out of the activity.
+    const line = composeSessionDescription(
+      session({
+        sessionId: 'a',
+        status: 'needs-input',
+        lastActivityAt: iso(3650 * DAY_MS),
+        activity: { summary: 'approve '.repeat(30), kind: 'needs-input' },
+        diffStat: { added: 312, removed: 44, files: 7 },
+        gitBranch: 'feature/very-long-branch-name-here',
+        contextUsage: { usedTokens: 41_200 },
+      }),
+      NOW,
+    );
+    expect(line.length).toBeLessThanOrEqual(72);
+    expect(line.startsWith('needs you · approve approve')).toBe(true);
+    expect(line).toContain('…');
+    expect(line.endsWith(' · 3650d')).toBe(true);
+  });
+
+  it('keeps the relative time when a session has been parked for days', () => {
+    const line = composeSessionDescription(
+      session({
+        sessionId: 'a',
+        status: 'needs-input',
+        lastActivityAt: iso(400 * DAY_MS),
+        activity: { summary: 'y'.repeat(200), kind: 'needs-input' },
+        gitBranch: 'feature/very-long-branch-name-here',
+        contextUsage: { usedTokens: 41_200 },
+      }),
+      NOW,
+    );
+    expect(line.length).toBeLessThanOrEqual(72);
+    expect(line.endsWith(' · 400d')).toBe(true);
   });
 
   it('omits a diff stat that proves no edits were made', () => {
@@ -424,6 +520,60 @@ describe('buildSessionTree scopes', () => {
     expect(nodes.some((n) => n.kind === 'other-project')).toBe(false);
   });
 
+  it('still footers a project whose only visible session is pinned', () => {
+    const nodes = build({
+      sessions: [
+        session({ sessionId: 'pinned-one', status: 'running' }),
+        session({
+          sessionId: 'beta-one',
+          status: 'needs-input',
+          project: { rootPath: '/repos/beta', name: 'beta' },
+        }),
+        session({
+          sessionId: 'alpha-hidden',
+          status: 'done',
+          lastActivityAt: iso(2 * DAY_MS),
+        }),
+      ],
+      pinnedSessionIds: ['pinned-one'],
+      scope: 'active',
+    });
+    // Alpha has no project header of its own (its live session is pinned away),
+    // so its hidden session has to be accounted for by a footer.
+    expect(groupIds(nodes)).toContain('other:alpha');
+  });
+
+  it('still footers a project whose only visible session is auto-archived', () => {
+    const nodes = build({
+      sessions: [
+        // Same repo, opened in a worktree the workspace has open.
+        session({
+          sessionId: 'archivable',
+          status: 'done',
+          project: { rootPath: '/repos/alpha/.claude/worktrees/x', name: 'x' },
+          repoRootPath: '/repos/alpha',
+          worktreePath: '/repos/alpha/.claude/worktrees/x',
+          turnCount: 1,
+          diffStat: { added: 0, removed: 0, files: 0 },
+          lastActivityAt: iso(2 * DAY_MS),
+        }),
+        session({
+          sessionId: 'alpha-hidden',
+          status: 'done',
+          turnCount: 9,
+          diffStat: { added: 4, removed: 1, files: 1 },
+          lastActivityAt: iso(3 * DAY_MS),
+        }),
+      ],
+      scope: 'workspace',
+      workspaceRoots: ['/repos/alpha/.claude/worktrees/x'],
+    });
+    expect(groupIds(nodes)).toContain('archived');
+    expect(groupIds(nodes)).toContain('other:alpha');
+    const footer = nodes.find((n) => n.kind === 'other-project');
+    expect(footer?.kind === 'other-project' && footer.hiddenCount).toBe(1);
+  });
+
   it('explains an empty tree rather than showing nothing', () => {
     const nodes = build({
       sessions: [session({ sessionId: 'a', status: 'done' })],
@@ -433,5 +583,38 @@ describe('buildSessionTree scopes', () => {
     const message = nodes.find((n) => n.kind === 'message');
     expect(message?.kind === 'message' && message.text).toContain('Active');
     expect(nodes.some((n) => n.kind === 'other-project')).toBe(true);
+  });
+});
+
+describe('createRefreshTicker', () => {
+  it('ticks on the named interval and stops when disposed', () => {
+    vi.useFakeTimers();
+    try {
+      let ticks = 0;
+      const ticker = createRefreshTicker(() => {
+        ticks += 1;
+      });
+      vi.advanceTimersByTime(TREE_REFRESH_INTERVAL_MS * 3);
+      expect(ticks).toBe(3);
+      ticker.dispose();
+      vi.advanceTimersByTime(TREE_REFRESH_INTERVAL_MS * 5);
+      expect(ticks).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('re-renders a parked session with an advanced relative time', () => {
+    // What the ticker buys: the same session object, rendered later, reads later.
+    const parked = session({
+      sessionId: 'a',
+      status: 'needs-input',
+      lastActivityAt: iso(0),
+      activity: { summary: 'approve 3 file edits', kind: 'needs-input' },
+    });
+    expect(composeSessionDescription(parked, NOW)).toBe('needs you · approve 3 file edits · now');
+    expect(composeSessionDescription(parked, NOW + 4 * MINUTE_MS)).toBe(
+      'needs you · approve 3 file edits · 4m',
+    );
   });
 });

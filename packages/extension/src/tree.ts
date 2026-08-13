@@ -19,7 +19,13 @@ import {
   type TreeNode,
 } from './tree-model.js';
 
-export { isWorktreeSession, SCOPE_LABELS, SESSION_SCOPES } from './tree-model.js';
+export {
+  createRefreshTicker,
+  isWorktreeSession,
+  SCOPE_LABELS,
+  SESSION_SCOPES,
+  TREE_REFRESH_INTERVAL_MS,
+} from './tree-model.js';
 export type { SessionScope, TreeNode } from './tree-model.js';
 
 const STATUS_ICONS: Record<SessionStatus, vscode.ThemeIcon> = {
@@ -55,6 +61,16 @@ export class SessionsTreeProvider implements vscode.TreeDataProvider<TreeNode> {
   setSessions(sessions: Session[]): void {
     this.sessions = sessions;
     this.message = undefined;
+    this.changeEmitter.fire(undefined);
+  }
+
+  /**
+   * Re-render the rows already held, with no daemon round-trip, so the elapsed
+   * and relative times in descriptions advance while nothing else happens. Item
+   * ids are stable, so VS Code keeps collapse state across the re-render.
+   */
+  refreshView(): void {
+    if (this.message !== undefined || this.sessions.length === 0) return;
     this.changeEmitter.fire(undefined);
   }
 
