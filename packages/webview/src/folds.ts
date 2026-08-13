@@ -8,7 +8,7 @@
 // reinvented here — `formatChainSummary` from the protocol package owns that,
 // so a folded tool run and a folded subagent read identically.
 
-import type { ChainSummary, ChatItem } from '@vsagent/protocol';
+import { TODO_WRITE_TOOL, type ChainSummary, type ChatItem } from '@vsagent/protocol';
 
 export type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 
@@ -127,6 +127,16 @@ export function summarizeItems(items: readonly ChatItem[]): ChainSummary {
       if (filePath !== undefined) files.add(filePath);
       if (item.status === 'error') sawError = true;
       else if (item.status === 'pending') sawPending = true;
+    } else if (item.kind === 'todo') {
+      // Counted for the same reason the transcript package counts it: the
+      // substrate's live `usage.tool_uses` includes a checklist call, so a
+      // rollup that dropped it would make the number fall when a live task row
+      // gives way to this summary.
+      stepCount += 1;
+      if (!seenNames.has(TODO_WRITE_TOOL)) {
+        seenNames.add(TODO_WRITE_TOOL);
+        toolNames.push(TODO_WRITE_TOOL);
+      }
     } else if (item.kind === 'subagent') {
       stepCount += 1;
       // A reader recognizes 'Explore', not the 'Agent'/'Task' tool behind it.
@@ -150,6 +160,33 @@ export function summarizeItems(items: readonly ChatItem[]): ChainSummary {
   }
   if (files.size > 0) summary.filesTouched = files.size;
   return summary;
+}
+
+/**
+ * The id of the checklist card that should render open in one chain: the last
+ * one written. Empty when the chain has none, which is the ordinary case.
+ *
+ * Every TodoWrite call restates the whole list, so a conversation that ticked
+ * seven boxes holds seven of these items. Only the newest describes the work as
+ * it stands; the ones behind it are the states it passed through and collapse
+ * to a line each. Which is newest is a property of the chain rather than of any
+ * one item, and it moves when a backward page is prepended, so it is derived on
+ * every render rather than stamped onto the items when they were reduced.
+ *
+ * Scoped to one chain on purpose. A subagent keeps its own checklist — it is
+ * doing different work, and its last entry is current for that panel even
+ * though items appear below it in the parent conversation — and a subagent's
+ * chain may not be in the parent's item list at all, since a sidecar fetched on
+ * demand arrives separately. So each renderer of a chain derives its own set
+ * over the items it is actually drawing rather than a single walk trying to
+ * reach conversations it cannot see.
+ */
+export function openTodoIds(items: readonly ChatItem[]): ReadonlySet<string> {
+  let latest: string | undefined;
+  for (const item of items) {
+    if (item.kind === 'todo') latest = item.id;
+  }
+  return latest === undefined ? new Set() : new Set([latest]);
 }
 
 /** Worst outcome in a chain, which is how a collapsed row is glyphed. */

@@ -416,6 +416,78 @@ pre.stderr { color: var(--vscode-errorForeground); }
   white-space: nowrap;
 }
 
+/* Plan card (D11): the working checklist, where the substrate wrote it. Only
+   the newest renders as a list; the revisions behind it are one line each. */
+
+.plan-checklist-header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.plan-checklist-title {
+  font-weight: 600;
+}
+
+.plan-checklist-count {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+}
+
+.plan-checklist-items {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+
+.plan-entry {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 1px 0;
+}
+
+.plan-entry-glyph {
+  font-family: var(--vscode-editor-font-family);
+  flex: 0 0 auto;
+  width: 1em;
+  text-align: center;
+}
+
+/* The item text takes the free space and wraps; a checklist entry is a
+   sentence, and truncating it would hide which item is which. */
+.plan-entry-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The state in words, for a reader not reading the glyph column. */
+.plan-entry-state {
+  flex: 0 0 auto;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.85em;
+}
+
+.plan-completed .plan-entry-glyph { color: var(--vscode-charts-green); }
+.plan-in_progress .plan-entry-glyph { color: var(--vscode-charts-blue); }
+.plan-pending .plan-entry-glyph { color: var(--vscode-descriptionForeground); }
+
+/* Done items stay legible but stop competing with the work still open. */
+.plan-completed .plan-entry-text {
+  color: var(--vscode-descriptionForeground);
+}
+
+.plan-in_progress .plan-entry-text {
+  font-weight: 600;
+}
+
+.plan-superseded {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+}
+
 /* Session header metric strip (D10). */
 
 .session-metrics {

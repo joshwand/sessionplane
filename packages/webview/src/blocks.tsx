@@ -1,7 +1,7 @@
 // Per-item renderers. Everything collapsible is a <details>, styled natively,
 // keyboard-accessible for free.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import {
   formatChainSummary,
@@ -22,7 +22,8 @@ import {
   useDelegation,
   type DelegationStats,
 } from './delegation.js';
-import { chainStatus, summarizeItems, type ToolItem } from './folds.js';
+import { chainStatus, openTodoIds, summarizeItems, type ToolItem } from './folds.js';
+import { PlanCard } from './PlanCard.js';
 import { firstLine, primaryArg, truncateMiddle, SUMMARY_ARG_MAX } from './toolText.js';
 import {
   DiffCard,
@@ -84,6 +85,33 @@ function ForkFromHere({
   );
 }
 
+/**
+ * Which checklist cards are current, by item id. Undefined when no provider is
+ * above — a card rendered outside a conversation has nothing that could have
+ * superseded it, so it renders open.
+ *
+ * This rides a context rather than a prop because a checklist can appear at any
+ * depth, including inside a subagent card, and every level in between would
+ * otherwise have to forward a value it has no use for.
+ */
+const OpenTodosContext = createContext<ReadonlySet<string> | undefined>(undefined);
+
+export function OpenTodosProvider({
+  value,
+  children,
+}: {
+  value: ReadonlySet<string>;
+  children: ReactNode;
+}): JSX.Element {
+  return <OpenTodosContext.Provider value={value}>{children}</OpenTodosContext.Provider>;
+}
+
+function TodoView({ item }: { item: Extract<ChatItem, { kind: 'todo' }> }): JSX.Element | null {
+  const openTodos = useContext(OpenTodosContext);
+  const open = openTodos === undefined || openTodos.has(item.id);
+  return <PlanCard entries={item.entries} open={open} />;
+}
+
 export function ChatItemView({
   item,
   nested,
@@ -119,6 +147,8 @@ export function ChatItemView({
           <div className="thinking-body">{item.text}</div>
         </details>
       );
+    case 'todo':
+      return <TodoView item={item} />;
     case 'tool':
       return <ToolView item={item} />;
     case 'subagent':
@@ -490,6 +520,7 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   const running = task?.state === 'running';
   const stopError = task === undefined ? undefined : delegation.taskErrors?.[task.taskId];
   const children = fetchedReady?.items ?? item.items;
+  const openTodos = useMemo(() => openTodoIds(children), [children]);
   // Two different truncations can apply to one panel, and they are different
   // facts: the daemon's says the payload itself is missing the beginning of
   // the conversation, this view's says the payload holds more records than it
@@ -584,17 +615,23 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
         {fetched?.status === 'error' && (
           <div className="delegation-error">{fetched.message}</div>
         )}
-        <div className="subagent-body subagent-scroll" ref={scrollRef}>
-          {notice !== undefined && <ChatItemView item={notice} nested />}
-          {shown.length < body.length && (
-            <div className="delegation-note body-truncated">
-              Showing the last {shown.length} of {body.length} records in this transcript.
-            </div>
-          )}
-          {shown.map((child) => (
-            <ChatItemView key={child.id} item={child} nested />
-          ))}
-        </div>
+        {/* The panel scopes its own checklist state. A subagent's chain can
+            come from a sidecar fetched on demand, which never joins the parent
+            conversation's item list, so a set derived up there would not name
+            these cards at all and every one of them would draw as superseded. */}
+        <OpenTodosProvider value={openTodos}>
+          <div className="subagent-body subagent-scroll" ref={scrollRef}>
+            {notice !== undefined && <ChatItemView item={notice} nested />}
+            {shown.length < body.length && (
+              <div className="delegation-note body-truncated">
+                Showing the last {shown.length} of {body.length} records in this transcript.
+              </div>
+            )}
+            {shown.map((child) => (
+              <ChatItemView key={child.id} item={child} nested />
+            ))}
+          </div>
+        </OpenTodosProvider>
       </div>
     </details>
   );

@@ -2,13 +2,16 @@
 // units the webview consumes. The same reducer serves cold transcript loads and
 // (later) live SDK streams, so rendering is identical in both paths.
 
-import type {
-  ChatAttachment,
-  ChatAttachmentElision,
-  ChatItem,
-  DiffHunk,
-  ToolFileView,
-  ToolResultView,
+import {
+  TODO_WRITE_TOOL,
+  type ChatAttachment,
+  type ChatAttachmentElision,
+  type ChatItem,
+  type DiffHunk,
+  type TodoEntry,
+  type TodoStatus,
+  type ToolFileView,
+  type ToolResultView,
 } from '@vsagent/protocol';
 
 import type { RawContentBlock, RawToolUseResult } from './raw.js';
@@ -224,6 +227,21 @@ function reduceAssistant(
       case 'tool_use': {
         const toolUseId = typeof block.id === 'string' ? block.id : id;
         const name = typeof block.name === 'string' ? block.name : 'unknown-tool';
+        if (name === TODO_WRITE_TOOL) {
+          const entries = parseTodoEntries(block.input);
+          // A call whose input does not parse falls through to the generic
+          // tool item rather than vanishing: whatever the substrate sent is
+          // then still readable as raw JSON in the transcript.
+          if (entries !== undefined) {
+            // A call that clears the checklist is emitted too, empty. Dropping
+            // it would leave the revision before it as the newest item in the
+            // chain, so the view would go on presenting a list the substrate
+            // has thrown away as the current plan. The card draws a cleared
+            // list as one line rather than as an empty box.
+            items.push(withTimestamp({ kind: 'todo', id: toolUseId, entries }, timestamp));
+            break;
+          }
+        }
         const subagent = options.subagents?.get(toolUseId);
         if (subagent !== undefined) {
           const item: Extract<ChatItem, { kind: 'subagent' }> = {
@@ -259,6 +277,42 @@ function reduceAssistant(
         break;
     }
   }
+}
+
+const TODO_STATUSES: readonly TodoStatus[] = ['pending', 'in_progress', 'completed'];
+
+/**
+ * The checklist carried by a TodoWrite call, or undefined when the input is
+ * not one.
+ *
+ * All-or-nothing on purpose: a single unreadable entry rejects the whole call
+ * rather than dropping that entry, because a card is a count as much as a list
+ * and "3 of 9 done" over a list the tool wrote with ten items is a wrong
+ * number stated confidently. Rejecting instead falls back to the raw tool row,
+ * where every entry is still legible.
+ */
+export function parseTodoEntries(input: unknown): TodoEntry[] | undefined {
+  if (typeof input !== 'object' || input === null) return undefined;
+  const todos = (input as { todos?: unknown }).todos;
+  if (!Array.isArray(todos)) return undefined;
+
+  const entries: TodoEntry[] = [];
+  for (const raw of todos) {
+    if (typeof raw !== 'object' || raw === null) return undefined;
+    const { content, status, activeForm } = raw as {
+      content?: unknown;
+      status?: unknown;
+      activeForm?: unknown;
+    };
+    if (typeof content !== 'string' || content.length === 0) return undefined;
+    if (typeof status !== 'string' || !TODO_STATUSES.includes(status as TodoStatus)) {
+      return undefined;
+    }
+    const entry: TodoEntry = { content, status: status as TodoStatus };
+    if (typeof activeForm === 'string' && activeForm.length > 0) entry.activeForm = activeForm;
+    entries.push(entry);
+  }
+  return entries;
 }
 
 function reduceUser(

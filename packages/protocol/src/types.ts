@@ -310,6 +310,68 @@ export interface ChatAttachment {
   elided?: ChatAttachmentElision;
 }
 
+/**
+ * The tool the substrate calls to publish its working checklist. Its input is
+ * the whole list, not a delta, so each call restates every entry.
+ */
+export const TODO_WRITE_TOOL = 'TodoWrite';
+
+/**
+ * The three states a checklist entry can be in, spelled as the tool spells
+ * them. The wire vocabulary is kept verbatim rather than renamed to the
+ * view's words, so a reader comparing a rendered card against the raw
+ * transcript sees the same three tokens in both places.
+ */
+export type TodoStatus = 'pending' | 'in_progress' | 'completed';
+
+/** One entry of the checklist. */
+export interface TodoEntry {
+  /** The work item in imperative form, e.g. "Add the reducer test". */
+  content: string;
+  status: TodoStatus;
+  /**
+   * Present-progressive wording for the same item, e.g. "Adding the reducer
+   * test", which reads better while that item is the one in progress.
+   *
+   * Optional because it is not universal: the current tool schema requires it
+   * and every entry in the local corpus carries it, but an older schema
+   * (`content`/`id`/`priority`/`status`) is still present in stored todo
+   * state, so a transcript written by that version has entries without it.
+   * A card with no `activeForm` falls back to `content`.
+   */
+  activeForm?: string;
+}
+
+/** How a checklist stands: the three state counts plus their total. */
+export interface TodoProgress {
+  done: number;
+  inProgress: number;
+  notStarted: number;
+  total: number;
+}
+
+/**
+ * Count a checklist by state. Shared rather than recomputed per view so the
+ * card's glyph counts and its "M of N done" line can never disagree, and so a
+ * status derived elsewhere counts the same way.
+ */
+export function todoProgress(entries: readonly TodoEntry[]): TodoProgress {
+  let done = 0;
+  let inProgress = 0;
+  let notStarted = 0;
+  for (const entry of entries) {
+    if (entry.status === 'completed') done += 1;
+    else if (entry.status === 'in_progress') inProgress += 1;
+    else notStarted += 1;
+  }
+  return { done, inProgress, notStarted, total: entries.length };
+}
+
+/** The count a checklist leads with, e.g. "3 of 8 done". */
+export function formatTodoProgress(progress: TodoProgress): string {
+  return `${progress.done} of ${progress.total} done`;
+}
+
 export type ChatItem =
   | {
       kind: 'user';
@@ -356,6 +418,22 @@ export type ChatItem =
       items: ChatItem[];
       /** Rollup of `items`, so a collapsed row needs no second pass. */
       summary?: ChainSummary;
+      timestamp?: string;
+    }
+  | {
+      kind: 'todo';
+      id: string; // toolUseId of the TodoWrite call
+      /** The whole checklist as of this call, in the order the tool gave it. */
+      entries: TodoEntry[];
+      /**
+       * Whether a later call has restated the list is deliberately NOT a field
+       * here. Each call carries the full checklist, so the transcript holds one
+       * of these per revision and only the newest should render open — but
+       * which one is newest depends on the whole loaded conversation, and a
+       * backward page is reduced by its own reducer that cannot see the window
+       * below it. A flag written at reduce time would claim two cards were
+       * current after a page loads. The view derives it instead.
+       */
       timestamp?: string;
     }
   | { kind: 'compaction'; id: string; summary: string; timestamp?: string }

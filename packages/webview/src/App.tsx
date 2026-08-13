@@ -22,9 +22,9 @@ import {
   type PendingAttachment,
 } from './attachments.js';
 import { BlockingBar } from './BlockingBar.js';
-import { ChatItemView, ToolChainView } from './blocks.js';
+import { ChatItemView, OpenTodosProvider, ToolChainView } from './blocks.js';
 import { DelegationProvider, type SubagentTranscript } from './delegation.js';
-import { groupRows } from './folds.js';
+import { groupRows, openTodoIds } from './folds.js';
 import { StatusLine } from './StatusLine.js';
 import {
   IDLE_STATUS_LINE,
@@ -392,6 +392,10 @@ export function App(): JSX.Element {
   // Runs of tool calls are one row rather than one row per call (D7), so the
   // list is virtualized over folded rows and not over raw items.
   const rows = useMemo(() => groupRows(items, pageSeams), [items, pageSeams]);
+  // Which checklist card is the current one moves as the turn writes new ones
+  // and as backward pages arrive, so it is recomputed from the loaded items
+  // rather than carried on them.
+  const openTodos = useMemo(() => openTodoIds(items), [items]);
   const rowCount = rows.length + (live !== undefined ? 1 : 0);
   // Offset of the virtualized list within the scroller's content: the
   // load-earlier row above it shifts the list origin, and without a matching
@@ -557,33 +561,35 @@ export function App(): JSX.Element {
             },
           }}
         >
-          <div
-            className="virtual-space"
-            ref={virtualSpaceRef}
-            style={{ height: totalSize + LIST_BOTTOM_GAP_PX }}
-          >
-            {virtualizer.getVirtualItems().map((virtualRow) => {
-              const isLive = virtualRow.index >= rows.length;
-              const row = isLive ? undefined : rows[virtualRow.index];
-              return (
-                <div
-                  key={virtualRow.key}
-                  data-index={virtualRow.index}
-                  ref={virtualizer.measureElement}
-                  className="virtual-row"
-                  style={{ transform: `translateY(${virtualRow.start - listScrollMargin}px)` }}
-                >
-                  {isLive ? (
-                    <LiveItem live={live} />
-                  ) : row === undefined ? null : row.kind === 'item' ? (
-                    <ChatItemView item={row.item} />
-                  ) : (
-                    <ToolChainView items={row.items} />
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <OpenTodosProvider value={openTodos}>
+            <div
+              className="virtual-space"
+              ref={virtualSpaceRef}
+              style={{ height: totalSize + LIST_BOTTOM_GAP_PX }}
+            >
+              {virtualizer.getVirtualItems().map((virtualRow) => {
+                const isLive = virtualRow.index >= rows.length;
+                const row = isLive ? undefined : rows[virtualRow.index];
+                return (
+                  <div
+                    key={virtualRow.key}
+                    data-index={virtualRow.index}
+                    ref={virtualizer.measureElement}
+                    className="virtual-row"
+                    style={{ transform: `translateY(${virtualRow.start - listScrollMargin}px)` }}
+                  >
+                    {isLive ? (
+                      <LiveItem live={live} />
+                    ) : row === undefined ? null : row.kind === 'item' ? (
+                      <ChatItemView item={row.item} />
+                    ) : (
+                      <ToolChainView items={row.items} />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </OpenTodosProvider>
           <StatusLine state={statusLine} />
         </DelegationProvider>
       </div>

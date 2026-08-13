@@ -30,6 +30,19 @@ const CHAINS: Record<string, ChatItem[]> = {
     tool('t1', { timestamp: at(0), completedAt: at(4) }),
     tool('t2', { timestamp: at(5), completedAt: at(9) }),
   ],
+  'a run with a checklist call in it': [
+    tool('t1', { timestamp: at(0), completedAt: at(4) }),
+    {
+      kind: 'todo',
+      id: 'toolu_todo',
+      timestamp: at(5),
+      entries: [
+        { content: 'read the reducer', status: 'completed', activeForm: 'reading the reducer' },
+        { content: 'write the card', status: 'in_progress', activeForm: 'writing the card' },
+      ],
+    },
+    tool('t2', { timestamp: at(6), completedAt: at(9) }),
+  ],
   'a run ending in a long command': [
     tool('t1', { timestamp: at(0), completedAt: at(1) }),
     tool('t2', { timestamp: at(2), completedAt: at(600) }),

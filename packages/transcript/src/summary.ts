@@ -3,7 +3,7 @@
 // already owns the chain, so this runs where the records are rather than
 // making every client re-walk the items it was just sent.
 
-import type { ChainSummary, ChatItem } from '@vsagent/protocol';
+import { TODO_WRITE_TOOL, type ChainSummary, type ChatItem } from '@vsagent/protocol';
 
 /**
  * Summarize a chain of reduced items — a subagent's conversation, or a run of
@@ -71,6 +71,17 @@ export function summarizeChain(items: readonly ChatItem[]): ChainSummary {
       if (filePath !== undefined) files.add(filePath);
       if (item.status === 'error') sawError = true;
       else if (item.status === 'pending') sawPending = true;
+    } else if (item.kind === 'todo') {
+      // A checklist call is still a tool call. The substrate's own counter
+      // (`usage.tool_uses`, which is what a live subagent row reads) includes
+      // it, so a chain summarized from the transcript has to include it too:
+      // otherwise the same subagent reports one step count while its task row
+      // is live and a smaller one once the summary takes over.
+      stepCount += 1;
+      if (!seenNames.has(TODO_WRITE_TOOL)) {
+        seenNames.add(TODO_WRITE_TOOL);
+        toolNames.push(TODO_WRITE_TOOL);
+      }
     } else if (item.kind === 'subagent') {
       stepCount += 1;
       const name = item.agentType.length > 0 ? item.agentType : 'agent';
