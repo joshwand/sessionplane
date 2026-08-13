@@ -1,0 +1,199 @@
+// The delegation surface as the real App wires it: folded rows in the
+// virtualized list, the status line at the tail, and the host messages the
+// expanded subagent panel exchanges.
+
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+
+import type { ChatItem, Session } from '@vsagent/protocol';
+
+import { App } from '../src/App.js';
+import type { HostMessage, ViewMessage } from '../src/bridge.js';
+
+const posted: ViewMessage[] = [];
+
+beforeAll(() => {
+  (globalThis as Record<string, unknown>)['acquireVsCodeApi'] = () => ({
+    postMessage: (message: ViewMessage) => posted.push(message),
+  });
+  (globalThis as Record<string, unknown>)['ResizeObserver'] ??= class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  };
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get: () => 600,
+  });
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+    configurable: true,
+    get: () => 800,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  posted.length = 0;
+});
+
+const session: Session = {
+  sessionId: 's1',
+  project: { rootPath: '/Users/test/alpha', name: 'alpha' },
+  title: 'Delegation test',
+  status: 'idle',
+  liveness: 'cold',
+  lastActivityAt: '2026-08-01T00:00:00.000Z',
+  transcriptPath: '/tmp/s1.jsonl',
+};
+
+function dispatch(message: HostMessage): void {
+  act(() => {
+    window.dispatchEvent(new MessageEvent('message', { data: message }));
+  });
+}
+
+function tool(id: string, name: string, command: string): ChatItem {
+  return { kind: 'tool', id, name, input: { command }, status: 'ok' };
+}
+
+describe('delegation in the transcript', () => {
+  it('folds a run of tool calls into one row of the list', () => {
+    const { container } = render(<App />);
+    dispatch({
+      type: 'snapshot',
+      session,
+      items: [
+        { kind: 'user', id: 'u1', text: 'go' },
+        tool('t1', 'Bash', 'ls'),
+        tool('t2', 'Bash', 'pwd'),
+        tool('t3', 'Bash', 'whoami'),
+      ],
+    });
+    // Four items, two rows: the prompt and the folded run.
+    expect(container.querySelectorAll('.virtual-row').length).toBe(2);
+    const chain = container.querySelector('details.tool-chain');
+    expect(chain).not.toBeNull();
+    expect(chain?.querySelector('.chain-metrics')?.textContent).toBe('3 steps · Bash');
+  });
+
+  it('runs the whole subagent round trip through the host bridge', () => {
+    const { container } = render(<App />);
+    const subagentItem: ChatItem = {
+      kind: 'subagent',
+      id: 'toolu_task',
+      agentId: 'agent-1',
+      agentType: 'Explore',
+      description: 'Explored the transcript protocol',
+      status: 'ok',
+      items: [],
+      summary: { stepCount: 11, toolNames: ['grep', 'read'], elapsedMs: 14_000, status: 'ok' },
+    };
+    dispatch({ type: 'snapshot', session, items: [subagentItem] });
+    expect(container.querySelector('.chain-metrics')?.textContent).toBe(
+      '11 steps · 14s · grep, read',
+    );
+
+    const open = container.querySelector<HTMLButtonElement>('.delegation-control.open-transcript');
+    if (open === null) throw new Error('open transcript not rendered');
+    fireEvent.click(open);
+    expect(posted).toContainEqual({ type: 'loadSubagentTranscript', agentId: 'agent-1' });
+    expect(container.querySelector('.delegation-note')?.textContent).toBe('Reading transcript…');
+
+    dispatch({
+      type: 'subagentTranscript',
+      agentId: 'agent-1',
+      items: [{ kind: 'assistant-text', id: 'x1', text: 'the sidecar body' }],
+      summary: { stepCount: 11, toolNames: ['grep', 'read'], filesTouched: 5, status: 'ok' },
+    });
+    expect(container.querySelector('.subagent-scroll')?.textContent).toContain('the sidecar body');
+    const stats = [...container.querySelectorAll('.stat')].map((el) => el.textContent);
+    expect(stats).toContain('5 files read/edited');
+  });
+
+  it('cancels a live subagent by its task id and reports a refusal', () => {
+    const { container } = render(<App />);
+    const live: Session = {
+      ...session,
+      status: 'running',
+      liveness: 'attached',
+      tasks: [
+        {
+          taskId: 'agent-1',
+          kind: 'subagent',
+          label: 'Explored the transcript protocol',
+          state: 'running',
+          stepCount: 4,
+        },
+      ],
+    };
+    dispatch({
+      type: 'snapshot',
+      session: live,
+      items: [
+        {
+          kind: 'subagent',
+          id: 'toolu_task',
+          agentId: 'agent-1',
+          agentType: 'Explore',
+          description: 'Explored the transcript protocol',
+          status: 'pending',
+          items: [],
+        },
+      ],
+    });
+    const cancel = container.querySelector<HTMLButtonElement>('.delegation-control.cancel');
+    if (cancel === null) throw new Error('cancel not rendered');
+    fireEvent.click(cancel);
+    expect(posted).toContainEqual({ type: 'stopTask', taskId: 'agent-1' });
+
+    dispatch({
+      type: 'taskStopFailed',
+      taskId: 'agent-1',
+      message: 'That task already finished.',
+    });
+    expect(container.querySelector('.delegation-error')?.textContent).toBe(
+      'That task already finished.',
+    );
+    expect(
+      container.querySelector<HTMLButtonElement>('.delegation-control.cancel')?.disabled,
+    ).toBe(false);
+  });
+
+  it('shows the status line only while a turn is running, naming the live operation', () => {
+    const { container } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [] });
+    expect(container.querySelector('.status-line')).toBeNull();
+
+    dispatch({ type: 'session', session: { ...session, status: 'running' } });
+    expect(container.querySelector('.status-operation')?.textContent).toBe('Working');
+
+    dispatch({
+      type: 'append',
+      item: { kind: 'tool', id: 't1', name: 'Bash', input: { command: 'pnpm -r test' }, status: 'pending' },
+    });
+    expect(container.querySelector('.status-operation')?.textContent).toBe('Bash pnpm -r test');
+
+    dispatch({
+      type: 'session',
+      session: {
+        ...session,
+        status: 'running',
+        tasks: [
+          {
+            taskId: 'agent-1',
+            kind: 'subagent',
+            label: 'Explore',
+            state: 'running',
+            detail: 'reading reduce.ts',
+          },
+        ],
+      },
+    });
+    expect(container.querySelector('.status-operation')?.textContent).toBe(
+      'Explore: reading reduce.ts',
+    );
+
+    dispatch({ type: 'session', session: { ...session, status: 'idle' } });
+    expect(container.querySelector('.status-line')).toBeNull();
+  });
+});

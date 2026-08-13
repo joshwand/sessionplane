@@ -1,0 +1,135 @@
+// Grouping and rollup for the delegated fold (D7). A run of tool calls is one
+// row in the transcript rather than one row per call, and both a tool run and
+// a subagent report the same handful of numbers when collapsed.
+//
+// The rollup mirrors what the daemon computes for a subagent chain, because a
+// tool run has no daemon-side chain to summarize: it is a grouping this view
+// invents out of items it already holds. The wording of the numbers is not
+// reinvented here — `formatChainSummary` from the protocol package owns that,
+// so a folded tool run and a folded subagent read identically.
+
+import type { ChainSummary, ChatItem } from '@vsagent/protocol';
+
+export type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
+
+/**
+ * How many consecutive tool calls it takes before they collapse into one fold.
+ * Below this the individual cards say more than a rollup would: a fold over
+ * two calls hides as much as it summarizes.
+ */
+export const MIN_FOLDED_CHAIN_TOOLS = 3;
+
+/** A row of the transcript list: one item, or a folded run of tool calls. */
+export type TranscriptRow =
+  | { kind: 'item'; id: string; item: ChatItem }
+  | { kind: 'tool-chain'; id: string; items: ToolItem[] };
+
+/**
+ * Fold consecutive tool calls into chain rows, leaving everything else as its
+ * own row. A chain's id is its first call's id, so the row keeps its identity
+ * as later calls join it and the virtualizer does not remount the fold under
+ * the reader.
+ */
+export function groupRows(items: readonly ChatItem[]): TranscriptRow[] {
+  const rows: TranscriptRow[] = [];
+  let run: ToolItem[] = [];
+
+  const flush = (): void => {
+    if (run.length >= MIN_FOLDED_CHAIN_TOOLS) {
+      rows.push({ kind: 'tool-chain', id: `chain:${run[0]!.id}`, items: run });
+    } else {
+      for (const tool of run) rows.push({ kind: 'item', id: tool.id, item: tool });
+    }
+    run = [];
+  };
+
+  for (const item of items) {
+    if (item.kind === 'tool') {
+      run.push(item);
+      continue;
+    }
+    flush();
+    rows.push({ kind: 'item', id: item.id, item });
+  }
+  flush();
+  return rows;
+}
+
+/**
+ * Roll a chain of items up into the numbers a collapsed row shows. Steps are
+ * tool calls and subagent spawns — the work done — while assistant text and
+ * thinking are not steps.
+ *
+ * Duration spans the earliest to the latest time any record in the chain
+ * carries, and a tool's call and its return are two such records, so a chain
+ * ending in a long command is measured to when that command returned rather
+ * than to when it started. A chain whose items carry no timestamps reports no
+ * duration rather than zero.
+ */
+export function summarizeItems(items: readonly ChatItem[]): ChainSummary {
+  let stepCount = 0;
+  const toolNames: string[] = [];
+  const seenNames = new Set<string>();
+  const files = new Set<string>();
+  let sawError = false;
+  let sawPending = false;
+  let earliest: number | undefined;
+  let latest: number | undefined;
+  let timestamps = 0;
+
+  const note = (value: string | undefined): void => {
+    if (value === undefined) return;
+    const at = Date.parse(value);
+    if (!Number.isFinite(at)) return;
+    timestamps += 1;
+    if (earliest === undefined || at < earliest) earliest = at;
+    if (latest === undefined || at > latest) latest = at;
+  };
+
+  for (const item of items) {
+    note(item.timestamp);
+    if (item.kind === 'tool') {
+      note(item.completedAt);
+      stepCount += 1;
+      if (!seenNames.has(item.name)) {
+        seenNames.add(item.name);
+        toolNames.push(item.name);
+      }
+      const filePath = item.file?.filePath;
+      if (filePath !== undefined) files.add(filePath);
+      if (item.status === 'error') sawError = true;
+      else if (item.status === 'pending') sawPending = true;
+    } else if (item.kind === 'subagent') {
+      stepCount += 1;
+      // A reader recognizes 'Explore', not the 'Agent'/'Task' tool behind it.
+      const name = item.agentType.length > 0 ? item.agentType : 'agent';
+      if (!seenNames.has(name)) {
+        seenNames.add(name);
+        toolNames.push(name);
+      }
+      if (item.status === 'error') sawError = true;
+      else if (item.status === 'pending') sawPending = true;
+    }
+  }
+
+  const summary: ChainSummary = {
+    stepCount,
+    toolNames,
+    status: sawError ? 'error' : sawPending ? 'pending' : 'ok',
+  };
+  if (timestamps >= 2 && earliest !== undefined && latest !== undefined) {
+    summary.elapsedMs = latest - earliest;
+  }
+  if (files.size > 0) summary.filesTouched = files.size;
+  return summary;
+}
+
+/** Worst outcome in a chain, which is how a collapsed row is glyphed. */
+export function chainStatus(items: readonly ToolItem[]): 'pending' | 'ok' | 'error' {
+  let pending = false;
+  for (const item of items) {
+    if (item.status === 'error') return 'error';
+    if (item.status === 'pending') pending = true;
+  }
+  return pending ? 'pending' : 'ok';
+}

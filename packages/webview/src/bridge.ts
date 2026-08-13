@@ -1,6 +1,6 @@
 // Typed postMessage bridge between the webview and the extension host.
 
-import type { ChatItem, Session } from '@vsagent/protocol';
+import type { ChainSummary, ChatItem, Session } from '@vsagent/protocol';
 
 export interface CommandInfo {
   name: string;
@@ -59,6 +59,15 @@ export type HostMessage =
     }
   /** getSettings failed; the panel should show this instead of staying on the loading placeholder. */
   | { type: 'settingsError'; message: string }
+  /** A subagent's sidecar transcript, answering loadSubagentTranscript. */
+  | { type: 'subagentTranscript'; agentId: string; items: ChatItem[]; summary: ChainSummary }
+  /** The sidecar read failed; the row that asked for it shows this. */
+  | { type: 'subagentTranscriptError'; agentId: string; message: string }
+  /**
+   * A stopTask the daemon refused. The row re-arms its Cancel and explains,
+   * rather than leaving a disabled button that will never settle.
+   */
+  | { type: 'taskStopFailed'; taskId: string; message: string }
   | { type: 'error'; message: string };
 
 /** Webview -> host. */
@@ -84,7 +93,15 @@ export type ViewMessage =
   /** Branch the session at this transcript message uuid (inclusive). */
   | { type: 'forkFrom'; atUuid: string }
   /** Fetch the page of transcript items before this byte-offset cursor. */
-  | { type: 'loadEarlier'; cursor: string };
+  | { type: 'loadEarlier'; cursor: string }
+  /**
+   * Read a subagent's sidecar transcript, addressed by the agentId that is
+   * also its live task id. Read-only: a sidecar carries the parent session's
+   * id, so there is no session behind it to open.
+   */
+  | { type: 'loadSubagentTranscript'; agentId: string }
+  /** Stop one delegated task, leaving the rest of the turn running. */
+  | { type: 'stopTask'; taskId: string };
 
 interface VsCodeApi {
   postMessage(message: ViewMessage): void;

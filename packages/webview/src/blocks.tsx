@@ -1,12 +1,21 @@
 // Per-item renderers. Everything collapsible is a <details>, styled natively,
 // keyboard-accessible for free.
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
-import type { ChatItem, ToolResultView } from '@vsagent/protocol';
+import { formatChainSummary, formatDuration, type ChatItem, type ToolResultView } from '@vsagent/protocol';
 
 import { Markdown } from './markdown.js';
 import { vscodeApi } from './bridge.js';
+import {
+  blocksParentReply,
+  delegationStats,
+  findTask,
+  useDelegation,
+  type DelegationStats,
+} from './delegation.js';
+import { chainStatus, summarizeItems, type ToolItem } from './folds.js';
+import { firstLine, primaryArg, truncateMiddle, SUMMARY_ARG_MAX } from './toolText.js';
 import {
   DiffCard,
   TestResultCard,
@@ -134,29 +143,6 @@ function statusGlyph(status: 'pending' | 'ok' | 'error'): string {
   return status === 'pending' ? '◌' : status === 'ok' ? '●' : '✕';
 }
 
-function primaryArg(name: string, input: unknown): string {
-  if (typeof input !== 'object' || input === null) return '';
-  const obj = input as Record<string, unknown>;
-  const candidates: Record<string, string[]> = {
-    Bash: ['command'],
-    Read: ['file_path'],
-    Write: ['file_path'],
-    Edit: ['file_path'],
-    Glob: ['pattern'],
-    Grep: ['pattern'],
-    WebFetch: ['url'],
-    WebSearch: ['query'],
-    Task: ['description'],
-    Agent: ['description'],
-    Skill: ['skill'],
-  };
-  for (const key of candidates[name] ?? ['file_path', 'command', 'pattern', 'description', 'query']) {
-    const value = obj[key];
-    if (typeof value === 'string') return value;
-  }
-  return '';
-}
-
 /**
  * Everything the tool printed, in the order the reducer recorded it. The error
  * path carries its output in `text` (opening with the CLI's "Exit code N"
@@ -207,7 +193,7 @@ function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.
       <summary>
         <span className={`glyph status-${item.status}`}>{statusGlyph(item.status)}</span>
         <span className="tool-name">{item.name}</span>
-        {arg.length > 0 && <span className="tool-arg">{truncateMiddle(arg, 90)}</span>}
+        {arg.length > 0 && <span className="tool-arg">{truncateMiddle(arg, SUMMARY_ARG_MAX)}</span>}
         {hasDiff && <span className="summary-badge diff-stat">{diffStatText(diffTotals(patch))}</span>}
         {testOutcome !== undefined && (
           // The badge exists so the fold's verdict is legible closed, so it
@@ -286,31 +272,194 @@ function renderInput(item: Extract<ChatItem, { kind: 'tool' }>): JSX.Element | n
   return <pre className="tool-input">{json}</pre>;
 }
 
+/** Explains where a stat strip's numbers came from, on every stat in it. */
+const LIVE_STATS_TITLE = 'Reported by the running task, and still growing.';
+const COLD_STATS_TITLE = 'Counted from the subagent transcript.';
+
+const BLOCKING_NOTE = 'Parent resumes when this returns';
+const BLOCKING_TAG = 'blocks the reply';
+const BLOCKING_TITLE =
+  'This call has not returned yet, so the reply that made it is waiting on it.';
+
+const OPEN_TRANSCRIPT_TITLE =
+  'Read this subagent’s own transcript. Read-only: its records carry the ' +
+  'parent session’s id, so there is no session behind it to resume.';
+const FOLLOW_TITLE = 'Keep this panel scrolled to the newest line as the subagent works.';
+const CANCEL_TITLE = 'Stop this subagent. The rest of the turn keeps running.';
+
+/** The stat strip of the expanded subagent panel (D9). */
+function StatStrip({ stats }: { stats: DelegationStats }): JSX.Element | null {
+  const title = stats.source === 'live' ? LIVE_STATS_TITLE : COLD_STATS_TITLE;
+  const cells: JSX.Element[] = [];
+  if (stats.steps !== undefined) {
+    cells.push(
+      <span className="stat" key="steps" title={title}>
+        {stats.steps} {stats.steps === 1 ? 'step' : 'steps'}
+      </span>,
+    );
+  }
+  if (stats.tokens !== undefined) {
+    cells.push(
+      <span className="stat" key="tokens" title={title}>
+        {stats.tokens.toLocaleString()} tokens
+      </span>,
+    );
+  }
+  if (stats.filesTouched !== undefined) {
+    cells.push(
+      <span className="stat" key="files" title={COLD_STATS_TITLE}>
+        {stats.filesTouched} {stats.filesTouched === 1 ? 'file' : 'files'} read/edited
+      </span>,
+    );
+  }
+  if (stats.elapsedMs !== undefined) {
+    cells.push(
+      <span className="stat" key="elapsed" title={title}>
+        {formatDuration(stats.elapsedMs)}
+      </span>,
+    );
+  }
+  if (cells.length === 0) return null;
+  return <div className="stat-strip">{cells}</div>;
+}
+
+/**
+ * A subagent, collapsed to the one line D7 asks for and expanded to the panel
+ * D9 asks for. The lead is the subagent's own description; the numbers beside
+ * it are worded by the protocol's formatter, so this row and the daemon say
+ * them the same way.
+ */
 function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> }): JSX.Element {
+  const delegation = useDelegation();
+  const [stopRequested, setStopRequested] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [following, setFollowing] = useState(false);
+
+  const task = findTask(item, delegation.tasks);
+  const fetched = item.agentId === undefined ? undefined : delegation.transcripts[item.agentId];
+  const fetchedReady = fetched?.status === 'ready' ? fetched : undefined;
+  const stats = delegationStats(item, task, fetchedReady?.summary);
+  const summary = fetchedReady?.summary ?? item.summary ?? summarizeItems(item.items);
+  const metrics = formatChainSummary(summary);
+  const lead = item.description.length > 0 ? item.description : item.agentType;
+  const blocking = blocksParentReply(item, delegation.running);
+  const running = task?.state === 'running';
+  const stopError = task === undefined ? undefined : delegation.taskErrors?.[task.taskId];
+  const children = fetchedReady?.items ?? item.items;
+
+  // Following means the panel tracks its own newest line as the subagent
+  // works; it is a per-panel choice, so it lives here rather than in the
+  // shared scroll state of the transcript.
+  useEffect(() => {
+    if (!following) return;
+    const el = scrollRef.current;
+    if (el !== null) el.scrollTop = el.scrollHeight;
+  }, [following, children.length]);
+
   return (
     <details className={`item subagent subagent-${item.status}`}>
       <summary>
         <span className={`glyph status-${item.status}`}>{statusGlyph(item.status)}</span>
-        <span className="tool-name">{item.agentType}</span>
-        <span className="tool-arg">{item.description}</span>
+        <span className="tool-name">{truncateMiddle(lead, SUMMARY_ARG_MAX)}</span>
+        {metrics.length > 0 && <span className="chain-metrics">{metrics}</span>}
+        <span className="agent-type">{item.agentType}</span>
         {item.model !== undefined && <span className="model-tag">{item.model}</span>}
+        {blocking && (
+          <span className="blocking-tag" title={BLOCKING_TITLE}>
+            {BLOCKING_TAG}
+          </span>
+        )}
       </summary>
-      <div className="subagent-body">
-        {item.items.map((child) => (
-          <ChatItemView key={child.id} item={child} nested />
-        ))}
+      <div className="subagent-panel">
+        <StatStrip stats={stats} />
+        <div className="delegation-controls">
+          {running && (
+            <button
+              type="button"
+              className={`delegation-control follow${following ? ' following' : ''}`}
+              title={FOLLOW_TITLE}
+              onClick={() => setFollowing((on) => !on)}
+            >
+              {following ? 'Following output' : 'Follow output'}
+            </button>
+          )}
+          {running && task !== undefined && (
+            <button
+              type="button"
+              className="delegation-control cancel"
+              title={CANCEL_TITLE}
+              disabled={stopRequested && stopError === undefined}
+              onClick={() => {
+                setStopRequested(true);
+                delegation.stopTask(task.taskId);
+              }}
+            >
+              {stopRequested && stopError === undefined ? 'Cancelling…' : 'Cancel'}
+            </button>
+          )}
+          {item.agentId !== undefined && fetched === undefined && (
+            <button
+              type="button"
+              className="delegation-control open-transcript"
+              title={OPEN_TRANSCRIPT_TITLE}
+              onClick={() => delegation.requestTranscript(item.agentId!)}
+            >
+              Open transcript
+            </button>
+          )}
+          {fetched?.status === 'loading' && (
+            <span className="delegation-note">Reading transcript…</span>
+          )}
+        </div>
+        {blocking && <div className="delegation-note blocking-note">{BLOCKING_NOTE}</div>}
+        {stopError !== undefined && <div className="delegation-error">{stopError}</div>}
+        {fetched?.status === 'error' && (
+          <div className="delegation-error">{fetched.message}</div>
+        )}
+        <div className="subagent-body subagent-scroll" ref={scrollRef}>
+          {children.map((child) => (
+            <ChatItemView key={child.id} item={child} nested />
+          ))}
+        </div>
       </div>
     </details>
   );
 }
 
-function firstLine(text: string): string {
-  return truncateMiddle(text.split('\n', 1)[0] ?? '', 100);
-}
-
-function truncateMiddle(text: string, max: number): string {
-  if (text.length <= max) return text;
-  return `${text.slice(0, max - 20)} … ${text.slice(-15)}`;
+/**
+ * A run of consecutive tool calls, folded into one row (D7). The lead is the
+ * first call in the run, which is what the reader saw the turn start doing;
+ * the numbers behind it cover the whole run.
+ *
+ * A run that is still going, or that contains a failure, opens by default:
+ * folding live work out of sight hides the thing the reader is waiting on,
+ * and folding a failure hides the thing they need.
+ */
+export function ToolChainView({ items }: { items: ToolItem[] }): JSX.Element {
+  const summary = useMemo(() => summarizeItems(items), [items]);
+  const status = chainStatus(items);
+  const first = items[0];
+  const lead =
+    first === undefined
+      ? ''
+      : (() => {
+          const arg = primaryArg(first.name, first.input);
+          return arg.length > 0 ? `${first.name} ${arg}` : first.name;
+        })();
+  return (
+    <details className={`item tool-chain tool-chain-${status}`} open={status !== 'ok'}>
+      <summary>
+        <span className={`glyph status-${status}`}>{statusGlyph(status)}</span>
+        <span className="tool-name">{truncateMiddle(lead, SUMMARY_ARG_MAX)}</span>
+        <span className="chain-metrics">{formatChainSummary(summary)}</span>
+      </summary>
+      <div className="tool-chain-body">
+        {items.map((child) => (
+          <ChatItemView key={child.id} item={child} />
+        ))}
+      </div>
+    </details>
+  );
 }
 
 function safeStringify(value: unknown): string {

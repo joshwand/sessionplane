@@ -13,7 +13,16 @@ import {
   type SettingsOverrides,
 } from './bridge.js';
 import { BlockingBar } from './BlockingBar.js';
-import { ChatItemView } from './blocks.js';
+import { ChatItemView, ToolChainView } from './blocks.js';
+import { DelegationProvider, type SubagentTranscript } from './delegation.js';
+import { groupRows } from './folds.js';
+import { StatusLine } from './StatusLine.js';
+import {
+  IDLE_STATUS_LINE,
+  statusLineReduce,
+  type StatusLineEvent,
+  type StatusLineState,
+} from './turnStatus.js';
 import { Composer } from './Composer.js';
 import { ComposerToolbar } from './ComposerToolbar.js';
 import { Markdown } from './markdown.js';
@@ -57,6 +66,12 @@ export function App(): JSX.Element {
   const [prependCount, setPrependCount] = useState(0);
   /** Composer submissions waiting for the current turn to yield. */
   const [queue, setQueue] = useState<QueueState>(EMPTY_QUEUE);
+  /** What the live status line at the transcript tail says (D13). */
+  const [statusLine, setStatusLine] = useState<StatusLineState>(IDLE_STATUS_LINE);
+  /** Sidecar transcripts fetched for expanded subagent panels, by agentId. */
+  const [transcripts, setTranscripts] = useState<Record<string, SubagentTranscript>>({});
+  /** Stops the daemon refused, by taskId, so the row that asked can say so. */
+  const [taskErrors, setTaskErrors] = useState<Record<string, string>>({});
   // The queue machine is driven from the host-message listener and from event
   // handlers, both of which close over stale state; mirrors keep the reductions
   // reading current values.
@@ -67,6 +82,20 @@ export function App(): JSX.Element {
   const stickToBottom = useRef(true);
   /** Scroll metrics captured just before a prepend, consumed by the layout effect. */
   const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number } | undefined>(undefined);
+
+  /** Feeds one event to the status line's machine. */
+  const applyStatusLineEvent = useCallback((event: StatusLineEvent) => {
+    setStatusLine((previous) => statusLineReduce(previous, event));
+  }, []);
+
+  /** Records the session facts the status line reacts to: its turn and its tasks. */
+  const noteSessionForStatusLine = useCallback(
+    (next: Session) => {
+      applyStatusLineEvent({ type: 'status', status: next.status, now: Date.now() });
+      applyStatusLineEvent({ type: 'tasks', tasks: next.tasks });
+    },
+    [applyStatusLineEvent],
+  );
 
   /** Runs one queue reduction and performs the send it releases, if any. */
   const applyQueueEvent = useCallback((event: QueueEvent) => {
@@ -106,6 +135,7 @@ export function App(): JSX.Element {
         case 'snapshot':
           setSession(message.session);
           resetStatus(message.session.status);
+          noteSessionForStatusLine(message.session);
           setItems(message.items);
           setEarlierCursor(message.earlier?.cursor);
           setLoadingEarlier(false);
@@ -135,6 +165,7 @@ export function App(): JSX.Element {
         }
         case 'append':
           setItems((prev) => [...prev, message.item]);
+          applyStatusLineEvent({ type: 'append', item: message.item });
           // An assistant item landing on disk supersedes the live stream view.
           if (message.item.kind === 'assistant-text' || message.item.kind === 'thinking') {
             setLive(undefined);
@@ -142,13 +173,35 @@ export function App(): JSX.Element {
           break;
         case 'replace':
           setItems((prev) => prev.map((i) => (i.id === message.item.id ? message.item : i)));
+          applyStatusLineEvent({ type: 'replace', item: message.item });
           break;
         case 'session':
           setSession(message.session);
           noteStatus(message.session.status);
+          noteSessionForStatusLine(message.session);
           if (message.session.status !== 'running') setLive(undefined);
           break;
+        case 'subagentTranscript':
+          setTranscripts((prev) => ({
+            ...prev,
+            [message.agentId]: {
+              status: 'ready',
+              items: message.items,
+              summary: message.summary,
+            },
+          }));
+          break;
+        case 'subagentTranscriptError':
+          setTranscripts((prev) => ({
+            ...prev,
+            [message.agentId]: { status: 'error', message: message.message },
+          }));
+          break;
+        case 'taskStopFailed':
+          setTaskErrors((prev) => ({ ...prev, [message.taskId]: message.message }));
+          break;
         case 'delta':
+          applyStatusLineEvent({ type: 'delta', channel: message.channel });
           setLive((prev) => {
             const base = prev ?? { text: '', thinking: '' };
             return message.channel === 'text'
@@ -212,9 +265,12 @@ export function App(): JSX.Element {
     });
     vscodeApi().postMessage({ type: 'ready' });
     return dispose;
-  }, [applyQueueEvent, noteStatus, resetStatus]);
+  }, [applyQueueEvent, applyStatusLineEvent, noteSessionForStatusLine, noteStatus, resetStatus]);
 
-  const rowCount = items.length + (live !== undefined ? 1 : 0);
+  // Runs of tool calls are one row rather than one row per call (D7), so the
+  // list is virtualized over folded rows and not over raw items.
+  const rows = useMemo(() => groupRows(items), [items]);
+  const rowCount = rows.length + (live !== undefined ? 1 : 0);
   // Offset of the virtualized list within the scroller's content: the
   // load-earlier row above it shifts the list origin, and without a matching
   // scrollMargin every row-range computation would be off by its height.
@@ -232,22 +288,25 @@ export function App(): JSX.Element {
     estimateSize: () => 80,
     overscan: 12,
     scrollMargin: listScrollMargin,
-    getItemKey: (index) => (index < items.length ? items[index]?.id ?? index : 'live'),
+    getItemKey: (index) => (index < rows.length ? rows[index]?.id ?? index : 'live'),
   });
 
   // The newest loaded edit, which the header's "Changes N" jumps to. Edits
   // hidden in unloaded earlier pages are not reachable, so a session whose
   // loaded window holds none leaves the count as a plain readout.
   const lastChangeIndex = useMemo(() => {
-    for (let i = items.length - 1; i >= 0; i -= 1) {
-      const item = items[i];
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const row = rows[i];
+      if (row === undefined) continue;
       // A subagent row is the jump target for edits made under it: its own
       // items are not rows of this list, so the row that delegated the work is
-      // the nearest thing the transcript can scroll to.
-      if (item !== undefined && editedPaths([item]).size > 0) return i;
+      // the nearest thing the transcript can scroll to. A folded run of tool
+      // calls is the same case: the fold is the row, the calls inside are not.
+      const rowItems = row.kind === 'item' ? [row.item] : row.items;
+      if (editedPaths(rowItems).size > 0) return i;
     }
     return -1;
-  }, [items]);
+  }, [rows]);
   const showLastChange = useCallback(() => {
     if (lastChangeIndex < 0) return;
     // Jumping into history is a deliberate move away from the tail; letting
@@ -275,7 +334,16 @@ export function App(): JSX.Element {
   const totalSize = virtualizer.getTotalSize();
   useEffect(() => {
     if (stickToBottom.current && rowCount > 0) scrollToBottom();
-  }, [rowCount, live?.text.length, live?.thinking.length, totalSize, scrollToBottom]);
+    // The status line sits below the virtualized rows, so its arrival and its
+    // changing text grow the scroller without changing the list's total size.
+  }, [
+    rowCount,
+    live?.text.length,
+    live?.thinking.length,
+    totalSize,
+    statusLine.running,
+    scrollToBottom,
+  ]);
 
   // After a prepend, shift scrollTop by the height the new rows added so the
   // previously visible content does not jump.
@@ -343,31 +411,58 @@ export function App(): JSX.Element {
             </button>
           </div>
         )}
-        <div
-          className="virtual-space"
-          ref={virtualSpaceRef}
-          style={{ height: totalSize + LIST_BOTTOM_GAP_PX }}
+        <DelegationProvider
+          value={{
+            tasks: session?.tasks,
+            running,
+            transcripts,
+            taskErrors,
+            requestTranscript: (agentId) => {
+              setTranscripts((prev) => ({ ...prev, [agentId]: { status: 'loading' } }));
+              vscodeApi().postMessage({ type: 'loadSubagentTranscript', agentId });
+            },
+            stopTask: (taskId) => {
+              // A retry starts from a clean slate: the previous refusal is no
+              // longer what happened to this request.
+              setTaskErrors((prev) => {
+                if (prev[taskId] === undefined) return prev;
+                const next = { ...prev };
+                delete next[taskId];
+                return next;
+              });
+              vscodeApi().postMessage({ type: 'stopTask', taskId });
+            },
+          }}
         >
-          {virtualizer.getVirtualItems().map((row) => {
-            const isLive = row.index >= items.length;
-            const item = isLive ? undefined : items[row.index];
-            return (
-              <div
-                key={row.key}
-                data-index={row.index}
-                ref={virtualizer.measureElement}
-                className="virtual-row"
-                style={{ transform: `translateY(${row.start - listScrollMargin}px)` }}
-              >
-                {isLive ? (
-                  <LiveItem live={live} />
-                ) : item !== undefined ? (
-                  <ChatItemView item={item} />
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
+          <div
+            className="virtual-space"
+            ref={virtualSpaceRef}
+            style={{ height: totalSize + LIST_BOTTOM_GAP_PX }}
+          >
+            {virtualizer.getVirtualItems().map((virtualRow) => {
+              const isLive = virtualRow.index >= rows.length;
+              const row = isLive ? undefined : rows[virtualRow.index];
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  ref={virtualizer.measureElement}
+                  className="virtual-row"
+                  style={{ transform: `translateY(${virtualRow.start - listScrollMargin}px)` }}
+                >
+                  {isLive ? (
+                    <LiveItem live={live} />
+                  ) : row === undefined ? null : row.kind === 'item' ? (
+                    <ChatItemView item={row.item} />
+                  ) : (
+                    <ToolChainView items={row.items} />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <StatusLine state={statusLine} />
+        </DelegationProvider>
       </div>
       <div className="dock" ref={dockRef}>
         <BlockingBar requests={permissions} />

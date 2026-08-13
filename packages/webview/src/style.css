@@ -929,3 +929,123 @@ pre.stderr { color: var(--vscode-errorForeground); }
   color: inherit;
   cursor: pointer;
 }
+
+/* Delegated folds (D7/D9) and the live status line (D13). */
+
+.chain-metrics {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+  flex: none;
+}
+
+.agent-type {
+  font-size: 0.8em;
+  color: var(--vscode-descriptionForeground);
+  flex: none;
+}
+
+.blocking-tag {
+  font-size: 0.8em;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  padding: 0 4px;
+  color: var(--vscode-charts-yellow);
+  flex: none;
+}
+
+.subagent-panel {
+  margin: 4px 0 4px 18px;
+}
+
+.stat-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+  padding: 2px 0;
+}
+
+.delegation-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 0;
+}
+
+.delegation-control {
+  background: none;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  color: var(--vscode-foreground);
+  cursor: pointer;
+  font-size: 0.85em;
+  padding: 1px 6px;
+}
+.delegation-control:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.delegation-control.following {
+  border-color: var(--vscode-focusBorder);
+}
+
+.delegation-note {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.85em;
+}
+
+.delegation-error {
+  color: var(--vscode-errorForeground);
+  font-size: 0.85em;
+  padding: 2px 0;
+}
+
+/* The panel scrolls on its own, so a long subagent run does not push the rest
+   of the turn out of reach. */
+.subagent-scroll {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.tool-chain-body {
+  margin: 4px 0 4px 18px;
+  padding-left: 10px;
+  border-left: 2px solid var(--vscode-panel-border);
+}
+
+.status-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+  padding: 2px 0;
+}
+
+.status-line .spinner {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid var(--vscode-descriptionForeground);
+  border-top-color: transparent;
+  display: inline-block;
+  animation: status-spin 1s linear infinite;
+}
+
+.status-operation {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-elapsed {
+  flex: none;
+}
+
+@keyframes status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
