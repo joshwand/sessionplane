@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
 import type { ChatItem, Session } from '@vsagent/protocol';
@@ -18,6 +18,7 @@ import { Composer } from './Composer.js';
 import { ComposerToolbar } from './ComposerToolbar.js';
 import { Markdown } from './markdown.js';
 import { MessageQueue } from './MessageQueue.js';
+import { SessionHeader } from './SessionHeader.js';
 import { SettingsPanel } from './SettingsPanel.js';
 import { type PermissionRequestState } from './permissions.js';
 import { EMPTY_QUEUE, canRelease, queueReduce, type QueueEvent, type QueueState } from './queue.js';
@@ -234,6 +235,24 @@ export function App(): JSX.Element {
     getItemKey: (index) => (index < items.length ? items[index]?.id ?? index : 'live'),
   });
 
+  // The newest loaded edit, which the header's "Changes N" jumps to. Edits
+  // hidden in unloaded earlier pages are not reachable, so a session whose
+  // loaded window holds none leaves the count as a plain readout.
+  const lastChangeIndex = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i];
+      if (item?.kind === 'tool' && (item.file?.structuredPatch?.length ?? 0) > 0) return i;
+    }
+    return -1;
+  }, [items]);
+  const showLastChange = useCallback(() => {
+    if (lastChangeIndex < 0) return;
+    // Jumping into history is a deliberate move away from the tail; letting
+    // the next appended item re-pin would undo it under the reader.
+    stickToBottom.current = false;
+    virtualizer.scrollToIndex(lastChangeIndex, { align: 'start' });
+  }, [lastChangeIndex, virtualizer]);
+
   const onScroll = useCallback(() => {
     const el = scrollRef.current;
     if (el === null) return;
@@ -298,13 +317,12 @@ export function App(): JSX.Element {
       <header className="header">
         <span className={`status-dot status-${session?.status ?? 'unknown'}`} />
         <span className="title">{session?.title ?? 'Loading…'}</span>
-        <span className="meta">
-          {session?.model !== undefined && <span>{shortModel(session.model)}</span>}
-          {session?.contextUsage !== undefined && (
-            <span>{Math.round(session.contextUsage.usedTokens / 1000)}k ctx</span>
-          )}
-          {session?.gitBranch !== undefined && <span>{session.gitBranch}</span>}
-        </span>
+        <SessionHeader
+          session={session}
+          items={items}
+          hasEarlier={earlierCursor !== undefined}
+          onShowChanges={lastChangeIndex >= 0 ? showLastChange : undefined}
+        />
       </header>
       {error !== undefined && (
         <div className="error-banner">
@@ -437,8 +455,4 @@ function LiveItem({ live }: { live: LiveText | undefined }): JSX.Element | null 
       <span className="live-cursor">▋</span>
     </div>
   );
-}
-
-function shortModel(model: string): string {
-  return model.replace(/^claude-/, '');
 }

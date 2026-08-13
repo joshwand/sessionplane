@@ -270,6 +270,110 @@ pre.stderr { color: var(--vscode-errorForeground); }
   opacity: 0.85;
 }
 
+/* Inline result cards (D12): diff and test-run summaries where the tool ran. */
+
+.result-card {
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  padding: 4px 8px;
+  margin: 4px 0;
+}
+
+.result-card .file-link-row {
+  display: flex;
+  align-items: baseline;
+  overflow: hidden;
+}
+
+.diff-fold > summary,
+.test-output-fold > summary {
+  cursor: pointer;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+  padding: 2px 0;
+}
+
+.diff-stat {
+  font-family: var(--vscode-editor-font-family);
+  white-space: nowrap;
+}
+.diff-added { color: var(--vscode-charts-green); }
+.diff-removed { color: var(--vscode-charts-red); }
+
+.diff-hunk-count { color: var(--vscode-descriptionForeground); }
+
+.summary-badge {
+  flex: none;
+  font-size: 0.9em;
+  margin-left: auto;
+  padding-left: 8px;
+}
+
+.test-card-header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.test-framework {
+  font-weight: 600;
+}
+
+.test-card.test-passed .test-counts { color: var(--vscode-charts-green); }
+.test-card.test-failed .test-counts { color: var(--vscode-charts-red); }
+.test-badge { color: var(--vscode-descriptionForeground); }
+
+.test-duration,
+.test-exit-code {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+}
+
+.test-failures {
+  margin: 4px 0;
+  padding-left: 18px;
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.9em;
+  color: var(--vscode-errorForeground);
+}
+
+.test-failures li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Session header metric strip (D10). */
+
+.session-metrics {
+  align-items: baseline;
+}
+
+.session-metrics .metric-changes {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--vscode-textLink-foreground);
+}
+
+.session-metrics button.metric-changes {
+  cursor: pointer;
+}
+
+.session-metrics button.metric-changes:hover {
+  text-decoration: underline;
+}
+
+.session-metrics .metric-spend {
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
 .composer-toolbar {
   flex: none;
   display: flex;

@@ -1,12 +1,16 @@
 // Per-item renderers. Everything collapsible is a <details>, styled natively,
 // keyboard-accessible for free.
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
-import type { ChatItem, DiffHunk } from '@vsagent/protocol';
+import type { ChatItem, ToolResultView } from '@vsagent/protocol';
 
 import { Markdown } from './markdown.js';
 import { vscodeApi } from './bridge.js';
+import { DiffCard, TestResultCard, diffStatText, diffTotals } from './ResultCards.js';
+import { parseExitCode, parseTestOutput, testCountsText } from './test-output.js';
+
+export { DiffView } from './ResultCards.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -146,20 +150,56 @@ function primaryArg(name: string, input: unknown): string {
   return '';
 }
 
+/**
+ * Everything the tool printed, in the order the reducer recorded it. The error
+ * path carries its output in `text` (opening with the CLI's "Exit code N"
+ * line) while a successful run splits it across stdout and stderr, and a test
+ * runner writes its summary to either stream, so all three are read.
+ */
+export function toolOutputText(result: ToolResultView | undefined): string {
+  if (result === undefined) return '';
+  return [result.stdout, result.stderr, result.text]
+    .filter((part): part is string => part !== undefined && part.length > 0)
+    .join('\n');
+}
+
 function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.Element {
   const arg = primaryArg(item.name, item.input);
   const filePath = item.file?.filePath;
   const patch = item.file?.structuredPatch;
+  const hasDiff = patch !== undefined && patch.length > 0;
+  // Only Bash output is offered to the test parser: the other tools have their
+  // own shapes and nothing to gain from being read as a test run.
+  const output = item.name === 'Bash' ? toolOutputText(item.result) : '';
+  // Scanning the output is cheap but not free, and a virtualized row re-renders
+  // on every scroll tick it stays mounted for.
+  const exitCodeText = item.result?.text;
+  const testOutcome = useMemo(
+    () => (output.length > 0 ? parseTestOutput(output, parseExitCode(exitCodeText)) : undefined),
+    [output, exitCodeText],
+  );
   return (
     <details className={`item tool tool-${item.status}`}>
       <summary>
         <span className={`glyph status-${item.status}`}>{statusGlyph(item.status)}</span>
         <span className="tool-name">{item.name}</span>
         {arg.length > 0 && <span className="tool-arg">{truncateMiddle(arg, 90)}</span>}
+        {hasDiff && <span className="summary-badge diff-stat">{diffStatText(diffTotals(patch))}</span>}
+        {testOutcome !== undefined && (
+          <span className="summary-badge test-badge">{testCountsText(testOutcome.counts)}</span>
+        )}
       </summary>
       <div className="tool-body">
         {renderInput(item)}
-        {filePath !== undefined && (
+        {filePath !== undefined && hasDiff && (
+          <DiffCard
+            filePath={filePath}
+            hunks={patch}
+            toolUseId={item.id}
+            timestamp={item.timestamp}
+          />
+        )}
+        {filePath !== undefined && !hasDiff && (
           <div className="file-link-row">
             <a
               href="#"
@@ -170,35 +210,21 @@ function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.
             >
               {filePath}
             </a>
-            {patch !== undefined && patch.length > 0 && (
-              <a
-                href="#"
-                className="open-diff"
-                onClick={(e) => {
-                  e.preventDefault();
-                  const message: {
-                    type: 'openDiff';
-                    path: string;
-                    toolUseId: string;
-                    timestamp?: string;
-                  } = { type: 'openDiff', path: filePath, toolUseId: item.id };
-                  if (item.timestamp !== undefined) message.timestamp = item.timestamp;
-                  vscodeApi().postMessage(message);
-                }}
-              >
-                open diff
-              </a>
-            )}
           </div>
         )}
-        {patch !== undefined && patch.length > 0 && <DiffView hunks={patch} />}
-        {item.result?.stdout !== undefined && (
-          <pre className="stdout">{item.result.stdout}</pre>
+        {testOutcome !== undefined ? (
+          <TestResultCard outcome={testOutcome} output={output} />
+        ) : (
+          <>
+            {item.result?.stdout !== undefined && (
+              <pre className="stdout">{item.result.stdout}</pre>
+            )}
+            {item.result?.stderr !== undefined && (
+              <pre className="stderr">{item.result.stderr}</pre>
+            )}
+            {item.result?.text !== undefined && <pre className="stdout">{item.result.text}</pre>}
+          </>
         )}
-        {item.result?.stderr !== undefined && (
-          <pre className="stderr">{item.result.stderr}</pre>
-        )}
-        {item.result?.text !== undefined && <pre className="stdout">{item.result.text}</pre>}
         {item.result?.persistedOutputPath !== undefined && (
           <a
             href="#"
@@ -226,30 +252,6 @@ function renderInput(item: Extract<ChatItem, { kind: 'tool' }>): JSX.Element | n
   const json = safeStringify(item.input);
   if (json === '{}' || json.length === 0) return null;
   return <pre className="tool-input">{json}</pre>;
-}
-
-export function DiffView({ hunks }: { hunks: DiffHunk[] }): JSX.Element {
-  return (
-    <div className="diff">
-      {hunks.map((hunk, i) => (
-        <div key={i} className="hunk">
-          <div className="hunk-header">
-            @@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@
-          </div>
-          {hunk.lines.map((line, j) => (
-            <div
-              key={j}
-              className={
-                line.startsWith('+') ? 'line add' : line.startsWith('-') ? 'line del' : 'line ctx'
-              }
-            >
-              {line}
-            </div>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
 }
 
 function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> }): JSX.Element {

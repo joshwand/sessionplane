@@ -11,9 +11,12 @@
 // interleaved with the parent's — arrival order is the only ordering the
 // webview can know, since a permission request carries no originator.
 //
-// The bar's header line is built from a count of what is blocking; when diffs
-// waiting on Keep exist (D12), they become an additional term in that count and
-// a row in this same list.
+// The bar's header line is built from a count of what is blocking. D12 was
+// designed to add a term for diffs waiting on Keep, and the count is still
+// built to take one, but no such term exists: the inline diff cards carry no
+// Keep control, because an edit is already on disk by the time it reaches the
+// transcript and nothing in the daemon holds a pending-review state for it. A
+// diff blocks nobody, so it does not belong in a count of what is blocking.
 
 import { useEffect, useState } from 'react';
 

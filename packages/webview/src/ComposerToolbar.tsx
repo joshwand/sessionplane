@@ -36,7 +36,7 @@ const SPEND_DECIMALS = 2;
 const SPEND_FLOOR_SUFFIX = '+';
 
 /** Hover text for the spend readout, spelling out what the number is not. */
-const SPEND_TITLE =
+export const SPEND_TITLE =
   'At least this much — spend vsagent watched since it attached to this session. ' +
   'Transcripts carry no cost, so turns run from a terminal, or before vsagent ' +
   'attached, are not counted. Not the session total.';
