@@ -57,7 +57,17 @@ Detached lane, deferred here per Alex (2026-08-10):
 - ~~Daemon version skew~~ — promoted to M2 item 9 (2026-08-12).
 - 1d attention-ordered multi-agent board (needs-you first, inline Review/Allow/Reject): un-iterated design, needs another design pass before build. Related open threads from the doc's own next-steps: detached job finishing mid-turn, one-line dock collapse, applying the lane model to the sidebar tree.
 - The lane model (mock 5a) implies the daemon distinguishes delegated (turn-scoped) from detached (persistent) work; the current daemon has no such notion. Sequencing against the rest of M3's runner/daemon work needs Alex's call.
-- Deferred by the item 5/6 work on 2026-08-11, need Alex's call: adding `dontAsk`/`auto` as always-offered permission modes; inferring a permission-mode change from ExitPlanMode approval (no SDK push observed yet); cost/spend display (`Session.costUsd` from result `modelUsage`, wanted by D10/D17); `models.list` cross-session fallback and daemon-lifetime cache staleness; `setModel` not persisting across a daemon restart.
+- Deferred by the item 5/6 work on 2026-08-11, still needing Alex's call: inferring a permission-mode change from ExitPlanMode approval (no SDK push observed yet); `models.list` cross-session fallback and daemon-lifetime cache staleness; `setModel` not persisting across a daemon restart. Resolved 2026-08-12 (see D-series decisions below): `dontAsk`/`auto` modes approved, `Session.costUsd` approved.
+
+## D-series decisions from Alex, 2026-08-12
+
+Plan document: `../vsagent-dseries-plan.md` (outside the repo, sibling of the checkout).
+
+1. Sidebar stays a native TreeView ("Option A"): approximate mock 4a rather than building a webview sidebar. A webview sidebar ("Option B") is a later candidate after dogfooding; D3's chip row and D1's exact hex palette are cut down until then.
+2. `Session.costUsd` wiring approved — additive daemon field read from the result message's `modelUsage`. Unblocks spend in D10 (header metrics) and D17 (composer "$X"); built in the composer batch.
+3. D16's widened `sessions.send` (additive content blocks for images/files alongside the string) approved for scoping as designed.
+4. Batch order: 1 sidebar (D1, D2, D4, D5, D3-reduced), 2 composer/blocking (D8, D14, D15, D17-remainder, costUsd, dontAsk/auto), 3 result cards and header metrics (D12, D10), 4 transcript delegation (D7, D6, D9, D13), 5 attachments (D16, plus D11 if D6 lands cleanly).
+5. `dontAsk`/`auto` as always-offered permission modes approved; placement left to us, slotted into batch 2 where the mode picker already lives.
 
 ## Recent changes
 
