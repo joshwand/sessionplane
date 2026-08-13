@@ -7,8 +7,15 @@ import type { ChatItem, ToolResultView } from '@vsagent/protocol';
 
 import { Markdown } from './markdown.js';
 import { vscodeApi } from './bridge.js';
-import { DiffCard, TestResultCard, diffStatText, diffTotals } from './ResultCards.js';
-import { parseExitCode, parseTestOutput, testCountsText } from './test-output.js';
+import {
+  DiffCard,
+  TestResultCard,
+  diffStatText,
+  diffTotals,
+  testBadgeText,
+  type OutputSegment,
+} from './ResultCards.js';
+import { parseExitCode, parseTestOutput, testRunFailed } from './test-output.js';
 
 export { DiffView } from './ResultCards.js';
 
@@ -156,10 +163,26 @@ function primaryArg(name: string, input: unknown): string {
  * line) while a successful run splits it across stdout and stderr, and a test
  * runner writes its summary to either stream, so all three are read.
  */
+export function toolOutputSegments(result: ToolResultView | undefined): OutputSegment[] {
+  if (result === undefined) return [];
+  const segments: OutputSegment[] = [];
+  if (result.stdout !== undefined && result.stdout.length > 0) {
+    segments.push({ stream: 'stdout', text: result.stdout });
+  }
+  if (result.stderr !== undefined && result.stderr.length > 0) {
+    segments.push({ stream: 'stderr', text: result.stderr });
+  }
+  // The error path's `text` is whatever the CLI captured, not a second stream.
+  if (result.text !== undefined && result.text.length > 0) {
+    segments.push({ stream: 'stdout', text: result.text });
+  }
+  return segments;
+}
+
+/** The same output as one string, which is what the parser reads. */
 export function toolOutputText(result: ToolResultView | undefined): string {
-  if (result === undefined) return '';
-  return [result.stdout, result.stderr, result.text]
-    .filter((part): part is string => part !== undefined && part.length > 0)
+  return toolOutputSegments(result)
+    .map((segment) => segment.text)
     .join('\n');
 }
 
@@ -178,6 +201,7 @@ function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.
     () => (output.length > 0 ? parseTestOutput(output, parseExitCode(exitCodeText)) : undefined),
     [output, exitCodeText],
   );
+  const testFailed = testOutcome !== undefined && testRunFailed(testOutcome);
   return (
     <details className={`item tool tool-${item.status}`}>
       <summary>
@@ -186,12 +210,20 @@ function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.
         {arg.length > 0 && <span className="tool-arg">{truncateMiddle(arg, 90)}</span>}
         {hasDiff && <span className="summary-badge diff-stat">{diffStatText(diffTotals(patch))}</span>}
         {testOutcome !== undefined && (
-          <span className="summary-badge test-badge">{testCountsText(testOutcome.counts)}</span>
+          // The badge exists so the fold's verdict is legible closed, so it
+          // carries the pass/fail colour and, on a failure, the glyph — colour
+          // alone would say nothing to a reader who cannot separate the two.
+          <span
+            className={`summary-badge test-badge ${testFailed ? 'test-failed' : 'test-passed'}`}
+          >
+            {testFailed && <span className="test-badge-glyph">✕</span>}
+            {testBadgeText(testOutcome)}
+          </span>
         )}
       </summary>
       <div className="tool-body">
         {renderInput(item)}
-        {filePath !== undefined && hasDiff && (
+        {hasDiff && (
           <DiffCard
             filePath={filePath}
             hunks={patch}
@@ -213,7 +245,7 @@ function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.
           </div>
         )}
         {testOutcome !== undefined ? (
-          <TestResultCard outcome={testOutcome} output={output} />
+          <TestResultCard outcome={testOutcome} segments={toolOutputSegments(item.result)} />
         ) : (
           <>
             {item.result?.stdout !== undefined && (

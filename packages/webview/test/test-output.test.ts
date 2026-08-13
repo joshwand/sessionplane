@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  failedDespitePassingCounts,
+  frameworksText,
   parseExitCode,
   parseTestOutput,
+  stripAnsi,
   testCountsText,
   testRunFailed,
 } from '../src/test-output.js';
 
 const ESC = '\u001B';
+/** BEL, the terminator an OSC sequence usually closes with. */
+const BEL = '\u0007';
 
 describe('parseTestOutput', () => {
   it('reads a vitest summary with mixed counts', () => {
@@ -17,7 +22,7 @@ describe('parseTestOutput', () => {
       '   Start at  10:12:33',
     ].join('\n');
     const outcome = parseTestOutput(output);
-    expect(outcome?.framework).toBe('vitest');
+    expect(outcome?.frameworks).toEqual(['vitest']);
     expect(outcome?.counts).toEqual({ failed: 2, passed: 126, total: 128 });
     expect(testRunFailed(outcome!)).toBe(true);
   });
@@ -33,14 +38,14 @@ describe('parseTestOutput', () => {
       '\n',
     );
     const outcome = parseTestOutput(output);
-    expect(outcome?.framework).toBe('jest');
+    expect(outcome?.frameworks).toEqual(['jest']);
     expect(outcome?.counts).toEqual({ passed: 11, total: 11 });
   });
 
   it('reads a fenced pytest summary and its duration', () => {
     const output = '========================= 9 failed, 2 passed in 1.51s =========================';
     const outcome = parseTestOutput(output);
-    expect(outcome?.framework).toBe('pytest');
+    expect(outcome?.frameworks).toEqual(['pytest']);
     expect(outcome?.counts).toEqual({ failed: 9, passed: 2 });
     expect(outcome?.durationSeconds).toBe(1.51);
   });
@@ -51,7 +56,7 @@ describe('parseTestOutput', () => {
       `${ESC}[31m${ESC}[1m1 failed${ESC}[0m, ${ESC}[32m69 passed${ESC}[0m, ${ESC}[33m1 warning${ESC}[0m${ESC}[31m in 13.36s${ESC}[0m`,
     ].join('\n');
     const outcome = parseTestOutput(output);
-    expect(outcome?.framework).toBe('pytest');
+    expect(outcome?.frameworks).toEqual(['pytest']);
     expect(outcome?.counts).toEqual({ failed: 1, passed: 69 });
     expect(outcome?.durationSeconds).toBe(13.36);
   });
@@ -148,12 +153,109 @@ describe('parseExitCode', () => {
 });
 
 describe('testCountsText', () => {
-  it('names only the counts the runner reported', () => {
+  it('leads with the failure count and names only what was reported', () => {
     expect(testCountsText({ passed: 128, failed: 2, skipped: 1 })).toBe(
-      '128 passed · 2 failed · 1 skipped',
+      '2 failed · 128 passed · 1 skipped',
     );
     expect(testCountsText({ passed: 5 })).toBe('5 passed');
     expect(testCountsText({ errors: 1 })).toBe('1 error');
     expect(testCountsText({ errors: 3 })).toBe('3 errors');
+  });
+});
+
+describe('several runs in one command', () => {
+  it('sums the counts instead of reporting only the last run', () => {
+    const output = [
+      '========================= 2 failed, 11 passed in 1.89s =========================',
+      'rerunning after the fix',
+      '============================== 13 passed in 1.42s ==============================',
+    ].join('\n');
+    const outcome = parseTestOutput(output);
+    expect(outcome?.counts).toEqual({ failed: 2, passed: 24 });
+    expect(outcome?.runs).toBe(2);
+    expect(testRunFailed(outcome!)).toBe(true);
+  });
+
+  it('never lets an earlier failure render as a pass', () => {
+    // The exact corpus case: a failing run followed by a passing one.
+    const output = [
+      '=========== 2 failed, 17 passed, 1 warning in 2.60s ============',
+      '===================== 19 passed in 2.71s =======================',
+    ].join('\n');
+    const outcome = parseTestOutput(output);
+    expect(outcome?.counts.failed).toBe(2);
+    expect(testRunFailed(outcome!)).toBe(true);
+  });
+
+  it('sums a workspace run whose packages each report a summary', () => {
+    const output = [
+      '      Tests  3 passed (3)',
+      '      Tests  68 passed (68)',
+      '      Tests  171 passed (171)',
+    ].join('\n');
+    const outcome = parseTestOutput(output);
+    expect(outcome?.counts).toEqual({ passed: 242, total: 242 });
+    expect(outcome?.runs).toBe(3);
+    expect(outcome?.summaryLines.length).toBe(3);
+  });
+
+  it('records every runner that reported, and sums their durations', () => {
+    const output = [
+      '===================== 4 passed in 1.50s =====================',
+      '      Tests  6 passed (6)',
+    ].join('\n');
+    const outcome = parseTestOutput(output);
+    expect(outcome?.frameworks).toEqual(['pytest', 'vitest']);
+    expect(frameworksText(outcome!.frameworks)).toBe('pytest + vitest');
+    expect(outcome?.counts.passed).toBe(10);
+    expect(outcome?.durationSeconds).toBe(1.5);
+  });
+
+  it('says one run when there is only one summary', () => {
+    expect(parseTestOutput('===== 5 passed in 1.0s =====')?.runs).toBe(1);
+  });
+});
+
+describe('exit code against the counts', () => {
+  it('treats a non-zero exit as a failure even when every test passed', () => {
+    // The corpus case: "561 passed, 4 warnings" alongside Exit code 1.
+    const outcome = parseTestOutput('===== 561 passed, 4 warnings in 30.00s =====', 1);
+    expect(testRunFailed(outcome!)).toBe(true);
+    expect(failedDespitePassingCounts(outcome!)).toBe(true);
+  });
+
+  it('leaves a zero exit alone', () => {
+    const outcome = parseTestOutput('===== 5 passed in 1.0s =====', 0);
+    expect(testRunFailed(outcome!)).toBe(false);
+    expect(failedDespitePassingCounts(outcome!)).toBe(false);
+  });
+
+  it('does not call a counted failure unexplained', () => {
+    const outcome = parseTestOutput('===== 1 failed, 5 passed in 1.0s =====', 1);
+    expect(testRunFailed(outcome!)).toBe(true);
+    expect(failedDespitePassingCounts(outcome!)).toBe(false);
+  });
+});
+
+describe('terminal control sequences', () => {
+  it('strips the cursor-hide a spinner opens with', () => {
+    const outcome = parseTestOutput(`${ESC}[?25l${ESC}[32m      Tests  8 passed (8)${ESC}[0m`);
+    expect(outcome?.counts.passed).toBe(8);
+  });
+
+  it('strips an OSC title sequence on either terminator, and a character-set reset', () => {
+    // OSC closes with BEL or with a string terminator; both appear in the wild.
+    expect(stripAnsi(`${ESC}]0;running tests${BEL}${ESC}(Bdone`)).toBe('done');
+    expect(stripAnsi(`${ESC}]2;title${ESC}\\kept`)).toBe('kept');
+  });
+
+  it('keeps only what survives a carriage-return rewrite', () => {
+    const outcome = parseTestOutput('running 3/8\rrunning 8/8\r      Tests  8 passed (8)');
+    expect(outcome?.counts.passed).toBe(8);
+  });
+
+  it('does not mistake a CRLF line ending for a rewrite', () => {
+    const outcome = parseTestOutput('some output\r\n      Tests  8 passed (8)\r\n');
+    expect(outcome?.counts.passed).toBe(8);
   });
 });

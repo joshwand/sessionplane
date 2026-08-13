@@ -18,7 +18,7 @@ import { Composer } from './Composer.js';
 import { ComposerToolbar } from './ComposerToolbar.js';
 import { Markdown } from './markdown.js';
 import { MessageQueue } from './MessageQueue.js';
-import { SessionHeader } from './SessionHeader.js';
+import { SessionHeader, editedPaths } from './SessionHeader.js';
 import { SettingsPanel } from './SettingsPanel.js';
 import { type PermissionRequestState } from './permissions.js';
 import { EMPTY_QUEUE, canRelease, queueReduce, type QueueEvent, type QueueState } from './queue.js';
@@ -241,7 +241,10 @@ export function App(): JSX.Element {
   const lastChangeIndex = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const item = items[i];
-      if (item?.kind === 'tool' && (item.file?.structuredPatch?.length ?? 0) > 0) return i;
+      // A subagent row is the jump target for edits made under it: its own
+      // items are not rows of this list, so the row that delegated the work is
+      // the nearest thing the transcript can scroll to.
+      if (item !== undefined && editedPaths([item]).size > 0) return i;
     }
     return -1;
   }, [items]);

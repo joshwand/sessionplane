@@ -325,12 +325,29 @@ pre.stderr { color: var(--vscode-errorForeground); }
 
 .test-card.test-passed .test-counts { color: var(--vscode-charts-green); }
 .test-card.test-failed .test-counts { color: var(--vscode-charts-red); }
-.test-badge { color: var(--vscode-descriptionForeground); }
+
+/* The collapsed row's badge carries the verdict, so it takes the same colours
+   as the card it summarises rather than a neutral grey. */
+.test-badge.test-passed { color: var(--vscode-charts-green); }
+.test-badge.test-failed { color: var(--vscode-charts-red); }
+.test-badge-glyph { margin-right: 4px; }
 
 .test-duration,
-.test-exit-code {
+.test-exit-code,
+.test-runs {
   color: var(--vscode-descriptionForeground);
   font-size: 0.9em;
+}
+
+.test-exit-code.test-exit-failed {
+  color: var(--vscode-charts-red);
+  font-size: 1em;
+}
+
+.test-exit-note {
+  color: var(--vscode-errorForeground);
+  font-size: 0.9em;
+  margin: 4px 0;
 }
 
 .test-failures {
@@ -358,11 +375,12 @@ pre.stderr { color: var(--vscode-errorForeground); }
   border: none;
   padding: 0;
   font: inherit;
-  color: var(--vscode-textLink-foreground);
 }
 
+/* Only the clickable form is styled as a link; the degraded readout is text. */
 .session-metrics button.metric-changes {
   cursor: pointer;
+  color: var(--vscode-textLink-foreground);
 }
 
 .session-metrics button.metric-changes:hover {

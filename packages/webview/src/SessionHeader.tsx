@@ -7,7 +7,7 @@
 // renders as nothing rather than as a zero or a placeholder, so the strip
 // shrinks to whatever is actually known — down to empty.
 
-import type { ChatItem, Session } from '@vsagent/protocol';
+import type { ChatItem, ContextUsage, Session } from '@vsagent/protocol';
 
 import { SPEND_TITLE, contextMeterText, readCostUsd, spendText } from './ComposerToolbar.js';
 
@@ -48,25 +48,62 @@ export interface ChangesSummary {
 }
 
 /**
- * Files changed. The daemon's own diff stat is exact-or-absent and covers the
- * whole transcript, so it wins; without it, the loaded items are counted and
- * the tooltip says that is what the number means.
+ * True when this tool item wrote to a file. Two shapes count: an edit, which
+ * carries hunks, and a whole-file write, which records an empty patch and is
+ * only recognizable by the tool that produced it — the create discriminator
+ * the daemon reads is not part of the view the webview receives.
+ */
+function editedFile(item: Extract<ChatItem, { kind: 'tool' }>): string | undefined {
+  const path = item.file?.filePath;
+  if (path === undefined) return undefined;
+  if ((item.file?.structuredPatch?.length ?? 0) > 0) return path;
+  return item.name === 'Write' ? path : undefined;
+}
+
+/** Paths edited by these items or by any subagent working under them. */
+export function editedPaths(items: ChatItem[], into = new Set<string>()): Set<string> {
+  for (const item of items) {
+    if (item.kind === 'subagent') {
+      // A subagent's edits are the session's edits; the transcript just nests
+      // them under the call that delegated the work.
+      editedPaths(item.items, into);
+      continue;
+    }
+    if (item.kind !== 'tool') continue;
+    const path = editedFile(item);
+    if (path !== undefined) into.add(path);
+  }
+  return into;
+}
+
+/**
+ * Files changed. The daemon's count covers the whole transcript, so it wins —
+ * except when it says zero while the loaded transcript visibly contains an
+ * edit. That happens live: the store reports {0,0,0} for a session it scanned
+ * before the edit landed, and the daemon's index lags appends. Rendering
+ * "Changes 0" next to a diff the reader can see is worse than being a page
+ * behind, so the loaded count takes over in exactly that case.
  */
 export function changesSummary(
   session: Session | undefined,
   items: ChatItem[],
 ): ChangesSummary | undefined {
   const files = session?.diffStat?.files;
-  if (typeof files === 'number') return { files, source: 'session' };
-  const paths = new Set<string>();
-  for (const item of items) {
-    if (item.kind !== 'tool') continue;
-    const path = item.file?.filePath;
-    if (path === undefined) continue;
-    if ((item.file?.structuredPatch?.length ?? 0) === 0) continue;
-    paths.add(path);
+  const loaded = editedPaths(items).size;
+  if (typeof files === 'number' && (files > 0 || loaded === 0)) {
+    return { files, source: 'session' };
   }
-  return paths.size > 0 ? { files: paths.size, source: 'loaded' } : undefined;
+  return loaded > 0 ? { files: loaded, source: 'loaded' } : undefined;
+}
+
+/**
+ * The context reading for the header. The meter's own text already ends in
+ * "tokens" when the window size is unknown, so the "ctx" label is added only
+ * to the form that would otherwise be a bare pair of numbers.
+ */
+export function contextHeaderText(usage: ContextUsage): string {
+  const text = contextMeterText(usage);
+  return usage.maxTokens === undefined || usage.maxTokens <= 0 ? text : `${text} ctx`;
 }
 
 /** Milliseconds between the oldest and newest timestamped item, if there are two. */
@@ -118,7 +155,7 @@ export function SessionHeader(props: SessionHeaderProps): JSX.Element {
       {session?.model !== undefined && <span className="metric-model">{shortModel(session.model)}</span>}
       {contextUsage !== undefined && (
         <span className="metric-context" title={CONTEXT_TITLE}>
-          {contextMeterText(contextUsage)} ctx
+          {contextHeaderText(contextUsage)}
         </span>
       )}
       {elapsed !== undefined && (

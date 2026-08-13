@@ -6,6 +6,8 @@ import type { ChatItem, Session } from '@vsagent/protocol';
 import {
   SessionHeader,
   changesSummary,
+  contextHeaderText,
+  editedPaths,
   elapsedMs,
   formatElapsed,
 } from '../src/SessionHeader.js';
@@ -32,6 +34,18 @@ const editItem: ChatItem = {
   file: {
     filePath: '/x/y.ts',
     structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }],
+  },
+};
+
+const otherEditItem: ChatItem = {
+  kind: 'tool',
+  id: 'toolu_9',
+  name: 'Edit',
+  input: { file_path: '/x/z.ts' },
+  status: 'ok',
+  file: {
+    filePath: '/x/z.ts',
+    structuredPatch: [{ oldStart: 4, oldLines: 1, newStart: 4, newLines: 1, lines: ['-c', '+d'] }],
   },
 };
 
@@ -73,6 +87,17 @@ describe('SessionHeader with fields absent', () => {
     expect(container.querySelector('.metric-context')?.textContent).toBe('12k / 200k · 6% ctx');
     expect(container.querySelector('.metric-spend')).toBeNull();
     expect(container.querySelector('.metric-elapsed')).toBeNull();
+  });
+
+  it('does not say "tokens ctx" when the window size is unknown', () => {
+    expect(contextHeaderText({ usedTokens: 12_000 })).toBe('12k tokens');
+    expect(contextHeaderText({ usedTokens: 12_000, maxTokens: 200_000 })).toBe(
+      '12k / 200k · 6% ctx',
+    );
+    const { container } = renderHeader({
+      session: { ...coldSession, contextUsage: { usedTokens: 12_000 } },
+    });
+    expect(container.querySelector('.metric-context')?.textContent).toBe('12k tokens');
   });
 
   it('labels spend as a floor, the way the composer footer does', () => {
@@ -142,9 +167,53 @@ describe('SessionHeader changes', () => {
     expect(changesSummary(coldSession, [noPatch])).toBeUndefined();
   });
 
-  it('keeps a proven zero from the daemon rather than recounting', () => {
+  it('keeps a proven zero from the daemon when nothing loaded contradicts it', () => {
     const session: Session = { ...coldSession, diffStat: { added: 0, removed: 0, files: 0 } };
-    expect(changesSummary(session, [editItem])).toEqual({ files: 0, source: 'session' });
+    expect(changesSummary(session, [])).toEqual({ files: 0, source: 'session' });
+  });
+
+  it('overrides a stale daemon zero when the loaded transcript shows an edit', () => {
+    // The store reports {0,0,0} for a session scanned before the edit landed,
+    // and the index lags appends; "Changes 0" beside a visible diff is wrong.
+    const session: Session = { ...coldSession, diffStat: { added: 0, removed: 0, files: 0 } };
+    expect(changesSummary(session, [editItem])).toEqual({ files: 1, source: 'loaded' });
+  });
+
+  it('counts a file the agent wrote whole, which carries no hunks', () => {
+    const write: ChatItem = {
+      kind: 'tool',
+      id: 'toolu_write',
+      name: 'Write',
+      input: { file_path: '/x/new.ts' },
+      status: 'ok',
+      file: { filePath: '/x/new.ts', structuredPatch: [] },
+    };
+    expect(changesSummary(coldSession, [write])).toEqual({ files: 1, source: 'loaded' });
+  });
+
+  it('counts edits a subagent made under the call that delegated them', () => {
+    const subagent: ChatItem = {
+      kind: 'subagent',
+      id: 'toolu_task',
+      agentType: 'general-purpose',
+      description: 'refactor the parser',
+      status: 'ok',
+      items: [editItem, otherEditItem],
+    };
+    expect(changesSummary(coldSession, [subagent])).toEqual({ files: 2, source: 'loaded' });
+    expect(editedPaths([subagent])).toEqual(new Set(['/x/y.ts', '/x/z.ts']));
+  });
+
+  it('does not count a file the agent only read', () => {
+    const read: ChatItem = {
+      kind: 'tool',
+      id: 'toolu_read2',
+      name: 'Read',
+      input: { file_path: '/x/y.ts' },
+      status: 'ok',
+      file: { filePath: '/x/y.ts', structuredPatch: [] },
+    };
+    expect(editedPaths([read]).size).toBe(0);
   });
 
   it('is a button only when there is a change to jump to', () => {
