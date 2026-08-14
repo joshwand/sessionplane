@@ -180,6 +180,11 @@ function isTypedText(text: string): boolean {
  * command caveat, command stdout, hook feedback, interrupt markers — that no
  * one asked for. Only what survives all of that is a turn, so a session with
  * one prompt counts one and a session of nothing but /clear counts one too.
+ *
+ * A pasted screenshot with nothing typed alongside it is a turn as well. Such
+ * a record carries an image block and no text block at all — CC writes it that
+ * way, and so does this build's send path, because the API refuses the empty
+ * text block a "prose plus attachments" shape would otherwise produce.
  */
 function isUserTurn(line: RawUserLine): boolean {
   if (line.isSidechain === true || line.isCompactSummary === true || line.isMeta === true) {
@@ -189,7 +194,10 @@ function isUserTurn(line: RawUserLine): boolean {
   if (typeof content === 'string') return isTypedText(content);
   if (!Array.isArray(content)) return false;
   return content.some(
-    (block) => block.type === 'text' && typeof block.text === 'string' && isTypedText(block.text),
+    (block) =>
+      (block.type === 'text' && typeof block.text === 'string' && isTypedText(block.text)) ||
+      block.type === 'image' ||
+      block.type === 'document',
   );
 }
 

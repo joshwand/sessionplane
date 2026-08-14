@@ -212,6 +212,76 @@ describe('user attachments', () => {
     expect(pageB.items[0]?.kind === 'user' && pageB.items[0].attachments?.[0]?.data).toBe(PNG_BASE64);
   });
 
+  it('starts a fresh budget for each record fed after the snapshot is taken', () => {
+    // The live feed holds one reducer for the whole subscription and drains
+    // appended records through it. Each drained record's items go out as their
+    // own message, so a screenshot attached an hour into a session must not be
+    // elided by what the snapshot already spent.
+    const reducer = new ChainReducer({ maxChainImageBase64: PNG_BASE64.length + 1 });
+    reducer.feed(imageRecord('u1'));
+    const snapshot = reducer.items;
+    expect(snapshot[0]?.kind === 'user' && snapshot[0].attachments?.[0]?.data).toBe(PNG_BASE64);
+    for (const uuid of ['u2', 'u3']) {
+      const { appended } = reducer.feed(imageRecord(uuid));
+      const item = appended[0];
+      expect(item?.kind === 'user' && item.attachments?.[0]?.data).toBe(PNG_BASE64);
+    }
+  });
+
+  it('keeps one budget across the whole snapshot, however many records it is', () => {
+    const reducer = new ChainReducer({ maxChainImageBase64: PNG_BASE64.length + 1 });
+    reducer.feed(imageRecord('u1'));
+    reducer.feed(imageRecord('u2'));
+    // Reading items ends the snapshot; the spend above happened inside it.
+    const [, second] = reducer.items;
+    expect(second?.kind === 'user' && second.attachments?.[0]?.elided).toBe('over-budget');
+  });
+
+  it('spends one budget per drained record, not one per drain batch member', () => {
+    // Two images in a single record share that record's budget, since they
+    // travel together in one appended item.
+    const reducer = new ChainReducer({ maxChainImageBase64: PNG_BASE64.length + 1 });
+    reducer.endSnapshot();
+    const twoImages = record({
+      type: 'user',
+      uuid: 'u1',
+      message: {
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_BASE64 } },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_BASE64 } },
+        ],
+      },
+    });
+    const { appended } = reducer.feed(twoImages);
+    const item = appended[0];
+    expect(item?.kind === 'user' && item.attachments?.[0]?.data).toBe(PNG_BASE64);
+    expect(item?.kind === 'user' && item.attachments?.[1]?.elided).toBe('over-budget');
+  });
+
+  it('refuses to inline an image whose media type is not one the send path allows', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(
+      record({
+        type: 'user',
+        uuid: 'u1',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'image',
+              source: { type: 'base64', media_type: 'image/svg+xml', data: PNG_BASE64 },
+            },
+          ],
+        },
+      }),
+    );
+    const [item] = reducer.items;
+    expect(item?.kind === 'user' && item.attachments).toEqual([
+      { kind: 'image', mediaType: 'image/svg+xml', byteSize: 70, elided: 'no-inline-view' },
+    ]);
+  });
+
   it('names a document without carrying its bytes', () => {
     const reducer = new ChainReducer();
     reducer.feed(

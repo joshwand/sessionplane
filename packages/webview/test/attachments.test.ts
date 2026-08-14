@@ -3,7 +3,14 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { estimateImageTokens, estimateTextTokens } from '@vsagent/protocol';
+import {
+  MAX_ATTACHMENTS_PER_TURN,
+  MAX_ATTACHMENT_BYTES,
+  MAX_IMAGE_DIMENSION,
+  MAX_TURN_ATTACHMENT_BYTES,
+  estimateImageTokens,
+  estimateTextTokens,
+} from '@vsagent/protocol';
 
 import {
   attachmentFromFile,
@@ -15,6 +22,7 @@ import {
   formatBytes,
   mentionToken,
   probeImageDimensions,
+  turnCapacityRefusal,
   unsupportedFileMessage,
   wireAttachments,
   type PendingAttachment,
@@ -79,6 +87,23 @@ describe('token estimates', () => {
     expect(estimateAttachment(imageAttachment())).toEqual({ tokens: 0, basis: 'unknown' });
   });
 
+  it('does not price an image past the dimension the API accepts', () => {
+    // The turn is refused, so a figure for it would price something that will
+    // never be sent — and a header claiming billions of pixels would print a
+    // number in the quadrillions as though it had been measured.
+    expect(estimateAttachment(imageAttachment(MAX_IMAGE_DIMENSION + 1, 10))).toEqual({
+      tokens: 0,
+      basis: 'unknown',
+    });
+    expect(estimateAttachment(imageAttachment(10, MAX_IMAGE_DIMENSION + 1))).toEqual({
+      tokens: 0,
+      basis: 'unknown',
+    });
+    expect(estimateAttachment(imageAttachment(MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION)).basis).toBe(
+      'pixels',
+    );
+  });
+
   it('prices text on its length', () => {
     const body = 'x'.repeat(400);
     expect(estimateAttachment(textAttachment(body))).toEqual({
@@ -123,6 +148,50 @@ describe('token estimates', () => {
     expect(sentEstimateText({ tokens: 2100, partial: true })).toBe(
       'Last turn: +2k attached (daemon estimate, at least)',
     );
+  });
+});
+
+describe('what a turn has room for', () => {
+  function sized(id: string, bytes: number): PendingAttachment {
+    return {
+      id,
+      source: 'file',
+      label: `${id}.png`,
+      attachment: { kind: 'image', mediaType: 'image/png', data: 'AAAA', name: `${id}.png` },
+      bytes,
+    };
+  }
+
+  it('takes an attachment a turn has room for', () => {
+    expect(turnCapacityRefusal([sized('a', 1024)], sized('b', 1024))).toBeUndefined();
+  });
+
+  it('refuses one past the per-turn count, naming the limit', () => {
+    const full = Array.from({ length: MAX_ATTACHMENTS_PER_TURN }, (_, i) => sized(`a${i}`, 8));
+    const message = turnCapacityRefusal(full, sized('extra', 8));
+    expect(message).toContain('extra.png');
+    expect(message).toContain(String(MAX_ATTACHMENTS_PER_TURN));
+  });
+
+  it('refuses one that would take the turn past the byte limit, naming the overage', () => {
+    const existing = [sized('a', MAX_TURN_ATTACHMENT_BYTES - 1024)];
+    const message = turnCapacityRefusal(existing, sized('b', 2048));
+    expect(message).toContain('b.png');
+    expect(message).toContain(formatBytes(MAX_TURN_ATTACHMENT_BYTES));
+    expect(message).toContain(formatBytes(1024));
+  });
+
+  it('measures a text attachment in UTF-8 bytes, as the daemon does', () => {
+    // Four characters, twelve bytes: a per-turn budget counted in characters
+    // would admit a payload the daemon then refuses.
+    const emoji: PendingAttachment = {
+      id: 't1',
+      source: 'paste',
+      label: 'notes.txt',
+      attachment: { kind: 'text', text: '一二三四', name: 'notes.txt' },
+    };
+    const existing = [sized('a', MAX_TURN_ATTACHMENT_BYTES - 8)];
+    expect(turnCapacityRefusal(existing, emoji)).toContain('notes.txt');
   });
 });
 
@@ -210,6 +279,18 @@ describe('building an attachment from a file', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.message).toContain('archive.zip');
+  });
+
+  it('refuses a file over the per-attachment limit, naming the limit and the overage', async () => {
+    const oversize = new File([new Uint8Array(MAX_ATTACHMENT_BYTES + 1024)], 'huge.png', {
+      type: 'image/png',
+    });
+    const result = await attachmentFromFile(oversize, 'a6', 'file');
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain('huge.png');
+    expect(result.message).toContain(formatBytes(MAX_ATTACHMENT_BYTES));
+    expect(result.message).toContain(formatBytes(1024));
   });
 
   it('sends the payload the user gave, with no local re-validation', async () => {

@@ -4,6 +4,7 @@
 
 import {
   TODO_WRITE_TOOL,
+  isImageMediaType,
   type ChatAttachment,
   type ChatAttachmentElision,
   type ChatItem,
@@ -57,22 +58,25 @@ const INLINE_RESULT_LIMIT = 20_000;
  * webview. Over this the image reduces to a placeholder.
  *
  * A 1MB ceiling admits every user-attached image measured across the local
- * corpus (1270 transcripts, 50 such images in 17 of them, 16.5KB to 501.5KB of
+ * corpus (1278 transcripts, 50 such images in 17 of them, 16.5KB to 501.5KB of
  * base64, 208KB mean). It is there to stop one pathological paste dominating a
  * load, not to trim ordinary screenshots.
  */
 export const MAX_INLINE_IMAGE_BASE64 = 1024 * 1024;
 
 /**
- * Ceiling on inlined base64 across everything one reducer produces, matching
- * the 4MB bound batch 4 put on sidecar reads. The heaviest transcript in the
- * corpus carries 7 user images totalling about 1.5MB, so nothing real hits
- * this today; a session of twenty screenshots would, and past the line they
- * become placeholders rather than quietly adding megabytes to every load.
+ * Ceiling on inlined base64 in one message to the webview, matching the 4MB
+ * bound batch 4 put on sidecar reads. The heaviest transcript in the corpus
+ * carries 6 user images totalling 1804.6KB of base64 — the same unit this
+ * budget counts in — so nothing real hits this today; a session of twenty
+ * screenshots would, and past the line they become placeholders rather than
+ * quietly adding megabytes to a single postMessage.
  *
- * The budget belongs to the reducer instance, so a backward page reduced by
- * its own ChainReducer gets its own 4MB — right, since each page is a separate
- * message to the webview.
+ * The budget is per message, not per reducer: a snapshot spends one budget
+ * across every record it reduces, and each record fed afterwards (the live
+ * tail, whose items go out as their own chat.append) spends a fresh one. A
+ * backward page likewise gets its own, since each page is its own message.
+ * Reading `items` is what ends the snapshot — see ChainReducer.
  */
 export const MAX_CHAIN_IMAGE_BASE64 = 4 * 1024 * 1024;
 
@@ -91,17 +95,22 @@ function base64ByteLength(data: string): number {
 }
 
 /**
- * Spends one reducer's inline-image allowance. `admit` returns undefined when
- * the payload may be carried, or the reason it may not.
+ * Spends one message's inline-image allowance. `admit` returns undefined when
+ * the payload may be carried, or the reason it may not. `reset` starts the
+ * next message with the full allowance again.
  */
 class InlineImageBudget {
   private remaining: number;
 
   constructor(
     private readonly perImage: number,
-    total: number,
+    private readonly total: number,
   ) {
     this.remaining = total;
+  }
+
+  reset(): void {
+    this.remaining = this.total;
   }
 
   admit(base64Length: number): ChatAttachmentElision | undefined {
@@ -122,12 +131,23 @@ export interface FeedResult {
 /**
  * Stateful reducer: feed records one at a time (cold chain walk or live tail)
  * and receive appended/updated items suitable for chat.append / chat.replace.
+ *
+ * The inline-image budget is scoped to one message to the webview rather than
+ * to the reducer's lifetime. A reducer starts in its snapshot build, where
+ * every record fed shares one budget because every item produced goes out in
+ * one snapshot message. Reading `items` is what hands that snapshot over and
+ * so ends the build; each record fed afterwards is a live-tail record whose
+ * items are appended on their own, and each one starts with a full budget.
+ * Without that, a long subscription spends a single budget over its whole life
+ * and elides every image past the first few megabytes, blaming "this load".
  */
 export class ChainReducer {
-  readonly items: ChatItem[] = [];
+  private readonly built: ChatItem[] = [];
   private readonly toolItems = new Map<string, Extract<ChatItem, { kind: 'tool' }>>();
   private readonly subagentItems = new Map<string, Extract<ChatItem, { kind: 'subagent' }>>();
   private readonly imageBudget: InlineImageBudget;
+  /** False until the snapshot has been handed to a caller. */
+  private snapshotTaken = false;
 
   constructor(private readonly options: ReduceOptions = {}) {
     this.imageBudget = new InlineImageBudget(
@@ -136,17 +156,41 @@ export class ChainReducer {
     );
   }
 
+  /**
+   * The conversation reduced so far.
+   *
+   * Reading it ends the snapshot build: what it returns is what a caller sends
+   * as one message, so the records fed after it belong to later messages and
+   * get their own inline-image budget.
+   */
+  get items(): ChatItem[] {
+    this.endSnapshot();
+    return this.built;
+  }
+
+  /**
+   * Declare the snapshot handed over, so the next record fed starts a fresh
+   * inline-image budget. Reading `items` does this; a caller that emits the
+   * snapshot some other way can say so directly.
+   */
+  endSnapshot(): void {
+    this.snapshotTaken = true;
+  }
+
   feed(record: RecordLine): FeedResult {
-    const before = this.items.length;
+    // Past the snapshot, each record's items are their own message, so each
+    // gets the whole per-message allowance rather than the remains of one.
+    if (this.snapshotTaken) this.imageBudget.reset();
+    const before = this.built.length;
     const updated: ChatItem[] = [];
     switch (record.kind) {
       case 'assistant':
-        reduceAssistant(record, this.items, this.toolItems, this.subagentItems, this.options);
+        reduceAssistant(record, this.built, this.toolItems, this.subagentItems, this.options);
         break;
       case 'user':
         reduceUser(
           record,
-          this.items,
+          this.built,
           this.toolItems,
           this.subagentItems,
           updated,
@@ -155,14 +199,14 @@ export class ChainReducer {
         );
         break;
       case 'system':
-        reduceSystem(record, this.items, this.options.idNamespace);
+        reduceSystem(record, this.built, this.options.idNamespace);
         break;
       case 'attachment':
       case 'progress':
         // Injected context and hook progress: hidden from the conversation view.
         break;
     }
-    return { appended: this.items.slice(before), updated };
+    return { appended: this.built.slice(before), updated };
   }
 }
 
@@ -407,6 +451,12 @@ function reduceUser(
  * payload would cross two message boundaries only to be thrown away. What the
  * user gets is a row saying a PDF of that size was attached, which at least
  * does not make the file vanish from their own transcript.
+ *
+ * Bytes are inlined only for the image formats the send path whitelists, so
+ * the reducer trusts a transcript's declared media type no further than the
+ * daemon trusts a client's. An image of any other type keeps its row and its
+ * size and loses its payload, rather than reaching the view as a data: URI
+ * built from a string nothing checked.
  */
 function attachmentFor(
   block: RawContentBlock,
@@ -421,6 +471,9 @@ function attachmentFor(
   const byteSize = base64ByteLength(data);
   if (block.type === 'document') {
     return { kind: 'document', mediaType, byteSize, elided: 'no-inline-view' };
+  }
+  if (!isImageMediaType(mediaType)) {
+    return { kind: 'image', mediaType, byteSize, elided: 'no-inline-view' };
   }
   const elided = imageBudget.admit(data.length);
   if (elided !== undefined) return { kind: 'image', mediaType, byteSize, elided };

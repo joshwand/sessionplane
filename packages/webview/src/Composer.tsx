@@ -32,6 +32,11 @@ const ATTACH_SELECTION_TITLE =
  * What the picker says about a result set it is only showing part of. Both the
  * host's limit and this popover's row count cut the list down, and a picker
  * that showed eight rows in silence would read as eight matches.
+ *
+ * A search that matched nothing says so. The host sends a notice only for
+ * reasons of its own — no folder open, and the like — so a query that simply
+ * matched no file would otherwise open no popover at all, leaving the user to
+ * guess whether the search ran.
  */
 export function suggestionFooter(
   shown: number,
@@ -42,6 +47,7 @@ export function suggestionFooter(
   if (truncated) {
     return `Showing ${shown} of the first ${limit} matches; others were dropped. Narrow the query.`;
   }
+  if (total === 0) return 'No files match.';
   if (total > shown) return `Showing ${shown} of ${total} matches.`;
   return undefined;
 }
@@ -112,8 +118,11 @@ export function Composer(props: ComposerProps): JSX.Element {
     }));
   })();
 
+  // A host notice already explains an empty result set (no folder open, and
+  // the like); the footer's own "no files match" would only argue with it.
   const footer =
-    suggestions === undefined
+    suggestions === undefined ||
+    (suggestions.files.length === 0 && suggestions.notice !== undefined)
       ? undefined
       : suggestionFooter(
           options.length,

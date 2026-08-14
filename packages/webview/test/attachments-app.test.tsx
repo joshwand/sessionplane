@@ -5,7 +5,15 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import type { Attachment, Session, SessionStatus, TextAttachment } from '@vsagent/protocol';
+import {
+  MAX_ATTACHMENTS_PER_TURN,
+  MAX_ATTACHMENT_BYTES,
+  MAX_IMAGE_DIMENSION,
+  type Attachment,
+  type Session,
+  type SessionStatus,
+  type TextAttachment,
+} from '@vsagent/protocol';
 
 import { App } from '../src/App.js';
 import type { FileSuggestion, HostMessage, ViewMessage } from '../src/bridge.js';
@@ -110,11 +118,26 @@ function sends(): { text: string; attachments?: Attachment[] }[] {
 /** How many turns of the event loop a pasted file's read is given to land. */
 const READ_SETTLE_ATTEMPTS = 50;
 
+/** Spins the event loop until `done` holds, or the attempts run out. */
+async function settle(done: () => boolean): Promise<void> {
+  for (let i = 0; i < READ_SETTLE_ATTEMPTS; i += 1) {
+    if (done()) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+}
+
 /**
  * Pastes files into the composer and waits for the reads to land. Each file is
  * read asynchronously, so the settled state is the one to assert against;
  * `expected` is the number of chips that should appear, which is fewer than
  * the files pasted when one of them is refused.
+ *
+ * Reaching `expected` chips does not mean the batch is finished: the files are
+ * read one at a time, so a file refused after the last accepted one is still
+ * in flight here. Wait on the refusal itself with `settle` when that is what
+ * the assertion is about.
  */
 async function paste(
   container: HTMLElement,
@@ -124,12 +147,34 @@ async function paste(
   await act(async () => {
     fireEvent.paste(textarea(container), { clipboardData: { files } });
   });
-  for (let i = 0; i < READ_SETTLE_ATTEMPTS; i += 1) {
-    if (container.querySelectorAll('.attachment-chip').length >= expected) break;
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  }
+  await settle(() => container.querySelectorAll('.attachment-chip').length >= expected);
+}
+
+/** The refusal currently on screen, empty when there is none. */
+function banner(container: HTMLElement): string {
+  return container.querySelector('.error-banner')?.textContent ?? '';
+}
+
+/**
+ * Makes the image probe answer with fixed dimensions. jsdom decodes nothing
+ * and fires neither load nor error, so the measured path has no other way to
+ * be exercised. Returns the undo.
+ */
+function stubImageDecode(size: { width: number; height: number }): () => void {
+  const globals = globalThis as Record<string, unknown>;
+  const original = globals['Image'];
+  globals['Image'] = class {
+    naturalWidth = size.width;
+    naturalHeight = size.height;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    set src(_value: string) {
+      setTimeout(() => this.onload?.(), 0);
+    }
+  };
+  return () => {
+    globals['Image'] = original;
+  };
 }
 
 function selectionMessage(wholeFile: boolean): HostMessage {
@@ -184,6 +229,21 @@ describe('the mention picker', () => {
     expect(container.querySelector('.suggest-footer')?.textContent).toBe(
       'Showing 8 of 12 matches.',
     );
+  });
+
+  it('says a query matched nothing rather than showing no popover at all', () => {
+    const container = start();
+    type(container, 'see @zzz');
+    answerFiles('zzz', []);
+    expect(options(container)).toEqual([]);
+    expect(container.querySelector('.suggest-footer')?.textContent).toBe('No files match.');
+  });
+
+  it('leaves the empty-set wording to the host when the host explained it', () => {
+    const container = start();
+    type(container, 'see @a');
+    answerFiles('a', [], { notice: 'No folder is open in this window.' });
+    expect(container.querySelector('.suggest-footer')).toBeNull();
   });
 
   it('shows the host notice when there is nothing to match against', () => {
@@ -427,5 +487,63 @@ describe('the daemon token figure', () => {
     dispatch({ type: 'attachedTokens', tokens: 2100, partial: false });
     dispatch(selectionMessage(false));
     expect(container.querySelector('.attachment-sent')).toBeNull();
+  });
+
+  it('drops the last turn figure when a send fails', () => {
+    // Left standing under the failure banner it reads as the cost of the turn
+    // that just failed, which attached nothing at all.
+    const container = start();
+    dispatch({ type: 'attachedTokens', tokens: 2100, partial: false });
+    type(container, 'next thing');
+    submit(container);
+    dispatch({ type: 'sendFailed', message: 'That message was not sent.' });
+    expect(container.querySelector('.attachment-sent')).toBeNull();
+  });
+});
+
+describe('what the composer refuses before the daemon sees it', () => {
+  /** A file of the given size, without materializing meaningful bytes. */
+  function fileOfSize(name: string, bytes: number, type: string): File {
+    return new File([new Uint8Array(bytes)], name, { type });
+  }
+
+  it('refuses a file over the per-attachment limit without reading it', async () => {
+    const container = start();
+    await paste(container, [fileOfSize('huge.png', MAX_ATTACHMENT_BYTES + 4096, 'image/png')], 0);
+    expect(chips(container).length).toBe(0);
+    await settle(() => banner(container).length > 0);
+    expect(banner(container)).toContain('huge.png');
+    expect(banner(container)).toContain('per-attachment limit');
+  });
+
+  it('refuses the attachment past the per-turn count and keeps the ones before it', async () => {
+    const container = start();
+    const files = Array.from({ length: MAX_ATTACHMENTS_PER_TURN + 1 }, (_, i) =>
+      new File([`file ${String(i)}`], `f${String(i)}.txt`, { type: 'text/plain' }),
+    );
+    await paste(container, files, MAX_ATTACHMENTS_PER_TURN);
+    // The file past the cap is read after the last accepted one, so its
+    // refusal lands after the chips do.
+    await settle(() => banner(container).length > 0);
+    expect(chips(container).length).toBe(MAX_ATTACHMENTS_PER_TURN);
+    expect(banner(container)).toContain(`f${String(MAX_ATTACHMENTS_PER_TURN)}.txt`);
+    expect(banner(container)).toContain(String(MAX_ATTACHMENTS_PER_TURN));
+  });
+
+  it('takes the chip away when the decoded image turns out to be too big', async () => {
+    // Dimensions arrive after the chip does, so this is the only point at
+    // which an over-dimension image can be caught locally.
+    const container = start();
+    const decoded = { width: MAX_IMAGE_DIMENSION + 1, height: 100 };
+    const restore = stubImageDecode(decoded);
+    try {
+      await paste(container, [new File([PNG_BYTES], 'wide.png', { type: 'image/png' })]);
+      await settle(() => chips(container).length === 0);
+    } finally {
+      restore();
+    }
+    expect(chips(container).length).toBe(0);
+    expect(banner(container)).toContain('wide.png');
+    expect(banner(container)).toContain(String(MAX_IMAGE_DIMENSION));
   });
 });

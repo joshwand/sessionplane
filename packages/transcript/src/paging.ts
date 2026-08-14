@@ -15,11 +15,22 @@ function lineByteLength(line: string): number {
  * A turn starts at a real user prompt (kind 'user' with string message
  * content) or a compaction summary. Tool-result user records carry array
  * content and are not turn starts; tool pairs never cross a user prompt.
+ *
+ * A prompt that carried attachments is array content too, so the array case is
+ * read rather than dismissed: an image or document block is the user speaking,
+ * and such a record has no tool_result in it. That covers the attachment-only
+ * turn, which has no text block at all because the API refuses an empty one.
  */
 export function isTurnStart(parsed: ParsedLine): boolean {
   if (parsed.kind !== 'user') return false;
   if (parsed.line.isCompactSummary === true) return true;
-  return typeof parsed.line.message?.content === 'string';
+  const content = parsed.line.message?.content;
+  if (typeof content === 'string') return true;
+  if (!Array.isArray(content)) return false;
+  return (
+    content.some((block) => block.type === 'image' || block.type === 'document') &&
+    !content.some((block) => block.type === 'tool_result')
+  );
 }
 
 /**

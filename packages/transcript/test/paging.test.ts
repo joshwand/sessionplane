@@ -44,6 +44,55 @@ describe('isTurnStart', () => {
     expect(isTurnStart(parsed(toolResult))).toBe(false);
     expect(isTurnStart(parsed(assistant))).toBe(false);
   });
+
+  it('accepts a prompt that carried an attachment, which is array content', () => {
+    const withImage = {
+      type: 'user',
+      uuid: 'u2',
+      message: {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'what is this' },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } },
+        ],
+      },
+    };
+    expect(isTurnStart(parsed(withImage))).toBe(true);
+  });
+
+  it('accepts an attachment-only prompt, which has no text block at all', () => {
+    const imageOnly = {
+      type: 'user',
+      uuid: 'u3',
+      message: {
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } },
+        ],
+      },
+    };
+    expect(isTurnStart(parsed(imageOnly))).toBe(true);
+  });
+
+  it('still rejects a tool result that returned an image', () => {
+    const imageResult = {
+      type: 'user',
+      uuid: 'r2',
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 't1',
+            content: [
+              { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } },
+            ],
+          },
+        ],
+      },
+    };
+    expect(isTurnStart(parsed(imageResult))).toBe(false);
+  });
 });
 
 function windowOf(objs: object[], startOffset = 1000): TailWindow {

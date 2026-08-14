@@ -195,7 +195,7 @@ export function elisionText(attachment: ChatAttachment): string {
     case 'too-large':
       return 'too large to show inline';
     case 'over-budget':
-      return 'not shown inline: this load already carried its limit of images';
+      return 'not shown inline: this batch of items already carried its limit of images';
     case 'no-inline-view':
       return 'attached, no preview in the panel';
     default:

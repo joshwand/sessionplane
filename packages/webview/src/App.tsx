@@ -15,7 +15,10 @@ import {
 } from './bridge.js';
 import {
   attachmentFromFile,
+  isOversizeImage,
+  oversizeImageMessage,
   probeImageDimensions,
+  turnCapacityRefusal,
   wireAttachments,
   type AttachmentSource,
   type ImageDimensions,
@@ -97,6 +100,12 @@ export function App(): JSX.Element {
   const queueRef = useRef<QueueState>(EMPTY_QUEUE);
   /** Monotonic source of attachment ids, for list keys and per-chip removal. */
   const nextAttachmentId = useRef(1);
+  /**
+   * Mirror of the attachment list, read where state has not flushed yet: a
+   * pasted batch is added file by file within one tick, and each file's
+   * against-the-turn-limit check has to see the ones before it.
+   */
+  const attachmentsRef = useRef<PendingAttachment[]>([]);
   const statusRef = useRef<Session['status'] | undefined>(undefined);
   const scrollRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
@@ -136,11 +145,37 @@ export function App(): JSX.Element {
     }
   }, []);
 
-  /** Adds one attachment and drops the previous turn's token readout. */
-  const addAttachment = useCallback((pending: PendingAttachment) => {
-    setAttachments((prev) => [...prev, pending]);
-    setSentTokens(undefined);
-  }, []);
+  /** Applies one change to the attachment list, keeping the mirror current. */
+  const updateAttachments = useCallback(
+    (change: (prev: PendingAttachment[]) => PendingAttachment[]) => {
+      const next = change(attachmentsRef.current);
+      attachmentsRef.current = next;
+      setAttachments(next);
+    },
+    [],
+  );
+
+  /**
+   * Adds one attachment, unless the turn has no room for it.
+   *
+   * The per-turn count and byte limits are the daemon's, checked here so a
+   * turn that would be refused after the payloads have crossed two message
+   * boundaries is refused while the user is still assembling it. Returns
+   * whether the attachment was taken.
+   */
+  const addAttachment = useCallback(
+    (pending: PendingAttachment): boolean => {
+      const refusal = turnCapacityRefusal(attachmentsRef.current, pending);
+      if (refusal !== undefined) {
+        setError(refusal);
+        return false;
+      }
+      updateAttachments((prev) => [...prev, pending]);
+      setSentTokens(undefined);
+      return true;
+    },
+    [updateAttachments],
+  );
 
   /** Mints the next attachment id. */
   const mintAttachmentId = useCallback((): string => {
@@ -154,12 +189,26 @@ export function App(): JSX.Element {
    * decoded it. The chip is already on screen by then; this is what turns its
    * estimate from a floor into a figure with a basis. A removed or already
    * sent attachment is simply not there to update.
+   *
+   * Dimensions past what the API accepts take the chip away again, since the
+   * turn carrying it would be refused. Nothing else can catch this: the size
+   * is only known once the decode lands, which is after the chip appears.
    */
-  const measureAttachment = useCallback((id: string, size: ImageDimensions) => {
-    setAttachments((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, width: size.width, height: size.height } : a)),
-    );
-  }, []);
+  const measureAttachment = useCallback(
+    (id: string, size: ImageDimensions) => {
+      if (isOversizeImage(size.width, size.height)) {
+        const dropped = attachmentsRef.current.find((a) => a.id === id);
+        if (dropped === undefined) return;
+        updateAttachments((prev) => prev.filter((a) => a.id !== id));
+        setError(oversizeImageMessage(dropped.label, size.width, size.height));
+        return;
+      }
+      updateAttachments((prev) =>
+        prev.map((a) => (a.id === id ? { ...a, width: size.width, height: size.height } : a)),
+      );
+    },
+    [updateAttachments],
+  );
 
   /**
    * Turns picked or pasted files into attachments, one at a time so a file
@@ -173,7 +222,7 @@ export function App(): JSX.Element {
           setError(result.message);
           continue;
         }
-        addAttachment(result.pending);
+        if (!addAttachment(result.pending)) continue;
         const preview = result.pending.previewUrl;
         if (preview !== undefined) {
           const id = result.pending.id;
@@ -370,6 +419,10 @@ export function App(): JSX.Element {
           // The rest of the queue would fire into the same broken session;
           // hold it so the user decides.
           applyQueueEvent({ type: 'sendFailed' });
+          // The readout under the composer belongs to a turn that landed. Left
+          // standing under a failure banner it reads as the cost of the turn
+          // that just failed, which attached nothing at all.
+          setSentTokens(undefined);
           setError(message.message);
           break;
         case 'error':
@@ -661,7 +714,7 @@ export function App(): JSX.Element {
           onAttachFiles={(files, source) => void attachFiles(files, source)}
           onCaptureSelection={() => vscodeApi().postMessage({ type: 'captureSelection' })}
           onRemoveAttachment={(id) =>
-            setAttachments((prev) => prev.filter((a) => a.id !== id))
+            updateAttachments((prev) => prev.filter((a) => a.id !== id))
           }
           onSend={(text) => {
             // The attachments go with this message, queued or sent: the
@@ -669,7 +722,7 @@ export function App(): JSX.Element {
             // where they live until the message goes out.
             setSentTokens(undefined);
             applyQueueEvent({ type: 'submit', text, status: statusRef.current, attachments });
-            setAttachments([]);
+            updateAttachments(() => []);
           }}
           onInterrupt={() => {
             // The user stopped the turn on purpose; the queue holds rather than

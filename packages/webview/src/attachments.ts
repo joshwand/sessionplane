@@ -7,15 +7,24 @@
 // so an attachment can sit in the message queue across a failed send and still
 // render exactly as it did before.
 //
-// Nothing in here rejects an attachment the protocol has a block for. The
-// daemon validates before any runner sees the payload — sniffing magic bytes
-// rather than trusting the declared media type — and refuses the turn with a
-// per-index reason. A second, more permissive check here would only disagree
-// with it. What is refused locally is the file the protocol has no block for
-// at all, which the composer cannot turn into an attachment in the first place.
+// Nothing in here judges an attachment's *format*. The daemon validates before
+// any runner sees the payload — sniffing magic bytes rather than trusting the
+// declared media type — and refuses the turn with a per-index reason. A second,
+// more permissive format check here would only disagree with it.
+//
+// Size is not a format question, and it is answerable here. A file over the
+// per-attachment limit, a turn over the per-turn byte or count limit, and an
+// image over the dimension the API accepts are all refused at the composer,
+// against the same constants the daemon enforces, so a 27MB payload is not
+// base64-encoded and pushed across two message boundaries to be told no. The
+// refusals name the limit and the overage, as the daemon's do.
 
 import {
   IMAGE_MEDIA_TYPES,
+  MAX_ATTACHMENTS_PER_TURN,
+  MAX_ATTACHMENT_BYTES,
+  MAX_IMAGE_DIMENSION,
+  MAX_TURN_ATTACHMENT_BYTES,
   estimateImageTokens,
   estimateTextTokens,
   isImageMediaType,
@@ -87,6 +96,78 @@ export function unsupportedFileMessage(name: string, mediaType: string): string 
   );
 }
 
+/** Refusal for a file bigger than one attachment may be. */
+export function oversizeFileMessage(name: string, bytes: number): string {
+  return (
+    `${name} cannot be attached: it is ${formatBytes(bytes)}, over the ` +
+    `${formatBytes(MAX_ATTACHMENT_BYTES)} per-attachment limit by ` +
+    `${formatBytes(bytes - MAX_ATTACHMENT_BYTES)}.`
+  );
+}
+
+/** Refusal for an image with more pixels along a side than the API accepts. */
+export function oversizeImageMessage(name: string, width: number, height: number): string {
+  return (
+    `${name} cannot be attached: it is ${width}×${height}, over the ` +
+    `${MAX_IMAGE_DIMENSION}×${MAX_IMAGE_DIMENSION} limit the API accepts. Resize it first.`
+  );
+}
+
+/** Refusal for a turn that would carry more attachments than one may. */
+export function tooManyAttachmentsMessage(name: string): string {
+  return (
+    `${name} cannot be attached: a turn carries at most ` +
+    `${String(MAX_ATTACHMENTS_PER_TURN)} attachments, and this one is full.`
+  );
+}
+
+/** Refusal for a turn whose attachments would weigh more than one may. */
+export function turnTooLargeMessage(name: string, totalBytes: number): string {
+  return (
+    `${name} cannot be attached: it would take this turn's attachments to ` +
+    `${formatBytes(totalBytes)}, over the ${formatBytes(MAX_TURN_ATTACHMENT_BYTES)} ` +
+    `per-turn limit by ${formatBytes(totalBytes - MAX_TURN_ATTACHMENT_BYTES)}.`
+  );
+}
+
+/**
+ * Decoded bytes an attachment contributes to its turn, which is what both byte
+ * limits count. A text attachment is measured in UTF-8, as the daemon measures
+ * it, rather than in characters.
+ */
+export function attachmentBytes(pending: PendingAttachment): number {
+  if (pending.attachment.kind === 'text') return utf8ByteLength(pending.attachment.text);
+  return pending.bytes ?? 0;
+}
+
+function utf8ByteLength(text: string): number {
+  return typeof TextEncoder === 'function' ? new TextEncoder().encode(text).length : text.length;
+}
+
+/**
+ * Why a turn cannot take one more attachment, or undefined when it can.
+ *
+ * Both limits are per turn, so they can only be answered against what is
+ * already attached; the candidate is named in the refusal because dropping or
+ * shrinking it is the user's move, not abandoning the turn.
+ */
+export function turnCapacityRefusal(
+  existing: readonly PendingAttachment[],
+  candidate: PendingAttachment,
+): string | undefined {
+  if (existing.length >= MAX_ATTACHMENTS_PER_TURN) {
+    return tooManyAttachmentsMessage(candidate.label);
+  }
+  const total = existing.reduce((sum, a) => sum + attachmentBytes(a), 0) + attachmentBytes(candidate);
+  if (total > MAX_TURN_ATTACHMENT_BYTES) return turnTooLargeMessage(candidate.label, total);
+  return undefined;
+}
+
+/** Whether measured dimensions are past what the API accepts. */
+export function isOversizeImage(width: number, height: number): boolean {
+  return width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION;
+}
+
 /** Whether a file's media type is one this composer can build a block from. */
 export function classifyMediaType(mediaType: string): 'image' | 'pdf' | 'text' | undefined {
   if (isImageMediaType(mediaType)) return 'image';
@@ -109,6 +190,11 @@ export function base64ByteLength(data: string): number {
  * unknown otherwise. A PDF is unknown rather than extrapolated from its byte
  * count, which tracks embedded fonts far more than it tracks tokens; a URL
  * image is unknown because nothing local ever sees its pixels.
+ *
+ * Dimensions past what the API accepts are not priced at all. The turn they
+ * belong to is refused, so a figure for it would be a cost for something that
+ * will never be sent — and for a header claiming billions of pixels it would
+ * be a cost in the quadrillions, printed as though it were a measurement.
  */
 export function estimateAttachment(pending: PendingAttachment): AttachmentTokenEstimate {
   const { attachment } = pending;
@@ -116,6 +202,7 @@ export function estimateAttachment(pending: PendingAttachment): AttachmentTokenE
     return { tokens: estimateTextTokens(attachment.text), basis: 'chars' };
   }
   if (attachment.kind === 'image' && pending.width !== undefined && pending.height !== undefined) {
+    if (isOversizeImage(pending.width, pending.height)) return { tokens: 0, basis: 'unknown' };
     return { tokens: estimateImageTokens(pending.width, pending.height), basis: 'pixels' };
   }
   return { tokens: 0, basis: 'unknown' };
@@ -299,6 +386,11 @@ export async function attachmentFromFile(
     return { ok: false, message: unsupportedFileMessage(file.name, file.type) };
   }
   const label = file.name.length > 0 ? file.name : `pasted ${kind}`;
+  // Checked before the read, not after: base64 of an oversize file is a third
+  // again as much memory, spent to produce something already refused.
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    return { ok: false, message: oversizeFileMessage(label, file.size) };
+  }
   try {
     if (kind === 'text') {
       const text = await readAsText(file);

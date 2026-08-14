@@ -110,6 +110,34 @@ describe('sessionMeta turn count, injected records', () => {
     expect(meta?.turnCount).toBe(1);
   });
 
+  it('a screenshot pasted with nothing typed is a turn', async () => {
+    // Such a record carries the image alone: the API refuses an empty text
+    // block, so neither CC nor this build's send path writes one.
+    const path = writeTranscript('image-only.jsonl', [
+      userRecord([
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } },
+      ]),
+    ]);
+    const meta = await store.sessionMeta(path);
+    expect(meta?.turnCount).toBe(1);
+  });
+
+  it('a tool result is still not a turn when the tool returned an image', async () => {
+    const path = writeTranscript('image-result.jsonl', [
+      userRecord([
+        {
+          type: 'tool_result',
+          tool_use_id: 't1',
+          content: [
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } },
+          ],
+        },
+      ]),
+    ]);
+    const meta = await store.sessionMeta(path);
+    expect(meta?.turnCount).toBe(0);
+  });
+
   it('a slash command counts once, not once per companion record', async () => {
     // The person typed /exit, so the session is not empty — but the caveat and
     // the captured stdout CC wrote around it are not turns of their own.
