@@ -2,7 +2,12 @@
 
 Ordered; from the plan's milestone breakdown. M1 is complete.
 
-When Alex says to record something for later, record it and stop — the point of "for later" is that he does not want tokens or context focus spent on it now, so investigating before writing the entry defeats the request. Write what does not regenerate: his observation and its date, decisions taken, things tried and why they failed, and measurements that were expensive to gather. Leave out what a grep reproduces in a minute; line numbers and constants rot, and a stale specific reads as more authoritative than an honest vague, which makes it worse than omitting it.
+When Alex says to record something for later, record it and stop — the point of "for later" is that he does not want tokens or context focus spent on it now, so investigating before writing the entry defeats the request. Write what does not regenerate: his observation and its date, decisions taken, things tried and why they failed, and measurements that were expensive to gather. Leave out what a grep reproduces in a minute; line numbers and constants rot, and a stale specific reads as more authoritative than an honest vague, which makes it worse than omitting it. Add these items to "triage" and then before starting new tasks, offer to explore/schedule items in triage section.
+
+## Triage
+
+- need to be able to live-tail/view subagents (both fg/bg). analog to claudecode navigating agent tree. from within session, and from treeview
+- need to be able to explicitly send messages to subagents to be inserted before next turn (this is an enhancement, not core)
 
 ## M2 (current)
 
