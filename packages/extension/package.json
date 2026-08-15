@@ -3,8 +3,12 @@
   "displayName": "vsagent",
   "description": "Manage coding-agent sessions (Claude Code and friends) from VS Code",
   "version": "0.0.1",
-  "private": true,
   "publisher": "joshwand",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/joshwand/vsagent.git"
+  },
   "engines": {
     "vscode": "^1.95.0"
   },
@@ -176,7 +180,8 @@
   "scripts": {
     "build": "tsc -b && node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "package": "vsce package --no-dependencies"
   },
   "dependencies": {
     "@vsagent/protocol": "workspace:*",
@@ -189,6 +194,7 @@
     "@vsagent/daemon": "workspace:*",
     "@vsagent/webview": "workspace:*",
     "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^3.2.1",
     "mocha": "^11.8.0"
   }
 }

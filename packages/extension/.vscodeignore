@@ -1,0 +1,9 @@
+**
+!dist/extension.js
+!dist/daemon.mjs
+!dist/daemon-build.json
+!dist/webview/main.js
+!dist/webview/main.css
+!media/**
+!README.md
+!LICENSE
