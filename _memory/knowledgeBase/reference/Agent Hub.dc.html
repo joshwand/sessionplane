@@ -1,0 +1,1323 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet data-dc-atomics=""><meta name="design_doc_mode" content="canvas"><style>html,body{background:#0d0d0d;min-height:100%}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}.dv-turn{padding:40px 44px 32px;border-bottom:1px solid rgba(255,255,255,.08)}.dv-thd{display:flex;align-items:baseline;gap:10px;margin:0 0 20px}.dv-tid{font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#e8e8e8;color:#111;border-radius:4px;text-decoration:none}.dv-tname{font:600 13px/1.2 system-ui,sans-serif;color:#e8e8e8}.dv-opts{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}.dv-opt{flex:none;display:flex;flex-direction:column;gap:9px;scroll-margin-top:16px}.dv-oid{font:600 10.5px ui-monospace,Menlo,monospace;padding:3px 7px;background:rgba(255,255,255,.12);color:#e8e8e8;border-radius:5px;text-decoration:none}.dv-olabel{display:flex;align-items:baseline;gap:8px;font:400 11px/1.3 system-ui,sans-serif;color:rgba(255,255,255,.55)}.dv-card{max-width:100%;background:#1f1f1f;border:1px solid #2b2b2b;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.5);overflow:hidden}.dv-opt:target .dv-oid{background:#0078d4;color:#fff}.dv-next{margin:22px 0 0;font:12px/1.5 system-ui,sans-serif;color:rgba(255,255,255,.5)}a{color:#4daafc}a:hover{color:#8ac6ff}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}</style></helmet>
+
+<section class="dv-turn" id="t5">
+<div class="dv-thd"><a class="dv-tid" href="#t5">5</a><span class="dv-tname">Three lanes: turn-blocking, delegated, detached</span></div>
+<div class="dv-opts">
+
+<div class="dv-opt" id="5a" style="position: relative">
+<div class="dv-olabel"><a class="dv-oid" href="#5a">5a</a>The model — what each lane owes the user&nbsp;</div>
+<div class="dv-card" style="width:560px">
+<div style="color: #cccccc; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; background-color: #24231B; position: relative">
+  
+
+  
+
+  <div style="font-size: 13px; line-height: 1; font-family: system-ui; position: static; color: #9E9E44; font-weight: 600; flex-grow: 0">DESIGN NOTE</div><div style="font:13.5px/1.6 system-ui;color:#c4c4c4;max-width:60ch">One list of “tasks” hides the only question that matters mid-run: <span style="color:#eaeaea">is the agent blocked, and on what?</span> Three lanes answer it differently, so each gets a different home.</div><div style="display:flex;flex-direction:column;gap:9px">
+    <div style="display:flex;gap:12px;border-left:2px solid #b8964e;background:#221f18;border-radius:0 5px 5px 0;padding:10px 12px">
+      
+    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="font:600 12.5px/1.3 system-ui;color:#e0cf9e">Blocking · the turn stops until you act</div>
+        <div style="font:12px/1.55 system-ui;color:#a89f88">Permission prompts, plan approval, a diff waiting on Keep. Output belongs inline, at the tail, next to the composer.</div>
+        <div style="font:11px/1.4 ui-monospace,Menlo,monospace;color:#8a8272">lives: composer edge · lifetime: until you answer</div>
+      </div></div>
+
+    <div style="display:flex;gap:12px;border-left:2px solid #4f7ea8;background:#1b2229;border-radius:0 5px 5px 0;padding:10px 12px">
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="font:600 12.5px/1.3 system-ui;color:#a9c6e0">Delegated · the turn is busy, you are not</div>
+        <div style="font:12px/1.55 system-ui;color:#93a5b5">Tool calls and subagents. Only a summary ever lands in the transcript; the detail is a fold. Dies with the turn.</div>
+        <div style="font:11px/1.4 ui-monospace,Menlo,monospace;color:#78899a">lives: transcript tail, foldable · lifetime: this turn</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:12px;border-left:2px solid #6f7d89;background:#1e2022;border-radius:0 5px 5px 0;padding:10px 12px">
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="font:600 12.5px/1.3 system-ui;color:#c9c9c9">Detached · outlives the turn, nobody is blocked</div>
+        <div style="font:12px/1.55 system-ui;color:#9d9d9d">Watch builds, dev servers, background shells. The agent <span style="color:#c9c9c9">samples</span> them, so “new output the agent hasn’t read” is a real state worth showing.</div>
+        <div style="font:11px/1.4 ui-monospace,Menlo,monospace;color:#7a7a7a">lives: persistent dock · lifetime: until stopped</div>
+      </div>
+    </div>
+  </div><div style="font:12px/1.6 system-ui;color:#8f8f8f;max-width:60ch;border-top:1px solid #2b2b2b;padding-top:11px">Consequence for <a class="dv-oid" href="#4b">4b</a>: the task strip mixed lanes 2 and 3. Split them — delegated work folds into the transcript where it happened, detached work docks at the bottom and survives every turn.</div>
+</div>
+</div>
+</div>
+
+<div class="dv-opt" id="5b">
+<div class="dv-olabel"><a class="dv-oid" href="#5b">5b</a>Session view — lanes split, background docked</div>
+<div class="dv-card" style="width:900px">
+<div style="background:#1f1f1f;color:#cccccc;display:flex;flex-direction:column;height:760px">
+  <div style="display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid #2b2b2b;background:#181818;flex:none">
+    <span style="width:8px;height:8px;border-radius:50%;background:#6f9fd8;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+    <span style="font:600 14px/1.2 system-ui;color:#eaeaea">Permission protocol refactor</span>
+    <span style="display:flex;align-items:center;gap:5px;font:11.5px/1 ui-monospace,Menlo,monospace;color:#9fb4c8;background:#232c34;border-radius:4px;padding:4px 7px"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="3.5" r="1.8"></circle><circle cx="4" cy="12.5" r="1.8"></circle><circle cx="12" cy="3.5" r="1.8"></circle><path d="M4 5.3v5.4M12 5.3c0 3-3 3.2-8 3.2"></path></svg>rpc-2</span>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:12px;font:11.5px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">
+      <span>96k ctx</span><span>$1.18</span>
+      <span style="color:#cccccc;background:#2a2a2a;border-radius:4px;padding:4px 8px" style-hover="background:#343434">Changes 12</span>
+    </div>
+  </div>
+
+  <div style="flex:1;overflow-y:auto;padding:18px 22px;display:flex;flex-direction:column;gap:15px">
+    <div style="display:flex;justify-content:flex-end;flex:none">
+      <div style="max-width:62%;background:#2a3946;border:1px solid #35485a;border-radius:10px 10px 3px 10px;padding:9px 12px;font:13.5px/1.6 system-ui;color:#e2ebf3">shim it at the boundary, not in the handler</div>
+    </div>
+
+    <div style="font:13.5px/1.65 system-ui;color:#d4d4d4;max-width:76ch;flex:none">Decoding at the transport edge keeps handlers version-blind. Two subagents are covering the call sites while I write the decoder.</div>
+
+    <div style="border:1px solid #33414d;border-radius:6px;background:#212a31;max-width:76ch;flex:none">
+      <div style="display:flex;align-items:center;gap:9px;padding:8px 11px;border-bottom:1px solid #2b353d">
+        <span style="font-size:10px;color:#8a8a8a">⌄</span>
+        <span style="font:600 9.5px/1 system-ui;letter-spacing:.08em;color:#8fb4d8">DELEGATED</span>
+        <span style="font:500 12.5px/1 system-ui;color:#dedede;flex:1">2 subagents · this turn</span>
+        <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">blocks the reply</span>
+      </div>
+      <div style="padding:7px 11px 9px;display:flex;flex-direction:column;gap:7px">
+        <div style="display:flex;align-items:center;gap:9px">
+          <span style="width:5px;height:5px;border-radius:50%;background:#6f9fd8;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+          <span style="font:12.5px/1.3 system-ui;color:#d4d4d4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Map every v1 call site</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a8b99">phase 3 of 3 · 217 steps</span>
+          <span style="font:11px/1 system-ui;color:#7f9ab5">open</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:9px">
+          <span style="width:5px;height:5px;border-radius:50%;background:#6f9fd8;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+          <span style="font:12.5px/1.3 system-ui;color:#d4d4d4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Audit webview handlers</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a8b99">12 steps · 9k</span>
+          <span style="font:11px/1 system-ui;color:#7f9ab5">open</span>
+        </div>
+      </div>
+    </div>
+
+    <div style="border:1px solid #3a3a3a;border-radius:6px;overflow:hidden;max-width:76ch;flex:none">
+      <div style="display:flex;align-items:center;gap:9px;padding:8px 11px;background:#2a2a2a">
+        <span style="font:500 12.5px/1 ui-monospace,Menlo,monospace;color:#e4e4e4">packages/protocol/src/decode.ts</span>
+        <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#8fae8c">+24</span>
+        <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#c07272">−2</span>
+        <div style="margin-left:auto;display:flex;gap:6px">
+          <span style="font:500 11.5px/1 system-ui;color:#cccccc;background:#3a3a3a;border-radius:4px;padding:5px 9px" style-hover="background:#454545">Open diff</span>
+          <span style="font:500 11.5px/1 system-ui;color:#eaf1f8;background:#3f6288;border-radius:4px;padding:5px 9px" style-hover="background:#4b729c">Keep</span>
+        </div>
+      </div>
+      <div style="background:#1c1c1c;font:12.5px/1.65 ui-monospace,Menlo,monospace;padding:8px 0">
+        <div style="padding:0 12px;color:#6f6f6f">@@ decodePermission(raw) @@</div>
+        <div style="padding:0 12px;color:#c9a0a0;background:#2e1f1f">− return raw as PermissionResponse;</div>
+        <div style="padding:0 12px;color:#a3c4a0;background:#1e2a20">+ if (raw.v === undefined) return upgradeV1(raw);</div>
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:9px;flex:none">
+      <span style="width:6px;height:6px;border-radius:50%;background:#6f9fd8;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+      <span style="font:12.5px/1 ui-monospace,Menlo,monospace;color:#9d9d9d">waiting on 2 subagents</span>
+      <span style="font:12px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">1m 42s</span>
+    </div>
+  </div>
+
+  <div style="flex:none;border-top:1px solid #2b2b2b;background:#181818;padding:9px 16px 12px;display:flex;flex-direction:column;gap:9px">
+    <div style="display:flex;align-items:center;gap:10px;border:1px solid #8a7440;background:#282318;border-radius:6px;padding:9px 11px">
+      <span style="font:600 9.5px/1 system-ui;letter-spacing:.08em;color:#c9a95e;flex:none">BLOCKING</span>
+      <span style="font:500 12.5px/1.4 system-ui;color:#e0cf9e;flex:1">Subagent <span style="color:#fff">Map v1 call sites</span> wants to run <code style="font:12px ui-monospace,Menlo,monospace;color:#fff">git push origin rpc-2</code></span>
+      <span style="font:500 11.5px/1 system-ui;color:#cccccc;background:#3a3a3a;border-radius:4px;padding:5px 10px" style-hover="background:#454545">Deny</span>
+      <span style="font:500 11.5px/1 system-ui;color:#241f12;background:#c9a95e;border-radius:4px;padding:5px 10px" style-hover="background:#d8ba72">Allow once</span>
+    </div>
+
+    <div style="border:1px solid #3c3c3c;background:#2a2a2a;border-radius:8px;padding:10px 12px 8px;display:flex;flex-direction:column;gap:10px">
+      <div style="font:13.5px/1.5 system-ui;color:#6f6f6f">Reply — queued until the turn yields</div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span style="display:flex;align-items:center;gap:6px;font:500 12px/1 system-ui;color:#cccccc;background:#343434;border-radius:5px;padding:6px 9px" style-hover="background:#3f3f3f">fable-5 <span style="color:#8a8a8a;font-size:9px">▾</span></span>
+        <span style="display:flex;align-items:center;gap:6px;font:500 12px/1 system-ui;color:#cccccc;background:#343434;border-radius:5px;padding:6px 9px" style-hover="background:#3f3f3f">Auto <span style="color:#8a8a8a;font-size:9px">▾</span></span>
+        <div style="margin-left:auto;display:flex;align-items:center;gap:10px">
+          <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">96k / 200k · $1.18</span>
+          <span style="font:500 12px/1 system-ui;color:#e8d6d6;background:#6f3535;border-radius:5px;padding:7px 11px" style-hover="background:#834040">■ Interrupt turn</span>
+        </div>
+      </div>
+    </div>
+
+    <div style="border:1px solid #2f2f2f;background:#1c1c1c;border-radius:6px">
+      <div style="display:flex;align-items:center;gap:9px;padding:7px 11px">
+        <span style="font-size:10px;color:#8a8a8a">›</span>
+        <span style="font:600 9.5px/1 system-ui;letter-spacing:.08em;color:#8a8a8a">DETACHED</span>
+        <span style="font:12px/1 system-ui;color:#b4b4b4">3 background</span>
+        <div style="display:flex;align-items:center;gap:7px;flex:1;min-width:0;overflow:hidden">
+          <span style="display:flex;align-items:center;gap:6px;flex:none;font:11.5px/1 ui-monospace,Menlo,monospace;color:#c9c9c9">build --watch <span style="color:#6f6f6f">idle 4m</span></span>
+          <span style="display:flex;align-items:center;gap:6px;flex:none;font:11.5px/1 ui-monospace,Menlo,monospace;color:#d8c58f">vitest <span style="color:#c9a95e">2 failed</span></span>
+          <span style="display:flex;align-items:center;gap:6px;flex:none;font:11.5px/1 ui-monospace,Menlo,monospace;color:#c9c9c9">dev server <span style="color:#6f6f6f">:5173</span></span>
+        </div>
+        <span style="font:10.5px/1 ui-monospace,Menlo,monospace;color:#e0cf9e;background:#2e2a1c;border-radius:9px;padding:3px 7px;flex:none">240 lines unread by agent</span>
+        <span style="font:11.5px/1 system-ui;color:#7f9ab5;flex:none">Feed to agent</span>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+<div class="dv-opt" id="5c">
+<div class="dv-olabel"><a class="dv-oid" href="#5c">5c</a>Detached dock — expanded, with sampling state</div>
+<div style="width:560px;display:flex;gap:8px;align-items:flex-start;border-left:2px solid #6b5f3a;background:rgba(201,169,94,.07);padding:7px 10px;border-radius:0 4px 4px 0;box-sizing:border-box">
+  <span style="font:600 9px/1.5 ui-monospace,Menlo,monospace;letter-spacing:.1em;color:#b09a63;flex:none">NOTE</span>
+  <span style="font:11.5px/1.5 ui-monospace,Menlo,monospace;color:#9a8f74">Detached jobs survive turns and block nothing; the agent samples their output rather than streaming it.</span>
+</div>
+<div class="dv-card" style="width:560px">
+<div style="background:#1c1c1c;color:#cccccc">
+  <div style="display:flex;align-items:center;gap:9px;padding:8px 12px;border-bottom:1px solid #2b2b2b;background:#181818">
+    <span style="font-size:10px;color:#8a8a8a">⌄</span>
+    <span style="font:600 9.5px/1 system-ui;letter-spacing:.08em;color:#8a8a8a">DETACHED</span>
+    <span style="font:12px/1 ui-monospace,Menlo,monospace;color:#8f8f8f;flex:1">3 jobs · 1 needs attention</span>
+    <span style="font:11.5px/1 system-ui;color:#7f9ab5">Stop all</span>
+  </div>
+
+  <div style="display:flex;gap:10px;padding:10px 12px;border-bottom:1px solid #242424">
+    <span style="font:9.5px/1 ui-monospace,Menlo,monospace;color:#c9a95e;background:#2e2a1c;border-radius:3px;padding:3px 5px;height:fit-content;flex:none">BG</span>
+    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px">
+      <div style="display:flex;align-items:center;gap:8px">
+        <span style="font:12.5px/1 ui-monospace,Menlo,monospace;color:#e4e4e4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">vitest --watch packages/daemon</span>
+        <span style="font:10.5px/1 ui-monospace,Menlo,monospace;color:#e0cf9e;background:#2e2a1c;border-radius:9px;padding:3px 7px">240 unread</span>
+        <span style="display:flex;align-items:center;gap:5px;font:500 11px/1 system-ui;color:#a8a8a8;background:#2a2a2a;border-radius:4px;padding:4px 8px;flex:none" style-hover="background:#3a2c2c;color:#e0b6b6"><span style="font-size:8px">■</span>Stop</span>
+      </div>
+      <div style="background:#1a1616;border:1px solid #332626;border-radius:5px;padding:6px 9px;font:11.5px/1.6 ui-monospace,Menlo,monospace;color:#c9a0a0">
+        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">FAIL live.test.ts &gt; resumes after deny</div>
+        <div style="color:#7a6a6a">agent last sampled 3m ago · 2 runs behind</div>
+      </div>
+      <div style="display:flex;gap:6px">
+        <span style="font:500 11px/1 system-ui;color:#241f12;background:#c9a95e;border-radius:4px;padding:5px 9px">Feed to agent</span>
+        <span style="font:500 11px/1 system-ui;color:#cccccc;background:#2f2f2f;border-radius:4px;padding:5px 9px">Open terminal</span>
+      </div>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:10px;padding:10px 12px;border-bottom:1px solid #242424">
+    <span style="font:9.5px/1 ui-monospace,Menlo,monospace;color:#9d9d9d;background:#2c2c2c;border-radius:3px;padding:3px 5px;height:fit-content;flex:none">SH</span>
+    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px">
+      <div style="display:flex;align-items:center;gap:8px">
+        <span style="font:12.5px/1 ui-monospace,Menlo,monospace;color:#e4e4e4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">pnpm -w build --watch</span>
+        <span style="font:10.5px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">quiet 4m · pid 48213</span>
+        <span style="display:flex;align-items:center;gap:5px;font:500 11px/1 system-ui;color:#a8a8a8;background:#2a2a2a;border-radius:4px;padding:4px 8px;flex:none" style-hover="background:#3a2c2c;color:#e0b6b6"><span style="font-size:8px">■</span>Stop</span>
+      </div>
+      <div style="font:11.5px/1.5 ui-monospace,Menlo,monospace;color:#7a7a7a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">daemon ✓ 1.2s · webview ✓ 2.8s</div>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:10px;padding:10px 12px">
+    <span style="font:9.5px/1 ui-monospace,Menlo,monospace;color:#9d9d9d;background:#2c2c2c;border-radius:3px;padding:3px 5px;height:fit-content;flex:none">SH</span>
+    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px">
+      <div style="display:flex;align-items:center;gap:8px">
+        <span style="font:12.5px/1 ui-monospace,Menlo,monospace;color:#e4e4e4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">vite dev · :5173</span>
+        <span style="font:10.5px/1 ui-monospace,Menlo,monospace;color:#8fae8c">healthy 41m</span>
+        <span style="display:flex;align-items:center;gap:5px;font:500 11px/1 system-ui;color:#a8a8a8;background:#2a2a2a;border-radius:4px;padding:4px 8px;flex:none" style-hover="background:#3a2c2c;color:#e0b6b6"><span style="font-size:8px">■</span>Stop</span>
+      </div>
+      <div style="font:11.5px/1.5 ui-monospace,Menlo,monospace;color:#7a7a7a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">started by you · adopted by this session</div>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+</div>
+<p class="dv-next">Try next: “show what happens when a detached job finishes while the agent is mid-turn” · “collapse <a class="dv-oid" href="#5b">5b</a>’s dock to a one-line status bar” · “apply the lane model to the sidebar tree”</p>
+</section>
+
+<section class="dv-turn" id="t4">
+<div class="dv-thd"><a class="dv-tid" href="#t4">4</a><span class="dv-tname">Tasks belong to a session — nested in the tree, pinned in the session view</span></div>
+<div class="dv-opts">
+
+<div class="dv-opt" id="4a">
+<div class="dv-olabel"><a class="dv-oid" href="#4a">4a</a>Sidebar — tasks nested under their session</div>
+<div class="dv-card" style="width:376px">
+<div style="background:#181818;color:#cccccc;font-size:13px">
+  <div style="display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-bottom:1px solid #2b2b2b">
+    <span style="font:600 11px/1 system-ui;letter-spacing:.09em;text-transform:uppercase;color:#9d9d9d;flex:1">Agent sessions</span>
+    <span style="width:22px;height:22px;display:grid;place-items:center;border-radius:4px;font-size:13px" style-hover="background:#2a2a2a">＋</span>
+    <span style="width:22px;height:22px;display:grid;place-items:center;border-radius:4px;font-size:13px" style-hover="background:#2a2a2a">⌕</span>
+    <span style="width:22px;height:22px;display:grid;place-items:center;border-radius:4px;font-size:13px" style-hover="background:#2a2a2a">⋯</span>
+  </div>
+
+  <div style="display:flex;align-items:center;gap:9px;padding:9px 12px;background:#1c1c1c;border-bottom:1px solid #2b2b2b">
+    <span style="font-size:10px;color:#8a8a8a">⌄</span>
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" style="flex:none"><path d="M1.5 3.6h4.2l1.3 1.6h7.5v7.2h-13z" fill="#3d556b" stroke="#6b87a3" stroke-width="1"></path></svg>
+    <span style="font:600 12.5px/1 system-ui;color:#e8e8e8">vsagent</span>
+    <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">~/_code/vsagent</span>
+    <span style="margin-left:auto;font:11px/1 ui-monospace,Menlo,monospace;color:#8a8a8a;background:#2a2a2a;border-radius:9px;padding:3px 7px">4</span>
+  </div>
+
+  <div style="padding:8px 0 6px">
+    <div style="display:flex;gap:8px;padding:8px 12px 9px 10px;border-left:2px solid #4f7ea8;background:#222c34">
+      <span style="font-size:10px;color:#8a8a8a;margin-top:3px;flex:none">⌄</span>
+      <span style="width:8px;height:8px;border-radius:50%;background:#6f9fd8;margin-top:5px;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:500 13px/1.35 system-ui;color:#eaeaea;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Permission protocol refactor</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">2m</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:7px;font:11px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">
+          <span style="color:#8fb4d8">running</span>
+          <span style="display:flex;align-items:center;gap:4px;color:#9fb4c8"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="3.5" r="1.8"></circle><circle cx="4" cy="12.5" r="1.8"></circle><circle cx="12" cy="3.5" r="1.8"></circle><path d="M4 5.3v5.4M12 5.3c0 3-3 3.2-8 3.2"></path></svg>rpc-2</span>
+          <span style="color:#7a7a7a">worktree</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;font:11.5px/1.4 ui-monospace,Menlo,monospace;color:#6f6f6f;min-width:0">
+          <span style="flex:none;color:#5f7f9f">✎</span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left">packages/protocol/src/decode.ts</span>
+        </div>
+      </div>
+    </div>
+
+    
+
+    <div style="display:flex;gap:8px;padding:8px 12px 9px 10px" style-hover="background:#232323">
+      <span style="font-size:10px;color:#8a8a8a;margin-top:3px;flex:none">›</span>
+      <span style="width:8px;height:8px;border-radius:50%;background:#7fae7a;margin-top:5px;flex:none"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:400 13px/1.35 system-ui;color:#c4c4c4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Transcript file-history mapping</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">1h</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:7px;font:11px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">
+          <span style="color:#8fae8c">done</span>
+          <span style="display:flex;align-items:center;gap:4px;color:#9fb4c8"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="3.5" r="1.8"></circle><circle cx="4" cy="12.5" r="1.8"></circle><circle cx="12" cy="3.5" r="1.8"></circle><path d="M4 5.3v5.4M12 5.3c0 3-3 3.2-8 3.2"></path></svg>hist-map</span>
+          <span>+312 −44</span>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:8px;padding:8px 12px 9px 10px" style-hover="background:#232323">
+      <span style="font-size:10px;color:#4a4a4a;margin-top:3px;flex:none">·</span>
+      <span style="width:8px;height:8px;border-radius:50%;border:1.5px solid #5f5f5f;margin-top:5px;flex:none;box-sizing:border-box"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:400 13px/1.35 system-ui;color:#b4b4b4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Panel keyboard nav</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">3d</span>
+        </div>
+        <div style="font:11px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">idle · no tasks</div>
+      </div>
+    </div>
+  </div>
+
+  <div style="border-top:1px solid #2b2b2b">
+    <div style="display:flex;align-items:center;gap:9px;padding:9px 12px;background:#1c1c1c" style-hover="background:#222">
+      <span style="font-size:10px;color:#8a8a8a">›</span>
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" style="flex:none"><path d="M1.5 3.6h4.2l1.3 1.6h7.5v7.2h-13z" fill="#4a4258" stroke="#7d739a" stroke-width="1"></path></svg>
+      <span style="font:600 12.5px/1 system-ui;color:#c4c4c4">project-b</span>
+      <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">1 needs you</span>
+      <span style="margin-left:auto;font:11px/1 ui-monospace,Menlo,monospace;color:#8a8a8a;background:#2a2a2a;border-radius:9px;padding:3px 7px">10</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:9px;padding:9px 12px;background:#1c1c1c;border-top:1px solid #232323" style-hover="background:#222">
+      <span style="font-size:10px;color:#8a8a8a">›</span>
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" style="flex:none"><path d="M1.5 3.6h4.2l1.3 1.6h7.5v7.2h-13z" fill="#2e2e2e" stroke="#565656" stroke-width="1"></path></svg>
+      <span style="font:500 12.5px/1 system-ui;color:#9d9d9d">Archived</span>
+      <span style="margin-left:auto;font:11px/1 ui-monospace,Menlo,monospace;background:#2a2a2a;color:#8a8a8a;border-radius:9px;padding:3px 7px">54</span>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+<div class="dv-opt" id="4b">
+<div class="dv-olabel"><a class="dv-oid" href="#4b">4b</a>Session view — this session's tasks pinned under the header</div>
+<div class="dv-card" style="width:900px">
+<div style="background:#1f1f1f;color:#cccccc;display:flex;flex-direction:column;height:700px">
+  <div style="display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid #2b2b2b;background:#181818;flex:none">
+    <span style="width:8px;height:8px;border-radius:50%;background:#6f9fd8;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+    <span style="font:600 14px/1.2 system-ui;color:#eaeaea">Permission protocol refactor</span>
+    <span style="display:flex;align-items:center;gap:5px;font:11.5px/1 ui-monospace,Menlo,monospace;color:#9fb4c8;background:#232c34;border-radius:4px;padding:4px 7px"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="3.5" r="1.8"></circle><circle cx="4" cy="12.5" r="1.8"></circle><circle cx="12" cy="3.5" r="1.8"></circle><path d="M4 5.3v5.4M12 5.3c0 3-3 3.2-8 3.2"></path></svg>rpc-2</span>
+    <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">~/wt/rpc-2</span>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:12px;font:11.5px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">
+      <span>96k ctx</span><span>$1.18</span>
+      <span style="color:#cccccc;background:#2a2a2a;border-radius:4px;padding:4px 8px" style-hover="background:#343434">Changes 12</span>
+    </div>
+  </div>
+
+  <div style="flex:none;background:#1b2127;border-bottom:1px solid #2b333b">
+    <div style="display:flex;align-items:center;gap:9px;padding:7px 16px">
+      <span style="font:600 9.5px/1 system-ui;letter-spacing:.09em;text-transform:uppercase;color:#7a8b99">Tasks</span>
+      <div style="display:flex;align-items:center;gap:7px;flex:1;min-width:0;overflow:hidden">
+        <span style="display:flex;align-items:center;gap:6px;background:#232c34;border:1px solid #2f3a44;border-radius:5px;padding:4px 8px;flex:none">
+          <span style="width:5px;height:5px;border-radius:50%;background:#6f9fd8;animation:pulse 1.6s ease-in-out infinite"></span>
+          <span style="font:11.5px/1 system-ui;color:#d4d4d4">Map v1 call sites</span>
+          <span style="font:10.5px/1 ui-monospace,Menlo,monospace;color:#7a8b99">217 · 38k</span>
+        </span>
+        <span style="display:flex;align-items:center;gap:6px;background:#232c34;border:1px solid #2f3a44;border-radius:5px;padding:4px 8px;flex:none">
+          <span style="width:5px;height:5px;border-radius:50%;background:#6f9fd8;animation:pulse 1.6s ease-in-out infinite"></span>
+          <span style="font:11.5px/1 system-ui;color:#d4d4d4">Audit webview handlers</span>
+          <span style="font:10.5px/1 ui-monospace,Menlo,monospace;color:#7a8b99">12 · 9k</span>
+        </span>
+        <span style="display:flex;align-items:center;gap:6px;background:#242424;border:1px solid #303030;border-radius:5px;padding:4px 8px;flex:none">
+          <span style="font:9.5px/1 ui-monospace,Menlo,monospace;color:#9d9d9d">SH</span>
+          <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#c9c9c9">build --watch</span>
+        </span>
+        <span style="display:flex;align-items:center;gap:6px;background:#2a261c;border:1px solid #3a3324;border-radius:5px;padding:4px 8px;flex:none">
+          <span style="font:9.5px/1 ui-monospace,Menlo,monospace;color:#c9a95e">BG</span>
+          <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#d8c58f">vitest · 2 failed</span>
+        </span>
+      </div>
+      <span style="font:11.5px/1 system-ui;color:#7f9ab5;flex:none">Expand</span>
+    </div>
+  </div>
+
+  <div style="flex:1;overflow-y:auto;padding:18px 22px;display:flex;flex-direction:column;gap:16px">
+    <div style="display:flex;justify-content:flex-end;flex:none">
+      <div style="max-width:62%;background:#2a3946;border:1px solid #35485a;border-radius:10px 10px 3px 10px;padding:9px 12px;font:13.5px/1.6 system-ui;color:#e2ebf3">shim it at the boundary, not in the handler</div>
+    </div>
+
+    <div style="font:13.5px/1.65 system-ui;color:#d4d4d4;max-width:76ch;flex:none">Agreed — decoding at the transport edge keeps handlers version-blind. I spun up two subagents to cover the call sites while I do the decoder.</div>
+
+    <div style="border:1px solid #33414d;border-radius:6px;background:#212a31;max-width:76ch;flex:none">
+      <div style="display:flex;align-items:center;gap:9px;padding:8px 11px">
+        <span style="font-size:10px;color:#8a8a8a">›</span>
+        <span style="font:9.5px/1 ui-monospace,Menlo,monospace;color:#8fb4d8;background:#243039;border-radius:3px;padding:3px 5px">SUB</span>
+        <span style="font:500 12.5px/1 system-ui;color:#dedede;flex:1">Map every v1 call site</span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#6f9fd8;animation:pulse 1.6s ease-in-out infinite"></span>
+        <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">phase 3 of 3 · 4m 06s</span>
+      </div>
+    </div>
+
+    <div style="border:1px solid #3a3a3a;border-radius:6px;overflow:hidden;max-width:76ch;flex:none">
+      <div style="display:flex;align-items:center;gap:9px;padding:8px 11px;background:#2a2a2a">
+        <span style="font:500 12.5px/1 ui-monospace,Menlo,monospace;color:#e4e4e4">packages/protocol/src/decode.ts</span>
+        <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#8fae8c">+24</span>
+        <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#c07272">−2</span>
+        <div style="margin-left:auto;display:flex;gap:6px">
+          <span style="font:500 11.5px/1 system-ui;color:#cccccc;background:#3a3a3a;border-radius:4px;padding:5px 9px" style-hover="background:#454545">Open diff</span>
+          <span style="font:500 11.5px/1 system-ui;color:#eaf1f8;background:#3f6288;border-radius:4px;padding:5px 9px" style-hover="background:#4b729c">Keep</span>
+        </div>
+      </div>
+      <div style="background:#1c1c1c;font:12.5px/1.65 ui-monospace,Menlo,monospace;padding:8px 0">
+        <div style="padding:0 12px;color:#6f6f6f">@@ decodePermission(raw) @@</div>
+        <div style="padding:0 12px;color:#c9a0a0;background:#2e1f1f">− return raw as PermissionResponse;</div>
+        <div style="padding:0 12px;color:#a3c4a0;background:#1e2a20">+ if (raw.v === undefined) return upgradeV1(raw);</div>
+        <div style="padding:0 12px;color:#a3c4a0;background:#1e2a20">+ return raw;</div>
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:9px;flex:none">
+      <span style="width:6px;height:6px;border-radius:50%;background:#6f9fd8;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+      <span style="font:12.5px/1 ui-monospace,Menlo,monospace;color:#9d9d9d">waiting on 2 subagents · vitest re-running</span>
+      <span style="font:12px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">9s</span>
+    </div>
+  </div>
+
+  <div style="border-top:1px solid #2b2b2b;background:#181818;padding:10px 16px 12px;flex:none">
+    <div style="border:1px solid #3c3c3c;background:#2a2a2a;border-radius:8px;padding:10px 12px 8px;display:flex;flex-direction:column;gap:10px">
+      <div style="font:13.5px/1.5 system-ui;color:#6f6f6f">Reply — <span style="color:#8f8f8f">/</span> for commands, <span style="color:#8f8f8f">@</span> for files</div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span style="display:flex;align-items:center;gap:6px;font:500 12px/1 system-ui;color:#cccccc;background:#343434;border-radius:5px;padding:6px 9px" style-hover="background:#3f3f3f">fable-5 <span style="color:#8a8a8a;font-size:9px">▾</span></span>
+        <span style="display:flex;align-items:center;gap:6px;font:500 12px/1 system-ui;color:#cccccc;background:#343434;border-radius:5px;padding:6px 9px" style-hover="background:#3f3f3f">Auto <span style="color:#8a8a8a;font-size:9px">▾</span></span>
+        <div style="margin-left:auto;display:flex;align-items:center;gap:10px">
+          <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">96k / 200k · $1.18</span>
+          <span style="font:500 12px/1 system-ui;color:#e8d6d6;background:#6f3535;border-radius:5px;padding:7px 11px" style-hover="background:#834040">■ Stop all</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+</div>
+<p class="dv-next">Try next: “expand the tasks strip in <a class="dv-oid" href="#4b">4b</a> into a drawer” · “show a task finishing and folding into the transcript” · “what happens when a subagent needs permission”</p>
+</section>
+
+<section class="dv-turn" id="t3">
+<div class="dv-thd"><a class="dv-tid" href="#t3">3</a><span class="dv-tname">Muted palette · folder + branch glyphs · running tasks · long subagent</span></div>
+<div class="dv-opts">
+
+<div class="dv-opt" id="3a">
+<div class="dv-olabel"><a class="dv-oid" href="#3a">3a</a>Sidebar — desaturated, activity states, Running tasks group</div>
+<div class="dv-card" style="width:376px">
+<div style="background:#181818;color:#cccccc;font-size:13px">
+  <div style="display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-bottom:1px solid #2b2b2b">
+    <span style="font:600 11px/1 system-ui;letter-spacing:.09em;text-transform:uppercase;color:#9d9d9d;flex:1">Agent sessions</span>
+    <span style="width:22px;height:22px;display:grid;place-items:center;border-radius:4px;font-size:13px" style-hover="background:#2a2a2a">＋</span>
+    <span style="width:22px;height:22px;display:grid;place-items:center;border-radius:4px;font-size:13px" style-hover="background:#2a2a2a">⌕</span>
+    <span style="width:22px;height:22px;display:grid;place-items:center;border-radius:4px;font-size:13px" style-hover="background:#2a2a2a">⋯</span>
+  </div>
+
+  <div style="display:flex;align-items:center;gap:9px;padding:9px 12px 9px 12px;background:#1c1c1c;border-bottom:1px solid #2b2b2b">
+    <span style="font-size:10px;color:#8a8a8a">⌄</span>
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" style="flex:none"><path d="M1.5 3.6h4.2l1.3 1.6h7.5v7.2h-13z" fill="#3d556b" stroke="#6b87a3" stroke-width="1"></path></svg>
+    <span style="font:600 12.5px/1 system-ui;color:#e8e8e8">vsagent</span>
+    <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">~/_code/vsagent</span>
+    <span style="margin-left:auto;font:11px/1 ui-monospace,Menlo,monospace;color:#8a8a8a;background:#2a2a2a;border-radius:9px;padding:3px 7px">4</span>
+  </div>
+
+  <div style="padding:8px 0 4px">
+    <div style="padding:0 12px 6px 14px;font:600 10px/1 system-ui;letter-spacing:.1em;text-transform:uppercase;color:#7a7a7a">Sessions</div>
+
+    <div style="display:flex;gap:9px;padding:8px 12px 9px 12px;border-left:2px solid #4f7ea8;background:#222c34">
+      <span style="width:8px;height:8px;border-radius:50%;background:#6f9fd8;margin-top:5px;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:500 13px/1.35 system-ui;color:#eaeaea;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Session management panel</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">2m</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:7px;font:11px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">
+          <span style="color:#8fb4d8">running</span>
+          <span style="display:flex;align-items:center;gap:4px;color:#9fb4c8"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="3.5" r="1.8"></circle><circle cx="4" cy="12.5" r="1.8"></circle><circle cx="12" cy="3.5" r="1.8"></circle><path d="M4 5.3v5.4M12 5.3c0 3-3 3.2-8 3.2"></path></svg>main</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;font:11.5px/1.4 ui-monospace,Menlo,monospace;color:#6f6f6f;min-width:0">
+          <span style="flex:none;color:#5f7f9f">✎</span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left">packages/daemon/src/handlers/permission-bridge.ts</span>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:9px;padding:8px 12px 9px 12px;border-left:2px solid #9a7f43" style-hover="background:#232323">
+      <span style="width:8px;height:8px;border-radius:2px;background:#b8964e;margin-top:5px;flex:none"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:500 13px/1.35 system-ui;color:#dedede;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Permission protocol refactor</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">6m</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:7px;font:11px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">
+          <span style="color:#c9a95e">needs you</span>
+          <span style="display:flex;align-items:center;gap:4px;color:#9fb4c8"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="3.5" r="1.8"></circle><circle cx="4" cy="12.5" r="1.8"></circle><circle cx="12" cy="3.5" r="1.8"></circle><path d="M4 5.3v5.4M12 5.3c0 3-3 3.2-8 3.2"></path></svg>rpc-2</span>
+          <span style="color:#7a7a7a">worktree ~/wt/rpc-2</span>
+        </div>
+        <div style="font:11.5px/1.4 system-ui;color:#c9a95e">Waiting 4m · approve 3 file edits</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:9px;padding:8px 12px 9px 12px" style-hover="background:#232323">
+      <span style="width:8px;height:8px;border-radius:50%;background:#7fae7a;margin-top:5px;flex:none"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:400 13px/1.35 system-ui;color:#c4c4c4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Transcript file-history mapping</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">1h</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:7px;font:11px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">
+          <span style="color:#8fae8c">done</span>
+          <span style="display:flex;align-items:center;gap:4px;color:#9fb4c8"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="3.5" r="1.8"></circle><circle cx="4" cy="12.5" r="1.8"></circle><circle cx="12" cy="3.5" r="1.8"></circle><path d="M4 5.3v5.4M12 5.3c0 3-3 3.2-8 3.2"></path></svg>hist-map</span>
+          <span>+312 −44 · 7 files</span>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:9px;padding:8px 12px 9px 12px" style-hover="background:#232323">
+      <span style="width:8px;height:8px;border-radius:50%;border:1.5px solid #5f5f5f;margin-top:5px;flex:none;box-sizing:border-box"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:400 13px/1.35 system-ui;color:#b4b4b4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Panel keyboard nav</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">3d</span>
+        </div>
+        <div style="font:11px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">idle · no activity since last reply</div>
+      </div>
+    </div>
+  </div>
+
+  <div style="border-top:1px solid #2b2b2b;padding:8px 0 6px;background:#1b1b1b">
+    <div style="display:flex;align-items:center;gap:8px;padding:0 12px 7px 14px">
+      <span style="font:600 10px/1 system-ui;letter-spacing:.1em;text-transform:uppercase;color:#7a7a7a;flex:1">Running tasks</span>
+      <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">4</span>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 12px 6px 14px" style-hover="background:#232323">
+      <span style="font:10px/1 ui-monospace,Menlo,monospace;color:#8fb4d8;background:#243039;border-radius:3px;padding:3px 5px;flex:none">SUB</span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+        <span style="font:12.5px/1.3 system-ui;color:#d4d4d4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Map v1 call sites</span>
+        <span style="font:11px/1.3 ui-monospace,Menlo,monospace;color:#7a7a7a">41 steps · 38k tok · 1m 20s</span>
+      </div>
+      <span style="width:6px;height:6px;border-radius:50%;background:#6f9fd8;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 12px 6px 14px" style-hover="background:#232323">
+      <span style="font:10px/1 ui-monospace,Menlo,monospace;color:#8fb4d8;background:#243039;border-radius:3px;padding:3px 5px;flex:none">SUB</span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+        <span style="font:12.5px/1.3 system-ui;color:#d4d4d4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Audit webview handlers</span>
+        <span style="font:11px/1.3 ui-monospace,Menlo,monospace;color:#7a7a7a">12 steps · 9k tok · 24s</span>
+      </div>
+      <span style="width:6px;height:6px;border-radius:50%;background:#6f9fd8;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 12px 6px 14px" style-hover="background:#232323">
+      <span style="font:10px/1 ui-monospace,Menlo,monospace;color:#9d9d9d;background:#2c2c2c;border-radius:3px;padding:3px 5px;flex:none">SH</span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+        <span style="font:12.5px/1.3 ui-monospace,Menlo,monospace;color:#d4d4d4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">pnpm -w build --watch</span>
+        <span style="font:11px/1.3 ui-monospace,Menlo,monospace;color:#7a7a7a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">daemon ✓ 1.2s · webview building…</span>
+      </div>
+      <span style="font:11px/1 system-ui;color:#8a8a8a;flex:none">■</span>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 12px 7px 14px" style-hover="background:#232323">
+      <span style="font:10px/1 ui-monospace,Menlo,monospace;color:#c9a95e;background:#2e2a1c;border-radius:3px;padding:3px 5px;flex:none">BG</span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+        <span style="font:12.5px/1.3 ui-monospace,Menlo,monospace;color:#d4d4d4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">vitest --watch daemon</span>
+        <span style="font:11px/1.3 ui-monospace,Menlo,monospace;color:#c9a95e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">2 failed · 46 passed</span>
+      </div>
+      <span style="font:11px/1 system-ui;color:#8a8a8a;flex:none">■</span>
+    </div>
+  </div>
+
+  <div style="border-top:1px solid #2b2b2b">
+    <div style="display:flex;align-items:center;gap:9px;padding:9px 12px 9px 12px;background:#1c1c1c" style-hover="background:#222">
+      <span style="font-size:10px;color:#8a8a8a">›</span>
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" style="flex:none"><path d="M1.5 3.6h4.2l1.3 1.6h7.5v7.2h-13z" fill="#4a4258" stroke="#7d739a" stroke-width="1"></path></svg>
+      <span style="font:600 12.5px/1 system-ui;color:#c4c4c4">project-b</span>
+      <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">1 needs you</span>
+      <span style="margin-left:auto;font:11px/1 ui-monospace,Menlo,monospace;color:#8a8a8a;background:#2a2a2a;border-radius:9px;padding:3px 7px">10</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:9px;padding:9px 12px 9px 12px;background:#1c1c1c;border-top:1px solid #232323" style-hover="background:#222">
+      <span style="font-size:10px;color:#8a8a8a">›</span>
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" style="flex:none"><path d="M1.5 3.6h4.2l1.3 1.6h7.5v7.2h-13z" fill="#2e2e2e" stroke="#565656" stroke-width="1"></path></svg>
+      <span style="font:500 12.5px/1 system-ui;color:#9d9d9d">Archived</span>
+      <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">scratch runs, no edits</span>
+      <span style="margin-left:auto;font:11px/1 ui-monospace,Menlo,monospace;background:#2a2a2a;color:#8a8a8a;border-radius:9px;padding:3px 7px">54</span>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+<div class="dv-opt" id="3b">
+<div class="dv-olabel"><a class="dv-oid" href="#3b">3b</a>Subagent expanded — long run, phased, own scroll</div>
+<div class="dv-card" style="width:640px">
+<div style="background:#1f1f1f;color:#cccccc;padding:16px">
+  <div style="border:1px solid #33414d;border-radius:6px;background:#212a31;overflow:hidden">
+    <div style="display:flex;align-items:center;gap:9px;padding:9px 11px;border-bottom:1px solid #2f3a44">
+      <span style="font-size:10px;color:#8a8a8a">⌄</span>
+      <span style="font:10px/1 ui-monospace,Menlo,monospace;color:#8fb4d8;background:#243039;border-radius:3px;padding:3px 5px">SUB</span>
+      <span style="font:500 12.5px/1 system-ui;color:#dedede;flex:1">Map every v1 call site</span>
+      <span style="width:6px;height:6px;border-radius:50%;background:#6f9fd8;animation:pulse 1.6s ease-in-out infinite"></span>
+      <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">running 4m 06s</span>
+    </div>
+
+    <div style="display:flex;gap:16px;padding:9px 12px;border-bottom:1px solid #2f3a44;font:11.5px/1.4 ui-monospace,Menlo,monospace;color:#8f8f8f;white-space:nowrap">
+      <span><span style="color:#dedede">217</span> steps</span>
+      <span><span style="color:#dedede">38k</span> tok</span>
+      <span><span style="color:#dedede">23</span> files read</span>
+      <span><span style="color:#dedede">4</span> edited</span>
+      <span style="margin-left:auto;color:#7f9ab5">Open as session ↗</span>
+    </div>
+
+    <div style="max-height:300px;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;align-items:center;gap:8px;flex:none">
+        <span style="font:600 10px/1 system-ui;letter-spacing:.09em;text-transform:uppercase;color:#7f9ab5">Phase 1 · inventory</span>
+        <span style="height:1px;flex:1;background:#2f3a44"></span>
+        <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">88 steps · 1m 10s</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:5px;font:12px/1.5 ui-monospace,Menlo,monospace;flex:none">
+        <div style="display:flex;gap:9px"><span style="color:#6f6f6f;width:32px;flex:none">grep</span><span style="color:#a4a4a4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">"PermissionResponse" packages/**/src</span></div>
+        <div style="display:flex;gap:9px"><span style="color:#6f6f6f;width:32px;flex:none">read</span><span style="color:#a4a4a4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">packages/protocol/src/rpc.ts</span></div>
+        <div style="display:flex;gap:9px;color:#6f6f6f;padding-left:41px">… 84 more reads collapsed <span style="color:#7f9ab5">show</span></div>
+        <div style="display:flex;gap:9px"><span style="color:#6f6f6f;width:32px;flex:none">note</span><span style="color:#a4a4a4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">23 call sites · 6 in webview, 17 in daemon</span></div>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:8px;flex:none">
+        <span style="font:600 10px/1 system-ui;letter-spacing:.09em;text-transform:uppercase;color:#7f9ab5">Phase 2 · classify</span>
+        <span style="height:1px;flex:1;background:#2f3a44"></span>
+        <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">96 steps · 2m 02s</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:5px;font:12px/1.5 ui-monospace,Menlo,monospace;flex:none">
+        <div style="display:flex;gap:9px"><span style="color:#6f6f6f;width:32px;flex:none">edit</span><span style="color:#a4a4a4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">docs/rpc-callsites.md <span style="color:#8fae8c">+142</span></span></div>
+        <div style="display:flex;gap:9px"><span style="color:#6f6f6f;width:32px;flex:none">bash</span><span style="color:#a4a4a4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">tsc --noEmit -p packages/daemon</span></div>
+        <div style="display:flex;gap:9px"><span style="color:#c07272;width:32px;flex:none">bash</span><span style="color:#c9a0a0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">exit 2 · 3 type errors — retried with narrowed scope</span></div>
+        <div style="display:flex;gap:9px;color:#6f6f6f;padding-left:41px">… 92 more collapsed <span style="color:#7f9ab5">show</span></div>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:8px;flex:none">
+        <span style="font:600 10px/1 system-ui;letter-spacing:.09em;text-transform:uppercase;color:#7f9ab5">Phase 3 · report</span>
+        <span style="height:1px;flex:1;background:#2f3a44"></span>
+        <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">running</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:9px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#9d9d9d;flex:none">
+        <span style="width:6px;height:6px;border-radius:50%;background:#6f9fd8;animation:pulse 1.6s ease-in-out infinite"></span>
+        writing summary for parent…
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;padding:9px 12px;border-top:1px solid #2f3a44;background:#1e262c">
+      <span style="font:12px/1.4 system-ui;color:#9d9d9d;flex:1">Parent resumes when this returns.</span>
+      <span style="font:500 11.5px/1 system-ui;color:#cccccc;background:#333b42;border-radius:4px;padding:5px 9px" style-hover="background:#3d464e">Follow output</span>
+      <span style="font:500 11.5px/1 system-ui;color:#e0b6b6;background:#3a2a2a;border-radius:4px;padding:5px 9px" style-hover="background:#472f2f">Cancel</span>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+<div class="dv-opt" id="3c">
+<div class="dv-olabel"><a class="dv-oid" href="#3c">3c</a>Tasks drawer — shells &amp; background jobs with live tail</div>
+<div class="dv-card" style="width:640px">
+<div style="background:#1f1f1f;color:#cccccc;display:flex;flex-direction:column">
+  <div style="display:flex;align-items:center;gap:10px;padding:9px 14px;border-bottom:1px solid #2b2b2b;background:#181818">
+    <span style="font:600 11px/1 system-ui;letter-spacing:.09em;text-transform:uppercase;color:#9d9d9d">Tasks</span>
+    <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">2 subagents · 1 shell · 1 watcher</span>
+    <span style="margin-left:auto;font:11.5px/1 system-ui;color:#7f9ab5">Stop all</span>
+  </div>
+
+  <div style="display:flex;flex-direction:column">
+    <div style="display:flex;gap:10px;padding:10px 14px;border-bottom:1px solid #242424">
+      <span style="font:10px/1 ui-monospace,Menlo,monospace;color:#9d9d9d;background:#2c2c2c;border-radius:3px;padding:3px 5px;height:fit-content;flex:none">SH</span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <span style="font:12.5px/1 ui-monospace,Menlo,monospace;color:#e4e4e4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">pnpm -w build --watch</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">pid 48213 · 12m</span>
+          <span style="display:flex;align-items:center;gap:5px;font:500 11px/1 system-ui;color:#a8a8a8;background:#2a2a2a;border-radius:4px;padding:4px 8px;flex:none" style-hover="background:#3a2c2c;color:#e0b6b6"><span style="font-size:8px">■</span>Stop</span>
+        </div>
+        <div style="background:#1a1a1a;border:1px solid #2a2a2a;border-radius:5px;padding:6px 9px;font:11.5px/1.6 ui-monospace,Menlo,monospace;color:#8f8f8f">
+          <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">daemon: build succeeded in 1.2s</div>
+          <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a4a4a4">webview: transforming 214 modules…</div>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:10px;padding:10px 14px;border-bottom:1px solid #242424">
+      <span style="font:10px/1 ui-monospace,Menlo,monospace;color:#c9a95e;background:#2e2a1c;border-radius:3px;padding:3px 5px;height:fit-content;flex:none">BG</span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <span style="font:12.5px/1 ui-monospace,Menlo,monospace;color:#e4e4e4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">vitest --watch packages/daemon</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#c9a95e">2 failed</span>
+          <span style="display:flex;align-items:center;gap:5px;font:500 11px/1 system-ui;color:#a8a8a8;background:#2a2a2a;border-radius:4px;padding:4px 8px;flex:none" style-hover="background:#3a2c2c;color:#e0b6b6"><span style="font-size:8px">■</span>Stop</span>
+        </div>
+        <div style="background:#1a1616;border:1px solid #332626;border-radius:5px;padding:6px 9px;font:11.5px/1.6 ui-monospace,Menlo,monospace;color:#c9a0a0">
+          <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">FAIL live.test.ts &gt; resumes after deny</div>
+          <div style="color:#7a6a6a">re-runs on save · 240 lines <span style="color:#7f9ab5">open</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:10px;padding:10px 14px">
+      <span style="font:10px/1 ui-monospace,Menlo,monospace;color:#8fb4d8;background:#243039;border-radius:3px;padding:3px 5px;height:fit-content;flex:none">SUB</span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <span style="font:12.5px/1 system-ui;color:#e4e4e4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Map every v1 call site</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">217 steps · 38k</span>
+          <span style="width:6px;height:6px;border-radius:50%;background:#6f9fd8;animation:pulse 1.6s ease-in-out infinite"></span>
+        </div>
+        <div style="height:3px;border-radius:2px;background:#2a2a2a;overflow:hidden"><div style="width:72%;height:100%;background:#4f7ea8"></div></div>
+        <span style="font:11.5px/1.4 ui-monospace,Menlo,monospace;color:#7a7a7a">phase 3 of 3 · writing summary</span>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+</div>
+<p class="dv-next">Try next: “apply <a class="dv-oid" href="#3a">3a</a>’s palette across <a class="dv-oid" href="#2b">2b</a> and <a class="dv-oid" href="#2c">2c</a>” · “put the tasks drawer <a class="dv-oid" href="#3c">3c</a> in the session header” · “show a session with 3 subagents running at once”</p>
+</section>
+
+<section class="dv-turn" id="t2">
+<div class="dv-thd"><a class="dv-tid" href="#t2">2</a><span class="dv-tname">Project identity, richer sessions, real composer — dropped <a class="dv-oid" href="#1c">1c</a></span></div>
+<div class="dv-opts">
+
+<div class="dv-opt" id="2a">
+<div class="dv-olabel"><a class="dv-oid" href="#2a">2a</a>Sidebar — project first, worktree on the row</div>
+<div class="dv-card" style="width:376px">
+<div style="background:#181818;color:#cccccc;font-size:13px">
+  <div style="display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-bottom:1px solid #2b2b2b">
+    <span style="font:600 11px/1 system-ui;letter-spacing:.09em;text-transform:uppercase;color:#9d9d9d;flex:1">Agent sessions</span>
+    <span style="width:22px;height:22px;display:grid;place-items:center;border-radius:4px;font-size:13px" style-hover="background:#2a2a2a">＋</span>
+    <span style="width:22px;height:22px;display:grid;place-items:center;border-radius:4px;font-size:13px" style-hover="background:#2a2a2a">⌕</span>
+    <span style="width:22px;height:22px;display:grid;place-items:center;border-radius:4px;font-size:13px" style-hover="background:#2a2a2a">⋯</span>
+  </div>
+
+  <div style="display:flex;align-items:center;gap:8px;padding:9px 12px 8px 14px;background:#1c1c1c;border-bottom:1px solid #2b2b2b">
+    <span style="width:18px;height:18px;border-radius:5px;background:#2f5d8a;color:#fff;font:600 10px/18px system-ui;text-align:center;flex:none">VS</span>
+    <span style="font:600 12.5px/1 system-ui;color:#fff">vsagent</span>
+    <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">4 active</span>
+    <span style="margin-left:auto;font:11.5px/1 system-ui;color:#8a8a8a">▾</span>
+  </div>
+
+  <div style="padding:8px 0 4px">
+    <div style="padding:0 12px 6px 14px;font:600 10px/1 system-ui;letter-spacing:.1em;text-transform:uppercase;color:#7a7a7a">Pinned</div>
+
+    <div style="display:flex;gap:9px;padding:8px 12px 9px 12px;border-left:2px solid #0078d4;background:#26303a">
+      <span style="width:8px;height:8px;border-radius:50%;background:#3794ff;margin-top:5px;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:500 13px/1.35 system-ui;color:#fff;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Session management panel</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">2m</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font:11px/1 ui-monospace,Menlo,monospace">
+          <span style="color:#3794ff">running</span>
+          <span style="color:#a9c7e8;background:#243444;border-radius:3px;padding:3px 6px">⑂ main</span>
+          <span style="color:#8f8f8f;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">~/_code/vsagent</span>
+        </div>
+        <div style="font:11.5px/1.4 ui-monospace,Menlo,monospace;color:#6f6f6f;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Edit packages/daemon/src/server.ts</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:9px;padding:8px 12px 9px 12px;border-left:2px solid #cca700" style-hover="background:#232323">
+      <span style="width:8px;height:8px;border-radius:2px;background:#cca700;margin-top:5px;flex:none"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:500 13px/1.35 system-ui;color:#e4e4e4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Permission protocol refactor</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">6m</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font:11px/1 ui-monospace,Menlo,monospace">
+          <span style="color:#cca700">needs you</span>
+          <span style="color:#d8c58f;background:#3a3320;border-radius:3px;padding:3px 6px">⑂ rpc-2 · worktree</span>
+          <span style="color:#8f8f8f;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">~/wt/rpc-2</span>
+        </div>
+        <div style="font:11.5px/1.4 system-ui;color:#cca700">Approve 3 file edits</div>
+      </div>
+    </div>
+  </div>
+
+  <div style="padding:4px 0 6px">
+    <div style="padding:6px 12px 6px 14px;font:600 10px/1 system-ui;letter-spacing:.1em;text-transform:uppercase;color:#7a7a7a">Today</div>
+    <div style="display:flex;gap:9px;padding:8px 12px 9px 12px" style-hover="background:#232323">
+      <span style="width:8px;height:8px;border-radius:50%;background:#89d185;margin-top:5px;flex:none"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:400 13px/1.35 system-ui;color:#c9c9c9;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Transcript file-history mapping</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">1h</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;font:11px/1 ui-monospace,Menlo,monospace">
+          <span style="color:#89d185">done</span>
+          <span style="color:#a9c7e8;background:#243444;border-radius:3px;padding:3px 6px">⑂ hist-map</span>
+          <span style="color:#8f8f8f">+312 −44</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="border-top:1px solid #2b2b2b">
+    <div style="display:flex;align-items:center;gap:8px;padding:9px 12px 9px 14px;background:#1c1c1c;border-bottom:1px solid #2b2b2b" style-hover="background:#222">
+      <span style="width:18px;height:18px;border-radius:5px;background:#4a3a6a;color:#fff;font:600 10px/18px system-ui;text-align:center;flex:none">CO</span>
+      <span style="font:600 12.5px/1 system-ui;color:#d4d4d4">project-b</span>
+      <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">1 needs you · 9 done</span>
+      <span style="margin-left:auto;font:11.5px/1 system-ui;color:#8a8a8a">›</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;padding:9px 12px 9px 14px;background:#1c1c1c" style-hover="background:#222">
+      <span style="width:18px;height:18px;border-radius:5px;background:#333;color:#9d9d9d;font:600 10px/18px system-ui;text-align:center;flex:none">AR</span>
+      <span style="font:500 12.5px/1 system-ui;color:#9d9d9d">Archived</span>
+      <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">scratch runs, no edits</span>
+      <span style="margin-left:auto;font:11px/1 ui-monospace,Menlo,monospace;background:#333;color:#aaa;border-radius:9px;padding:2px 7px">54</span>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+<div class="dv-opt" id="2b">
+<div class="dv-olabel"><a class="dv-oid" href="#2b">2b</a>Transcript — right-aligned user turns, harder session</div>
+<div class="dv-card" style="width:900px">
+<div style="background:#1f1f1f;color:#cccccc;display:flex;flex-direction:column;height:820px">
+  <div style="display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid #2b2b2b;background:#181818">
+    <span style="width:8px;height:8px;border-radius:50%;background:#3794ff;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+    <span style="font:600 14px/1.2 system-ui;color:#fff">Permission protocol refactor</span>
+    <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#a9c7e8;background:#243444;border-radius:4px;padding:4px 7px">vsagent ⑂ rpc-2</span>
+    <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">~/wt/rpc-2</span>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:12px;font:11.5px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">
+      <span>96k ctx</span><span>$1.18</span>
+      <span style="color:#cccccc;background:#2a2a2a;border-radius:4px;padding:4px 8px" style-hover="background:#343434">Changes 12</span>
+    </div>
+  </div>
+
+  <div style="flex:1;overflow-y:auto;padding:18px 22px;display:flex;flex-direction:column;gap:16px">
+    <div style="display:flex;justify-content:flex-end;flex:none">
+      <div style="max-width:62%;background:#2f4459;border:1px solid #3a5670;border-radius:10px 10px 3px 10px;padding:9px 12px;font:13.5px/1.6 system-ui;color:#eaf1f8">Rework the permission RPC so the panel and runner can’t disagree. Keep the old wire format working.</div>
+    </div>
+
+    <div style="font:13.5px/1.65 system-ui;color:#d4d4d4;max-width:76ch;flex:none">I’ll do this in three passes — read the current contract, add a versioned envelope, then migrate call sites. Old clients keep working because v1 stays the default.</div>
+
+    <div style="border:1px solid #2f2f2f;border-radius:6px;background:#232323;max-width:76ch;flex:none">
+      <div style="display:flex;align-items:center;gap:9px;padding:8px 11px;border-bottom:1px solid #2f2f2f">
+        <span style="font:500 12.5px/1 system-ui;color:#c9c9c9;flex:1">Plan</span>
+        <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">2 of 5 done</span>
+      </div>
+      <div style="padding:8px 11px 10px;display:flex;flex-direction:column;gap:6px;font:12.5px/1.5 system-ui">
+        <div style="display:flex;gap:8px;color:#7f7f7f"><span style="color:#89d185">✓</span><span style="text-decoration:line-through">Read PermissionResponse contract</span></div>
+        <div style="display:flex;gap:8px;color:#7f7f7f"><span style="color:#89d185">✓</span><span style="text-decoration:line-through">Add versioned envelope to rpc.ts</span></div>
+        <div style="display:flex;gap:8px;color:#e4e4e4"><span style="color:#3794ff">◐</span><span>Migrate daemon call sites</span></div>
+        <div style="display:flex;gap:8px;color:#9d9d9d"><span style="color:#5a5a5a">○</span><span>Backfill webview handlers</span></div>
+        <div style="display:flex;gap:8px;color:#9d9d9d"><span style="color:#5a5a5a">○</span><span>Regression test against v1 client</span></div>
+      </div>
+    </div>
+
+    <div style="border:1px solid #2f2f2f;border-radius:6px;background:#232323;max-width:76ch;flex:none">
+      <div style="display:flex;align-items:center;gap:9px;padding:8px 11px">
+        <span style="font-size:10px;color:#8a8a8a">›</span>
+        <span style="width:6px;height:6px;border-radius:50%;background:#89d185;flex:none"></span>
+        <span style="font:500 12.5px/1 system-ui;color:#c9c9c9">Subagent · mapped 23 call sites</span>
+        <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">41 steps · 1m 20s · 38k tok</span>
+      </div>
+    </div>
+
+    <div style="border:1px solid #3a3a3a;border-radius:6px;overflow:hidden;max-width:76ch;flex:none">
+      <div style="display:flex;align-items:center;gap:9px;padding:8px 11px;background:#2a2a2a">
+        <span style="font:500 12.5px/1 ui-monospace,Menlo,monospace;color:#e4e4e4">packages/protocol/src/rpc.ts</span>
+        <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#89d185">+31</span>
+        <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#f14c4c">−9</span>
+        <div style="margin-left:auto;display:flex;gap:6px">
+          <span style="font:500 11.5px/1 system-ui;color:#cccccc;background:#3a3a3a;border-radius:4px;padding:5px 9px" style-hover="background:#454545">Open diff</span>
+          <span style="font:500 11.5px/1 system-ui;color:#fff;background:#0078d4;border-radius:4px;padding:5px 9px" style-hover="background:#1a86e0">Keep</span>
+        </div>
+      </div>
+      <div style="background:#1c1c1c;font:12.5px/1.65 ui-monospace,Menlo,monospace;padding:8px 0">
+        <div style="padding:0 12px;color:#6f6f6f">@@ interface PermissionResponse @@</div>
+        <div style="padding:0 12px;color:#f4a0a0;background:#3a1d1d">− allow: boolean;</div>
+        <div style="padding:0 12px;color:#a6e3a1;background:#1d3020">+ v: 1 | 2;</div>
+        <div style="padding:0 12px;color:#a6e3a1;background:#1d3020">+ decision: "allow" | "deny" | "always";</div>
+        <div style="padding:0 12px;color:#8f8f8f">  requestId: string;</div>
+      </div>
+    </div>
+
+    <div style="border:1px solid #5a2f2f;border-radius:6px;overflow:hidden;background:#221a1a;max-width:76ch;flex:none">
+      <div style="display:flex;align-items:center;gap:9px;padding:8px 11px">
+        <span style="width:6px;height:6px;border-radius:50%;background:#f14c4c;flex:none"></span>
+        <span style="font:500 12.5px/1 system-ui;color:#f4b8b8;flex:1">vitest · 2 failed, 46 passed</span>
+        <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">exit 1 · 12s</span>
+        <span style="font:11.5px/1 system-ui;color:#4daafc">Show 240 lines</span>
+      </div>
+      <div style="background:#1a1414;font:12px/1.6 ui-monospace,Menlo,monospace;color:#c9a0a0;padding:7px 12px;border-top:1px solid #3a2626">
+        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">FAIL packages/daemon/test/live.test.ts &gt; resumes after deny</div>
+        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">AssertionError: expected "allow" to be "always" — v1 shim not applied</div>
+      </div>
+    </div>
+
+    <div style="display:flex;justify-content:flex-end;flex:none">
+      <div style="max-width:62%;background:#2f4459;border:1px solid #3a5670;border-radius:10px 10px 3px 10px;padding:9px 12px;font:13.5px/1.6 system-ui;color:#eaf1f8">shim it at the boundary, not in the handler</div>
+    </div>
+
+    <div style="font:13.5px/1.65 system-ui;color:#d4d4d4;max-width:76ch;flex:none">Agreed — decoding at the transport edge keeps handlers version-blind.</div>
+
+    <div style="display:flex;align-items:center;gap:9px;flex:none">
+      <span style="width:6px;height:6px;border-radius:50%;background:#3794ff;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+      <span style="font:12.5px/1 ui-monospace,Menlo,monospace;color:#9d9d9d">editing packages/protocol/src/decode.ts</span>
+      <span style="font:12px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">4s</span>
+    </div>
+  </div>
+
+  <div style="border-top:1px solid #2b2b2b;background:#181818;padding:10px 16px 12px">
+    <div style="border:1px solid #3c3c3c;background:#2a2a2a;border-radius:8px;padding:10px 12px 8px;display:flex;flex-direction:column;gap:10px">
+      <div style="font:13.5px/1.5 system-ui;color:#6f6f6f">Reply — <span style="color:#8f8f8f">/</span> for commands, <span style="color:#8f8f8f">@</span> for files</div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span style="display:flex;align-items:center;gap:6px;font:500 12px/1 system-ui;color:#cccccc;background:#343434;border-radius:5px;padding:6px 9px" style-hover="background:#3f3f3f">fable-5 <span style="color:#8a8a8a;font-size:9px">▾</span></span>
+        <span style="display:flex;align-items:center;gap:6px;font:500 12px/1 system-ui;color:#cccccc;background:#343434;border-radius:5px;padding:6px 9px" style-hover="background:#3f3f3f">Plan <span style="color:#8a8a8a;font-size:9px">▾</span></span>
+        <div style="margin-left:auto;display:flex;align-items:center;gap:10px">
+          <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">96k / 200k · $1.18</span>
+          <span style="font:500 12px/1 system-ui;color:#fff;background:#8a3232;border-radius:5px;padding:7px 11px" style-hover="background:#a03a3a">■ Stop</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+<div class="dv-opt" id="2c">
+<div class="dv-olabel"><a class="dv-oid" href="#2c">2c</a>Composer — attachments, mixed content, queue stack</div>
+<div class="dv-card" style="width:780px">
+<div style="background:#181818;color:#cccccc;padding:14px 16px 16px;display:flex;flex-direction:column;gap:10px">
+
+  <div style="display:flex;align-items:center;gap:8px">
+    <span style="font:600 10px/1 system-ui;letter-spacing:.1em;text-transform:uppercase;color:#7a7a7a;flex:1">Queued · sends in order when the run yields</span>
+    <span style="font:11.5px/1 system-ui;color:#8f8f8f">3</span>
+    <span style="font:11.5px/1 system-ui;color:#4daafc">Clear</span>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:6px">
+    <div style="display:flex;align-items:flex-start;gap:9px;background:#232323;border:1px solid #2f2f2f;border-radius:6px;padding:8px 10px">
+      <span style="font:11px/1.5 ui-monospace,Menlo,monospace;color:#6f6f6f;flex:none">1</span>
+      <span style="flex:1;font:12.5px/1.5 system-ui;color:#c9c9c9">then update the README</span>
+      <span style="color:#6f6f6f;font-size:11px">✕</span>
+    </div>
+    <div style="display:flex;align-items:flex-start;gap:9px;background:#232323;border:1px solid #2f2f2f;border-radius:6px;padding:8px 10px">
+      <span style="font:11px/1.5 ui-monospace,Menlo,monospace;color:#6f6f6f;flex:none">2</span>
+      <span style="flex:1;font:12.5px/1.5 system-ui;color:#c9c9c9">after the tests go green, split the envelope change out into its own commit and write the migration note for v1 clients — mention the deny→always mapping explicitly, people will trip on it</span>
+      <span style="color:#6f6f6f;font-size:11px">✕</span>
+    </div>
+    <div style="display:flex;align-items:flex-start;gap:9px;background:#232323;border:1px solid #2f2f2f;border-radius:6px;padding:8px 10px">
+      <span style="font:11px/1.5 ui-monospace,Menlo,monospace;color:#6f6f6f;flex:none">3</span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px">
+        <span style="font:12.5px/1.5 system-ui;color:#c9c9c9">here's the failing CI run</span>
+        <div style="display:flex;align-items:center;gap:8px;background:#1c1c1c;border:1px solid #2f2f2f;border-radius:5px;padding:6px 9px">
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#8a8a8a;background:#2f2f2f;border-radius:3px;padding:3px 5px">LOG</span>
+          <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#a8a8a8;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">pasted · 1,204 lines · ci-run-8841</span>
+          <span style="font:11.5px/1 system-ui;color:#4daafc">Preview</span>
+        </div>
+      </div>
+      <span style="color:#6f6f6f;font-size:11px">✕</span>
+    </div>
+  </div>
+
+  <div style="border:1px solid #0078d4;background:#2a2a2a;border-radius:8px;padding:10px 12px 8px;display:flex;flex-direction:column;gap:10px">
+    <div style="font:13.5px/1.65 system-ui;color:#e4e4e4">Use the schema in <span style="font:12.5px ui-monospace,Menlo,monospace;color:#a9c7e8;background:#243444;border-radius:3px;padding:2px 5px">@packages/protocol/src/types.ts</span> as the source of truth, match the shape in the attached JSON, and make the panel look like the mock. The stack trace below is what I get on <span style="font:12.5px ui-monospace,Menlo,monospace;color:#a9c7e8;background:#243444;border-radius:3px;padding:2px 5px">⑂ rpc-2</span> today.</div>
+
+    <div style="display:flex;flex-wrap:wrap;gap:7px">
+      <div style="display:flex;align-items:center;gap:7px;background:#1c1c1c;border:1px solid #3a3a3a;border-radius:6px;padding:5px 8px">
+        <span style="width:26px;height:26px;border-radius:4px;flex:none;background:repeating-linear-gradient(135deg,#2f2f2f 0 4px,#262626 4px 8px)"></span>
+        <div style="display:flex;flex-direction:column;gap:2px">
+          <span style="font:500 11.5px/1.2 system-ui;color:#d4d4d4">panel-mock.png</span>
+          <span style="font:10.5px/1.2 ui-monospace,Menlo,monospace;color:#6f6f6f">1440×900 · 284 KB</span>
+        </div>
+        <span style="color:#6f6f6f;font-size:11px;margin-left:4px">✕</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:7px;background:#1c1c1c;border:1px solid #3a3a3a;border-radius:6px;padding:5px 8px">
+        <span style="font:600 10px/1 ui-monospace,Menlo,monospace;color:#e0bd4a;background:#332c18;border-radius:3px;padding:5px 6px">JSON</span>
+        <div style="display:flex;flex-direction:column;gap:2px">
+          <span style="font:500 11.5px/1.2 system-ui;color:#d4d4d4">permission.schema.json</span>
+          <span style="font:10.5px/1.2 ui-monospace,Menlo,monospace;color:#6f6f6f">3.1 KB · valid</span>
+        </div>
+        <span style="color:#6f6f6f;font-size:11px;margin-left:4px">✕</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:7px;background:#1c1c1c;border:1px solid #3a3a3a;border-radius:6px;padding:5px 8px">
+        <span style="font:600 10px/1 ui-monospace,Menlo,monospace;color:#a9c7e8;background:#243444;border-radius:3px;padding:5px 6px">DOC</span>
+        <div style="display:flex;flex-direction:column;gap:2px">
+          <span style="font:500 11.5px/1.2 system-ui;color:#d4d4d4">rpc-migration.md</span>
+          <span style="font:10.5px/1.2 ui-monospace,Menlo,monospace;color:#6f6f6f">6 pages</span>
+        </div>
+        <span style="color:#6f6f6f;font-size:11px;margin-left:4px">✕</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:7px;background:#1c1c1c;border:1px solid #3a3a3a;border-radius:6px;padding:5px 8px">
+        <span style="font:600 10px/1 ui-monospace,Menlo,monospace;color:#8a8a8a;background:#2f2f2f;border-radius:3px;padding:5px 6px">SEL</span>
+        <div style="display:flex;flex-direction:column;gap:2px">
+          <span style="font:500 11.5px/1.2 system-ui;color:#d4d4d4">server.ts:288–341</span>
+          <span style="font:10.5px/1.2 ui-monospace,Menlo,monospace;color:#6f6f6f">editor selection</span>
+        </div>
+        <span style="color:#6f6f6f;font-size:11px;margin-left:4px">✕</span>
+      </div>
+    </div>
+
+    <div style="border:1px solid #3a3a3a;border-radius:6px;overflow:hidden">
+      <div style="display:flex;align-items:center;gap:8px;background:#1c1c1c;padding:6px 9px">
+        <span style="font:600 10px/1 ui-monospace,Menlo,monospace;color:#8a8a8a">PASTED · 412 LINES</span>
+        <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">stack trace</span>
+        <span style="margin-left:auto;font:11.5px/1 system-ui;color:#4daafc">Expand</span>
+        <span style="color:#6f6f6f;font-size:11px">✕</span>
+      </div>
+      <div style="background:#1a1a1a;font:12px/1.6 ui-monospace,Menlo,monospace;color:#8f8f8f;padding:6px 9px;border-top:1px solid #2f2f2f">
+        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">TypeError: Cannot read properties of undefined (reading 'decision')</div>
+        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">    at attachRunner (packages/daemon/src/server.ts:312:24)</div>
+        <div style="color:#5f5f5f">    … 410 more lines</div>
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:6px;padding-top:2px;border-top:1px solid #333">
+      <span style="display:flex;align-items:center;gap:6px;font:500 12px/1 system-ui;color:#cccccc;background:#343434;border-radius:5px;padding:6px 9px" style-hover="background:#3f3f3f">fable-5 <span style="color:#8a8a8a;font-size:9px">▾</span></span>
+      <span style="display:flex;align-items:center;gap:6px;font:500 12px/1 system-ui;color:#cccccc;background:#343434;border-radius:5px;padding:6px 9px" style-hover="background:#3f3f3f">Auto <span style="color:#8a8a8a;font-size:9px">▾</span></span>
+      <span style="font:500 12px/1 ui-monospace,Menlo,monospace;color:#bbb;border-radius:5px;padding:6px 9px" style-hover="background:#343434">/</span>
+      <span style="font:500 12px/1 ui-monospace,Menlo,monospace;color:#bbb;border-radius:5px;padding:6px 9px" style-hover="background:#343434">@</span>
+      <span style="font:500 12px/1 system-ui;color:#bbb;border-radius:5px;padding:6px 9px" style-hover="background:#343434">⌸</span>
+      <div style="margin-left:auto;display:flex;align-items:center;gap:10px">
+        <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">+18k attached · 114k / 200k</span>
+        <span style="font:500 12px/1 system-ui;color:#fff;background:#0078d4;border-radius:5px;padding:7px 13px" style-hover="background:#1a86e0">Queue ⏎</span>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+</div>
+<p class="dv-next">Try next: “<a class="dv-oid" href="#2c">2c</a>’s composer inside <a class="dv-oid" href="#2b">2b</a>, full page” · “show the @-mention and / menus open” · “design the diff review pass across 12 changed files”</p>
+</section>
+
+<section class="dv-turn" id="t1">
+<div class="dv-thd"><a class="dv-tid" href="#t1">1</a><span class="dv-tname">Agent hub — IA, session noise, transcript &amp; composer</span></div>
+<div class="dv-opts">
+
+<div class="dv-opt" id="1a">
+<div class="dv-olabel"><a class="dv-oid" href="#1a">1a</a>Sidebar — status-first list, filter, pins, archive</div>
+<div class="dv-card" style="width:360px">
+<div style="background:#181818;color:#cccccc;font-size:13px">
+  <div style="display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-bottom:1px solid #2b2b2b">
+    <span style="font:600 11px/1 system-ui;letter-spacing:.09em;text-transform:uppercase;color:#9d9d9d;flex:1">Agent sessions</span>
+    <span style="width:22px;height:22px;display:grid;place-items:center;border-radius:4px;color:#cccccc;font-size:13px" style-hover="background:#2a2a2a">＋</span>
+    <span style="width:22px;height:22px;display:grid;place-items:center;border-radius:4px;color:#cccccc;font-size:13px" style-hover="background:#2a2a2a">⟳</span>
+    <span style="width:22px;height:22px;display:grid;place-items:center;border-radius:4px;color:#cccccc;font-size:13px" style-hover="background:#2a2a2a">⋯</span>
+  </div>
+  <div style="padding:8px 10px;display:flex;flex-direction:column;gap:7px;border-bottom:1px solid #2b2b2b">
+    <div style="display:flex;align-items:center;gap:7px;background:#313131;border:1px solid #3c3c3c;border-radius:4px;padding:4px 8px">
+      <span style="color:#8a8a8a;font-size:12px">⌕</span>
+      <span style="color:#7a7a7a;font-size:12px">Filter sessions…</span>
+    </div>
+    <div style="display:flex;gap:4px">
+      <span style="font:500 11px/1 system-ui;padding:5px 9px;border-radius:4px;background:#0078d4;color:#fff">Active 4</span>
+      <span style="font:500 11px/1 system-ui;padding:5px 9px;border-radius:4px;background:#2a2a2a;color:#bbb" style-hover="background:#343434">This workspace</span>
+      <span style="font:500 11px/1 system-ui;padding:5px 9px;border-radius:4px;background:#2a2a2a;color:#bbb" style-hover="background:#343434">All 61</span>
+    </div>
+  </div>
+
+  <div style="padding:10px 0 6px">
+    <div style="display:flex;align-items:center;gap:6px;padding:0 12px 6px;font:600 10px/1 system-ui;letter-spacing:.1em;text-transform:uppercase;color:#7a7a7a">Pinned</div>
+
+    <div style="display:flex;gap:9px;padding:7px 12px 8px;border-left:2px solid #0078d4;background:#26303a">
+      <span style="width:8px;height:8px;border-radius:50%;background:#3794ff;margin-top:5px;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:500 13px/1.35 system-ui;color:#fff;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Session management panel</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">2m</span>
+        </div>
+        <div style="font:11px/1.4 ui-monospace,Menlo,monospace;color:#8f8f8f;display:flex;gap:8px">
+          <span style="color:#3794ff">running</span><span>vsagent · main</span><span>133k</span>
+        </div>
+        <div style="font:11.5px/1.4 ui-monospace,Menlo,monospace;color:#6f6f6f;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Edit packages/daemon/src/server.ts</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:9px;padding:7px 12px 8px;border-left:2px solid #cca700" style-hover="background:#232323">
+      <span style="width:8px;height:8px;border-radius:2px;background:#cca700;margin-top:5px;flex:none"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:500 13px/1.35 system-ui;color:#e4e4e4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Permission protocol refactor</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">6m</span>
+        </div>
+        <div style="font:11px/1.4 ui-monospace,Menlo,monospace;color:#8f8f8f;display:flex;gap:8px">
+          <span style="color:#cca700">needs you</span><span>vsagent · rpc-2</span><span>41k</span>
+        </div>
+        <div style="font:11.5px/1.4 system-ui;color:#cca700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Approve 3 file edits</div>
+      </div>
+    </div>
+  </div>
+
+  <div style="padding:6px 0">
+    <div style="display:flex;align-items:center;gap:6px;padding:0 12px 6px;font:600 10px/1 system-ui;letter-spacing:.1em;text-transform:uppercase;color:#7a7a7a">Today</div>
+
+    <div style="display:flex;gap:9px;padding:7px 12px 8px" style-hover="background:#232323">
+      <span style="width:8px;height:8px;border-radius:50%;background:#89d185;margin-top:5px;flex:none"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:400 13px/1.35 system-ui;color:#c9c9c9;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Transcript file-history mapping</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">1h</span>
+        </div>
+        <div style="font:11px/1.4 ui-monospace,Menlo,monospace;color:#8f8f8f;display:flex;gap:8px"><span style="color:#89d185">done</span><span>+312 −44</span><span>$0.61</span></div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:9px;padding:7px 12px 8px" style-hover="background:#232323">
+      <span style="width:8px;height:8px;border-radius:50%;background:#f14c4c;margin-top:5px;flex:none"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:400 13px/1.35 system-ui;color:#c9c9c9;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Live runner attach</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">3h</span>
+        </div>
+        <div style="font:11px/1.4 ui-monospace,Menlo,monospace;color:#8f8f8f;display:flex;gap:8px"><span style="color:#f14c4c">failed</span><span>exit 1</span><span>resume →</span></div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:9px;padding:7px 12px 8px" style-hover="background:#232323">
+      <span style="width:8px;height:8px;border-radius:50%;border:1.5px solid #6a6a6a;margin-top:5px;flex:none;box-sizing:border-box"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="font:400 13px/1.35 system-ui;color:#c9c9c9;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">project-b weekly digest</span>
+          <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">5h</span>
+        </div>
+        <div style="font:11px/1.4 ui-monospace,Menlo,monospace;color:#8f8f8f;display:flex;gap:8px"><span>idle</span><span>project-b · main</span></div>
+      </div>
+    </div>
+  </div>
+
+  <sc-if value="{{ showArchive }}" hint-placeholder-val="{{ true }}">
+  <div style="border-top:1px solid #2b2b2b;margin-top:4px">
+    <div style="display:flex;align-items:center;gap:8px;padding:9px 12px;color:#8a8a8a" style-hover="background:#232323">
+      <span style="font-size:10px">›</span>
+      <span style="font:600 10px/1 system-ui;letter-spacing:.1em;text-transform:uppercase">Archived · auto-collapsed</span>
+      <span style="margin-left:auto;font:11px/1 ui-monospace,Menlo,monospace;background:#333;color:#aaa;border-radius:9px;padding:2px 7px">54</span>
+    </div>
+    <div style="padding:0 12px 12px;font:11.5px/1.5 system-ui;color:#6f6f6f">vsagent-live · vsagent-bisect · probe — runs under 2 turns, no edits, older than a day.</div>
+  </div>
+  </sc-if>
+</div>
+</div>
+</div>
+
+<div class="dv-opt" id="1b">
+<div class="dv-olabel"><a class="dv-oid" href="#1b">1b</a>Editor tab — grouped transcript, inline diffs, full composer</div>
+<div class="dv-card" style="width:900px">
+<div style="background:#1f1f1f;color:#cccccc;display:flex;flex-direction:column;height:780px">
+  <div style="display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid #2b2b2b;background:#181818">
+    <span style="width:8px;height:8px;border-radius:50%;background:#3794ff;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+    <span style="font:600 14px/1.2 system-ui;color:#fff">Session management panel</span>
+    <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#8f8f8f;background:#2a2a2a;border-radius:4px;padding:4px 7px">vsagent · main</span>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:14px;font:11.5px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">
+      <span>133k ctx</span><span>$0.42</span><span>4m 12s</span>
+      <span style="color:#cccccc;background:#2a2a2a;border-radius:4px;padding:4px 8px" style-hover="background:#343434">Changes 7</span>
+    </div>
+  </div>
+
+  <div style="flex:1;overflow-y:auto;padding:20px 24px;display:flex;flex-direction:column;gap:18px">
+    <div style="display:flex;gap:12px;flex:none">
+      <span style="font:600 10px/1.6 system-ui;letter-spacing:.08em;text-transform:uppercase;color:#7a7a7a;width:52px;flex:none;padding-top:2px">You</span>
+      <div style="font:13.5px/1.6 system-ui;color:#e4e4e4;background:#252525;border-radius:6px;padding:9px 12px">Map each tool use to its backup file in the transcript, then wire the diff viewer to it.</div>
+    </div>
+
+    <div style="display:flex;gap:12px;flex:none">
+      <span style="font:600 10px/1.6 system-ui;letter-spacing:.08em;text-transform:uppercase;color:#7a7a7a;width:52px;flex:none;padding-top:2px">Agent</span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:12px">
+        <div style="font:13.5px/1.65 system-ui;color:#d4d4d4">Looking at the real shape of <code style="font:12.5px ui-monospace,Menlo,monospace;background:#2a2a2a;border-radius:3px;padding:1px 5px">file-history</code> lines first, so the mapping keys off something the daemon already writes.</div>
+
+        <div style="border:1px solid #2f2f2f;border-radius:6px;background:#232323">
+          <div style="display:flex;align-items:center;gap:9px;padding:8px 11px">
+            <span style="font-size:10px;color:#8a8a8a">›</span>
+            <span style="width:6px;height:6px;border-radius:50%;background:#89d185;flex:none"></span>
+            <span style="font:500 12.5px/1 system-ui;color:#c9c9c9">Explored the transcript protocol</span>
+            <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">11 steps · 14s</span>
+            <span style="margin-left:auto;font:11.5px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">grep, read, bash</span>
+          </div>
+        </div>
+
+        <div style="border:1px solid #2f2f2f;border-radius:6px;background:#232323">
+          <div style="display:flex;align-items:center;gap:9px;padding:8px 11px;border-bottom:1px solid #2f2f2f">
+            <span style="font-size:10px;color:#8a8a8a">⌄</span>
+            <span style="width:6px;height:6px;border-radius:50%;background:#89d185;flex:none"></span>
+            <span style="font:500 12.5px/1 system-ui;color:#c9c9c9">Inspected a live snapshot</span>
+            <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">3 steps · 6s</span>
+          </div>
+          <div style="padding:6px 11px 9px;display:flex;flex-direction:column;gap:5px">
+            <div style="display:flex;gap:9px;align-items:baseline;font:12px/1.5 ui-monospace,Menlo,monospace"><span style="color:#7a7a7a;width:34px;flex:none">bash</span><span style="color:#a8a8a8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">grep -h '"type":"file-history-snapshot"' $f | head -1</span></div>
+            <div style="display:flex;gap:9px;align-items:baseline;font:12px/1.5 ui-monospace,Menlo,monospace"><span style="color:#7a7a7a;width:34px;flex:none">read</span><span style="color:#a8a8a8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">packages/transcript/src/raw.ts</span></div>
+            <div style="display:flex;gap:9px;align-items:baseline;font:12px/1.5 ui-monospace,Menlo,monospace"><span style="color:#7a7a7a;width:34px;flex:none">bash</span><span style="color:#a8a8a8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">sed -n 130,200p packages/transcript/src/raw.ts</span></div>
+          </div>
+        </div>
+
+        <div style="border:1px solid #3a3a3a;border-radius:6px;overflow:hidden">
+          <div style="display:flex;align-items:center;gap:9px;padding:8px 11px;background:#2a2a2a">
+            <span style="font:500 12.5px/1 ui-monospace,Menlo,monospace;color:#e4e4e4">packages/daemon/src/server.ts</span>
+            <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#89d185">+18</span>
+            <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#f14c4c">−4</span>
+            <div style="margin-left:auto;display:flex;gap:6px">
+              <span style="font:500 11.5px/1 system-ui;color:#cccccc;background:#3a3a3a;border-radius:4px;padding:5px 9px" style-hover="background:#454545">Open diff</span>
+              <span style="font:500 11.5px/1 system-ui;color:#fff;background:#0078d4;border-radius:4px;padding:5px 9px" style-hover="background:#1a86e0">Keep</span>
+            </div>
+          </div>
+          <sc-if value="{{ expandedDiff }}" hint-placeholder-val="{{ true }}">
+          <div style="background:#1c1c1c;font:12.5px/1.65 ui-monospace,Menlo,monospace;padding:8px 0">
+            <div style="padding:0 12px;color:#6f6f6f">@@ attachRunner(session) @@</div>
+            <div style="padding:0 12px;color:#8f8f8f">  const backups = snapshot.trackedFileBackups;</div>
+            <div style="padding:0 12px;color:#f4a0a0;background:#3a1d1d">− if (!backups) return null;</div>
+            <div style="padding:0 12px;color:#a6e3a1;background:#1d3020">+ if (!backups) backups = await hydrate(session.id);</div>
+            <div style="padding:0 12px;color:#a6e3a1;background:#1d3020">+ this.emit("file-history-delta", { messageId, backups });</div>
+            <div style="padding:0 12px;color:#8f8f8f">  return mapToolUse(messageId, backups);</div>
+          </div>
+          </sc-if>
+        </div>
+
+        <div style="font:13.5px/1.65 system-ui;color:#d4d4d4">Deltas now carry the backup filename, so the diff viewer can resolve any tool use without re-reading the log.</div>
+
+        <div style="display:flex;align-items:center;gap:9px;flex:none">
+          <span style="width:6px;height:6px;border-radius:50%;background:#3794ff;flex:none;animation:pulse 1.6s ease-in-out infinite"></span>
+          <span style="font:12.5px/1 ui-monospace,Menlo,monospace;color:#9d9d9d">running tests · packages/daemon</span>
+          <span style="font:12px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">18s</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="border-top:1px solid #2b2b2b;background:#181818;padding:10px 16px 12px;display:flex;flex-direction:column;gap:9px">
+    <div style="display:flex;align-items:center;gap:10px;border:1px solid #cca700;background:#2e2a1c;border-radius:6px;padding:8px 11px">
+      <span style="font:500 12.5px/1.4 system-ui;color:#f0d68a;flex:1">Run <code style="font:12px ui-monospace,Menlo,monospace;color:#fff">pnpm build</code> in packages/daemon?</span>
+      <span style="font:500 11.5px/1 system-ui;color:#cccccc;background:#3a3a3a;border-radius:4px;padding:5px 10px" style-hover="background:#454545">Reject</span>
+      <span style="font:500 11.5px/1 system-ui;color:#111;background:#e0bd4a;border-radius:4px;padding:5px 10px" style-hover="background:#eccb5e">Allow once</span>
+      <span style="font:500 11.5px/1 system-ui;color:#cccccc;background:#3a3a3a;border-radius:4px;padding:5px 10px" style-hover="background:#454545">Always</span>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;font:12px/1.4 system-ui;color:#8f8f8f;padding-left:2px">
+      <span style="background:#2a2a2a;border-radius:4px;padding:4px 8px;color:#c9c9c9">Queued · “then update the README”</span>
+      <span style="color:#6f6f6f">✕</span>
+    </div>
+
+    <div style="border:1px solid #3c3c3c;background:#2a2a2a;border-radius:8px;padding:10px 12px 8px;display:flex;flex-direction:column;gap:10px" style-focus="border-color:#0078d4">
+      <div style="font:13.5px/1.5 system-ui;color:#6f6f6f">Send to resume — <span style="color:#8f8f8f">/</span> for commands, <span style="color:#8f8f8f">@</span> for files</div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span style="display:flex;align-items:center;gap:6px;font:500 12px/1 system-ui;color:#cccccc;background:#343434;border-radius:5px;padding:6px 9px" style-hover="background:#3f3f3f">fable-5 <span style="color:#8a8a8a;font-size:9px">▾</span></span>
+        <span style="display:flex;align-items:center;gap:6px;font:500 12px/1 system-ui;color:#cccccc;background:#343434;border-radius:5px;padding:6px 9px" style-hover="background:#3f3f3f">Auto <span style="color:#8a8a8a;font-size:9px">▾</span></span>
+        <span style="font:500 12px/1 ui-monospace,Menlo,monospace;color:#bbb;border-radius:5px;padding:6px 9px" style-hover="background:#343434">/</span>
+        <span style="font:500 12px/1 ui-monospace,Menlo,monospace;color:#bbb;border-radius:5px;padding:6px 9px" style-hover="background:#343434">@</span>
+        <span style="font:500 12px/1 system-ui;color:#bbb;border-radius:5px;padding:6px 9px" style-hover="background:#343434">⌸</span>
+        <div style="margin-left:auto;display:flex;align-items:center;gap:10px">
+          <span style="font:11.5px/1 ui-monospace,Menlo,monospace;color:#7a7a7a">133k / 200k · $0.42</span>
+          <span style="display:flex;align-items:center;gap:6px;font:500 12px/1 system-ui;color:#fff;background:#8a3232;border-radius:5px;padding:7px 11px" style-hover="background:#a03a3a">■ Stop</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+<div class="dv-opt" id="1c">
+<div class="dv-olabel"><a class="dv-oid" href="#1c">1c</a>Transcript variant — prose stream + activity rail</div>
+<div class="dv-card" style="width:640px">
+<div style="background:#1f1f1f;color:#cccccc;height:520px;display:flex">
+  <div style="flex:1;min-width:0;padding:18px 18px 18px 20px;display:flex;flex-direction:column;gap:14px;border-right:1px solid #2b2b2b">
+    <div style="font:600 10px/1 system-ui;letter-spacing:.1em;text-transform:uppercase;color:#7a7a7a">Narrative</div>
+    <div style="font:13.5px/1.7 system-ui;color:#d4d4d4">I started from the daemon’s permission RPC because that’s where the panel and the runner disagree about state.</div>
+    <div style="font:13.5px/1.7 system-ui;color:#d4d4d4">The snapshot already tracks backups per message — no new storage needed, just a delta event on write.</div>
+    <div style="border-left:2px solid #0078d4;padding:2px 0 2px 11px;font:13.5px/1.7 system-ui;color:#d4d4d4">Edited <span style="font:12.5px ui-monospace,Menlo,monospace;color:#fff">server.ts</span> — <span style="color:#89d185">+18</span> <span style="color:#f14c4c">−4</span>. <span style="color:#4daafc">Review</span></div>
+    <div style="font:13.5px/1.7 system-ui;color:#d4d4d4">Tests pass locally; the live harness still needs a runner attached before I can prove the resume path.</div>
+    <div style="display:flex;align-items:center;gap:9px;margin-top:auto">
+      <span style="width:6px;height:6px;border-radius:50%;background:#3794ff;animation:pulse 1.6s ease-in-out infinite"></span>
+      <span style="font:12.5px/1 ui-monospace,Menlo,monospace;color:#9d9d9d">thinking…</span>
+    </div>
+  </div>
+  <div style="width:236px;flex:none;background:#181818;padding:18px 16px;display:flex;flex-direction:column;gap:10px;overflow:hidden">
+    <div style="display:flex;align-items:baseline;gap:8px">
+      <span style="font:600 10px/1 system-ui;letter-spacing:.1em;text-transform:uppercase;color:#7a7a7a;flex:1">Activity</span>
+      <span style="font:11px/1 ui-monospace,Menlo,monospace;color:#6f6f6f">47</span>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:7px;font:11.5px/1.45 ui-monospace,Menlo,monospace">
+      <div style="display:flex;gap:7px;color:#8f8f8f"><span style="color:#89d185">●</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">grep PermissionResponse</span></div>
+      <div style="display:flex;gap:7px;color:#8f8f8f"><span style="color:#89d185">●</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">read rpc.ts</span></div>
+      <div style="display:flex;gap:7px;color:#8f8f8f"><span style="color:#89d185">●</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">read server.ts</span></div>
+      <div style="display:flex;gap:7px;color:#e4e4e4;background:#252525;border-radius:4px;padding:4px 6px;margin:0 -6px"><span style="color:#0078d4">✎</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">edit server.ts</span></div>
+      <div style="display:flex;gap:7px;color:#8f8f8f"><span style="color:#89d185">●</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">pnpm build</span></div>
+      <div style="display:flex;gap:7px;color:#8f8f8f"><span style="color:#89d185">●</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">live.test.ts</span></div>
+      <div style="display:flex;gap:7px;color:#8f8f8f"><span style="color:#3794ff">◐</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">vitest run daemon</span></div>
+    </div>
+    <div style="margin-top:auto;border-top:1px solid #2b2b2b;padding-top:10px;display:flex;flex-direction:column;gap:5px;font:11.5px/1.5 ui-monospace,Menlo,monospace;color:#7a7a7a">
+      <div style="display:flex"><span style="flex:1">files touched</span><span style="color:#c9c9c9">7</span></div>
+      <div style="display:flex"><span style="flex:1">tokens</span><span style="color:#c9c9c9">133k</span></div>
+      <div style="display:flex"><span style="flex:1">spend</span><span style="color:#c9c9c9">$0.42</span></div>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+<div class="dv-opt" id="1d">
+<div class="dv-olabel"><a class="dv-oid" href="#1d">1d</a>Many agents — attention-ordered board</div>
+<div class="dv-card" style="width:640px">
+<div style="background:#1f1f1f;color:#cccccc;padding:16px;display:flex;flex-direction:column;gap:12px">
+  <div style="display:flex;align-items:baseline;gap:10px">
+    <span style="font:600 13px/1 system-ui;color:#fff">6 agents</span>
+    <span style="font:12px/1 ui-monospace,Menlo,monospace;color:#8f8f8f">2 need you · 3 running · 1 failed</span>
+    <span style="margin-left:auto;flex:none;white-space:nowrap;font:500 11.5px/1 system-ui;color:#cccccc;background:#2a2a2a;border-radius:4px;padding:6px 10px" style-hover="background:#343434">＋ New run</span>
+  </div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+    <div style="border:1px solid #cca700;background:#252118;border-radius:6px;padding:11px 12px;display:flex;flex-direction:column;gap:7px">
+      <div style="font:500 12.5px/1.3 system-ui;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Permission protocol refactor</div>
+      <div style="font:11.5px/1.4 system-ui;color:#f0d68a">Approve 3 file edits</div>
+      <div style="display:flex;gap:6px;margin-top:2px"><span style="font:500 11px/1 system-ui;color:#111;background:#e0bd4a;border-radius:4px;padding:5px 9px">Review</span><span style="font:500 11px/1 system-ui;color:#cccccc;background:#3a3a3a;border-radius:4px;padding:5px 9px">Later</span></div>
+    </div>
+    <div style="border:1px solid #cca700;background:#252118;border-radius:6px;padding:11px 12px;display:flex;flex-direction:column;gap:7px">
+      <div style="font:500 12.5px/1.3 system-ui;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">project-b digest</div>
+      <div style="font:11.5px/1.4 system-ui;color:#f0d68a">Run migration script?</div>
+      <div style="display:flex;gap:6px;margin-top:2px"><span style="font:500 11px/1 system-ui;color:#111;background:#e0bd4a;border-radius:4px;padding:5px 9px">Allow</span><span style="font:500 11px/1 system-ui;color:#cccccc;background:#3a3a3a;border-radius:4px;padding:5px 9px">Reject</span></div>
+    </div>
+    <div style="border:1px solid #2f2f2f;background:#232323;border-radius:6px;padding:11px 12px;display:flex;flex-direction:column;gap:6px">
+      <div style="display:flex;align-items:center;gap:7px"><span style="width:6px;height:6px;border-radius:50%;background:#3794ff;animation:pulse 1.6s ease-in-out infinite"></span><span style="font:500 12.5px/1.3 system-ui;color:#e4e4e4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Session panel</span></div>
+      <div style="font:11.5px/1.45 ui-monospace,Menlo,monospace;color:#8f8f8f;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">vitest run daemon · 18s</div>
+      <div style="height:3px;border-radius:2px;background:#2f2f2f;overflow:hidden"><div style="width:64%;height:100%;background:#0078d4"></div></div>
+    </div>
+    <div style="border:1px solid #2f2f2f;background:#232323;border-radius:6px;padding:11px 12px;display:flex;flex-direction:column;gap:6px">
+      <div style="display:flex;align-items:center;gap:7px"><span style="width:6px;height:6px;border-radius:50%;background:#f14c4c"></span><span style="font:500 12.5px/1.3 system-ui;color:#e4e4e4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Live runner attach</span></div>
+      <div style="font:11.5px/1.45 ui-monospace,Menlo,monospace;color:#f4a0a0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">exit 1 · attachRunner timeout</div>
+      <div style="font:11.5px/1 system-ui;color:#4daafc">Resume from last good step</div>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+</div>
+<p class="dv-next">Try next: “push <a class="dv-oid" href="#1c">1c</a>’s activity rail into <a class="dv-oid" href="#1b">1b</a>” · “show the composer’s /, @ and model menus open” · “design the archive + bulk-cleanup flow for <a class="dv-oid" href="#1a">1a</a>”</p>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;showArchive&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;},&quot;expandedDiff&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;}}">
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      showArchive: this.props.showArchive ?? true,
+      expandedDiff: this.props.expandedDiff ?? true,
+    };
+  }
+}
+</script>
+</body>
+</html>
