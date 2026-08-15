@@ -24,6 +24,13 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      # The daemon worktree tests run real git merges in temp repos; a merge
+      # commit needs a committer identity, which CI runners don't have.
+      - name: Configure git identity for tests
+        run: |
+          git config --global user.name "ci"
+          git config --global user.email "user@example.invalid"
+
       - name: Typecheck
         run: pnpm typecheck
 
