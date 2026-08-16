@@ -53,6 +53,7 @@ function renderComposer(
       onQueryFiles={overrides.onQueryFiles ?? (() => undefined)}
       onAttachFiles={() => undefined}
       onCaptureSelection={() => undefined}
+      canCaptureSelection
       onRemoveAttachment={() => undefined}
       onSend={() => undefined}
       onInterrupt={() => undefined}

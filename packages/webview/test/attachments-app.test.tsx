@@ -355,6 +355,26 @@ describe('the editor selection', () => {
     expect(posted.filter((m) => m.type === 'captureSelection').length).toBe(1);
   });
 
+  it('disables the capture control while the host reports no open editor', () => {
+    const container = start();
+    const button = (): HTMLButtonElement =>
+      container.querySelector('.composer-button.attach-selection') as HTMLButtonElement;
+    // Live until told otherwise: the host answers `ready` with the truth, and
+    // a control that starts disabled would flicker on every panel open.
+    expect(button().disabled).toBe(false);
+
+    dispatch({ type: 'editorState', hasEditor: false });
+    expect(button().disabled).toBe(true);
+    expect(button().getAttribute('title')).toBe(
+      'No file is open in an editor to attach a selection from.',
+    );
+    fireEvent.click(button());
+    expect(posted.filter((m) => m.type === 'captureSelection').length).toBe(0);
+
+    dispatch({ type: 'editorState', hasEditor: true });
+    expect(button().disabled).toBe(false);
+  });
+
   it('adopts a selection the host pushed without being asked', () => {
     const container = start();
     dispatch(selectionMessage(false));

@@ -29,6 +29,8 @@ const ATTACH_SELECTION_LABEL = 'Selection';
 const ATTACH_SELECTION_GLYPH = '⌸';
 const ATTACH_SELECTION_TITLE =
   'Attach the editor selection. With nothing selected, the whole file is attached.';
+/** Shown instead when the host reports no editor, which is why it is disabled. */
+const ATTACH_SELECTION_NO_EDITOR_TITLE = 'No file is open in an editor to attach a selection from.';
 
 /** The two triggers the footer offers as buttons, for a pointer-only reader. */
 const COMMAND_TRIGGER = '/';
@@ -88,6 +90,12 @@ interface ComposerProps {
   onQueryFiles: (query: string) => void;
   onAttachFiles: (files: File[], source: 'paste' | 'file') => void;
   onCaptureSelection: () => void;
+  /**
+   * Whether the host has an editor to capture from. False disables the
+   * control, so the only way to reach the "no file is open" refusal is to
+   * invoke the command from outside the composer.
+   */
+  canCaptureSelection: boolean;
   onRemoveAttachment: (id: string) => void;
   onSend: (text: string) => void;
   onInterrupt: () => void;
@@ -374,9 +382,9 @@ export function Composer(props: ComposerProps): JSX.Element {
         <button
           type="button"
           className="composer-button attach-selection"
-          title={ATTACH_SELECTION_TITLE}
+          title={props.canCaptureSelection ? ATTACH_SELECTION_TITLE : ATTACH_SELECTION_NO_EDITOR_TITLE}
           aria-label={ATTACH_SELECTION_LABEL}
-          disabled={props.disabled}
+          disabled={props.disabled || !props.canCaptureSelection}
           onClick={props.onCaptureSelection}
         >
           {ATTACH_SELECTION_GLYPH}

@@ -22,6 +22,22 @@ const TOKENS_PER_KILOTOKEN = 1000;
 /** Ratio-to-percentage multiplier for the meter; also the displayed ceiling. */
 const PERCENT_SCALE = 100;
 
+/**
+ * Hover text naming the pickers. Their <label> elements are still in the DOM
+ * for the accessible name, but the footer is one non-wrapping row and the
+ * words did not fit, so a sighted user has only the control's own text
+ * ("fable-5", "Default") to go on and no clue what it selects.
+ */
+const MODEL_PICKER_TITLE = 'Model for the next turn';
+const PERMISSION_PICKER_LABEL = 'Permission mode';
+
+/** Joins the mode name to the active mode's own description, when it has one. */
+export function permissionPickerTitle(description: string | undefined): string {
+  return description === undefined
+    ? PERMISSION_PICKER_LABEL
+    : `${PERMISSION_PICKER_LABEL} — ${description}`;
+}
+
 /** Gear glyph on the settings-panel toggle. */
 const SETTINGS_TOGGLE_GLYPH = '⚙';
 
@@ -179,6 +195,7 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
       </label>
       <select
         id="model-select"
+        title={MODEL_PICKER_TITLE}
         value={current ?? ''}
         disabled={props.session === undefined || options.length === 0}
         onChange={(e) => {
@@ -199,7 +216,7 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
         id="permission-mode"
         className={unchecked ? 'unchecked-mode' : undefined}
         value={props.permissionMode}
-        title={activeMode?.description}
+        title={permissionPickerTitle(activeMode?.description)}
         disabled={props.session === undefined}
         onChange={(e) => props.onSetPermissionMode(e.target.value)}
       >

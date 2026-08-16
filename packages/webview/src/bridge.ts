@@ -100,6 +100,12 @@ export type HostMessage =
   /** Nothing could be captured; the message says why and is shown as written. */
   | { type: 'selectionAttachmentError'; message: string }
   /**
+   * Whether the host has an editor a selection could be captured from. Sent on
+   * ready and whenever the answer changes, so the capture control can be
+   * disabled rather than offered and then refused.
+   */
+  | { type: 'editorState'; hasEditor: boolean }
+  /**
    * The daemon's token estimate for the attachments that rode along with the
    * turn just sent. An estimate in every case; `partial` means at least one
    * attachment could not be estimated, making the number a floor.
