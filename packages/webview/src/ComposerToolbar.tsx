@@ -1,6 +1,7 @@
-// Toolbar row above the composer: the model and permission-mode pickers on the
-// left, then the live readouts (context meter, spend) and the settings toggle
-// pushed to the right edge.
+// The composer footer's two control groups, rendered into the composer shell
+// by App: the model and permission-mode pickers at the left edge, and the live
+// readouts (context meter, spend) with the settings toggle at the right, ahead
+// of the submit button.
 // Selection state is optimistic — the host echoes the permission mode and the
 // daemon broadcasts model/context truth via session updates, which re-sync the
 // controls.
@@ -67,12 +68,16 @@ interface ModeOption {
   description: string;
 }
 
-export interface ComposerToolbarProps {
+export interface ComposerPickersProps {
   session: Session | undefined;
   permissionMode: string;
   models: ModelChoice[];
   onSetPermissionMode: (mode: string) => void;
   onSetModel: (model: string) => void;
+}
+
+export interface ComposerReadoutsProps {
+  session: Session | undefined;
   /** Whether the settings panel is currently open. */
   settingsOpen: boolean;
   onToggleSettings: () => void;
@@ -145,7 +150,7 @@ export function modeOptionsFor(permissionMode: string): ModeOption[] {
   ];
 }
 
-export function ComposerToolbar(props: ComposerToolbarProps): JSX.Element {
+export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
   // Optimistic model selection, re-synced whenever the session reports a model.
   const [model, setModel] = useState<string | undefined>(props.session?.model);
   useEffect(() => {
@@ -167,64 +172,71 @@ export function ComposerToolbar(props: ComposerToolbarProps): JSX.Element {
   const activeMode = modeOptions.find((m) => m.value === props.permissionMode);
   const unchecked = props.permissionMode === UNCHECKED_PERMISSION_MODE;
 
+  return (
+    <div className="toolbar-pickers">
+      <label className="picker-label" htmlFor="model-select">
+        Model
+      </label>
+      <select
+        id="model-select"
+        value={current ?? ''}
+        disabled={props.session === undefined || options.length === 0}
+        onChange={(e) => {
+          setModel(e.target.value);
+          props.onSetModel(e.target.value);
+        }}
+      >
+        {options.map((m) => (
+          <option key={m.value} value={m.value} title={m.description}>
+            {m.displayName}
+          </option>
+        ))}
+      </select>
+      <label className="picker-label" htmlFor="permission-mode">
+        Permissions
+      </label>
+      <select
+        id="permission-mode"
+        className={unchecked ? 'unchecked-mode' : undefined}
+        value={props.permissionMode}
+        title={activeMode?.description}
+        disabled={props.session === undefined}
+        onChange={(e) => props.onSetPermissionMode(e.target.value)}
+      >
+        {modeOptions.map((m) => (
+          <option key={m.value} value={m.value} title={m.description}>
+            {m.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+export function ComposerReadouts(props: ComposerReadoutsProps): JSX.Element {
   const costUsd = readCostUsd(props.session);
 
   return (
-    <div className="composer-toolbar">
-      <div className="toolbar-pickers">
-        <label htmlFor="model-select">Model</label>
-        <select
-          id="model-select"
-          value={current ?? ''}
-          disabled={props.session === undefined || options.length === 0}
-          onChange={(e) => {
-            setModel(e.target.value);
-            props.onSetModel(e.target.value);
-          }}
-        >
-          {options.map((m) => (
-            <option key={m.value} value={m.value} title={m.description}>
-              {m.displayName}
-            </option>
-          ))}
-        </select>
-        <label htmlFor="permission-mode">Permissions</label>
-        <select
-          id="permission-mode"
-          className={unchecked ? 'unchecked-mode' : undefined}
-          value={props.permissionMode}
-          title={activeMode?.description}
-          disabled={props.session === undefined}
-          onChange={(e) => props.onSetPermissionMode(e.target.value)}
-        >
-          {modeOptions.map((m) => (
-            <option key={m.value} value={m.value} title={m.description}>
-              {m.label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="toolbar-readouts">
-        {props.session?.contextUsage !== undefined && (
-          <span className="context-meter">{contextMeterText(props.session.contextUsage)}</span>
-        )}
-        {costUsd !== undefined && (
-          <span className="spend-meter" title={SPEND_TITLE} aria-label={SPEND_TITLE}>
-            {spendText(costUsd)}
-          </span>
-        )}
-        <button
-          type="button"
-          className="settings-toggle"
-          aria-label="Session config"
-          aria-expanded={props.settingsOpen}
-          title="Session config"
-          disabled={props.session === undefined}
-          onClick={props.onToggleSettings}
-        >
-          {SETTINGS_TOGGLE_GLYPH}
-        </button>
-      </div>
+    <div className="toolbar-readouts">
+      {props.session?.contextUsage !== undefined && (
+        <span className="context-meter">{contextMeterText(props.session.contextUsage)}</span>
+      )}
+      {costUsd !== undefined && (
+        <span className="spend-meter" title={SPEND_TITLE} aria-label={SPEND_TITLE}>
+          {spendText(costUsd)}
+        </span>
+      )}
+      <button
+        type="button"
+        className="settings-toggle"
+        aria-label="Session config"
+        aria-expanded={props.settingsOpen}
+        title="Session config"
+        disabled={props.session === undefined}
+        onClick={props.onToggleSettings}
+      >
+        {SETTINGS_TOGGLE_GLYPH}
+      </button>
     </div>
   );
 }

@@ -8,7 +8,8 @@ import {
 } from '@vsagent/protocol';
 
 import {
-  ComposerToolbar,
+  ComposerPickers,
+  ComposerReadouts,
   contextMeterText,
   modeOptionsFor,
   readCostUsd,
@@ -42,16 +43,24 @@ function renderToolbar(overrides: {
   settingsOpen?: boolean;
   onToggleSettings?: () => void;
 } = {}) {
+  const session = 'session' in overrides ? overrides.session : baseSession;
+  // The two groups sit at opposite ends of the composer's footer row, so they
+  // render as siblings there and render as siblings here.
   return render(
-    <ComposerToolbar
-      session={'session' in overrides ? overrides.session : baseSession}
-      permissionMode={overrides.permissionMode ?? 'default'}
-      models={overrides.models ?? models}
-      onSetPermissionMode={overrides.onSetPermissionMode ?? (() => undefined)}
-      onSetModel={overrides.onSetModel ?? (() => undefined)}
-      settingsOpen={overrides.settingsOpen ?? false}
-      onToggleSettings={overrides.onToggleSettings ?? (() => undefined)}
-    />,
+    <div className="composer-footer">
+      <ComposerPickers
+        session={session}
+        permissionMode={overrides.permissionMode ?? 'default'}
+        models={overrides.models ?? models}
+        onSetPermissionMode={overrides.onSetPermissionMode ?? (() => undefined)}
+        onSetModel={overrides.onSetModel ?? (() => undefined)}
+      />
+      <ComposerReadouts
+        session={session}
+        settingsOpen={overrides.settingsOpen ?? false}
+        onToggleSettings={overrides.onToggleSettings ?? (() => undefined)}
+      />
+    </div>,
   );
 }
 

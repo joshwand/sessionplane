@@ -538,6 +538,17 @@ pre.stderr { color: var(--va-error); }
   overflow-x: auto;
   margin: 4px 0;
 }
+/* .diff is the scroller, so a row sized to the container would paint its band
+   only as far as the first screenful. The hunk takes the width of its widest
+   line and every row fills it, so the tints run the whole scrollable width. */
+.hunk {
+  width: max-content;
+  min-width: 100%;
+}
+.hunk-header,
+.line {
+  min-width: 100%;
+}
 .hunk-header {
   color: var(--va-text-faint);
   padding: 2px 8px;
@@ -571,6 +582,7 @@ pre.stderr { color: var(--va-error); }
 .file-link-row .open-diff {
   margin-left: 0.75em;
   opacity: 0.85;
+  white-space: nowrap;
 }
 
 /* Inline result cards (D12): diff and test-run summaries where the tool ran. */
@@ -598,14 +610,22 @@ pre.stderr { color: var(--va-error); }
   overflow: hidden;
 }
 
+/* The path is what gives way when the row is too narrow: it takes whatever
+   width is left and ellipsises, while the action beside it keeps its own. */
 .result-card .file-link-row a {
   font: var(--va-font-mono-row);
   color: var(--va-text-strong);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .result-card .file-link-row .open-diff {
   margin-left: auto;
   color: var(--va-link);
+  flex: none;
+  white-space: nowrap;
 }
 
 /* The card body, whatever the card produced. */
@@ -822,25 +842,25 @@ pre.stderr { color: var(--va-error); }
   text-underline-offset: 2px;
 }
 
-/* The composer's control row: the pickers as pills, the readouts in mono at
-   the right edge. The pickers stay native <select> elements — the popup they
-   open is the platform's, and rebuilding it would cost the keyboard and screen
-   reader behaviour that comes with it — so the pill is drawn on the control. */
-.composer-toolbar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font: var(--va-font-mono-meta);
-  color: var(--va-text-muted);
+/* The composer footer's control groups: the pickers as pills at the left edge,
+   the readouts in mono at the right. The pickers stay native <select> elements
+   — the popup they open is the platform's, and rebuilding it would cost the
+   keyboard and screen reader behaviour that comes with it — so the pill is
+   drawn on the control. */
+
+/* The pickers name themselves through the option they show, as the mock has
+   them, so the footer spends no width on the words; the labels stay in the
+   document for the association a screen reader reads. */
+.toolbar-pickers .picker-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.composer-toolbar label {
-  color: var(--va-text-faint);
-  font: var(--va-font-mono-small);
-}
-
-.composer-toolbar select {
+.toolbar-pickers select {
   background: var(--va-secondary-bg);
   color: var(--va-secondary-fg);
   border: 1px solid var(--va-dropdown-border);
@@ -849,41 +869,57 @@ pre.stderr { color: var(--va-error); }
   padding: 6px 9px;
 }
 
-/* Pickers on the left, live readouts and the settings gear on the right. */
-.composer-toolbar .toolbar-pickers,
-.composer-toolbar .toolbar-readouts {
+/* Pickers at the footer's left end, live readouts and the settings gear at its
+   right, ahead of the submit button. The pickers are what gives way first when
+   the panel is narrow, so the readouts and the button keep their width. */
+.toolbar-pickers,
+.toolbar-readouts {
   display: flex;
   align-items: center;
   gap: 0.5em;
-  min-width: 0;
+  font: var(--va-font-mono-meta);
+  color: var(--va-text-muted);
 }
 
-.composer-toolbar .toolbar-readouts {
-  margin-left: auto;
+.toolbar-pickers {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* The pickers absorb what the footer cannot fit, down to a floor that still
+   shows the head of the option in force. */
+.toolbar-pickers select {
+  flex: 0 1 auto;
+  min-width: 4.5em;
+}
+
+.toolbar-readouts {
+  flex: none;
 }
 
 /* Running with no permission checks at all is a state worth seeing without
    reading the dropdown. Option rows cannot be styled reliably across
    platforms, so the marking lives on the control and in the label text. */
-.composer-toolbar select.unchecked-mode {
+.toolbar-pickers select.unchecked-mode {
   border-color: var(--va-error-border);
   color: var(--va-accent-red);
 }
 
-.composer-toolbar .context-meter,
-.composer-toolbar .spend-meter {
+.toolbar-readouts .context-meter,
+.toolbar-readouts .spend-meter {
   white-space: nowrap;
   color: var(--va-text-faint);
 }
 
 /* Spend is a floor, not a total; the dotted underline advertises the hover
    text that says so. */
-.composer-toolbar .spend-meter {
+.toolbar-readouts .spend-meter {
   cursor: help;
   border-bottom: 1px dotted var(--va-text-muted);
 }
 
-.composer-toolbar .settings-toggle {
+.toolbar-readouts .settings-toggle {
   background: none;
   border: none;
   color: inherit;
@@ -893,7 +929,7 @@ pre.stderr { color: var(--va-error); }
   padding: 1px 4px;
 }
 
-.composer-toolbar .settings-toggle[aria-expanded='true'] {
+.toolbar-readouts .settings-toggle[aria-expanded='true'] {
   color: var(--va-text-strong);
 }
 
@@ -1329,6 +1365,7 @@ pre.stderr { color: var(--va-error); }
 .composer {
   flex: none;
   position: relative;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   padding: 10px 12px 8px;
@@ -1337,11 +1374,46 @@ pre.stderr { color: var(--va-error); }
   background: var(--va-surface-raised);
 }
 .composer:focus-within { border-color: var(--va-primary-bg); }
-.composer-row { display: flex; gap: 6px; align-items: flex-end; }
+/* The footer the mock draws under the input: one row that never wraps, holding
+   every control the composer owns. */
+.composer-footer {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  align-items: center;
+  padding-top: 6px;
+  margin-top: 6px;
+  border-top: 1px solid var(--va-border);
+}
+/* The readouts and the submit button, held against the right edge. */
+.composer-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* In a narrow panel the footer cannot hold the readouts as well as the
+   controls, and the readouts are the half that is only informational — the
+   session header carries the same context and spend figures — so they stand
+   down rather than squeezing the pickers out. */
+@container (max-width: 520px) {
+  .composer-footer .toolbar-readouts .context-meter {
+    display: none;
+  }
+}
+
+@container (max-width: 420px) {
+  .composer-footer .toolbar-readouts .spend-meter {
+    display: none;
+  }
+}
 /* The shell carries the border and the focus state, so the input inside it is
    bare text on the shell's own surface. */
 .composer textarea {
-  flex: 1;
+  flex: none;
+  width: 100%;
   resize: none;
   font: var(--va-font-body);
   color: var(--va-text-strong);

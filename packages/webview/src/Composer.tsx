@@ -25,6 +25,8 @@ const SUGGESTION_ROWS = 8;
 const ATTACH_FILE_GLYPH = '+';
 const ATTACH_FILE_TITLE = 'Attach an image, PDF or text file';
 const ATTACH_SELECTION_LABEL = 'Selection';
+/** The mock's glyph for the selection control; the label is its accessible name. */
+const ATTACH_SELECTION_GLYPH = '⌸';
 const ATTACH_SELECTION_TITLE =
   'Attach the editor selection. With nothing selected, the whole file is attached.';
 
@@ -89,6 +91,13 @@ interface ComposerProps {
   onRemoveAttachment: (id: string) => void;
   onSend: (text: string) => void;
   onInterrupt: () => void;
+  /**
+   * The model and permission pickers, and the readouts with the settings gear.
+   * They live in the composer's footer row, at its two ends, so they cannot be
+   * rendered as one node from here; App supplies each group.
+   */
+  pickers?: JSX.Element;
+  readouts?: JSX.Element;
 }
 
 interface Popover {
@@ -299,7 +308,25 @@ export function Composer(props: ComposerProps): JSX.Element {
         sentTokens={props.sentTokens}
         onRemove={props.onRemoveAttachment}
       />
-      <div className="composer-row">
+      <textarea
+        ref={textareaRef}
+        value={text}
+        placeholder={props.placeholder}
+        disabled={props.disabled}
+        rows={Math.min(6, Math.max(1, text.split('\n').length))}
+        onChange={(e) => {
+          setText(e.target.value);
+          updatePopover(e.target.value, e.target.selectionStart);
+        }}
+        onKeyDown={onKeyDown}
+        onPaste={onPaste}
+      />
+      {/* The footer the mock draws inside the shell: pickers at the left edge,
+          then the trigger affordances, with the readouts and the submit button
+          against the right. The textarea comes first in the DOM so tabbing into
+          the composer lands on the input rather than on its controls. */}
+      <div className="composer-footer">
+        {props.pickers}
         <input
           ref={fileInputRef}
           type="file"
@@ -348,44 +375,35 @@ export function Composer(props: ComposerProps): JSX.Element {
           type="button"
           className="composer-button attach-selection"
           title={ATTACH_SELECTION_TITLE}
+          aria-label={ATTACH_SELECTION_LABEL}
           disabled={props.disabled}
           onClick={props.onCaptureSelection}
         >
-          {ATTACH_SELECTION_LABEL}
+          {ATTACH_SELECTION_GLYPH}
         </button>
-        <textarea
-          ref={textareaRef}
-          value={text}
-          placeholder={props.placeholder}
-          disabled={props.disabled}
-          rows={Math.min(6, Math.max(1, text.split('\n').length))}
-          onChange={(e) => {
-            setText(e.target.value);
-            updatePopover(e.target.value, e.target.selectionStart);
-          }}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-        />
-        {props.running && (
-          // Scoped to the current turn only. A control for stopping detached
-          // jobs arrives separately and must stay visually distinct, so this
-          // one is a labelled text button rather than a glyph.
+        <div className="composer-actions">
+          {props.readouts}
+          {props.running && (
+            // Scoped to the current turn only. A control for stopping detached
+            // jobs arrives separately and must stay visually distinct, so this
+            // one is a labelled text button rather than a glyph.
+            <button
+              className="composer-button interrupt"
+              onClick={props.onInterrupt}
+              title="Interrupt turn (Esc)"
+            >
+              Interrupt turn
+            </button>
+          )}
           <button
-            className="composer-button interrupt"
-            onClick={props.onInterrupt}
-            title="Interrupt turn (Esc)"
+            className={`composer-button send${props.busy ? ' queueing' : ''}`}
+            onClick={send}
+            disabled={props.disabled || empty}
+            title={props.busy ? 'Queue for the next turn (Enter)' : 'Send (Enter)'}
           >
-            Interrupt turn
+            {props.busy ? `${QUEUE_LABEL} ${SEND_GLYPH}` : SEND_GLYPH}
           </button>
-        )}
-        <button
-          className={`composer-button send${props.busy ? ' queueing' : ''}`}
-          onClick={send}
-          disabled={props.disabled || empty}
-          title={props.busy ? 'Queue for the next turn (Enter)' : 'Send (Enter)'}
-        >
-          {props.busy ? `${QUEUE_LABEL} ${SEND_GLYPH}` : SEND_GLYPH}
-        </button>
+        </div>
       </div>
     </div>
   );
