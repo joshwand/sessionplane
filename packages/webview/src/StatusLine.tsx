@@ -1,5 +1,5 @@
-// The live status line at the transcript tail (D13): a spinner, the operation
-// the session is on, and how long the turn has been running.
+// The live status line at the transcript tail (D13): a pulsing dot, the
+// operation the session is on, and how long the turn has been running.
 //
 // The clock ticks here rather than in the state machine, so the reducer stays
 // a pure function of the events that arrive and the elapsed reading stays
@@ -35,7 +35,7 @@ export function StatusLine({ state }: { state: StatusLineState }): JSX.Element |
   const elapsed = statusLineElapsedMs(state, now);
   return (
     <div className="item status-line" role="status">
-      <span className="spinner" aria-hidden="true" />
+      <span className="status-pulse va-pulse" aria-hidden="true" />
       <span className="status-operation">{statusLineOperation(state)}</span>
       {elapsed !== undefined && <span className="status-elapsed">{formatDuration(elapsed)}</span>}
     </div>

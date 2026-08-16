@@ -28,6 +28,25 @@ const ATTACH_SELECTION_LABEL = 'Selection';
 const ATTACH_SELECTION_TITLE =
   'Attach the editor selection. With nothing selected, the whole file is attached.';
 
+/** The two triggers the footer offers as buttons, for a pointer-only reader. */
+const COMMAND_TRIGGER = '/';
+const MENTION_TRIGGER = '@';
+const COMMAND_TRIGGER_TITLE = 'Insert / to pick a slash command';
+const MENTION_TRIGGER_TITLE = 'Insert @ to pick a file';
+
+/**
+ * The text with a trigger character appended where the pickers will recognize
+ * it: a slash command is only read at the start of a line, a mention only after
+ * whitespace, so the separator each one needs is added when it is missing.
+ */
+export function appendTrigger(text: string, trigger: string): string {
+  if (text.length === 0) return trigger;
+  const separator = trigger === COMMAND_TRIGGER ? '\n' : ' ';
+  return /\s$/.test(text) && (trigger === MENTION_TRIGGER || text.endsWith('\n'))
+    ? `${text}${trigger}`
+    : `${text}${separator}${trigger}`;
+}
+
 /**
  * What the picker says about a result set it is only showing part of. Both the
  * host's limit and this popover's row count cut the list down, and a picker
@@ -187,6 +206,25 @@ export function Composer(props: ComposerProps): JSX.Element {
     setPopover(undefined);
   }, [empty, text, props]);
 
+  // The footer's / and @ buttons type the trigger for a reader who is not
+  // reaching for the keyboard; from there the popover is the same one typing
+  // the character opens.
+  const insertTrigger = useCallback(
+    (trigger: string) => {
+      const next = appendTrigger(text, trigger);
+      setText(next);
+      updatePopover(next, next.length);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el !== null) {
+          el.focus();
+          el.setSelectionRange(next.length, next.length);
+        }
+      });
+    },
+    [text, updatePopover],
+  );
+
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     if (popover !== undefined && options.length > 0) {
       if (event.key === 'ArrowDown') {
@@ -285,6 +323,26 @@ export function Composer(props: ComposerProps): JSX.Element {
           onClick={() => fileInputRef.current?.click()}
         >
           {ATTACH_FILE_GLYPH}
+        </button>
+        <button
+          type="button"
+          className="composer-affordance command-trigger"
+          title={COMMAND_TRIGGER_TITLE}
+          aria-label={COMMAND_TRIGGER_TITLE}
+          disabled={props.disabled}
+          onClick={() => insertTrigger(COMMAND_TRIGGER)}
+        >
+          {COMMAND_TRIGGER}
+        </button>
+        <button
+          type="button"
+          className="composer-affordance mention-trigger"
+          title={MENTION_TRIGGER_TITLE}
+          aria-label={MENTION_TRIGGER_TITLE}
+          disabled={props.disabled}
+          onClick={() => insertTrigger(MENTION_TRIGGER)}
+        >
+          {MENTION_TRIGGER}
         </button>
         <button
           type="button"

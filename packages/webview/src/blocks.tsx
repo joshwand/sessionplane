@@ -454,6 +454,9 @@ function truncationNotice(items: readonly ChatItem[]): SystemItem | undefined {
   return first.subtype === SIDECAR_TRUNCATION_SUBTYPE ? first : undefined;
 }
 
+/** The badge that says a lane is a subagent's rather than the session's own. */
+const SUB_BADGE = 'SUB';
+
 const OPEN_TRANSCRIPT_TITLE =
   'Read this subagent’s own transcript. Read-only: its records carry the ' +
   'parent session’s id, so there is no session behind it to resume.';
@@ -564,7 +567,9 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
     <details className={`item subagent subagent-${item.status}`}>
       <summary>
         <span className={`glyph status-${item.status}`}>{statusGlyph(item.status)}</span>
+        <span className="subagent-badge">{SUB_BADGE}</span>
         <span className="tool-name">{truncateMiddle(lead, SUMMARY_ARG_MAX)}</span>
+        {running && <span className="subagent-dot va-pulse" aria-hidden="true" />}
         {metrics.length > 0 && <span className="chain-metrics">{metrics}</span>}
         <span className="agent-type">{item.agentType}</span>
         {item.model !== undefined && <span className="model-tag">{item.model}</span>}
