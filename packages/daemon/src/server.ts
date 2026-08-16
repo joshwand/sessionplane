@@ -1439,23 +1439,34 @@ export class DaemonServer {
       cwd = worktree.path;
     }
     if (provider === 'codex') {
-      let session: Session;
-      try {
-        const createOptions: { cwd: string; model?: string } = { cwd };
-        if (params.model !== undefined) createOptions.model = params.model;
-        session = await this.sessions.createCodexSession(createOptions);
-      } catch (error) {
-        throw new RpcError(RpcErrorCodes.InternalError, `Codex session creation failed: ${String(error)}`);
-      }
+      // Codex assigns the thread id in thread/start, and does not write a
+      // resumable rollout until the first turn. Start one live runner directly
+      // and replace this temporary key with the id it returns; starting through
+      // a short-lived catalog process and then resuming would fail with
+      // "no rollout found" before the user had a chance to send anything.
+      const temporaryId = randomUUID();
+      const start: RunnerStartOptions = { sessionId: temporaryId, cwd, fresh: true };
+      if (params.model !== undefined) start.model = params.model;
+      if (params.permissionMode !== undefined) start.permissionMode = params.permissionMode;
+      const sessionId = await this.attach(temporaryId, start, 'codex');
+      const session: Session = {
+        sessionId,
+        provider: 'codex',
+        project: { rootPath: cwd, name: basename(cwd) },
+        title: 'New Codex session',
+        status: 'idle',
+        liveness: 'attached',
+        origin: 'vsagent',
+        lastActivityAt: new Date().toISOString(),
+        transcriptPath: `codex:${sessionId}`,
+      };
       if (worktree !== undefined) {
         session.worktreePath = worktree.path;
         session.gitBranch = worktree.branch;
         session.repoRootPath = worktree.repoRoot;
       }
-      const start: RunnerStartOptions = { sessionId: session.sessionId, cwd };
-      if (params.model !== undefined) start.model = params.model;
-      if (params.permissionMode !== undefined) start.permissionMode = params.permissionMode;
-      await this.attach(session.sessionId, start, 'codex');
+      if (params.model !== undefined) session.model = params.model;
+      this.created.set(sessionId, session);
       const decorated = this.decorate(session);
       this.publish(decorated);
       return { session: decorated };
@@ -1687,53 +1698,54 @@ export class DaemonServer {
     sessionId: string,
     start: RunnerStartOptions,
     provider: AgentProvider = 'claude',
-  ): Promise<void> {
+  ): Promise<string> {
     // Whatever the previous run spent is final; the run about to start reports
     // its own running total from zero.
     this.bankSessionCost(sessionId);
+    let activeSessionId = sessionId;
     const factory = provider === 'codex' ? this.codexRunnerFactory : this.runnerFactory;
     const runner = factory({
       onStatus: (status) => {
         // 'error' means the substrate transport died (e.g. the SDK consume
         // loop threw); the runner is as gone as on 'exited', so detach it and
         // drop its overlay while still broadcasting the error status below.
-        const previous = this.runnerStatusSince.get(sessionId);
+        const previous = this.runnerStatusSince.get(activeSessionId);
         if (previous === undefined || previous.status !== status) {
-          this.runnerStatusSince.set(sessionId, { status, at: Date.now() });
+          this.runnerStatusSince.set(activeSessionId, { status, at: Date.now() });
         }
         if (status === 'exited' || status === 'error') {
-          this.runners.delete(sessionId);
+          this.runners.delete(activeSessionId);
           // Runner facts (model, mode, context) describe a live runner only.
-          this.runnerState.delete(sessionId);
-          this.runnerStatusSince.delete(sessionId);
-          this.dropPendingPermissions(sessionId);
+          this.runnerState.delete(activeSessionId);
+          this.runnerStatusSince.delete(activeSessionId);
+          this.dropPendingPermissions(activeSessionId);
         }
-        void this.broadcastSessionStatus(sessionId, mapRunnerStatus(status));
+        void this.broadcastSessionStatus(activeSessionId, mapRunnerStatus(status));
         if (status === 'idle') {
-          const feed = this.feeds.get(sessionId);
+          const feed = this.feeds.get(activeSessionId);
           if (feed instanceof CodexFeed) void feed.refresh().catch(() => undefined);
         }
         // A finished turn changes title/context; refresh list caches lazily.
         this.sessions.invalidate();
       },
-      onModelChanged: (model) => this.updateRunnerState(sessionId, { model }),
+      onModelChanged: (model) => this.updateRunnerState(activeSessionId, { model }),
       onPermissionModeChanged: (mode) =>
-        this.updateRunnerState(sessionId, { permissionMode: mode }),
-      onContextUsage: (usage) => this.updateRunnerState(sessionId, { contextUsage: usage }),
-      onTasksChanged: (tasks) => this.updateRunnerState(sessionId, { tasks }),
-      onCostUsd: (costUsd) => this.noteSessionCost(sessionId, costUsd),
-      onDelta: (channel, textDelta) => this.bufferDelta(sessionId, channel, textDelta),
+        this.updateRunnerState(activeSessionId, { permissionMode: mode }),
+      onContextUsage: (usage) => this.updateRunnerState(activeSessionId, { contextUsage: usage }),
+      onTasksChanged: (tasks) => this.updateRunnerState(activeSessionId, { tasks }),
+      onCostUsd: (costUsd) => this.noteSessionCost(activeSessionId, costUsd),
+      onDelta: (channel, textDelta) => this.bufferDelta(activeSessionId, channel, textDelta),
       onPermissionRequest: (request) => {
-        let pending = this.pendingPermissions.get(sessionId);
+        let pending = this.pendingPermissions.get(activeSessionId);
         if (pending === undefined) {
           pending = new Map<string, string>();
-          this.pendingPermissions.set(sessionId, pending);
+          this.pendingPermissions.set(activeSessionId, pending);
         }
         pending.set(request.requestId, request.toolName);
         for (const connection of this.connections) {
           this.notify(connection, 'permission.request', {
             request: {
-              sessionId,
+              sessionId: activeSessionId,
               requestId: request.requestId,
               toolName: request.toolName,
               input: request.input,
@@ -1742,27 +1754,38 @@ export class DaemonServer {
         }
       },
       onPermissionResolved: (requestId) => {
-        const pending = this.pendingPermissions.get(sessionId);
+        const pending = this.pendingPermissions.get(activeSessionId);
         // A runner that resolves a request as it dies can emit this after
         // dropPendingPermissions already announced the same request. Announce
         // only requests still on the books, so each is resolved once.
         if (pending === undefined || !pending.has(requestId)) return;
         pending.delete(requestId);
-        if (pending.size === 0) this.pendingPermissions.delete(sessionId);
+        if (pending.size === 0) this.pendingPermissions.delete(activeSessionId);
         for (const connection of this.connections) {
-          this.notify(connection, 'permission.resolved', { sessionId, requestId });
+          this.notify(connection, 'permission.resolved', { sessionId: activeSessionId, requestId });
         }
       },
     });
 
     this.runners.set(sessionId, runner);
     try {
-      await runner.start(start);
+      const providerSessionId = await runner.start(start);
+      if (typeof providerSessionId === 'string' && providerSessionId !== sessionId) {
+        this.runners.delete(sessionId);
+        const state = this.runnerState.get(sessionId);
+        if (state !== undefined) {
+          this.runnerState.delete(sessionId);
+          this.runnerState.set(providerSessionId, state);
+        }
+        activeSessionId = providerSessionId;
+        this.runners.set(activeSessionId, runner);
+      }
     } catch (error) {
       this.runners.delete(sessionId);
       this.dropPendingPermissions(sessionId);
       throw new RpcError(RpcErrorCodes.InternalError, `runner start failed: ${String(error)}`);
     }
+    return activeSessionId;
   }
 
   /**

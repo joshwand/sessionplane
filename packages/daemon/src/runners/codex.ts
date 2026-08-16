@@ -72,7 +72,7 @@ export class CodexRunner implements Runner {
     return this.statusValue;
   }
 
-  async start(options: RunnerStartOptions): Promise<void> {
+  async start(options: RunnerStartOptions): Promise<string> {
     this.cwd = options.cwd;
     this.model = options.model;
     this.permissionMode = options.permissionMode;
@@ -96,9 +96,13 @@ export class CodexRunner implements Runner {
         ? await this.transport.request('thread/start', params)
         : await this.transport.request('thread/resume', { ...params, threadId: options.sessionId });
       this.threadId = stringAt(result, 'thread', 'id') ?? stringAt(result, 'threadId') ?? options.sessionId;
-      this.setStatus('idle');
+      // A fresh thread's authoritative id did not exist until the response.
+      // Let attach() re-key its maps before any status callback addresses it.
+      if (options.fresh === true) this.statusValue = 'idle';
+      else this.setStatus('idle');
       if (this.model !== undefined) this.events.onModelChanged?.(this.model);
       if (this.permissionMode !== undefined) this.events.onPermissionModeChanged?.(this.permissionMode);
+      return this.threadId;
     } catch (error) {
       this.transport?.close();
       this.transport = undefined;

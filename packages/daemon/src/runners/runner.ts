@@ -77,7 +77,11 @@ export interface PermissionDecision {
 export interface Runner {
   readonly kind: string;
   readonly status: RunnerStatus;
-  start(options: RunnerStartOptions): Promise<void>;
+  /**
+   * Start or resume the substrate. Providers that mint their own session id
+   * return it so the daemon can replace its pre-start placeholder key.
+   */
+  start(options: RunnerStartOptions): Promise<string | void>;
   /**
    * Send a user turn. `attachments` are already-validated content blocks that
    * ride after the prose in the same message; omitting them sends the plain

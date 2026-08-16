@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Session } from '@vsagent/protocol';
 
-import type { CodexCatalog, CodexCreateSessionOptions } from '../src/codex-catalog.js';
+import type { CodexCatalog } from '../src/codex-catalog.js';
 import type {
   PermissionDecision,
   Runner,
@@ -27,9 +27,13 @@ class FakeCodexRunner implements Runner {
 
   constructor(private readonly events: RunnerEvents) {}
 
-  async start(options: RunnerStartOptions): Promise<void> {
+  async start(options: RunnerStartOptions): Promise<string | void> {
     this.startOptions = options;
     this.status = 'idle';
+    // Fresh Codex threads get their authoritative id from thread/start. Match
+    // the real runner by withholding the status callback until the daemon has
+    // re-keyed it.
+    if (options.fresh === true) return 'codex-thread-1';
     this.events.onStatus('idle');
   }
 
@@ -107,12 +111,7 @@ describe('Codex RPC integration', () => {
       lastActivityAt: '2026-08-15T00:00:00.000Z',
       transcriptPath: 'codex:codex-thread-1',
     };
-    const createCalls: CodexCreateSessionOptions[] = [];
     const catalog = {
-      async createSession(options: CodexCreateSessionOptions) {
-        createCalls.push(options);
-        return { ...session };
-      },
       async listSessions(projectPath?: string) {
         return projectPath === undefined || projectPath === root ? [{ ...session }] : [];
       },
@@ -147,12 +146,12 @@ describe('Codex RPC integration', () => {
       model: 'gpt-5',
     });
     expect(created.session).toMatchObject({ sessionId: session.sessionId, provider: 'codex' });
-    expect(createCalls).toEqual([{ cwd: root, model: 'gpt-5' }]);
     expect(codexRunners[0]?.startOptions).toMatchObject({
-      sessionId: session.sessionId,
       cwd: root,
       model: 'gpt-5',
+      fresh: true,
     });
+    expect(codexRunners[0]?.startOptions?.sessionId).not.toBe(session.sessionId);
 
     const listed = await client.call<Session[]>('sessions.list', {});
     expect(listed).toEqual(expect.arrayContaining([
