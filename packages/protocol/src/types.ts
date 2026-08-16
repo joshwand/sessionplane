@@ -8,6 +8,9 @@ export interface ProjectRef {
   name: string;
 }
 
+/** The agent runtime that owns a session. */
+export type AgentProvider = 'claude' | 'codex';
+
 export type SessionStatus =
   | 'running' // a turn is in flight
   | 'needs-input' // permission request pending or agent asked a question
@@ -55,6 +58,11 @@ export interface SessionActivity {
 
 export interface Session {
   sessionId: string;
+  /**
+   * Agent runtime that owns this session. Absent records are from daemons
+   * predating provider support and must be treated as Claude sessions.
+   */
+  provider?: AgentProvider;
   project: ProjectRef;
   title: string;
   status: SessionStatus;

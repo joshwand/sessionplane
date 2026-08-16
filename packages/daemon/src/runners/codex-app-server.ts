@@ -1,0 +1,164 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+
+export type JsonRpcId = string | number;
+
+export interface CodexServerRequest {
+  id: JsonRpcId;
+  method: string;
+  params?: unknown;
+}
+
+export interface CodexNotification {
+  method: string;
+  params?: unknown;
+}
+
+export interface CodexProcess {
+  stdin: NodeJS.WritableStream;
+  stdout: NodeJS.ReadableStream;
+  stderr: NodeJS.ReadableStream;
+  once(event: 'error', listener: (error: Error) => void): this;
+  once(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): this;
+  kill(signal?: NodeJS.Signals): boolean;
+}
+
+export interface CodexAppServerOptions {
+  executable?: string;
+  /** Environment overrides for the child (for example a non-default CODEX_HOME). */
+  env?: NodeJS.ProcessEnv;
+  spawnProcess?: () => CodexProcess;
+  onNotification?: (notification: CodexNotification) => void;
+  onRequest?: (request: CodexServerRequest) => void;
+  onStderr?: (text: string) => void;
+  onExit?: (error: Error) => void;
+}
+
+interface PendingRequest {
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+}
+
+/** Minimal JSON-RPC-over-JSONL client for `codex app-server`. */
+export class CodexAppServerTransport {
+  private process: CodexProcess | undefined;
+  private nextId = 1;
+  private stdoutBuffer = '';
+  private readonly pending = new Map<JsonRpcId, PendingRequest>();
+  private failed = false;
+
+  constructor(private readonly options: CodexAppServerOptions = {}) {}
+
+  async connect(): Promise<void> {
+    if (this.process !== undefined) return;
+    const executable = this.options.executable ?? process.env['VSAGENT_CODEX_EXECUTABLE'] ?? 'codex';
+    const child = this.options.spawnProcess?.() ??
+      (spawn(executable, ['app-server'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env, ...this.options.env },
+      }) as ChildProcessWithoutNullStreams);
+    this.process = child;
+    child.stdout.setEncoding?.('utf8');
+    child.stderr.setEncoding?.('utf8');
+    child.stdout.on('data', (chunk) => this.consume(String(chunk)));
+    child.stderr.on('data', (chunk) => this.options.onStderr?.(String(chunk)));
+    child.once('error', (error) => this.fail(error, true));
+    child.once('exit', (code, signal) => {
+      this.fail(new Error(`codex app-server exited (${signal ?? code ?? 'unknown'})`), true);
+    });
+
+    await this.request('initialize', {
+      clientInfo: { name: 'vsagent', title: 'vsagent', version: '0.0.1' },
+      capabilities: { experimentalApi: false, requestAttestation: false },
+    });
+    this.notify('initialized', {});
+  }
+
+  request(method: string, params?: unknown): Promise<unknown> {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      try {
+        this.write({ id, method, ...(params === undefined ? {} : { params }) });
+      } catch (error) {
+        this.pending.delete(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  notify(method: string, params?: unknown): void {
+    this.write({ method, ...(params === undefined ? {} : { params }) });
+  }
+
+  respond(id: JsonRpcId, result: unknown): void {
+    this.write({ id, result });
+  }
+
+  respondError(id: JsonRpcId, code: number, message: string): void {
+    this.write({ id, error: { code, message } });
+  }
+
+  close(): void {
+    const child = this.process;
+    this.process = undefined;
+    // The ensuing exit is intentional and must not be surfaced as a crash.
+    this.failed = true;
+    child?.kill('SIGTERM');
+    this.fail(new Error('codex app-server closed'), false);
+  }
+
+  private write(message: object): void {
+    if (this.process === undefined) throw new Error('codex app-server is not connected');
+    this.process.stdin.write(`${JSON.stringify(message)}\n`);
+  }
+
+  private consume(chunk: string): void {
+    this.stdoutBuffer += chunk;
+    for (;;) {
+      const newline = this.stdoutBuffer.indexOf('\n');
+      if (newline < 0) return;
+      const line = this.stdoutBuffer.slice(0, newline).trim();
+      this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
+      if (line.length === 0) continue;
+      let message: Record<string, unknown>;
+      try {
+        message = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        this.options.onStderr?.(`invalid app-server JSON: ${line}`);
+        continue;
+      }
+      const id = message['id'];
+      if ((typeof id === 'number' || typeof id === 'string') && 'method' in message) {
+        this.options.onRequest?.({
+          id,
+          method: String(message['method']),
+          ...('params' in message ? { params: message['params'] } : {}),
+        });
+      } else if ((typeof id === 'number' || typeof id === 'string') && ('result' in message || 'error' in message)) {
+        const pending = this.pending.get(id);
+        if (pending === undefined) continue;
+        this.pending.delete(id);
+        const rpcError = message['error'] as { code?: unknown; message?: unknown } | undefined;
+        if (rpcError !== undefined) {
+          pending.reject(new Error(`Codex RPC ${String(rpcError.code ?? '')}: ${String(rpcError.message ?? 'error')}`));
+        } else {
+          pending.resolve(message['result']);
+        }
+      } else if (typeof message['method'] === 'string') {
+        this.options.onNotification?.({
+          method: message['method'],
+          ...('params' in message ? { params: message['params'] } : {}),
+        });
+      }
+    }
+  }
+
+  private fail(error: Error, notify: boolean): void {
+    for (const pending of this.pending.values()) pending.reject(error);
+    this.pending.clear();
+    if (notify && !this.failed) {
+      this.failed = true;
+      this.options.onExit?.(error);
+    }
+  }
+}

@@ -1,0 +1,68 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { CodexCatalog, codexThreadToSession } from '../src/codex-catalog.js';
+import type { CodexAppServerTransport } from '../src/runners/codex-app-server.js';
+
+class FakeTransport {
+  connected = false;
+  closed = false;
+  readonly requests: { method: string; params: unknown }[] = [];
+  constructor(private readonly reply: (method: string, params: unknown) => unknown) {}
+  async connect(): Promise<void> { this.connected = true; }
+  async request(method: string, params?: unknown): Promise<unknown> {
+    this.requests.push({ method, params });
+    return this.reply(method, params);
+  }
+  close(): void { this.closed = true; }
+}
+
+describe('CodexCatalog', () => {
+  it('normalizes thread metadata', () => {
+    expect(codexThreadToSession({
+      id: 'thread-1', cwd: '/repo/app', preview: 'Fix the tests\nmore',
+      path: '/codex/rollout.jsonl', createdAt: 10, updatedAt: 20,
+      turns: [{ items: [{ type: 'userMessage' }, { type: 'agentMessage' }] }],
+    })).toMatchObject({
+      sessionId: 'thread-1', provider: 'codex',
+      project: { rootPath: '/repo/app', name: 'app' }, title: 'Fix the tests',
+      lastActivityAt: '1970-01-01T00:00:20.000Z', transcriptPath: '/codex/rollout.jsonl',
+      turnCount: 1, assistantTurnCount: 1,
+    });
+  });
+
+  it('paginates, filters by project, sorts, and closes the connection', async () => {
+    const transport = new FakeTransport((_method, params) => {
+      const cursor = (params as { cursor?: string }).cursor;
+      return cursor === undefined
+        ? { data: [{ id: 'a', cwd: '/one', preview: 'A', updatedAt: 1 }], nextCursor: 'page-2' }
+        : { data: [
+            { id: 'b', cwd: '/one', preview: 'B', updatedAt: 3 },
+            { id: 'c', cwd: '/two', preview: 'C', updatedAt: 4 },
+          ] };
+    });
+    const catalog = new CodexCatalog({
+      transportFactory: () => transport as unknown as CodexAppServerTransport,
+    });
+    const sessions = await catalog.listSessions('/one');
+    expect(sessions.map((session) => session.sessionId)).toEqual(['b', 'a']);
+    expect(transport.requests).toHaveLength(2);
+    expect(transport.closed).toBe(true);
+  });
+
+  it('reads and starts threads using short-lived connections', async () => {
+    const transports: FakeTransport[] = [];
+    const factory = (): CodexAppServerTransport => {
+      const transport = new FakeTransport((method) => method === 'thread/read'
+        ? { thread: { id: 'found', cwd: '/repo', preview: 'Found', updatedAt: 2 } }
+        : { thread: { id: 'new', cwd: '/repo', preview: '', updatedAt: 3 } });
+      transports.push(transport);
+      return transport as unknown as CodexAppServerTransport;
+    };
+    const catalog = new CodexCatalog({ transportFactory: factory });
+    await expect(catalog.findSession('found')).resolves.toMatchObject({ sessionId: 'found' });
+    await expect(catalog.createSession({ cwd: '/repo', model: 'gpt-5' })).resolves.toMatchObject({ sessionId: 'new' });
+    expect(transports[1]!.requests[0]).toEqual({ method: 'thread/start', params: { cwd: '/repo', model: 'gpt-5' } });
+    expect(transports.every((transport) => transport.closed)).toBe(true);
+    expect(vi.isMockFunction(factory)).toBe(false);
+  });
+});

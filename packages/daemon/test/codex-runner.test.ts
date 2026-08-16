@@ -1,0 +1,216 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  CodexAppServerTransport,
+  type CodexProcess,
+} from '../src/runners/codex-app-server.js';
+import { CodexRunner } from '../src/runners/codex.js';
+import type { RunnerEvents, RunnerStatus } from '../src/runners/runner.js';
+
+class FakeProcess extends EventEmitter {
+  readonly stdin = new PassThrough();
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  readonly messages: Record<string, unknown>[] = [];
+  killed = false;
+  private buffer = '';
+  failResume = false;
+  deferTurn = false;
+
+  constructor() {
+    super();
+    this.stdin.on('data', (chunk) => {
+      this.buffer += String(chunk);
+      for (;;) {
+        const newline = this.buffer.indexOf('\n');
+        if (newline < 0) break;
+        const line = this.buffer.slice(0, newline);
+        this.buffer = this.buffer.slice(newline + 1);
+        const message = JSON.parse(line) as Record<string, unknown>;
+        this.messages.push(message);
+        this.autoRespond(message);
+      }
+    });
+  }
+
+  kill(): boolean {
+    this.killed = true;
+    return true;
+  }
+
+  send(message: object): void {
+    this.stdout.write(`${JSON.stringify(message)}\n`);
+  }
+
+  private autoRespond(message: Record<string, unknown>): void {
+    if (message['method'] === 'initialize') this.send({ id: message['id'], result: {} });
+    if (message['method'] === 'thread/start') {
+      this.send({ id: message['id'], result: { thread: { id: 'new-thread' } } });
+    }
+    if (message['method'] === 'thread/resume') {
+      this.send(this.failResume
+        ? { id: message['id'], error: { code: -32000, message: 'resume failed' } }
+        : { id: message['id'], result: { thread: { id: 'old-thread' } } });
+    }
+    if (message['method'] === 'turn/start' && !this.deferTurn) {
+      this.send({ id: message['id'], result: { turn: { id: 'turn-1' } } });
+    }
+    if (message['method'] === 'turn/interrupt') this.send({ id: message['id'], result: {} });
+    if (message['method'] === 'model/list') {
+      this.send({
+        id: message['id'],
+        result: { data: [{ id: 'gpt-5', displayName: 'GPT-5', description: 'A model' }] },
+      });
+    }
+  }
+}
+
+function tick(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+describe('CodexAppServerTransport', () => {
+  it('performs the initialize handshake and handles split JSONL notifications', async () => {
+    const child = new FakeProcess();
+    const notifications: string[] = [];
+    const transport = new CodexAppServerTransport({
+      spawnProcess: () => child as unknown as CodexProcess,
+      onNotification: ({ method }) => notifications.push(method),
+    });
+
+    await transport.connect();
+    expect(child.messages.slice(0, 2)).toMatchObject([
+      { id: 1, method: 'initialize', params: { clientInfo: { name: 'vsagent' } } },
+      { method: 'initialized' },
+    ]);
+    child.stdout.write('{"method":"turn/sta');
+    child.stdout.write('rted","params":{}}\n');
+    await tick();
+    expect(notifications).toEqual(['turn/started']);
+  });
+
+  it('turns JSON-RPC errors into rejected requests', async () => {
+    const child = new FakeProcess();
+    const transport = new CodexAppServerTransport({ spawnProcess: () => child as unknown as CodexProcess });
+    await transport.connect();
+    const request = transport.request('unknown');
+    const sent = child.messages.at(-1)!;
+    child.send({ id: sent['id'], error: { code: -32601, message: 'no such method' } });
+    await expect(request).rejects.toThrow('no such method');
+  });
+});
+
+describe('CodexRunner', () => {
+  function setup(): {
+    runner: CodexRunner;
+    child: FakeProcess;
+    statuses: RunnerStatus[];
+    deltas: [string, string][];
+    contexts: unknown[];
+    permissions: { requestId: string; toolName: string; input: unknown }[];
+  } {
+    const child = new FakeProcess();
+    const statuses: RunnerStatus[] = [];
+    const deltas: [string, string][] = [];
+    const contexts: unknown[] = [];
+    const permissions: { requestId: string; toolName: string; input: unknown }[] = [];
+    const events: RunnerEvents = {
+      onStatus: (status) => statuses.push(status),
+      onDelta: (channel, text) => deltas.push([channel, text]),
+      onPermissionRequest: (request) => permissions.push(request),
+      onPermissionResolved: () => undefined,
+      onContextUsage: (usage) => contexts.push(usage),
+    };
+    const runner = new CodexRunner(events, (handlers) =>
+      new CodexAppServerTransport({ spawnProcess: () => child as unknown as CodexProcess, ...handlers }),
+    );
+    return { runner, child, statuses, deltas, contexts, permissions };
+  }
+
+  it('starts a fresh thread, sends a turn, streams deltas, and interrupts', async () => {
+    const { runner, child, statuses, deltas, contexts } = setup();
+    await runner.start({ sessionId: 'requested-id', cwd: '/work', fresh: true, model: 'gpt-5' });
+    const start = child.messages.find((message) => message['method'] === 'thread/start');
+    expect(start?.['params']).toMatchObject({ cwd: '/work', model: 'gpt-5' });
+
+    runner.send('hello');
+    await tick();
+    const turn = child.messages.find((message) => message['method'] === 'turn/start');
+    expect(turn?.['params']).toMatchObject({
+      threadId: 'new-thread',
+      input: [{ type: 'text', text: 'hello' }],
+    });
+    child.send({ method: 'item/agentMessage/delta', params: { delta: 'answer' } });
+    child.send({ method: 'item/reasoning/summaryTextDelta', params: { delta: 'thought' } });
+    child.send({
+      method: 'thread/tokenUsage/updated',
+      params: { tokenUsage: { total: { totalTokens: 123 }, modelContextWindow: 400_000 } },
+    });
+    child.send({ method: 'turn/completed', params: { turn: { id: 'turn-1' } } });
+    await tick();
+    expect(deltas).toEqual([['text', 'answer'], ['thinking', 'thought']]);
+    expect(contexts).toEqual([{ usedTokens: 123, maxTokens: 400_000 }]);
+    expect(statuses).toContain('running');
+    expect(runner.status).toBe('idle');
+
+    runner.send('again');
+    await tick();
+    await runner.interrupt();
+    expect(child.messages.findLast((message) => message['method'] === 'turn/interrupt')?.['params'])
+      .toEqual({ threadId: 'new-thread', turnId: 'turn-1' });
+  });
+
+  it('resumes a thread, lists models, and bridges approval requests', async () => {
+    const { runner, child, permissions } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    expect(child.messages.some((message) => message['method'] === 'thread/resume')).toBe(true);
+    await expect(runner.listModels()).resolves.toEqual([
+      { value: 'gpt-5', displayName: 'GPT-5', description: 'A model' },
+    ]);
+
+    child.send({ id: 'approval-7', method: 'item/commandExecution/requestApproval', params: { command: 'git status' } });
+    await tick();
+    expect(runner.status).toBe('needs-input');
+    expect(permissions).toHaveLength(1);
+    expect(runner.respondPermission(permissions[0]!.requestId, { behavior: 'allow' })).toBe(true);
+    expect(child.messages.at(-1)).toEqual({ id: 'approval-7', result: { decision: 'accept' } });
+  });
+
+  it('closes the app-server when startup fails', async () => {
+    const { runner, child } = setup();
+    child.failResume = true;
+    await expect(runner.start({ sessionId: 'old-thread', cwd: '/work' })).rejects.toThrow(
+      'resume failed',
+    );
+    expect(child.killed).toBe(true);
+  });
+
+  it('queues an immediate interrupt until turn/start returns its turn id', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    child.deferTurn = true;
+    runner.send('stop quickly');
+    await runner.interrupt();
+    const turnStart = child.messages.findLast((message) => message['method'] === 'turn/start')!;
+    child.send({ id: turnStart['id'], result: { turn: { id: 'slow-turn' } } });
+    await tick();
+    expect(child.messages.findLast((message) => message['method'] === 'turn/interrupt')?.['params'])
+      .toEqual({ threadId: 'old-thread', turnId: 'slow-turn' });
+  });
+
+  it('reports a failed completed turn as an error', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    runner.send('fail');
+    await tick();
+    child.send({
+      method: 'turn/completed',
+      params: { turn: { id: 'turn-1', status: 'failed', error: { message: 'boom' } } },
+    });
+    await tick();
+    expect(runner.status).toBe('error');
+  });
+});

@@ -3,6 +3,7 @@
 
 import type { Attachment, TurnTokenEstimate } from './attachments.js';
 import type {
+  AgentProvider,
   ChainSummary,
   ChatItem,
   DaemonStatus,
@@ -65,6 +66,8 @@ export interface RpcRequestMap {
   'sessions.create': {
     params: {
       cwd: string;
+      /** Agent runtime to use. Omitted for compatibility and defaults to Claude. */
+      provider?: AgentProvider;
       /** Create a fresh git worktree under <repo>/.claude/worktrees and run the session there. */
       worktree?: boolean;
       model?: string;

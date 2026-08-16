@@ -11,6 +11,8 @@ export interface DaemonEnv {
   claudeStateFile: string;
   /** Our own state dir (default ~/.vsagent). */
   vsagentDir: string;
+  /** Codex home. Optional in tests/embedders; resolved production environments enable Codex. */
+  codexHome?: string;
 }
 
 export function resolveEnv(env: NodeJS.ProcessEnv = process.env): DaemonEnv {
@@ -18,7 +20,8 @@ export function resolveEnv(env: NodeJS.ProcessEnv = process.env): DaemonEnv {
   const claudeDir = env['VSAGENT_CLAUDE_DIR'] ?? join(home, '.claude');
   const claudeStateFile = env['VSAGENT_CLAUDE_STATE_FILE'] ?? join(home, '.claude.json');
   const vsagentDir = env['VSAGENT_HOME'] ?? join(home, '.vsagent');
-  return { claudeDir, claudeStateFile, vsagentDir };
+  const codexHome = env['VSAGENT_CODEX_HOME'] ?? env['CODEX_HOME'] ?? join(home, '.codex');
+  return { claudeDir, claudeStateFile, vsagentDir, codexHome };
 }
 
 export function daemonInfoPath(env: DaemonEnv): string {

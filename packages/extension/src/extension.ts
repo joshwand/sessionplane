@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import * as vscode from 'vscode';
 
 import { RpcErrorCodes } from '@vsagent/protocol';
-import type { Session } from '@vsagent/protocol';
+import type { AgentProvider, Session } from '@vsagent/protocol';
 
 import { ChatPanels } from './chat-panel.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
@@ -263,12 +263,17 @@ export function activate(context: vscode.ExtensionContext): void {
         void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
         return;
       }
+      const provider = await pickAgentProvider();
+      if (provider === undefined) return;
       const cwd = await pickSessionCwd(client);
       if (cwd === undefined) return;
       const worktree = await pickWorktreeChoice(context, cwd);
       if (worktree === null) return;
       try {
-        const params: { cwd: string; worktree?: boolean } = { cwd };
+        const params: { cwd: string; provider: AgentProvider; worktree?: boolean } = {
+          cwd,
+          provider,
+        };
         if (worktree) params.worktree = true;
         const { session } = await client.call('sessions.create', params);
         tree.upsert(session);
@@ -483,6 +488,26 @@ async function showRecentActivityQuickPick(
   } catch (error) {
     void vscode.window.showErrorMessage(`vsagent: could not open session: ${errorMessage(error)}`);
   }
+}
+
+/** Agent runtime for a new session. */
+async function pickAgentProvider(): Promise<AgentProvider | undefined> {
+  const choice = await vscode.window.showQuickPick(
+    [
+      {
+        label: 'Claude Code',
+        description: 'Anthropic Claude Code',
+        provider: 'claude' as const,
+      },
+      {
+        label: 'Codex CLI',
+        description: 'OpenAI Codex',
+        provider: 'codex' as const,
+      },
+    ],
+    { placeHolder: 'Agent for the new session' },
+  );
+  return choice?.provider;
 }
 
 /** Project for a new session: recent projects (activity-sorted), or browse anywhere. */

@@ -41,12 +41,14 @@ import type {
 } from '@vsagent/protocol';
 import { isPermissionMode, PERMISSION_MODES, RpcErrorCodes } from '@vsagent/protocol';
 
-import type { Session, SessionStatus, TaskSummary } from '@vsagent/protocol';
+import type { AgentProvider, Session, SessionStatus, TaskSummary } from '@vsagent/protocol';
 
 import { AttachmentError, validateAttachments, type ValidatedAttachments } from './attachments.js';
 import { SessionService } from './sessions.js';
 import { buildActivity, type ActivityInput } from './activity.js';
 import { envInt, SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
+import { CodexFeed } from './codex-feed.js';
+import type { CodexCatalog } from './codex-catalog.js';
 import { listCommands } from './commands.js';
 import { listFileHistoryVersions, readFileHistoryVersion } from './file-history.js';
 import {
@@ -66,6 +68,8 @@ import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
 import { BUSY_RUNNER_STATUSES } from './idle.js';
 import { readEffectiveSettings, withClaudeConfigDir } from './settings.js';
 import { ClaudeSdkRunner } from './runners/claude-sdk.js';
+import { CodexRunner } from './runners/codex.js';
+import { CodexAppServerTransport } from './runners/codex-app-server.js';
 import type {
   ModelChoice,
   Runner,
@@ -91,6 +95,8 @@ export interface RunnerFactory {
   (events: ConstructorParameters<typeof ClaudeSdkRunner>[0]): Runner;
 }
 
+type ChatFeed = SessionFeed | CodexFeed;
+
 /**
  * Copies a session transcript into a new session file and returns the new id.
  * Defaults to the SDK's forkSession; tests swap in a fixture-aware copier.
@@ -115,6 +121,8 @@ export interface DaemonServerOptions {
   scheduleTeardown?: (fn: () => void) => void;
   /** Overrides WAITING_REFRESH_MS; tests use a short interval. */
   waitingRefreshMs?: number;
+  /** Override/disable Codex discovery; primarily an integration-test seam. */
+  codexCatalog?: CodexCatalog | null;
 }
 
 /** Placeholder rootPath for sessions whose transcript never recorded a cwd. */
@@ -206,7 +214,7 @@ const COST_DECIMALS = 6;
 
 export class DaemonServer {
   readonly sessions: SessionService;
-  private readonly feeds = new Map<string, SessionFeed>();
+  private readonly feeds = new Map<string, ChatFeed>();
   private readonly runners = new Map<string, Runner>();
   /** Runner-reported model/mode/context per attached session; cleared on runner exit. */
   private readonly runnerState = new Map<string, RunnerState>();
@@ -231,6 +239,13 @@ export class DaemonServer {
   private readonly connections = new Set<Connection>();
   /** Swappable for tests. */
   runnerFactory: RunnerFactory = (events) => new ClaudeSdkRunner(events);
+  /** Codex counterpart, separate so existing Claude-focused tests can keep replacing runnerFactory. */
+  codexRunnerFactory: RunnerFactory = (events) =>
+    new CodexRunner(events, (handlers) =>
+      new CodexAppServerTransport({
+        ...handlers,
+        ...(this.env.codexHome === undefined ? {} : { env: { CODEX_HOME: this.env.codexHome } }),
+      }));
   /** Swappable for tests; the default routes through the SDK's forkSession. */
   readonly forkFn: ForkFn;
   /** Swappable for tests; see DaemonServerOptions.scheduleTeardown. */
@@ -261,6 +276,7 @@ export class DaemonServer {
   ) {
     this.sessions = new SessionService(env, {
       onDiffStatUpdate: (sessionId) => void this.pushSessionUpdate(sessionId),
+      ...(options.codexCatalog === undefined ? {} : { codexCatalog: options.codexCatalog }),
     });
     this.token = token ?? randomBytes(32).toString('hex');
     this.observer = new Observer(env, () => void this.onObserverChange());
@@ -966,10 +982,11 @@ export class DaemonServer {
     if (session === undefined) {
       throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
     }
-
     let feed = this.feeds.get(sessionId);
     if (feed === undefined) {
-      feed = new SessionFeed(session.transcriptPath);
+      feed = session.provider === 'codex'
+        ? new CodexFeed(sessionId, this.env.codexHome === undefined ? {} : { codexHome: this.env.codexHome })
+        : new SessionFeed(session.transcriptPath);
       this.feeds.set(sessionId, feed);
     }
     const items = await feed.start();
@@ -1019,6 +1036,9 @@ export class DaemonServer {
     if (session === undefined) {
       throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${params.sessionId} not found`);
     }
+    // Codex history is returned as one app-server snapshot in the MVP and
+    // never advertises an earlier cursor, so clients should not reach this.
+    if (session.provider === 'codex') return { items: [] };
     const offset = Number(params.cursor);
     if (!Number.isInteger(offset) || offset < 0) {
       throw new RpcError(
@@ -1078,8 +1098,9 @@ export class DaemonServer {
       snapped = snapWindowToTurnStart(wider);
     }
 
+    const liveFeed = this.feeds.get(params.sessionId);
     const subagents =
-      this.feeds.get(params.sessionId)?.subagentsCache ??
+      (liveFeed instanceof SessionFeed ? liveFeed.subagentsCache : undefined) ??
       (await loadSubagents(session.transcriptPath));
     // Namespaced fallback ids: each page has its own reducer, and without a
     // namespace uuid-less records on different pages would mint colliding ids.
@@ -1381,7 +1402,7 @@ export class DaemonServer {
     // Carry the transcript-recorded permission mode into the runner so a cold
     // session resumes in the mode it was left in, not the substrate default.
     if (session.permissionMode !== undefined) start.permissionMode = session.permissionMode;
-    await this.attach(sessionId, start);
+    await this.attach(sessionId, start, session.provider ?? 'claude');
     await this.broadcastSessionStatus(sessionId, 'idle');
     return { ok: true };
   }
@@ -1389,6 +1410,13 @@ export class DaemonServer {
   private async create(
     params: RpcRequestMap['sessions.create']['params'],
   ): Promise<RpcRequestMap['sessions.create']['result']> {
+    const provider = params.provider ?? 'claude';
+    if (provider !== 'claude' && provider !== 'codex') {
+      throw new RpcError(
+        RpcErrorCodes.InvalidParams,
+        `unsupported agent provider: ${JSON.stringify(params.provider)}`,
+      );
+    }
     // Before any worktree gets created, so a bad mode costs nothing.
     if (params.permissionMode !== undefined) assertSupportedPermissionMode(params.permissionMode);
     let cwdIsDir = false;
@@ -1410,9 +1438,32 @@ export class DaemonServer {
       }
       cwd = worktree.path;
     }
+    if (provider === 'codex') {
+      let session: Session;
+      try {
+        const createOptions: { cwd: string; model?: string } = { cwd };
+        if (params.model !== undefined) createOptions.model = params.model;
+        session = await this.sessions.createCodexSession(createOptions);
+      } catch (error) {
+        throw new RpcError(RpcErrorCodes.InternalError, `Codex session creation failed: ${String(error)}`);
+      }
+      if (worktree !== undefined) {
+        session.worktreePath = worktree.path;
+        session.gitBranch = worktree.branch;
+        session.repoRootPath = worktree.repoRoot;
+      }
+      const start: RunnerStartOptions = { sessionId: session.sessionId, cwd };
+      if (params.model !== undefined) start.model = params.model;
+      if (params.permissionMode !== undefined) start.permissionMode = params.permissionMode;
+      await this.attach(session.sessionId, start, 'codex');
+      const decorated = this.decorate(session);
+      this.publish(decorated);
+      return { session: decorated };
+    }
     const sessionId = randomUUID();
     const session: Session = {
       sessionId,
+      provider: 'claude',
       project: { rootPath: cwd, name: basename(cwd) },
       title: 'New session',
       status: 'idle',
@@ -1436,7 +1487,7 @@ export class DaemonServer {
     if (params.model !== undefined) start.model = params.model;
     if (params.permissionMode !== undefined) start.permissionMode = params.permissionMode;
     try {
-      await this.attach(sessionId, start);
+      await this.attach(sessionId, start, 'claude');
     } catch (error) {
       this.created.delete(sessionId);
       throw error;
@@ -1467,6 +1518,13 @@ export class DaemonServer {
     if (session === undefined) {
       throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
     }
+    if (session.provider === 'codex') {
+      const overrides: RpcRequestMap['sessions.settings']['result']['overrides'] = {};
+      const state = this.runnerState.get(sessionId);
+      if (state?.model !== undefined) overrides.model = state.model;
+      if (state?.permissionMode !== undefined) overrides.permissionMode = state.permissionMode;
+      return { cwd: session.project.rootPath, entries: [], overrides };
+    }
     const cwd = session.worktreePath ?? session.project.rootPath;
     const { entries } = await readEffectiveSettings(cwd, this.env.claudeDir);
     const state = this.runnerState.get(sessionId);
@@ -1482,6 +1540,9 @@ export class DaemonServer {
     const source = await this.findSessionAnywhere(params.sessionId);
     if (source === undefined) {
       throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${params.sessionId} not found`);
+    }
+    if (source.provider === 'codex') {
+      throw new RpcError(RpcErrorCodes.InvalidParams, 'forking Codex sessions is not supported yet');
     }
     if (source.project.rootPath === UNKNOWN_PROJECT_ROOT) {
       throw new RpcError(
@@ -1622,11 +1683,16 @@ export class DaemonServer {
     return this.created.get(sessionId);
   }
 
-  private async attach(sessionId: string, start: RunnerStartOptions): Promise<void> {
+  private async attach(
+    sessionId: string,
+    start: RunnerStartOptions,
+    provider: AgentProvider = 'claude',
+  ): Promise<void> {
     // Whatever the previous run spent is final; the run about to start reports
     // its own running total from zero.
     this.bankSessionCost(sessionId);
-    const runner = this.runnerFactory({
+    const factory = provider === 'codex' ? this.codexRunnerFactory : this.runnerFactory;
+    const runner = factory({
       onStatus: (status) => {
         // 'error' means the substrate transport died (e.g. the SDK consume
         // loop threw); the runner is as gone as on 'exited', so detach it and
@@ -1643,6 +1709,10 @@ export class DaemonServer {
           this.dropPendingPermissions(sessionId);
         }
         void this.broadcastSessionStatus(sessionId, mapRunnerStatus(status));
+        if (status === 'idle') {
+          const feed = this.feeds.get(sessionId);
+          if (feed instanceof CodexFeed) void feed.refresh().catch(() => undefined);
+        }
         // A finished turn changes title/context; refresh list caches lazily.
         this.sessions.invalidate();
       },

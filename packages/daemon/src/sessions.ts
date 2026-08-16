@@ -10,6 +10,7 @@ import { ClaudeStore, type LastToolUse, type SessionMeta } from '@vsagent/transc
 
 import type { DaemonEnv } from './env.js';
 import { readAuthRequired } from './auth-status.js';
+import { CodexCatalog } from './codex-catalog.js';
 import { DiffStatIndex } from './diff-stat.js';
 import { WORKTREES_PATH_MARKER } from './worktree.js';
 
@@ -18,10 +19,13 @@ const LIST_CACHE_TTL_MS = 5_000;
 export interface SessionServiceOptions {
   /** Notified when a background diff-stat scan changes a session's totals. */
   onDiffStatUpdate?: (sessionId: string) => void;
+  /** Override/disable Codex discovery; primarily an integration-test seam. */
+  codexCatalog?: CodexCatalog | null;
 }
 
 export class SessionService {
   readonly store: ClaudeStore;
+  readonly codexCatalog: CodexCatalog | undefined;
   readonly diffStats: DiffStatIndex;
   private cache: { at: number; sessions: SessionMeta[] } | undefined;
   /**
@@ -38,6 +42,10 @@ export class SessionService {
       claudeDir: env.claudeDir,
       claudeStateFile: env.claudeStateFile,
     });
+    this.codexCatalog = options.codexCatalog === null
+      ? undefined
+      : options.codexCatalog ??
+        (env.codexHome === undefined ? undefined : new CodexCatalog({ codexHome: env.codexHome }));
     const indexOptions: ConstructorParameters<typeof DiffStatIndex>[0] = {};
     if (options.onDiffStatUpdate !== undefined) indexOptions.onUpdate = options.onDiffStatUpdate;
     this.diffStats = new DiffStatIndex(indexOptions);
@@ -72,7 +80,21 @@ export class SessionService {
   async listProjects(): Promise<ProjectRef[]> {
     const sessions = await this.allSessions();
     const grouped = this.store.groupByProject(sessions);
-    return [...grouped.values()]
+    const projects = new Map(
+      [...grouped.values()].map((project) => [project.rootPath, {
+        rootPath: project.rootPath,
+        name: project.name,
+        lastActivityMs: project.lastActivityMs,
+      }]),
+    );
+    for (const session of await this.listCodexSessions()) {
+      const activity = Date.parse(session.lastActivityAt);
+      const previous = projects.get(session.project.rootPath);
+      if (previous === undefined || activity > previous.lastActivityMs) {
+        projects.set(session.project.rootPath, { ...session.project, lastActivityMs: activity });
+      }
+    }
+    return [...projects.values()]
       .sort((a, b) => b.lastActivityMs - a.lastActivityMs)
       .map((p) => ({ rootPath: p.rootPath, name: p.name }));
   }
@@ -81,13 +103,35 @@ export class SessionService {
     const sessions = await this.allSessions();
     const filtered =
       projectPath === undefined ? sessions : sessions.filter((s) => s.cwd === projectPath);
-    return filtered.map((meta) => this.toSession(meta));
+    return [
+      ...filtered.map((meta) => this.toSession(meta)),
+      ...(await this.listCodexSessions(projectPath)),
+    ].sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
   }
 
   async findSession(sessionId: string): Promise<Session | undefined> {
     const sessions = await this.allSessions();
     const meta = sessions.find((s) => s.sessionId === sessionId);
-    return meta === undefined ? undefined : this.toSession(meta);
+    if (meta !== undefined) return this.toSession(meta);
+    return this.codexCatalog?.findSession(sessionId);
+  }
+
+  async createCodexSession(options: { cwd: string; model?: string }): Promise<Session> {
+    if (this.codexCatalog === undefined) throw new Error('Codex support is not configured');
+    return this.codexCatalog.createSession(options);
+  }
+
+  private async listCodexSessions(projectPath?: string): Promise<Session[]> {
+    if (this.codexCatalog === undefined) return [];
+    try {
+      return await this.codexCatalog.listSessions(projectPath);
+    } catch (error) {
+      // Claude remains usable when Codex is not installed or not signed in.
+      if (process.env['VSAGENT_DEBUG_RUNNER'] === '1') {
+        console.error(`[codex-catalog] ${String(error)}`);
+      }
+      return [];
+    }
   }
 
   toSession(meta: SessionMeta): Session {
@@ -98,6 +142,7 @@ export class SessionService {
     const status: SessionStatus = meta.endedWithAssistant ? 'done' : 'unknown';
     const session: Session = {
       sessionId: meta.sessionId,
+      provider: 'claude',
       project,
       title: meta.title,
       status,
