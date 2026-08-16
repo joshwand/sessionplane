@@ -101,16 +101,34 @@ export function selectionAttachment(range: CapturedRange | undefined): Selection
  * is exactly when the composer asks for a selection, so the last text editor to
  * be active is remembered and used as the fallback. A remembered editor whose
  * document has since been closed is dropped rather than captured from.
+ *
+ * `onDidChange` fires whenever the answer to "is there anything to capture?"
+ * could have changed, so a panel can disable its capture control instead of
+ * offering it and failing. Closing a document is one of those moments and does
+ * not change the active editor on its own, so both events are watched.
  */
 export class ActiveEditorTracker {
   private last: vscode.TextEditor | undefined;
-  private readonly subscription: vscode.Disposable;
+  private readonly subscriptions: vscode.Disposable[];
+  private readonly changed = new vscode.EventEmitter<void>();
+
+  /** Fires when an editor became active, or a document closed. */
+  readonly onDidChange = this.changed.event;
 
   constructor() {
     this.last = vscode.window.activeTextEditor;
-    this.subscription = vscode.window.onDidChangeActiveTextEditor((editor) => {
-      if (editor !== undefined) this.last = editor;
-    });
+    this.subscriptions = [
+      vscode.window.onDidChangeActiveTextEditor((editor) => {
+        if (editor !== undefined) this.last = editor;
+        this.changed.fire();
+      }),
+      vscode.workspace.onDidCloseTextDocument(() => this.changed.fire()),
+    ];
+  }
+
+  /** Whether a capture would find an editor to read from. */
+  hasEditor(): boolean {
+    return this.current() !== undefined;
   }
 
   current(): vscode.TextEditor | undefined {
@@ -125,6 +143,7 @@ export class ActiveEditorTracker {
   }
 
   dispose(): void {
-    this.subscription.dispose();
+    for (const subscription of this.subscriptions) subscription.dispose();
+    this.changed.dispose();
   }
 }

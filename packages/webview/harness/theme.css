@@ -1,0 +1,80 @@
+/*
+ * VS Code "Dark Modern" theme variables, as the extension host injects them.
+ * Values read from the shipped theme so the harness resolves every --va-*
+ * token exactly the way the panel does inside VS Code.
+ *
+ * These sit on :root, not body, because that is where VS Code puts them and
+ * where style.css's token block reads them: a --va-* token defined at :root
+ * from a --vscode-* defined only on body resolves to guaranteed-invalid, and
+ * every border and background silently disappears.
+ */
+:root {
+  --vscode-font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --vscode-font-size: 13px;
+  --vscode-editor-font-family: ui-monospace, Menlo, Monaco, 'Courier New', monospace;
+
+  --vscode-foreground: #cccccc;
+  --vscode-descriptionForeground: #9d9d9d;
+  --vscode-disabledForeground: #656565;
+  --vscode-errorForeground: #f85149;
+  --vscode-focusBorder: #0078d4;
+  --vscode-contrastBorder: transparent;
+
+  --vscode-editor-background: #1f1f1f;
+  --vscode-editor-foreground: #cccccc;
+  --vscode-sideBar-background: #181818;
+  --vscode-editorWidget-background: #202020;
+  --vscode-editorWidget-border: #313131;
+  --vscode-textCodeBlock-background: #2b2b2b;
+  --vscode-panel-border: #2b2b2b;
+  --vscode-widget-border: #3a3a3a;
+
+  --vscode-input-background: #313131;
+  --vscode-input-foreground: #cccccc;
+  --vscode-input-border: #3c3c3c;
+  --vscode-inputValidation-errorBackground: #5a1d1d;
+  --vscode-inputValidation-errorBorder: #be1100;
+
+  --vscode-dropdown-background: #313131;
+  --vscode-dropdown-foreground: #cccccc;
+  --vscode-dropdown-border: #3c3c3c;
+
+  --vscode-button-background: #0078d4;
+  --vscode-button-foreground: #ffffff;
+  --vscode-button-border: #ffffff12;
+  --vscode-button-secondaryBackground: #313131;
+  --vscode-button-secondaryForeground: #cccccc;
+
+  --vscode-badge-background: #616161;
+  --vscode-badge-foreground: #f8f8f8;
+
+  --vscode-list-activeSelectionBackground: #04395e;
+  --vscode-list-activeSelectionForeground: #ffffff;
+  --vscode-list-hoverBackground: #2a2d2e;
+
+  --vscode-textLink-foreground: #4daafc;
+
+  --vscode-charts-blue: #4daafc;
+  --vscode-charts-green: #89d185;
+  --vscode-charts-orange: #d18616;
+  --vscode-charts-purple: #b180d7;
+  --vscode-charts-red: #f14c4c;
+  --vscode-charts-yellow: #cca700;
+
+  --vscode-gitDecoration-addedResourceForeground: #81b88b;
+  --vscode-gitDecoration-deletedResourceForeground: #c74e39;
+  --vscode-diffEditor-insertedTextBackground: #9bb95533;
+  --vscode-diffEditor-removedTextBackground: #ff000033;
+}
+
+/* The panel sizes itself to the VS Code editor group; give the harness a
+   stage of a fixed width so measurements are reproducible. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+#root {
+  height: 100vh;
+}

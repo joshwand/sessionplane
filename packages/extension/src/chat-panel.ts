@@ -84,6 +84,14 @@ export class ChatPanels {
   /** Session whose panel was last focused, for commands that target "the chat". */
   private lastFocusedSessionId: string | undefined;
   private readonly editors = new ActiveEditorTracker();
+  /**
+   * Kept so the tracker subscription is torn down with the manager. The
+   * composer's capture control is disabled when there is nothing to capture,
+   * which only works if every panel hears about the change.
+   */
+  private readonly editorStateSubscription = this.editors.onDidChange(() =>
+    this.broadcastEditorState(),
+  );
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -262,6 +270,7 @@ export class ChatPanels {
   ): Promise<void> {
     switch (message.type) {
       case 'ready':
+        this.postEditorState(panel);
         await this.subscribe(sessionId, panel);
         break;
       case 'send':
@@ -638,6 +647,16 @@ export class ChatPanels {
    * multi-cursor capture would have to invent an order and a set of separators
    * for the text, and the label could no longer name one line range.
    */
+  /** Tell one panel whether a capture would find an editor. */
+  private postEditorState(panel: vscode.WebviewPanel): void {
+    void panel.webview.postMessage({ type: 'editorState', hasEditor: this.editors.hasEditor() });
+  }
+
+  /** Same, for every open panel, when the active editor or a document changed. */
+  private broadcastEditorState(): void {
+    for (const panel of this.panels.values()) this.postEditorState(panel);
+  }
+
   captureSelection(): SelectionCapture {
     const editor = this.editors.current();
     if (editor === undefined) return selectionAttachment(undefined);
@@ -778,6 +797,7 @@ export class ChatPanels {
   disposeAll(): void {
     for (const panel of this.panels.values()) panel.dispose();
     this.panels.clear();
+    this.editorStateSubscription.dispose();
     this.editors.dispose();
   }
 }

@@ -8,9 +8,11 @@ import {
 } from '@vsagent/protocol';
 
 import {
-  ComposerToolbar,
+  ComposerPickers,
+  ComposerReadouts,
   contextMeterText,
   modeOptionsFor,
+  permissionPickerTitle,
   readCostUsd,
   spendText,
 } from '../src/ComposerToolbar.js';
@@ -42,16 +44,24 @@ function renderToolbar(overrides: {
   settingsOpen?: boolean;
   onToggleSettings?: () => void;
 } = {}) {
+  const session = 'session' in overrides ? overrides.session : baseSession;
+  // The two groups sit at opposite ends of the composer's footer row, so they
+  // render as siblings there and render as siblings here.
   return render(
-    <ComposerToolbar
-      session={'session' in overrides ? overrides.session : baseSession}
-      permissionMode={overrides.permissionMode ?? 'default'}
-      models={overrides.models ?? models}
-      onSetPermissionMode={overrides.onSetPermissionMode ?? (() => undefined)}
-      onSetModel={overrides.onSetModel ?? (() => undefined)}
-      settingsOpen={overrides.settingsOpen ?? false}
-      onToggleSettings={overrides.onToggleSettings ?? (() => undefined)}
-    />,
+    <div className="composer-footer">
+      <ComposerPickers
+        session={session}
+        permissionMode={overrides.permissionMode ?? 'default'}
+        models={overrides.models ?? models}
+        onSetPermissionMode={overrides.onSetPermissionMode ?? (() => undefined)}
+        onSetModel={overrides.onSetModel ?? (() => undefined)}
+      />
+      <ComposerReadouts
+        session={session}
+        settingsOpen={overrides.settingsOpen ?? false}
+        onToggleSettings={overrides.onToggleSettings ?? (() => undefined)}
+      />
+    </div>,
   );
 }
 
@@ -103,8 +113,22 @@ describe('ComposerToolbar: permission mode', () => {
       expect(titles[choice.value]).toBe(choice.description);
     }
     // A native popup does not show option titles on every platform, so the
-    // active mode's description is on the control too.
-    expect(picker.getAttribute('title')).toBe('A model classifier approves or denies each prompt');
+    // active mode's description is on the control too, behind the name of what
+    // the control selects — its visible <label> is clipped to fit the footer.
+    expect(picker.getAttribute('title')).toBe(
+      'Permission mode — A model classifier approves or denies each prompt',
+    );
+  });
+
+  it('names both pickers in a tooltip, since their labels are visually hidden', () => {
+    // The footer is one non-wrapping row and the words did not fit, so hover
+    // text is the only thing telling a sighted user what "fable-5" selects.
+    const { container } = renderToolbar();
+    expect(select(container, 'model-select').getAttribute('title')).toBe(
+      'Model for the next turn',
+    );
+    // A mode with no description of its own still says what it is.
+    expect(permissionPickerTitle(undefined)).toBe('Permission mode');
   });
 
   it('marks the mode that runs with no permission checks', () => {

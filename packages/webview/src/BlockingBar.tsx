@@ -33,6 +33,9 @@ export interface BlockingBarProps {
   requests: PermissionRequestState[];
 }
 
+/** The uppercase micro-label that says what kind of lane this is. */
+const BLOCKING_EYEBROW = 'Blocking';
+
 /** Header wording for the bar, e.g. "Waiting on you" or "Waiting on you · 3". */
 export function blockingHeaderText(count: number): string {
   return count > 1 ? `Waiting on you · ${count}` : 'Waiting on you';
@@ -83,7 +86,10 @@ export function BlockingBar(props: BlockingBarProps): JSX.Element | null {
 
   return (
     <div className="blocking-bar" role="region" aria-label="Waiting on you">
-      <div className="blocking-bar-header">{blockingHeaderText(props.requests.length)}</div>
+      <div className="blocking-bar-top">
+        <span className="va-eyebrow blocking-eyebrow">{BLOCKING_EYEBROW}</span>
+        <div className="blocking-bar-header">{blockingHeaderText(props.requests.length)}</div>
+      </div>
       {/* Every card stays mounted. Unmounting the one being peeked away from
           would discard a half-typed AskUserQuestion answer, so the inactive
           ones are hidden rather than removed. */}

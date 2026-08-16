@@ -36,7 +36,7 @@ import {
   type StatusLineState,
 } from './turnStatus.js';
 import { Composer } from './Composer.js';
-import { ComposerToolbar } from './ComposerToolbar.js';
+import { ComposerPickers, ComposerReadouts } from './ComposerToolbar.js';
 import { Markdown } from './markdown.js';
 import { MessageQueue } from './MessageQueue.js';
 import { SessionHeader, editedPaths } from './SessionHeader.js';
@@ -68,6 +68,12 @@ export function App(): JSX.Element {
   const [sentTokens, setSentTokens] = useState<TurnTokenEstimate | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [permissionMode, setPermissionMode] = useState('default');
+  /**
+   * Whether the host has an editor to capture a selection from. Starts true so
+   * the control is live from the first paint; the host answers `ready` with the
+   * truth, which arrives before anyone can click.
+   */
+  const [hasEditor, setHasEditor] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** Settings snapshot from the last getSettings; undefined until one arrives. */
   const [settings, setSettings] = useState<
@@ -398,6 +404,9 @@ export function App(): JSX.Element {
         case 'selectionAttachmentError':
           setError(message.message);
           break;
+        case 'editorState':
+          setHasEditor(message.hasEditor);
+          break;
         case 'attachedTokens':
           setSentTokens({ tokens: message.tokens, partial: message.partial });
           break;
@@ -673,31 +682,38 @@ export function App(): JSX.Element {
           // reduces against; the render closure's copy can be a beat behind.
           onResume={() => applyQueueEvent({ type: 'resume', status: statusRef.current })}
         />
-        <ComposerToolbar
-          session={session}
-          permissionMode={permissionMode}
-          models={models}
-          settingsOpen={settingsOpen}
-          onToggleSettings={() => {
-            // Fetch-on-open: the panel shows a snapshot, it does not watch.
-            const opening = !settingsOpen;
-            setSettingsOpen(opening);
-            if (opening) {
-              // Reopening with a stale snapshot would show old values as if
-              // they were current; clear it so the panel shows loading (or
-              // the error) until the fresh reply lands.
-              setSettings(undefined);
-              setSettingsError(undefined);
-              vscodeApi().postMessage({ type: 'getSettings' });
-            }
-          }}
-          onSetPermissionMode={(mode) => {
-            setPermissionMode(mode);
-            vscodeApi().postMessage({ type: 'setPermissionMode', mode });
-          }}
-          onSetModel={(model) => vscodeApi().postMessage({ type: 'setModel', model })}
-        />
         <Composer
+          pickers={
+            <ComposerPickers
+              session={session}
+              permissionMode={permissionMode}
+              models={models}
+              onSetPermissionMode={(mode) => {
+                setPermissionMode(mode);
+                vscodeApi().postMessage({ type: 'setPermissionMode', mode });
+              }}
+              onSetModel={(model) => vscodeApi().postMessage({ type: 'setModel', model })}
+            />
+          }
+          readouts={
+            <ComposerReadouts
+              session={session}
+              settingsOpen={settingsOpen}
+              onToggleSettings={() => {
+                // Fetch-on-open: the panel shows a snapshot, it does not watch.
+                const opening = !settingsOpen;
+                setSettingsOpen(opening);
+                if (opening) {
+                  // Reopening with a stale snapshot would show old values as if
+                  // they were current; clear it so the panel shows loading (or
+                  // the error) until the fresh reply lands.
+                  setSettings(undefined);
+                  setSettingsError(undefined);
+                  vscodeApi().postMessage({ type: 'getSettings' });
+                }
+              }}
+            />
+          }
           running={running === true}
           busy={!canRelease(queue, session?.status)}
           disabled={session === undefined}
@@ -713,6 +729,7 @@ export function App(): JSX.Element {
           onQueryFiles={(query) => vscodeApi().postMessage({ type: 'queryFiles', query })}
           onAttachFiles={(files, source) => void attachFiles(files, source)}
           onCaptureSelection={() => vscodeApi().postMessage({ type: 'captureSelection' })}
+          canCaptureSelection={hasEditor}
           onRemoveAttachment={(id) =>
             updateAttachments((prev) => prev.filter((a) => a.id !== id))
           }

@@ -34,7 +34,32 @@ export const workspace = {
   getConfiguration: (_section: string) => ({ get: (_key: string) => undefined as unknown }),
   asRelativePath: (target: unknown, _includeWorkspaceFolder?: boolean): string =>
     typeof target === 'string' ? target : String((target as { fsPath?: string }).fsPath),
+  onDidCloseTextDocument: (_listener: (document: unknown) => void) => ({
+    dispose: () => undefined,
+  }),
 };
+
+/**
+ * The real EventEmitter, near enough: listeners are called synchronously in
+ * registration order, which is what the extension host promises and all a
+ * test needs to drive a change notification.
+ */
+export class EventEmitter<T> {
+  private readonly listeners = new Set<(value: T) => void>();
+
+  readonly event = (listener: (value: T) => void): { dispose: () => void } => {
+    this.listeners.add(listener);
+    return { dispose: () => this.listeners.delete(listener) };
+  };
+
+  fire(value: T): void {
+    for (const listener of [...this.listeners]) listener(value);
+  }
+
+  dispose(): void {
+    this.listeners.clear();
+  }
+}
 
 export const ViewColumn = { Active: -1 } as const;
 export const TextEditorRevealType = { InCenter: 2 } as const;

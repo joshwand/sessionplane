@@ -175,12 +175,12 @@ describe('StatusLine', () => {
     expect(container.querySelector('.status-line')).toBeNull();
   });
 
-  it('shows a spinner, the operation, and the elapsed reading', () => {
+  it('shows a live dot, the operation, and the elapsed reading', () => {
     vi.useFakeTimers();
     vi.setSystemTime(TURN_START + 14_000);
     const state: StatusLineState = { running: true, startedAt: TURN_START, operation: 'Grep foo' };
     const { container } = render(<StatusLine state={state} />);
-    expect(container.querySelector('.spinner')).not.toBeNull();
+    expect(container.querySelector('.status-pulse')).not.toBeNull();
     expect(container.querySelector('.status-operation')?.textContent).toBe('Grep foo');
     expect(container.querySelector('.status-elapsed')?.textContent).toBe('14s');
   });

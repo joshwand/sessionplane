@@ -63,7 +63,7 @@ export function MessageQueue(props: MessageQueueProps): JSX.Element | null {
   return (
     <div className="message-queue" role="region" aria-label="Queued messages">
       <div className="message-queue-header">
-        <span>Queued · {rows.length}</span>
+        <span className="va-eyebrow message-queue-title">Queued · {rows.length}</span>
         {props.held && <span className="message-queue-held">{holdText(props.heldReason)}</span>}
         {/* Always offered, because a queue can be left full with no automatic
             drain coming: the turn can end in done, error, or a needs-input
