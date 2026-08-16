@@ -16,6 +16,7 @@ When Alex says to record something for later, record it and stop — the point o
   Sequencing notes: related to but distinct from B4 (task rows vanish on detach) and B6 (task row dead-ends) — those are about live runner state the daemon owns, this is about sidecars on disk for a session vsagent merely observes. Also the same shape as B10 (content correct on disk, invisible until the panel is reopened): the live path builds state once and never revisits it. Worth deciding whether that habit gets one general fix or three local ones.
 - need to be able to explicitly send messages to subagents to be inserted before next turn (this is an enhancement, not core)
 - enh: ability to edit plan in vscode
+- bug: need to be able to create new session in existing subtree. right now i have to manually specify the worktree dir, but vsagent doesn't recognize it as a subtree and it adds the subtree as a new project root.
 
 ## M2 (current)
 
