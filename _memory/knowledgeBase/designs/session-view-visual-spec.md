@@ -49,10 +49,13 @@ theme's muted foreground rather than inventing greys that fight the theme.
 | `--va-text-muted` | `#9d9d9d` / `#8f8f8f` | `--vscode-descriptionForeground` |
 | `--va-text-faint` | `#6f6f6f` (dark only) | `color-mix(in srgb, var(--va-text-muted) 65%, transparent)` under `body.vscode-dark`; `--va-text-muted` (no mix) elsewhere |
 
-No token used for text may fall below AA contrast (4.5:1) on any theme. The mock's
-five-step grey ramp only holds up on dark: `descriptionForeground` sits far enough off
-the dark background there that mixing it 65% toward transparent still clears the floor.
-On a light theme `descriptionForeground` is already close to the contrast floor
+No token used for text may fall below AA contrast (4.5:1) on any theme, with one
+deliberate exception: `--va-text-faint` on dark themes. Measured, the dark mix lands at
+`≈3.38:1` against `--va-surface-base` and `≈3.48:1` against chrome, and the mock's own
+`#6f6f6f` on `#1f1f1f` is `≈3.28:1` — the mock never met AA at this tier. Alex chose mock
+fidelity here on 2026-08-15, over both lightening the tone and moving the readable labels
+off the faint tier, so this is an accepted AA failure and not something a later agent
+should "fix" from the floor rule alone. The exception covers dark only. On a light theme `descriptionForeground` is already close to the contrast floor
 (`≈#717171` on white, `≈4.5:1`), so mixing it toward transparent drops well under AA
 (`≈#a3a3a3`, `≈2.5:1`). High-contrast themes carry the same risk. The ramp therefore
 compresses to four steps outside dark themes: `--va-text-faint` resolves to

@@ -8,6 +8,7 @@ When Alex says to record something for later, record it and stop — the point o
 
 - need to be able to live-tail/view subagents (both fg/bg). analog to claudecode navigating agent tree. from within session, and from treeview
 - need to be able to explicitly send messages to subagents to be inserted before next turn (this is an enhancement, not core)
+- enh: ability to edit plan in vscode
 
 ## M2 (current)
 
@@ -37,6 +38,7 @@ When Alex says to record something for later, record it and stop — the point o
 - B8. A session started in a worktree keeps its generic worktree name after the session gets a proper name (Alex, dogfooding 2026-08-15). When the session acquires its real title, the worktree directory and its branch should be renamed to match. Needs a call on what happens when the rename would collide, when the branch is already pushed, and when an editor or terminal has the old path open.
 
 - NN need to be able to initiate a session by rightclicking on project name in treeview.
+- B9. The settings panel's source badges fail AA on light themes (found by the stage 2 adversarial review, 2026-08-15; Alex chose to record rather than fix, since it predates the design pass). Measured at 10px against Light Modern defaults: yellow 3.12:1, orange 2.94:1, blue 3.07:1; green passes at 4.33:1. The rules are `packages/webview/src/style.css` in the settings-source-badge block, which puts `--va-surface-base` text on a full-strength accent background. Stage 2 only tokenized the existing scheme, so this is carried over, not a regression — but it is the one place the visual spec's AA floor is now false. The delegated lane's `SUB` badge already shows the fix shape: accent text on a tinted background rather than surface text on a saturated one.
 
 ### Agent Hub design items (from the Claude Design doc; ordered, sidebar first)
 
