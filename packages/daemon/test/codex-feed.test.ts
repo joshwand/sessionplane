@@ -9,7 +9,9 @@ class FakeTransport {
   async connect(): Promise<void> {}
   async request(method: string): Promise<unknown> {
     if (method !== 'thread/read') throw new Error(`unexpected ${method}`);
-    return this.reads.shift();
+    const result = this.reads.shift();
+    if (result instanceof Error) throw result;
+    return result;
   }
   close(): void { this.closed = true; }
 }
@@ -67,5 +69,36 @@ describe('CodexFeed', () => {
     feed.dispose();
     expect(transport.closed).toBe(true);
     expect(feed.listenerCount).toBe(0);
+  });
+
+  it('loads a fresh unpersisted thread as empty and refreshes after its first turn', async () => {
+    const transport = new FakeTransport();
+    transport.reads.push(
+      new Error('Codex RPC -32600: thread not loaded: thread-1'),
+      thread([{ type: 'agentMessage', id: 'answer', text: 'hello' }]),
+    );
+    const feed = new CodexFeed('thread-1', {
+      transportFactory: () => transport as unknown as CodexAppServerTransport,
+    });
+
+    await expect(feed.start()).resolves.toEqual([]);
+    expect(transport.closed).toBe(false);
+    const appended: string[] = [];
+    feed.subscribe({ onAppend: (item) => appended.push(item.id), onReplace: () => {} });
+
+    await feed.refresh();
+    expect(appended).toEqual(['answer']);
+    expect(transport.closed).toBe(false);
+  });
+
+  it('still rejects unrelated thread/read failures', async () => {
+    const transport = new FakeTransport();
+    transport.reads.push(new Error('Codex RPC -32000: database unavailable'));
+    const feed = new CodexFeed('thread-1', {
+      transportFactory: () => transport as unknown as CodexAppServerTransport,
+    });
+
+    await expect(feed.start()).rejects.toThrow('database unavailable');
+    expect(transport.closed).toBe(true);
   });
 });

@@ -20,6 +20,11 @@ function object(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
 }
 
+function isUnpersistedThreadError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /(?:thread not loaded|no rollout found for thread id)/i.test(message);
+}
+
 /** Provider-neutral history feed backed by thread/read snapshots. */
 export class CodexFeed {
   private readonly listeners = new Set<CodexFeedEvents>();
@@ -99,11 +104,19 @@ export class CodexFeed {
   }
 
   private async readItems(transport: CodexAppServerTransport): Promise<ChatItem[]> {
-    const result = object(await transport.request('thread/read', {
-      threadId: this.sessionId,
-      includeTurns: true,
-    }));
-    return codexThreadToChatItems(result['thread']);
+    try {
+      const result = object(await transport.request('thread/read', {
+        threadId: this.sessionId,
+        includeTurns: true,
+      }));
+      return codexThreadToChatItems(result['thread']);
+    } catch (error) {
+      // A fresh thread lives only in its runner's app-server process until the
+      // first turn creates a rollout. A separate history connection cannot read
+      // it yet, but should stay connected so the post-turn refresh can succeed.
+      if (this.items.length === 0 && isUnpersistedThreadError(error)) return [];
+      throw error;
+    }
   }
 
   private onNotification(notification: CodexNotification): void {
