@@ -22,6 +22,9 @@ When Alex says to record something for later, record it and stop — the point o
 - enh: ability to edit plan in vscode
 - B14. bug: need to be able to create new session in existing subtree. right now i have to manually specify the worktree dir, but vsagent doesn't recognize it as a subtree and it adds the subtree as a new project root.
 - B15. bug: notification for AskUserQuestion comes up as accept/deny to run the tool--but click accept actually dismisses the tool without answering.
+
+- task: clean up this file - all the done things and their commentary are probably not necessary anymore
+
 ## M2 (current)
 
 1. ~~File-history diff viewer~~ — done (fe3de41), human-verified 2026-08-10.
