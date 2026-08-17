@@ -73,14 +73,19 @@ const ACTIVITY_MAX_CHARS = 54;
 /** The activity sentence is never squeezed below this before other cuts apply. */
 const ACTIVITY_MIN_CHARS = 20;
 
-/** How often the view re-renders itself so elapsed times keep advancing. */
+/**
+ * How often the TreeView re-rendered itself so its elapsed times kept
+ * advancing. Nothing runs on it now: the sessions view is a webview that reads
+ * its own clock, and the TreeView this belonged to is no longer registered.
+ * Kept alive by tree.ts alone, until the stage that deletes it.
+ */
 export const TREE_REFRESH_INTERVAL_MS = 30_000;
 
 /**
  * Periodic tick used to re-render the tree without asking the daemon anything.
  * Lives here rather than in tree.ts so it can be tested without the vscode
  * module; the caller supplies what a tick should do and disposes the ticker
- * with the extension.
+ * with the extension. Only tree.ts calls it, so nothing ticks today.
  */
 export function createRefreshTicker(
   onTick: () => void,

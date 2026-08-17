@@ -59,8 +59,11 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
           this.onOpenSession(message.sessionId);
         }
       }),
-      // The rows carry elapsed times the view computes from what it holds, so
-      // a view that comes back after being hidden earns one re-push.
+      // A hidden webview's timers are throttled or suspended, so the view's own
+      // clock can be arbitrarily far behind by the time it comes back. It
+      // re-reads the clock on any host message, so this one re-push on re-show
+      // is what brings its rows back in step — and it also delivers whatever
+      // the view missed while it was away.
       createVisibilityCatchUp(view, () => {
         this.refreshView();
       }),
@@ -97,8 +100,9 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Re-push what is already held, with no daemon round-trip, so the relative
-   * times in the rows advance while nothing else happens.
+   * Re-push what is already held, with no daemon round-trip. The view re-reads
+   * its clock whenever a message lands, so a push of unchanged data is how the
+   * host makes the relative times in the rows catch up.
    */
   refreshView(): void {
     if (this.status !== undefined || this.sessions.length === 0) return;

@@ -149,8 +149,10 @@ export function activate(context: vscode.ExtensionContext): void {
   // No refresh ticker here. Rows carry elapsed times ("waiting 4m", "3h") and
   // the daemon only speaks when something happens, so something has to move
   // the clock; the webview view reads its own clock on a timer of its own,
-  // which the native tree could not do. The host still re-pushes when the view
-  // becomes visible again, wired where the view is resolved.
+  // which the native tree could not do. That timer is subject to the throttling
+  // a hidden webview gets, so the view also re-reads the clock on its own
+  // visibility event and on any message the host sends — including the one
+  // re-push made on re-show, wired where the view is resolved.
   context.subscriptions.push(viewRegistration, sessionsView, output);
 
   const daemonScriptPath = findDaemonScript(context);

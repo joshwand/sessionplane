@@ -2,7 +2,7 @@
 // what it renders as the host pushes state, the chrome each row state draws,
 // and what a click posts back.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -27,6 +27,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  document.querySelector('#sidebar-stylesheet')?.remove();
 });
 
 const MINUTE_MS = 60_000;
@@ -49,6 +51,20 @@ function session(sessionId: string, overrides: Partial<Session> = {}): Session {
 function push(message: SidebarHostMessage): void {
   act(() => {
     window.dispatchEvent(new MessageEvent('message', { data: message }));
+  });
+}
+
+/**
+ * Puts the document in or out of view the way the host does when the activity
+ * bar moves away from the sidebar, and tells the view about it.
+ */
+function setVisibility(visibility: DocumentVisibilityState): void {
+  Object.defineProperty(document, 'visibilityState', {
+    value: visibility,
+    configurable: true,
+  });
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
   });
 }
 
@@ -335,27 +351,216 @@ describe('Sidebar clock', () => {
     });
     expect(row('a').querySelector('.sidebar-session-time')?.textContent).toBe('5m');
   });
+
+  it('shows current times after a hidden view is re-shown, not the ones it was parked with', () => {
+    // A hidden webview has its timers throttled or suspended, so the tick above
+    // cannot be assumed to have run: the clock moves here without any timer
+    // firing, which is what that suspension looks like from inside the view.
+    vi.useFakeTimers();
+    const started = Date.now();
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a', { lastActivityAt: new Date(started).toISOString() })] });
+    expect(row('a').querySelector('.sidebar-session-time')?.textContent).toBe('now');
+
+    setVisibility('hidden');
+    vi.setSystemTime(started + 5 * MINUTE_MS);
+    // The host's catch-up push lands while the view is still hidden.
+    push({ type: 'sessions', sessions: [session('a', { lastActivityAt: new Date(started).toISOString() })] });
+    expect(row('a').querySelector('.sidebar-session-time')?.textContent).toBe('5m');
+
+    vi.setSystemTime(started + 12 * MINUTE_MS);
+    setVisibility('visible');
+    expect(row('a').querySelector('.sidebar-session-time')?.textContent).toBe('12m');
+  });
 });
 
-describe('sidebar stylesheet', () => {
-  // jsdom applies no stylesheet, so the rules that carry the mock's layout are
-  // asserted against the source instead of a computed style.
-  const css = readFileSync(resolve(process.cwd(), 'src/sidebar/sidebar.css'), 'utf8');
-
-  it('truncates the activity path head-first, so its tail survives', () => {
-    const rule = /\.sidebar-activity\.is-path \.sidebar-activity-text \{[^}]*\}/.exec(css)?.[0];
-    expect(rule, 'no rule targets the path activity line').toBeDefined();
-    expect(rule).toContain('direction: rtl');
-    // Right-to-left flow puts the ellipsis at the head; without this the text
-    // would also sit against the right edge, out of line with the rows above.
-    expect(rule).toContain('text-align: left');
+describe('Sidebar empty state', () => {
+  it('says the list is empty and how to fill it, rather than rendering blank', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [] });
+    expect(screen.getByText('No agent sessions yet.')).toBeDefined();
+    expect(screen.getByText('Run "vsagent: New Session" to start one.')).toBeDefined();
   });
 
-  it('draws every colour through the shared token layer, never a literal hex', () => {
-    const declarations = css
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .split('\n')
-      .filter((line) => /#[0-9a-fA-F]{3,8}\b/.test(line));
-    expect(declarations, 'the sidebar hard-codes a colour instead of using a token').toEqual([]);
+  it('says instead that the scope is hiding everything, when that is what happened', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a', { status: 'done' })] });
+    push({ type: 'scope', scope: 'active' });
+    expect(screen.queryByText('No agent sessions yet.')).toBeNull();
+    expect(screen.getByText(/hidden by the Active filter/)).toBeDefined();
+  });
+});
+
+describe('Sidebar list structure', () => {
+  it('collects an expanded project’s sessions into one block, per group', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a'),
+        session('b'),
+        session('c', { project: { rootPath: '/repos/beta', name: 'beta' } }),
+      ],
+    });
+    const blocks = [...document.querySelectorAll('.sidebar-session-block')];
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].querySelectorAll('.sidebar-session')).toHaveLength(2);
+    // The block is what the mock insets and rules off, so it has to sit
+    // between the group header and whatever follows it.
+    expect(blocks[0].previousElementSibling?.querySelector('.sidebar-group')).not.toBeNull();
+  });
+
+  it('dims a collapsed group’s name, and only while it is collapsed', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    expect(groupRow('alpha').querySelector('.sidebar-group-name')?.className).not.toContain(
+      'is-collapsed',
+    );
+    fireEvent.click(groupRow('alpha'));
+    expect(groupRow('alpha').querySelector('.sidebar-group-name')?.className).toContain(
+      'is-collapsed',
+    );
+  });
+});
+
+const SIDEBAR_SRC_DIR = resolve(process.cwd(), 'src/sidebar');
+const SIDEBAR_CSS_PATH = resolve(SIDEBAR_SRC_DIR, 'sidebar.css');
+
+/**
+ * Installs the real stylesheet so the assertions below read a computed style
+ * rather than the source text: jsdom resolves the cascade for these properties,
+ * so a later rule that overrode one of them would be caught. It does no layout,
+ * so what is asserted is which declarations reach an element, never a pixel.
+ * The token import is dropped because jsdom will not fetch it, and nothing here
+ * turns on a colour.
+ */
+function installStylesheet(): void {
+  const style = document.createElement('style');
+  style.id = 'sidebar-stylesheet';
+  style.textContent = readFileSync(SIDEBAR_CSS_PATH, 'utf8').replace(/@import[^;]*;/g, '');
+  document.head.append(style);
+}
+
+describe('sidebar stylesheet', () => {
+  beforeEach(() => {
+    installStylesheet();
+  });
+
+  it('truncates the running activity line head-first, so its tail survives', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          activity: { summary: 'editing packages/protocol/src/decode.ts', kind: 'running' },
+        }),
+      ],
+    });
+    const text = row('a').querySelector('.sidebar-activity-text') as HTMLElement;
+    const computed = getComputedStyle(text);
+    // Right-to-left flow puts the overflow, and so the ellipsis, at the head;
+    // text-align keeps the visible text against the same edge as the lines
+    // above it rather than against the right one.
+    expect(computed.direction).toBe('rtl');
+    expect(computed.textAlign).toBe('left');
+    expect(computed.textOverflow).toBe('ellipsis');
+    expect(computed.overflow).toBe('hidden');
+  });
+
+  it('isolates the activity sentence, so its punctuation is not reordered', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [session('a', { activity: { summary: 'running tests (2 failed)', kind: 'running' } })],
+    });
+    const prose = row('a').querySelector('.sidebar-activity-prose') as HTMLElement;
+    // Without an isolate, the right-to-left box above would migrate the
+    // trailing parenthesis to the other end of the line.
+    expect(prose.tagName).toBe('BDI');
+    expect(getComputedStyle(prose).unicodeBidi).toBe('isolate');
+    expect(prose.textContent).toBe('running tests (2 failed)');
+  });
+
+  it('ellipsizes the meta line where the text is, not on the boxes around it', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          gitBranch: 'feature/a-branch-name-nobody-would-choose-but-someone-will',
+          diffStat: { added: 123456, removed: 654321, files: 999 },
+        }),
+      ],
+    });
+    // text-overflow does nothing on a flex container, so it has to sit on the
+    // elements holding the text: the branch name and each trailing fact.
+    for (const selector of ['.sidebar-branch-name', '.sidebar-meta-trailing']) {
+      const el = row('a').querySelector(selector) as HTMLElement;
+      const computed = getComputedStyle(el);
+      expect(computed.textOverflow, selector).toBe('ellipsis');
+      expect(computed.overflow, selector).toBe('hidden');
+      expect(computed.whiteSpace, selector).toBe('nowrap');
+      expect(computed.display, `${selector} must hold text, not lay out boxes`).not.toBe('flex');
+    }
+  });
+
+  it('rules an expanded project’s sessions off from the group row below them', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a'),
+        session('b', {
+          project: { rootPath: '/repos/beta', name: 'beta' },
+          lastActivityAt: new Date(Date.now() - 4 * DAY_MS).toISOString(),
+        }),
+        // Auto-archived, so a second group row closes the list.
+        session('stale', {
+          status: 'done',
+          turnCount: 1,
+          assistantTurnCount: 1,
+          diffStat: { added: 0, removed: 0, files: 0 },
+          lastActivityAt: new Date(Date.now() - 5 * DAY_MS).toISOString(),
+        }),
+      ],
+    });
+    // Closing beta puts its group row directly under alpha's session block and
+    // directly above the Archived bucket, which is both cases in one list.
+    fireEvent.click(groupRow('beta'));
+    const block = document.querySelector('.sidebar-session-block') as HTMLElement;
+    expect(getComputedStyle(block).padding).toBe('8px 0px 6px');
+    // The major rule opens the block and closes it on the next group row.
+    // Which token lands is what says which rule won; jsdom resolves no custom
+    // property, so the token name is the value read back.
+    expect(getComputedStyle(block).borderTopColor).toBe('var(--va-sidebar-divider)');
+    expect(getComputedStyle(block).borderTopWidth).toBe('1px');
+    const after = block.nextElementSibling?.querySelector('.sidebar-group') as HTMLElement;
+    expect(getComputedStyle(after).borderTopColor).toBe('var(--va-sidebar-divider)');
+    // Two closed groups in a row read as one block, so the rule between them
+    // is the minor one.
+    const archived = groupRow('Archived');
+    expect(getComputedStyle(archived).borderTopColor).toBe('var(--va-sidebar-divider-minor)');
+  });
+
+  it('draws every colour through the shared token layer, never a literal', () => {
+    // rgb()/hsl() and the named colours are as much a hard-coded colour as a
+    // hex is, and a colour written into an inline SVG in the TSX escapes a
+    // stylesheet check entirely. currentcolor is not a colour of its own.
+    // The name alternatives are fenced against hyphens too, so a property like
+    // white-space is not read as the colour "white".
+    const literal =
+      /#[0-9a-fA-F]{3,8}\b|(?<![\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![\w-])(?:aqua|black|blue|brown|coral|crimson|cyan|fuchsia|gold|gray|grey|green|indigo|ivory|lime|magenta|maroon|navy|olive|orange|orchid|pink|plum|purple|red|salmon|silver|tan|teal|tomato|violet|wheat|white|yellow)(?![\w-])/;
+    const offenders: string[] = [];
+    for (const file of readdirSync(SIDEBAR_SRC_DIR)) {
+      const path = resolve(SIDEBAR_SRC_DIR, file);
+      const source = readFileSync(path, 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
+        .replace(/^\s*\/\/.*$/gm, '');
+      for (const line of source.split('\n')) {
+        if (literal.test(line)) offenders.push(`${path}: ${line.trim()}`);
+      }
+    }
+    expect(offenders, 'the sidebar hard-codes a colour instead of using a token').toEqual([]);
   });
 });

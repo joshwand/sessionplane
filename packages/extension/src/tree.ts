@@ -1,6 +1,10 @@
 // Sessions tree: pinned / today groups, projects (by recency), auto-archived,
 // and footer rows for projects the current filter hides. The shaping rules live
 // in tree-model.ts; this file only renders them as TreeItems.
+//
+// Nothing registers this provider any more — the sessions view is a webview,
+// and only the scope constants below are still imported from here. The file
+// and its tests stand until the stage that deletes them.
 
 import * as vscode from 'vscode';
 

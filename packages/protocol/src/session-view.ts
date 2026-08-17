@@ -417,11 +417,14 @@ export interface BuildTreeOptions {
   /**
    * Whether to emit the Today shortcut group above the project groups.
    *
-   * The native tree shows it; the webview sidebar does not. Mock 4a groups
-   * purely by project, and the project groups already come back
-   * most-recently-active first, which is the recency Today was there to
-   * serve — so in the sidebar Today only listed a session twice. Defaults to
-   * on so the tree's shape is unchanged.
+   * The webview sidebar passes false. Mock 4a groups purely by project, and
+   * the project groups already come back most-recently-active first, which is
+   * the recency Today was there to serve — so in the sidebar Today only listed
+   * a session twice.
+   *
+   * Nothing asks for the group any more: the TreeView that did is no longer
+   * registered. The default stays on only so the not-yet-deleted tree.ts and
+   * the tests covering it keep passing until the stage that removes them.
    */
   includeTodayGroup?: boolean;
 }

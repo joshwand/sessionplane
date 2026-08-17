@@ -122,11 +122,12 @@ describe('applySidebarMessage', () => {
   it('returns a fresh state object for every message, even one that changes nothing', () => {
     // The view re-renders on a new state object and on nothing else: useReducer
     // bails out on an identical reference, and Sidebar's useMemo recomputes the
-    // rows only when one of its inputs changes. The elapsed times no longer
-    // depend on this — the view reads its own clock now, rather than the host
-    // re-pushing the list on a timer — but the host still re-pushes what it
-    // already holds when the view becomes visible again, and that push has to
-    // land even though nothing about it differs from the last one.
+    // rows only when one of its inputs changes. The host re-pushes arrays it
+    // already holds — the same `sessions` array on every catch-up, the same
+    // pinned ids after a no-op edit — so folding one of those must still
+    // produce a new object, or the push is silently dropped. The rows' elapsed
+    // times do not ride on this: the view refreshes its clock from the message
+    // itself, which is separate state.
     const before = state({
       sessions: [session('a')],
       pinnedSessionIds: ['a'],
@@ -192,6 +193,33 @@ describe('session row state', () => {
     );
   });
 
+  it('says "no tasks" only for an idle session whose runner reported none', () => {
+    // Absent tasks mean no runner is attached, which makes the count unknown
+    // rather than zero; an empty array is a runner saying there is nothing.
+    expect(sessionStatusWord(session('a', { status: 'idle' }))).toBe('idle');
+    expect(sessionStatusWord(session('a', { status: 'idle', tasks: [] }))).toBe('idle · no tasks');
+  });
+
+  it('keeps the plain word for a session that is not idle, whatever its tasks say', () => {
+    expect(sessionStatusWord(session('a', { status: 'done', tasks: [] }))).toBe('done');
+    expect(
+      sessionStatusWord(
+        session('a', {
+          status: 'idle',
+          tasks: [
+            {
+              taskId: 't1',
+              kind: 'subagent',
+              state: 'running',
+              title: 'Map v1 call sites',
+              startedAt: iso(MINUTE_MS),
+            },
+          ],
+        }),
+      ),
+    ).toBe('idle');
+  });
+
   it('lets the session status win over an activity kind that disagrees', () => {
     const settled = session('a', {
       status: 'done',
@@ -206,7 +234,7 @@ describe('sessionActivityLine', () => {
     const line = sessionActivityLine(
       session('a', { activity: { summary: 'editing packages/protocol/src/decode.ts', kind: 'running' } }),
     );
-    expect(line).toEqual({ text: 'editing packages/protocol/src/decode.ts', style: 'path' });
+    expect(line).toEqual({ text: 'editing packages/protocol/src/decode.ts', style: 'running' });
   });
 
   it('gives a waiting session what it is waiting for, as prose', () => {
@@ -310,7 +338,7 @@ describe('sidebarRows', () => {
       time: '2m',
       branch: 'rpc-2',
       trailing: ['worktree'],
-      activity: { text: 'editing packages/protocol/src/decode.ts', style: 'path' },
+      activity: { text: 'editing packages/protocol/src/decode.ts', style: 'running' },
       hasChildren: false,
     });
   });
@@ -358,8 +386,8 @@ describe('sidebarRows', () => {
       NOW,
     );
     const ids = rows.map((r) => r.id);
-    expect(ids).toContain('pinned/a');
-    expect(ids).toContain('/repos/alpha/b');
+    expect(ids).toContain('group:pinned/a');
+    expect(ids).toContain('project:/repos/alpha/b');
     expect(new Set(ids).size).toBe(ids.length);
   });
 
@@ -398,7 +426,7 @@ describe('sidebarRows', () => {
       NOW,
     );
     expect(groups(rows).map((r) => r.label)).toEqual(['alpha']);
-    expect(sessions(rows).map((r) => r.id)).toEqual(['/repos/alpha/a']);
+    expect(sessions(rows).map((r) => r.id)).toEqual(['project:/repos/alpha/a']);
   });
 
   it('closes the list with the Archived bucket, shut until it is asked for', () => {
@@ -510,7 +538,26 @@ describe('sidebarRows', () => {
     expect(rows[0].kind === 'message' && rows[0].text).toContain('hidden by the Active filter');
   });
 
-  it('renders nothing at all when the daemon has no sessions to report', () => {
-    expect(sidebarRows(state(), NOW)).toEqual([]);
+  it('offers an empty state when the daemon has no sessions to report', () => {
+    // A webview view gets no viewsWelcome contribution, so an empty list with
+    // nothing in it reads as a broken panel.
+    expect(sidebarRows(state(), NOW)).toEqual([
+      {
+        kind: 'message',
+        id: 'empty',
+        text: 'No agent sessions yet.',
+        hint: 'Run "vsagent: New Session" to start one.',
+      },
+    ]);
+  });
+
+  it('tells the two empty states apart, so the answer offered is the right one', () => {
+    const nothing = sidebarRows(state(), NOW);
+    const hidden = sidebarRows(
+      state({ scope: 'active', sessions: [session('a', { status: 'done' })] }),
+      NOW,
+    );
+    expect(nothing[0].kind === 'message' && nothing[0].hint).toContain('New Session');
+    expect(hidden[0].kind === 'message' && hidden[0].text).toContain('hidden by the Active filter');
   });
 });

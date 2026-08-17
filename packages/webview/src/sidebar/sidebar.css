@@ -27,6 +27,16 @@ body {
   list-style: none;
 }
 
+/* An expanded project's sessions sit in a band of their own: inset from the
+   header above them, closed by the major rule that the next group row draws on
+   top of itself, so the last session of a project and the next project header
+   are never flush against one another. */
+.sidebar-session-block {
+  padding: 8px 0 6px; /* mock 8px 0 6px */
+  border-top: 1px solid transparent;
+  border-top-color: var(--va-sidebar-divider);
+}
+
 /* --------------------------------------------------------------------------
  * Group rows: project headers, the pinned group, the archive bucket, and the
  * footers for projects the scope filter is holding back.
@@ -39,7 +49,6 @@ body {
   width: 100%;
   padding: 9px 12px;
   border: none;
-  border-bottom: 1px solid var(--va-sidebar-divider);
   background: var(--va-sidebar-group-bg);
   color: inherit;
   font: inherit;
@@ -59,17 +68,32 @@ button.sidebar-group:focus-visible {
   outline-offset: -1px;
 }
 
-/* The buckets that close the list are divided from each other by the minor
-   rule rather than the major one, so the run of them reads as one block. */
-.sidebar-group.is-archived,
-.sidebar-group.is-other {
-  border-bottom-color: var(--va-sidebar-divider-minor);
+/* Dividers run above a group row rather than below it, because what the rule
+   has to say is about the boundary the row opens.
+
+   A group row sitting directly under another group row — the run of closed
+   projects and buckets that ends the list — takes the minor rule, so that run
+   reads as one block. The major rule is reserved for the two edges of an
+   expanded project's sessions, which is the structural line the mock draws. */
+li + li > .sidebar-group {
+  border-top: 1px solid transparent;
+  border-top-color: var(--va-sidebar-divider-minor);
+}
+
+.sidebar-session-block + li > .sidebar-group {
+  border-top-color: var(--va-sidebar-divider);
 }
 
 .sidebar-group-name {
   font: var(--va-font-group-name);
   color: var(--va-text-strong);
   white-space: nowrap;
+}
+
+/* A closed group is a place to go back to rather than the place work is being
+   watched, so its name steps back one contrast level. */
+.sidebar-group-name.is-collapsed {
+  color: var(--va-sidebar-group-name-collapsed);
 }
 
 /* The archive is a place to look in, not a place work is happening: its name
@@ -253,6 +277,9 @@ button.sidebar-group:focus-visible {
   color: var(--va-text-muted); /* mock #7a7a7a */
 }
 
+/* The line clips as a last resort; each segment inside it ellipsizes on its
+   own, since text-overflow does nothing on a flex container — it has no text
+   of its own, only boxes. */
 .sidebar-session-meta {
   display: flex;
   align-items: center;
@@ -285,14 +312,25 @@ button.sidebar-group:focus-visible {
   color: var(--va-status-failed-text);
 }
 
+/* The chip shrinks before the trailing facts do: a branch name has no fixed
+   length, while "worktree" and a diff stat are short and known. */
 .sidebar-branch {
   display: flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 4px;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   color: var(--va-branch-text);
+}
+
+/* An ellipsis replaces text, so it has to be declared on the box holding the
+   text rather than on the flex container arranging the glyph beside it. */
+.sidebar-branch-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .sidebar-branch-glyph {
@@ -304,8 +342,14 @@ button.sidebar-group:focus-visible {
   stroke-width: 1.5;
 }
 
+/* Last to give ground, and when it does it ellipsizes rather than being cut
+   off mid-number: a half-shown diff stat reads as a different number. */
 .sidebar-meta-trailing {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--va-text-muted); /* mock #7a7a7a */
 }
 
@@ -325,11 +369,6 @@ button.sidebar-group:focus-visible {
   color: var(--va-status-needs-you-text);
 }
 
-.sidebar-activity-glyph {
-  flex: none;
-  color: var(--va-activity-icon);
-}
-
 .sidebar-activity-text {
   flex: 1;
   min-width: 0;
@@ -338,19 +377,36 @@ button.sidebar-group:focus-visible {
   text-overflow: ellipsis;
 }
 
-/* The line under a running session is a path, and the end of a path is the
-   part that identifies it. Laying it out right-to-left puts the overflow at
-   the head, so a narrow view eats "packages/protocol/src/" and keeps
-   "decode.ts"; text-align:left keeps the visible text against the same edge
-   as everything above it. */
-.sidebar-activity.is-path .sidebar-activity-text {
+/* The line under a running session ends in the thing being worked on, and that
+   tail is the part that identifies it. Laying the box out right-to-left puts
+   the overflow at the head, so a narrow view eats "editing packages/protocol/"
+   and keeps "decode.ts"; text-align:left keeps the visible text against the
+   same edge as everything above it. */
+.sidebar-activity.is-running .sidebar-activity-text {
   direction: rtl;
   text-align: left;
 }
 
+/* What the box holds is a sentence, not a bare path. Isolating it gives it its
+   own base direction, so the right-to-left box above reorders nothing inside
+   it: without this, "running tests (2 failed)" renders with its parenthesis at
+   the wrong end. The isolate is a single run, so the head still overflows. */
+.sidebar-activity-prose {
+  unicode-bidi: isolate;
+}
+
 .sidebar-message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   padding: 6px 12px;
   color: var(--va-text-muted);
+}
+
+/* The second line of an empty state says what to do about it, one step
+   quieter than the statement above it. */
+.sidebar-message-hint {
+  color: var(--va-text-faint);
 }
 
 /* Motion off for a reader who asked for it. A media query carries no cascade

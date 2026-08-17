@@ -13,6 +13,7 @@ import {
   sidebarRows,
   type GroupExpansion,
   type SidebarGroupRow,
+  type SidebarRow,
   type SidebarSessionRow,
 } from './model.js';
 
@@ -21,10 +22,11 @@ import {
  *
  * The times on the rows are relative ("2m", "3h"), and the daemon only speaks
  * when something happens, so a list nothing is touching would otherwise keep
- * showing the ages it had when it went quiet. A minute is the coarsest tick
- * that never leaves the sharpest unit — whole minutes — visibly stale. The
- * host used to do this by re-pushing the whole list on a timer; the view holds
- * everything it needs to answer the question itself.
+ * showing the ages it had when it went quiet. A minute matches the sharpest
+ * unit the rows render, so a tick is never off by more than one of them: an
+ * unaligned tick can leave a whole minute standing for up to a minute past its
+ * turn. The host used to do this by re-pushing the whole list on a timer; the
+ * view holds everything it needs to answer the question itself.
  */
 const CLOCK_TICK_MS = 60_000;
 
@@ -32,9 +34,6 @@ const CLOCK_TICK_MS = 60_000;
 const TWISTY_OPEN = '⌄';
 const TWISTY_CLOSED = '›';
 const TWISTY_LEAF = '·';
-
-/** Marks the activity line as an edit in progress, as the mock does. */
-const ACTIVITY_GLYPH = '✎';
 
 /** The folder outline both the project rows and the archive bucket draw. */
 const FOLDER_PATH = 'M1.5 3.6h4.2l1.3 1.6h7.5v7.2h-13z';
@@ -46,7 +45,16 @@ export function Sidebar(): JSX.Element {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    const stop = onSidebarHostMessage(dispatch);
+    const stop = onSidebarHostMessage((message) => {
+      // Anything the host says is also a moment to re-read the clock. A hidden
+      // webview's timers are throttled or suspended, so the tick below cannot
+      // be relied on to have run: without this, the host's catch-up push on
+      // re-show would redraw the rows against the stale clock they were
+      // holding, and the times would still be the ones from before the view
+      // was hidden.
+      setNow(Date.now());
+      dispatch(message);
+    });
     // The host holds the session list before this view is resolved, and a view
     // can be re-resolved, so the handshake is what makes it push everything.
     sidebarVscodeApi().postMessage({ type: 'ready' });
@@ -57,8 +65,17 @@ export function Sidebar(): JSX.Element {
     const timer = setInterval(() => {
       setNow(Date.now());
     }, CLOCK_TICK_MS);
+    // The view answers for its own visibility too, so the times are current the
+    // moment it comes back rather than whenever the host next speaks: a view
+    // parked long enough for its timers to be suspended has no other way to
+    // know how much time passed while it was away.
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'visible') setNow(Date.now());
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
 
@@ -80,34 +97,69 @@ export function Sidebar(): JSX.Element {
   return (
     <div className="sidebar">
       <ul className="sidebar-rows">
-        {rows.map((row) => {
-          if (row.kind === 'session') {
+        {renderItems(rows).map((item) => {
+          if (item.kind === 'sessions') {
             return (
-              <li key={row.id}>
-                <SessionRow
-                  row={row}
-                  selected={row.sessionId === selectedSessionId}
-                  onOpen={open}
-                />
+              <li className="sidebar-session-block" key={item.id}>
+                <ul className="sidebar-rows">
+                  {item.rows.map((row) => (
+                    <li key={row.id}>
+                      <SessionRow
+                        row={row}
+                        selected={row.sessionId === selectedSessionId}
+                        onOpen={open}
+                      />
+                    </li>
+                  ))}
+                </ul>
               </li>
             );
           }
-          if (row.kind === 'group') {
+          if (item.row.kind === 'group') {
             return (
-              <li key={row.id}>
-                <GroupRow row={row} onToggle={toggle} />
+              <li key={item.row.id}>
+                <GroupRow row={item.row} onToggle={toggle} />
               </li>
             );
           }
           return (
-            <li key={row.id} className="sidebar-message">
-              {row.text}
+            <li key={item.row.id} className="sidebar-message">
+              <span className="sidebar-message-text">{item.row.text}</span>
+              {item.row.hint === undefined ? null : (
+                <span className="sidebar-message-hint">{item.row.hint}</span>
+              )}
             </li>
           );
         })}
       </ul>
     </div>
   );
+}
+
+/**
+ * One rendered item per element of the list: a group or message row on its own,
+ * and every unbroken run of session rows collected into one block.
+ *
+ * The block is what mock 4a insets and rules off — an expanded project's
+ * sessions sit in a padded band between the header above them and whatever
+ * follows — and a flat list of rows has nothing for those rules to hang on.
+ */
+type SidebarRenderItem =
+  | { kind: 'sessions'; id: string; rows: SidebarSessionRow[] }
+  | { kind: 'row'; row: Exclude<SidebarRow, SidebarSessionRow> };
+
+function renderItems(rows: readonly SidebarRow[]): SidebarRenderItem[] {
+  const items: SidebarRenderItem[] = [];
+  for (const row of rows) {
+    if (row.kind !== 'session') {
+      items.push({ kind: 'row', row });
+      continue;
+    }
+    const last = items[items.length - 1];
+    if (last?.kind === 'sessions') last.rows.push(row);
+    else items.push({ kind: 'sessions', id: `block:${row.id}`, rows: [row] });
+  }
+  return items;
 }
 
 function GroupRow({
@@ -128,7 +180,11 @@ function GroupRow({
       {row.variant === 'project' || row.variant === 'archived' ? (
         <FolderGlyph muted={row.variant === 'archived'} />
       ) : null}
-      <span className="sidebar-group-name">{row.label}</span>
+      {/* A closed group's name steps back a contrast level, as the mock's
+          collapsed project does against its expanded one. */}
+      <span className={`sidebar-group-name${row.collapsed ? ' is-collapsed' : ''}`}>
+        {row.label}
+      </span>
       {row.subtext === undefined ? null : (
         <span className={`sidebar-group-subtext${row.subtextIsRollup ? ' is-rollup' : ''}`}>
           {row.subtext}
@@ -212,7 +268,9 @@ function SessionRow({
           {row.branch === undefined ? null : (
             <span className="sidebar-branch">
               <BranchGlyph />
-              {row.branch}
+              {/* The name carries the truncation, not the chip: a flex box has
+                  no text of its own for an ellipsis to replace. */}
+              <span className="sidebar-branch-name">{row.branch}</span>
             </span>
           )}
           {row.trailing.map((part) => (
@@ -223,12 +281,14 @@ function SessionRow({
         </span>
         {row.activity === undefined ? null : (
           <span className={`sidebar-activity is-${row.activity.style}`}>
-            {row.activity.style === 'path' ? (
-              <span className="sidebar-activity-glyph" aria-hidden="true">
-                {ACTIVITY_GLYPH}
-              </span>
-            ) : null}
-            <span className="sidebar-activity-text">{row.activity.text}</span>
+            {/* The running line is laid out right-to-left so it loses its head
+                rather than its tail, and what the daemon writes there is prose,
+                not a bare path. The inner bdi resolves that prose in its own
+                base direction, so its punctuation reads where it was written
+                instead of migrating to the other end of the line. */}
+            <span className="sidebar-activity-text">
+              <bdi className="sidebar-activity-prose">{row.activity.text}</bdi>
+            </span>
           </span>
         )}
       </span>

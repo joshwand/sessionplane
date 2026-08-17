@@ -113,24 +113,46 @@ export function sessionRowState(session: Session): SessionRowState {
   return kind === undefined ? 'unknown' : ACTIVITY_ROW_STATES[kind];
 }
 
-/** The status word the meta line opens with; empty when there is nothing to say. */
+/** Separator inside a compound status phrase, as mock 4a writes "idle · no tasks". */
+const STATUS_CLAUSE_SEPARATOR = ' · ';
+
+/** Second clause of the idle phrase, for a session whose runner reports no work. */
+const NO_TASKS_CLAUSE = 'no tasks';
+
+/**
+ * The status word the meta line opens with; empty when there is nothing to say.
+ *
+ * An idle session says "idle · no tasks" only when its runner is attached and
+ * reported an empty task list. `Session.tasks` absent means no runner is
+ * attached at all, which makes the task count unknown rather than zero, so
+ * that session says only "idle".
+ */
 export function sessionStatusWord(session: Session): string {
-  return ROW_STATE_WORDS[sessionRowState(session)];
+  const word = ROW_STATE_WORDS[sessionRowState(session)];
+  if (word !== ROW_STATE_WORDS.idle) return word;
+  if (session.tasks === undefined || session.tasks.length > 0) return word;
+  return `${word}${STATUS_CLAUSE_SEPARATOR}${NO_TASKS_CLAUSE}`;
 }
 
 /**
  * The third line of a session row, or undefined for a row that has only two.
  *
  * A session waiting on the user says what it is waiting for, in prose; a
- * session mid-turn says what it is doing, which is usually a path and renders
- * in monospace with its head truncated. A settled session says nothing: the
- * mock's done and idle rows are two lines, and repeating the last thing a
- * finished session did would make every archived row three lines tall.
+ * session mid-turn says what it is doing, which the daemon writes as a phrase
+ * ending in the thing being worked on ("editing packages/protocol/src/decode.ts")
+ * and renders in monospace with its head truncated. A settled session says
+ * nothing: the mock's done and idle rows are two lines, and repeating the last
+ * thing a finished session did would make every archived row three lines tall.
  */
 export interface SessionActivityLine {
   text: string;
-  /** Prose reads in the UI face; a path reads in monospace, truncated head-first. */
-  style: 'needs-you' | 'path';
+  /**
+   * Which of the two lines this is. A waiting session's line reads in the UI
+   * face in the blocking colour; a running session's reads in monospace and
+   * loses its head rather than its tail when the view is narrow, because the
+   * end of the daemon's phrase is the file or command that identifies it.
+   */
+  style: 'needs-you' | 'running';
 }
 
 export function sessionActivityLine(session: Session): SessionActivityLine | undefined {
@@ -141,7 +163,7 @@ export function sessionActivityLine(session: Session): SessionActivityLine | und
   }
   if (state !== 'running') return undefined;
   const text = session.activity?.summary;
-  return text === undefined || text.trim() === '' ? undefined : { text, style: 'path' };
+  return text === undefined || text.trim() === '' ? undefined : { text, style: 'running' };
 }
 
 /**
@@ -165,7 +187,7 @@ export function sessionMetaTrailing(session: Session): string[] {
 export interface SidebarSessionRow {
   kind: 'session';
   id: string;
-  /** The group row this one sits under, for collapsing and for row ids. */
+  /** The id of the group row this one sits under, for collapsing and row ids. */
   groupId: string;
   sessionId: string;
   title: string;
@@ -203,10 +225,36 @@ export interface SidebarGroupRow {
   collapsible: boolean;
 }
 
-export type SidebarRow =
-  | SidebarGroupRow
-  | SidebarSessionRow
-  | { kind: 'message'; id: string; text: string };
+/**
+ * A row that stands in for the list: the connection states, the scope filter's
+ * "everything is hidden" note, and the empty state. The hint is a second, quieter
+ * line naming what to do about it, for the messages that have an answer.
+ */
+export interface SidebarMessageRow {
+  kind: 'message';
+  id: string;
+  text: string;
+  hint?: string;
+}
+
+export type SidebarRow = SidebarGroupRow | SidebarSessionRow | SidebarMessageRow;
+
+/**
+ * The empty state. A webview view gets no `viewsWelcome` contribution — that is
+ * a tree-view affordance — so a view with nothing to list has to say so itself,
+ * or it renders as a blank panel that reads as broken.
+ */
+const NO_SESSIONS_TEXT = 'No agent sessions yet.';
+const NO_SESSIONS_HINT = 'Run "vsagent: New Session" to start one.';
+
+/**
+ * Said when the daemon knows about sessions but the scope filter is holding all
+ * of them back and no footer row accounted for them either. The usual
+ * everything-hidden case is answered by buildSessionTree's own message, which
+ * counts the sessions and names the active filter; this covers the remainder.
+ */
+const ALL_HIDDEN_TEXT = 'No sessions match the current filter.';
+const ALL_HIDDEN_HINT = 'Widen it with "vsagent: Filter Sessions".';
 
 /**
  * The archived bucket's label. The native tree calls the same group
@@ -299,7 +347,7 @@ export function sidebarRows(
           count: node.sessions.length,
           collapsible: true,
         });
-        if (open) pushSessions(node.id, node.sessions);
+        if (open) pushSessions(id, node.sessions);
         break;
       }
       case 'project': {
@@ -317,7 +365,7 @@ export function sidebarRows(
           count: node.sessions.length,
           collapsible: true,
         });
-        if (open) pushSessions(node.project.rootPath, node.sessions);
+        if (open) pushSessions(id, node.sessions);
         break;
       }
       case 'other-project':
@@ -342,6 +390,16 @@ export function sidebarRows(
         // buildSessionTree only returns these as children of the nodes above.
         break;
     }
+  }
+  if (rows.length === 0) {
+    // Nothing to list and nothing said about why. Which of the two it is turns
+    // on whether the daemon reported any sessions at all: none means the user
+    // has never started one, some means the scope filter took every last one.
+    const empty =
+      state.sessions.length === 0
+        ? { text: NO_SESSIONS_TEXT, hint: NO_SESSIONS_HINT }
+        : { text: ALL_HIDDEN_TEXT, hint: ALL_HIDDEN_HINT };
+    rows.push({ kind: 'message', id: 'empty', ...empty });
   }
   return rows;
 }

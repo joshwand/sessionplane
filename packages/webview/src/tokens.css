@@ -188,6 +188,8 @@
   /* The minor divider between two group rows: the major one, pulled most of
      the way back toward the surface it sits on. */
   --va-sidebar-divider-minor: color-mix(in srgb, var(--va-sidebar-divider) 55%, var(--va-sidebar-group-bg)); /* mock #232323 */
+  /* A closed group's name against an open one's --va-text-strong. */
+  --va-sidebar-group-name-collapsed: var(--va-text); /* mock #c4c4c4 against #e8e8e8 */
 
   /* Selected session row: a wash of the delegated blue plus its accent bar,
      the same lane colour the session view uses for delegated work. */
@@ -223,6 +225,9 @@
   /* Branch chip, activity line, twisty gutter, folder glyph */
   --va-branch-text: color-mix(in srgb, var(--va-accent-blue) 35%, var(--va-text-muted)); /* mock #9fb4c8 */
   --va-activity-text: var(--va-text-faint); /* mock #6f6f6f */
+  /* The mock's pencil glyph on the activity line. Unused while that line
+     carries the daemon's phrase, which names its own verb; kept for the task
+     rows, which mark their kind with a glyph of their own. */
   --va-activity-icon: color-mix(in srgb, var(--va-accent-blue) 45%, var(--va-text-faint)); /* mock #5f7f9f */
   --va-twisty: var(--va-text-muted); /* mock #8a8a8a */
   --va-twisty-leaf: var(--va-text-disabled); /* mock #4a4a4a */
