@@ -7,9 +7,12 @@
 import {
   ARCHIVED_GROUP_ID,
   DEFAULT_SCOPE,
+  SCOPE_LABELS,
+  SESSION_SCOPES,
   buildSessionTree,
   formatDiffStat,
   hasTaskRows,
+  isActiveSession,
   isWorktreeSession,
   needsYouRollup,
   otherProjectDescription,
@@ -29,6 +32,12 @@ export interface SidebarState {
   workspaceRoots: string[];
   /** Stands in for the list while set: connection states and the missing bundle. */
   status: string | undefined;
+  /**
+   * The search box's text. Unlike everything above it this is the view's own,
+   * not the host's — but it shapes the same list, so it is folded in here and
+   * the row builder reads one state rather than two.
+   */
+  query: string;
 }
 
 export const initialSidebarState: SidebarState = {
@@ -37,6 +46,7 @@ export const initialSidebarState: SidebarState = {
   scope: DEFAULT_SCOPE,
   workspaceRoots: [],
   status: 'Connecting to daemon…',
+  query: '',
 };
 
 /** Folds one host message into the view state. Never mutates the state given. */
@@ -57,6 +67,15 @@ export function applySidebarMessage(
           : state.sessions.map((s, i) => (i === index ? message.session : s));
       return { ...state, sessions };
     }
+    case 'sessionRemoved':
+      return {
+        ...state,
+        sessions: state.sessions.filter((s) => s.sessionId !== message.sessionId),
+      };
+    case 'focusSearch':
+      // The search field is the view's own chrome; the host message only asks
+      // for it, and the component that owns the field answers.
+      return state;
     case 'pinned':
       return { ...state, pinnedSessionIds: [...message.sessionIds] };
     case 'scope':
@@ -201,6 +220,12 @@ export interface SidebarSessionRow {
   pinned: boolean;
   /** True when the session has delegated work the twisty stands for. */
   hasChildren: boolean;
+  /**
+   * True when the session runs in a managed worktree. The row carries it so
+   * the native context menu can offer the merge and remove commands only where
+   * there is a worktree to act on.
+   */
+  isWorktree: boolean;
 }
 
 /** A group row: project header, standalone group, or hidden-project footer. */
@@ -223,6 +248,11 @@ export interface SidebarGroupRow {
   collapsed: boolean;
   /** False for a footer row, which has no sessions of its own to reveal. */
   collapsible: boolean;
+  /**
+   * The repo root a project row stands for, for the project-scoped commands in
+   * the native context menu. Undefined on the rows that are not a project.
+   */
+  projectPath: string | undefined;
 }
 
 /**
@@ -238,6 +268,130 @@ export interface SidebarMessageRow {
 }
 
 export type SidebarRow = SidebarGroupRow | SidebarSessionRow | SidebarMessageRow;
+
+/** A row that takes part in the tree: everything except the message rows. */
+export type SidebarTreeRow = SidebarGroupRow | SidebarSessionRow;
+
+export function isTreeRow(row: SidebarRow): row is SidebarTreeRow {
+  return row.kind !== 'message';
+}
+
+/**
+ * What one row has to tell a screen reader about its place in the tree, and
+ * what the arrow keys need to find its parent.
+ *
+ * The rows are rendered flat rather than nested, the way VS Code's own lists
+ * are, so each row states its depth and its position among its siblings
+ * instead of the markup implying them.
+ */
+export interface TreeRowMeta {
+  /** 1 for group and footer rows, 2 for the sessions under a group. */
+  level: number;
+  /** 1-based position among the row's siblings, and how many there are. */
+  posinset: number;
+  setsize: number;
+  /** The group row a session row sits under; undefined at the top level. */
+  parentId: string | undefined;
+}
+
+export function treeRowMeta(rows: readonly SidebarRow[]): Map<string, TreeRowMeta> {
+  const treeRows = rows.filter(isTreeRow);
+  const topLevel = treeRows.filter((row) => row.kind === 'group');
+  const byParent = new Map<string, SidebarSessionRow[]>();
+  for (const row of treeRows) {
+    if (row.kind !== 'session') continue;
+    const siblings = byParent.get(row.groupId) ?? [];
+    siblings.push(row);
+    byParent.set(row.groupId, siblings);
+  }
+  const meta = new Map<string, TreeRowMeta>();
+  topLevel.forEach((row, index) => {
+    meta.set(row.id, {
+      level: 1,
+      posinset: index + 1,
+      setsize: topLevel.length,
+      parentId: undefined,
+    });
+  });
+  for (const [groupId, siblings] of byParent) {
+    siblings.forEach((row, index) => {
+      meta.set(row.id, {
+        level: 2,
+        posinset: index + 1,
+        setsize: siblings.length,
+        parentId: groupId,
+      });
+    });
+  }
+  return meta;
+}
+
+/**
+ * What the search box matches against: the things a user knows a session by.
+ * The branch and the project are in because a session is as often looked for
+ * by where it is working as by what it is called, and the id is in because it
+ * is what "Copy Session ID" puts on the clipboard.
+ */
+function searchHaystack(session: Session): string[] {
+  return [
+    session.title,
+    session.project.name,
+    session.project.rootPath,
+    session.gitBranch ?? '',
+    session.sessionId,
+  ];
+}
+
+/**
+ * Sessions matching the search text, case-insensitively, on any of the fields
+ * above. An empty or blank query matches everything rather than nothing.
+ */
+export function filterSessions(sessions: readonly Session[], query: string): Session[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === '') return [...sessions];
+  return sessions.filter((session) =>
+    searchHaystack(session).some((field) => field.toLowerCase().includes(needle)),
+  );
+}
+
+/** One scope chip: mock 1a's `Active 4` / `This workspace` / `All 61` row. */
+export interface ScopeChip {
+  scope: SessionScope;
+  label: string;
+  /**
+   * The number beside the label, or undefined for a chip that has none. The
+   * workspace chip is the one without: what it counts depends on the folders
+   * open, which makes the number an answer to a different question than the
+   * one the other two chips ask.
+   */
+  count: number | undefined;
+  selected: boolean;
+}
+
+/**
+ * The chip row, counted against every session the daemon reported — not the
+ * search results, and not the scoped subset. A chip says how much is behind it,
+ * so it has to keep saying that while another chip is the one selected.
+ */
+export function scopeChips(state: SidebarState): ScopeChip[] {
+  const counts: Record<SessionScope, number | undefined> = {
+    active: state.sessions.filter(isActiveSession).length,
+    workspace: undefined,
+    all: state.sessions.length,
+  };
+  return SESSION_SCOPES.map((scope) => ({
+    scope,
+    label: SCOPE_LABELS[scope],
+    count: counts[scope],
+    selected: state.scope === scope,
+  }));
+}
+
+/**
+ * Said when the search text, rather than the scope, is what emptied the list.
+ */
+const NO_MATCHES_TEXT = 'No sessions match that search.';
+const NO_MATCHES_HINT = 'Clear the search box to see the whole list.';
 
 /**
  * The empty state. A webview view gets no `viewsWelcome` contribution — that is
@@ -293,8 +447,11 @@ export function sidebarRows(
   if (state.status !== undefined) {
     return [{ kind: 'message', id: 'status', text: state.status }];
   }
+  // The search runs before the grouping, so the counts, rollups and footers a
+  // group row carries describe the list actually on screen.
+  const matching = filterSessions(state.sessions, state.query);
   const nodes = buildSessionTree({
-    sessions: state.sessions,
+    sessions: matching,
     pinnedSessionIds: state.pinnedSessionIds,
     scope: state.scope,
     workspaceRoots: state.workspaceRoots,
@@ -329,6 +486,7 @@ export function sidebarRows(
         activity: sessionActivityLine(session),
         pinned: pinned.has(session.sessionId),
         hasChildren: hasTaskRows(session),
+        isWorktree: isWorktreeSession(session),
       });
     }
   };
@@ -346,6 +504,7 @@ export function sidebarRows(
           subtextIsRollup: false,
           count: node.sessions.length,
           collapsible: true,
+          projectPath: undefined,
         });
         if (open) pushSessions(id, node.sessions);
         break;
@@ -364,6 +523,7 @@ export function sidebarRows(
           subtextIsRollup: rollup !== undefined,
           count: node.sessions.length,
           collapsible: true,
+          projectPath: node.project.rootPath,
         });
         if (open) pushSessions(id, node.sessions);
         break;
@@ -380,6 +540,7 @@ export function sidebarRows(
           subtextIsRollup: node.needsYouCount > 0,
           count: node.hiddenCount,
           collapsible: false,
+          projectPath: node.project.rootPath,
         });
         break;
       case 'message':
@@ -392,13 +553,17 @@ export function sidebarRows(
     }
   }
   if (rows.length === 0) {
-    // Nothing to list and nothing said about why. Which of the two it is turns
-    // on whether the daemon reported any sessions at all: none means the user
-    // has never started one, some means the scope filter took every last one.
-    const empty =
-      state.sessions.length === 0
-        ? { text: NO_SESSIONS_TEXT, hint: NO_SESSIONS_HINT }
-        : { text: ALL_HIDDEN_TEXT, hint: ALL_HIDDEN_HINT };
+    // Nothing to list and nothing said about why. Which of the three it is
+    // turns on what took the sessions away: no sessions at all means the user
+    // has never started one, a search that matched none is answered by the
+    // search, and otherwise the scope filter took every last one.
+    let empty = { text: NO_SESSIONS_TEXT, hint: NO_SESSIONS_HINT };
+    if (state.sessions.length > 0) {
+      empty =
+        matching.length === 0
+          ? { text: NO_MATCHES_TEXT, hint: NO_MATCHES_HINT }
+          : { text: ALL_HIDDEN_TEXT, hint: ALL_HIDDEN_HINT };
+    }
     rows.push({ kind: 'message', id: 'empty', ...empty });
   }
   return rows;

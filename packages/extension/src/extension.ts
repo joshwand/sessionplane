@@ -9,7 +9,7 @@ import type { AgentProvider, Session } from '@vsagent/protocol';
 import { ChatPanels } from './chat-panel.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
 import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-diff.js';
-import { SIDEBAR_VIEW_ID, SidebarViewProvider } from './sidebar-view.js';
+import { SIDEBAR_VIEW_ID, SidebarViewProvider, rowCommandTarget } from './sidebar-view.js';
 import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from './tree.js';
 
 /** globalState key: map of absolute repo root path -> worktree preference. */
@@ -38,11 +38,6 @@ const SCOPE_DESCRIPTIONS: Record<SessionScope, string> = {
   workspace: 'sessions under an open workspace folder',
   all: 'every session the daemon knows about',
 };
-
-/** The session id behind a tree node, for context-menu commands. */
-function sessionIdOf(node: unknown): string | undefined {
-  return (node as { session?: { sessionId?: string } })?.session?.sessionId;
-}
 
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
 function errorMessage(error: unknown): string {
@@ -136,8 +131,27 @@ function findDaemonScript(context: vscode.ExtensionContext): string | undefined 
 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('vsagent');
-  const sessionsView = new SidebarViewProvider(context, (sessionId) => {
-    void vscode.commands.executeCommand('vsagent.openChat', sessionId);
+  // Declared before the view so its handlers can call it; the view only calls
+  // them once the user has clicked something, long after this runs.
+  const setPinnedSessions = async (ids: string[]): Promise<void> => {
+    await context.globalState.update(PINNED_SESSIONS_KEY, ids);
+    sessionsView.setPinnedSessionIds(ids);
+  };
+  /** Add or drop one pin, leaving the rest of the list as it was. */
+  const setPinned = async (sessionId: string, pinned: boolean): Promise<void> => {
+    const current = context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []);
+    if (pinned === current.includes(sessionId)) return;
+    await setPinnedSessions(
+      pinned ? [...current, sessionId] : current.filter((id) => id !== sessionId),
+    );
+  };
+  const sessionsView = new SidebarViewProvider(context, {
+    openSession: (sessionId) => {
+      void vscode.commands.executeCommand('vsagent.openChat', sessionId);
+    },
+    setPinned: (sessionId, pinned) => {
+      void setPinned(sessionId, pinned);
+    },
   });
   sessionsView.setPinnedSessionIds(context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []));
   // retainContextWhenHidden belongs to the registration for a view, not to the
@@ -162,12 +176,23 @@ export function activate(context: vscode.ExtensionContext): void {
     return;
   }
 
-  const setPinnedSessions = async (ids: string[]): Promise<void> => {
-    await context.globalState.update(PINNED_SESSIONS_KEY, ids);
-    sessionsView.setPinnedSessionIds(ids);
-  };
-
   let authWarned = false;
+  /**
+   * Claude Code's auth state, from either the status poll or the daemon's own
+   * daemon.status event. Warned once per transition into the failed state, so
+   * a re-auth is asked for when it happens rather than at the next refresh.
+   */
+  const applyDaemonStatus = (status: { authRequired?: boolean }): void => {
+    if (status.authRequired !== true) {
+      authWarned = false;
+      return;
+    }
+    if (authWarned) return;
+    authWarned = true;
+    void vscode.window.showWarningMessage(
+      'Claude Code needs re-authentication — background sessions will stall. Run `claude` in a terminal to log in.',
+    );
+  };
   const refresh = async (): Promise<void> => {
     if (client === undefined || !client.connected) return;
     try {
@@ -181,16 +206,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const pinned = context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []);
       const live = pinned.filter((id) => sessions.some((s) => s.sessionId === id));
       if (live.length !== pinned.length) await setPinnedSessions(live);
-      if (status.authRequired === true) {
-        if (!authWarned) {
-          authWarned = true;
-          void vscode.window.showWarningMessage(
-            'Claude Code needs re-authentication — background sessions will stall. Run `claude` in a terminal to log in.',
-          );
-        }
-      } else {
-        authWarned = false;
-      }
+      applyDaemonStatus(status);
     } catch (error) {
       output.appendLine(`refresh failed: ${String(error)}`);
     }
@@ -217,6 +233,14 @@ export function activate(context: vscode.ExtensionContext): void {
         const session = (params as { session: import('@vsagent/protocol').Session }).session;
         sessionsView.upsert(session);
         panels?.routeSessionUpdate(session);
+      } else if (method === 'session.removed') {
+        const { sessionId } = params as { sessionId: string };
+        sessionsView.remove(sessionId);
+        // A pin outlives the session it named otherwise: the periodic refresh
+        // prunes dead pins, but the daemon just said this one is gone.
+        void setPinned(sessionId, false);
+      } else if (method === 'daemon.status') {
+        applyDaemonStatus((params as { status: { authRequired?: boolean } }).status);
       } else if (method === 'chat.append' || method === 'chat.replace') {
         panels?.routeEvent(
           method,
@@ -246,30 +270,45 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   context.subscriptions.push({ dispose: () => client?.dispose() }, { dispose: () => panels?.disposeAll() });
 
+  /**
+   * The new-session flow. A project path given up front — the right-click on a
+   * sidebar project row — skips the project pick and starts in that repo;
+   * everything else is asked for the same way either way.
+   */
+  const createSession = async (projectPath?: string): Promise<void> => {
+    if (client === undefined || !client.connected) {
+      void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
+      return;
+    }
+    const provider = await pickAgentProvider();
+    if (provider === undefined) return;
+    const cwd = projectPath ?? (await pickSessionCwd(client));
+    if (cwd === undefined) return;
+    const worktree = await pickWorktreeChoice(context, cwd);
+    if (worktree === null) return;
+    try {
+      const params: { cwd: string; provider: AgentProvider; worktree?: boolean } = {
+        cwd,
+        provider,
+      };
+      if (worktree) params.worktree = true;
+      const { session } = await client.call('sessions.create', params);
+      sessionsView.upsert(session);
+      await panels?.open(session.sessionId);
+    } catch (error) {
+      void vscode.window.showErrorMessage(`vsagent: could not create session: ${String(error)}`);
+    }
+  };
+
   context.subscriptions.push(
-    vscode.commands.registerCommand('vsagent.newSession', async () => {
-      if (client === undefined || !client.connected) {
-        void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
-        return;
-      }
-      const provider = await pickAgentProvider();
-      if (provider === undefined) return;
-      const cwd = await pickSessionCwd(client);
-      if (cwd === undefined) return;
-      const worktree = await pickWorktreeChoice(context, cwd);
-      if (worktree === null) return;
-      try {
-        const params: { cwd: string; provider: AgentProvider; worktree?: boolean } = {
-          cwd,
-          provider,
-        };
-        if (worktree) params.worktree = true;
-        const { session } = await client.call('sessions.create', params);
-        sessionsView.upsert(session);
-        await panels?.open(session.sessionId);
-      } catch (error) {
-        void vscode.window.showErrorMessage(`vsagent: could not create session: ${String(error)}`);
-      }
+    vscode.commands.registerCommand('vsagent.newSession', () => createSession()),
+    vscode.commands.registerCommand('vsagent.newSessionInProject', (argument: unknown) => {
+      const { projectPath } = rowCommandTarget(argument);
+      if (projectPath === undefined) return Promise.resolve();
+      return createSession(projectPath);
+    }),
+    vscode.commands.registerCommand('vsagent.searchSessions', () => {
+      sessionsView.focusSearch();
     }),
     vscode.commands.registerCommand('vsagent.refreshSessions', () => void refresh()),
     vscode.commands.registerCommand('vsagent.recentActivity', async () => {
@@ -289,26 +328,26 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       panels.attachSelectionToChat();
     }),
-    vscode.commands.registerCommand('vsagent.revealTranscript', async (node: unknown) => {
-      const session = (node as { session?: { transcriptPath?: string } })?.session;
+    vscode.commands.registerCommand('vsagent.revealTranscript', async (argument: unknown) => {
+      const { sessionId } = rowCommandTarget(argument);
+      const session = sessionId === undefined ? undefined : sessionsView.getSession(sessionId);
       if (session?.transcriptPath !== undefined) {
         const doc = await vscode.workspace.openTextDocument(session.transcriptPath);
         await vscode.window.showTextDocument(doc, { preview: true });
       }
     }),
-    vscode.commands.registerCommand('vsagent.copySessionId', (node: unknown) => {
-      const session = (node as { session?: { sessionId?: string } })?.session;
-      if (session?.sessionId !== undefined) {
-        void vscode.env.clipboard.writeText(session.sessionId);
-      }
+    vscode.commands.registerCommand('vsagent.copySessionId', (argument: unknown) => {
+      const { sessionId } = rowCommandTarget(argument);
+      if (sessionId !== undefined) void vscode.env.clipboard.writeText(sessionId);
     }),
-    vscode.commands.registerCommand('vsagent.worktrees', async (node: unknown) => {
-      const repoPath = (node as { project?: { rootPath?: string } })?.project?.rootPath;
-      if (repoPath === undefined || client === undefined || !client.connected) return;
-      await showWorktreesQuickPick(client, repoPath, refresh);
+    vscode.commands.registerCommand('vsagent.worktrees', async (argument: unknown) => {
+      const { projectPath } = rowCommandTarget(argument);
+      if (projectPath === undefined || client === undefined || !client.connected) return;
+      await showWorktreesQuickPick(client, projectPath, refresh);
     }),
-    vscode.commands.registerCommand('vsagent.worktreeMerge', async (node: unknown) => {
-      const session = (node as { session?: Session })?.session;
+    vscode.commands.registerCommand('vsagent.worktreeMerge', async (argument: unknown) => {
+      const { sessionId } = rowCommandTarget(argument);
+      const session = sessionId === undefined ? undefined : sessionsView.getSession(sessionId);
       if (client === undefined || !client.connected) return;
       if (session?.repoRootPath === undefined || session.gitBranch === undefined || session.gitBranch === '') {
         void vscode.window.showWarningMessage(
@@ -319,8 +358,9 @@ export function activate(context: vscode.ExtensionContext): void {
       const merged = await mergeWorktreeBranch(client, session.repoRootPath, session.gitBranch);
       if (merged) void refresh();
     }),
-    vscode.commands.registerCommand('vsagent.worktreeRemove', async (node: unknown) => {
-      const session = (node as { session?: Session })?.session;
+    vscode.commands.registerCommand('vsagent.worktreeRemove', async (argument: unknown) => {
+      const { sessionId } = rowCommandTarget(argument);
+      const session = sessionId === undefined ? undefined : sessionsView.getSession(sessionId);
       if (client === undefined || !client.connected) return;
       if (session?.repoRootPath === undefined || session.worktreePath === undefined) {
         void vscode.window.showWarningMessage('vsagent: this session has no worktree to remove');
@@ -334,18 +374,15 @@ export function activate(context: vscode.ExtensionContext): void {
       });
       if (removed) void refresh();
     }),
-    vscode.commands.registerCommand('vsagent.pinSession', async (node: unknown) => {
-      const sessionId = sessionIdOf(node);
+    vscode.commands.registerCommand('vsagent.pinSession', async (argument: unknown) => {
+      const { sessionId } = rowCommandTarget(argument);
       if (sessionId === undefined) return;
-      const pinned = context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []);
-      if (pinned.includes(sessionId)) return;
-      await setPinnedSessions([...pinned, sessionId]);
+      await setPinned(sessionId, true);
     }),
-    vscode.commands.registerCommand('vsagent.unpinSession', async (node: unknown) => {
-      const sessionId = sessionIdOf(node);
+    vscode.commands.registerCommand('vsagent.unpinSession', async (argument: unknown) => {
+      const { sessionId } = rowCommandTarget(argument);
       if (sessionId === undefined) return;
-      const pinned = context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []);
-      await setPinnedSessions(pinned.filter((id) => id !== sessionId));
+      await setPinned(sessionId, false);
     }),
     vscode.commands.registerCommand('vsagent.filterSessions', async (preset: unknown) => {
       const direct =
@@ -353,7 +390,7 @@ export function activate(context: vscode.ExtensionContext): void {
           ? SESSION_SCOPES.find((scope) => scope === preset)
           : undefined;
       if (direct !== undefined) {
-        sessionsView.setScope(direct);
+        await sessionsView.setScope(direct);
         return;
       }
       const current = sessionsView.getScope();
@@ -366,7 +403,7 @@ export function activate(context: vscode.ExtensionContext): void {
         { placeHolder: 'Which sessions should the tree show?' },
       );
       if (picked === undefined) return;
-      sessionsView.setScope(picked.scope);
+      await sessionsView.setScope(picked.scope);
     }),
     vscode.commands.registerCommand('vsagent.resetWorktreePreference', async () => {
       const prefs = context.globalState.get<WorktreePrefs>(WORKTREE_PREF_KEY, {});

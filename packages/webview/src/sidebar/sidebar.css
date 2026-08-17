@@ -27,6 +27,121 @@ body {
   list-style: none;
 }
 
+/* --------------------------------------------------------------------------
+ * Header: the search field and the scope chips of mock 1a. VS Code draws the
+ * view's own title bar, so this band carries only what the title bar cannot —
+ * the field and the chips that replaced the tree's description label.
+ * ----------------------------------------------------------------------- */
+
+.sidebar-header {
+  display: flex;
+  flex-direction: column;
+  gap: 7px; /* mock 7px */
+  padding: 8px 10px; /* mock 8px 10px */
+  border-bottom: 1px solid transparent;
+  border-bottom-color: var(--va-sidebar-divider);
+}
+
+/* Collapsed and expanded search share one box, so revealing the field moves
+   nothing around it. */
+.sidebar-search,
+.sidebar-search-open {
+  display: flex;
+  align-items: center;
+  gap: 7px; /* mock 7px */
+  width: 100%;
+  padding: 4px 8px; /* mock 4px 8px */
+  border: 1px solid transparent;
+  border-color: var(--va-border);
+  border-radius: var(--va-radius-chip);
+  background: var(--va-input-bg);
+  color: var(--va-text-muted);
+  font: inherit;
+  text-align: left;
+}
+
+.sidebar-search-open {
+  cursor: text;
+}
+
+.sidebar-search-open:hover {
+  border-color: var(--va-border-focus);
+}
+
+.sidebar-search:focus-within,
+.sidebar-search-open:focus-visible {
+  outline: 1px solid var(--va-border-focus);
+  outline-offset: -1px;
+}
+
+.sidebar-search-glyph {
+  flex: none;
+  color: var(--va-text-muted);
+  font-size: 12px; /* mock 12px */
+}
+
+.sidebar-search-open-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px; /* mock 12px */
+  color: var(--va-text-faint);
+}
+
+.sidebar-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  color: var(--va-input-fg);
+  font-family: inherit;
+  font-size: 12px; /* mock 12px */
+}
+
+.sidebar-search-input:focus {
+  outline: none;
+}
+
+.sidebar-chips {
+  display: flex;
+  gap: 4px; /* mock 4px */
+}
+
+.sidebar-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px; /* mock 5px 9px */
+  border: none;
+  border-radius: var(--va-radius-chip);
+  background: var(--va-pill-bg);
+  color: var(--va-text);
+  font: var(--va-font-control);
+  cursor: pointer;
+}
+
+.sidebar-chip:hover {
+  background: var(--va-list-hover-bg);
+}
+
+.sidebar-chip:focus-visible {
+  outline: 1px solid var(--va-border-focus);
+  outline-offset: 1px;
+}
+
+/* The chosen scope is the one thing in the sidebar drawn in the theme's own
+   selection colour: it is a control the user set, not a state the daemon
+   reported. */
+.sidebar-chip.is-selected {
+  background: var(--va-chip-selected-bg);
+  color: var(--va-chip-selected-fg);
+}
+
+.sidebar-chip-count {
+  font: var(--va-font-mono-small);
+  opacity: var(--va-chip-count-opacity);
+}
+
 /* An expanded project's sessions sit in a band of their own: inset from the
    header above them, closed by the major rule that the next group row draws on
    top of itself, so the last session of a project and the next project header
@@ -55,15 +170,17 @@ body {
   text-align: left;
 }
 
-button.sidebar-group {
+/* A row with something behind it to reveal is the one that answers a click;
+   the footers that stand in for hidden projects have nothing to open. */
+.sidebar-group.is-collapsible {
   cursor: pointer;
 }
 
-button.sidebar-group:hover {
+.sidebar-group.is-collapsible:hover {
   background: var(--va-list-hover-bg);
 }
 
-button.sidebar-group:focus-visible {
+.sidebar-group:focus-visible {
   outline: 1px solid var(--va-border-focus);
   outline-offset: -1px;
 }

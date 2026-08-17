@@ -199,6 +199,15 @@
   --va-sidebar-needs-you-accent: color-mix(in srgb, var(--va-accent-yellow) 55%, var(--va-surface-chrome)); /* mock #9a7f43 */
   --va-sidebar-accent-width: 2px; /* mock 2px */
 
+  /* Scope chips (mock 1a). The chosen chip is a control the user set rather
+     than a state the daemon reported, so it takes the theme's own button
+     colours instead of one of the status hues. */
+  --va-chip-selected-bg: var(--vscode-button-background); /* mock #0078d4 */
+  --va-chip-selected-fg: var(--vscode-button-foreground); /* mock #fff */
+  /* The count beside a chip label is secondary to it in every chip state,
+     including the selected one, where a second colour would fight the fill. */
+  --va-chip-count-opacity: 0.75;
+
   /* Count pill on a group row */
   --va-pill-bg: var(--va-surface-raised); /* mock #2a2a2a */
   --va-pill-fg: var(--va-text-muted); /* mock #8a8a8a */

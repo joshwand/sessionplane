@@ -8,7 +8,7 @@ import * as vscode from 'vscode';
 
 import {
   DEFAULT_SCOPE,
-  SCOPE_LABELS,
+  SESSION_SCOPES,
   type Session,
   type SessionScope,
   type SidebarHostMessage,
@@ -23,6 +23,25 @@ export const SIDEBAR_VIEW_ID = 'vsagent.sessions';
 /** Status text the view shows before the daemon has answered. */
 export const CONNECTING_STATUS = 'Connecting to daemon…';
 
+/**
+ * workspaceState key holding the scope chip the user last chose. Scope is a
+ * property of the window's work, not of the machine, so it rides in the
+ * workspace state rather than globalState.
+ */
+export const SCOPE_STATE_KEY = 'vsagent.sessionScope';
+
+/** Tooltip on the activity-bar badge, which carries the needs-you count. */
+function badgeTooltip(count: number): string {
+  return count === 1 ? '1 session needs you' : `${count} sessions need you`;
+}
+
+/** What the view asks the host to do on its behalf. */
+export interface SidebarHandlers {
+  openSession: (sessionId: string) => void;
+  /** Pin or unpin, which the host records in globalState and pushes back. */
+  setPinned: (sessionId: string, pinned: boolean) => void;
+}
+
 export class SidebarViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
   /**
@@ -36,12 +55,27 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   private sessions: Session[] = [];
   private status: string | undefined = CONNECTING_STATUS;
   private pinnedSessionIds: string[] = [];
-  private scope: SessionScope = DEFAULT_SCOPE;
+  private scope: SessionScope;
+  /** Folders open in the window, re-read whenever the workspace changes. */
+  private roots: string[] = workspaceRoots();
+  private readonly hostSubscriptions: vscode.Disposable[] = [];
 
   constructor(
     private readonly context: vscode.ExtensionContext,
-    private readonly onOpenSession: (sessionId: string) => void,
-  ) {}
+    private readonly handlers: SidebarHandlers,
+  ) {
+    this.scope = readStoredScope(context);
+    // Nothing in this extension watched the workspace before. The workspace
+    // scope is answered against these roots, so a folder added or removed
+    // while the view is open has to reach it, or the filter keeps answering
+    // against the folders the window opened with.
+    this.hostSubscriptions.push(
+      vscode.workspace.onDidChangeWorkspaceFolders(() => {
+        this.roots = workspaceRoots();
+        this.post({ type: 'workspaceRoots', roots: this.roots });
+      }),
+    );
+  }
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
@@ -56,7 +90,11 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
           // so the handshake is answered with the whole state.
           this.postAll();
         } else if (message.type === 'openSession') {
-          this.onOpenSession(message.sessionId);
+          this.handlers.openSession(message.sessionId);
+        } else if (message.type === 'setScope') {
+          void this.setScope(message.scope);
+        } else if (message.type === 'setPinned') {
+          this.handlers.setPinned(message.sessionId, message.pinned);
         }
       }),
       // A hidden webview's timers are throttled or suspended, so the view's own
@@ -71,7 +109,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
         this.disposeView(view);
       }),
     ]);
-    this.showScope();
+    this.showBadge();
     view.webview.html = webviewHtml(view.webview, this.context, 'sidebar');
   }
 
@@ -84,6 +122,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     this.sessions = sessions;
     this.status = undefined;
     this.post({ type: 'sessions', sessions });
+    this.showBadge();
   }
 
   /** Update one session in place (from session.updated events). */
@@ -92,6 +131,35 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     if (index === -1) this.sessions.push(session);
     else this.sessions[index] = session;
     this.post({ type: 'sessionUpsert', session });
+    this.showBadge();
+  }
+
+  /**
+   * Drop a session the daemon says is gone (session.removed). Returns true
+   * when the sidebar was holding it, so the caller can clean up whatever else
+   * referenced it.
+   */
+  remove(sessionId: string): boolean {
+    const index = this.sessions.findIndex((s) => s.sessionId === sessionId);
+    if (index !== -1) this.sessions.splice(index, 1);
+    this.post({ type: 'sessionRemoved', sessionId });
+    this.showBadge();
+    return index !== -1;
+  }
+
+  /**
+   * The session a row command names, from the list the view is rendering. The
+   * commands used to be handed a tree node carrying the whole record; a
+   * webview row can only carry its id across the bridge, so the record is
+   * looked up here.
+   */
+  getSession(sessionId: string): Session | undefined {
+    return this.sessions.find((s) => s.sessionId === sessionId);
+  }
+
+  /** Reveal the view's search field, from the title-bar search button. */
+  focusSearch(): void {
+    this.post({ type: 'focusSearch' });
   }
 
   setMessage(text: string): void {
@@ -118,10 +186,15 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     return this.pinnedSessionIds.includes(sessionId);
   }
 
-  setScope(scope: SessionScope): void {
+  /**
+   * Change the scope and remember it. The chips in the view are the label now
+   * — the view.description the native tree used is gone — and the choice
+   * survives a window reload because it rides in workspaceState.
+   */
+  async setScope(scope: SessionScope): Promise<void> {
     this.scope = scope;
     this.post({ type: 'scope', scope });
-    this.showScope();
+    await this.context.workspaceState.update(SCOPE_STATE_KEY, scope);
   }
 
   getScope(): SessionScope {
@@ -129,15 +202,20 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * The active scope rides in the view title, so a filtered list never reads
-   * as an empty one. The in-view scope chips replace this in stage 3.
+   * The needs-you count on the activity-bar icon, so work waiting on the user
+   * is visible with the sidebar closed. Counted across every session the
+   * daemon reported rather than the scoped subset: a filter is about what the
+   * list shows, and attention hidden by a filter is exactly what a badge is
+   * for. Zero clears the badge rather than drawing a "0".
    */
-  private showScope(): void {
-    if (this.view !== undefined) this.view.description = SCOPE_LABELS[this.scope];
+  private showBadge(): void {
+    if (this.view === undefined) return;
+    const count = this.sessions.filter((s) => s.status === 'needs-input').length;
+    this.view.badge = count === 0 ? undefined : { value: count, tooltip: badgeTooltip(count) };
   }
 
   private postAll(): void {
-    this.post({ type: 'workspaceRoots', roots: workspaceRoots() });
+    this.post({ type: 'workspaceRoots', roots: this.roots });
     this.post({ type: 'pinned', sessionIds: this.pinnedSessionIds });
     this.post({ type: 'scope', scope: this.scope });
     if (this.status !== undefined) this.post({ type: 'status', text: this.status });
@@ -157,10 +235,47 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
 
   dispose(): void {
     for (const view of [...this.viewSubscriptions.keys()]) this.disposeView(view);
+    for (const subscription of this.hostSubscriptions.splice(0)) subscription.dispose();
   }
+}
+
+/**
+ * What a row command was invoked on.
+ *
+ * The sidebar is a webview now, so a native context menu on one of its rows
+ * hands the command the row's `data-vscode-context` object rather than a tree
+ * node. The same commands are also invoked with a bare session id (from the
+ * view's own messages and from other extension code), so both shapes are
+ * accepted and anything else names nothing.
+ */
+export interface RowCommandTarget {
+  sessionId: string | undefined;
+  projectPath: string | undefined;
+}
+
+export function rowCommandTarget(argument: unknown): RowCommandTarget {
+  if (typeof argument === 'string') return { sessionId: argument, projectPath: undefined };
+  if (typeof argument !== 'object' || argument === null) {
+    return { sessionId: undefined, projectPath: undefined };
+  }
+  const { sessionId, projectPath } = argument as Partial<RowCommandTarget>;
+  return {
+    sessionId: typeof sessionId === 'string' ? sessionId : undefined,
+    projectPath: typeof projectPath === 'string' ? projectPath : undefined,
+  };
 }
 
 /** Absolute paths of the open workspace folders. */
 export function workspaceRoots(): string[] {
   return (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
+}
+
+/**
+ * The stored scope, or the default. A value written by a newer build (or a
+ * hand-edited state file) that this one does not know is ignored rather than
+ * filtering the list by a rule with no chip to undo it.
+ */
+function readStoredScope(context: vscode.ExtensionContext): SessionScope {
+  const stored = context.workspaceState.get<string>(SCOPE_STATE_KEY);
+  return SESSION_SCOPES.find((scope) => scope === stored) ?? DEFAULT_SCOPE;
 }

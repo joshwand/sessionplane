@@ -564,3 +564,308 @@ describe('sidebar stylesheet', () => {
     expect(offenders, 'the sidebar hard-codes a colour instead of using a token').toEqual([]);
   });
 });
+
+/** The tree container the rows live in. */
+function tree(): HTMLElement {
+  return document.querySelector('[role="tree"]') as HTMLElement;
+}
+
+/** Every row that takes part in the tree, in the order it is rendered. */
+function treeItems(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+}
+
+function press(key: string, init: Partial<KeyboardEventInit> = {}): void {
+  fireEvent.keyDown(document.activeElement ?? tree(), { key, ...init });
+}
+
+/**
+ * Three sessions in two projects, each a minute apart so the order the rows
+ * come out in is the fixture's rather than whatever the clock did between two
+ * calls to Date.now(): alpha holds a then b, and beta holds c.
+ */
+function ordered(): Session[] {
+  return [
+    session('a', { lastActivityAt: new Date(Date.now() - MINUTE_MS).toISOString() }),
+    session('b', { lastActivityAt: new Date(Date.now() - 2 * MINUTE_MS).toISOString() }),
+    session('c', {
+      project: { rootPath: '/repos/beta', name: 'beta' },
+      lastActivityAt: new Date(Date.now() - 3 * MINUTE_MS).toISOString(),
+    }),
+  ];
+}
+
+function chip(label: string): HTMLElement {
+  const found = [...document.querySelectorAll<HTMLElement>('.sidebar-chip')].find((el) =>
+    el.textContent?.startsWith(label),
+  );
+  expect(found, `no scope chip for ${label}`).toBeDefined();
+  return found as HTMLElement;
+}
+
+describe('Sidebar tree semantics', () => {
+  it('states the tree, its rows, their depth and their place', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), session('b')] });
+
+    expect(tree().getAttribute('aria-label')).toBe('Agent sessions');
+    const items = treeItems();
+    expect(items).toHaveLength(3);
+    const [group, first, second] = items;
+    expect(group.getAttribute('aria-level')).toBe('1');
+    expect(group.getAttribute('aria-expanded')).toBe('true');
+    expect(first.getAttribute('aria-level')).toBe('2');
+    expect(first.getAttribute('aria-posinset')).toBe('1');
+    expect(first.getAttribute('aria-setsize')).toBe('2');
+    expect(second.getAttribute('aria-posinset')).toBe('2');
+  });
+
+  it('marks the open session row as the selected one', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), session('b')] });
+    expect(row('a').getAttribute('aria-selected')).toBe('false');
+    fireEvent.click(row('a'));
+    expect(row('a').getAttribute('aria-selected')).toBe('true');
+    expect(row('b').getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('offers a footer row no expansion, because it has nothing behind it', () => {
+    render(<Sidebar />);
+    push({ type: 'workspaceRoots', roots: ['/repos/alpha'] });
+    push({
+      type: 'sessions',
+      sessions: [session('a'), session('b', { project: { rootPath: '/repos/beta', name: 'beta' } })],
+    });
+    push({ type: 'scope', scope: 'workspace' });
+    expect(groupRow('beta').hasAttribute('aria-expanded')).toBe(false);
+  });
+
+  it('keeps one tab stop in the list and moves it with the focus', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    const tabbable = (): HTMLElement[] => treeItems().filter((el) => el.tabIndex === 0);
+    expect(tabbable()).toHaveLength(1);
+    expect(tabbable()[0]).toBe(treeItems()[0]);
+
+    treeItems()[0].focus();
+    press('ArrowDown');
+    expect(tabbable()).toHaveLength(1);
+    expect(tabbable()[0]).toBe(row('a'));
+  });
+});
+
+describe('Sidebar keyboard navigation', () => {
+  function renderTwoProjects(): void {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    treeItems()[0].focus();
+  }
+
+  it('walks the rows with the arrow keys and jumps with Home and End', () => {
+    renderTwoProjects();
+    press('ArrowDown');
+    expect(document.activeElement).toBe(row('a'));
+    press('ArrowDown');
+    expect(document.activeElement).toBe(row('b'));
+    press('ArrowUp');
+    expect(document.activeElement).toBe(row('a'));
+    press('End');
+    expect(document.activeElement).toBe(treeItems().at(-1));
+    press('Home');
+    expect(document.activeElement).toBe(treeItems()[0]);
+    // The ends of the list are ends, not wrap-arounds.
+    press('ArrowUp');
+    expect(document.activeElement).toBe(treeItems()[0]);
+  });
+
+  it('collapses with left, expands with right, and steps in and out of a group', () => {
+    renderTwoProjects();
+    const alpha = groupRow('alpha');
+    press('ArrowLeft');
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('session a')).toBeNull();
+
+    press('ArrowRight');
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('true');
+    // A second right steps into the group rather than opening it again.
+    press('ArrowRight');
+    expect(document.activeElement).toBe(row('a'));
+    // Left from a child goes back up to the row it sits under.
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(alpha);
+  });
+
+  it('opens a session with Enter and toggles a group with Space', () => {
+    renderTwoProjects();
+    posted.length = 0;
+    press('ArrowDown');
+    press('Enter');
+    expect(posted).toEqual([{ type: 'openSession', sessionId: 'a' }]);
+    expect(row('a').className).toContain('is-selected');
+
+    press('Home');
+    press(' ');
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('toggles a pin from the focused row, which no context menu is needed for', () => {
+    renderTwoProjects();
+    posted.length = 0;
+    press('ArrowDown');
+    press('P', { shiftKey: true });
+    expect(posted).toEqual([{ type: 'setPinned', sessionId: 'a', pinned: true }]);
+
+    // The host answers with the pins it stored, and the row asks for the
+    // opposite from then on.
+    push({ type: 'pinned', sessionIds: ['a'] });
+    posted.length = 0;
+    row('a').focus();
+    press('P', { shiftKey: true });
+    expect(posted).toEqual([{ type: 'setPinned', sessionId: 'a', pinned: false }]);
+  });
+
+  it('leaves modified keystrokes to VS Code', () => {
+    renderTwoProjects();
+    press('ArrowDown', { ctrlKey: true });
+    expect(document.activeElement).toBe(treeItems()[0]);
+  });
+});
+
+describe('Sidebar search', () => {
+  it('opens on a printable keystroke and filters the list by what is typed', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [session('a', { title: 'decode frames' }), session('b', { title: 'encode audio' })],
+    });
+    treeItems()[0].focus();
+    press('d');
+
+    const input = document.querySelector('.sidebar-search-input') as HTMLInputElement;
+    expect(input).not.toBeNull();
+    expect(input.value).toBe('d');
+    fireEvent.change(input, { target: { value: 'decode' } });
+    expect(screen.queryByText('decode frames')).not.toBeNull();
+    expect(screen.queryByText('encode audio')).toBeNull();
+  });
+
+  it('says the search is what emptied the list', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    fireEvent.click(document.querySelector('.sidebar-search-open') as HTMLElement);
+    const input = document.querySelector('.sidebar-search-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'nothing like this' } });
+    expect(screen.getByText('No sessions match that search.')).toBeDefined();
+  });
+
+  it('opens when the host asks for it, from the title-bar button', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    expect(document.querySelector('.sidebar-search-input')).toBeNull();
+    push({ type: 'focusSearch' });
+    expect(document.querySelector('.sidebar-search-input')).not.toBeNull();
+  });
+
+  it('clears and closes on Escape, handing focus back to the list', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    treeItems()[0].focus();
+    press('ArrowDown');
+    press('x');
+    const input = document.querySelector('.sidebar-search-input') as HTMLInputElement;
+    expect(input.value).toBe('x');
+
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(document.querySelector('.sidebar-search-input')).toBeNull();
+    expect(document.activeElement).toBe(row('a'));
+    // The list is whole again, not still filtered by what was typed.
+    expect(screen.queryByText('session b')).not.toBeNull();
+  });
+});
+
+describe('Sidebar scope chips', () => {
+  it('draws the three scopes with their counts and marks the current one', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [session('a', { status: 'running' }), session('b', { status: 'done' })],
+    });
+    expect(chip('Active').textContent).toBe('Active1');
+    expect(chip('All').textContent).toBe('All2');
+    expect(chip('This workspace').textContent).toBe('This workspace');
+    expect(chip('All').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('asks the host for a scope rather than filtering on its own', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a', { status: 'done' })] });
+    posted.length = 0;
+    fireEvent.click(chip('Active'));
+    expect(posted).toEqual([{ type: 'setScope', scope: 'active' }]);
+    // Nothing moved until the host answered.
+    expect(chip('Active').getAttribute('aria-pressed')).toBe('false');
+
+    push({ type: 'scope', scope: 'active' });
+    expect(chip('Active').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText('session a')).toBeNull();
+  });
+});
+
+describe('Sidebar native context menus', () => {
+  it('carries what the session menu’s when-clauses read', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', { repoRootPath: '/repos/alpha', worktreePath: '/repos/wt/a' }),
+        session('b'),
+      ],
+    });
+    push({ type: 'pinned', sessionIds: ['b'] });
+
+    const context = (sessionId: string): Record<string, unknown> =>
+      JSON.parse(row(sessionId).dataset.vscodeContext ?? '{}') as Record<string, unknown>;
+    expect(context('a')).toEqual({
+      webviewSection: 'vsagentSession',
+      preventDefaultContextMenuItems: true,
+      sessionId: 'a',
+      vsagentPinned: false,
+      vsagentWorktree: true,
+    });
+    expect(context('b').vsagentPinned).toBe(true);
+    expect(context('b').vsagentWorktree).toBe(false);
+  });
+
+  it('names the repo on a project row, and offers no menu on the buckets', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a'),
+        session('stale', {
+          status: 'done',
+          turnCount: 1,
+          assistantTurnCount: 1,
+          diffStat: { added: 0, removed: 0, files: 0 },
+          lastActivityAt: new Date(Date.now() - 4 * DAY_MS).toISOString(),
+        }),
+      ],
+    });
+    expect(JSON.parse(groupRow('alpha').dataset.vscodeContext ?? '{}')).toEqual({
+      webviewSection: 'vsagentProject',
+      preventDefaultContextMenuItems: true,
+      projectPath: '/repos/alpha',
+    });
+    expect(groupRow('Archived').dataset.vscodeContext).toBeUndefined();
+  });
+});
+
+describe('Sidebar session removal', () => {
+  it('drops a row the host says is gone', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), session('b')] });
+    push({ type: 'sessionRemoved', sessionId: 'a' });
+    expect(screen.queryByText('session a')).toBeNull();
+    expect(screen.queryByText('session b')).not.toBeNull();
+  });
+});

@@ -10,12 +10,15 @@ import type { Session, SidebarHostMessage } from '@vsagent/protocol';
 
 import {
   applySidebarMessage,
+  filterSessions,
   initialSidebarState,
+  scopeChips,
   sessionActivityLine,
   sessionMetaTrailing,
   sessionRowState,
   sessionStatusWord,
   sidebarRows,
+  treeRowMeta,
   type SidebarGroupRow,
   type SidebarSessionRow,
   type SidebarState,
@@ -559,5 +562,146 @@ describe('sidebarRows', () => {
     );
     expect(nothing[0].kind === 'message' && nothing[0].hint).toContain('New Session');
     expect(hidden[0].kind === 'message' && hidden[0].text).toContain('hidden by the Active filter');
+  });
+});
+
+describe('search', () => {
+  it('matches on the things a session is known by, and keeps the rest out', () => {
+    const sessions = [
+      session('a', { title: 'Decode the RPC frames' }),
+      session('b', { title: 'Something else', gitBranch: 'rpc-2' }),
+      session('c', {
+        title: 'Third',
+        project: { rootPath: '/repos/rpc-tools', name: 'rpc-tools' },
+      }),
+      session('unrelated', { title: 'Nothing to do with it' }),
+    ];
+    expect(filterSessions(sessions, 'rpc').map((s) => s.sessionId)).toEqual(['a', 'b', 'c']);
+    // The id is searchable because it is what "Copy Session ID" hands out.
+    expect(filterSessions(sessions, 'unrelated').map((s) => s.sessionId)).toEqual(['unrelated']);
+  });
+
+  it('is case-insensitive, and a blank query matches everything', () => {
+    const sessions = [session('a', { title: 'Decode' }), session('b', { title: 'Encode' })];
+    expect(filterSessions(sessions, 'DECODE').map((s) => s.sessionId)).toEqual(['a']);
+    expect(filterSessions(sessions, '   ')).toHaveLength(2);
+    expect(filterSessions(sessions, '')).toHaveLength(2);
+  });
+
+  it('shapes the rows against the search, counts and rollups included', () => {
+    const rows = sidebarRows(
+      state({
+        query: 'keep',
+        sessions: [
+          session('a', { title: 'keep this one' }),
+          session('b', { title: 'drop this one' }),
+        ],
+      }),
+      NOW,
+    );
+    expect(sessions(rows).map((r) => r.sessionId)).toEqual(['a']);
+    expect(groups(rows)[0].count).toBe(1);
+  });
+
+  it('says the search is what emptied the list, not the scope', () => {
+    const rows = sidebarRows(state({ query: 'nothing matches this', sessions: [session('a')] }), NOW);
+    expect(rows[0].kind === 'message' && rows[0].text).toBe('No sessions match that search.');
+  });
+});
+
+describe('scope chips', () => {
+  it('counts every session behind the chips, whichever one is selected', () => {
+    const chips = scopeChips(
+      state({
+        scope: 'active',
+        sessions: [
+          session('a', { status: 'running' }),
+          session('b', { status: 'needs-input' }),
+          session('c', { status: 'done' }),
+        ],
+      }),
+    );
+    expect(chips.map((c) => [c.scope, c.label, c.count, c.selected])).toEqual([
+      ['active', 'Active', 2, true],
+      // What the workspace chip would count depends on the folders open, which
+      // is a different question from the one the other two chips answer.
+      ['workspace', 'This workspace', undefined, false],
+      ['all', 'All', 3, false],
+    ]);
+  });
+
+  it('counts the whole list, not the search results', () => {
+    const chips = scopeChips(
+      state({ query: 'a', sessions: [session('a'), session('b'), session('c')] }),
+    );
+    expect(chips.find((c) => c.scope === 'all')?.count).toBe(3);
+  });
+});
+
+describe('tree structure', () => {
+  it('gives every row its depth and its place among its siblings', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          session('a'),
+          session('b'),
+          session('c', { project: { rootPath: '/repos/beta', name: 'beta' } }),
+        ],
+      }),
+      NOW,
+    );
+    const meta = treeRowMeta(rows);
+    const alpha = groups(rows).find((r) => r.label === 'alpha') as SidebarGroupRow;
+    expect(meta.get(alpha.id)).toEqual({
+      level: 1,
+      posinset: 1,
+      setsize: 2,
+      parentId: undefined,
+    });
+    const first = sessions(rows)[0];
+    expect(meta.get(first.id)).toEqual({
+      level: 2,
+      posinset: 1,
+      setsize: 2,
+      parentId: alpha.id,
+    });
+    // Message rows are not part of the tree and get no place in it.
+    expect(meta.size).toBe(rows.filter((r) => r.kind !== 'message').length);
+  });
+});
+
+describe('row facts the native context menu reads', () => {
+  it('marks a worktree session and names a project row’s repo', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          session('a', { repoRootPath: '/repos/alpha', worktreePath: '/repos/wt/a' }),
+          session('b'),
+        ],
+      }),
+      NOW,
+    );
+    const rowFor = (id: string): SidebarSessionRow =>
+      sessions(rows).find((r) => r.sessionId === id) as SidebarSessionRow;
+    expect(rowFor('a').isWorktree).toBe(true);
+    expect(rowFor('b').isWorktree).toBe(false);
+    expect(groups(rows)[0].projectPath).toBe('/repos/alpha');
+  });
+});
+
+describe('session removal', () => {
+  it('drops the session the host says is gone and leaves the rest', () => {
+    const next = applySidebarMessage(
+      state({ sessions: [session('a'), session('b')] }),
+      { type: 'sessionRemoved', sessionId: 'a' },
+    );
+    expect(next.sessions.map((s) => s.sessionId)).toEqual(['b']);
+  });
+
+  it('ignores a removal for a session it never had', () => {
+    const before = state({ sessions: [session('a')] });
+    expect(
+      applySidebarMessage(before, { type: 'sessionRemoved', sessionId: 'ghost' }).sessions,
+    ).toHaveLength(1);
   });
 });

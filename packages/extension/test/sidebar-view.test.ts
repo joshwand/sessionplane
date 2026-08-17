@@ -11,7 +11,14 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { Session } from '@vsagent/protocol';
 
-import { CONNECTING_STATUS, SidebarViewProvider } from '../src/sidebar-view.js';
+import { workspace } from '../test/vscode-stub.js';
+
+import {
+  CONNECTING_STATUS,
+  SCOPE_STATE_KEY,
+  SidebarViewProvider,
+  rowCommandTarget,
+} from '../src/sidebar-view.js';
 import { WEBVIEW_DIST_DIR, webviewHtml } from '../src/webview-html.js';
 
 /** Root of the extension package, where the build writes dist/. */
@@ -47,6 +54,7 @@ function fakeView() {
   const view = {
     visible: true,
     description: undefined as string | undefined,
+    badge: undefined as { value: number; tooltip: string } | undefined,
     webview: {
       options: {} as Record<string, unknown>,
       html: '',
@@ -85,19 +93,40 @@ function fakeView() {
   };
 }
 
-const context = {
-  asAbsolutePath: (relative: string) => `/ext/${relative}`,
-} as unknown as import('vscode').ExtensionContext;
+/** An ExtensionContext whose workspaceState is a map the test can read back. */
+function fakeContext(seed: Record<string, unknown> = {}) {
+  const stored = new Map<string, unknown>(Object.entries(seed));
+  return {
+    asAbsolutePath: (relative: string) => `/ext/${relative}`,
+    workspaceState: {
+      get: (key: string, fallback?: unknown) => stored.get(key) ?? fallback,
+      update: (key: string, value: unknown) => {
+        stored.set(key, value);
+        return Promise.resolve();
+      },
+    },
+    stored,
+  };
+}
+
+const context = fakeContext() as unknown as import('vscode').ExtensionContext;
 
 describe('SidebarViewProvider', () => {
   let opened: string[];
+  let pinCalls: { sessionId: string; pinned: boolean }[];
 
   beforeEach(() => {
     opened = [];
+    pinCalls = [];
   });
 
-  function provider(): SidebarViewProvider {
-    return new SidebarViewProvider(context, (sessionId) => opened.push(sessionId));
+  function provider(
+    forContext: import('vscode').ExtensionContext = context,
+  ): SidebarViewProvider {
+    return new SidebarViewProvider(forContext, {
+      openSession: (sessionId) => opened.push(sessionId),
+      setPinned: (sessionId, pinned) => pinCalls.push({ sessionId, pinned }),
+    });
   }
 
   it('answers the ready handshake with the whole state, so a late view misses nothing', () => {
@@ -210,16 +239,141 @@ describe('SidebarViewProvider', () => {
     expect(fake.typesOf('sessions')).toHaveLength(0);
   });
 
-  it('carries the scope in the view description as well as across the bridge', () => {
+  it('pushes the scope and remembers it in workspaceState', async () => {
+    const own = fakeContext();
+    const p = provider(own as unknown as import('vscode').ExtensionContext);
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+
+    await p.setScope('active');
+    expect(p.getScope()).toBe('active');
+    expect(fake.typesOf('scope').at(-1)?.scope).toBe('active');
+    expect(own.stored.get(SCOPE_STATE_KEY)).toBe('active');
+  });
+
+  it('starts on the scope the workspace was left in', () => {
+    const own = fakeContext({ [SCOPE_STATE_KEY]: 'workspace' });
+    const p = provider(own as unknown as import('vscode').ExtensionContext);
+    expect(p.getScope()).toBe('workspace');
+
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'ready' });
+    expect(fake.typesOf('scope').at(-1)?.scope).toBe('workspace');
+  });
+
+  it('ignores a stored scope this build does not know', () => {
+    const own = fakeContext({ [SCOPE_STATE_KEY]: 'everything-ever' });
+    expect(provider(own as unknown as import('vscode').ExtensionContext).getScope()).toBe('all');
+  });
+
+  it('takes a scope the view chose, and pushes it back', () => {
+    const own = fakeContext();
+    const p = provider(own as unknown as import('vscode').ExtensionContext);
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'setScope', scope: 'active' });
+
+    expect(p.getScope()).toBe('active');
+    expect(fake.typesOf('scope').at(-1)?.scope).toBe('active');
+  });
+
+  it('hands a pin the view asked for to the host', () => {
     const p = provider();
     const fake = fakeView();
     p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
-    expect(fake.view.description).toBe('All');
+    fake.send({ type: 'setPinned', sessionId: 'a', pinned: true });
+    fake.send({ type: 'setPinned', sessionId: 'a', pinned: false });
 
-    p.setScope('active');
-    expect(p.getScope()).toBe('active');
-    expect(fake.view.description).toBe('Active');
-    expect(fake.typesOf('scope').at(-1)?.scope).toBe('active');
+    expect(pinCalls).toEqual([
+      { sessionId: 'a', pinned: true },
+      { sessionId: 'a', pinned: false },
+    ]);
+  });
+
+  it('counts the sessions waiting on the user into the activity-bar badge', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    expect(fake.view.badge).toBeUndefined();
+
+    p.setSessions([session('a', { status: 'needs-input' }), session('b')]);
+    expect(fake.view.badge).toEqual({ value: 1, tooltip: '1 session needs you' });
+
+    p.upsert(session('b', { status: 'needs-input' }));
+    expect(fake.view.badge).toEqual({ value: 2, tooltip: '2 sessions need you' });
+
+    // Nothing waiting clears the badge rather than drawing a zero.
+    p.upsert(session('a', { status: 'running' }));
+    p.upsert(session('b', { status: 'running' }));
+    expect(fake.view.badge).toBeUndefined();
+  });
+
+  it('drops a session the daemon says is gone, and says whether it held it', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    p.setSessions([session('a', { status: 'needs-input' }), session('b')]);
+
+    expect(p.remove('a')).toBe(true);
+    expect(fake.typesOf('sessionRemoved').at(-1)?.sessionId).toBe('a');
+    // The badge is recounted without it, and the held list no longer carries it.
+    expect(fake.view.badge).toBeUndefined();
+    fake.posted.length = 0;
+    p.refreshView();
+    expect((fake.typesOf('sessions')[0].sessions as Session[]).map((s) => s.sessionId)).toEqual([
+      'b',
+    ]);
+
+    expect(p.remove('gone')).toBe(false);
+  });
+
+  it('asks the view to reveal its search field', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    p.focusSearch();
+    expect(fake.typesOf('focusSearch')).toHaveLength(1);
+  });
+
+  it('hands out the session behind a row command', () => {
+    const p = provider();
+    p.setSessions([session('a')]);
+    expect(p.getSession('a')?.transcriptPath).toBe('/transcripts/a.jsonl');
+    expect(p.getSession('nope')).toBeUndefined();
+  });
+
+  it('pushes the workspace roots again when the folders change', () => {
+    let fire: (() => void) | undefined;
+    const previousListener = workspace.onDidChangeWorkspaceFolders;
+    const previousFolders = workspace.workspaceFolders;
+    workspace.onDidChangeWorkspaceFolders = (listener: () => void) => {
+      fire = listener;
+      return { dispose: () => undefined };
+    };
+    workspace.workspaceFolders = [{ uri: { fsPath: '/repos/alpha' } }];
+    try {
+      const p = provider();
+      const fake = fakeView();
+      p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+      fake.send({ type: 'ready' });
+      expect(fake.typesOf('workspaceRoots').at(-1)?.roots).toEqual(['/repos/alpha']);
+
+      workspace.workspaceFolders = [{ uri: { fsPath: '/repos/alpha' } }, { uri: { fsPath: '/repos/beta' } }];
+      fire?.();
+      expect(fake.typesOf('workspaceRoots').at(-1)?.roots).toEqual([
+        '/repos/alpha',
+        '/repos/beta',
+      ]);
+      // And the handshake answers with the new roots, not the ones the window
+      // opened with.
+      fake.posted.length = 0;
+      fake.send({ type: 'ready' });
+      expect(fake.typesOf('workspaceRoots')[0].roots).toEqual(['/repos/alpha', '/repos/beta']);
+    } finally {
+      workspace.onDidChangeWorkspaceFolders = previousListener;
+      workspace.workspaceFolders = previousFolders;
+    }
   });
 
   it('tracks pins and pushes them', () => {
@@ -371,4 +525,84 @@ describe('the built webview dist the document points at', () => {
       }
     });
   }
+});
+
+describe('rowCommandTarget', () => {
+  it('reads the context object a native webview menu hands the command', () => {
+    expect(rowCommandTarget({ webviewSection: 'vsagentSession', sessionId: 'a' })).toEqual({
+      sessionId: 'a',
+      projectPath: undefined,
+    });
+    expect(rowCommandTarget({ webviewSection: 'vsagentProject', projectPath: '/repos/alpha' })).toEqual(
+      { sessionId: undefined, projectPath: '/repos/alpha' },
+    );
+  });
+
+  it('also takes a bare session id, which is how other code invokes them', () => {
+    expect(rowCommandTarget('a')).toEqual({ sessionId: 'a', projectPath: undefined });
+  });
+
+  it('names nothing for an argument that names nothing', () => {
+    // A palette invocation passes no argument at all, and a menu contribution
+    // pointed at the wrong row would pass the wrong shape.
+    for (const argument of [undefined, null, 42, {}, { sessionId: 7 }]) {
+      expect(rowCommandTarget(argument)).toEqual({ sessionId: undefined, projectPath: undefined });
+    }
+  });
+});
+
+// The native context menus themselves cannot be exercised outside the
+// extension host, so what is checked here is the wiring either side of them:
+// every command a menu names exists, and the sections the when-clauses match
+// on are the ones the webview writes into its rows.
+describe('the webview/context menu contributions', () => {
+  const manifest = JSON.parse(
+    readFileSync(join(EXTENSION_ROOT, 'package.json'), 'utf8'),
+  ) as {
+    contributes: {
+      commands: { command: string }[];
+      menus: Record<string, { command: string; when: string }[]>;
+    };
+  };
+  const menu = manifest.contributes.menus['webview/context'];
+
+  it('names only commands the extension contributes', () => {
+    const known = new Set(manifest.contributes.commands.map((c) => c.command));
+    for (const item of menu) expect(known.has(item.command), item.command).toBe(true);
+  });
+
+  it('matches on the sections the sidebar rows carry', () => {
+    const sections = new Set(
+      menu.map((item) => /webviewSection == '([^']+)'/.exec(item.when)?.[1]),
+    );
+    expect(sections).toEqual(new Set(['vsagentSession', 'vsagentProject']));
+  });
+
+  it('offers pin and unpin on opposite sides of the same fact', () => {
+    const whenOf = (command: string): string =>
+      menu.find((item) => item.command === command)?.when ?? '';
+    expect(whenOf('vsagent.pinSession')).toContain('!vsagentPinned');
+    expect(whenOf('vsagent.unpinSession')).toContain('&& vsagentPinned');
+  });
+
+  it('offers the worktree commands only where there is a worktree', () => {
+    for (const command of ['vsagent.worktreeMerge', 'vsagent.worktreeRemove']) {
+      expect(menu.find((item) => item.command === command)?.when).toContain('vsagentWorktree');
+    }
+  });
+
+  it('keeps the tree-only menus from surviving the TreeView they belonged to', () => {
+    expect(manifest.contributes.menus['view/item/context']).toBeUndefined();
+  });
+
+  it('keeps the command ids the smoke suite asserts', () => {
+    const known = new Set(manifest.contributes.commands.map((c) => c.command));
+    for (const command of [
+      'vsagent.refreshSessions',
+      'vsagent.revealTranscript',
+      'vsagent.copySessionId',
+    ]) {
+      expect(known.has(command), command).toBe(true);
+    }
+  });
 });

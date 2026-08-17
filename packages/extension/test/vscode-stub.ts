@@ -37,6 +37,14 @@ export const workspace = {
   onDidCloseTextDocument: (_listener: (document: unknown) => void) => ({
     dispose: () => undefined,
   }),
+  /**
+   * Workspace-folder changes. A test drives it by replacing this member with
+   * its own recorder; the default only has to satisfy the registration the
+   * sidebar provider makes when it is constructed.
+   */
+  onDidChangeWorkspaceFolders: (_listener: () => void) => ({
+    dispose: () => undefined,
+  }),
 };
 
 /**

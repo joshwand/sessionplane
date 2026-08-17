@@ -25,6 +25,11 @@ const ACTIVE_STATUSES: ReadonlySet<SessionStatus> = new Set<SessionStatus>([
   'idle',
 ]);
 
+/** True when a session is still in play: running, waiting on the user, or live and idle. */
+export function isActiveSession(session: Session): boolean {
+  return ACTIVE_STATUSES.has(session.status);
+}
+
 const DAY_MS = 86_400_000;
 
 /** Auto-archive: strictly fewer than this many user turns. */
