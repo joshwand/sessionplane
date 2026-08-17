@@ -11,12 +11,15 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { Session } from '@vsagent/protocol';
 
-import { workspace } from '../test/vscode-stub.js';
+import { commands, window, workspace } from '../test/vscode-stub.js';
 
 import {
   CONNECTING_STATUS,
   SCOPE_STATE_KEY,
+  SESSION_GONE_MESSAGE,
+  SIDEBAR_FOCUS_COMMAND,
   SidebarViewProvider,
+  resolveRowSession,
   rowCommandTarget,
 } from '../src/sidebar-view.js';
 import { WEBVIEW_DIST_DIR, webviewHtml } from '../src/webview-html.js';
@@ -51,10 +54,16 @@ function fakeView() {
   let messageListener: ((message: unknown) => void) | undefined;
   let visibilityListener: (() => void) | undefined;
   let disposeListener: (() => void) | undefined;
+  /** The preserveFocus argument of every show() call, in order. */
+  const shown: (boolean | undefined)[] = [];
   const view = {
     visible: true,
     description: undefined as string | undefined,
     badge: undefined as { value: number; tooltip: string } | undefined,
+    show: (preserveFocus?: boolean) => {
+      shown.push(preserveFocus);
+      view.visible = true;
+    },
     webview: {
       options: {} as Record<string, unknown>,
       html: '',
@@ -83,6 +92,7 @@ function fakeView() {
   return {
     view,
     posted,
+    shown,
     send: (message: unknown) => messageListener?.(message),
     changeVisibility: (visible: boolean) => {
       view.visible = visible;
@@ -118,6 +128,8 @@ describe('SidebarViewProvider', () => {
   beforeEach(() => {
     opened = [];
     pinCalls = [];
+    commands.executed.length = 0;
+    window.warnings.length = 0;
   });
 
   function provider(
@@ -328,11 +340,66 @@ describe('SidebarViewProvider', () => {
     expect(p.remove('gone')).toBe(false);
   });
 
-  it('asks the view to reveal its search field', () => {
+  it('drops the list a status stands in for, and the badge counted from it', () => {
     const p = provider();
     const fake = fakeView();
     p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
-    p.focusSearch();
+    p.setSessions([session('a', { status: 'needs-input' }), session('b')]);
+    expect(fake.view.badge).toEqual({ value: 1, tooltip: '1 session needs you' });
+
+    // The daemon went away: what the host was holding describes nothing now,
+    // so a badge counted from it would assert a number nothing backs.
+    p.setMessage('Reconnecting to daemon…');
+    expect(fake.view.badge).toBeUndefined();
+    expect(p.getSession('a')).toBeUndefined();
+
+    // And the list that comes back on reconnect is the daemon's, not a merge
+    // with the one from before the disconnect.
+    fake.posted.length = 0;
+    p.setSessions([session('c')]);
+    expect((fake.typesOf('sessions')[0].sessions as Session[]).map((s) => s.sessionId)).toEqual([
+      'c',
+    ]);
+  });
+
+  it('asks the view to reveal its search field, showing the view it posts to', async () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    await p.focusSearch();
+    expect(fake.typesOf('focusSearch')).toHaveLength(1);
+    // A view behind another one in the container would never see the field.
+    expect(fake.shown).toEqual([false]);
+    expect(commands.executed).toEqual([]);
+  });
+
+  it('reveals a closed view first, and delivers the search on its handshake', async () => {
+    const p = provider();
+    const fake = fakeView();
+    // The palette can reach the command with the sidebar never opened, so
+    // there is no view to post to and the reveal has to make one.
+    const revealed: string[] = [];
+    commands.executeCommand = (command: string): Promise<unknown> => {
+      revealed.push(command);
+      p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+      return Promise.resolve(undefined);
+    };
+    try {
+      await p.focusSearch();
+    } finally {
+      commands.executeCommand = (command: string, ...args: unknown[]) => {
+        commands.executed.push({ command, args });
+        return Promise.resolve(undefined);
+      };
+    }
+    expect(revealed).toEqual([SIDEBAR_FOCUS_COMMAND]);
+    // Nothing is posted to a view that has not said it is listening, so the
+    // request waits for the handshake the fresh view opens with.
+    expect(fake.typesOf('focusSearch')).toHaveLength(0);
+    fake.send({ type: 'ready' });
+    expect(fake.typesOf('focusSearch')).toHaveLength(1);
+    // And it is spent: the next view to resolve does not inherit it.
+    fake.send({ type: 'ready' });
     expect(fake.typesOf('focusSearch')).toHaveLength(1);
   });
 
@@ -548,6 +615,37 @@ describe('rowCommandTarget', () => {
     for (const argument of [undefined, null, 42, {}, { sessionId: 7 }]) {
       expect(rowCommandTarget(argument)).toEqual({ sessionId: undefined, projectPath: undefined });
     }
+  });
+});
+
+describe('resolveRowSession', () => {
+  beforeEach(() => {
+    window.warnings.length = 0;
+  });
+
+  function view(sessions: Session[]) {
+    return { getSession: (id: string) => sessions.find((s) => s.sessionId === id) };
+  }
+
+  it('hands back the session a row named', () => {
+    const found = resolveRowSession(view([session('a')]), { sessionId: 'a' });
+    expect(found?.sessionId).toBe('a');
+    expect(window.warnings).toEqual([]);
+  });
+
+  it('reports a session that is gone the same way whatever asked for it', () => {
+    // The row outlived the session: the point is that every caller says "that
+    // session is gone" rather than its own feature's complaint — a merge
+    // command blaming a missing worktree branch for a missing session sends
+    // the user looking in the wrong place.
+    expect(resolveRowSession(view([]), { sessionId: 'a' })).toBeUndefined();
+    expect(resolveRowSession(view([session('b')]), 'a')).toBeUndefined();
+    expect(resolveRowSession(view([session('b')]), undefined)).toBeUndefined();
+    expect(window.warnings).toEqual([
+      SESSION_GONE_MESSAGE,
+      SESSION_GONE_MESSAGE,
+      SESSION_GONE_MESSAGE,
+    ]);
   });
 });
 

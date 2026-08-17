@@ -31,10 +31,16 @@ import {
   type GroupExpansion,
   type ScopeChip,
   type SidebarGroupRow,
+  type SidebarMessageRow,
   type SidebarRow,
   type SidebarSessionRow,
   type SidebarTreeRow,
 } from './model.js';
+
+/** The rows that stand in for the list rather than taking part in the tree. */
+function isMessageRow(row: SidebarRow): row is SidebarMessageRow {
+  return row.kind === 'message';
+}
 
 /**
  * How often the rows re-read the clock.
@@ -67,11 +73,26 @@ const TREE_LABEL = 'Agent sessions';
 const SEARCH_LABEL = 'Filter sessions';
 
 /**
- * Keyboard shortcuts announced on the tree, in the format aria-keyshortcuts
- * wants. Pinning has no menu of its own that a keyboard can open, so the row
- * says how to do it without one.
+ * The pin shortcut, as the physical key it rides and as aria-keyshortcuts
+ * spells it. It takes a modifier because the bare printable keys belong to
+ * type-to-search — a capital P has to be able to reach the search field like
+ * any other character — and it is matched by key code rather than by the
+ * character produced, because Alt on macOS produces a different character for
+ * every letter. Only session rows announce it: aria-keyshortcuts states the
+ * shortcuts of the element carrying it, and pinning is something only a
+ * session row can do.
  */
-const TREE_KEY_SHORTCUTS = 'Enter Space ArrowRight ArrowLeft Home End Shift+P';
+const PIN_KEY_CODE = 'KeyP';
+const PIN_KEY_SHORTCUT = 'Alt+P';
+
+/**
+ * How long a queued focus restore stays armed.
+ *
+ * It exists for the render or two it takes the rows it names to come back, and
+ * past that the moment it belonged to has gone: firing it later would take
+ * focus from wherever the user has since put it.
+ */
+export const PENDING_FOCUS_TTL_MS = 1_000;
 
 /**
  * The webviewSection values the manifest's webview/context menus match on, and
@@ -123,7 +144,22 @@ export function Sidebar(): JSX.Element {
    */
   const focusedRow = useRef<string | undefined>(undefined);
   const searchReturn = useRef<string | undefined>(undefined);
-  const pendingFocus = useRef<string | undefined>(undefined);
+  /**
+   * A focus restore waiting for the row it names to be on screen, with the
+   * moment it was armed so a restore that never found its row expires instead
+   * of firing into whatever the user is doing later.
+   */
+  const pendingFocus = useRef<{ rowId: string | undefined; armedAt: number } | undefined>(
+    undefined,
+  );
+  /**
+   * The row that holds the keyboard, as the DOM has it rather than as the
+   * roving tabindex does. A row that unmounts under the focus — filtered out
+   * by the search, or removed by the host — drops the keyboard on the document
+   * body without an event of any kind, and this is what that is detected
+   * against.
+   */
+  const domFocusedRow = useRef<string | undefined>(undefined);
 
   const openSearch = useCallback((seed?: string) => {
     pendingFocus.current = undefined;
@@ -181,6 +217,7 @@ export function Sidebar(): JSX.Element {
     [state, query, now, expansion],
   );
   const treeRows = useMemo(() => rows.filter(isTreeRow), [rows]);
+  const messages = useMemo(() => rows.filter(isMessageRow), [rows]);
   const meta = useMemo(() => treeRowMeta(rows), [rows]);
   const chips = useMemo(() => scopeChips(state), [state]);
 
@@ -234,35 +271,53 @@ export function Sidebar(): JSX.Element {
   // The tab stop follows whatever took focus, however it took it: a click, a
   // Tab into the list, or the arrow keys above.
   const onRowFocus = useCallback((rowId: string): void => {
+    domFocusedRow.current = rowId;
     setActiveRowId(rowId);
+  }, []);
+
+  /**
+   * Focus leaving a row. Only a row still in the document counts: a row torn
+   * out from under the focus is the case the effect below repairs, and taking
+   * its unmount for the user having moved on would turn the repair off exactly
+   * when it is needed.
+   */
+  const onRowBlur = useCallback((rowId: string, element: HTMLElement): void => {
+    if (!element.isConnected) return;
+    if (domFocusedRow.current === rowId) domFocusedRow.current = undefined;
   }, []);
 
   useEffect(() => {
     focusedRow.current = focusedRowId;
-    const wanted = pendingFocus.current;
-    if (wanted === undefined) return;
-    // A row that never comes back — its session was filtered away and then
-    // removed — would otherwise leave this armed forever, so the first row
-    // stands in once the list has rows again.
-    const element = rowElements.current.get(wanted) ?? rowElements.current.get(treeRows[0]?.id ?? '');
-    if (element === undefined) return;
-    pendingFocus.current = undefined;
-    element.focus();
+    const active = document.activeElement;
+    // Focus is going spare when nothing but the document itself holds it.
+    const looseFocus = active === null || active === document.body || active === document.documentElement;
+    const pending = pendingFocus.current;
+    if (pending !== undefined) {
+      // The field it was armed from still holds the keyboard on the render
+      // that closes the search, so that counts as spare too.
+      if ((!looseFocus && active !== searchInput.current) || Date.now() - pending.armedAt > PENDING_FOCUS_TTL_MS) {
+        // The user has put focus somewhere of their own since, or the rows it
+        // named never came back. Either way the moment it belonged to is over.
+        pendingFocus.current = undefined;
+        return;
+      }
+      // A row that never comes back — its session was filtered away and then
+      // removed — falls back to the first row once the list has rows again.
+      const element =
+        rowElements.current.get(pending.rowId ?? '') ??
+        rowElements.current.get(treeRows[0]?.id ?? '');
+      if (element === undefined) return;
+      pendingFocus.current = undefined;
+      element.focus();
+      return;
+    }
+    // The row that held the keyboard has left the document. The tab stop has
+    // already moved to whichever row stands in its place, so the focus follows
+    // it there rather than sitting on the body with the arrow keys dead.
+    const lost = domFocusedRow.current;
+    if (lost === undefined || !looseFocus || rowElements.current.has(lost)) return;
+    rowElements.current.get(focusedRowId ?? '')?.focus();
   });
-
-  /**
-   * Dismiss the search and put focus back where it came from. Focus lives in
-   * the field while it is open, and closing it without handing focus back
-   * would drop the keyboard on the document body.
-   */
-  const closeSearch = useCallback((): void => {
-    // The rows the search narrowed the list to are about to be replaced by the
-    // whole list again, so the row to focus may not exist yet. The effect
-    // below picks it up once it does.
-    pendingFocus.current = searchReturn.current ?? focusedRow.current;
-    setSearchOpen(false);
-    setQuery('');
-  }, []);
 
   /** The id of the row that currently holds focus, if a row does. */
   const focusedElementRow = useCallback((): string | undefined => {
@@ -273,15 +328,49 @@ export function Sidebar(): JSX.Element {
     return undefined;
   }, []);
 
+  /**
+   * Dismiss the search and put focus back on the list. Focus lives in the field
+   * while it is open, and closing it without handing focus back would drop the
+   * keyboard on the document body.
+   */
+  const closeSearch = useCallback((): void => {
+    // Focus goes to the row that is current now, not the one that was current
+    // when the field opened: the list moved under the search, and the row the
+    // user is looking at when they dismiss it is the row on screen. The one
+    // the search opened from only stands in when the filtered list has no rows
+    // to be on.
+    const target = focusedElementRow() ?? focusedRow.current ?? searchReturn.current;
+    // The rows the search narrowed the list to are about to be replaced by the
+    // whole list again, so the row to focus may not exist yet. The effect
+    // above picks it up once it does.
+    pendingFocus.current = { rowId: target, armedAt: Date.now() };
+    setSearchOpen(false);
+    setQuery('');
+  }, [focusedElementRow]);
+
   const onTreeKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLElement>): void => {
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.ctrlKey || event.metaKey) return;
       // Which row the keystroke is about is answered by what actually holds
       // focus, falling back to the tab stop for a key pressed on the tree
       // itself. The two agree except in the moment after focus moved and
       // before the re-render that records it.
       const index = treeRows.findIndex((row) => row.id === (focusedElementRow() ?? focusedRowId));
       const row = index === -1 ? undefined : treeRows[index];
+      if (event.altKey) {
+        // Pinning is a native context-menu item, and a context menu is not
+        // always reachable from a keyboard, so the focused row answers a
+        // shortcut of its own for the same round trip. Every other Alt
+        // combination belongs to VS Code, and a group row has no pin.
+        if (event.code !== PIN_KEY_CODE || row?.kind !== 'session') return;
+        event.preventDefault();
+        sidebarVscodeApi().postMessage({
+          type: 'setPinned',
+          sessionId: row.sessionId,
+          pinned: !row.pinned,
+        });
+        return;
+      }
       const move = (target: number): void => {
         const next = treeRows[Math.max(0, Math.min(treeRows.length - 1, target))];
         event.preventDefault();
@@ -328,19 +417,6 @@ export function Sidebar(): JSX.Element {
         default:
           break;
       }
-      // Pinning is a native context-menu item, and a context menu is not
-      // always reachable from a keyboard, so the focused row answers a
-      // shortcut of its own for the same round trip.
-      if (event.key === 'P' && event.shiftKey) {
-        if (row?.kind !== 'session') return;
-        event.preventDefault();
-        sidebarVscodeApi().postMessage({
-          type: 'setPinned',
-          sessionId: row.sessionId,
-          pinned: !row.pinned,
-        });
-        return;
-      }
       // Type-to-search, standing in for the native tree's type-to-filter: a
       // printable character opens the search field and starts it off, so the
       // keyboard never has to reach the field by itself.
@@ -381,14 +457,26 @@ export function Sidebar(): JSX.Element {
         onOpenSearch={openSearch}
         onChooseScope={chooseScope}
       />
-      <ul
-        className="sidebar-rows"
-        role="tree"
-        aria-label={TREE_LABEL}
-        aria-keyshortcuts={TREE_KEY_SHORTCUTS}
-        onKeyDown={onTreeKeyDown}
-      >
-        {renderItems(rows).map((item) => {
+      {/* The empty state and the "nothing matched" note sit outside the tree.
+          They are not rows — a tree item they are not, and a role="none" list
+          item inside a role="tree" is content an assistive technology may drop
+          entirely, which is exactly the reader who most needs to be told why
+          the list is empty. A status region says it instead, and says it again
+          whenever it changes. */}
+      {messages.length === 0 ? null : (
+        <div className="sidebar-messages" role="status">
+          {messages.map((message) => (
+            <div className="sidebar-message" key={message.id}>
+              <span className="sidebar-message-text">{message.text}</span>
+              {message.hint === undefined ? null : (
+                <span className="sidebar-message-hint">{message.hint}</span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      <ul className="sidebar-rows" role="tree" aria-label={TREE_LABEL} onKeyDown={onTreeKeyDown}>
+        {renderItems(treeRows).map((item) => {
           if (item.kind === 'sessions') {
             return (
               <li className="sidebar-session-block" key={item.id} role="none">
@@ -403,6 +491,7 @@ export function Sidebar(): JSX.Element {
                         onOpen={open}
                         onRef={registerRow}
                         onFocusRow={onRowFocus}
+                        onBlurRow={onRowBlur}
                       />
                     </li>
                   ))}
@@ -410,26 +499,17 @@ export function Sidebar(): JSX.Element {
               </li>
             );
           }
-          if (item.row.kind === 'group') {
-            return (
-              <li key={item.row.id} role="none">
-                <GroupRow
-                  row={item.row}
-                  meta={meta.get(item.row.id)}
-                  focused={item.row.id === focusedRowId}
-                  onToggle={toggle}
-                  onRef={registerRow}
-                  onFocusRow={onRowFocus}
-                />
-              </li>
-            );
-          }
           return (
-            <li key={item.row.id} className="sidebar-message" role="none">
-              <span className="sidebar-message-text">{item.row.text}</span>
-              {item.row.hint === undefined ? null : (
-                <span className="sidebar-message-hint">{item.row.hint}</span>
-              )}
+            <li key={item.row.id} role="none">
+              <GroupRow
+                row={item.row}
+                meta={meta.get(item.row.id)}
+                focused={item.row.id === focusedRowId}
+                onToggle={toggle}
+                onRef={registerRow}
+                onFocusRow={onRowFocus}
+                onBlurRow={onRowBlur}
+              />
             </li>
           );
         })}
@@ -525,8 +605,8 @@ function SidebarHeader({
 }
 
 /**
- * One rendered item per element of the list: a group or message row on its own,
- * and every unbroken run of session rows collected into one block.
+ * One rendered item per element of the tree: a group row on its own, and every
+ * unbroken run of session rows collected into one block.
  *
  * The block is what mock 4a insets and rules off — an expanded project's
  * sessions sit in a padded band between the header above them and whatever
@@ -534,9 +614,9 @@ function SidebarHeader({
  */
 type SidebarRenderItem =
   | { kind: 'sessions'; id: string; rows: SidebarSessionRow[] }
-  | { kind: 'row'; row: Exclude<SidebarRow, SidebarSessionRow> };
+  | { kind: 'row'; row: SidebarGroupRow };
 
-function renderItems(rows: readonly SidebarRow[]): SidebarRenderItem[] {
+function renderItems(rows: readonly SidebarTreeRow[]): SidebarRenderItem[] {
   const items: SidebarRenderItem[] = [];
   for (const row of rows) {
     if (row.kind !== 'session') {
@@ -560,6 +640,9 @@ interface TreeItemProps {
   onRef: (rowId: string, element: HTMLElement | null) => void;
   /** Hands the tree's tab stop to whichever row took focus. */
   onFocusRow: (rowId: string) => void;
+  /** Reports focus leaving the row, so a row torn out under it can be told
+      apart from the user moving on of their own accord. */
+  onBlurRow: (rowId: string, element: HTMLElement) => void;
 }
 
 function GroupRow({
@@ -569,6 +652,7 @@ function GroupRow({
   onToggle,
   onRef,
   onFocusRow,
+  onBlurRow,
 }: {
   row: SidebarGroupRow;
   onToggle: (groupId: string) => void;
@@ -587,6 +671,7 @@ function GroupRow({
       aria-setsize={meta?.setsize}
       aria-expanded={row.collapsible ? !row.collapsed : undefined}
       onFocus={() => onFocusRow(row.id)}
+      onBlur={(event) => onBlurRow(row.id, event.currentTarget)}
       onClick={() => {
         if (row.collapsible) onToggle(row.id);
       }}
@@ -634,6 +719,7 @@ function SessionRow({
   onOpen,
   onRef,
   onFocusRow,
+  onBlurRow,
 }: {
   row: SidebarSessionRow;
   selected: boolean;
@@ -655,7 +741,9 @@ function SessionRow({
       aria-posinset={meta?.posinset}
       aria-setsize={meta?.setsize}
       aria-selected={selected}
+      aria-keyshortcuts={PIN_KEY_SHORTCUT}
       onFocus={() => onFocusRow(row.id)}
+      onBlur={(event) => onBlurRow(row.id, event.currentTarget)}
       onClick={() => onOpen(row.sessionId)}
     >
       {/* Delegated work is nested in stage 4; today the gutter says whether a

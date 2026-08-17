@@ -9,7 +9,12 @@ import type { AgentProvider, Session } from '@vsagent/protocol';
 import { ChatPanels } from './chat-panel.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
 import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-diff.js';
-import { SIDEBAR_VIEW_ID, SidebarViewProvider, rowCommandTarget } from './sidebar-view.js';
+import {
+  SIDEBAR_VIEW_ID,
+  SidebarViewProvider,
+  resolveRowSession,
+  rowCommandTarget,
+} from './sidebar-view.js';
 import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from './tree.js';
 
 /** globalState key: map of absolute repo root path -> worktree preference. */
@@ -307,9 +312,7 @@ export function activate(context: vscode.ExtensionContext): void {
       if (projectPath === undefined) return Promise.resolve();
       return createSession(projectPath);
     }),
-    vscode.commands.registerCommand('vsagent.searchSessions', () => {
-      sessionsView.focusSearch();
-    }),
+    vscode.commands.registerCommand('vsagent.searchSessions', () => sessionsView.focusSearch()),
     vscode.commands.registerCommand('vsagent.refreshSessions', () => void refresh()),
     vscode.commands.registerCommand('vsagent.recentActivity', async () => {
       if (client === undefined || !client.connected) {
@@ -329,12 +332,14 @@ export function activate(context: vscode.ExtensionContext): void {
       panels.attachSelectionToChat();
     }),
     vscode.commands.registerCommand('vsagent.revealTranscript', async (argument: unknown) => {
-      const { sessionId } = rowCommandTarget(argument);
-      const session = sessionId === undefined ? undefined : sessionsView.getSession(sessionId);
-      if (session?.transcriptPath !== undefined) {
-        const doc = await vscode.workspace.openTextDocument(session.transcriptPath);
-        await vscode.window.showTextDocument(doc, { preview: true });
+      const session = resolveRowSession(sessionsView, argument);
+      if (session === undefined) return;
+      if (session.transcriptPath === undefined) {
+        void vscode.window.showWarningMessage('vsagent: this session has no transcript on disk');
+        return;
       }
+      const doc = await vscode.workspace.openTextDocument(session.transcriptPath);
+      await vscode.window.showTextDocument(doc, { preview: true });
     }),
     vscode.commands.registerCommand('vsagent.copySessionId', (argument: unknown) => {
       const { sessionId } = rowCommandTarget(argument);
@@ -346,10 +351,10 @@ export function activate(context: vscode.ExtensionContext): void {
       await showWorktreesQuickPick(client, projectPath, refresh);
     }),
     vscode.commands.registerCommand('vsagent.worktreeMerge', async (argument: unknown) => {
-      const { sessionId } = rowCommandTarget(argument);
-      const session = sessionId === undefined ? undefined : sessionsView.getSession(sessionId);
       if (client === undefined || !client.connected) return;
-      if (session?.repoRootPath === undefined || session.gitBranch === undefined || session.gitBranch === '') {
+      const session = resolveRowSession(sessionsView, argument);
+      if (session === undefined) return;
+      if (session.repoRootPath === undefined || session.gitBranch === undefined || session.gitBranch === '') {
         void vscode.window.showWarningMessage(
           'vsagent: this session has no worktree branch to merge',
         );
@@ -359,10 +364,10 @@ export function activate(context: vscode.ExtensionContext): void {
       if (merged) void refresh();
     }),
     vscode.commands.registerCommand('vsagent.worktreeRemove', async (argument: unknown) => {
-      const { sessionId } = rowCommandTarget(argument);
-      const session = sessionId === undefined ? undefined : sessionsView.getSession(sessionId);
       if (client === undefined || !client.connected) return;
-      if (session?.repoRootPath === undefined || session.worktreePath === undefined) {
+      const session = resolveRowSession(sessionsView, argument);
+      if (session === undefined) return;
+      if (session.repoRootPath === undefined || session.worktreePath === undefined) {
         void vscode.window.showWarningMessage('vsagent: this session has no worktree to remove');
         return;
       }

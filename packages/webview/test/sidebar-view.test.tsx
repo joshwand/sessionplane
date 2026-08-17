@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '@vsagent/protocol';
 
-import { Sidebar } from '../src/sidebar/Sidebar.js';
+import { PENDING_FOCUS_TTL_MS, Sidebar } from '../src/sidebar/Sidebar.js';
 import type { SidebarHostMessage, SidebarViewMessage } from '../src/sidebar/bridge.js';
 
 const posted: SidebarViewMessage[] = [];
@@ -389,6 +389,42 @@ describe('Sidebar empty state', () => {
     expect(screen.queryByText('No agent sessions yet.')).toBeNull();
     expect(screen.getByText(/hidden by the Active filter/)).toBeDefined();
   });
+
+  it('says why the list is empty outside the tree, where a reader will hear it', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [] });
+
+    // A role="none" list item inside a role="tree" is content an assistive
+    // technology may drop entirely, which is exactly the reader who most needs
+    // to be told why there is nothing to read.
+    const message = screen.getByText('No agent sessions yet.');
+    const treeElement = document.querySelector('[role="tree"]');
+    expect(treeElement?.contains(message)).toBe(false);
+    const status = document.querySelector('[role="status"]');
+    expect(status).not.toBeNull();
+    expect(status?.contains(message)).toBe(true);
+    expect(status?.textContent).toContain('Run "vsagent: New Session" to start one.');
+  });
+
+  it('says a search matched nothing outside the tree too', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    fireEvent.click(document.querySelector('.sidebar-search-open') as HTMLElement);
+    fireEvent.change(document.querySelector('.sidebar-search-input') as HTMLInputElement, {
+      target: { value: 'nothing like this' },
+    });
+
+    const message = screen.getByText('No sessions match that search.');
+    expect(document.querySelector('[role="tree"]')?.contains(message)).toBe(false);
+    expect(document.querySelector('[role="status"]')?.contains(message)).toBe(true);
+  });
+
+  it('keeps the connecting and reconnecting states out of the tree as well', () => {
+    render(<Sidebar />);
+    const connecting = screen.getByText('Connecting to daemon…');
+    expect(document.querySelector('[role="tree"]')?.contains(connecting)).toBe(false);
+    expect(document.querySelector('[role="status"]')?.contains(connecting)).toBe(true);
+  });
 });
 
 describe('Sidebar list structure', () => {
@@ -580,6 +616,26 @@ function press(key: string, init: Partial<KeyboardEventInit> = {}): void {
 }
 
 /**
+ * The pin shortcut as a keyboard actually delivers it. It is matched by key
+ * code rather than by the character produced, because Alt on macOS produces a
+ * different character for every letter.
+ */
+const PIN_KEY_INIT = { key: 'p', code: 'KeyP', altKey: true };
+
+/** Sends the pin shortcut to an element, handing back the event it built. */
+function pinKeyEvent(target: Element): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...PIN_KEY_INIT });
+  act(() => {
+    target.dispatchEvent(event);
+  });
+  return event;
+}
+
+function pressPin(): void {
+  press(PIN_KEY_INIT.key, PIN_KEY_INIT);
+}
+
+/**
  * Three sessions in two projects, each a minute apart so the order the rows
  * come out in is the fixture's rather than whatever the clock did between two
  * calls to Date.now(): alpha holds a then b, and beta holds c.
@@ -712,7 +768,7 @@ describe('Sidebar keyboard navigation', () => {
     renderTwoProjects();
     posted.length = 0;
     press('ArrowDown');
-    press('P', { shiftKey: true });
+    pressPin();
     expect(posted).toEqual([{ type: 'setPinned', sessionId: 'a', pinned: true }]);
 
     // The host answers with the pins it stored, and the row asks for the
@@ -720,13 +776,49 @@ describe('Sidebar keyboard navigation', () => {
     push({ type: 'pinned', sessionIds: ['a'] });
     posted.length = 0;
     row('a').focus();
-    press('P', { shiftKey: true });
+    pressPin();
     expect(posted).toEqual([{ type: 'setPinned', sessionId: 'a', pinned: false }]);
+  });
+
+  it('announces the pin shortcut on the rows that have a pin, and nowhere else', () => {
+    renderTwoProjects();
+    // aria-keyshortcuts states the shortcuts of the element carrying it, so it
+    // names the pin and not the arrow keys, which belong to the tree pattern
+    // and are not shortcuts at all.
+    expect(tree().hasAttribute('aria-keyshortcuts')).toBe(false);
+    expect(row('a').getAttribute('aria-keyshortcuts')).toBe('Alt+P');
+    expect(groupRow('alpha').hasAttribute('aria-keyshortcuts')).toBe(false);
+  });
+
+  it('leaves a capital P to the search, which every other printable key opens', () => {
+    renderTwoProjects();
+    posted.length = 0;
+    press('ArrowDown');
+    // A bare printable key belongs to type-to-search, so a session whose title
+    // starts with a capital P is reachable by typing it.
+    press('P', { shiftKey: true });
+    expect(posted).toEqual([]);
+    const input = document.querySelector('.sidebar-search-input') as HTMLInputElement;
+    expect(input).not.toBeNull();
+    expect(input.value).toBe('P');
+  });
+
+  it('claims the pin shortcut only on a session row, leaving a group row to VS Code', () => {
+    renderTwoProjects();
+    posted.length = 0;
+    // Focus is on the alpha group row, which has no pin. The keystroke is not
+    // claimed at all rather than swallowed as a silent no-op.
+    const event = pinKeyEvent(treeItems()[0]);
+    expect(posted).toEqual([]);
+    expect(event.defaultPrevented).toBe(false);
   });
 
   it('leaves modified keystrokes to VS Code', () => {
     renderTwoProjects();
     press('ArrowDown', { ctrlKey: true });
+    expect(document.activeElement).toBe(treeItems()[0]);
+    // Alt belongs to VS Code too, apart from the one combination the rows claim.
+    press('ArrowDown', { altKey: true, code: 'ArrowDown' });
     expect(document.activeElement).toBe(treeItems()[0]);
   });
 });
@@ -780,6 +872,101 @@ describe('Sidebar search', () => {
     expect(document.activeElement).toBe(row('a'));
     // The list is whole again, not still filtered by what was typed.
     expect(screen.queryByText('session b')).not.toBeNull();
+  });
+
+  it('restores focus to the row current when Escape is pressed, not when search opened', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    treeItems()[0].focus();
+    press('ArrowDown');
+    expect(document.activeElement).toBe(row('a'));
+
+    // The search opens from row a and then filters row a away, so the list
+    // moved under the field: the tab stop is on beta's group row by the time
+    // Escape arrives. Focus belongs on the row the filtered list is actually
+    // sitting on, not on the one the field was opened from, which the user has
+    // not been able to see since they started typing.
+    press('c');
+    const input = document.querySelector('.sidebar-search-input') as HTMLInputElement;
+    expect(input.value).toBe('c');
+    expect(screen.queryByText('session a')).toBeNull();
+    // The view hands the field the keyboard on a microtask, which a synchronous
+    // act() does not drain, so the test puts focus where a browser would have.
+    act(() => {
+      input.focus();
+    });
+    const beta = groupRow('beta');
+
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(document.querySelector('.sidebar-search-input')).toBeNull();
+    expect(document.activeElement).toBe(beta);
+    expect(document.activeElement).not.toBe(row('a'));
+  });
+});
+
+describe('Sidebar focus recovery', () => {
+  it('follows the focus to a standing row when the focused one is removed', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    treeItems()[0].focus();
+    press('ArrowDown');
+    expect(document.activeElement).toBe(row('a'));
+
+    // The host says that session is gone. Its row unmounts under the focus,
+    // which fires no event of any kind: without the repair the keyboard lands
+    // on the document body and the arrow keys go dead.
+    push({ type: 'sessionRemoved', sessionId: 'a' });
+    expect(document.activeElement).not.toBe(document.body);
+    expect(treeItems()).toContain(document.activeElement);
+  });
+
+  it('recovers focus when a scope change filters the focused row away', () => {
+    render(<Sidebar />);
+    push({ type: 'workspaceRoots', roots: ['/repos/beta'] });
+    push({ type: 'sessions', sessions: ordered() });
+    row('a').focus();
+
+    push({ type: 'scope', scope: 'workspace' });
+    expect(screen.queryByText('session a')).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(treeItems()).toContain(document.activeElement);
+  });
+
+  it('gives up a queued restore once the user has put focus somewhere themselves', () => {
+    render(<Sidebar />);
+    // With no rows to restore to, the queued restore from closing the search
+    // stays armed waiting for a list.
+    push({ type: 'status', text: 'Reconnecting to daemon…' });
+    fireEvent.click(document.querySelector('.sidebar-search-open') as HTMLElement);
+    const input = document.querySelector('.sidebar-search-input') as HTMLInputElement;
+    fireEvent.keyDown(input, { key: 'Escape' });
+
+    // The user moves on. The list coming back later must not pull the keyboard
+    // out of wherever they put it.
+    const button = document.querySelector('.sidebar-search-open') as HTMLElement;
+    act(() => {
+      button.focus();
+    });
+    push({ type: 'sessions', sessions: ordered() });
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('expires a queued restore whose rows never came back', () => {
+    vi.useFakeTimers();
+    render(<Sidebar />);
+    push({ type: 'status', text: 'Reconnecting to daemon…' });
+    fireEvent.click(document.querySelector('.sidebar-search-open') as HTMLElement);
+    const input = document.querySelector('.sidebar-search-input') as HTMLInputElement;
+    fireEvent.keyDown(input, { key: 'Escape' });
+
+    // Long enough that the moment the restore belonged to is over. A list
+    // arriving now is the daemon reconnecting, not the search closing, and
+    // taking focus for it would be an unprompted grab.
+    act(() => {
+      vi.advanceTimersByTime(PENDING_FOCUS_TTL_MS + 1);
+    });
+    push({ type: 'sessions', sessions: ordered() });
+    expect(document.activeElement).toBe(document.body);
   });
 });
 

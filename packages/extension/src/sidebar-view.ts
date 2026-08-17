@@ -20,8 +20,22 @@ import { webviewHtml } from './webview-html.js';
 
 export const SIDEBAR_VIEW_ID = 'vsagent.sessions';
 
+/**
+ * The command VS Code contributes for every contributed view, which resolves
+ * the view if it has not been opened yet and reveals it. Asking for the search
+ * field of a view that is closed has to go through this first: a webview that
+ * was never resolved has nothing to post to.
+ */
+export const SIDEBAR_FOCUS_COMMAND = `${SIDEBAR_VIEW_ID}.focus`;
+
 /** Status text the view shows before the daemon has answered. */
 export const CONNECTING_STATUS = 'Connecting to daemon…';
+
+/**
+ * What a row command says when the session its row named is no longer one the
+ * sidebar holds — removed by the daemon, or dropped when the connection did.
+ */
+export const SESSION_GONE_MESSAGE = 'vsagent: that session is no longer in the list';
 
 /**
  * workspaceState key holding the scope chip the user last chose. Scope is a
@@ -58,6 +72,12 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   private scope: SessionScope;
   /** Folders open in the window, re-read whenever the workspace changes. */
   private roots: string[] = workspaceRoots();
+  /**
+   * A search request that arrived with no view to post it to. The reveal that
+   * follows resolves the view, and its handshake is where the request is
+   * finally delivered.
+   */
+  private searchOnHandshake = false;
   private readonly hostSubscriptions: vscode.Disposable[] = [];
 
   constructor(
@@ -157,14 +177,42 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     return this.sessions.find((s) => s.sessionId === sessionId);
   }
 
-  /** Reveal the view's search field, from the title-bar search button. */
-  focusSearch(): void {
+  /**
+   * Reveal the view's search field, from the title-bar search button or the
+   * command palette. The command is palette-visible, so it is reachable with
+   * the sidebar closed: a message posted then would go to a view that does not
+   * exist, so the view is revealed first and the request rides the handshake
+   * the freshly resolved view opens with.
+   */
+  async focusSearch(): Promise<void> {
+    if (this.view === undefined) {
+      this.searchOnHandshake = true;
+      try {
+        await vscode.commands.executeCommand(SIDEBAR_FOCUS_COMMAND);
+      } catch (error) {
+        this.searchOnHandshake = false;
+        throw error;
+      }
+      return;
+    }
+    // Already resolved but possibly hidden behind another view or a collapsed
+    // activity bar. show() takes focus, which is where the typing goes.
+    this.view.show(false);
     this.post({ type: 'focusSearch' });
   }
 
+  /**
+   * Put a status in place of the list. The status stands in for the whole list
+   * in the view, and the states it reports — reconnecting, no daemon bundle —
+   * are exactly the ones where what the host is holding stopped describing
+   * anything, so the sessions go with it. The badge is recounted from the
+   * emptied list rather than left asserting a number nothing backs.
+   */
   setMessage(text: string): void {
     this.status = text;
+    this.sessions = [];
     this.post({ type: 'status', text });
+    this.showBadge();
   }
 
   /**
@@ -220,6 +268,10 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     this.post({ type: 'scope', scope: this.scope });
     if (this.status !== undefined) this.post({ type: 'status', text: this.status });
     else this.post({ type: 'sessions', sessions: this.sessions });
+    if (this.searchOnHandshake) {
+      this.searchOnHandshake = false;
+      this.post({ type: 'focusSearch' });
+    }
   }
 
   private post(message: SidebarHostMessage): void {
@@ -263,6 +315,25 @@ export function rowCommandTarget(argument: unknown): RowCommandTarget {
     sessionId: typeof sessionId === 'string' ? sessionId : undefined,
     projectPath: typeof projectPath === 'string' ? projectPath : undefined,
   };
+}
+
+/**
+ * The session a row command was invoked on, or nothing plus a word about why.
+ *
+ * A row can name a session the host is no longer holding: the daemon removed
+ * it, or the connection dropped and took the list with it. Every command that
+ * looks one up reports that miss the same way, rather than each falling
+ * through to its own feature's complaint — "no worktree branch to merge" for a
+ * session that simply is not there any more says the wrong thing.
+ */
+export function resolveRowSession(
+  view: Pick<SidebarViewProvider, 'getSession'>,
+  argument: unknown,
+): Session | undefined {
+  const { sessionId } = rowCommandTarget(argument);
+  const session = sessionId === undefined ? undefined : view.getSession(sessionId);
+  if (session === undefined) void vscode.window.showWarningMessage(SESSION_GONE_MESSAGE);
+  return session;
 }
 
 /** Absolute paths of the open workspace folders. */
