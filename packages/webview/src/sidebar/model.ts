@@ -1,14 +1,19 @@
-// Sidebar view state: what the host has pushed, and the flat row list the view
-// renders from it. Both halves are pure so they can be tested without a DOM.
-// The grouping, scope and archive rules come from @vsagent/protocol's
-// session-view module, shared with the extension host's native tree.
+// Sidebar view state, and the row list the view renders from it. Both halves
+// are pure so they can be tested without a DOM. The grouping, scope and
+// archive rules come from @vsagent/protocol's session-view module, shared with
+// the extension host's native tree; what lives here is the shape mock 4a asks
+// for — a group row with a count pill over session rows of up to three lines.
 
 import {
+  ARCHIVED_GROUP_ID,
   DEFAULT_SCOPE,
-  DESCRIPTION_SEPARATOR,
   buildSessionTree,
+  formatDiffStat,
+  hasTaskRows,
+  isWorktreeSession,
+  needsYouRollup,
   otherProjectDescription,
-  projectDescription,
+  pathBasename,
   relativeTime,
   type Session,
   type SessionScope,
@@ -64,43 +69,179 @@ export function applySidebarMessage(
 }
 
 /**
- * A row of the rendered list. Stage 1 renders these flat: group and project
- * headers are rows of their own rather than containers, and task rows are not
- * rendered yet.
+ * The state a session row is drawn in: which dot, which status colour, which
+ * title weight. Derived from the session's status, with `activity.kind` as the
+ * tie-breaker for a session whose status the daemon could not read.
  */
-export type SidebarRow =
-  | { kind: 'heading'; id: string; label: string; description: string }
-  | {
-      kind: 'session';
-      id: string;
-      sessionId: string;
-      title: string;
-      description: string;
-      pinned: boolean;
-    }
-  | { kind: 'message'; id: string; text: string };
+export type SessionRowState = 'running' | 'needs-you' | 'done' | 'failed' | 'idle' | 'unknown';
 
-const STATUS_WORDS: Record<SessionStatus, string> = {
+const STATUS_ROW_STATES: Record<SessionStatus, SessionRowState> = {
   running: 'running',
-  'needs-input': 'needs you',
+  'needs-input': 'needs-you',
   idle: 'idle',
   done: 'done',
   error: 'failed',
+  unknown: 'unknown',
+};
+
+/**
+ * `activity.kind` read as a row state, for a session whose own status says
+ * nothing. The daemon writes the kind alongside the sentence it composed, so a
+ * session it could still describe is not drawn as a blank one.
+ */
+const ACTIVITY_ROW_STATES: Record<NonNullable<Session['activity']>['kind'], SessionRowState> = {
+  running: 'running',
+  'needs-input': 'needs-you',
+  result: 'done',
+  idle: 'idle',
+};
+
+const ROW_STATE_WORDS: Record<SessionRowState, string> = {
+  running: 'running',
+  'needs-you': 'needs you',
+  done: 'done',
+  failed: 'failed',
+  idle: 'idle',
   unknown: '',
 };
 
-/** The one meta line a stage-1 row carries: state, then how long ago. */
-export function sessionRowDescription(session: Session, now: number = Date.now()): string {
-  return [STATUS_WORDS[session.status], relativeTime(session.lastActivityAt, now)]
-    .filter((part) => part !== '')
-    .join(DESCRIPTION_SEPARATOR);
+/** Which row state a session draws in. */
+export function sessionRowState(session: Session): SessionRowState {
+  const fromStatus = STATUS_ROW_STATES[session.status];
+  if (fromStatus !== 'unknown') return fromStatus;
+  const kind = session.activity?.kind;
+  return kind === undefined ? 'unknown' : ACTIVITY_ROW_STATES[kind];
 }
+
+/** The status word the meta line opens with; empty when there is nothing to say. */
+export function sessionStatusWord(session: Session): string {
+  return ROW_STATE_WORDS[sessionRowState(session)];
+}
+
+/**
+ * The third line of a session row, or undefined for a row that has only two.
+ *
+ * A session waiting on the user says what it is waiting for, in prose; a
+ * session mid-turn says what it is doing, which is usually a path and renders
+ * in monospace with its head truncated. A settled session says nothing: the
+ * mock's done and idle rows are two lines, and repeating the last thing a
+ * finished session did would make every archived row three lines tall.
+ */
+export interface SessionActivityLine {
+  text: string;
+  /** Prose reads in the UI face; a path reads in monospace, truncated head-first. */
+  style: 'needs-you' | 'path';
+}
+
+export function sessionActivityLine(session: Session): SessionActivityLine | undefined {
+  const state = sessionRowState(session);
+  if (state === 'needs-you') {
+    const text = session.activity?.summary ?? session.needs;
+    return text === undefined || text.trim() === '' ? undefined : { text, style: 'needs-you' };
+  }
+  if (state !== 'running') return undefined;
+  const text = session.activity?.summary;
+  return text === undefined || text.trim() === '' ? undefined : { text, style: 'path' };
+}
+
+/**
+ * Trailing segments of the meta line, after the status word and the branch
+ * chip: the worktree label and the diff stat. Both when both apply — a
+ * worktree session that changed files has two facts worth carrying, and the
+ * row has the width for them at this size.
+ */
+export function sessionMetaTrailing(session: Session): string[] {
+  const parts: string[] = [];
+  if (isWorktreeSession(session)) {
+    const label = pathBasename(session.worktreePath ?? '');
+    parts.push(label === '' || label === session.gitBranch ? 'worktree' : `worktree ${label}`);
+  }
+  const diff = formatDiffStat(session.diffStat);
+  if (diff !== undefined) parts.push(diff);
+  return parts;
+}
+
+/** A session row: the three-line row of mock 4a, as data. */
+export interface SidebarSessionRow {
+  kind: 'session';
+  id: string;
+  /** The group row this one sits under, for collapsing and for row ids. */
+  groupId: string;
+  sessionId: string;
+  title: string;
+  state: SessionRowState;
+  statusWord: string;
+  /** Relative time, right-aligned on line 1. */
+  time: string;
+  branch: string | undefined;
+  trailing: string[];
+  activity: SessionActivityLine | undefined;
+  pinned: boolean;
+  /** True when the session has delegated work the twisty stands for. */
+  hasChildren: boolean;
+}
+
+/** A group row: project header, standalone group, or hidden-project footer. */
+export interface SidebarGroupRow {
+  kind: 'group';
+  id: string;
+  label: string;
+  /**
+   * Which chrome the row draws in: a project header carries a folder glyph and
+   * a path, the archived bucket is the same glyph drained of hue, and the
+   * pinned group and hidden-project footers carry neither.
+   */
+  variant: 'project' | 'pinned' | 'archived' | 'other';
+  /** The monospace line beside the name: a project path or an attention rollup. */
+  subtext: string | undefined;
+  /** True when the subtext is an attention rollup rather than a path. */
+  subtextIsRollup: boolean;
+  /** The number in the right-aligned pill. */
+  count: number;
+  collapsed: boolean;
+  /** False for a footer row, which has no sessions of its own to reveal. */
+  collapsible: boolean;
+}
+
+export type SidebarRow =
+  | SidebarGroupRow
+  | SidebarSessionRow
+  | { kind: 'message'; id: string; text: string };
+
+/**
+ * The archived bucket's label. The native tree calls the same group
+ * "Auto-archived", naming the rule; mock 4a calls it "Archived", naming the
+ * place, and the sidebar is the mock's.
+ */
+const ARCHIVED_LABEL = 'Archived';
+
+/** Groups the view starts with open. The archive stays shut until asked for. */
+function defaultExpanded(groupId: string): boolean {
+  return groupId !== `group:${ARCHIVED_GROUP_ID}`;
+}
+
+/**
+ * Whether each group is open. A group the user has not touched is absent, and
+ * falls back to the default for its kind, so a newly arrived project opens
+ * without the view having to seed anything.
+ */
+export type GroupExpansion = ReadonlyMap<string, boolean>;
+
+export function isGroupCollapsed(groupId: string, expansion: GroupExpansion): boolean {
+  return !(expansion.get(groupId) ?? defaultExpanded(groupId));
+}
+
+const NO_EXPANSION: GroupExpansion = new Map();
 
 /**
  * The rows to render for a state. A status message stands in for the whole
  * list, matching what the native tree did with its message row.
  */
-export function sidebarRows(state: SidebarState, now: number = Date.now()): SidebarRow[] {
+export function sidebarRows(
+  state: SidebarState,
+  now: number = Date.now(),
+  expansion: GroupExpansion = NO_EXPANSION,
+): SidebarRow[] {
   if (state.status !== undefined) {
     return [{ kind: 'message', id: 'status', text: state.status }];
   }
@@ -110,47 +251,87 @@ export function sidebarRows(state: SidebarState, now: number = Date.now()): Side
     scope: state.scope,
     workspaceRoots: state.workspaceRoots,
     now,
+    // Mock 4a groups by project, and the project groups already arrive
+    // most-recently-active first, which is the recency the Today group was
+    // there to serve. Keeping it would only list today's sessions twice.
+    includeTodayGroup: false,
   });
   const pinned = new Set(state.pinnedSessionIds);
   const rows: SidebarRow[] = [];
+
+  const pushGroup = (group: Omit<SidebarGroupRow, 'kind' | 'collapsed'>): boolean => {
+    const collapsed = group.collapsible && isGroupCollapsed(group.id, expansion);
+    rows.push({ kind: 'group', collapsed, ...group });
+    return !collapsed;
+  };
+
   const pushSessions = (groupId: string, sessions: readonly Session[]): void => {
     for (const session of sessions) {
       rows.push({
         kind: 'session',
         id: `${groupId}/${session.sessionId}`,
+        groupId,
         sessionId: session.sessionId,
         title: session.title,
-        description: sessionRowDescription(session, now),
+        state: sessionRowState(session),
+        statusWord: sessionStatusWord(session),
+        time: relativeTime(session.lastActivityAt, now),
+        branch: session.gitBranch === '' ? undefined : session.gitBranch,
+        trailing: sessionMetaTrailing(session),
+        activity: sessionActivityLine(session),
         pinned: pinned.has(session.sessionId),
+        hasChildren: hasTaskRows(session),
       });
     }
   };
+
   for (const node of nodes) {
     switch (node.kind) {
-      case 'group':
-        rows.push({
-          kind: 'heading',
-          id: `group:${node.id}`,
-          label: node.label,
-          description: node.description,
+      case 'group': {
+        const id = `group:${node.id}`;
+        const archived = node.id === ARCHIVED_GROUP_ID;
+        const open = pushGroup({
+          id,
+          label: archived ? ARCHIVED_LABEL : node.label,
+          variant: archived ? 'archived' : 'pinned',
+          subtext: undefined,
+          subtextIsRollup: false,
+          count: node.sessions.length,
+          collapsible: true,
         });
-        pushSessions(node.id, node.sessions);
+        if (open) pushSessions(node.id, node.sessions);
         break;
-      case 'project':
-        rows.push({
-          kind: 'heading',
-          id: `project:${node.project.rootPath}`,
+      }
+      case 'project': {
+        const id = `project:${node.project.rootPath}`;
+        const collapsed = isGroupCollapsed(id, expansion);
+        // A collapsed group hides whatever is waiting behind it, so it trades
+        // its path for the count of what wants the user.
+        const rollup = collapsed ? needsYouRollup(node.needsYouCount) : undefined;
+        const open = pushGroup({
+          id,
           label: node.project.name,
-          description: projectDescription(node),
+          variant: 'project',
+          subtext: rollup ?? node.project.rootPath,
+          subtextIsRollup: rollup !== undefined,
+          count: node.sessions.length,
+          collapsible: true,
         });
-        pushSessions(node.project.rootPath, node.sessions);
+        if (open) pushSessions(node.project.rootPath, node.sessions);
         break;
+      }
       case 'other-project':
-        rows.push({
-          kind: 'heading',
+        // A footer row has nothing to expand: its sessions are the ones the
+        // scope filter is holding back, so the row states the count and the
+        // attention behind it rather than offering to open.
+        pushGroup({
           id: `other:${node.project.rootPath}`,
           label: node.project.name,
-          description: otherProjectDescription(node),
+          variant: 'other',
+          subtext: otherProjectDescription(node),
+          subtextIsRollup: node.needsYouCount > 0,
+          count: node.hiddenCount,
+          collapsible: false,
         });
         break;
       case 'message':

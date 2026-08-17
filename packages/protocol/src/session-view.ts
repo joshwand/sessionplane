@@ -50,6 +50,22 @@ export const DESCRIPTION_SEPARATOR = ' · ';
 
 export const ELLIPSIS = '…';
 
+/**
+ * Minus sign for a diff stat (U+2212), matching the design mock's "+312 −44".
+ * A hyphen-minus is narrower than the plus it pairs with, so columns of counts
+ * fail to line up in the monospace meta line the stat renders in.
+ */
+export const MINUS_SIGN = '−';
+
+/** "+312 −44", or undefined when the session changed nothing worth saying. */
+export function formatDiffStat(
+  diffStat: { added: number; removed: number } | undefined,
+): string | undefined {
+  if (diffStat === undefined) return undefined;
+  if (diffStat.added === 0 && diffStat.removed === 0) return undefined;
+  return `+${diffStat.added} ${MINUS_SIGN}${diffStat.removed}`;
+}
+
 // ---------------------------------------------------------------------------
 // Path helpers, standing in for node:path's basename and sep. A webview bundle
 // has no node builtins, and the renderer's own platform is not necessarily the
@@ -150,6 +166,8 @@ export type TreeNode =
       sessions: Session[];
       /** Sessions of this project that are running, waiting on input, or live-idle. */
       activeCount: number;
+      /** Sessions of this project waiting on the user, for the collapsed-group rollup. */
+      needsYouCount: number;
     }
   | {
       kind: 'group';
@@ -396,6 +414,16 @@ export interface BuildTreeOptions {
   scope: SessionScope;
   workspaceRoots: readonly string[];
   now?: number;
+  /**
+   * Whether to emit the Today shortcut group above the project groups.
+   *
+   * The native tree shows it; the webview sidebar does not. Mock 4a groups
+   * purely by project, and the project groups already come back
+   * most-recently-active first, which is the recency Today was there to
+   * serve — so in the sidebar Today only listed a session twice. Defaults to
+   * on so the tree's shape is unchanged.
+   */
+  includeTodayGroup?: boolean;
 }
 
 /**
@@ -422,7 +450,10 @@ export function buildSessionTree(options: BuildTreeOptions): TreeNode[] {
   const rest = visible.filter((s) => !pinnedIds.has(s.sessionId));
   const archived = rest.filter((s) => shouldAutoArchive(s, now));
   const live = rest.filter((s) => !shouldAutoArchive(s, now));
-  const today = live.filter((s) => isSameDay(s.lastActivityAt, now));
+  const today =
+    options.includeTodayGroup === false
+      ? []
+      : live.filter((s) => isSameDay(s.lastActivityAt, now));
 
   const nodes: TreeNode[] = [];
   if (pinned.length > 0) {
@@ -451,6 +482,7 @@ export function buildSessionTree(options: BuildTreeOptions): TreeNode[] {
       project: group.project,
       sessions: group.sessions,
       activeCount: countActive(group.sessions),
+      needsYouCount: countNeedsYou(group.sessions),
     });
   }
   if (archived.length > 0) {
@@ -502,8 +534,18 @@ export function otherProjectDescription(node: {
   partlyShown?: boolean;
 }): string {
   const parts = [`${node.hiddenCount}${node.partlyShown === true ? ' more' : ''} hidden`];
-  if (node.needsYouCount > 0) parts.push(`${node.needsYouCount} need you`);
+  const rollup = needsYouRollup(node.needsYouCount);
+  if (rollup !== undefined) parts.push(rollup);
   return parts.join(DESCRIPTION_SEPARATOR);
+}
+
+/**
+ * "1 needs you" / "2 need you": the attention rollup a collapsed group carries
+ * so work waiting behind it is still visible. Undefined when nothing waits.
+ */
+export function needsYouRollup(count: number): string | undefined {
+  if (count <= 0) return undefined;
+  return `${count} need${count === 1 ? 's' : ''} you`;
 }
 
 /** Description for a project header row. */

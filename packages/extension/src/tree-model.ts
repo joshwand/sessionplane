@@ -11,6 +11,7 @@ import {
   flattenText,
   formatTaskElapsed,
   isWorktreeSession,
+  MINUS_SIGN,
   pathBasename,
   plural,
   relativeTime,
@@ -71,13 +72,6 @@ const ACTIVITY_MAX_CHARS = 54;
 
 /** The activity sentence is never squeezed below this before other cuts apply. */
 const ACTIVITY_MIN_CHARS = 20;
-
-/**
- * Minus sign for the diff stat (U+2212), matching the design mock's "+312 −44".
- * The extension owns the diff numbers on a session row: it is the side that has
- * to drop them when the line runs over budget.
- */
-const MINUS_SIGN = '−';
 
 /** How often the view re-renders itself so elapsed times keep advancing. */
 export const TREE_REFRESH_INTERVAL_MS = 30_000;

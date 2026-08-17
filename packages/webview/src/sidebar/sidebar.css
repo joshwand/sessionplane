@@ -1,16 +1,24 @@
+@import '../tokens.css';
+
 /*
- * Stage-1 sidebar styling: only what a list needs to be legible inside the
- * view. The mock's surfaces, dots, pills and typography arrive with the token
- * layer in stage 2.
+ * Sessions sidebar, mock 4a. Structure only lives here; every colour comes
+ * from the shared token layer, so the sidebar follows the user's theme the
+ * same way the chat panel does. Sizes are absolute px from the mock, matching
+ * the panel's convention: the scale is tight enough that half a pixel
+ * separates the title line from the meta line.
  */
+
+* {
+  box-sizing: border-box;
+}
 
 body {
   margin: 0;
   padding: 0;
-  color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
-  background: var(--vscode-sideBar-background);
-  font-family: var(--vscode-font-family);
-  font-size: var(--vscode-font-size);
+  color: var(--va-text);
+  background: var(--va-surface-chrome);
+  font-family: var(--va-font-ui);
+  font-size: 13px; /* mock 13px */
 }
 
 .sidebar-rows {
@@ -19,23 +27,118 @@ body {
   list-style: none;
 }
 
-.sidebar-heading {
+/* --------------------------------------------------------------------------
+ * Group rows: project headers, the pinned group, the archive bucket, and the
+ * footers for projects the scope filter is holding back.
+ * ----------------------------------------------------------------------- */
+
+.sidebar-group {
   display: flex;
-  gap: 6px;
-  padding: 4px 8px;
-  font-weight: 600;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  border-bottom: 1px solid var(--va-sidebar-divider);
+  background: var(--va-sidebar-group-bg);
+  color: inherit;
+  font: inherit;
+  text-align: left;
 }
 
-.sidebar-heading-count {
-  color: var(--vscode-descriptionForeground);
+button.sidebar-group {
+  cursor: pointer;
+}
+
+button.sidebar-group:hover {
+  background: var(--va-list-hover-bg);
+}
+
+button.sidebar-group:focus-visible {
+  outline: 1px solid var(--va-border-focus);
+  outline-offset: -1px;
+}
+
+/* The buckets that close the list are divided from each other by the minor
+   rule rather than the major one, so the run of them reads as one block. */
+.sidebar-group.is-archived,
+.sidebar-group.is-other {
+  border-bottom-color: var(--va-sidebar-divider-minor);
+}
+
+.sidebar-group-name {
+  font: var(--va-font-group-name);
+  color: var(--va-text-strong);
+  white-space: nowrap;
+}
+
+/* The archive is a place to look in, not a place work is happening: its name
+   drops a weight and a contrast step. */
+.sidebar-group.is-archived .sidebar-group-name {
+  font: var(--va-font-group-name-muted);
+  color: var(--va-text-muted);
+}
+
+.sidebar-group-subtext {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--va-font-mono-meta);
+  color: var(--va-text-muted); /* mock #7a7a7a */
+}
+
+/* The count of what is waiting behind a closed group speaks with the same
+   voice as the status word on a row that is waiting. */
+.sidebar-group-subtext.is-rollup {
+  color: var(--va-status-needs-you-text);
+}
+
+.sidebar-count-pill {
+  margin-left: auto;
+  flex: none;
+  padding: 3px 7px;
+  border-radius: var(--va-radius-count-pill);
+  background: var(--va-pill-bg);
+  color: var(--va-pill-fg);
+  font: var(--va-font-mono-small);
+}
+
+.sidebar-folder {
+  flex: none;
+  width: var(--va-folder-size);
+  height: var(--va-folder-size);
+  fill: var(--va-folder-fill);
+  stroke: var(--va-folder-stroke);
+}
+
+.sidebar-folder.is-muted {
+  fill: var(--va-folder-fill-muted);
+  stroke: var(--va-folder-stroke-muted);
+}
+
+/* --------------------------------------------------------------------------
+ * Session rows: three lines at most, and the twisty gutter every row reserves
+ * so the titles line up whether or not a row has work nested under it.
+ * ----------------------------------------------------------------------- */
+
+.sidebar-twisty {
+  flex: none;
+  width: var(--va-twisty-size);
+  font-size: var(--va-twisty-size);
+  color: var(--va-twisty);
 }
 
 .sidebar-session {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
-  padding: 3px 8px 3px 16px;
+  padding: 8px 12px 9px 10px;
   border: none;
+  /* The accent bar is the same width on every row, transparent until the row
+     has something to say with it, so selecting a row moves nothing. */
+  border-left: var(--va-sidebar-accent-width) solid transparent;
   background: none;
   color: inherit;
   font: inherit;
@@ -44,7 +147,81 @@ body {
 }
 
 .sidebar-session:hover {
-  background: var(--vscode-list-hoverBackground);
+  background: var(--va-list-hover-bg);
+}
+
+.sidebar-session:focus-visible {
+  outline: 1px solid var(--va-border-focus);
+  outline-offset: -1px;
+}
+
+.sidebar-session.is-selected {
+  border-left-color: var(--va-sidebar-selected-accent);
+  background: var(--va-sidebar-selected-bg);
+}
+
+/* A row waiting on the user carries its own accent whether or not it is the
+   selected one, so attention is visible without having to be looked for. */
+.sidebar-session.is-needs-you {
+  border-left-color: var(--va-sidebar-needs-you-accent);
+}
+
+.sidebar-session .sidebar-twisty {
+  margin-top: 3px;
+}
+
+/* A leaf's placeholder marks the gutter without offering to open anything. */
+.sidebar-twisty.is-leaf {
+  color: var(--va-twisty-leaf);
+}
+
+.sidebar-dot {
+  flex: none;
+  width: var(--va-dot-lg);
+  height: var(--va-dot-lg);
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--va-dot-running);
+}
+
+.sidebar-dot[data-state='running'] {
+  background: var(--va-dot-running);
+  animation: va-pulse 1.6s ease-in-out infinite;
+}
+
+.sidebar-dot[data-state='done'] {
+  background: var(--va-dot-done);
+}
+
+.sidebar-dot[data-state='failed'] {
+  background: var(--va-dot-failed);
+}
+
+/* Waiting reads as a different shape, not only a different colour. */
+.sidebar-dot[data-state='needs-you'] {
+  border-radius: var(--va-radius-dot-square);
+  background: var(--va-dot-needs-you);
+}
+
+/* Nothing is happening, so the dot is an outline with nothing in it. */
+.sidebar-dot[data-state='idle'],
+.sidebar-dot[data-state='unknown'] {
+  border: var(--va-dot-ring-width) solid var(--va-dot-idle-border);
+  background: none;
+}
+
+.sidebar-session-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sidebar-session-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
 }
 
 .sidebar-session-title {
@@ -53,13 +230,138 @@ body {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  font: var(--va-font-row-title);
+  color: var(--va-text-muted);
+}
+
+/* Title weight and contrast track the state: a session doing something now
+   reads first, a finished one recedes, an idle one recedes further. */
+.sidebar-session.is-running .sidebar-session-title,
+.sidebar-session.is-needs-you .sidebar-session-title {
+  font-weight: var(--va-font-row-title-weight-live);
+  color: var(--va-text-strong);
+}
+
+.sidebar-session.is-done .sidebar-session-title,
+.sidebar-session.is-failed .sidebar-session-title {
+  color: var(--va-text);
+}
+
+.sidebar-session-time {
+  flex: none;
+  font: var(--va-font-mono-small);
+  color: var(--va-text-muted); /* mock #7a7a7a */
 }
 
 .sidebar-session-meta {
-  color: var(--vscode-descriptionForeground);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font: var(--va-font-mono-small);
+  color: var(--va-text-muted);
+}
+
+.sidebar-status-word {
+  flex: none;
+  color: var(--va-status-idle-text);
+}
+
+.sidebar-session.is-running .sidebar-status-word {
+  color: var(--va-status-running-text);
+}
+
+.sidebar-session.is-done .sidebar-status-word {
+  color: var(--va-status-done-text);
+}
+
+.sidebar-session.is-needs-you .sidebar-status-word {
+  color: var(--va-status-needs-you-text);
+}
+
+.sidebar-session.is-failed .sidebar-status-word {
+  color: var(--va-status-failed-text);
+}
+
+.sidebar-branch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--va-branch-text);
+}
+
+.sidebar-branch-glyph {
+  flex: none;
+  width: var(--va-branch-glyph-size);
+  height: var(--va-branch-glyph-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+}
+
+.sidebar-meta-trailing {
+  flex: none;
+  color: var(--va-text-muted); /* mock #7a7a7a */
+}
+
+.sidebar-activity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font: var(--va-font-mono-activity);
+  color: var(--va-activity-text);
+}
+
+/* What a session is waiting for is prose, so it reads in the UI face and in
+   the colour the status word above it uses. */
+.sidebar-activity.is-needs-you {
+  font: var(--va-font-row-activity);
+  color: var(--va-status-needs-you-text);
+}
+
+.sidebar-activity-glyph {
+  flex: none;
+  color: var(--va-activity-icon);
+}
+
+.sidebar-activity-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The line under a running session is a path, and the end of a path is the
+   part that identifies it. Laying it out right-to-left puts the overflow at
+   the head, so a narrow view eats "packages/protocol/src/" and keeps
+   "decode.ts"; text-align:left keeps the visible text against the same edge
+   as everything above it. */
+.sidebar-activity.is-path .sidebar-activity-text {
+  direction: rtl;
+  text-align: left;
 }
 
 .sidebar-message {
-  padding: 6px 8px;
-  color: var(--vscode-descriptionForeground);
+  padding: 6px 12px;
+  color: var(--va-text-muted);
+}
+
+/* Motion off for a reader who asked for it. A media query carries no cascade
+   weight of its own, so at equal specificity the later rule wins: this block
+   sits last in the file and matches every element, and the !important keeps it
+   ahead of any animation declared elsewhere regardless of where that rule
+   lands. Keep it at the end of the file. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+  }
 }

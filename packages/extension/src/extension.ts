@@ -10,7 +10,7 @@ import { ChatPanels } from './chat-panel.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
 import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-diff.js';
 import { SIDEBAR_VIEW_ID, SidebarViewProvider } from './sidebar-view.js';
-import { SCOPE_LABELS, SESSION_SCOPES, createRefreshTicker, type SessionScope } from './tree.js';
+import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from './tree.js';
 
 /** globalState key: map of absolute repo root path -> worktree preference. */
 const WORKTREE_PREF_KEY = 'vsagent.worktreePreferences';
@@ -146,16 +146,12 @@ export function activate(context: vscode.ExtensionContext): void {
   const viewRegistration = vscode.window.registerWebviewViewProvider(SIDEBAR_VIEW_ID, sessionsView, {
     webviewOptions: { retainContextWhenHidden: true },
   });
-  // Rows carry elapsed times ("waiting 4m", "3h"), and the daemon only speaks
-  // when something happens, so a parked session would otherwise keep showing
-  // the age it had when it parked. Re-pushing what is already in hand costs
-  // nothing on the wire; a hidden view skips even that. The view's own
-  // catch-up render on becoming visible is wired where it is resolved.
-  const ticker = createRefreshTicker(() => {
-    if (!sessionsView.visible) return;
-    sessionsView.refreshView();
-  });
-  context.subscriptions.push(viewRegistration, sessionsView, output, ticker);
+  // No refresh ticker here. Rows carry elapsed times ("waiting 4m", "3h") and
+  // the daemon only speaks when something happens, so something has to move
+  // the clock; the webview view reads its own clock on a timer of its own,
+  // which the native tree could not do. The host still re-pushes when the view
+  // becomes visible again, wired where the view is resolved.
+  context.subscriptions.push(viewRegistration, sessionsView, output);
 
   const daemonScriptPath = findDaemonScript(context);
   if (daemonScriptPath === undefined) {

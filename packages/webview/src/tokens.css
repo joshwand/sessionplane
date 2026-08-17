@@ -1,0 +1,270 @@
+/* Design tokens shared by both webviews the extension hosts: the chat panel
+   (style.css) and the sessions sidebar (sidebar/sidebar.css). Every colour
+   either one draws is decided here and nowhere else; their rules reference
+   --va-* only. Both stylesheets @import this file, so each bundle carries its
+   own copy of the block and neither depends on the other's load order.
+
+   Uses VS Code theme variables throughout so light/dark/high-contrast all
+   work. The trailing comment on each line is the value the source mock used,
+   so switching to the mock's literal palette is an edit to this block alone.
+
+   The tinted lanes and the faint text tier are built with color-mix against a
+   theme surface rather than stated as flat colours, so they stay a wash of one
+   hue over whatever background the active theme supplies. */
+
+:root {
+  /* Ceiling on the whole dock, so however tall its contents get, the transcript
+     keeps the rest of the panel and the composer can never be pushed out of
+     view. The parts of the dock that can grow shrink within this budget
+     instead of each carrying its own viewport-relative cap, which used to sum
+     past the height of the panel. */
+  --dock-max-height: 75%;
+
+  /* Raw accent hues. The semantic tokens below are expressed in terms of
+     these, so a palette swap touches one group rather than every mix. */
+  --va-accent-blue: var(--vscode-charts-blue);
+  --va-accent-green: var(--vscode-charts-green);
+  --va-accent-yellow: var(--vscode-charts-yellow);
+  --va-accent-red: var(--vscode-charts-red);
+  --va-accent-purple: var(--vscode-charts-purple);
+  --va-accent-orange: var(--vscode-charts-orange);
+
+  /* Surfaces */
+  --va-surface-base: var(--vscode-editor-background); /* mock #1f1f1f */
+  --va-surface-chrome: var(--vscode-sideBar-background, var(--vscode-editor-background)); /* mock #181818 */
+  --va-surface-raised: var(--vscode-editorWidget-background); /* mock #2a2a2a */
+  --va-surface-sunken: var(--vscode-textCodeBlock-background); /* mock #1c1c1c */
+  --va-surface-inset: var(--vscode-input-background); /* mock #232323 */
+
+  /* Borders */
+  --va-border: var(--vscode-panel-border); /* mock #2b2b2b */
+  /* Same source as --va-border, but with the transparent fallback the
+     settings panel relied on pre-conversion: an unset panel-border becomes
+     an invisible 1px border rather than a dropped declaration that shifts
+     layout. */
+  --va-settings-panel-border: var(--vscode-panel-border, transparent);
+  --va-border-strong: var(--vscode-widget-border, var(--vscode-panel-border)); /* mock #3a3a3a */
+  --va-border-focus: var(--vscode-focusBorder);
+  --va-popover-border: var(--vscode-editorWidget-border, var(--vscode-panel-border));
+  --va-button-border: var(--vscode-button-border, transparent);
+  --va-input-border: var(--vscode-input-border, transparent);
+  --va-dropdown-border: var(--vscode-dropdown-border, transparent);
+
+  /* Text tiers. The mock steps one hue down through descending contrast, so
+     the faintest tier is mixed off the muted foreground rather than being a
+     grey of its own that would fight a light theme. */
+  --va-text-strong: var(--vscode-foreground); /* mock #e8e8e8 / #dedede */
+  --va-text: var(--vscode-editor-foreground, var(--vscode-foreground)); /* mock #cccccc / #d4d4d4 */
+  --va-text-muted: var(--vscode-descriptionForeground); /* mock #9d9d9d / #8f8f8f */
+  /* The mock-faithful mix only clears AA contrast on dark themes (descriptionForeground
+     sits far enough from the background there). On light and high-contrast themes
+     descriptionForeground already sits near the contrast floor, so mixing it toward
+     transparent drops below 4.5:1; default to the full muted tier and only take the
+     faint mix under body.vscode-dark (see body-class overrides below). */
+  --va-text-faint: var(--va-text-muted); /* mock #6f6f6f on dark; falls back to muted elsewhere */
+  --va-text-disabled: var(--vscode-disabledForeground);
+
+  /* Delegated / subagent lane (blue-grey) */
+  --va-delegated-bg: color-mix(in srgb, var(--va-accent-blue) 8%, var(--va-surface-base)); /* mock #212a31 */
+  --va-delegated-bg-footer: color-mix(in srgb, var(--va-accent-blue) 5%, var(--va-surface-base)); /* mock #1e262c */
+  --va-delegated-border: color-mix(in srgb, var(--va-accent-blue) 22%, var(--va-surface-base)); /* mock #33414d */
+  --va-delegated-border-inner: color-mix(in srgb, var(--va-accent-blue) 15%, var(--va-surface-base)); /* mock #2f3a44 */
+  --va-delegated-label: color-mix(in srgb, var(--va-accent-blue) 55%, var(--va-text-strong)); /* mock #8fb4d8 */
+  --va-delegated-badge-bg: color-mix(in srgb, var(--va-accent-blue) 12%, var(--va-surface-base)); /* mock #243039 */
+  --va-delegated-action: var(--vscode-textLink-foreground); /* mock #7f9ab5 */
+  --va-running: var(--va-accent-blue); /* mock #6f9fd8 */
+
+  /* Blocking / attention lane (amber) */
+  --va-blocking-bg: color-mix(in srgb, var(--va-accent-yellow) 9%, var(--va-surface-base)); /* mock #282318 */
+  --va-blocking-border: color-mix(in srgb, var(--va-accent-yellow) 45%, var(--va-surface-base)); /* mock #8a7440 */
+  --va-blocking-label: var(--va-accent-yellow); /* mock #c9a95e */
+  /* The label as text. charts-yellow reads at roughly 3:1 on a light theme's
+     background, under the AA floor for the 9.5px eyebrow it labels, so the
+     default carries enough of the foreground to clear it and only dark themes
+     take the accent neat (see the body-class overrides below). */
+  --va-blocking-label-text: color-mix(in srgb, var(--va-accent-yellow) 55%, var(--va-text-strong));
+  --va-blocking-text: color-mix(in srgb, var(--va-accent-yellow) 35%, var(--va-text-strong)); /* mock #e0cf9e */
+  /* Text on the amber fill. The fill is the accent at full strength in every
+     theme, so its label is a fixed near-black rather than a theme colour that
+     could resolve to something the fill swallows. */
+  --va-blocking-fill-fg: #241f12; /* mock #241f12 */
+
+  /* Diff and status */
+  --va-add: var(--vscode-gitDecoration-addedResourceForeground); /* mock #8fae8c */
+  --va-del: var(--vscode-gitDecoration-deletedResourceForeground); /* mock #c07272 */
+  /* diffEditor.insertedTextBackground/removedTextBackground are registered
+     with hcDark/hcLight: null, so in HC themes the --vscode-* var is unset;
+     fall back to a subtle mix of the corresponding foreground so add/del
+     lines keep a distinguishable background instead of losing it entirely. */
+  --va-add-line-bg: var(--vscode-diffEditor-insertedTextBackground, color-mix(in srgb, var(--va-add) 18%, transparent)); /* mock #1e2a20 */
+  --va-del-line-bg: var(--vscode-diffEditor-removedTextBackground, color-mix(in srgb, var(--va-del) 18%, transparent)); /* mock #2e1f1f */
+  --va-done: var(--va-accent-green); /* mock #8fae8c */
+
+  /* Actions */
+  --va-primary-bg: var(--vscode-button-background); /* mock #0078d4 */
+  --va-primary-fg: var(--vscode-button-foreground); /* mock #fff */
+  --va-secondary-bg: var(--vscode-button-secondaryBackground); /* mock #3a3a3a */
+  --va-secondary-fg: var(--vscode-button-secondaryForeground); /* mock #cccccc */
+  --va-danger-bg: color-mix(in srgb, var(--va-accent-red) 45%, var(--va-surface-raised)); /* mock #6f3535 */
+  --va-danger-fg: var(--vscode-foreground); /* mock #e8d6d6 */
+  --va-link: var(--vscode-textLink-foreground); /* mock #4daafc */
+
+  /* The turn-scoped stop reads as an alarm rather than as a tinted surface, so
+     it takes the accent at full strength with a fixed light label. */
+  --va-danger-solid-bg: var(--va-accent-red);
+  --va-danger-solid-fg: #fff;
+
+  /* User message bubble */
+  --va-bubble-bg: color-mix(in srgb, var(--va-accent-blue) 14%, var(--va-surface-raised)); /* mock #2a3946 */
+  --va-bubble-border: color-mix(in srgb, var(--va-accent-blue) 26%, var(--va-surface-raised)); /* mock #35485a */
+  /* --vscode-contrastBorder only exists in HC themes, so HC gets its mandated
+     outline and dark/light keep the tint. */
+  --va-bubble-border-effective: var(--vscode-contrastBorder, var(--va-bubble-border));
+  --va-bubble-fg: var(--vscode-foreground); /* mock #e2ebf3 */
+
+  /* Controls and lists. No mock equivalent; these keep the widget colours the
+     panel already used out of the rules. */
+  --va-input-bg: var(--vscode-input-background);
+  --va-input-fg: var(--vscode-input-foreground);
+  --va-dropdown-bg: var(--vscode-dropdown-background);
+  --va-dropdown-fg: var(--vscode-dropdown-foreground);
+  --va-badge-bg: var(--vscode-badge-background);
+  --va-badge-fg: var(--vscode-badge-foreground);
+  --va-list-hover-bg: var(--vscode-list-hoverBackground);
+  --va-selection-bg: var(--vscode-list-activeSelectionBackground);
+  --va-selection-fg: var(--vscode-list-activeSelectionForeground);
+  --va-error: var(--vscode-errorForeground);
+  --va-error-bg: var(--vscode-inputValidation-errorBackground);
+  --va-error-border: var(--vscode-inputValidation-errorBorder, var(--va-accent-red));
+  --va-shadow: rgba(0, 0, 0, 0.25);
+
+  /* Type. Two families only: UI for prose and chrome, monospace for every
+     path, metric, count, duration and code fragment. Sizes are absolute px
+     from the mock rather than scaled off --vscode-font-size, because the
+     scale is tight enough that a half-pixel separates body from row text. */
+  --va-font-ui: var(--vscode-font-family, system-ui);
+  --va-font-mono: var(--vscode-editor-font-family, ui-monospace, Menlo, monospace);
+
+  --va-font-title: 600 14px/1.2 var(--va-font-ui);
+  --va-font-body: 13.5px/1.65 var(--va-font-ui);
+  --va-font-body-bubble: 13.5px/1.6 var(--va-font-ui);
+  --va-font-row: 12.5px/1.3 var(--va-font-ui);
+  --va-font-control: 500 12px/1 var(--va-font-ui);
+  --va-font-mono-row: 12.5px/1.3 var(--va-font-mono);
+  --va-font-mono-meta: 11.5px/1 var(--va-font-mono);
+  --va-font-mono-small: 11px/1 var(--va-font-mono);
+  --va-font-eyebrow: 600 9.5px/1 var(--va-font-ui);
+  --va-eyebrow-tracking: 0.08em;
+
+  /* Geometry. The mock's dominant radius is 4px — chips, buttons and small
+     cards — with 5px for pill controls, 6px for cards and lanes, 8px for the
+     composer shell and 3px for the small type badges. */
+  --va-radius-badge: 3px; /* mock 3px */
+  --va-radius-chip: 4px; /* mock 4px */
+  --va-radius-pill: 5px; /* mock 5px */
+  --va-radius-card: 6px; /* mock 6px */
+  --va-radius-shell: 8px; /* mock 8px */
+
+  /* Live dots, biggest in the session header, smaller on a lane header and the
+     status line, smallest on a row inside a lane. */
+  --va-dot-lg: 8px;
+  --va-dot-md: 6px;
+  --va-dot-sm: 5px;
+
+  /* How tall a subagent's own scroll grows before it scrolls. */
+  --va-subagent-scroll-max: 300px;
+
+  /* ---------------------------------------------------------------------
+     Sessions sidebar (mock 4a). Same policy as everything above: theme
+     variables and mixes off the accent hues, with the mock's literal hex
+     recorded beside each line. The sidebar's own surface is the side bar's,
+     not the editor's, so its group rows and dividers key off the side bar
+     colours a theme supplies for exactly this chrome.
+     --------------------------------------------------------------------- */
+
+  /* Surfaces and dividers */
+  --va-sidebar-group-bg: var(--vscode-sideBarSectionHeader-background, var(--va-surface-sunken)); /* mock #1c1c1c */
+  --va-sidebar-divider: var(--vscode-sideBarSectionHeader-border, var(--va-border)); /* mock #2b2b2b */
+  /* The minor divider between two group rows: the major one, pulled most of
+     the way back toward the surface it sits on. */
+  --va-sidebar-divider-minor: color-mix(in srgb, var(--va-sidebar-divider) 55%, var(--va-sidebar-group-bg)); /* mock #232323 */
+
+  /* Selected session row: a wash of the delegated blue plus its accent bar,
+     the same lane colour the session view uses for delegated work. */
+  --va-sidebar-selected-bg: color-mix(in srgb, var(--va-accent-blue) 12%, var(--va-surface-chrome)); /* mock #222c34 */
+  --va-sidebar-selected-accent: color-mix(in srgb, var(--va-accent-blue) 60%, var(--va-surface-chrome)); /* mock #4f7ea8 */
+  /* A row waiting on the user takes the blocking lane's amber instead. */
+  --va-sidebar-needs-you-accent: color-mix(in srgb, var(--va-accent-yellow) 55%, var(--va-surface-chrome)); /* mock #9a7f43 */
+  --va-sidebar-accent-width: 2px; /* mock 2px */
+
+  /* Count pill on a group row */
+  --va-pill-bg: var(--va-surface-raised); /* mock #2a2a2a */
+  --va-pill-fg: var(--va-text-muted); /* mock #8a8a8a */
+  --va-radius-count-pill: 9px; /* mock 9px */
+
+  /* Status words on the meta line */
+  --va-status-running-text: var(--va-delegated-label); /* mock #8fb4d8 */
+  --va-status-done-text: color-mix(in srgb, var(--va-accent-green) 55%, var(--va-text-strong)); /* mock #8fae8c */
+  --va-status-needs-you-text: var(--va-blocking-label-text); /* mock #c9a95e */
+  --va-status-failed-text: var(--va-error); /* mock #f14c4c */
+  --va-status-idle-text: var(--va-text-faint); /* mock #6f6f6f */
+
+  /* Status dots. The idle dot is drawn as a ring, so it names a border rather
+     than a fill; the needs-you dot is a rounded square instead of a circle,
+     so it reads as different at a glance and not only as another colour. */
+  --va-dot-running: var(--va-running); /* mock #6f9fd8 */
+  --va-dot-done: var(--va-accent-green); /* mock #7fae7a */
+  --va-dot-idle-border: color-mix(in srgb, var(--va-text-muted) 75%, transparent); /* mock #5f5f5f */
+  --va-dot-needs-you: color-mix(in srgb, var(--va-accent-yellow) 80%, var(--va-text-muted)); /* mock #b8964e */
+  --va-dot-failed: var(--va-accent-red); /* mock #f14c4c */
+  --va-dot-ring-width: 1.5px; /* mock 1.5px */
+  --va-radius-dot-square: 2px; /* mock 2px */
+
+  /* Branch chip, activity line, twisty gutter, folder glyph */
+  --va-branch-text: color-mix(in srgb, var(--va-accent-blue) 35%, var(--va-text-muted)); /* mock #9fb4c8 */
+  --va-activity-text: var(--va-text-faint); /* mock #6f6f6f */
+  --va-activity-icon: color-mix(in srgb, var(--va-accent-blue) 45%, var(--va-text-faint)); /* mock #5f7f9f */
+  --va-twisty: var(--va-text-muted); /* mock #8a8a8a */
+  --va-twisty-leaf: var(--va-text-disabled); /* mock #4a4a4a */
+  --va-folder-fill: color-mix(in srgb, var(--va-accent-blue) 30%, var(--va-surface-chrome)); /* mock #3d556b */
+  --va-folder-stroke: color-mix(in srgb, var(--va-accent-blue) 55%, var(--va-text-muted)); /* mock #6b87a3 */
+  /* The archived bucket is the same glyph drained of hue. */
+  --va-folder-fill-muted: var(--va-surface-raised); /* mock #2e2e2e */
+  --va-folder-stroke-muted: color-mix(in srgb, var(--va-text-muted) 70%, transparent); /* mock #565656 */
+
+  /* Sidebar type. Titles track state through weight alone, so the row keeps
+     one size and only its emphasis moves. */
+  --va-font-row-title: 400 13px/1.35 var(--va-font-ui); /* mock 400/500 13px/1.35 */
+  --va-font-row-title-weight-live: 500; /* mock 500 */
+  --va-font-group-name: 600 12.5px/1 var(--va-font-ui); /* mock 600 12.5px/1 */
+  --va-font-group-name-muted: 500 12.5px/1 var(--va-font-ui); /* mock 500 12.5px/1 */
+  --va-font-mono-activity: 11.5px/1.4 var(--va-font-mono); /* mock 11.5px/1.4 */
+  --va-font-row-activity: 11.5px/1.4 var(--va-font-ui); /* mock 11.5px/1.4 */
+  --va-twisty-size: 10px; /* mock 10px */
+  --va-folder-size: 15px; /* mock 15px */
+  --va-branch-glyph-size: 10px; /* mock 10px */
+}
+
+/* VS Code marks the host with one of these classes on body. Only dark themes
+   sit far enough from descriptionForeground's own contrast floor for the
+   mock's faint mix to stay AA-legible; light and high-contrast (and any
+   unclassed host) keep the safe --va-text-muted default set in :root. */
+body.vscode-dark {
+  --va-text-faint: color-mix(in srgb, var(--va-text-muted) 65%, transparent); /* mock #6f6f6f */
+  --va-blocking-label-text: var(--va-accent-yellow); /* mock #c9a95e */
+}
+
+/* One animation, used wherever something is live. */
+@keyframes va-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.va-pulse {
+  animation: va-pulse 1.6s ease-in-out infinite;
+}

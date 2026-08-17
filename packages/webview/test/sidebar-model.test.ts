@@ -1,7 +1,8 @@
-// Sidebar view state and the flat row list it renders: how host pushes fold
-// into the state, and how the shared shaping rules come out as rows. The
-// grouping rules themselves are covered against @vsagent/protocol elsewhere;
-// what is tested here is the sidebar's own reduction and flattening.
+// Sidebar view state and the row list it renders: how host pushes fold into
+// the state, and how the shared shaping rules come out as the group and
+// session rows mock 4a asks for. The grouping rules themselves are covered
+// against @vsagent/protocol elsewhere; what is tested here is the sidebar's
+// own reduction, flattening and row shaping.
 
 import { describe, expect, it } from 'vitest';
 
@@ -10,8 +11,13 @@ import type { Session, SidebarHostMessage } from '@vsagent/protocol';
 import {
   applySidebarMessage,
   initialSidebarState,
-  sessionRowDescription,
+  sessionActivityLine,
+  sessionMetaTrailing,
+  sessionRowState,
+  sessionStatusWord,
   sidebarRows,
+  type SidebarGroupRow,
+  type SidebarSessionRow,
   type SidebarState,
 } from '../src/sidebar/model.js';
 
@@ -23,7 +29,7 @@ function iso(msAgo: number): string {
   return new Date(NOW - msAgo).toISOString();
 }
 
-/** Old enough that the Today group does not also list it. */
+/** Days old, which is the age the auto-archive rule also wants to see. */
 function older(sessionId: string, overrides: Partial<Session> = {}): Session {
   return session(sessionId, { lastActivityAt: iso(3 * DAY_MS), ...overrides });
 }
@@ -42,8 +48,27 @@ function session(sessionId: string, overrides: Partial<Session> = {}): Session {
   };
 }
 
+/** A session the auto-archive heuristic takes: trivial, unchanged, and old. */
+function archivable(sessionId: string): Session {
+  return session(sessionId, {
+    status: 'done',
+    turnCount: 1,
+    assistantTurnCount: 1,
+    diffStat: { added: 0, removed: 0, files: 0 },
+    lastActivityAt: iso(4 * DAY_MS),
+  });
+}
+
 function state(overrides: Partial<SidebarState> = {}): SidebarState {
   return { ...initialSidebarState, status: undefined, ...overrides };
+}
+
+function groups(rows: readonly ReturnType<typeof sidebarRows>[number][]): SidebarGroupRow[] {
+  return rows.filter((r): r is SidebarGroupRow => r.kind === 'group');
+}
+
+function sessions(rows: readonly ReturnType<typeof sidebarRows>[number][]): SidebarSessionRow[] {
+  return rows.filter((r): r is SidebarSessionRow => r.kind === 'session');
 }
 
 describe('applySidebarMessage', () => {
@@ -95,11 +120,13 @@ describe('applySidebarMessage', () => {
   });
 
   it('returns a fresh state object for every message, even one that changes nothing', () => {
-    // The relative times in the rows advance because the host re-pushes the
-    // same list on a timer. Nothing about that push differs from the last one,
-    // so the only thing that makes the view re-render is a new state object:
-    // useReducer bails out on an identical reference, and Sidebar's
-    // useMemo([state]) recomputes the rows only when the reference changes.
+    // The view re-renders on a new state object and on nothing else: useReducer
+    // bails out on an identical reference, and Sidebar's useMemo recomputes the
+    // rows only when one of its inputs changes. The elapsed times no longer
+    // depend on this — the view reads its own clock now, rather than the host
+    // re-pushing the list on a timer — but the host still re-pushes what it
+    // already holds when the view becomes visible again, and that push has to
+    // land even though nothing about it differs from the last one.
     const before = state({
       sessions: [session('a')],
       pinnedSessionIds: ['a'],
@@ -140,30 +167,189 @@ describe('applySidebarMessage', () => {
   });
 });
 
-describe('sessionRowDescription', () => {
-  it('reads the status word, then how long ago', () => {
-    expect(sessionRowDescription(session('a', { status: 'needs-input' }), NOW)).toBe(
-      'needs you · 5m',
-    );
-    expect(sessionRowDescription(session('a', { status: 'error' }), NOW)).toBe('failed · 5m');
+describe('session row state', () => {
+  it('reads the row state and its status word off the session status', () => {
+    expect(sessionRowState(session('a', { status: 'running' }))).toBe('running');
+    expect(sessionStatusWord(session('a', { status: 'needs-input' }))).toBe('needs you');
+    expect(sessionStatusWord(session('a', { status: 'done' }))).toBe('done');
+    expect(sessionStatusWord(session('a', { status: 'error' }))).toBe('failed');
+    expect(sessionStatusWord(session('a', { status: 'idle' }))).toBe('idle');
   });
 
-  it('drops the status word for a session whose status is unknown', () => {
-    expect(sessionRowDescription(session('a', { status: 'unknown' }), NOW)).toBe('5m');
+  it('falls back to activity.kind when the status itself says nothing', () => {
+    const unknown = session('a', { status: 'unknown' });
+    expect(sessionRowState(unknown)).toBe('unknown');
+    expect(sessionStatusWord(unknown)).toBe('');
+
+    const described = session('a', {
+      status: 'unknown',
+      activity: { summary: 'editing src/a.ts', kind: 'running' },
+    });
+    expect(sessionRowState(described)).toBe('running');
+    expect(sessionStatusWord(described)).toBe('running');
+    expect(sessionRowState(session('a', { status: 'unknown', activity: { summary: 'x', kind: 'result' } }))).toBe(
+      'done',
+    );
+  });
+
+  it('lets the session status win over an activity kind that disagrees', () => {
+    const settled = session('a', {
+      status: 'done',
+      activity: { summary: 'editing src/a.ts', kind: 'running' },
+    });
+    expect(sessionRowState(settled)).toBe('done');
+  });
+});
+
+describe('sessionActivityLine', () => {
+  it('gives a running session its path line, truncated head-first when drawn', () => {
+    const line = sessionActivityLine(
+      session('a', { activity: { summary: 'editing packages/protocol/src/decode.ts', kind: 'running' } }),
+    );
+    expect(line).toEqual({ text: 'editing packages/protocol/src/decode.ts', style: 'path' });
+  });
+
+  it('gives a waiting session what it is waiting for, as prose', () => {
+    const line = sessionActivityLine(
+      session('a', {
+        status: 'needs-input',
+        activity: { summary: 'approve 3 file edits · waiting 4m', kind: 'needs-input' },
+      }),
+    );
+    expect(line).toEqual({ text: 'approve 3 file edits · waiting 4m', style: 'needs-you' });
+  });
+
+  it('falls back to the blocking need when the daemon composed no sentence', () => {
+    const line = sessionActivityLine(session('a', { status: 'needs-input', needs: 'approve edit' }));
+    expect(line).toEqual({ text: 'approve edit', style: 'needs-you' });
+  });
+
+  it('leaves settled sessions two lines tall', () => {
+    expect(sessionActivityLine(session('a', { status: 'done' }))).toBeUndefined();
+    expect(sessionActivityLine(session('a', { status: 'idle' }))).toBeUndefined();
+    expect(sessionActivityLine(session('a', { status: 'running' }))).toBeUndefined();
+  });
+});
+
+describe('sessionMetaTrailing', () => {
+  it('says worktree, naming it when the name adds something', () => {
+    expect(
+      sessionMetaTrailing(
+        session('a', { worktreePath: '/repos/wt/rpc-2', repoRootPath: '/repos/alpha' }),
+      ),
+    ).toEqual(['worktree rpc-2']);
+    expect(
+      sessionMetaTrailing(
+        session('a', {
+          worktreePath: '/repos/wt/rpc-2',
+          repoRootPath: '/repos/alpha',
+          gitBranch: 'rpc-2',
+        }),
+      ),
+    ).toEqual(['worktree']);
+  });
+
+  it('renders the diff stat with a typographic minus, and drops an empty one', () => {
+    expect(sessionMetaTrailing(session('a', { diffStat: { added: 312, removed: 44, files: 7 } }))).toEqual([
+      '+312 −44',
+    ]);
+    expect(
+      sessionMetaTrailing(session('a', { diffStat: { added: 0, removed: 0, files: 0 } })),
+    ).toEqual([]);
+  });
+
+  it('carries both facts when a worktree session also changed files', () => {
+    expect(
+      sessionMetaTrailing(
+        session('a', {
+          worktreePath: '/repos/wt/rpc-2',
+          repoRootPath: '/repos/alpha',
+          gitBranch: 'rpc-2',
+          diffStat: { added: 12, removed: 3, files: 2 },
+        }),
+      ),
+    ).toEqual(['worktree', '+12 −3']);
   });
 });
 
 describe('sidebarRows', () => {
-  it('renders a project heading followed by its sessions', () => {
+  it('renders a project group over its sessions, with a path and a count pill', () => {
     const rows = sidebarRows(state({ sessions: [older('a'), older('b')] }), NOW);
-    expect(rows.map((r) => r.kind)).toEqual(['heading', 'session', 'session']);
-    // The heading reads the shared projectDescription: active count, then total.
+    expect(rows.map((r) => r.kind)).toEqual(['group', 'session', 'session']);
     expect(rows[0]).toMatchObject({
       id: 'project:/repos/alpha',
       label: 'alpha',
-      description: '2 active · 2',
+      variant: 'project',
+      subtext: '/repos/alpha',
+      subtextIsRollup: false,
+      count: 2,
+      collapsed: false,
+      collapsible: true,
     });
     expect(rows[1]).toMatchObject({ sessionId: 'a', title: 'session a' });
+  });
+
+  it('shapes a session row into its three lines', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          session('a', {
+            gitBranch: 'rpc-2',
+            worktreePath: '/repos/wt/rpc-2',
+            repoRootPath: '/repos/alpha',
+            lastActivityAt: iso(2 * MINUTE_MS),
+            activity: { summary: 'editing packages/protocol/src/decode.ts', kind: 'running' },
+          }),
+        ],
+      }),
+      NOW,
+    );
+    expect(sessions(rows)[0]).toMatchObject({
+      state: 'running',
+      statusWord: 'running',
+      time: '2m',
+      branch: 'rpc-2',
+      trailing: ['worktree'],
+      activity: { text: 'editing packages/protocol/src/decode.ts', style: 'path' },
+      hasChildren: false,
+    });
+  });
+
+  it('shapes the needs-you variant', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          session('a', {
+            status: 'needs-input',
+            activity: { summary: 'approve 3 file edits · waiting 4m', kind: 'needs-input' },
+          }),
+        ],
+      }),
+      NOW,
+    );
+    expect(sessions(rows)[0]).toMatchObject({
+      state: 'needs-you',
+      statusWord: 'needs you',
+      activity: { text: 'approve 3 file edits · waiting 4m', style: 'needs-you' },
+    });
+  });
+
+  it('marks a session with delegated work so the twisty gutter can say so', () => {
+    const withTasks = session('a', {
+      tasks: [
+        {
+          taskId: 't1',
+          kind: 'subagent',
+          state: 'running',
+          title: 'Map v1 call sites',
+          startedAt: iso(MINUTE_MS),
+        },
+      ],
+    });
+    expect(sessions(sidebarRows(state({ sessions: [withTasks] }), NOW))[0].hasChildren).toBe(true);
+    expect(sessions(sidebarRows(state({ sessions: [session('b')] }), NOW))[0].hasChildren).toBe(
+      false,
+    );
   });
 
   it('gives rows of the same session under two groups ids of their own', () => {
@@ -182,11 +368,9 @@ describe('sidebarRows', () => {
       state({ sessions: [session('a'), session('b')], pinnedSessionIds: ['a'] }),
       NOW,
     );
-    expect(rows[0]).toMatchObject({ kind: 'heading', label: 'Pinned' });
+    expect(rows[0]).toMatchObject({ kind: 'group', label: 'Pinned', variant: 'pinned', count: 1 });
     expect(rows[1]).toMatchObject({ kind: 'session', sessionId: 'a', pinned: true });
-    expect(rows.find((r) => r.kind === 'session' && r.sessionId === 'b')).toMatchObject({
-      pinned: false,
-    });
+    expect(sessions(rows).find((r) => r.sessionId === 'b')).toMatchObject({ pinned: false });
   });
 
   it('groups by project, most recently active project first', () => {
@@ -202,25 +386,72 @@ describe('sidebarRows', () => {
       }),
       NOW,
     );
-    expect(rows.filter((r) => r.kind === 'heading').map((r) => r.label)).toEqual(['beta', 'alpha']);
+    expect(groups(rows).map((r) => r.label)).toEqual(['beta', 'alpha']);
   });
 
-  it('lists a session under Today as well as its project, with a row id per copy', () => {
+  it('lists a session once, under its project, with no Today group above it', () => {
+    // Mock 4a groups by project alone. Today used to list the same session a
+    // second time, and the project order already carries the recency it was
+    // there for, so the sidebar drops it: one session, one row.
     const rows = sidebarRows(
       state({ sessions: [session('a', { lastActivityAt: iso(MINUTE_MS) })] }),
       NOW,
     );
-    expect(rows.filter((r) => r.kind === 'heading').map((r) => r.label)).toEqual([
-      'Today',
-      'alpha',
-    ]);
-    expect(rows.filter((r) => r.kind === 'session').map((r) => r.id)).toEqual([
-      'today/a',
-      '/repos/alpha/a',
-    ]);
+    expect(groups(rows).map((r) => r.label)).toEqual(['alpha']);
+    expect(sessions(rows).map((r) => r.id)).toEqual(['/repos/alpha/a']);
   });
 
-  it('renders a footer heading for a project the scope hid entirely', () => {
+  it('closes the list with the Archived bucket, shut until it is asked for', () => {
+    const rows = sidebarRows(state({ sessions: [older('a'), archivable('stale')] }), NOW);
+    const archive = groups(rows).find((r) => r.id === 'group:archived');
+    expect(archive).toMatchObject({
+      label: 'Archived',
+      variant: 'archived',
+      count: 1,
+      collapsed: true,
+      collapsible: true,
+    });
+    expect(sessions(rows).map((r) => r.sessionId)).toEqual(['a']);
+  });
+
+  it('reveals the archived sessions once the bucket is opened', () => {
+    const rows = sidebarRows(
+      state({ sessions: [older('a'), archivable('stale')] }),
+      NOW,
+      new Map([['group:archived', true]]),
+    );
+    expect(groups(rows).find((r) => r.id === 'group:archived')?.collapsed).toBe(false);
+    expect(sessions(rows).map((r) => r.sessionId)).toEqual(['a', 'stale']);
+  });
+
+  it('hides a collapsed project group’s sessions and rolls up what waits behind it', () => {
+    const rows = sidebarRows(
+      state({ sessions: [older('a'), older('b', { status: 'needs-input' })] }),
+      NOW,
+      new Map([['project:/repos/alpha', false]]),
+    );
+    expect(sessions(rows)).toEqual([]);
+    expect(groups(rows)[0]).toMatchObject({
+      collapsed: true,
+      subtext: '1 needs you',
+      subtextIsRollup: true,
+      count: 2,
+    });
+  });
+
+  it('shows the path again, not a rollup, once the group is open', () => {
+    const rows = sidebarRows(
+      state({ sessions: [older('a', { status: 'needs-input' })] }),
+      NOW,
+    );
+    expect(groups(rows)[0]).toMatchObject({
+      collapsed: false,
+      subtext: '/repos/alpha',
+      subtextIsRollup: false,
+    });
+  });
+
+  it('renders a footer row for a project the scope hid entirely', () => {
     const rows = sidebarRows(
       state({
         scope: 'workspace',
@@ -233,9 +464,15 @@ describe('sidebarRows', () => {
       NOW,
     );
     expect(rows.find((r) => r.id === 'other:/repos/beta')).toMatchObject({
-      kind: 'heading',
+      kind: 'group',
       label: 'beta',
-      description: '1 hidden',
+      variant: 'other',
+      subtext: '1 hidden',
+      count: 1,
+      // Its sessions are the ones the filter is holding back, so there is
+      // nothing behind the row to open.
+      collapsible: false,
+      collapsed: false,
     });
   });
 
@@ -256,9 +493,11 @@ describe('sidebarRows', () => {
       NOW,
     );
     expect(rows.find((r) => r.id === 'other:/repos/beta')).toMatchObject({
-      kind: 'heading',
+      kind: 'group',
       label: 'beta',
-      description: '2 hidden · 1 need you',
+      subtext: '2 hidden · 1 needs you',
+      subtextIsRollup: true,
+      count: 2,
     });
   });
 

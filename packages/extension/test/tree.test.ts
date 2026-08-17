@@ -597,7 +597,7 @@ describe('buildSessionTree scopes', () => {
     const footer = nodes.find((n) => n.kind === 'other-project');
     expect(footer?.kind === 'other-project' && footer.partlyShown).toBe(false);
     expect(footer?.kind === 'other-project' && otherProjectDescription(footer)).toBe(
-      '1 hidden · 1 need you',
+      '1 hidden · 1 needs you',
     );
   });
 
