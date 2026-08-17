@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { Session } from '@vsagent/protocol';
+import type { Session, TaskSummary } from '@vsagent/protocol';
 import type { SidebarHostMessage } from '@vsagent/session-view';
 
 import {
@@ -19,9 +19,12 @@ import {
   sessionRowState,
   sessionStatusWord,
   sidebarRows,
+  taskAffordance,
+  taskDetailLine,
   treeRowMeta,
   type SidebarGroupRow,
   type SidebarSessionRow,
+  type SidebarTaskRow,
   type SidebarState,
 } from '../src/sidebar/model.js';
 
@@ -63,8 +66,26 @@ function archivable(sessionId: string): Session {
   });
 }
 
+function task(overrides: Partial<TaskSummary> & { taskId: string }): TaskSummary {
+  return {
+    kind: 'subagent',
+    label: 'map v1 call sites',
+    state: 'running',
+    ...overrides,
+  };
+}
+
 function state(overrides: Partial<SidebarState> = {}): SidebarState {
   return { ...initialSidebarState, status: undefined, ...overrides };
+}
+
+function tasks(rows: readonly ReturnType<typeof sidebarRows>[number][]): SidebarTaskRow[] {
+  return rows.filter((r): r is SidebarTaskRow => r.kind === 'task');
+}
+
+/** The expansion map with the given rows open, which is what a click leaves. */
+function opened(...rowIds: string[]): Map<string, boolean> {
+  return new Map(rowIds.map((id) => [id, true]));
 }
 
 function groups(rows: readonly ReturnType<typeof sidebarRows>[number][]): SidebarGroupRow[] {
@@ -687,6 +708,155 @@ describe('tree structure', () => {
     });
     // Message rows are not part of the tree and get no place in it.
     expect(meta.size).toBe(rows.filter((r) => r.kind !== 'message').length);
+  });
+});
+
+describe('nested task rows', () => {
+  const busy = (): Session =>
+    session('a', {
+      liveness: 'attached',
+      tasks: [
+        task({ taskId: 't1' }),
+        task({ taskId: 't2', kind: 'tool-run', label: 'pnpm -r test', state: 'ok' }),
+      ],
+    });
+
+  /** The row id of the one session in a list, which is what expansion is keyed by. */
+  const sessionRowId = (list: Session[]): string =>
+    sessions(sidebarRows(state({ sessions: list }), NOW))[0].id;
+
+  it('keeps a session closed until it is asked to open', () => {
+    const rows = sidebarRows(state({ sessions: [busy()] }), NOW);
+    expect(sessions(rows)[0]).toMatchObject({ hasChildren: true, expanded: false });
+    expect(tasks(rows)).toEqual([]);
+  });
+
+  it('nests the session own tasks under it once it is open, running work first', () => {
+    const list = [busy()];
+    const rows = sidebarRows(
+      state({ sessions: list }),
+      NOW,
+      opened(sessionRowId(list)),
+    );
+    expect(sessions(rows)[0].expanded).toBe(true);
+    expect(tasks(rows).map((row) => row.taskId)).toEqual(['t1', 't2']);
+    // The rows follow their session rather than being collected at the end.
+    expect(rows.map((row) => row.kind)).toEqual(['group', 'session', 'task', 'task']);
+  });
+
+  it('shapes a task row from its kind, label and live metrics', () => {
+    const list = [
+      session('a', {
+        liveness: 'attached',
+        tasks: [
+          task({
+            taskId: 't1',
+            label: 'map v1 call sites',
+            stepCount: 41,
+            tokens: 38_400,
+            elapsedMs: 80_000,
+          }),
+        ],
+      }),
+    ];
+    const row = tasks(sidebarRows(state({ sessions: list }), NOW, opened(sessionRowId(list))))[0];
+    expect(row).toMatchObject({
+      badge: 'SUB',
+      title: 'map v1 call sites',
+      detail: '41 steps · 38k tok · 1m',
+      state: 'running',
+      affordance: 'pulse',
+      sessionId: 'a',
+      taskId: 't1',
+    });
+  });
+
+  it('gives a running tool run the stop affordance and a subagent the pulse', () => {
+    expect(taskAffordance(task({ taskId: 't1' }))).toBe('pulse');
+    expect(taskAffordance(task({ taskId: 't2', kind: 'tool-run' }))).toBe('stop');
+    // Nothing to stop and nothing to pulse once the task has settled.
+    expect(taskAffordance(task({ taskId: 't3', kind: 'tool-run', state: 'ok' }))).toBe('none');
+    expect(taskAffordance(task({ taskId: 't4', state: 'error' }))).toBe('none');
+  });
+
+  it('opens a settled task detail line with how it ended, and a running one with what it is doing', () => {
+    expect(taskDetailLine(task({ taskId: 't1', state: 'ok', elapsedMs: 3_600_000 }))).toBe(
+      'done · 1h',
+    );
+    expect(taskDetailLine(task({ taskId: 't2', state: 'error' }))).toBe('failed');
+    expect(taskDetailLine(task({ taskId: 't3', state: 'stopped' }))).toBe('stopped');
+    // A running row says nothing about its state: the pulse and the stop
+    // control say it, and the words are the metrics.
+    expect(taskDetailLine(task({ taskId: 't4', detail: 'reading model.ts' }))).toBe(
+      'reading model.ts',
+    );
+  });
+
+  it('falls back to the last tool when the substrate reports no detail', () => {
+    expect(
+      taskDetailLine(task({ taskId: 't1', lastToolName: 'Grep', elapsedMs: 90_000, stepCount: 1 })),
+    ).toBe('Grep · 1 step · 1m');
+  });
+
+  it('says nothing at all for a task that has only just started', () => {
+    expect(taskDetailLine(task({ taskId: 't1' }))).toBe('');
+  });
+
+  it('collapses whitespace in a substrate-written detail onto the one line it has', () => {
+    expect(taskDetailLine(task({ taskId: 't1', detail: ' reading\n  model.ts ' }))).toBe(
+      'reading model.ts',
+    );
+  });
+
+  it('reads exact token counts in thousands, and small ones as they are', () => {
+    expect(taskDetailLine(task({ taskId: 't1', tokens: 38_400 }))).toBe('38k tok');
+    expect(taskDetailLine(task({ taskId: 't2', tokens: 412 }))).toBe('412 tok');
+  });
+
+  it('tells an attached runner with no tasks apart from a session with no runner', () => {
+    // D6: absent means nothing is watching, so the task count is unknown;
+    // an empty array means a runner is watching and has nothing to report.
+    // Neither draws rows, and neither may draw a chevron onto an empty list.
+    const attached = [session('a', { status: 'idle', liveness: 'attached', tasks: [] })];
+    const detached = [session('b', { status: 'idle' })];
+    const attachedRow = sessions(
+      sidebarRows(state({ sessions: attached }), NOW, opened(sessionRowId(attached))),
+    )[0];
+    const detachedRow = sessions(
+      sidebarRows(state({ sessions: detached }), NOW, opened(sessionRowId(detached))),
+    )[0];
+    expect(attachedRow).toMatchObject({ hasChildren: false, expanded: false });
+    expect(detachedRow).toMatchObject({ hasChildren: false, expanded: false });
+    expect(attachedRow.statusWord).toBe('idle · no tasks');
+    expect(detachedRow.statusWord).toBe('idle');
+  });
+
+  it('closes a session whose tasks went away while its rows were showing', () => {
+    // The expansion is remembered, but a row with nothing behind it must not
+    // claim to be open.
+    const list = [busy()];
+    const expansion = opened(sessionRowId(list));
+    const gone = sessions(
+      sidebarRows(state({ sessions: [session('a', { liveness: 'cold' })] }), NOW, expansion),
+    )[0];
+    expect(gone).toMatchObject({ hasChildren: false, expanded: false });
+  });
+
+  it('places a task row a level below its session, counted within it', () => {
+    const list = [busy(), session('b')];
+    const rows = sidebarRows(state({ sessions: list }), NOW, opened(`project:/repos/alpha/a`));
+    const meta = treeRowMeta(rows);
+    const parent = sessions(rows).find((row) => row.sessionId === 'a') as SidebarSessionRow;
+    expect(meta.get(parent.id)).toMatchObject({ level: 2, posinset: 1, setsize: 2 });
+    const taskRows = tasks(rows);
+    expect(taskRows).toHaveLength(2);
+    expect(meta.get(taskRows[0].id)).toEqual({
+      level: 3,
+      posinset: 1,
+      setsize: 2,
+      parentId: parent.id,
+    });
+    expect(meta.get(taskRows[1].id)).toMatchObject({ level: 3, posinset: 2, setsize: 2 });
   });
 });
 

@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 
 import { RpcErrorCodes } from '@vsagent/protocol';
 import type { AgentProvider, Session } from '@vsagent/protocol';
+import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from '@vsagent/session-view';
 
 import { ChatPanels } from './chat-panel.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
@@ -15,7 +16,7 @@ import {
   resolveRowSession,
   rowCommandTarget,
 } from './sidebar-view.js';
-import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from './tree.js';
+import { stopTaskFailureMessage } from './task-errors.js';
 
 /** globalState key: map of absolute repo root path -> worktree preference. */
 const WORKTREE_PREF_KEY = 'vsagent.worktreePreferences';
@@ -156,6 +157,9 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     setPinned: (sessionId, pinned) => {
       void setPinned(sessionId, pinned);
+    },
+    stopTask: (sessionId, taskId) => {
+      void stopSessionTask(sessionId, taskId, (m) => output.appendLine(m));
     },
   });
   sessionsView.setPinnedSessionIds(context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []));
@@ -445,6 +449,31 @@ const RECENT_PROJECT_LIMIT = 15;
 const HISTORY_LABEL_MAX_CHARS = 80;
 
 /** Milliseconds per unit for relative-time rendering, below a day. */
+/**
+ * Stop one delegated task from its row in the sidebar, through the same
+ * `sessions.stopTask` the chat panel's task rows call. Success is silent: the
+ * substrate settles the task asynchronously and the session update carrying
+ * its stopped state is what redraws the row. A refusal is worded by the shared
+ * task-error rules and shown as a warning, because the sidebar row — unlike
+ * the panel's — has no channel of its own to explain itself on.
+ */
+async function stopSessionTask(
+  sessionId: string,
+  taskId: string,
+  log: (message: string) => void,
+): Promise<void> {
+  if (client === undefined || !client.connected) {
+    void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
+    return;
+  }
+  try {
+    await client.call('sessions.stopTask', { sessionId, taskId });
+  } catch (error) {
+    log(`stop task failed for ${sessionId}/${taskId}: ${String(error)}`);
+    void vscode.window.showWarningMessage(`vsagent: ${stopTaskFailureMessage(error)}`);
+  }
+}
+
 const TIME_UNITS: { limitMs: number; unitMs: number; suffix: string }[] = [
   { limitMs: 60_000, unitMs: 1_000, suffix: 's ago' },
   { limitMs: 3_600_000, unitMs: 60_000, suffix: 'm ago' },

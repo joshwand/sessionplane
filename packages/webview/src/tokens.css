@@ -261,6 +261,31 @@
   --va-pin-glyph-size: 11px;
   --va-pin-target-size: 16px;
 
+  /* Nested task rows (mock 3a). The band a session's delegated work sits in
+     steps back from the sidebar surface, so an open session reads as one block
+     rather than as more rows in the list. */
+  --va-task-row-bg: color-mix(in srgb, var(--va-surface-sunken) 60%, var(--va-surface-chrome)); /* mock #1b1b1b */
+  /* Type chip. SUB takes the delegated blue it takes everywhere else; RUN is
+     furniture-grey, as the mock's SH chip is, because a tool run has no lane
+     of its own. */
+  --va-task-badge-sub-fg: var(--va-delegated-label); /* mock #8fb4d8 */
+  --va-task-badge-sub-bg: var(--va-delegated-badge-bg); /* mock #243039 */
+  --va-task-badge-fg: var(--va-text-muted); /* mock #9d9d9d */
+  --va-task-badge-bg: var(--va-surface-raised); /* mock #2c2c2c */
+  --va-task-title: var(--va-text); /* mock #cccccc */
+  --va-task-detail: var(--va-text-faint); /* mock #7a7a7a */
+  /* The live dot on a subagent's row, and the stop glyph on a run's. */
+  --va-task-pulse: var(--va-dot-running); /* mock #6f9fd8 */
+  --va-task-stop: var(--va-text-muted); /* mock #8a8a8a */
+  --va-task-stop-hover: var(--va-accent-red);
+  --va-task-stop-glyph-size: 8px; /* mock 8px square */
+  --va-task-badge-padding: 3px 5px; /* mock 3px 5px */
+  --va-font-task-badge: 10px/1 var(--va-font-mono); /* mock 10px/1 */
+  --va-font-task-title: 12.5px/1.3 var(--va-font-ui); /* mock 12.5px/1.3 */
+  --va-font-task-detail: 11px/1.3 var(--va-font-mono); /* mock 11px/1.3 */
+  /* How far a task row is indented past the session title above it. */
+  --va-task-indent: 14px; /* mock 14px */
+
   /* Sidebar type. Titles track state through weight alone, so the row keeps
      one size and only its emphasis moves. */
   --va-font-row-title: 400 13px/1.35 var(--va-font-ui); /* mock 400/500 13px/1.35 */

@@ -15,7 +15,6 @@ import {
   type SidebarViewMessage,
 } from '@vsagent/session-view';
 
-import { createVisibilityCatchUp } from './tree-model.js';
 import { webviewHtml } from './webview-html.js';
 
 export const SIDEBAR_VIEW_ID = 'vsagent.sessions';
@@ -49,11 +48,44 @@ function badgeTooltip(count: number): string {
   return count === 1 ? '1 session needs you' : `${count} sessions need you`;
 }
 
+/**
+ * The slice of a vscode view the visibility catch-up needs. The event payload
+ * is generic because a WebviewView's event carries nothing and the view itself
+ * holds the answer, while other view kinds put the new visibility in the event.
+ */
+export interface VisibilitySource<E> {
+  readonly visible?: boolean;
+  onDidChangeVisibility(listener: (e: E) => void): { dispose: () => void };
+}
+
+/**
+ * One catch-up render when a view becomes visible again. A hidden webview's
+ * timers are throttled or suspended, so a view parked for an hour would
+ * otherwise come back showing the times it had when it was parked. Typed
+ * against the shape rather than the vscode module, so it can be tested.
+ */
+export function createVisibilityCatchUp<E>(
+  view: VisibilitySource<E>,
+  onVisible: () => void,
+): { dispose: () => void } {
+  return view.onDidChangeVisibility((e) => {
+    const visible = (e as { visible?: boolean } | undefined)?.visible ?? view.visible;
+    if (visible === true) onVisible();
+  });
+}
+
 /** What the view asks the host to do on its behalf. */
 export interface SidebarHandlers {
   openSession: (sessionId: string) => void;
   /** Pin or unpin, which the host records in globalState and pushes back. */
   setPinned: (sessionId: string, pinned: boolean) => void;
+  /**
+   * Stop one delegated task, from the stop control on its nested row. The
+   * daemon's `sessions.stopTask` is what answers it; the view is told nothing
+   * on success, because the session update carrying the task's stopped state
+   * is what redraws the row.
+   */
+  stopTask: (sessionId: string, taskId: string) => void;
 }
 
 export class SidebarViewProvider implements vscode.WebviewViewProvider {
@@ -115,6 +147,8 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
           void this.setScope(message.scope);
         } else if (message.type === 'setPinned') {
           this.handlers.setPinned(message.sessionId, message.pinned);
+        } else if (message.type === 'stopTask') {
+          this.handlers.stopTask(message.sessionId, message.taskId);
         }
       }),
       // A hidden webview's timers are throttled or suspended, so the view's own

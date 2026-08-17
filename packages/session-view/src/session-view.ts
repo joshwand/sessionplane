@@ -1,8 +1,8 @@
 // Shaping rules for the sessions view: scope filtering, project grouping, the
 // auto-archive heuristic, relative time, and the task rows a session expands
-// into. Both the extension host (tree.ts / tree-model.ts) and the sidebar
-// webview render from these, so the module depends on nothing but the protocol
-// types — no vscode, and no node builtins, since a webview bundle has neither.
+// into. The extension host and the sidebar webview both render from these, so
+// the module depends on nothing but the protocol types — no vscode, and no node
+// builtins, since a webview bundle has neither.
 
 import type { ProjectRef, Session, SessionStatus, TaskSummary, TaskState } from '@vsagent/protocol';
 
@@ -427,9 +427,10 @@ export interface BuildTreeOptions {
    * the recency Today was there to serve — so in the sidebar Today only listed
    * a session twice.
    *
-   * Nothing asks for the group any more: the TreeView that did is no longer
-   * registered. The default stays on only so the not-yet-deleted tree.ts and
-   * the tests covering it keep passing until the stage that removes them.
+   * Nothing in this build passes true: the sidebar is the only renderer, and
+   * it groups by project. The option and its default stay because the group is
+   * a grouping model rather than dead code — a caller that wants a
+   * cross-project recency shortcut asks for it.
    */
   includeTodayGroup?: boolean;
 }

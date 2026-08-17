@@ -60,4 +60,12 @@ export type SidebarViewMessage =
    * is the same round trip the native context menu takes, reachable from the
    * keyboard without opening a menu.
    */
-  | { type: 'setPinned'; sessionId: string; pinned: boolean };
+  | { type: 'setPinned'; sessionId: string; pinned: boolean }
+  /**
+   * Stop one delegated task from its nested row, through the existing
+   * `sessions.stopTask` RPC. The task is named by the session it belongs to
+   * and the substrate's own task id, which is what that RPC takes. Success is
+   * silent: the substrate settles the task and the session update carrying its
+   * stopped state is what redraws the row.
+   */
+  | { type: 'stopTask'; sessionId: string; taskId: string };

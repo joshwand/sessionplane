@@ -1,13 +1,15 @@
 // Sidebar view state, and the row list the view renders from it. Both halves
 // are pure so they can be tested without a DOM. The grouping, scope and
-// archive rules come from the @vsagent/session-view package, shared with
-// the extension host's native tree; what lives here is the shape mock 4a asks
-// for — a group row with a count pill over session rows of up to three lines.
+// archive rules come from the @vsagent/session-view package; what lives here is
+// the shape the mocks ask for — a group row with a count pill over session rows
+// of up to three lines, each of which nests its delegated work as task rows.
 
 import {
   type Session,
   type SessionActivity,
   type SessionStatus,
+  type TaskState,
+  type TaskSummary,
 } from '@vsagent/protocol';
 import {
   ARCHIVED_GROUP_ID,
@@ -16,13 +18,17 @@ import {
   SESSION_SCOPES,
   buildSessionTree,
   formatDiffStat,
+  formatTaskElapsed,
   hasTaskRows,
   isActiveSession,
   isWorktreeSession,
   needsYouRollup,
   otherProjectDescription,
   pathBasename,
+  plural,
   relativeTime,
+  sessionTaskRows,
+  taskKindBadge,
   type SessionScope,
 } from '@vsagent/session-view';
 
@@ -237,12 +243,106 @@ export interface SidebarSessionRow {
   pinned: boolean;
   /** True when the session has delegated work the twisty stands for. */
   hasChildren: boolean;
+  /** True when that work is on screen: the task rows follow this row. */
+  expanded: boolean;
   /**
    * True when the session runs in a managed worktree. The row carries it so
    * the native context menu can offer the merge and remove commands only where
    * there is a worktree to act on.
    */
   isWorktree: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Task rows (mock 3a): the delegated work an expanded session row nests.
+// ---------------------------------------------------------------------------
+
+/** Separator between the facts on a task row's detail line, as mock 3a writes them. */
+const TASK_DETAIL_SEPARATOR = ' · ';
+
+/** Runs of whitespace in a substrate-written detail, collapsed to single spaces. */
+const WHITESPACE_RUN = /\s+/g;
+
+/** Tokens are reported exactly and read in thousands, as the mock's "38k tok". */
+const TOKENS_PER_K = 1000;
+const TOKENS_UNIT = 'tok';
+
+/**
+ * How a settled task ended, opening its detail line. A running task says
+ * nothing here: its row already carries a live affordance — a pulsing dot or a
+ * stop control — and the word would only repeat what that affordance shows.
+ */
+const TASK_STATE_WORDS: Record<TaskState, string | undefined> = {
+  running: undefined,
+  ok: 'done',
+  error: 'failed',
+  stopped: 'stopped',
+};
+
+/**
+ * The control at the right-hand end of a task row.
+ *
+ * Mock 3a gives a subagent a pulsing dot and a run a stop glyph, which is also
+ * the useful split: a subagent is the assistant's own delegation and stopping
+ * it mid-thought leaves the turn holding half an answer, while a tool run is a
+ * process the user can reasonably call off. A settled task offers neither —
+ * there is nothing left to pulse or to stop.
+ */
+export type TaskAffordance = 'pulse' | 'stop' | 'none';
+
+export function taskAffordance(task: TaskSummary): TaskAffordance {
+  if (task.state !== 'running') return 'none';
+  return task.kind === 'subagent' ? 'pulse' : 'stop';
+}
+
+/** "38k tok" / "412 tok": what a task has spent, as the mock's detail line reads. */
+export function formatTaskTokens(tokens: number): string {
+  const value =
+    tokens >= TOKENS_PER_K ? `${Math.round(tokens / TOKENS_PER_K)}k` : `${tokens}`;
+  return `${value} ${TOKENS_UNIT}`;
+}
+
+/**
+ * The monospace second line of a task row: "41 steps · 38k tok · 1m 20s" in the
+ * mock, and here whatever of that the substrate has actually reported. Every
+ * metric is optional and grows as the task runs, so a task that has just
+ * started renders an empty line rather than zeroes it cannot vouch for.
+ *
+ * Nothing is truncated to a character budget: the row is two real lines of
+ * layout, and the line ellipsizes in CSS at whatever width the sidebar has.
+ */
+export function taskDetailLine(task: TaskSummary): string {
+  const parts: string[] = [];
+  const stateWord = TASK_STATE_WORDS[task.state];
+  if (stateWord !== undefined) parts.push(stateWord);
+  // What the task is doing right now: its own sub-step when the substrate
+  // reports one, the tool it last reached for otherwise.
+  const detail = (task.detail ?? task.lastToolName ?? '').replace(WHITESPACE_RUN, ' ').trim();
+  if (detail !== '') parts.push(detail);
+  if (task.stepCount !== undefined) parts.push(plural(task.stepCount, 'step'));
+  if (task.tokens !== undefined) parts.push(formatTaskTokens(task.tokens));
+  if (task.elapsedMs !== undefined) {
+    const elapsed = formatTaskElapsed(task.elapsedMs);
+    if (elapsed !== '') parts.push(elapsed);
+  }
+  return parts.join(TASK_DETAIL_SEPARATOR);
+}
+
+/** A task row: mock 3a's badge chip over a two-line body, nested under a session. */
+export interface SidebarTaskRow {
+  kind: 'task';
+  id: string;
+  /** The session row this one nests under — its parent in the tree. */
+  sessionRowId: string;
+  /** The session the task belongs to, which is what `sessions.stopTask` takes. */
+  sessionId: string;
+  taskId: string;
+  /** The type chip at the head of the row: SUB for a subagent, RUN for a tool run. */
+  badge: string;
+  title: string;
+  detail: string;
+  state: TaskState;
+  affordance: TaskAffordance;
 }
 
 /** A group row: project header, standalone group, or hidden-project footer. */
@@ -284,13 +384,46 @@ export interface SidebarMessageRow {
   hint?: string;
 }
 
-export type SidebarRow = SidebarGroupRow | SidebarSessionRow | SidebarMessageRow;
+export type SidebarRow =
+  | SidebarGroupRow
+  | SidebarSessionRow
+  | SidebarTaskRow
+  | SidebarMessageRow;
 
 /** A row that takes part in the tree: everything except the message rows. */
-export type SidebarTreeRow = SidebarGroupRow | SidebarSessionRow;
+export type SidebarTreeRow = SidebarGroupRow | SidebarSessionRow | SidebarTaskRow;
 
 export function isTreeRow(row: SidebarRow): row is SidebarTreeRow {
   return row.kind !== 'message';
+}
+
+/** Depth of each kind of row: groups at the root, sessions under them, tasks under those. */
+const ROW_LEVELS: Record<SidebarTreeRow['kind'], number> = {
+  group: 1,
+  session: 2,
+  task: 3,
+};
+
+/** The row a given row is nested under, or undefined at the top level. */
+function rowParentId(row: SidebarTreeRow): string | undefined {
+  switch (row.kind) {
+    case 'group':
+      return undefined;
+    case 'session':
+      return row.groupId;
+    case 'task':
+      return row.sessionRowId;
+  }
+}
+
+/**
+ * Whether a row is open, closed, or has nothing to open — what aria-expanded
+ * states and what the arrow keys act on. Undefined means the row is a leaf.
+ */
+export function rowExpanded(row: SidebarTreeRow): boolean | undefined {
+  if (row.kind === 'group') return row.collapsible ? !row.collapsed : undefined;
+  if (row.kind === 'session') return row.hasChildren ? row.expanded : undefined;
+  return undefined;
 }
 
 /**
@@ -302,41 +435,36 @@ export function isTreeRow(row: SidebarRow): row is SidebarTreeRow {
  * instead of the markup implying them.
  */
 export interface TreeRowMeta {
-  /** 1 for group and footer rows, 2 for the sessions under a group. */
+  /** 1 for group and footer rows, 2 for their sessions, 3 for a session's tasks. */
   level: number;
-  /** 1-based position among the row's siblings, and how many there are. */
+  /**
+   * 1-based position among the row's siblings, and how many there are. Both
+   * are counted per parent, so a session's tasks are numbered within that
+   * session rather than across the list.
+   */
   posinset: number;
   setsize: number;
-  /** The group row a session row sits under; undefined at the top level. */
+  /** The row this one is nested under; undefined at the top level. */
   parentId: string | undefined;
 }
 
 export function treeRowMeta(rows: readonly SidebarRow[]): Map<string, TreeRowMeta> {
-  const treeRows = rows.filter(isTreeRow);
-  const topLevel = treeRows.filter((row) => row.kind === 'group');
-  const byParent = new Map<string, SidebarSessionRow[]>();
-  for (const row of treeRows) {
-    if (row.kind !== 'session') continue;
-    const siblings = byParent.get(row.groupId) ?? [];
+  const byParent = new Map<string | undefined, SidebarTreeRow[]>();
+  for (const row of rows) {
+    if (!isTreeRow(row)) continue;
+    const parentId = rowParentId(row);
+    const siblings = byParent.get(parentId) ?? [];
     siblings.push(row);
-    byParent.set(row.groupId, siblings);
+    byParent.set(parentId, siblings);
   }
   const meta = new Map<string, TreeRowMeta>();
-  topLevel.forEach((row, index) => {
-    meta.set(row.id, {
-      level: 1,
-      posinset: index + 1,
-      setsize: topLevel.length,
-      parentId: undefined,
-    });
-  });
-  for (const [groupId, siblings] of byParent) {
+  for (const [parentId, siblings] of byParent) {
     siblings.forEach((row, index) => {
       meta.set(row.id, {
-        level: 2,
+        level: ROW_LEVELS[row.kind],
         posinset: index + 1,
         setsize: siblings.length,
-        parentId: groupId,
+        parentId,
       });
     });
   }
@@ -428,7 +556,7 @@ const ALL_HIDDEN_TEXT = 'No sessions match the current filter.';
 const ALL_HIDDEN_HINT = 'Widen it with "vsagent: Filter Sessions".';
 
 /**
- * The archived bucket's label. The native tree calls the same group
+ * The archived bucket's label. The grouping rule calls the same group
  * "Auto-archived", naming the rule; mock 4a calls it "Archived", naming the
  * place, and the sidebar is the mock's.
  */
@@ -450,11 +578,24 @@ export function isGroupCollapsed(groupId: string, expansion: GroupExpansion): bo
   return !(expansion.get(groupId) ?? defaultExpanded(groupId));
 }
 
+/**
+ * Whether a session's task rows are on screen. Sessions start closed, unlike
+ * the groups above them: a project group is the list, while the delegated work
+ * under a session is detail the user asks for — opening every busy session by
+ * default would push the sessions themselves off the top of a narrow sidebar.
+ * The two share one map because their row ids cannot collide: a group id is
+ * prefixed with what kind of group it is, a session row id with the group it
+ * is rendered under.
+ */
+export function isSessionExpanded(sessionRowId: string, expansion: GroupExpansion): boolean {
+  return expansion.get(sessionRowId) ?? false;
+}
+
 const NO_EXPANSION: GroupExpansion = new Map();
 
 /**
  * The rows to render for a state. A status message stands in for the whole
- * list, matching what the native tree did with its message row.
+ * list rather than being rendered alongside it.
  */
 export function sidebarRows(
   state: SidebarState,
@@ -487,11 +628,33 @@ export function sidebarRows(
     return !collapsed;
   };
 
+  const pushTasks = (sessionRowId: string, session: Session): void => {
+    for (const task of sessionTaskRows(session)) {
+      rows.push({
+        kind: 'task',
+        id: `${sessionRowId}/task:${task.taskId}`,
+        sessionRowId,
+        sessionId: session.sessionId,
+        taskId: task.taskId,
+        badge: taskKindBadge(task.kind),
+        title: task.label,
+        detail: taskDetailLine(task),
+        state: task.state,
+        affordance: taskAffordance(task),
+      });
+    }
+  };
+
   const pushSessions = (groupId: string, sessions: readonly Session[]): void => {
     for (const session of sessions) {
+      const id = `${groupId}/${session.sessionId}`;
+      // Only a session with tasks can be open. A session whose runner detached
+      // while its rows were showing closes rather than leaving a chevron on a
+      // row with nothing behind it.
+      const expanded = hasTaskRows(session) && isSessionExpanded(id, expansion);
       rows.push({
         kind: 'session',
-        id: `${groupId}/${session.sessionId}`,
+        id,
         groupId,
         sessionId: session.sessionId,
         title: session.title,
@@ -503,8 +666,10 @@ export function sidebarRows(
         activity: sessionActivityLine(session),
         pinned: pinned.has(session.sessionId),
         hasChildren: hasTaskRows(session),
+        expanded,
         isWorktree: isWorktreeSession(session),
       });
+      if (expanded) pushTasks(id, session);
     }
   };
 

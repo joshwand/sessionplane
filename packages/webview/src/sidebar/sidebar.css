@@ -264,11 +264,27 @@ li + li > .sidebar-group {
  * so the titles line up whether or not a row has work nested under it.
  * ----------------------------------------------------------------------- */
 
+/* One gutter for both shapes the twisty takes: the marker a group or leaf row
+   draws, and the button a session with delegated work under it offers. */
 .sidebar-twisty {
   flex: none;
   width: var(--va-twisty-size);
-  font-size: var(--va-twisty-size);
+  padding: 0;
+  border: none;
+  background: none;
   color: var(--va-twisty);
+  font-family: inherit;
+  font-size: var(--va-twisty-size);
+  line-height: inherit;
+  text-align: left;
+}
+
+button.sidebar-twisty {
+  cursor: pointer;
+}
+
+button.sidebar-twisty:hover {
+  color: var(--va-text-strong);
 }
 
 .sidebar-session {
@@ -590,6 +606,126 @@ li + li > .sidebar-group {
    the wrong end. The isolate is a single run, so the head still overflows. */
 .sidebar-activity-prose {
   unicode-bidi: isolate;
+}
+
+/* --------------------------------------------------------------------------
+ * Nested task rows (mock 3a): the delegated work an open session reveals. Only
+ * turn-scoped work is ever drawn here — detached jobs belong to the dock of
+ * mock 5c, not under the session that started them.
+ * ----------------------------------------------------------------------- */
+
+.sidebar-task {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px; /* mock 8px */
+  width: 100%;
+  /* Indented past the session title above it, so the nesting is visible
+     without a second twisty gutter that would never hold anything. */
+  padding: 6px 12px 6px var(--va-task-indent); /* mock 6px 12px 6px 14px */
+  border: none;
+  background: var(--va-task-row-bg);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-task:hover {
+  background: var(--va-list-hover-bg);
+}
+
+.sidebar-task:focus-visible {
+  outline: 1px solid var(--va-border-focus);
+  outline-offset: -1px;
+}
+
+.sidebar-task-badge {
+  flex: none;
+  padding: var(--va-task-badge-padding);
+  border-radius: var(--va-radius-badge);
+  background: var(--va-task-badge-bg);
+  color: var(--va-task-badge-fg);
+  font: var(--va-font-task-badge);
+}
+
+/* A subagent is delegated work, so its chip takes the delegated lane's blue;
+   every other kind is furniture-grey. */
+.sidebar-task-badge[data-kind='SUB'] {
+  background: var(--va-task-badge-sub-bg);
+  color: var(--va-task-badge-sub-fg);
+}
+
+.sidebar-task-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px; /* mock 3px */
+}
+
+.sidebar-task-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--va-font-task-title);
+  color: var(--va-task-title);
+}
+
+/* The live metrics. There is no character budget behind this line: it is a
+   line of its own and ellipsizes at whatever width the sidebar has. */
+.sidebar-task-detail {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--va-font-task-detail);
+  color: var(--va-task-detail);
+}
+
+/* A settled task keeps its two lines but stops asserting anything live. */
+.sidebar-task:not(.is-running) .sidebar-task-title {
+  color: var(--va-text-muted);
+}
+
+.sidebar-task-pulse {
+  flex: none;
+  align-self: center;
+  width: var(--va-dot-md); /* mock 6px */
+  height: var(--va-dot-md);
+  border-radius: 50%;
+  background: var(--va-task-pulse);
+  animation: va-pulse 1.6s ease-in-out infinite;
+}
+
+/* The stop control on a running tool run. Held out of the tab order like the
+   pin above it, and lit whenever the row is under the pointer or holds the
+   keyboard, but always a target an assistive technology can reach. */
+.sidebar-task-stop {
+  display: grid;
+  flex: none;
+  align-self: center;
+  place-items: center;
+  width: var(--va-pin-target-size);
+  height: var(--va-pin-target-size);
+  padding: 0;
+  border: none;
+  border-radius: var(--va-radius-chip);
+  background: none;
+  color: var(--va-task-stop);
+  cursor: pointer;
+}
+
+.sidebar-task-stop:hover {
+  background: var(--va-pin-hover-bg);
+  color: var(--va-task-stop-hover);
+}
+
+/* The mock's filled square: a shape rather than a glyph, so it renders the
+   same whatever the host's font substitution does with a geometric character. */
+.sidebar-task-stop-glyph {
+  width: var(--va-task-stop-glyph-size);
+  height: var(--va-task-stop-glyph-size);
+  border-radius: 1px;
+  background: currentcolor;
 }
 
 .sidebar-message {

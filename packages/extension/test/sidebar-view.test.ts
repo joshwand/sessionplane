@@ -19,6 +19,7 @@ import {
   SESSION_GONE_MESSAGE,
   SIDEBAR_FOCUS_COMMAND,
   SidebarViewProvider,
+  createVisibilityCatchUp,
   resolveRowSession,
   rowCommandTarget,
 } from '../src/sidebar-view.js';
@@ -124,10 +125,12 @@ const context = fakeContext() as unknown as import('vscode').ExtensionContext;
 describe('SidebarViewProvider', () => {
   let opened: string[];
   let pinCalls: { sessionId: string; pinned: boolean }[];
+  let stopCalls: { sessionId: string; taskId: string }[];
 
   beforeEach(() => {
     opened = [];
     pinCalls = [];
+    stopCalls = [];
     commands.executed.length = 0;
     window.warnings.length = 0;
   });
@@ -138,6 +141,7 @@ describe('SidebarViewProvider', () => {
     return new SidebarViewProvider(forContext, {
       openSession: (sessionId) => opened.push(sessionId),
       setPinned: (sessionId, pinned) => pinCalls.push({ sessionId, pinned }),
+      stopTask: (sessionId, taskId) => stopCalls.push({ sessionId, taskId }),
     });
   }
 
@@ -301,6 +305,18 @@ describe('SidebarViewProvider', () => {
       { sessionId: 'a', pinned: true },
       { sessionId: 'a', pinned: false },
     ]);
+  });
+
+  it('hands a stop from a nested task row to the host, session and task both', () => {
+    // The stop control on a task row is the only route to sessions.stopTask
+    // from the sidebar, and the RPC takes both ids, so both have to survive
+    // the trip across the bridge.
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'stopTask', sessionId: 'a', taskId: 't1' });
+
+    expect(stopCalls).toEqual([{ sessionId: 'a', taskId: 't1' }]);
   });
 
   it('counts the sessions waiting on the user into the activity-bar badge', () => {
@@ -727,5 +743,52 @@ describe('the webview/context menu contributions', () => {
     ]) {
       expect(known.has(command), command).toBe(true);
     }
+  });
+});
+
+describe('createVisibilityCatchUp', () => {
+  it('catches up once when the view becomes visible, and not when it hides', () => {
+    let listener: ((e: { visible: boolean }) => void) | undefined;
+    let disposed = false;
+    const view = {
+      onDidChangeVisibility(l: (e: { visible: boolean }) => void) {
+        listener = l;
+        return {
+          dispose: () => {
+            disposed = true;
+          },
+        };
+      },
+    };
+    let refreshes = 0;
+    const subscription = createVisibilityCatchUp(view, () => {
+      refreshes += 1;
+    });
+    listener?.({ visible: false });
+    expect(refreshes).toBe(0);
+    listener?.({ visible: true });
+    expect(refreshes).toBe(1);
+    subscription.dispose();
+    expect(disposed).toBe(true);
+  });
+
+  it('reads the visibility off the view when the event carries none, as a WebviewView does', () => {
+    let listener: ((e: undefined) => void) | undefined;
+    const view = {
+      visible: false,
+      onDidChangeVisibility(l: (e: undefined) => void) {
+        listener = l;
+        return { dispose: () => undefined };
+      },
+    };
+    let refreshes = 0;
+    createVisibilityCatchUp(view, () => {
+      refreshes += 1;
+    });
+    listener?.(undefined);
+    expect(refreshes).toBe(0);
+    view.visible = true;
+    listener?.(undefined);
+    expect(refreshes).toBe(1);
   });
 });

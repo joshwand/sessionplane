@@ -1227,3 +1227,208 @@ describe('Sidebar activity glyph', () => {
     expect(activityGlyph('a').textContent).toBe('?');
   });
 });
+
+/** A session with delegated work under it: one subagent and one tool run. */
+function busySession(sessionId = 'a', overrides: Partial<Session> = {}): Session {
+  return session(sessionId, {
+    liveness: 'attached',
+    tasks: [
+      {
+        taskId: 't1',
+        kind: 'subagent',
+        label: 'map v1 call sites',
+        state: 'running',
+        stepCount: 41,
+        tokens: 38_400,
+        elapsedMs: 80_000,
+      },
+      { taskId: 't2', kind: 'tool-run', label: 'pnpm -r test', state: 'running' },
+    ],
+    ...overrides,
+  });
+}
+
+/** The twisty on a session row, which is the pointer route to its tasks. */
+function twisty(sessionId: string): HTMLButtonElement {
+  const found = row(sessionId).querySelector<HTMLButtonElement>('button.sidebar-twisty');
+  expect(found, `no twisty on the row for session ${sessionId}`).not.toBeNull();
+  return found as HTMLButtonElement;
+}
+
+function taskRows(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>('.sidebar-task')];
+}
+
+function taskRow(taskId: string): HTMLElement {
+  const found = document.querySelector<HTMLElement>(`[data-task-id="${taskId}"]`);
+  expect(found, `no row rendered for task ${taskId}`).not.toBeNull();
+  return found as HTMLElement;
+}
+
+describe('Sidebar nested task rows', () => {
+  it('keeps the tasks out of sight until the session is opened', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    expect(taskRows()).toHaveLength(0);
+    expect(row('a').getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(twisty('a'));
+    expect(taskRows()).toHaveLength(2);
+    expect(row('a').getAttribute('aria-expanded')).toBe('true');
+    // The twisty is the only pointer route to the tasks, so pressing it must
+    // not also open the session's chat.
+    expect(posted.filter((m) => m.type === 'openSession')).toHaveLength(0);
+  });
+
+  it('gives a session with no delegated work no twisty to press', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    expect(row('a').querySelector('button.sidebar-twisty')).toBeNull();
+    expect(row('a').hasAttribute('aria-expanded')).toBe(false);
+  });
+
+  it('draws mock 3a’s badge chip over a two-line body', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+
+    const sub = taskRow('t1');
+    expect(sub.querySelector('.sidebar-task-badge')?.textContent).toBe('SUB');
+    expect(sub.querySelector('.sidebar-task-title')?.textContent).toBe('map v1 call sites');
+    expect(sub.querySelector('.sidebar-task-detail')?.textContent).toBe('41 steps · 38k tok · 1m');
+    expect(taskRow('t2').querySelector('.sidebar-task-badge')?.textContent).toBe('RUN');
+  });
+
+  it('pulses for a subagent and offers a stop for a run', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+
+    expect(taskRow('t1').querySelector('.sidebar-task-pulse')).not.toBeNull();
+    expect(taskRow('t1').querySelector('.sidebar-task-stop')).toBeNull();
+    expect(taskRow('t2').querySelector('.sidebar-task-stop')).not.toBeNull();
+    expect(taskRow('t2').querySelector('.sidebar-task-pulse')).toBeNull();
+  });
+
+  it('offers a settled task neither affordance', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          liveness: 'attached',
+          tasks: [{ taskId: 't1', kind: 'tool-run', label: 'pnpm -r test', state: 'ok' }],
+        }),
+      ],
+    });
+    fireEvent.click(twisty('a'));
+    expect(taskRow('t1').querySelector('.sidebar-task-stop')).toBeNull();
+    expect(taskRow('t1').querySelector('.sidebar-task-pulse')).toBeNull();
+    expect(taskRow('t1').querySelector('.sidebar-task-detail')?.textContent).toBe('done');
+  });
+
+  it('asks the host to stop the task the control belongs to', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    const stop = taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement;
+    fireEvent.click(stop);
+
+    expect(posted).toContainEqual({ type: 'stopTask', sessionId: 'a', taskId: 't2' });
+    // Stopping a task is not opening the session it belongs to.
+    expect(posted.filter((m) => m.type === 'openSession')).toHaveLength(0);
+  });
+
+  it('reaches the same stop from the keyboard, on the row that has one', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+
+    taskRow('t1').focus();
+    press('s', { key: 's', code: 'KeyS', altKey: true });
+    expect(posted.filter((m) => m.type === 'stopTask')).toHaveLength(0);
+
+    taskRow('t2').focus();
+    press('s', { key: 's', code: 'KeyS', altKey: true });
+    expect(posted).toContainEqual({ type: 'stopTask', sessionId: 'a', taskId: 't2' });
+    // Announced only where it does something.
+    expect(taskRow('t2').getAttribute('aria-keyshortcuts')).toBe('Alt+S');
+    expect(taskRow('t1').hasAttribute('aria-keyshortcuts')).toBe(false);
+  });
+
+  it('holds the stop out of the tab order, as the pin beside it is', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    const stop = taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement;
+    expect(stop.tabIndex).toBe(-1);
+    expect(stop.getAttribute('aria-label')).toBe('Stop task');
+    expect(twisty('a').tabIndex).toBe(-1);
+  });
+
+  it('opens the session chat from a task row, which is where a task is followed', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    fireEvent.click(taskRow('t1'));
+    expect(posted).toContainEqual({ type: 'openSession', sessionId: 'a' });
+  });
+
+  it('places the task rows a level below their session, numbered within it', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession(), session('b')] });
+    fireEvent.click(twisty('a'));
+
+    const items = treeItems();
+    // Group, session a, its two tasks, then session b.
+    expect(items.map((el) => el.getAttribute('aria-level'))).toEqual(['1', '2', '3', '3', '2']);
+    expect(taskRow('t1').getAttribute('role')).toBe('treeitem');
+    expect(taskRow('t1').getAttribute('aria-posinset')).toBe('1');
+    expect(taskRow('t1').getAttribute('aria-setsize')).toBe('2');
+    expect(taskRow('t2').getAttribute('aria-posinset')).toBe('2');
+    // The sessions are still counted among themselves, not against the tasks.
+    expect(row('b').getAttribute('aria-posinset')).toBe('2');
+    expect(row('b').getAttribute('aria-setsize')).toBe('2');
+  });
+
+  it('walks into and out of the tasks with the arrow keys', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    row('a').focus();
+    press('ArrowRight');
+    expect(taskRows()).toHaveLength(2);
+    // Open already: the next press steps into the rows rather than reopening.
+    press('ArrowRight');
+    expect(document.activeElement).toBe(taskRow('t1'));
+    // A task row is a leaf, so ArrowLeft goes back up to the session it is under.
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(row('a'));
+    press('ArrowLeft');
+    expect(taskRows()).toHaveLength(0);
+  });
+
+  it('closes a session whose runner stopped reporting tasks', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    expect(taskRows()).toHaveLength(2);
+
+    // The runner detached: the task list is unknown again, not empty.
+    push({ type: 'sessionUpsert', session: session('a', { liveness: 'cold' }) });
+    expect(taskRows()).toHaveLength(0);
+    expect(row('a').hasAttribute('aria-expanded')).toBe(false);
+  });
+
+  it('draws no rows for an attached runner with nothing running', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [session('a', { status: 'idle', liveness: 'attached', tasks: [] })],
+    });
+    expect(row('a').querySelector('button.sidebar-twisty')).toBeNull();
+    expect(taskRows()).toHaveLength(0);
+    // Which is a different fact from a session with no runner at all, and the
+    // meta line is where the two are told apart.
+    expect(row('a').querySelector('.sidebar-status-word')?.textContent).toBe('idle · no tasks');
+  });
+});

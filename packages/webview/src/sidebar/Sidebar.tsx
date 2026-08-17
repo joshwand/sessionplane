@@ -23,8 +23,8 @@ import { onSidebarHostMessage, sidebarVscodeApi } from './bridge.js';
 import {
   applySidebarMessage,
   initialSidebarState,
-  isGroupCollapsed,
   isTreeRow,
+  rowExpanded,
   scopeChips,
   sidebarRows,
   treeRowMeta,
@@ -35,6 +35,7 @@ import {
   type SidebarMessageRow,
   type SidebarRow,
   type SidebarSessionRow,
+  type SidebarTaskRow,
   type SidebarTreeRow,
 } from './model.js';
 
@@ -120,6 +121,25 @@ const PIN_KEY_SHORTCUT = 'Alt+P';
 const PIN_PATH = 'M6 2h4v3l1.5 2.5v1.5h-3v4l-.5 1-.5-1v-4h-3V7.5L6 5z';
 const PIN_LABEL = 'Pin session';
 const UNPIN_LABEL = 'Unpin session';
+
+/**
+ * The stop control on a running tool-run's row, and the shortcut that reaches
+ * it from the keyboard.
+ *
+ * It is the same arrangement the pin is: a button held out of the tab order
+ * inside its treeitem, because Tab enters a tree once and the arrow keys do the
+ * rest. Task rows are not in the native context menu either, so without a
+ * shortcut of their own the control would be pointer-only. The key is matched
+ * by code rather than by the character produced, for the same reason the pin's
+ * is: Alt on macOS produces a different character for every letter.
+ */
+const STOP_KEY_CODE = 'KeyS';
+const STOP_KEY_SHORTCUT = 'Alt+S';
+const STOP_LABEL = 'Stop task';
+
+/** Names for the session twisty, which is the only pointer route to the tasks. */
+const SHOW_TASKS_LABEL = 'Show tasks';
+const HIDE_TASKS_LABEL = 'Hide tasks';
 
 /**
  * How long a queued focus restore stays armed.
@@ -282,21 +302,39 @@ export function Sidebar(): JSX.Element {
     });
   }, []);
 
-  const toggle = useCallback((groupId: string): void => {
+  /**
+   * Stop one delegated task. The daemon settles it and the session update that
+   * follows is what redraws the row, so nothing changes here on the way out.
+   */
+  const stopTask = useCallback((row: SidebarTaskRow): void => {
+    sidebarVscodeApi().postMessage({
+      type: 'stopTask',
+      sessionId: row.sessionId,
+      taskId: row.taskId,
+    });
+  }, []);
+
+  /**
+   * Open or close a row. One map holds both the groups and the sessions with
+   * task rows under them: what a row expands into differs, but the state is the
+   * same question, and the row ids cannot collide.
+   */
+  const setExpanded = useCallback((rowId: string, expanded: boolean): void => {
     setExpansion((current) => {
       const next = new Map(current);
-      next.set(groupId, isGroupCollapsed(groupId, current));
+      next.set(rowId, expanded);
       return next;
     });
   }, []);
 
-  const setCollapsed = useCallback((groupId: string, collapsed: boolean): void => {
-    setExpansion((current) => {
-      const next = new Map(current);
-      next.set(groupId, !collapsed);
-      return next;
-    });
-  }, []);
+  const toggle = useCallback(
+    (row: SidebarTreeRow): void => {
+      const expanded = rowExpanded(row);
+      if (expanded === undefined) return;
+      setExpanded(row.id, !expanded);
+    },
+    [setExpanded],
+  );
 
   const chooseScope = useCallback((scope: ScopeChip['scope']): void => {
     // The host owns the scope: it persists it and pushes it back, and the
@@ -304,10 +342,15 @@ export function Sidebar(): JSX.Element {
     sidebarVscodeApi().postMessage({ type: 'setScope', scope });
   }, []);
 
+  /**
+   * What Enter does on a row. A session or a task row opens the session's chat
+   * — a task is followed, cancelled and read there, which is where the native
+   * tree's task rows also led — and a group row opens or closes instead.
+   */
   const activate = useCallback(
     (row: SidebarTreeRow): void => {
-      if (row.kind === 'session') open(row.sessionId);
-      else if (row.collapsible) toggle(row.id);
+      if (row.kind === 'group') toggle(row);
+      else open(row.sessionId);
     },
     [open, toggle],
   );
@@ -410,11 +453,20 @@ export function Sidebar(): JSX.Element {
       if (event.altKey) {
         // Pinning is a native context-menu item, and a context menu is not
         // always reachable from a keyboard, so the focused row answers a
-        // shortcut of its own for the same round trip. Every other Alt
-        // combination belongs to VS Code, and a group row has no pin.
-        if (event.code !== PIN_KEY_CODE || row?.kind !== 'session') return;
-        event.preventDefault();
-        togglePin(row);
+        // shortcut of its own for the same round trip. Stopping a task is the
+        // same case with no menu at all behind it. Every other Alt combination
+        // belongs to VS Code, and each shortcut belongs to one kind of row.
+        if (event.code === PIN_KEY_CODE && row?.kind === 'session') {
+          event.preventDefault();
+          togglePin(row);
+        } else if (
+          event.code === STOP_KEY_CODE &&
+          row?.kind === 'task' &&
+          row.affordance === 'stop'
+        ) {
+          event.preventDefault();
+          stopTask(row);
+        }
         return;
       }
       const move = (target: number): void => {
@@ -435,17 +487,19 @@ export function Sidebar(): JSX.Element {
         case 'End':
           move(treeRows.length - 1);
           return;
-        case 'ArrowRight':
+        case 'ArrowRight': {
           if (row === undefined) return;
           event.preventDefault();
           // Closed: open it. Open: step into it. A leaf has nowhere to go.
-          if (row.kind === 'group' && row.collapsible && row.collapsed) setCollapsed(row.id, false);
-          else if (row.kind === 'group' && row.collapsible) move(index + 1);
+          const expanded = rowExpanded(row);
+          if (expanded === false) setExpanded(row.id, true);
+          else if (expanded === true) move(index + 1);
           return;
+        }
         case 'ArrowLeft':
           if (row === undefined) return;
           event.preventDefault();
-          if (row.kind === 'group' && row.collapsible && !row.collapsed) setCollapsed(row.id, true);
+          if (rowExpanded(row) === true) setExpanded(row.id, false);
           else focusRow(meta.get(row.id)?.parentId);
           return;
         case 'Enter':
@@ -481,7 +535,8 @@ export function Sidebar(): JSX.Element {
       openSearch,
       query,
       searchOpen,
-      setCollapsed,
+      setExpanded,
+      stopTask,
       togglePin,
       treeRows,
     ],
@@ -530,17 +585,31 @@ export function Sidebar(): JSX.Element {
                 <ul className="sidebar-rows" role="none">
                   {item.rows.map((row) => (
                     <li key={row.id} role="none">
-                      <SessionRow
-                        row={row}
-                        meta={meta.get(row.id)}
-                        selected={row.sessionId === selectedSessionId}
-                        focused={row.id === focusedRowId}
-                        onOpen={open}
-                        onTogglePin={togglePin}
-                        onRef={registerRow}
-                        onFocusRow={onRowFocus}
-                        onBlurRow={onRowBlur}
-                      />
+                      {row.kind === 'task' ? (
+                        <TaskRow
+                          row={row}
+                          meta={meta.get(row.id)}
+                          focused={row.id === focusedRowId}
+                          onOpen={open}
+                          onStop={stopTask}
+                          onRef={registerRow}
+                          onFocusRow={onRowFocus}
+                          onBlurRow={onRowBlur}
+                        />
+                      ) : (
+                        <SessionRow
+                          row={row}
+                          meta={meta.get(row.id)}
+                          selected={row.sessionId === selectedSessionId}
+                          focused={row.id === focusedRowId}
+                          onOpen={open}
+                          onToggle={toggle}
+                          onTogglePin={togglePin}
+                          onRef={registerRow}
+                          onFocusRow={onRowFocus}
+                          onBlurRow={onRowBlur}
+                        />
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -654,20 +723,21 @@ function SidebarHeader({
 
 /**
  * One rendered item per element of the tree: a group row on its own, and every
- * unbroken run of session rows collected into one block.
+ * unbroken run of session rows — with whatever task rows they have open under
+ * them — collected into one block.
  *
  * The block is what mock 4a insets and rules off — an expanded project's
  * sessions sit in a padded band between the header above them and whatever
  * follows — and a flat list of rows has nothing for those rules to hang on.
  */
 type SidebarRenderItem =
-  | { kind: 'sessions'; id: string; rows: SidebarSessionRow[] }
+  | { kind: 'sessions'; id: string; rows: (SidebarSessionRow | SidebarTaskRow)[] }
   | { kind: 'row'; row: SidebarGroupRow };
 
 function renderItems(rows: readonly SidebarTreeRow[]): SidebarRenderItem[] {
   const items: SidebarRenderItem[] = [];
   for (const row of rows) {
-    if (row.kind !== 'session') {
+    if (row.kind === 'group') {
       items.push({ kind: 'row', row });
       continue;
     }
@@ -703,7 +773,7 @@ function GroupRow({
   onBlurRow,
 }: {
   row: SidebarGroupRow;
-  onToggle: (groupId: string) => void;
+  onToggle: (row: SidebarTreeRow) => void;
 } & TreeItemProps): JSX.Element {
   const twisty = row.collapsed ? TWISTY_CLOSED : TWISTY_OPEN;
   return (
@@ -721,7 +791,7 @@ function GroupRow({
       onFocus={() => onFocusRow(row.id)}
       onBlur={(event) => onBlurRow(row.id, event.currentTarget)}
       onClick={() => {
-        if (row.collapsible) onToggle(row.id);
+        if (row.collapsible) onToggle(row);
       }}
     >
       {/* The gutter is reserved even on a row with nothing to open, so every
@@ -765,6 +835,7 @@ function SessionRow({
   selected,
   focused,
   onOpen,
+  onToggle,
   onTogglePin,
   onRef,
   onFocusRow,
@@ -773,6 +844,7 @@ function SessionRow({
   row: SidebarSessionRow;
   selected: boolean;
   onOpen: (sessionId: string) => void;
+  onToggle: (row: SidebarTreeRow) => void;
   onTogglePin: (row: SidebarSessionRow) => void;
 } & TreeItemProps): JSX.Element {
   const classes = ['sidebar-session', `is-${row.state}`];
@@ -791,19 +863,36 @@ function SessionRow({
       aria-posinset={meta?.posinset}
       aria-setsize={meta?.setsize}
       aria-selected={selected}
+      aria-expanded={row.hasChildren ? row.expanded : undefined}
       aria-keyshortcuts={PIN_KEY_SHORTCUT}
       onFocus={() => onFocusRow(row.id)}
       onBlur={(event) => onBlurRow(row.id, event.currentTarget)}
       onClick={() => onOpen(row.sessionId)}
     >
-      {/* Delegated work is nested in stage 4; today the gutter says whether a
-          row has any, and keeps every title on the same x either way. */}
-      <span
-        className={`sidebar-twisty${row.hasChildren ? '' : ' is-leaf'}`}
-        aria-hidden="true"
-      >
-        {row.hasChildren ? TWISTY_CLOSED : TWISTY_LEAF}
-      </span>
+      {/* The gutter is reserved on every row so the titles line up, and on a row
+          with delegated work behind it the glyph is the control that reveals it.
+          A click on the row itself opens the chat, so without a control of its
+          own the tasks would be reachable only from the keyboard. */}
+      {row.hasChildren ? (
+        <button
+          type="button"
+          className="sidebar-twisty"
+          tabIndex={-1}
+          aria-label={row.expanded ? HIDE_TASKS_LABEL : SHOW_TASKS_LABEL}
+          title={row.expanded ? HIDE_TASKS_LABEL : SHOW_TASKS_LABEL}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggle(row);
+          }}
+        >
+          {row.expanded ? TWISTY_OPEN : TWISTY_CLOSED}
+        </button>
+      ) : (
+        <span className="sidebar-twisty is-leaf" aria-hidden="true">
+          {TWISTY_LEAF}
+        </span>
+      )}
       <span className="sidebar-dot" data-state={row.state} aria-hidden="true" />
       <span className="sidebar-session-body">
         <span className="sidebar-session-line">
@@ -901,6 +990,82 @@ function PinToggle({
         <path d={PIN_PATH} />
       </svg>
     </button>
+  );
+}
+
+/**
+ * One nested task row, mock 3a's design: a type chip, a two-line body of label
+ * over live metrics, and the affordance the task's kind and state ask for.
+ *
+ * Only turn-scoped work is ever drawn here. Mock 5a's lane model puts detached
+ * jobs in a dock of their own rather than under the session that started them,
+ * and today's TaskKind has none — SUB and RUN are both work the current turn is
+ * waiting on.
+ *
+ * Clicking the row opens the session's chat, which is where a task can be
+ * followed and read; the stop control is the one thing on the row that does
+ * something else, so it stops the click from reaching the row.
+ */
+function TaskRow({
+  row,
+  meta,
+  focused,
+  onOpen,
+  onStop,
+  onRef,
+  onFocusRow,
+  onBlurRow,
+}: {
+  row: SidebarTaskRow;
+  onOpen: (sessionId: string) => void;
+  onStop: (row: SidebarTaskRow) => void;
+} & TreeItemProps): JSX.Element {
+  return (
+    <div
+      ref={(element) => onRef(row.id, element)}
+      className={`sidebar-task is-${row.state}`}
+      data-task-id={row.taskId}
+      data-state={row.state}
+      role="treeitem"
+      tabIndex={focused ? 0 : -1}
+      aria-level={meta?.level}
+      aria-posinset={meta?.posinset}
+      aria-setsize={meta?.setsize}
+      aria-keyshortcuts={row.affordance === 'stop' ? STOP_KEY_SHORTCUT : undefined}
+      onFocus={() => onFocusRow(row.id)}
+      onBlur={(event) => onBlurRow(row.id, event.currentTarget)}
+      onClick={() => onOpen(row.sessionId)}
+    >
+      <span className="sidebar-task-badge" data-kind={row.badge}>
+        {row.badge}
+      </span>
+      <span className="sidebar-task-body">
+        <span className="sidebar-task-title">{row.title}</span>
+        {row.detail === '' ? null : <span className="sidebar-task-detail">{row.detail}</span>}
+      </span>
+      {row.affordance === 'pulse' ? (
+        // A subagent is the assistant's own delegation: the row reports that it
+        // is running rather than offering to end it. The mark is decoration —
+        // the detail line beside it carries the same fact in words.
+        <span className="sidebar-task-pulse" aria-hidden="true" />
+      ) : null}
+      {row.affordance === 'stop' ? (
+        <button
+          type="button"
+          className="sidebar-task-stop"
+          tabIndex={-1}
+          aria-label={STOP_LABEL}
+          title={STOP_LABEL}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onStop(row);
+          }}
+        >
+          <span className="sidebar-task-stop-glyph" aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
   );
 }
 
