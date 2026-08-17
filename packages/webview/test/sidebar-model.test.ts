@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { Session } from '@vsagent/protocol';
+import type { Session, SidebarHostMessage } from '@vsagent/protocol';
 
 import {
   applySidebarMessage,
@@ -94,6 +94,31 @@ describe('applySidebarMessage', () => {
     expect(before.sessions).toHaveLength(1);
   });
 
+  it('returns a fresh state object for every message, even one that changes nothing', () => {
+    // The relative times in the rows advance because the host re-pushes the
+    // same list on a timer. Nothing about that push differs from the last one,
+    // so the only thing that makes the view re-render is a new state object:
+    // useReducer bails out on an identical reference, and Sidebar's
+    // useMemo([state]) recomputes the rows only when the reference changes.
+    const before = state({
+      sessions: [session('a')],
+      pinnedSessionIds: ['a'],
+      scope: 'workspace',
+      workspaceRoots: ['/repos/alpha'],
+    });
+    const unchanged: SidebarHostMessage[] = [
+      { type: 'sessions', sessions: before.sessions },
+      { type: 'sessionUpsert', session: before.sessions[0] },
+      { type: 'pinned', sessionIds: before.pinnedSessionIds },
+      { type: 'scope', scope: before.scope },
+      { type: 'workspaceRoots', roots: before.workspaceRoots },
+      { type: 'status', text: 'Reconnecting to daemon…' },
+    ];
+    for (const message of unchanged) {
+      expect(applySidebarMessage(before, message), message.type).not.toBe(before);
+    }
+  });
+
   it('takes pins, scope and workspace roots', () => {
     let next = applySidebarMessage(state(), { type: 'pinned', sessionIds: ['a'] });
     next = applySidebarMessage(next, { type: 'scope', scope: 'workspace' });
@@ -132,7 +157,12 @@ describe('sidebarRows', () => {
   it('renders a project heading followed by its sessions', () => {
     const rows = sidebarRows(state({ sessions: [older('a'), older('b')] }), NOW);
     expect(rows.map((r) => r.kind)).toEqual(['heading', 'session', 'session']);
-    expect(rows[0]).toMatchObject({ id: 'project:/repos/alpha', label: 'alpha', description: '2' });
+    // The heading reads the shared projectDescription: active count, then total.
+    expect(rows[0]).toMatchObject({
+      id: 'project:/repos/alpha',
+      label: 'alpha',
+      description: '2 active · 2',
+    });
     expect(rows[1]).toMatchObject({ sessionId: 'a', title: 'session a' });
   });
 
@@ -206,6 +236,29 @@ describe('sidebarRows', () => {
       kind: 'heading',
       label: 'beta',
       description: '1 hidden',
+    });
+  });
+
+  it('rolls the needs-you count into the footer of a project the scope hid', () => {
+    const rows = sidebarRows(
+      state({
+        scope: 'workspace',
+        workspaceRoots: ['/repos/alpha'],
+        sessions: [
+          session('a'),
+          session('b', {
+            project: { rootPath: '/repos/beta', name: 'beta' },
+            status: 'needs-input',
+          }),
+          session('c', { project: { rootPath: '/repos/beta', name: 'beta' } }),
+        ],
+      }),
+      NOW,
+    );
+    expect(rows.find((r) => r.id === 'other:/repos/beta')).toMatchObject({
+      kind: 'heading',
+      label: 'beta',
+      description: '2 hidden · 1 need you',
     });
   });
 

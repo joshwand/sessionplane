@@ -7,6 +7,8 @@ import {
   DEFAULT_SCOPE,
   DESCRIPTION_SEPARATOR,
   buildSessionTree,
+  otherProjectDescription,
+  projectDescription,
   relativeTime,
   type Session,
   type SessionScope,
@@ -139,7 +141,7 @@ export function sidebarRows(state: SidebarState, now: number = Date.now()): Side
           kind: 'heading',
           id: `project:${node.project.rootPath}`,
           label: node.project.name,
-          description: `${node.sessions.length}`,
+          description: projectDescription(node),
         });
         pushSessions(node.project.rootPath, node.sessions);
         break;
@@ -148,7 +150,7 @@ export function sidebarRows(state: SidebarState, now: number = Date.now()): Side
           kind: 'heading',
           id: `other:${node.project.rootPath}`,
           label: node.project.name,
-          description: `${node.hiddenCount} hidden`,
+          description: otherProjectDescription(node),
         });
         break;
       case 'message':

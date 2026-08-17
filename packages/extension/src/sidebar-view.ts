@@ -6,22 +6,17 @@
 
 import * as vscode from 'vscode';
 
-import { DEFAULT_SCOPE, SCOPE_LABELS, type Session, type SessionScope } from '@vsagent/protocol';
+import {
+  DEFAULT_SCOPE,
+  SCOPE_LABELS,
+  type Session,
+  type SessionScope,
+  type SidebarHostMessage,
+  type SidebarViewMessage,
+} from '@vsagent/protocol';
 
 import { createVisibilityCatchUp } from './tree-model.js';
 import { webviewHtml } from './webview-html.js';
-
-/** Host -> sidebar view. Mirrors the union the sidebar bundle parses. */
-type SidebarHostMessage =
-  | { type: 'sessions'; sessions: Session[] }
-  | { type: 'sessionUpsert'; session: Session }
-  | { type: 'pinned'; sessionIds: string[] }
-  | { type: 'scope'; scope: SessionScope }
-  | { type: 'workspaceRoots'; roots: string[] }
-  | { type: 'status'; text: string };
-
-/** Sidebar view -> host. */
-type SidebarViewMessage = { type: 'ready' } | { type: 'openSession'; sessionId: string };
 
 export const SIDEBAR_VIEW_ID = 'vsagent.sessions';
 
@@ -30,7 +25,13 @@ export const CONNECTING_STATUS = 'Connecting to daemon…';
 
 export class SidebarViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
-  private readonly resolvedSubscriptions: vscode.Disposable[] = [];
+  /**
+   * Listeners per resolved view. A view's own dispose can arrive after the next
+   * one has resolved, so the subscriptions are keyed by the view they belong to
+   * rather than pooled — a late dispose that tore down a shared pool would take
+   * the live view's message and visibility listeners with it.
+   */
+  private readonly viewSubscriptions = new Map<vscode.WebviewView, vscode.Disposable[]>();
 
   private sessions: Session[] = [];
   private status: string | undefined = CONNECTING_STATUS;
@@ -48,7 +49,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.file(this.context.asAbsolutePath('dist'))],
     };
-    this.resolvedSubscriptions.push(
+    this.viewSubscriptions.set(view, [
       view.webview.onDidReceiveMessage((message: SidebarViewMessage) => {
         if (message.type === 'ready') {
           // A view resolved after the daemon answered has missed every push,
@@ -64,10 +65,9 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
         this.refreshView();
       }),
       view.onDidDispose(() => {
-        if (this.view === view) this.view = undefined;
-        this.disposeResolved();
+        this.disposeView(view);
       }),
-    );
+    ]);
     this.showScope();
     view.webview.html = webviewHtml(view.webview, this.context, 'sidebar');
   }
@@ -144,12 +144,15 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     void this.view?.webview.postMessage(message);
   }
 
-  private disposeResolved(): void {
-    for (const subscription of this.resolvedSubscriptions.splice(0)) subscription.dispose();
+  /** Tears down one view's listeners, leaving any newer view untouched. */
+  private disposeView(view: vscode.WebviewView): void {
+    if (this.view === view) this.view = undefined;
+    for (const subscription of this.viewSubscriptions.get(view) ?? []) subscription.dispose();
+    this.viewSubscriptions.delete(view);
   }
 
   dispose(): void {
-    this.disposeResolved();
+    for (const view of [...this.viewSubscriptions.keys()]) this.disposeView(view);
   }
 }
 

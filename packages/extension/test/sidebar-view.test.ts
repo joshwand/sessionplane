@@ -3,12 +3,19 @@
 // back. The view itself is a fake WebviewView; the rendering half lives in the
 // webview package's suite.
 
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { Session } from '@vsagent/protocol';
 
 import { CONNECTING_STATUS, SidebarViewProvider } from '../src/sidebar-view.js';
-import { webviewHtml } from '../src/webview-html.js';
+import { WEBVIEW_DIST_DIR, webviewHtml } from '../src/webview-html.js';
+
+/** Root of the extension package, where the build writes dist/. */
+const EXTENSION_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const NOW_ISO = '2026-08-12T15:00:00.000Z';
 
@@ -104,8 +111,13 @@ describe('SidebarViewProvider', () => {
     fake.posted.length = 0;
     fake.send({ type: 'ready' });
 
+    // What matters is that nothing is left out, and that the list comes last —
+    // it stands in the same slot as the status push, so the view has the roots,
+    // pins and scope it needs to shape the list before the list arrives. The
+    // order of the other three is the implementation's business.
     const types = fake.posted.map((m) => m.type);
-    expect(types).toEqual(['workspaceRoots', 'pinned', 'scope', 'sessions']);
+    expect(new Set(types)).toEqual(new Set(['workspaceRoots', 'pinned', 'scope', 'sessions']));
+    expect(types.at(-1)).toBe('sessions');
     expect(fake.typesOf('pinned')[0].sessionIds).toEqual(['a']);
     expect(fake.typesOf('scope')[0].scope).toBe('workspace');
     expect((fake.typesOf('sessions')[0].sessions as Session[]).map((s) => s.sessionId)).toEqual([
@@ -240,6 +252,50 @@ describe('SidebarViewProvider', () => {
     expect(p.visible).toBe(false);
   });
 
+  it('serves a re-resolved view, and a late dispose of the old one does not deafen it', () => {
+    // Closing the sidebar and opening it again resolves a second view. The
+    // first view's dispose can arrive after that, and must take only its own
+    // listeners with it.
+    const p = provider();
+    const first = fakeView();
+    p.resolveWebviewView(first.view as unknown as import('vscode').WebviewView);
+
+    const second = fakeView();
+    p.resolveWebviewView(second.view as unknown as import('vscode').WebviewView);
+    first.dispose();
+
+    second.posted.length = 0;
+    second.send({ type: 'ready' });
+    expect(second.typesOf('status')).toHaveLength(1);
+
+    p.setSessions([session('a')]);
+    expect(second.typesOf('sessions')).toHaveLength(1);
+
+    second.changeVisibility(false);
+    second.changeVisibility(true);
+    expect(second.typesOf('sessions')).toHaveLength(2);
+
+    second.send({ type: 'openSession', sessionId: 'a' });
+    expect(opened).toEqual(['a']);
+
+    // The replaced view is not written to at all.
+    expect(first.posted.filter((m) => m.type === 'sessions')).toHaveLength(0);
+  });
+
+  it('serves a view resolved after the previous one disposed', () => {
+    const p = provider();
+    const first = fakeView();
+    p.resolveWebviewView(first.view as unknown as import('vscode').WebviewView);
+    first.dispose();
+    expect(p.visible).toBe(false);
+
+    const second = fakeView();
+    p.resolveWebviewView(second.view as unknown as import('vscode').WebviewView);
+    p.setSessions([session('a')]);
+    expect(second.typesOf('sessions')).toHaveLength(1);
+    expect(p.visible).toBe(true);
+  });
+
   it('enables scripts and loads the sidebar entry', () => {
     const p = provider();
     const fake = fakeView();
@@ -255,16 +311,33 @@ describe('webviewHtml', () => {
     return webviewHtml(fake.view.webview as unknown as import('vscode').Webview, context, entry);
   }
 
+  function cspOf(document: string): string {
+    return /content="([^"]+)"/.exec(document)?.[1] ?? '';
+  }
+
   it('loads each entry as a module', () => {
     expect(html('main')).toContain('<script type="module"');
     expect(html('main')).toContain('/ext/dist/webview/main.js');
     expect(html('sidebar')).toContain('/ext/dist/webview/sidebar.js');
   });
 
-  it('lets the entry pull its shared chunks: a nonce cannot cover a fetched import', () => {
-    const document = html('sidebar');
-    const csp = /content="([^"]+)"/.exec(document)?.[1] ?? '';
-    expect(csp).toMatch(/script-src vscode-resource:\/\/test 'nonce-[0-9a-f]{32}'/);
+  it("lets the entry pull its shared chunks through 'strict-dynamic'", () => {
+    const csp = cspOf(html('sidebar'));
+    expect(csp).toMatch(/script-src 'nonce-[0-9a-f]{32}' 'strict-dynamic'/);
+  });
+
+  it('keeps the extension dist out of script-src, so no unnonced script can run', () => {
+    // localResourceRoots is the whole dist directory — extension.js and the
+    // daemon bundle included — and this same document serves the chat panel,
+    // which renders sanitized markdown. Naming that origin in script-src would
+    // let an injected <script src> from it execute.
+    const csp = cspOf(html('main'));
+    const scriptSrc = /script-src ([^;]+)/.exec(csp)?.[1] ?? '';
+    expect(scriptSrc).not.toContain('vscode-resource://test');
+    expect(csp).toContain("default-src 'none'");
+    // Styles and images still load from the extension's own resource origin.
+    expect(csp).toContain('style-src vscode-resource://test');
+    expect(csp).toContain('img-src vscode-resource://test');
   });
 
   it('gives every document its own nonce', () => {
@@ -276,4 +349,26 @@ describe('webviewHtml', () => {
     // The fake context points at a path that does not exist on disk.
     expect(html('sidebar')).not.toContain('<link rel="stylesheet"');
   });
+});
+
+// The tests above prove the document's shape against invented paths. This one
+// proves the paths are real: the entry the host names, and every hashed chunk
+// that entry imports, have to be in the dist the extension actually ships. A
+// missing chunk renders as a blank webview and nothing else catches it.
+describe('the built webview dist the document points at', () => {
+  const distDir = join(EXTENSION_ROOT, WEBVIEW_DIST_DIR);
+  const relativeImport = /(?:from|import)\s*["'](\.\/[^"']+)["']/g;
+
+  for (const entry of ['main', 'sidebar'] as const) {
+    it(`holds ${entry}.js and every chunk it imports`, () => {
+      const entryPath = join(distDir, `${entry}.js`);
+      expect(existsSync(entryPath), `${entryPath} is missing — run the extension build`).toBe(true);
+
+      const source = readFileSync(entryPath, 'utf8');
+      const chunks = [...source.matchAll(relativeImport)].map((match) => match[1]);
+      for (const chunk of chunks) {
+        expect(existsSync(join(distDir, chunk)), `${entry}.js imports missing ${chunk}`).toBe(true);
+      }
+    });
+  }
 });

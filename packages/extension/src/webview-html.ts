@@ -22,10 +22,15 @@ const NONCE_BYTES = 16;
  *
  * The bundles are ES modules (two entries share hashed chunks, which only a
  * module graph can resolve), so the script tag is `type="module"`. The nonce
- * authorizes the entry tag; the shared chunks it imports are fetched by URL,
- * which no nonce can cover, so the webview's own resource origin is in
- * script-src as well. That origin serves nothing but this extension's dist
- * directory, which localResourceRoots already confines the webview to.
+ * authorizes the entry tag, and 'strict-dynamic' extends that authorization to
+ * everything the entry itself loads — the hashed chunks it imports, which are
+ * fetched by URL and carry no nonce of their own. 'strict-dynamic' must stay:
+ * without it the chunk imports depend on nonce inheritance through the module
+ * graph, and the alternative of listing webview.cspSource in script-src would
+ * let any injected `<script src>` under localResourceRoots run without a nonce
+ * — that is the whole extension dist, and this same CSP serves the chat panel,
+ * which renders sanitized markdown. A source expression next to
+ * 'strict-dynamic' is ignored by the browser anyway.
  *
  * 'unsafe-inline' styles: the bundle injects its stylesheet at runtime. The
  * stylesheet link is emitted only when the file exists, so a partial build
@@ -49,7 +54,7 @@ export function webviewHtml(
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'nonce-${nonce}'; img-src ${webview.cspSource} data:;" />
+        content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}' 'strict-dynamic'; img-src ${webview.cspSource} data:;" />
   ${styleLink}
 </head>
 <body>

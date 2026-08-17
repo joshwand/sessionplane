@@ -1,5 +1,16 @@
 import esbuild from 'esbuild';
-import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
+import { join } from 'node:path';
 
 const watch = process.argv.includes('--watch');
 
@@ -27,14 +38,70 @@ if (existsSync(daemonBuildSidecar)) {
 // Webview bundles built by the webview package: the chat panel's main.js /
 // main.css, the sidebar view's sidebar.js / sidebar.css, and the hashed shared
 // chunks the two ES entries import. The whole directory is mirrored rather
-// than a fixed file list, since the chunk names carry content hashes; the
-// previous copy is cleared first so a renamed chunk leaves nothing stale
-// behind for the webviews to load.
+// than a fixed file list, since the chunk names carry content hashes.
 const webviewDist = new URL('../webview/dist/', import.meta.url).pathname;
-if (existsSync(webviewDist)) {
-  rmSync('dist/webview', { recursive: true, force: true });
-  mkdirSync('dist/webview', { recursive: true });
-  cpSync(webviewDist, 'dist/webview', { recursive: true });
+const webviewMirror = join('dist', 'webview');
+const webviewStaging = join('dist', '.webview-staging');
+
+/** Entry bundles the extension host names directly, one per hosted webview. */
+const WEBVIEW_ENTRIES = ['main.js', 'sidebar.js'];
+
+/** Relative import specifiers in an ES bundle: the hashed shared chunks. */
+const RELATIVE_IMPORT = /(?:from|import)\s*["'](\.\/[^"']+)["']/g;
+
+/** How often watch mode re-checks the webview dist for a new build. */
+const MIRROR_POLL_MS = 500;
+
+/**
+ * True when the webview dist holds a whole build: both entries, and every chunk
+ * they import. Root `pnpm watch` runs the packages in parallel, so this
+ * directory can be observed mid-write, or emptied entirely by vite's
+ * emptyOutDir. Copying a partial build would leave a webview whose entry
+ * imports a chunk that is not there, which renders as a blank view.
+ */
+function webviewDistComplete() {
+  if (!existsSync(webviewDist)) return false;
+  if (!WEBVIEW_ENTRIES.every((name) => existsSync(join(webviewDist, name)))) return false;
+  for (const entry of WEBVIEW_ENTRIES) {
+    const source = readFileSync(join(webviewDist, entry), 'utf8');
+    for (const match of source.matchAll(RELATIVE_IMPORT)) {
+      if (!existsSync(join(webviewDist, match[1]))) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Copies the webview dist next to the extension bundle. The copy is staged and
+ * then swapped into place, so the mirror the extension loads from is never
+ * itself half-written; the previous copy goes away with the swap, leaving no
+ * renamed chunk behind for the webviews to load.
+ */
+function mirrorWebviewDist() {
+  if (!webviewDistComplete()) return false;
+  rmSync(webviewStaging, { recursive: true, force: true });
+  mkdirSync(webviewStaging, { recursive: true });
+  cpSync(webviewDist, webviewStaging, { recursive: true });
+  rmSync(webviewMirror, { recursive: true, force: true });
+  renameSync(webviewStaging, webviewMirror);
+  return true;
+}
+
+/** Names, sizes and mtimes of the webview dist: changes when vite rebuilds. */
+function webviewDistSignature() {
+  if (!existsSync(webviewDist)) return '';
+  return readdirSync(webviewDist)
+    .sort()
+    .map((name) => {
+      const stats = statSync(join(webviewDist, name));
+      return `${name}:${stats.size}:${stats.mtimeMs}`;
+    })
+    .join('|');
+}
+
+mkdirSync('dist', { recursive: true });
+if (!mirrorWebviewDist() && existsSync(webviewDist)) {
+  console.warn('webview dist is incomplete; leaving the existing mirror in place');
 }
 
 // Test-suite bundle for @vscode/test-electron.
@@ -63,6 +130,17 @@ const ctx = await esbuild.context({
 
 if (watch) {
   await ctx.watch();
+  // The webview package rebuilds on its own schedule and never triggers an
+  // esbuild rebuild, so the mirror is kept current by watching its output
+  // rather than by running once at startup.
+  let signature = webviewDistSignature();
+  setInterval(() => {
+    const next = webviewDistSignature();
+    if (next === signature) return;
+    if (!mirrorWebviewDist()) return;
+    signature = next;
+    console.log('mirrored webview dist');
+  }, MIRROR_POLL_MS);
 } else {
   await ctx.rebuild();
   await ctx.dispose();

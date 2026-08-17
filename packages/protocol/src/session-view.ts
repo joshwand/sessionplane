@@ -51,30 +51,64 @@ export const DESCRIPTION_SEPARATOR = ' · ';
 export const ELLIPSIS = '…';
 
 // ---------------------------------------------------------------------------
-// Path helpers. Paths arrive from the daemon as absolute strings in the host's
-// own syntax, so both separators are honoured rather than assuming the one the
-// renderer happens to run on.
+// Path helpers, standing in for node:path's basename and sep. A webview bundle
+// has no node builtins, and the renderer's own platform is not necessarily the
+// platform the paths came from: the daemon reports absolute paths in the host's
+// syntax. So the syntax is read off the path itself rather than assumed.
+//
+// A backslash is a separator only in a Windows-shaped path — one with a drive
+// letter (`C:\repos`) or a UNC (`\\server\share`) prefix. Treating it as a
+// separator everywhere would misread a directory legally named `foo\bar` on
+// macOS or Linux, both as a basename ("bar" rather than "foo\bar") and as a
+// containment test (`/repos/a\b` reading as a child of `/repos/a`).
 // ---------------------------------------------------------------------------
 
-const PATH_SEPARATORS = ['/', '\\'] as const;
+/** Drive-letter (`C:`) or UNC (`\\`) prefix: the two Windows path shapes. */
+const WINDOWS_PATH_PREFIX = /^(?:[A-Za-z]:|\\\\)/;
 
-const TRAILING_SEPARATORS = /[\\/]+$/;
+/** A drive letter with nothing after it once separators are trimmed. */
+const DRIVE_ROOT = /^[A-Za-z]:$/;
 
-/** Final segment of a path, with any trailing separators ignored. */
+const POSIX_TRAILING_SEPARATORS = /\/+$/;
+const WINDOWS_TRAILING_SEPARATORS = /[\\/]+$/;
+
+function isWindowsShaped(path: string): boolean {
+  return WINDOWS_PATH_PREFIX.test(path);
+}
+
+/**
+ * Final segment of a path, with any trailing separators ignored.
+ *
+ * Root paths are deliberately not node's answer. node:path returns '' for '/'
+ * and for 'C:\', because it strips the trailing separator and finds nothing
+ * left. These names are rendered as project headings, and a blank heading names
+ * nothing, so a path that is only a root reports itself: '/' stays '/' and
+ * 'C:\' stays 'C:\'.
+ */
 export function pathBasename(path: string): string {
-  const trimmed = path.replace(TRAILING_SEPARATORS, '');
-  let cut = -1;
-  for (const separator of PATH_SEPARATORS) {
-    cut = Math.max(cut, trimmed.lastIndexOf(separator));
-  }
+  const windows = isWindowsShaped(path);
+  const trimmed = path.replace(
+    windows ? WINDOWS_TRAILING_SEPARATORS : POSIX_TRAILING_SEPARATORS,
+    '',
+  );
+  // Nothing but separators, or a bare drive letter: the path is its own root.
+  if (trimmed === '' || DRIVE_ROOT.test(trimmed)) return path;
+  const slash = trimmed.lastIndexOf('/');
+  const backslash = windows ? trimmed.lastIndexOf('\\') : -1;
+  const cut = Math.max(slash, backslash);
   return cut === -1 ? trimmed : trimmed.slice(cut + 1);
 }
 
 /** True when path is root itself or sits beneath it. */
 export function isUnderRoot(path: string, root: string): boolean {
   if (path === root) return true;
-  const trimmed = root.replace(TRAILING_SEPARATORS, '');
-  return PATH_SEPARATORS.some((separator) => path.startsWith(`${trimmed}${separator}`));
+  const windows = isWindowsShaped(root) || isWindowsShaped(path);
+  const trimmed = root.replace(
+    windows ? WINDOWS_TRAILING_SEPARATORS : POSIX_TRAILING_SEPARATORS,
+    '',
+  );
+  const separators = windows ? ['/', '\\'] : ['/'];
+  return separators.some((separator) => path.startsWith(`${trimmed}${separator}`));
 }
 
 /**
