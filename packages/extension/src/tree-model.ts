@@ -1,11 +1,12 @@
 // Host-side presentation for the native sessions tree: the single description
 // line a TreeItem allows, plus the timing helpers the view container needs.
 // The shaping rules themselves (scope, grouping, auto-archive, task rows) live
-// in @vsagent/protocol's session-view module so the sidebar webview can render
+// in the @vsagent/session-view package so the sidebar webview can render
 // from the same logic; this file re-exports them so tree.ts and the existing
 // tests keep one import site. Kept free of vscode imports so it can be
 // unit-tested directly.
 
+import type { Session, SessionStatus, TaskSummary, TaskState } from '@vsagent/protocol';
 import {
   DESCRIPTION_SEPARATOR,
   flattenText,
@@ -17,8 +18,7 @@ import {
   relativeTime,
   taskKindBadge,
   truncateText,
-} from '@vsagent/protocol';
-import type { Session, SessionStatus, TaskSummary, TaskState } from '@vsagent/protocol';
+} from '@vsagent/session-view';
 
 export {
   ARCHIVED_GROUP_ID,
@@ -38,13 +38,13 @@ export {
   shouldAutoArchive,
   taskKindBadge,
   TODAY_GROUP_ID,
-} from '@vsagent/protocol';
+} from '@vsagent/session-view';
 export type {
   BuildTreeOptions,
   SessionScope,
   StandaloneGroupId,
   TreeNode,
-} from '@vsagent/protocol';
+} from '@vsagent/session-view';
 
 /**
  * Character budget for a session row's description. Native tree items give one

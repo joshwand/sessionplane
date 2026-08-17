@@ -4,7 +4,7 @@
 // webview render from these, so the module depends on nothing but the protocol
 // types — no vscode, and no node builtins, since a webview bundle has neither.
 
-import type { ProjectRef, Session, SessionStatus, TaskSummary, TaskState } from './types.js';
+import type { ProjectRef, Session, SessionStatus, TaskSummary, TaskState } from '@vsagent/protocol';
 
 /** Scopes the sessions view can be filtered to. */
 export const SESSION_SCOPES = ['active', 'workspace', 'all'] as const;

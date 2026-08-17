@@ -1,9 +1,14 @@
 // Sidebar view state, and the row list the view renders from it. Both halves
 // are pure so they can be tested without a DOM. The grouping, scope and
-// archive rules come from @vsagent/protocol's session-view module, shared with
+// archive rules come from the @vsagent/session-view package, shared with
 // the extension host's native tree; what lives here is the shape mock 4a asks
 // for — a group row with a count pill over session rows of up to three lines.
 
+import {
+  type Session,
+  type SessionActivity,
+  type SessionStatus,
+} from '@vsagent/protocol';
 import {
   ARCHIVED_GROUP_ID,
   DEFAULT_SCOPE,
@@ -18,11 +23,8 @@ import {
   otherProjectDescription,
   pathBasename,
   relativeTime,
-  type Session,
-  type SessionActivity,
   type SessionScope,
-  type SessionStatus,
-} from '@vsagent/protocol';
+} from '@vsagent/session-view';
 
 import type { SidebarHostMessage } from './bridge.js';
 

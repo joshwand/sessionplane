@@ -5,7 +5,7 @@
 // This lives with the other wire contracts rather than in either endpoint,
 // which is what keeps the two ends from drifting apart silently.
 
-import type { Session } from './types.js';
+import type { Session } from '@vsagent/protocol';
 import type { SessionScope } from './session-view.js';
 
 /** Host -> sidebar view. */

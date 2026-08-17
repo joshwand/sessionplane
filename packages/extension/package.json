@@ -214,6 +214,7 @@
   },
   "dependencies": {
     "@vsagent/protocol": "workspace:*",
+    "@vsagent/session-view": "workspace:*",
     "ws": "^8.21.3"
   },
   "devDependencies": {

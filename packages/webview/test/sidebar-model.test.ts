@@ -1,12 +1,13 @@
 // Sidebar view state and the row list it renders: how host pushes fold into
 // the state, and how the shared shaping rules come out as the group and
 // session rows mock 4a asks for. The grouping rules themselves are covered
-// against @vsagent/protocol elsewhere; what is tested here is the sidebar's
+// against @vsagent/session-view elsewhere; what is tested here is the sidebar's
 // own reduction, flattening and row shaping.
 
 import { describe, expect, it } from 'vitest';
 
-import type { Session, SidebarHostMessage } from '@vsagent/protocol';
+import type { Session } from '@vsagent/protocol';
+import type { SidebarHostMessage } from '@vsagent/session-view';
 
 import {
   applySidebarMessage,

@@ -2,18 +2,18 @@
 // the view renders (sessions, pins, scope, workspace roots, connection status)
 // and pushing it across the bridge. The view itself lives in the webview
 // package's sidebar bundle; the shaping rules both sides use come from
-// @vsagent/protocol.
+// @vsagent/session-view.
 
 import * as vscode from 'vscode';
 
+import { type Session } from '@vsagent/protocol';
 import {
   DEFAULT_SCOPE,
   SESSION_SCOPES,
-  type Session,
   type SessionScope,
   type SidebarHostMessage,
   type SidebarViewMessage,
-} from '@vsagent/protocol';
+} from '@vsagent/session-view';
 
 import { createVisibilityCatchUp } from './tree-model.js';
 import { webviewHtml } from './webview-html.js';
