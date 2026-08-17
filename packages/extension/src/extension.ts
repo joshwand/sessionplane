@@ -241,8 +241,10 @@ export function activate(context: vscode.ExtensionContext): void {
       } else if (method === 'session.removed') {
         const { sessionId } = params as { sessionId: string };
         sessionsView.remove(sessionId);
-        // A pin outlives the session it named otherwise: the periodic refresh
-        // prunes dead pins, but the daemon just said this one is gone.
+        // A pin outlives the session it named otherwise: the reconnect refresh
+        // prunes dead pins against sessions.list, but that only runs when the
+        // daemon connection comes up, and the daemon has just said this one is
+        // gone.
         void setPinned(sessionId, false);
       } else if (method === 'daemon.status') {
         applyDaemonStatus((params as { status: { authRequired?: boolean } }).status);

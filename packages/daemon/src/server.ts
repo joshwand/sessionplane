@@ -33,6 +33,7 @@ import { forkSession } from '@anthropic-ai/claude-agent-sdk';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import type {
+  DaemonStatus,
   EventMap,
   EventName,
   JsonRpcRequest,
@@ -276,10 +277,15 @@ export class DaemonServer {
   ) {
     this.sessions = new SessionService(env, {
       onDiffStatUpdate: (sessionId) => void this.pushSessionUpdate(sessionId),
+      onSessionsRemoved: (sessionIds) => this.publishRemoved(sessionIds),
       ...(options.codexCatalog === undefined ? {} : { codexCatalog: options.codexCatalog }),
     });
     this.token = token ?? randomBytes(32).toString('hex');
-    this.observer = new Observer(env, () => void this.onObserverChange());
+    this.observer = new Observer(
+      env,
+      () => void this.onObserverChange(),
+      () => void this.broadcastStatus(),
+    );
     this.forkFn = options.forkFn ?? ((sessionId, forkOptions) => this.sdkFork(sessionId, forkOptions));
     this.scheduleTeardown = options.scheduleTeardown ?? ((fn) => setTimeout(fn, 0));
     this.waitingRefreshMs = options.waitingRefreshMs ?? WAITING_REFRESH_MS;
@@ -392,6 +398,50 @@ export class DaemonServer {
     this.remember(session);
     for (const connection of this.connections) {
       this.notify(connection, 'session.updated', { session });
+    }
+  }
+
+  /**
+   * Announce sessions the store scan found missing. A session the daemon is
+   * itself driving is exempt: sessions.create publishes a record before any
+   * transcript exists, so the scan that first sees the project directory would
+   * otherwise report the new session as gone. Everything else is a transcript
+   * deleted or moved out from under the clients holding it, and they have no
+   * other way to hear about it.
+   */
+  private publishRemoved(sessionIds: string[]): void {
+    for (const sessionId of sessionIds) {
+      if (this.created.has(sessionId) || this.runners.has(sessionId)) continue;
+      this.lastPublished.delete(sessionId);
+      for (const connection of this.connections) {
+        this.notify(connection, 'session.removed', { sessionId });
+      }
+    }
+  }
+
+  /**
+   * The daemon's own status, shared by the daemon.status RPC and the event.
+   * Version, pid, build stamp and start time are fixed for the process's life;
+   * the auth flag is the one field that moves under a running daemon.
+   */
+  private async daemonStatus(): Promise<DaemonStatus> {
+    const authRequired = this.observer.authRequired || (await this.sessions.authRequired());
+    const status: DaemonStatus = {
+      version: DAEMON_VERSION,
+      pid: process.pid,
+      buildId: BUILD_ID,
+      startedAt: this.startedAt,
+    };
+    if (authRequired) status.authRequired = true;
+    return status;
+  }
+
+  /** Push the daemon's status to every client, on a real change of it. */
+  private async broadcastStatus(): Promise<void> {
+    if (this.connections.size === 0) return;
+    const status = await this.daemonStatus();
+    for (const connection of this.connections) {
+      this.notify(connection, 'daemon.status', { status });
     }
   }
 
@@ -695,17 +745,8 @@ export class DaemonServer {
     params: unknown,
   ): Promise<unknown> {
     switch (method as RpcMethod) {
-      case 'daemon.status': {
-        const authRequired = this.observer.authRequired || (await this.sessions.authRequired());
-        const status: RpcRequestMap['daemon.status']['result'] = {
-          version: DAEMON_VERSION,
-          pid: process.pid,
-          buildId: BUILD_ID,
-          startedAt: this.startedAt,
-        };
-        if (authRequired) status.authRequired = true;
-        return status;
-      }
+      case 'daemon.status':
+        return this.daemonStatus();
       case 'daemon.shutdown': {
         const p = params as RpcRequestMap['daemon.shutdown']['params'];
         if (p.whenIdle === true) {

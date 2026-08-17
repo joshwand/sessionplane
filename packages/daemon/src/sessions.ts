@@ -19,6 +19,13 @@ const LIST_CACHE_TTL_MS = 5_000;
 export interface SessionServiceOptions {
   /** Notified when a background diff-stat scan changes a session's totals. */
   onDiffStatUpdate?: (sessionId: string) => void;
+  /**
+   * Notified when a full store scan finds sessions that a previous scan saw
+   * and the store no longer holds — a deleted or moved transcript. The scan is
+   * the only moment the daemon can learn this, since nothing watches every
+   * transcript file.
+   */
+  onSessionsRemoved?: (sessionIds: string[]) => void;
   /** Override/disable Codex discovery; primarily an integration-test seam. */
   codexCatalog?: CodexCatalog | null;
 }
@@ -33,11 +40,18 @@ export class SessionService {
    * rebuild an activity line synchronously while decorating a session.
    */
   private readonly lastTools = new Map<string, LastToolUse>();
+  /**
+   * Session ids the most recent full scan found, kept across cache
+   * invalidations so a scan can name what disappeared since the last one.
+   */
+  private knownSessionIds = new Set<string>();
+  private readonly onSessionsRemoved: ((sessionIds: string[]) => void) | undefined;
 
   constructor(
     readonly env: DaemonEnv,
     options: SessionServiceOptions = {},
   ) {
+    this.onSessionsRemoved = options.onSessionsRemoved;
     this.store = new ClaudeStore({
       claudeDir: env.claudeDir,
       claudeStateFile: env.claudeStateFile,
@@ -69,7 +83,13 @@ export class SessionService {
     for (const sessionId of this.lastTools.keys()) {
       if (!alive.has(sessionId)) this.lastTools.delete(sessionId);
     }
+    // Same reasoning one level up: a session the previous scan found and this
+    // one does not has ceased to exist for every client, and this is the only
+    // place that fact is observable.
+    const gone = [...this.knownSessionIds].filter((sessionId) => !alive.has(sessionId));
+    this.knownSessionIds = alive;
     this.cache = { at: now, sessions };
+    if (gone.length > 0) this.onSessionsRemoved?.(gone);
     return sessions;
   }
 

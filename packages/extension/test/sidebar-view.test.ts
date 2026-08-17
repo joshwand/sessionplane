@@ -340,6 +340,31 @@ describe('SidebarViewProvider', () => {
     expect(p.remove('gone')).toBe(false);
   });
 
+  it('drops a pinned session the daemon removed, badge and pin together', () => {
+    // What the host does with a session.removed for a pinned row: the row
+    // leaves the list, the needs-you count is taken again without it, and the
+    // pin the host prunes in response no longer names it.
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    p.setPinnedSessionIds(['a', 'b']);
+    p.setSessions([session('a', { status: 'needs-input' }), session('b', { status: 'needs-input' })]);
+    expect(fake.view.badge).toEqual({ value: 2, tooltip: '2 sessions need you' });
+
+    expect(p.remove('a')).toBe(true);
+    expect(fake.view.badge).toEqual({ value: 1, tooltip: '1 session needs you' });
+    // The host's pin bookkeeping is a separate push, as it is in the event handler.
+    p.setPinnedSessionIds(['b']);
+    expect(p.isPinned('a')).toBe(false);
+    expect(fake.typesOf('pinned').at(-1)?.sessionIds).toEqual(['b']);
+
+    fake.posted.length = 0;
+    p.refreshView();
+    expect((fake.typesOf('sessions')[0].sessions as Session[]).map((s) => s.sessionId)).toEqual([
+      'b',
+    ]);
+  });
+
   it('drops the list a status stands in for, and the badge counted from it', () => {
     const p = provider();
     const fake = fakeView();
