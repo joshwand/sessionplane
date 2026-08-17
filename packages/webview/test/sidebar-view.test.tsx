@@ -1056,3 +1056,174 @@ describe('Sidebar session removal', () => {
     expect(screen.queryByText('session b')).not.toBeNull();
   });
 });
+
+/** The pin control on a session row. */
+function pin(sessionId: string): HTMLButtonElement {
+  const found = row(sessionId).querySelector<HTMLButtonElement>('.sidebar-pin');
+  expect(found, `no pin control on the row for session ${sessionId}`).not.toBeNull();
+  return found as HTMLButtonElement;
+}
+
+describe('Sidebar pin control', () => {
+  it('pins an unpinned row, and opens nothing while doing it', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    posted.length = 0;
+    fireEvent.click(pin('a'));
+    // The press belongs to the pin, not to the row it sits on: a click that
+    // also opened the chat would make the pin unusable.
+    expect(posted).toEqual([{ type: 'setPinned', sessionId: 'a', pinned: true }]);
+    expect(row('a').className).not.toContain('is-selected');
+  });
+
+  it('unpins a row the host says is pinned', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    push({ type: 'pinned', sessionIds: ['a'] });
+    posted.length = 0;
+    fireEvent.click(pin('a'));
+    expect(posted).toEqual([{ type: 'setPinned', sessionId: 'a', pinned: false }]);
+  });
+
+  it('names the action the press performs and states the pin it is showing', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    expect(pin('a').getAttribute('aria-label')).toBe('Pin session');
+    expect(pin('a').getAttribute('aria-pressed')).toBe('false');
+
+    push({ type: 'pinned', sessionIds: ['a'] });
+    expect(pin('a').getAttribute('aria-label')).toBe('Unpin session');
+    expect(pin('a').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('keeps the pin out of the tree’s tab order and the keyboard on the row', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    // A tab stop inside a tree item breaks the tree pattern: the tree takes
+    // one Tab and gives one back, with the arrows doing the rest.
+    expect(pin('a').tabIndex).toBe(-1);
+    expect([...document.querySelectorAll('[tabindex="0"]')]).not.toContain(pin('a'));
+    // Suppressing the mousedown default is what stops the press moving focus
+    // off the row and into the button.
+    expect(fireEvent.mouseDown(pin('a'))).toBe(false);
+  });
+
+  it('agrees with the Alt+P shortcut about which way the pin goes', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    row('a').focus();
+    posted.length = 0;
+    pressPin();
+    fireEvent.click(pin('a'));
+    // Both routes ask the host for the opposite of what the row is showing,
+    // and the row is showing the same thing throughout, since only the host
+    // changes it.
+    expect(posted).toEqual([
+      { type: 'setPinned', sessionId: 'a', pinned: true },
+      { type: 'setPinned', sessionId: 'a', pinned: true },
+    ]);
+  });
+
+  it('gives every row the same pin box, pinned or not', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    push({ type: 'pinned', sessionIds: ['a'] });
+    // The box is reserved on every row and never leaves the document, so
+    // hovering a row moves neither its title nor its time.
+    for (const sessionId of ['a', 'b', 'c']) expect(pin(sessionId)).not.toBeNull();
+    expect(pin('a').className).toContain('is-pinned');
+    expect(pin('b').className).not.toContain('is-pinned');
+  });
+});
+
+describe('sidebar stylesheet: the pin', () => {
+  beforeEach(() => {
+    installStylesheet();
+  });
+
+  it('keeps a pinned row lit and holds an unpinned row’s pin back', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    push({ type: 'pinned', sessionIds: ['a'] });
+    // Pinned reads without hovering, which is the whole point: otherwise the
+    // only way to see what is pinned is to hover every row in the list.
+    expect(getComputedStyle(pin('a')).opacity).toBe('1');
+    expect(getComputedStyle(pin('b')).opacity).toBe('0');
+    // It gives no ground in the flex line, so revealing it cannot push the
+    // timestamp beside it around.
+    expect(getComputedStyle(pin('b')).flexGrow).toBe('0');
+    expect(getComputedStyle(pin('b')).flexShrink).toBe('0');
+  });
+
+  it('reveals an unpinned pin on hover and on focus', () => {
+    // jsdom matches no pseudo-class of its own, so what the rule says is read
+    // from the stylesheet rather than from a computed style.
+    const css = readFileSync(SIDEBAR_CSS_PATH, 'utf8');
+    const reveal = css
+      .split('}')
+      .find((block) => block.includes('.sidebar-pin') && block.includes('opacity: 1'));
+    expect(reveal, 'nothing reveals the pin').toBeDefined();
+    expect(reveal).toContain('.sidebar-session:hover .sidebar-pin');
+    expect(reveal).toContain('.sidebar-session:focus .sidebar-pin');
+    expect(reveal).toContain('.sidebar-session:focus-within .sidebar-pin');
+  });
+});
+
+describe('Sidebar activity glyph', () => {
+  /** The mark the activity line opens with, on the row for a session. */
+  function activityGlyph(sessionId: string): HTMLElement {
+    const found = row(sessionId).querySelector<HTMLElement>('.sidebar-activity-icon');
+    expect(found, `no activity glyph on the row for session ${sessionId}`).not.toBeNull();
+    return found as HTMLElement;
+  }
+
+  it('marks the line with the kind the daemon reported, not a fixed pencil', () => {
+    // The row state decides whether there is a line at all; the kind decides
+    // what is drawn in front of it. A running row can carry a phrase the
+    // daemon marked as a result, which is why the two are separate.
+    const kinds = [
+      { kind: 'running', glyph: '✎' },
+      { kind: 'needs-input', glyph: '?' },
+      { kind: 'result', glyph: '✓' },
+      { kind: 'idle', glyph: '◦' },
+    ] as const;
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: kinds.map(({ kind }) =>
+        session(kind, { status: 'running', activity: { summary: `phrase ${kind}`, kind } }),
+      ),
+    });
+    for (const { kind, glyph } of kinds) {
+      expect(activityGlyph(kind).textContent, kind).toBe(glyph);
+      expect(activityGlyph(kind).dataset.kind, kind).toBe(kind);
+      // The phrase beside it is untouched by the mark in front of it.
+      expect(row(kind).querySelector('.sidebar-activity-prose')?.textContent).toBe(
+        `phrase ${kind}`,
+      );
+    }
+  });
+
+  it('keeps the glyph out of what is announced', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [session('a', { activity: { summary: 'editing decode.ts', kind: 'running' } })],
+    });
+    // The phrase names its own verb, so a reader hearing the row read out
+    // gains nothing from the mark and loses the sentence to it.
+    expect(activityGlyph('a').getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('marks a waiting row’s line as the input it is waiting for', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [session('a', { status: 'needs-input', needs: 'Approve the plan?' })],
+    });
+    // The daemon wrote no activity here at all: the line is the thing the
+    // session is waiting to be told, so the mark is the one for input.
+    expect(row('a').querySelector('.sidebar-activity-prose')?.textContent).toBe('Approve the plan?');
+    expect(activityGlyph('a').textContent).toBe('?');
+  });
+});

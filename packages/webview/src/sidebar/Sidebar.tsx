@@ -30,12 +30,16 @@ import {
   treeRowMeta,
   type GroupExpansion,
   type ScopeChip,
+  type SessionActivityLine,
   type SidebarGroupRow,
   type SidebarMessageRow,
   type SidebarRow,
   type SidebarSessionRow,
   type SidebarTreeRow,
 } from './model.js';
+
+/** What the daemon called the phrase on a row's activity line. */
+type SidebarActivityKind = SessionActivityLine['kind'];
 
 /** The rows that stand in for the list rather than taking part in the tree. */
 function isMessageRow(row: SidebarRow): row is SidebarMessageRow {
@@ -63,6 +67,24 @@ const TWISTY_LEAF = '·';
 /** The folder outline both the project rows and the archive bucket draw. */
 const FOLDER_PATH = 'M1.5 3.6h4.2l1.3 1.6h7.5v7.2h-13z';
 
+/**
+ * The glyph the activity line opens with, one per kind of thing the daemon
+ * says it is describing.
+ *
+ * Mock 4a draws a fixed pencil here, but the daemon's `SessionActivity` carries
+ * a kind alongside the sentence, and a pencil in front of "waiting on your
+ * answer" asserts an edit that is not happening. So the pencil stays for the
+ * kind it was drawn for and the other three kinds get a mark of their own. The
+ * glyph adds nothing an assistive technology needs — the phrase beside it names
+ * its own verb — so it is drawn aria-hidden.
+ */
+const ACTIVITY_GLYPHS: Record<SidebarActivityKind, string> = {
+  running: '✎',
+  'needs-input': '?',
+  result: '✓',
+  idle: '◦',
+};
+
 /** The glyph in the search field, mock 1a's collapsed-search affordance. */
 const SEARCH_GLYPH = '⌕';
 
@@ -84,6 +106,20 @@ const SEARCH_LABEL = 'Filter sessions';
  */
 const PIN_KEY_CODE = 'KeyP';
 const PIN_KEY_SHORTCUT = 'Alt+P';
+
+/**
+ * The pin toggle a session row draws at the end of its title line, and the
+ * names it answers to.
+ *
+ * The native TreeView this replaced got a hover pin from a `"group": "inline"`
+ * menu contribution, and a webview view has no such thing, so the row draws the
+ * affordance itself. The name states the action the press performs rather than
+ * the state the row is in, which is what a reader hearing the row read out
+ * needs; aria-pressed carries the state alongside it.
+ */
+const PIN_PATH = 'M6 2h4v3l1.5 2.5v1.5h-3v4l-.5 1-.5-1v-4h-3V7.5L6 5z';
+const PIN_LABEL = 'Pin session';
+const UNPIN_LABEL = 'Unpin session';
 
 /**
  * How long a queued focus restore stays armed.
@@ -232,6 +268,20 @@ export function Sidebar(): JSX.Element {
     sidebarVscodeApi().postMessage({ type: 'openSession', sessionId });
   }, []);
 
+  /**
+   * Ask the host for the opposite of the pin the row is showing. The host owns
+   * the pins — it stores them and pushes them back — so nothing changes here
+   * until it answers. Both the row's own pin control and the Alt+P shortcut
+   * come through here, so the two can never drift apart.
+   */
+  const togglePin = useCallback((row: SidebarSessionRow): void => {
+    sidebarVscodeApi().postMessage({
+      type: 'setPinned',
+      sessionId: row.sessionId,
+      pinned: !row.pinned,
+    });
+  }, []);
+
   const toggle = useCallback((groupId: string): void => {
     setExpansion((current) => {
       const next = new Map(current);
@@ -364,11 +414,7 @@ export function Sidebar(): JSX.Element {
         // combination belongs to VS Code, and a group row has no pin.
         if (event.code !== PIN_KEY_CODE || row?.kind !== 'session') return;
         event.preventDefault();
-        sidebarVscodeApi().postMessage({
-          type: 'setPinned',
-          sessionId: row.sessionId,
-          pinned: !row.pinned,
-        });
+        togglePin(row);
         return;
       }
       const move = (target: number): void => {
@@ -436,6 +482,7 @@ export function Sidebar(): JSX.Element {
       query,
       searchOpen,
       setCollapsed,
+      togglePin,
       treeRows,
     ],
   );
@@ -489,6 +536,7 @@ export function Sidebar(): JSX.Element {
                         selected={row.sessionId === selectedSessionId}
                         focused={row.id === focusedRowId}
                         onOpen={open}
+                        onTogglePin={togglePin}
                         onRef={registerRow}
                         onFocusRow={onRowFocus}
                         onBlurRow={onRowBlur}
@@ -717,6 +765,7 @@ function SessionRow({
   selected,
   focused,
   onOpen,
+  onTogglePin,
   onRef,
   onFocusRow,
   onBlurRow,
@@ -724,6 +773,7 @@ function SessionRow({
   row: SidebarSessionRow;
   selected: boolean;
   onOpen: (sessionId: string) => void;
+  onTogglePin: (row: SidebarSessionRow) => void;
 } & TreeItemProps): JSX.Element {
   const classes = ['sidebar-session', `is-${row.state}`];
   if (selected) classes.push('is-selected');
@@ -759,6 +809,7 @@ function SessionRow({
         <span className="sidebar-session-line">
           <span className="sidebar-session-title">{row.title}</span>
           <span className="sidebar-session-time">{row.time}</span>
+          <PinToggle row={row} onTogglePin={onTogglePin} />
         </span>
         <span className="sidebar-session-meta">
           {row.statusWord === '' ? null : (
@@ -780,6 +831,16 @@ function SessionRow({
         </span>
         {row.activity === undefined ? null : (
           <span className={`sidebar-activity is-${row.activity.style}`}>
+            {/* What kind of thing the phrase describes, as a mark in front of
+                it. It is decoration: the phrase beside it carries the meaning,
+                so nothing here is announced as content of its own. */}
+            <span
+              className="sidebar-activity-icon"
+              data-kind={row.activity.kind}
+              aria-hidden="true"
+            >
+              {ACTIVITY_GLYPHS[row.activity.kind]}
+            </span>
             {/* The running line is laid out right-to-left so it loses its head
                 rather than its tail, and what the daemon writes there is prose,
                 not a bare path. The inner bdi resolves that prose in its own
@@ -792,6 +853,54 @@ function SessionRow({
         )}
       </span>
     </div>
+  );
+}
+
+/**
+ * The pin at the end of a session row's title line.
+ *
+ * It is deliberately not a tab stop. The row is a `treeitem` in a hand-built
+ * tree with a roving tabindex, and a tab stop inside a tree item breaks that
+ * pattern: Tab is supposed to enter the tree once and leave it once, with the
+ * arrow keys doing everything in between. So the control is a button the
+ * pointer can press and an assistive technology can find and activate, while
+ * the keyboard reaches the same round trip through the row's own Alt+P — both
+ * of them through the one handler, so they always agree.
+ *
+ * The press must not also open the session: the click is stopped at the button,
+ * and the mousedown default is suppressed so pressing it leaves the keyboard on
+ * the row rather than moving it into the button and dropping the row's tab
+ * stop.
+ *
+ * The box it occupies is reserved on every row whether the pin is showing or
+ * not, so revealing it on hover moves neither the title nor the time.
+ */
+function PinToggle({
+  row,
+  onTogglePin,
+}: {
+  row: SidebarSessionRow;
+  onTogglePin: (row: SidebarSessionRow) => void;
+}): JSX.Element {
+  const label = row.pinned ? UNPIN_LABEL : PIN_LABEL;
+  return (
+    <button
+      type="button"
+      className={`sidebar-pin${row.pinned ? ' is-pinned' : ''}`}
+      tabIndex={-1}
+      aria-label={label}
+      aria-pressed={row.pinned}
+      title={label}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => {
+        event.stopPropagation();
+        onTogglePin(row);
+      }}
+    >
+      <svg className="sidebar-pin-glyph" viewBox="0 0 16 16" aria-hidden="true">
+        <path d={PIN_PATH} />
+      </svg>
+    </button>
   );
 }
 

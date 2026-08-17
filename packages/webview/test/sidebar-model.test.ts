@@ -237,7 +237,11 @@ describe('sessionActivityLine', () => {
     const line = sessionActivityLine(
       session('a', { activity: { summary: 'editing packages/protocol/src/decode.ts', kind: 'running' } }),
     );
-    expect(line).toEqual({ text: 'editing packages/protocol/src/decode.ts', style: 'running' });
+    expect(line).toEqual({
+      text: 'editing packages/protocol/src/decode.ts',
+      style: 'running',
+      kind: 'running',
+    });
   });
 
   it('gives a waiting session what it is waiting for, as prose', () => {
@@ -247,12 +251,27 @@ describe('sessionActivityLine', () => {
         activity: { summary: 'approve 3 file edits · waiting 4m', kind: 'needs-input' },
       }),
     );
-    expect(line).toEqual({ text: 'approve 3 file edits · waiting 4m', style: 'needs-you' });
+    expect(line).toEqual({
+      text: 'approve 3 file edits · waiting 4m',
+      style: 'needs-you',
+      kind: 'needs-input',
+    });
   });
 
   it('falls back to the blocking need when the daemon composed no sentence', () => {
     const line = sessionActivityLine(session('a', { status: 'needs-input', needs: 'approve edit' }));
-    expect(line).toEqual({ text: 'approve edit', style: 'needs-you' });
+    // The daemon composed nothing, so there is no kind to carry either: the
+    // line is the thing the session is waiting to be told.
+    expect(line).toEqual({ text: 'approve edit', style: 'needs-you', kind: 'needs-input' });
+  });
+
+  it('carries the kind the daemon reported, which the row state does not say', () => {
+    // A running row can hold a phrase the daemon marked as a result. The line
+    // is styled as the row is, and the kind travels beside it for the glyph.
+    const line = sessionActivityLine(
+      session('a', { status: 'running', activity: { summary: 'tests passed', kind: 'result' } }),
+    );
+    expect(line).toEqual({ text: 'tests passed', style: 'running', kind: 'result' });
   });
 
   it('leaves settled sessions two lines tall', () => {

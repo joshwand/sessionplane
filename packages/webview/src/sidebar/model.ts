@@ -19,6 +19,7 @@ import {
   pathBasename,
   relativeTime,
   type Session,
+  type SessionActivity,
   type SessionScope,
   type SessionStatus,
 } from '@vsagent/protocol';
@@ -172,17 +173,31 @@ export interface SessionActivityLine {
    * end of the daemon's phrase is the file or command that identifies it.
    */
   style: 'needs-you' | 'running';
+  /**
+   * What the daemon called the thing it described. The line's style follows the
+   * row's state, which is a coarser thing: a running row can carry a phrase the
+   * daemon marked as a result. The kind is what the glyph in front of the
+   * phrase is chosen by, so a line that is not an edit does not claim to be
+   * one — which is why the fixed pencil of mock 4a is not what gets drawn.
+   */
+  kind: SessionActivity['kind'];
 }
 
 export function sessionActivityLine(session: Session): SessionActivityLine | undefined {
   const state = sessionRowState(session);
   if (state === 'needs-you') {
     const text = session.activity?.summary ?? session.needs;
-    return text === undefined || text.trim() === '' ? undefined : { text, style: 'needs-you' };
+    // The fallback text is the thing the session is waiting to be told, so a
+    // line the daemon wrote no activity for is still a line about input.
+    const kind = session.activity?.kind ?? 'needs-input';
+    return text === undefined || text.trim() === '' ? undefined : { text, style: 'needs-you', kind };
   }
   if (state !== 'running') return undefined;
-  const text = session.activity?.summary;
-  return text === undefined || text.trim() === '' ? undefined : { text, style: 'running' };
+  const activity = session.activity;
+  const text = activity?.summary;
+  return text === undefined || text.trim() === ''
+    ? undefined
+    : { text, style: 'running', kind: activity?.kind ?? 'running' };
 }
 
 /**

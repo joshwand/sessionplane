@@ -394,6 +394,69 @@ li + li > .sidebar-group {
   color: var(--va-text-muted); /* mock #7a7a7a */
 }
 
+/* The pin sits at the end of the title line, outside the timestamp, and holds
+   its box on every row whether or not it is showing: revealing it on hover must
+   not move the title or the time under the pointer. */
+.sidebar-pin {
+  display: grid;
+  flex: none;
+  /* The line it sits on aligns its text on a shared baseline; a box with no
+     text of its own has nothing to put on that baseline, so it centres against
+     the line instead. */
+  align-self: center;
+  place-items: center;
+  width: var(--va-pin-target-size);
+  height: var(--va-pin-target-size);
+  padding: 0;
+  border: none;
+  border-radius: var(--va-radius-chip);
+  background: none;
+  color: var(--va-pin);
+  cursor: pointer;
+  /* Off until the row is under the pointer or holds the keyboard. Opacity
+     rather than display, so the control stays where it is and stays a target
+     an assistive technology can reach at any time. */
+  opacity: 0;
+}
+
+.sidebar-session:hover .sidebar-pin,
+.sidebar-session:focus .sidebar-pin,
+.sidebar-session:focus-within .sidebar-pin {
+  opacity: 1;
+}
+
+/* A pinned row keeps its pin lit whether or not anything is pointing at it —
+   otherwise the only way to see what is pinned is to hover every row. */
+.sidebar-pin.is-pinned {
+  color: var(--va-pin-active);
+  opacity: 1;
+}
+
+.sidebar-pin:hover {
+  background: var(--va-pin-hover-bg);
+  color: var(--va-pin-hover);
+  opacity: 1;
+}
+
+.sidebar-pin.is-pinned:hover {
+  color: var(--va-pin-active);
+}
+
+.sidebar-pin-glyph {
+  width: var(--va-pin-glyph-size);
+  height: var(--va-pin-glyph-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+/* Pinned is a filled pin against an outlined one, so the state reads as a
+   different shape and not only as a different colour. */
+.sidebar-pin.is-pinned .sidebar-pin-glyph {
+  fill: currentcolor;
+}
+
 /* The line clips as a last resort; each segment inside it ellipsizes on its
    own, since text-overflow does nothing on a flex container — it has no text
    of its own, only boxes. */
@@ -484,6 +547,23 @@ li + li > .sidebar-group {
 .sidebar-activity.is-needs-you {
   font: var(--va-font-row-activity);
   color: var(--va-status-needs-you-text);
+}
+
+/* The mark in front of the phrase, one per kind of thing the daemon says it is
+   describing. It holds its width so the phrases on consecutive rows start at
+   the same x whichever glyph they carry. */
+.sidebar-activity-icon {
+  flex: none;
+  width: var(--va-activity-icon-size);
+  color: var(--va-activity-icon);
+  text-align: center;
+}
+
+/* A line the user has to answer speaks in one colour, glyph included: a mark
+   in the quiet blue would read as a second, unrelated thing on a line that is
+   asking for something. */
+.sidebar-activity.is-needs-you .sidebar-activity-icon {
+  color: inherit;
 }
 
 .sidebar-activity-text {

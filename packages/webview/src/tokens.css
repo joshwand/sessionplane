@@ -234,9 +234,11 @@
   /* Branch chip, activity line, twisty gutter, folder glyph */
   --va-branch-text: color-mix(in srgb, var(--va-accent-blue) 35%, var(--va-text-muted)); /* mock #9fb4c8 */
   --va-activity-text: var(--va-text-faint); /* mock #6f6f6f */
-  /* The mock's pencil glyph on the activity line. Unused while that line
-     carries the daemon's phrase, which names its own verb; kept for the task
-     rows, which mark their kind with a glyph of their own. */
+  /* The glyph the activity line opens with. The mock draws one fixed pencil
+     there; what is drawn is chosen by the kind the daemon reported, and this is
+     the colour all four marks share, so the glyph never competes with the
+     phrase it introduces. A line about something the user has to answer takes
+     the line's own colour instead, which is set where that line is styled. */
   --va-activity-icon: color-mix(in srgb, var(--va-accent-blue) 45%, var(--va-text-faint)); /* mock #5f7f9f */
   --va-twisty: var(--va-text-muted); /* mock #8a8a8a */
   --va-twisty-leaf: var(--va-text-disabled); /* mock #4a4a4a */
@@ -245,6 +247,19 @@
   /* The archived bucket is the same glyph drained of hue. */
   --va-folder-fill-muted: var(--va-surface-raised); /* mock #2e2e2e */
   --va-folder-stroke-muted: color-mix(in srgb, var(--va-text-muted) 70%, transparent); /* mock #565656 */
+
+  /* Pin toggle on a session row. The mock has no pin — the TreeView this
+     replaced got one free from an inline menu contribution — so it is drawn in
+     the row's own furniture colours: the quiet of the timestamp beside it when
+     it is only an offer, the row's own accent hue once the session is pinned,
+     which is what makes a pinned row legible without hovering it. */
+  --va-pin: var(--va-text-muted); /* mock #7a7a7a, the timestamp beside it */
+  --va-pin-hover: var(--va-text-strong); /* mock #e8e8e8 */
+  --va-pin-active: color-mix(in srgb, var(--va-accent-blue) 55%, var(--va-text-strong)); /* mock #8fb4d8 */
+  --va-pin-hover-bg: var(--va-pill-bg); /* mock #2a2a2a */
+  --va-activity-icon-size: 10px; /* mock 10px, the width the pencil sat in */
+  --va-pin-glyph-size: 11px;
+  --va-pin-target-size: 16px;
 
   /* Sidebar type. Titles track state through weight alone, so the row keeps
      one size and only its emphasis moves. */
