@@ -33,6 +33,7 @@
         {
           "id": "vsagent.sessions",
           "name": "Sessions",
+          "type": "webview",
           "icon": "media/activity-icon.svg"
         }
       ]

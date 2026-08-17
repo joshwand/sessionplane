@@ -1,5 +1,5 @@
 import esbuild from 'esbuild';
-import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 
 const watch = process.argv.includes('--watch');
 
@@ -24,13 +24,17 @@ if (existsSync(daemonBuildSidecar)) {
   rmSync('dist/daemon-build.json');
 }
 
-// Webview bundle (main.js/main.css) built by the webview package.
+// Webview bundles built by the webview package: the chat panel's main.js /
+// main.css, the sidebar view's sidebar.js / sidebar.css, and the hashed shared
+// chunks the two ES entries import. The whole directory is mirrored rather
+// than a fixed file list, since the chunk names carry content hashes; the
+// previous copy is cleared first so a renamed chunk leaves nothing stale
+// behind for the webviews to load.
 const webviewDist = new URL('../webview/dist/', import.meta.url).pathname;
-for (const asset of ['main.js', 'main.css', 'main.js.map']) {
-  if (existsSync(webviewDist + asset)) {
-    mkdirSync('dist/webview', { recursive: true });
-    copyFileSync(webviewDist + asset, `dist/webview/${asset}`);
-  }
+if (existsSync(webviewDist)) {
+  rmSync('dist/webview', { recursive: true, force: true });
+  mkdirSync('dist/webview', { recursive: true });
+  cpSync(webviewDist, 'dist/webview', { recursive: true });
 }
 
 // Test-suite bundle for @vscode/test-electron.

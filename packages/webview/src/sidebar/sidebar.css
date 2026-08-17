@@ -1,0 +1,65 @@
+/*
+ * Stage-1 sidebar styling: only what a list needs to be legible inside the
+ * view. The mock's surfaces, dots, pills and typography arrive with the token
+ * layer in stage 2.
+ */
+
+body {
+  margin: 0;
+  padding: 0;
+  color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
+  background: var(--vscode-sideBar-background);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}
+
+.sidebar-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sidebar-heading {
+  display: flex;
+  gap: 6px;
+  padding: 4px 8px;
+  font-weight: 600;
+}
+
+.sidebar-heading-count {
+  color: var(--vscode-descriptionForeground);
+}
+
+.sidebar-session {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 8px 3px 16px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-session:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.sidebar-session-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sidebar-session-meta {
+  color: var(--vscode-descriptionForeground);
+}
+
+.sidebar-message {
+  padding: 6px 8px;
+  color: var(--vscode-descriptionForeground);
+}
