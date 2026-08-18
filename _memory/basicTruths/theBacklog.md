@@ -111,9 +111,21 @@ Mockups: https://claude.ai/design/p/PROJECT_ID — surviving lineage is 4a (side
 - ~~`Session.costUsd`~~ — done (f6c38f2), NOT yet human-verified (no live session on this machine can produce a nonzero value to check against). Significant finding: a scan of all 758 transcripts under `~/.claude/projects` (716.3MB, 161,433 records, 0 unparseable) found no cost-shaped key anywhere — result messages carrying cost are an SDK stream type Claude Code never persists to disk. So `costUsd` is only spend the daemon watched live, a floor on lifetime cost, and 0 of 758 existing sessions can ever show a number for past turns. Nothing threads through `SessionMeta` or `toSession`, deliberately, commented at `costFor`. The SDK's `total_cost_usd` is a RUNNING TOTAL, not a per-turn charge, so the latest result replaces rather than sums (summing would overstate); per-model `modelUsage[*].costUSD` is summed only when a result has them without a total; no rate table or token arithmetic. Finished runs are banked so the figure never regresses across runner exit or a mid-session reset (which banks the peak); zeroed crash results ignored; rounded to 6 decimals. Live-verified via the opt-in harness only: one haiku turn on a resumed session cost 0.049825.
 - ~~`dontAsk`/`auto` permission modes~~ — done (3171185), NOT yet human-verified. Both are real SDK modes, confirmed at `sdk.d.ts:2169` in the installed 0.3.226: `dontAsk` does not prompt and denies what is not pre-approved; `auto` runs a model classifier over prompts. The SDK does NO runtime validation for the mode string — it forwards it to the CLI over the control channel — so the daemon now validates and refuses an unsupported value with `InvalidParams`. New in protocol: `PERMISSION_MODES` (const tuple, picker order: default, acceptEdits, plan, dontAsk, auto, bypassPermissions), `PermissionMode`, `isPermissionMode`, `PERMISSION_MODE_CHOICES`. `Session.permissionMode` stays a plain string on the wire so a mode named by another Claude Code version is preserved rather than narrowed away. RPC params stay `string` typed because `packages/extension/src/chat-panel.ts:267` forwards the webview's `mode: string` (noted, out of scope for this batch). Runner start no longer casts an unrecognized cold mode into SDK options — logged and left off, so the real mode arrives with the init message. Picker (4ea6a44) marks `bypassPermissions` only (label marker plus recolored control when in force), because option CSS is ignored by the native macOS popup; `dontAsk` and `auto` deliberately unmarked. Open decision for Alex, dropped as out of scope: a "from transcript" provenance hint for known permission modes was NOT built, because one field combines runner state and transcript markers so the webview can't tell them apart — would need a daemon-side `permissionModeSource` field.
 
-## M3 (not scoped with Alex yet — do not start)
+## M3
 
-`claude-cli` stream-json runner parity check; codex runner spike; remote daemon over ssh then wss; launchd install; live terminal-session adoption via `/tmp/cc-socks` doorbell; auto-respawn/backoff (agent-dispatch lifecycle doc); usage aggregation ("tokens used today", not fake quota); web client package.
+### Web client + remote sessions (scoped with Alex 2026-08-17)
+
+Design: `../knowledgeBase/designs/web-remote-mvp.md`. Sequencing decided there:
+
+1. Remote tier 0 (ssh port-forward) is available today with zero daemon code; the only build item is a "connect to host:port + token" client entry point replacing single-file discovery in `daemon-client.ts`.
+2. Web client MVP is the biggest chunk (~a focused week): browser WS transport in `bridge.ts`, browser-side pump replacing `chat-panel.ts`'s plumbing, new additive `files.read` RPC for in-page diffs, daemon static serving, responsive CSS. `captureSelection` dropped; `queryFiles` deferred or daemon-side.
+3. Remote tier 1 trails in behind, each item small: configurable bind host/port, Tailscale for transport security (no daemon TLS in MVP), durable token, `~/.vsagent/daemons.json` roster, IdleGovernor/launchd fixes for headless boxes.
+
+Dependency: landing `worktree-sidebar-webview` first gives the web client browse + chat instead of chat-only. Target combination motivating the whole lane: cloud box + phone browser.
+
+### Rest of M3 (not scoped with Alex yet — do not start)
+
+`claude-cli` stream-json runner parity check; codex runner spike; launchd install; live terminal-session adoption via `/tmp/cc-socks` doorbell; auto-respawn/backoff (agent-dispatch lifecycle doc); usage aggregation ("tokens used today", not fake quota).
 
 Detached lane, deferred here per Alex (2026-08-10):
 
