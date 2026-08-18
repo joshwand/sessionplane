@@ -8,14 +8,17 @@ When Alex says to record something for later, record it and stop — the point o
 
 Empty. New raw items land here per the recording rule above; sequencing them moves them into Next up.
 
+- feat: SEARCH! WE NEED TO BE ABLE TO SEARCH ALL SESSION TRANSCRIPTS. 
+- enh: start new session in existing worktree
+
 ## Next up (sequenced with Alex 2026-08-17)
 
 At a glance — four independent lanes plus two design passes, each lane internally ordered. Cross-lane order is not decided; B18 and B13 depend on no design pass and can start anytime. Nothing below has been started.
 
 | Lane | Order |
 |---|---|
-| Design passes | DP1 state-refresh (gates subagent lane) · DP2 editor lifetime (delivers B26 force-background) |
-| Subagent visibility (after DP1) | B11 (+B23) → B17 → B16; B24 rides along; B22 = acceptance test |
+| Design passes | DP1 state-refresh DONE 2026-08-17 (design + decisions in `../knowledgeBase/designs/state-refresh.md`; briefs DP1-a/b/c ready to build) · DP2 editor lifetime (delivers B26 force-background) |
+| Subagent visibility (ungated: DP1 done) | DP1-a → DP1-b (closes B11 +B23) → B17 → B16; B24 rides along; B22 = acceptance test; DP1-c (closes B4/B6) independent, can run in parallel |
 | Daemon | B13 → B12 → B25 |
 | Sidebar polish | Brief A (B19 B20 B21 B28 B29) → Brief B (B30 B31 B14) → Brief C (B32 B33 B34 B35) |
 | Quick wins | B18 → B15 |
@@ -24,7 +27,7 @@ Full entries below, in queue order.
 
 ### Design passes to schedule
 
-- DP1. State-refresh family: treat B10 (stale last-prompt marker), B11 (subagent map built once), and B4/B6 (task state live-only) — all the same "state built at open, never revisited" shape — as one problem and design a shared refresh mechanism before fixing any of them; Alex chose this over local fixes. Gates the subagent-visibility lane. The B10/B4/B6 entries live in the "Open bugs, not yet sequenced" section below.
+- DP1. State-refresh family — DONE 2026-08-17. Design and Alex's decisions recorded in `../knowledgeBase/designs/state-refresh.md`: B10 (stale last-prompt marker) gets the activeLeaf rule fix; B11/B23 (invisible subagents) get a sidecar watcher in SessionFeed plus in-place tool-to-lane upgrade; B4/B6 (task state live-only) get disk-derived cold task rows (full read-only rows per Alex, `TaskState 'closed'` + `TaskSummary.origin` additive protocol changes approved). Three build briefs: DP1-a (transcript pkg: activeLeaf + attachSubagent), DP1-b (daemon feed watcher; starts with B11's reopen-the-panel prediction check), DP1-c (protocol + daemon + tree wiring for cold tasks). a before b; c independent. The B10/B4/B6 entries live in the "Open bugs, not yet sequenced" section below.
 - DP2. Editor lifetime vs agent lifetime — full statement in Open questions. First concrete deliverable is B26:
 - B26. enh: critical: need a way to force-background an agent session so edh can detach. First concrete deliverable of DP2, not a standalone build (decided 2026-08-17).
 
