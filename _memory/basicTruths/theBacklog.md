@@ -35,6 +35,17 @@ When Alex says to record something for later, record it and stop — the point o
 - enh: edit queued message
 - bug: in subagent blue lane, can't scroll horizontally to read full line (screenshot on desktop 8/17 ~00:43)
 - bug: subagent blue lane doesn't appear when subagent is launched; i have to close and reopen transcript
+- :bug: need to ensure we always have a composer live eyebrow view of running agents/shells/backgrounds/detached/etc that updates in realtime
+- :enh: sidebar context menu: reveal project/worktree in finder/explorer/newvscodewindow
+- :bug:/:enh: detect when a session was launched in a worktree dir, even if enter-worktree command was not used; group with parent
+- :bug: sidebar: missing expand/collapse all
+- :bug: sidebar: i miss the tooltips with full status details
+- :ux: sidebar: green "done" looks too much like "unread". I think we need to keep our own read/unread status of session
+- :ux: sidebar: worktree vs main should be icon, not text; also worktree name and branch name are duplicative?
+- :enh: archive sessions
+- :enh: :ux: hide older sessions ("today" pill; and/or a slider?)
+- :enh: :ux: up arrow to get to earlier prompts (need local state saved immediately, before dispatchiung to agent, in case of agent send failure - we lose the prompt when that happens)
+
 
 ## M2 (current)
 
