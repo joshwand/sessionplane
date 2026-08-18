@@ -47,6 +47,7 @@ import type { AgentProvider, Session, SessionStatus, TaskSummary } from '@vsagen
 import { AttachmentError, validateAttachments, type ValidatedAttachments } from './attachments.js';
 import { SessionService } from './sessions.js';
 import { buildActivity, type ActivityInput } from './activity.js';
+import { ColdTaskCache } from './cold-tasks.js';
 import { envInt, SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
 import { CodexFeed } from './codex-feed.js';
 import type { CodexCatalog } from './codex-catalog.js';
@@ -124,6 +125,11 @@ export interface DaemonServerOptions {
   waitingRefreshMs?: number;
   /** Override/disable Codex discovery; primarily an integration-test seam. */
   codexCatalog?: CodexCatalog | null;
+  /**
+   * Sidecar listing behind the cold-task derivation. Tests substitute one to
+   * count how often the directory is actually read.
+   */
+  listSidecars?: typeof listSidecars;
 }
 
 /** Placeholder rootPath for sessions whose transcript never recorded a cwd. */
@@ -270,6 +276,9 @@ export class DaemonServer {
 
   readonly observer: Observer;
 
+  /** Disk-derived task rows for sessions no runner is reporting on. */
+  private readonly coldTasks: ColdTaskCache;
+
   constructor(
     readonly env: DaemonEnv,
     token?: string,
@@ -289,6 +298,9 @@ export class DaemonServer {
     this.forkFn = options.forkFn ?? ((sessionId, forkOptions) => this.sdkFork(sessionId, forkOptions));
     this.scheduleTeardown = options.scheduleTeardown ?? ((fn) => setTimeout(fn, 0));
     this.waitingRefreshMs = options.waitingRefreshMs ?? WAITING_REFRESH_MS;
+    this.coldTasks = new ColdTaskCache(
+      options.listSidecars === undefined ? {} : { list: options.listSidecars },
+    );
   }
 
   /**
@@ -372,10 +384,13 @@ export class DaemonServer {
           await this.pushSessionUpdate(sessionId);
           continue;
         }
+        // The tick is one of the paths that already decorate a session, so it
+        // is also where a blocked session's disk-derived rows revalidate.
+        const tasksChanged = await this.coldTasks.revalidate(sessionId, previous.transcriptPath);
         const refreshed = this.decorate(previous);
         // Below a minute the clause reads in seconds and below an hour in
         // minutes, so most ticks would re-send the identical sentence.
-        if (refreshed.activity?.summary === previous.activity?.summary) continue;
+        if (!tasksChanged && refreshed.activity?.summary === previous.activity?.summary) continue;
         this.publish(refreshed);
       }
     } finally {
@@ -426,6 +441,7 @@ export class DaemonServer {
         continue;
       }
       this.lastPublished.delete(sessionId);
+      this.coldTasks.forget(sessionId);
       for (const connection of this.connections) {
         this.notify(connection, 'session.removed', { sessionId });
       }
@@ -538,16 +554,20 @@ export class DaemonServer {
         merged.contextUsage = { ...session.contextUsage, ...state.contextUsage };
       }
     }
-    // Tasks are live-only: an attached runner reports its list, and a session
-    // with no runner carries no tasks field at all rather than an empty one,
-    // because nothing is watching to say the list is empty. The stripping
-    // branch matters because the waiting tick re-decorates the record a client
-    // already holds — without it, a runner's task list would outlive the
-    // runner and keep being broadcast back.
-    const tasks = state?.tasks;
+    // A runner's own list wins while it is attached: only it knows what is
+    // running right now, and only its task ids can be stopped. With no runner
+    // reporting, the rows come from the sidecars on disk, so a session that
+    // detached — or one vsagent merely observes — keeps rows a client can open
+    // read-only. Either branch replaces whatever the incoming record carried,
+    // which is what keeps a dead runner's list from being broadcast back by
+    // the waiting tick.
+    const tasks = state?.tasks ?? this.coldTasks.peek(session.sessionId);
     if (tasks !== undefined) {
       if (merged === session) merged = { ...session };
-      merged.tasks = tasks;
+      merged.tasks =
+        state?.tasks === undefined
+          ? tasks
+          : tasks.map((task) => ({ ...task, origin: task.origin ?? 'runner' }));
     } else if (merged.tasks !== undefined) {
       if (merged === session) merged = { ...session };
       delete merged.tasks;
@@ -597,7 +617,9 @@ export class DaemonServer {
 
   private async decoratedSession(sessionId: string): Promise<Session | undefined> {
     const session = await this.findSessionAnywhere(sessionId);
-    return session === undefined ? undefined : this.decorate(session);
+    if (session === undefined) return undefined;
+    await this.coldTasks.revalidate(session.sessionId, session.transcriptPath);
+    return this.decorate(session);
   }
 
   get clientCount(): number {
@@ -804,6 +826,11 @@ export class DaemonServer {
           if (p.projectPath !== undefined && session.project.rootPath !== p.projectPath) continue;
           sessions.push(session);
         }
+        // One stat per session here, and a readdir only for the ones whose
+        // sidecar directory moved since the last pass.
+        await Promise.all(
+          sessions.map((s) => this.coldTasks.revalidate(s.sessionId, s.transcriptPath)),
+        );
         return sessions.map((s) => this.decorate(s));
       }
       case 'sessions.subscribe': {
