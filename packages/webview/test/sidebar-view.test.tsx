@@ -425,6 +425,24 @@ describe('Sidebar empty state', () => {
     expect(document.querySelector('[role="tree"]')?.contains(connecting)).toBe(false);
     expect(document.querySelector('[role="status"]')?.contains(connecting)).toBe(true);
   });
+
+  it('keeps the live region mounted while it has nothing to say', () => {
+    render(<Sidebar />);
+    // The first push clears the connecting state. If the region unmounted with
+    // it, the next status would arrive with its text already inside a freshly
+    // created container — one mutation of the parent rather than a change
+    // inside a region under observation, which is the case a screen reader
+    // skips. So the container has to outlive its contents.
+    push({ type: 'sessions', sessions: [session('a')] });
+    const status = document.querySelector('[role="status"]');
+    expect(status).not.toBeNull();
+    expect(status?.textContent).toBe('');
+
+    push({ type: 'status', text: 'Reconnecting to daemon…' });
+    // Same element, now holding the announcement.
+    expect(document.querySelector('[role="status"]')).toBe(status);
+    expect(status?.textContent).toContain('Reconnecting to daemon…');
+  });
 });
 
 describe('Sidebar list structure', () => {
@@ -660,6 +678,53 @@ function chip(label: string): HTMLElement {
 }
 
 describe('Sidebar tree semantics', () => {
+  it('names a session row after the session, not after the controls inside it', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        busySession('a', {
+          title: 'Refactor auth',
+          gitBranch: 'rpc-2',
+          lastActivityAt: new Date(Date.now() - 2 * MINUTE_MS).toISOString(),
+        }),
+      ],
+    });
+
+    // Without a name of its own the row is named from its contents, and the
+    // twisty and the pin are contents: Chromium computes "Show tasks Refactor
+    // auth 2m Pin session Running" for the row as it stood, opening with a
+    // control label that contradicts the aria-expanded state beside it. The
+    // name is spelled out instead, from the row's own lines.
+    const label = row('a').getAttribute('aria-label');
+    expect(label).toBe('Refactor auth, running, 2m, branch rpc-2');
+    expect(label).not.toContain('Show tasks');
+    expect(label).not.toContain('Pin session');
+
+    // The controls keep their own names — they are still there to be found.
+    expect(twisty('a').getAttribute('aria-label')).toBe('Show tasks');
+    expect(row('a').querySelector('.sidebar-pin')?.getAttribute('aria-label')).toBe('Pin session');
+  });
+
+  it('carries the whole row into the name, including the activity line', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          title: 'Refactor auth',
+          status: 'needs-input',
+          gitBranch: 'rpc-2',
+          lastActivityAt: new Date(Date.now() - 2 * MINUTE_MS).toISOString(),
+          activity: { kind: 'needs-input', summary: 'approve 3 file edits' },
+        }),
+      ],
+    });
+    expect(row('a').getAttribute('aria-label')).toBe(
+      'Refactor auth, needs you, 2m, branch rpc-2, approve 3 file edits',
+    );
+  });
+
   it('states the tree, its rows, their depth and their place', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [session('a'), session('b')] });
@@ -930,6 +995,81 @@ describe('Sidebar focus recovery', () => {
     expect(screen.queryByText('session a')).toBeNull();
     expect(document.activeElement).not.toBe(document.body);
     expect(treeItems()).toContain(document.activeElement);
+  });
+
+  it('keeps focus on a row that an activity update reordered under it', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    // Session b sits second in its project, behind a. The user is on it.
+    const before = row('b');
+    act(() => {
+      before.focus();
+    });
+    expect(document.activeElement).toBe(before);
+
+    // b does something, which promotes it to the head of its project group.
+    // The rows are all still here — only their order changed — so the keyboard
+    // has no business leaving the row the user was on.
+    push({
+      type: 'sessionUpsert',
+      session: session('b', { lastActivityAt: new Date().toISOString() }),
+    });
+    expect(treeItems().indexOf(row('b'))).toBeLessThan(treeItems().indexOf(row('a')));
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(row('b'));
+  });
+
+  it('moves focus to the session when its twisty closes over the focused task', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    act(() => {
+      taskRow('t2').focus();
+    });
+
+    // Closing the session takes the focused row away. The ARIA practices put
+    // focus on the parent, which is the row the user just acted on — not on
+    // the first row of the whole sidebar, which here is the project header.
+    fireEvent.click(twisty('a'));
+    expect(taskRows()).toHaveLength(0);
+    expect(document.activeElement).toBe(row('a'));
+    expect(document.activeElement).not.toBe(treeItems()[0]);
+    expect(row('a').tabIndex).toBe(0);
+  });
+
+  it('moves focus to the session when its runner detaches under the focused task', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    act(() => {
+      taskRow('t1').focus();
+    });
+
+    // The runner detached: the task list is unknown again, so the expansion is
+    // clamped shut and the rows go with it.
+    push({ type: 'sessionUpsert', session: session('a', { liveness: 'cold' }) });
+    expect(taskRows()).toHaveLength(0);
+    expect(document.activeElement).toBe(row('a'));
+    expect(document.activeElement).not.toBe(treeItems()[0]);
+  });
+
+  it('moves focus to the group a pinned session left, not to the top of the tree', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), session('b')] });
+    act(() => {
+      row('a').focus();
+    });
+    pinKeyEvent(row('a'));
+    expect(posted).toContainEqual({ type: 'setPinned', sessionId: 'a', pinned: true });
+
+    // The host answers, and the pin renames the row: session a is now under
+    // the Pinned group, so the id the focus was on has gone. The group it left
+    // is still on screen and is where focus belongs.
+    push({ type: 'pinned', sessionIds: ['a'] });
+    const alpha = groupRow('alpha');
+    expect(document.activeElement).toBe(alpha);
+    expect(document.activeElement).not.toBe(treeItems()[0]);
+    expect(alpha.tabIndex).toBe(0);
   });
 
   it('gives up a queued restore once the user has put focus somewhere themselves', () => {
@@ -1356,6 +1496,83 @@ describe('Sidebar nested task rows', () => {
     expect(taskRow('t1').hasAttribute('aria-keyshortcuts')).toBe(false);
   });
 
+  it('disables the stop and renames it while the stop is in flight', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    const stop = () => taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement;
+    expect(stop().disabled).toBe(false);
+
+    fireEvent.click(stop());
+    expect(posted.filter((m) => m.type === 'stopTask')).toHaveLength(1);
+    // The daemon settles the request and says nothing on the way back, so the
+    // control has to show the ask itself rather than waiting to be told.
+    expect(stop().disabled).toBe(true);
+    expect(stop().getAttribute('aria-label')).toBe('Stopping task…');
+
+    // A second press, by pointer or by shortcut, is not a second request.
+    fireEvent.click(stop());
+    press('s', { key: 's', code: 'KeyS', altKey: true });
+    expect(posted.filter((m) => m.type === 'stopTask')).toHaveLength(1);
+  });
+
+  it('hands the stop back when the task ends', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    fireEvent.click(taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement);
+
+    // The task stopping is the answer: the row keeps its place and loses the
+    // control, which is what clears the pending ask.
+    push({
+      type: 'sessionUpsert',
+      session: busySession('a', {
+        tasks: [
+          { taskId: 't2', kind: 'tool-run', label: 'pnpm -r test', state: 'stopped' },
+        ],
+      }),
+    });
+    expect(taskRow('t2').querySelector('.sidebar-task-stop')).toBeNull();
+    expect(taskRow('t2').querySelector('.sidebar-task-detail')?.textContent).toBe('stopped');
+  });
+
+  it('drops the repeats of a held shortcut, which would each post an RPC', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    act(() => {
+      row('a').focus();
+    });
+
+    press('p', { key: 'p', code: 'KeyP', altKey: true });
+    expect(posted.filter((m) => m.type === 'setPinned')).toHaveLength(1);
+    // Holding the key down repeats it many times a second. Only the press counts.
+    press('p', { key: 'p', code: 'KeyP', altKey: true, repeat: true });
+    press('p', { key: 'p', code: 'KeyP', altKey: true, repeat: true });
+    expect(posted.filter((m) => m.type === 'setPinned')).toHaveLength(1);
+  });
+
+  it('keeps a task row two lines tall before it has reported any metric', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        busySession('a', {
+          tasks: [
+            // The first progress event of a run carries a zero step count.
+            { taskId: 't3', kind: 'subagent', label: 'map v1 call sites', state: 'running', stepCount: 0 },
+          ],
+        }),
+      ],
+    });
+    fireEvent.click(twisty('a'));
+
+    // "0 steps" is not a fact about the task, and the line is drawn empty
+    // rather than omitted so the row does not grow when the first metric lands.
+    const detail = taskRow('t3').querySelector('.sidebar-task-detail');
+    expect(detail).not.toBeNull();
+    expect(detail?.textContent).toBe('');
+  });
+
   it('holds the stop out of the tab order, as the pin beside it is', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [busySession()] });
@@ -1405,6 +1622,28 @@ describe('Sidebar nested task rows', () => {
     expect(document.activeElement).toBe(row('a'));
     press('ArrowLeft');
     expect(taskRows()).toHaveLength(0);
+  });
+
+  it('keeps a session’s tasks open when a pin moves it to another group', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession(), session('b')] });
+    fireEvent.click(twisty('a'));
+    expect(taskRows()).toHaveLength(2);
+
+    // Pinning relocates the row: its id goes from project:<root>/a to
+    // group:pinned/a. The expansion is filed under the session, not the row,
+    // so the task list travels with it rather than shutting on the move.
+    push({ type: 'pinned', sessionIds: ['a'] });
+    expect(row('a').getAttribute('aria-expanded')).toBe('true');
+    expect(taskRows()).toHaveLength(2);
+
+    // And on the way back, so does closing it: nothing is left stranded under
+    // the old row id to open the session again when it returns.
+    fireEvent.click(twisty('a'));
+    expect(taskRows()).toHaveLength(0);
+    push({ type: 'pinned', sessionIds: [] });
+    expect(taskRows()).toHaveLength(0);
+    expect(row('a').getAttribute('aria-expanded')).toBe('false');
   });
 
   it('closes a session whose runner stopped reporting tasks', () => {

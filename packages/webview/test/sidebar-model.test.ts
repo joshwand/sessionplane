@@ -11,6 +11,7 @@ import type { SidebarHostMessage } from '@vsagent/session-view';
 
 import {
   applySidebarMessage,
+  expansionKey,
   filterSessions,
   initialSidebarState,
   scopeChips,
@@ -721,9 +722,9 @@ describe('nested task rows', () => {
       ],
     });
 
-  /** The row id of the one session in a list, which is what expansion is keyed by. */
+  /** What the one session in a list files its open state under. */
   const sessionRowId = (list: Session[]): string =>
-    sessions(sidebarRows(state({ sessions: list }), NOW))[0].id;
+    expansionKey(sessions(sidebarRows(state({ sessions: list }), NOW))[0]) as string;
 
   it('keeps a session closed until it is asked to open', () => {
     const rows = sidebarRows(state({ sessions: [busy()] }), NOW);
@@ -792,6 +793,16 @@ describe('nested task rows', () => {
     );
   });
 
+  it('says nothing for a metric still reported as zero', () => {
+    // Every metric on this line counts up from nothing, so a zero is the
+    // substrate saying it has not started rather than a fact about the task.
+    // A subagent's first progress event carries stepCount 0.
+    expect(
+      taskDetailLine(task({ taskId: 't1', stepCount: 0, tokens: 0, elapsedMs: 0 })),
+    ).toBe('');
+    expect(taskDetailLine(task({ taskId: 't2', stepCount: 1, tokens: 0 }))).toBe('1 step');
+  });
+
   it('falls back to the last tool when the substrate reports no detail', () => {
     expect(
       taskDetailLine(task({ taskId: 't1', lastToolName: 'Grep', elapsedMs: 90_000, stepCount: 1 })),
@@ -844,7 +855,7 @@ describe('nested task rows', () => {
 
   it('places a task row a level below its session, counted within it', () => {
     const list = [busy(), session('b')];
-    const rows = sidebarRows(state({ sessions: list }), NOW, opened(`project:/repos/alpha/a`));
+    const rows = sidebarRows(state({ sessions: list }), NOW, opened('session:a'));
     const meta = treeRowMeta(rows);
     const parent = sessions(rows).find((row) => row.sessionId === 'a') as SidebarSessionRow;
     expect(meta.get(parent.id)).toMatchObject({ level: 2, posinset: 1, setsize: 2 });

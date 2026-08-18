@@ -679,6 +679,9 @@ button.sidebar-twisty:hover {
   text-overflow: ellipsis;
   font: var(--va-font-task-detail);
   color: var(--va-task-detail);
+  /* The line holds its height before it has any text in it, so a task that has
+     not reported a metric yet is the same two lines tall as one that has. */
+  min-height: 1lh;
 }
 
 /* A settled task keeps its two lines but stops asserting anything live. */
@@ -714,9 +717,16 @@ button.sidebar-twisty:hover {
   cursor: pointer;
 }
 
-.sidebar-task-stop:hover {
+.sidebar-task-stop:hover:not(:disabled) {
   background: var(--va-pin-hover-bg);
   color: var(--va-task-stop-hover);
+}
+
+/* Asked for and not yet settled. The control keeps its box so the row does
+   not reflow under the press, and stops offering a second one. */
+.sidebar-task-stop:disabled {
+  opacity: var(--va-task-stop-pending-opacity);
+  cursor: default;
 }
 
 /* The mock's filled square: a shape rather than a glyph, so it renders the

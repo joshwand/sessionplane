@@ -251,6 +251,41 @@ export interface SidebarSessionRow {
    * there is a worktree to act on.
    */
   isWorktree: boolean;
+  /**
+   * What the row is called: the session, not the controls sitting inside it.
+   * See `sessionRowAccessibleName`.
+   */
+  accessibleName: string;
+}
+
+/** Between the clauses of a row's accessible name, as a reader pauses on them. */
+const NAME_PART_SEPARATOR = ', ';
+
+/** Says which of the two names on the meta line is the git branch. */
+const BRANCH_NAME_PREFIX = 'branch ';
+
+/**
+ * What a session row is called, spelled out rather than left to be gathered
+ * from the row's contents.
+ *
+ * A treeitem with no name of its own is named from everything inside it, and
+ * inside a session row that includes the twisty, the pin and — on a task row's
+ * neighbours — the stop: measured in Chromium, the row came out called "Show
+ * tasks Refactor auth 2m Pin session Running", opening with a control's label
+ * that contradicts the aria-expanded state right beside it. The controls are
+ * still there to be found and pressed, and they still carry their own names;
+ * what they stop doing is standing in for the session's.
+ *
+ * The parts are the row's own lines in the order they are drawn, so what is
+ * heard is what is on screen. The glyphs are left out — they are drawn
+ * aria-hidden and the words beside them carry the same facts.
+ */
+export function sessionRowAccessibleName(row: Omit<SidebarSessionRow, 'accessibleName'>): string {
+  const branch = row.branch === undefined ? undefined : `${BRANCH_NAME_PREFIX}${row.branch}`;
+  const parts = [row.title, row.statusWord, row.time, branch, ...row.trailing, row.activity?.text];
+  return parts
+    .filter((part): part is string => part !== undefined && part.trim() !== '')
+    .join(NAME_PART_SEPARATOR);
 }
 
 // ---------------------------------------------------------------------------
@@ -319,9 +354,15 @@ export function taskDetailLine(task: TaskSummary): string {
   // reports one, the tool it last reached for otherwise.
   const detail = (task.detail ?? task.lastToolName ?? '').replace(WHITESPACE_RUN, ' ').trim();
   if (detail !== '') parts.push(detail);
-  if (task.stepCount !== undefined) parts.push(plural(task.stepCount, 'step'));
-  if (task.tokens !== undefined) parts.push(formatTaskTokens(task.tokens));
-  if (task.elapsedMs !== undefined) {
+  // Every metric here counts up from nothing, so a reported zero is the
+  // substrate saying it has not started rather than a fact about the task:
+  // the first progress event of a subagent's run carries stepCount 0, and
+  // "0 steps" is a claim the row cannot vouch for.
+  if (task.stepCount !== undefined && task.stepCount > 0) {
+    parts.push(plural(task.stepCount, 'step'));
+  }
+  if (task.tokens !== undefined && task.tokens > 0) parts.push(formatTaskTokens(task.tokens));
+  if (task.elapsedMs !== undefined && task.elapsedMs > 0) {
     const elapsed = formatTaskElapsed(task.elapsedMs);
     if (elapsed !== '') parts.push(elapsed);
   }
@@ -472,6 +513,30 @@ export function treeRowMeta(rows: readonly SidebarRow[]): Map<string, TreeRowMet
 }
 
 /**
+ * The row a row is nested under, then that row's parent, and so on up to the
+ * top level — nearest ancestor first.
+ *
+ * It is what focus falls back to when the row holding it stops being rendered:
+ * a twisty closing over the task row that held the keyboard, a runner
+ * detaching, or a pin moving a session into another group all take a row away
+ * while its ancestors are still on screen. The chain has to be read while the
+ * row is still there, because a row that has gone is no longer in the meta map
+ * to be asked where it sat.
+ */
+export function ancestorRowIds(
+  rowId: string,
+  meta: ReadonlyMap<string, TreeRowMeta>,
+): string[] {
+  const chain: string[] = [];
+  let current = meta.get(rowId)?.parentId;
+  while (current !== undefined && !chain.includes(current)) {
+    chain.push(current);
+    current = meta.get(current)?.parentId;
+  }
+  return chain;
+}
+
+/**
  * What the search box matches against: the things a user knows a session by.
  * The branch and the project are in because a session is as often looked for
  * by where it is working as by what it is called, and the id is in because it
@@ -578,17 +643,37 @@ export function isGroupCollapsed(groupId: string, expansion: GroupExpansion): bo
   return !(expansion.get(groupId) ?? defaultExpanded(groupId));
 }
 
+/** Prefix on a session's expansion key, holding it clear of the group ids. */
+const SESSION_EXPANSION_PREFIX = 'session:';
+
 /**
  * Whether a session's task rows are on screen. Sessions start closed, unlike
  * the groups above them: a project group is the list, while the delegated work
  * under a session is detail the user asks for — opening every busy session by
  * default would push the sessions themselves off the top of a narrow sidebar.
- * The two share one map because their row ids cannot collide: a group id is
- * prefixed with what kind of group it is, a session row id with the group it
- * is rendered under.
+ *
+ * The state is filed under the session, not under the row that draws it. A
+ * session row's id embeds the group it is rendered in, and a session changes
+ * groups while it sits there: pinning moves it from `project:<root>/<id>` to
+ * `group:pinned/<id>`. Keyed by the row, the open task list would be looked up
+ * under a name nothing had ever written — the tasks would shut on the pin —
+ * and the entry stranded under the old name would open them again on the way
+ * back. Keyed by the session, the state travels with it.
  */
-export function isSessionExpanded(sessionRowId: string, expansion: GroupExpansion): boolean {
-  return expansion.get(sessionRowId) ?? false;
+export function isSessionExpanded(sessionId: string, expansion: GroupExpansion): boolean {
+  return expansion.get(`${SESSION_EXPANSION_PREFIX}${sessionId}`) ?? false;
+}
+
+/**
+ * Where a row's open/closed state is filed, or undefined for a row with
+ * nothing to open. Groups answer to their own row id, which is stable; a
+ * session answers to its session id, for the reason above. One map holds both
+ * because the two kinds of key cannot collide.
+ */
+export function expansionKey(row: SidebarTreeRow): string | undefined {
+  if (row.kind === 'group') return row.collapsible ? row.id : undefined;
+  if (row.kind === 'session') return `${SESSION_EXPANSION_PREFIX}${row.sessionId}`;
+  return undefined;
 }
 
 const NO_EXPANSION: GroupExpansion = new Map();
@@ -651,8 +736,8 @@ export function sidebarRows(
       // Only a session with tasks can be open. A session whose runner detached
       // while its rows were showing closes rather than leaving a chevron on a
       // row with nothing behind it.
-      const expanded = hasTaskRows(session) && isSessionExpanded(id, expansion);
-      rows.push({
+      const expanded = hasTaskRows(session) && isSessionExpanded(session.sessionId, expansion);
+      const row: Omit<SidebarSessionRow, 'accessibleName'> = {
         kind: 'session',
         id,
         groupId,
@@ -668,7 +753,8 @@ export function sidebarRows(
         hasChildren: hasTaskRows(session),
         expanded,
         isWorktree: isWorktreeSession(session),
-      });
+      };
+      rows.push({ ...row, accessibleName: sessionRowAccessibleName(row) });
       if (expanded) pushTasks(id, session);
     }
   };
