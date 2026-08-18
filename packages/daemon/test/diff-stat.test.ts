@@ -40,6 +40,24 @@ function writeTranscript(name: string, records: object[]): string {
   return path;
 }
 
+/**
+ * Wait for a background scan to land. The index drains its queue on its own
+ * schedule, so the test waits on the state it needs rather than on a duration
+ * that a loaded machine can overrun.
+ */
+async function until(check: () => boolean, timeoutMs = 2000): Promise<void> {
+  const start = Date.now();
+  while (!check() && Date.now() - start < timeoutMs) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  expect(check()).toBe(true);
+}
+
+/** Give every already-queued scan a chance to run, so "nothing more happened" means it. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 function sourceFor(sessionId: string, path: string): {
   sessionId: string;
   transcriptPath: string;
@@ -106,7 +124,7 @@ describe('DiffStatIndex', () => {
     const index = new DiffStatIndex({ onUpdate: (sessionId) => updated.push(sessionId) });
     const source = sourceFor('c', path);
     expect(index.get(source)).toBeUndefined();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await until(() => updated.length === 1);
     expect(updated).toEqual(['c']);
     expect(index.get(source)).toEqual({ added: 7, removed: 1, files: 1 });
     index.dispose();
@@ -182,17 +200,15 @@ describe('DiffStatIndex', () => {
     const index = new DiffStatIndex();
     const source = { sessionId: 'i', transcriptPath: missing, sizeBytes: 400, mtimeMs: Date.now() };
     expect(index.get(source)).toBeUndefined();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(index.scanAttempts).toBe(1);
+    await until(() => index.scanAttempts === 1);
 
     for (let i = 0; i < 5; i++) expect(index.get(source)).toBeUndefined();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settle();
     expect(index.scanAttempts).toBe(1);
 
     // A file that changed size is worth another look.
     expect(index.get({ ...source, sizeBytes: 900 })).toBeUndefined();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(index.scanAttempts).toBe(2);
+    await until(() => index.scanAttempts === 2);
     index.dispose();
   });
 
@@ -208,20 +224,26 @@ describe('DiffStatIndex', () => {
     const source = sourceFor('j', present);
     rmSync(path);
 
-    const index = new DiffStatIndex({ failedRetryMs: 20 });
+    // The backoff is measured on an injected clock, so whether the window has
+    // passed is the test's decision rather than a race with the wall.
+    const RETRY_MS = 20;
+    let clockMs = Date.now();
+    const index = new DiffStatIndex({ failedRetryMs: RETRY_MS, now: () => clockMs });
     expect(await index.compute(source)).toBeUndefined();
     // Still gone, and still inside the backoff: no second stat+open.
     const attemptsAfterFailure = index.scanAttempts;
     for (let i = 0; i < 5; i++) expect(index.get(source)).toBeUndefined();
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await settle();
     expect(index.scanAttempts).toBe(attemptsAfterFailure);
 
     // The file is back, unchanged, at exactly the size the failed attempt saw.
     writeTranscript('session-j.jsonl', records);
     expect(sourceFor('j', path).sizeBytes).toBe(source.sizeBytes);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    clockMs += RETRY_MS;
     expect(index.get(source)).toBeUndefined();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // scanAttempts counts a scan as it starts, so the totals landing is what
+    // says the retry actually read the file.
+    await until(() => index.get(source) !== undefined);
     expect(index.scanAttempts).toBeGreaterThan(attemptsAfterFailure);
     expect(index.get(source)).toEqual({ added: 2, removed: 1, files: 1 });
     index.dispose();

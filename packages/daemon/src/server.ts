@@ -402,21 +402,35 @@ export class DaemonServer {
   }
 
   /**
-   * Announce sessions the store scan found missing. A session the daemon is
-   * itself driving is exempt: sessions.create publishes a record before any
-   * transcript exists, so the scan that first sees the project directory would
-   * otherwise report the new session as gone. Everything else is a transcript
-   * deleted or moved out from under the clients holding it, and they have no
-   * other way to hear about it.
+   * Announce sessions the store scan found missing — a transcript deleted or
+   * moved out from under the clients holding it, which they have no other way
+   * to hear about.
+   *
+   * A session with an attached runner is held back instead: the runner is
+   * still driving it and its exit republishes the record, so announcing it
+   * removed here would strike a live row. Held-back ids are returned to the
+   * caller, which keeps them in its known set so the next scan offers them
+   * again once the runner is gone.
+   *
+   * A `created` placeholder for one of these ids is stale by construction: an
+   * id only reaches this list after a scan saw its transcript, which is the
+   * point at which the placeholder stops standing for anything. Dropping it
+   * keeps sessions.list from re-listing a session that is no longer on disk.
    */
-  private publishRemoved(sessionIds: string[]): void {
+  private publishRemoved(sessionIds: string[]): string[] {
+    const suppressed: string[] = [];
     for (const sessionId of sessionIds) {
-      if (this.created.has(sessionId) || this.runners.has(sessionId)) continue;
+      this.created.delete(sessionId);
+      if (this.runners.has(sessionId)) {
+        suppressed.push(sessionId);
+        continue;
+      }
       this.lastPublished.delete(sessionId);
       for (const connection of this.connections) {
         this.notify(connection, 'session.removed', { sessionId });
       }
     }
+    return suppressed;
   }
 
   /**
