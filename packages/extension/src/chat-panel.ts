@@ -2,8 +2,6 @@
 // snapshot/append/replace/delta/permission traffic, and services composer
 // requests (send with auto-resume, interrupt, file suggestions, file opens).
 
-import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import * as vscode from 'vscode';
@@ -33,6 +31,7 @@ import {
   stopTaskFailureMessage,
   subagentTranscriptFailureMessage,
 } from './task-errors.js';
+import { webviewHtml } from './webview-html.js';
 
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
 function errorMessage(error: unknown): string {
@@ -770,28 +769,7 @@ export class ChatPanels {
   }
 
   private html(webview: vscode.Webview): string {
-    const scriptUri = webview.asWebviewUri(
-      vscode.Uri.file(this.context.asAbsolutePath(join('dist', 'webview', 'main.js'))),
-    );
-    const cssPath = this.context.asAbsolutePath(join('dist', 'webview', 'main.css'));
-    const styleLink = existsSync(cssPath)
-      ? `<link rel="stylesheet" href="${webview.asWebviewUri(vscode.Uri.file(cssPath))}" />`
-      : '';
-    const nonce = randomBytes(16).toString('hex');
-    // 'unsafe-inline' styles: the bundle injects its stylesheet at runtime.
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data:;" />
-  ${styleLink}
-</head>
-<body>
-  <div id="root"></div>
-  <script nonce="${nonce}" src="${scriptUri}"></script>
-</body>
-</html>`;
+    return webviewHtml(webview, this.context, 'main');
   }
 
   disposeAll(): void {

@@ -33,6 +33,7 @@
         {
           "id": "vsagent.sessions",
           "name": "Sessions",
+          "type": "webview",
           "icon": "media/activity-icon.svg"
         }
       ]
@@ -94,6 +95,15 @@
         "command": "vsagent.unpinSession",
         "title": "Unpin Session",
         "icon": "$(pinned)"
+      },
+      {
+        "command": "vsagent.newSessionInProject",
+        "title": "New Session Here"
+      },
+      {
+        "command": "vsagent.searchSessions",
+        "title": "vsagent: Search Sessions",
+        "icon": "$(search)"
       }
     ],
     "menus": {
@@ -104,9 +114,14 @@
           "group": "navigation@1"
         },
         {
-          "command": "vsagent.filterSessions",
+          "command": "vsagent.searchSessions",
           "when": "view == vsagent.sessions",
           "group": "navigation@2"
+        },
+        {
+          "command": "vsagent.filterSessions",
+          "when": "view == vsagent.sessions",
+          "group": "navigation@3"
         },
         {
           "command": "vsagent.refreshSessions",
@@ -121,36 +136,46 @@
           "group": "9_cutcopypaste"
         }
       ],
-      "view/item/context": [
+      "webview/context": [
         {
           "command": "vsagent.pinSession",
-          "when": "view == vsagent.sessions && viewItem =~ /^(session|worktreeSession)\\.unpinned$/",
-          "group": "inline"
+          "when": "webviewSection == 'vsagentSession' && !vsagentPinned",
+          "group": "1_pin"
         },
         {
           "command": "vsagent.unpinSession",
-          "when": "view == vsagent.sessions && viewItem =~ /^(session|worktreeSession)\\.pinned$/",
-          "group": "inline"
+          "when": "webviewSection == 'vsagentSession' && vsagentPinned",
+          "group": "1_pin"
         },
         {
           "command": "vsagent.revealTranscript",
-          "when": "view == vsagent.sessions && viewItem =~ /^(session|worktreeSession)\\./"
+          "when": "webviewSection == 'vsagentSession'",
+          "group": "2_session"
         },
         {
           "command": "vsagent.copySessionId",
-          "when": "view == vsagent.sessions && viewItem =~ /^(session|worktreeSession)\\./"
-        },
-        {
-          "command": "vsagent.worktrees",
-          "when": "view == vsagent.sessions && viewItem == project"
+          "when": "webviewSection == 'vsagentSession'",
+          "group": "2_session"
         },
         {
           "command": "vsagent.worktreeMerge",
-          "when": "view == vsagent.sessions && viewItem =~ /^worktreeSession\\./"
+          "when": "webviewSection == 'vsagentSession' && vsagentWorktree",
+          "group": "3_worktree"
         },
         {
           "command": "vsagent.worktreeRemove",
-          "when": "view == vsagent.sessions && viewItem =~ /^worktreeSession\\./"
+          "when": "webviewSection == 'vsagentSession' && vsagentWorktree",
+          "group": "3_worktree"
+        },
+        {
+          "command": "vsagent.newSessionInProject",
+          "when": "webviewSection == 'vsagentProject'",
+          "group": "1_new"
+        },
+        {
+          "command": "vsagent.worktrees",
+          "when": "webviewSection == 'vsagentProject'",
+          "group": "3_worktree"
         }
       ],
       "commandPalette": [
@@ -173,6 +198,10 @@
         {
           "command": "vsagent.worktreeRemove",
           "when": "false"
+        },
+        {
+          "command": "vsagent.newSessionInProject",
+          "when": "false"
         }
       ]
     }
@@ -185,6 +214,7 @@
   },
   "dependencies": {
     "@vsagent/protocol": "workspace:*",
+    "@vsagent/session-view": "workspace:*",
     "ws": "^8.21.3"
   },
   "devDependencies": {

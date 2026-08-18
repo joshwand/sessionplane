@@ -15,6 +15,44 @@ import type { RawAssistantLine, RawContentBlock, RawUserLine } from './raw.js';
 const HEAD_SCAN_BYTES = 256 * 1024;
 const TAIL_SCAN_BYTES = 256 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * errno codes that mean "this path is not there", as opposed to "this path may
+ * well be there and the read failed". Only the former is evidence of absence.
+ */
+const ABSENT_ERROR_CODES = new Set(['ENOENT', 'ENOTDIR']);
+
+/** True when a failed filesystem read proves the path does not exist. */
+function provesAbsent(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code !== undefined && ABSENT_ERROR_CODES.has(code);
+}
+
+/** A directory listing plus whether the read that produced it actually saw it. */
+interface DirScan {
+  names: string[];
+  /**
+   * False when the read failed for any reason other than the directory being
+   * absent, so the empty listing means "unknown", not "nothing here".
+   */
+  observed: boolean;
+}
+
+/** One transcript's metadata plus whether the reads behind it actually saw it. */
+interface MetaScan {
+  meta: SessionMeta | undefined;
+  observed: boolean;
+}
+
+/**
+ * A full store scan. `complete` is false when any directory or transcript read
+ * failed for a reason other than the path being absent: an incomplete scan
+ * lists fewer sessions than exist, so its omissions are not evidence that the
+ * missing sessions were deleted.
+ */
+export interface StoreScan {
+  sessions: SessionMeta[];
+  complete: boolean;
+}
 
 export interface StoreOptions {
   /** Claude home dir; defaults to ~/.claude. */
@@ -270,27 +308,38 @@ export class ClaudeStore {
 
   /** List mangled project directory names that contain at least one transcript. */
   async listProjectDirs(): Promise<string[]> {
+    return (await this.scanProjectDirs()).names;
+  }
+
+  /** listProjectDirs, keeping whether the read of the projects dir succeeded. */
+  private async scanProjectDirs(): Promise<DirScan> {
     let entries;
     try {
       entries = await readdir(this.projectsDir, { withFileTypes: true });
-    } catch {
-      return [];
+    } catch (error) {
+      return { names: [], observed: provesAbsent(error) };
     }
-    return entries.filter((e) => e.isDirectory()).map((e) => e.name);
+    return { names: entries.filter((e) => e.isDirectory()).map((e) => e.name), observed: true };
   }
 
   /** Enumerate transcript files inside one mangled project dir. */
   async listTranscripts(projectDirName: string): Promise<string[]> {
+    return (await this.scanTranscripts(projectDirName)).names;
+  }
+
+  /** listTranscripts, keeping whether the read of the project dir succeeded. */
+  private async scanTranscripts(projectDirName: string): Promise<DirScan> {
     const dir = join(this.projectsDir, projectDirName);
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
-    } catch {
-      return [];
+    } catch (error) {
+      return { names: [], observed: provesAbsent(error) };
     }
-    return entries
+    const names = entries
       .filter((e) => e.isFile() && e.name.endsWith('.jsonl') && UUID_RE.test(e.name.slice(0, -6)))
       .map((e) => join(dir, e.name));
+    return { names, observed: true };
   }
 
   /**
@@ -298,11 +347,16 @@ export class ClaudeStore {
    * Returns undefined if the file vanished or is unreadable.
    */
   async sessionMeta(transcriptPath: string): Promise<SessionMeta | undefined> {
+    return (await this.scanSessionMeta(transcriptPath)).meta;
+  }
+
+  /** sessionMeta, keeping whether the reads behind it succeeded. */
+  private async scanSessionMeta(transcriptPath: string): Promise<MetaScan> {
     let fileStat;
     try {
       fileStat = await stat(transcriptPath);
-    } catch {
-      return undefined;
+    } catch (error) {
+      return { meta: undefined, observed: provesAbsent(error) };
     }
     const sessionId = basename(transcriptPath, '.jsonl');
 
@@ -318,8 +372,8 @@ export class ClaudeStore {
       headLines = head.lines;
       readWholeFile = head.complete;
       tailLines = readWholeFile ? [] : await readTailLines(transcriptPath, TAIL_SCAN_BYTES);
-    } catch {
-      return undefined;
+    } catch (error) {
+      return { meta: undefined, observed: provesAbsent(error) };
     }
 
     const titles: TitleParts = {};
@@ -410,7 +464,7 @@ export class ClaudeStore {
       meta.diffStat = { added: addedLines, removed: removedLines, files: editedFiles.size };
     }
     if (lastToolUse !== undefined) meta.lastToolUse = lastToolUse;
-    return meta;
+    return { meta, observed: true };
   }
 
   private absorbMeta(
@@ -470,17 +524,30 @@ export class ClaudeStore {
    * Sorted by recency (newest first).
    */
   async listAllSessions(): Promise<SessionMeta[]> {
-    const dirs = await this.listProjectDirs();
+    return (await this.scanAllSessions()).sessions;
+  }
+
+  /**
+   * listAllSessions, keeping whether every read behind it succeeded. Callers
+   * that read absence as deletion need that bit: a scan that could not read a
+   * directory lists fewer sessions than exist, and the shortfall says nothing
+   * about whether those sessions are still on disk.
+   */
+  async scanAllSessions(): Promise<StoreScan> {
+    const projects = await this.scanProjectDirs();
+    let complete = projects.observed;
     const metas: SessionMeta[] = [];
-    for (const dir of dirs) {
-      const transcripts = await this.listTranscripts(dir);
-      const results = await Promise.all(transcripts.map((t) => this.sessionMeta(t)));
-      for (const meta of results) {
-        if (meta !== undefined) metas.push(meta);
+    for (const dir of projects.names) {
+      const transcripts = await this.scanTranscripts(dir);
+      if (!transcripts.observed) complete = false;
+      const results = await Promise.all(transcripts.names.map((t) => this.scanSessionMeta(t)));
+      for (const result of results) {
+        if (!result.observed) complete = false;
+        if (result.meta !== undefined) metas.push(result.meta);
       }
     }
     metas.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    return metas;
+    return { sessions: metas, complete };
   }
 
   /** Group sessions into projects by real cwd. */

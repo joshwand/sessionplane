@@ -1,0 +1,794 @@
+// Host half of the sessions sidebar: what SidebarViewProvider pushes across
+// the bridge, when it pushes it, and what it does with what the view posts
+// back. The view itself is a fake WebviewView; the rendering half lives in the
+// webview package's suite.
+
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import type { Session } from '@vsagent/protocol';
+
+import { commands, window, workspace } from '../test/vscode-stub.js';
+
+import {
+  CONNECTING_STATUS,
+  SCOPE_STATE_KEY,
+  SESSION_GONE_MESSAGE,
+  SIDEBAR_FOCUS_COMMAND,
+  SidebarViewProvider,
+  createVisibilityCatchUp,
+  resolveRowSession,
+  rowCommandTarget,
+} from '../src/sidebar-view.js';
+import { WEBVIEW_DIST_DIR, webviewHtml } from '../src/webview-html.js';
+
+/** Root of the extension package, where the build writes dist/. */
+const EXTENSION_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+const NOW_ISO = '2026-08-12T15:00:00.000Z';
+
+function session(sessionId: string, overrides: Partial<Session> = {}): Session {
+  const rootPath = overrides.project?.rootPath ?? '/repos/alpha';
+  return {
+    project: { rootPath, name: rootPath.split('/').pop() ?? rootPath },
+    title: `session ${sessionId}`,
+    status: 'done',
+    liveness: 'cold',
+    lastActivityAt: NOW_ISO,
+    transcriptPath: `/transcripts/${sessionId}.jsonl`,
+    sessionId,
+    ...overrides,
+  };
+}
+
+interface Posted {
+  type: string;
+  [key: string]: unknown;
+}
+
+/** Fake WebviewView: records posts and lets a test fire the view's events. */
+function fakeView() {
+  const posted: Posted[] = [];
+  let messageListener: ((message: unknown) => void) | undefined;
+  let visibilityListener: (() => void) | undefined;
+  let disposeListener: (() => void) | undefined;
+  /** The preserveFocus argument of every show() call, in order. */
+  const shown: (boolean | undefined)[] = [];
+  const view = {
+    visible: true,
+    description: undefined as string | undefined,
+    badge: undefined as { value: number; tooltip: string } | undefined,
+    show: (preserveFocus?: boolean) => {
+      shown.push(preserveFocus);
+      view.visible = true;
+    },
+    webview: {
+      options: {} as Record<string, unknown>,
+      html: '',
+      cspSource: 'vscode-resource://test',
+      asWebviewUri: (uri: { fsPath: string }) => ({
+        toString: () => `vscode-resource://test${uri.fsPath}`,
+      }),
+      postMessage: (message: Posted) => {
+        posted.push(message);
+        return Promise.resolve(true);
+      },
+      onDidReceiveMessage: (listener: (message: unknown) => void) => {
+        messageListener = listener;
+        return { dispose: () => undefined };
+      },
+    },
+    onDidChangeVisibility: (listener: () => void) => {
+      visibilityListener = listener;
+      return { dispose: () => undefined };
+    },
+    onDidDispose: (listener: () => void) => {
+      disposeListener = listener;
+      return { dispose: () => undefined };
+    },
+  };
+  return {
+    view,
+    posted,
+    shown,
+    send: (message: unknown) => messageListener?.(message),
+    changeVisibility: (visible: boolean) => {
+      view.visible = visible;
+      visibilityListener?.();
+    },
+    dispose: () => disposeListener?.(),
+    typesOf: (type: string) => posted.filter((m) => m.type === type),
+  };
+}
+
+/** An ExtensionContext whose workspaceState is a map the test can read back. */
+function fakeContext(seed: Record<string, unknown> = {}) {
+  const stored = new Map<string, unknown>(Object.entries(seed));
+  return {
+    asAbsolutePath: (relative: string) => `/ext/${relative}`,
+    workspaceState: {
+      get: (key: string, fallback?: unknown) => stored.get(key) ?? fallback,
+      update: (key: string, value: unknown) => {
+        stored.set(key, value);
+        return Promise.resolve();
+      },
+    },
+    stored,
+  };
+}
+
+const context = fakeContext() as unknown as import('vscode').ExtensionContext;
+
+describe('SidebarViewProvider', () => {
+  let opened: string[];
+  let pinCalls: { sessionId: string; pinned: boolean }[];
+  let stopCalls: { sessionId: string; taskId: string }[];
+
+  beforeEach(() => {
+    opened = [];
+    pinCalls = [];
+    stopCalls = [];
+    commands.executed.length = 0;
+    window.warnings.length = 0;
+  });
+
+  function provider(
+    forContext: import('vscode').ExtensionContext = context,
+  ): SidebarViewProvider {
+    return new SidebarViewProvider(forContext, {
+      openSession: (sessionId) => opened.push(sessionId),
+      setPinned: (sessionId, pinned) => pinCalls.push({ sessionId, pinned }),
+      stopTask: (sessionId, taskId) => stopCalls.push({ sessionId, taskId }),
+    });
+  }
+
+  it('answers the ready handshake with the whole state, so a late view misses nothing', () => {
+    const p = provider();
+    p.setSessions([session('a'), session('b')]);
+    p.setPinnedSessionIds(['a']);
+    p.setScope('workspace');
+
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.posted.length = 0;
+    fake.send({ type: 'ready' });
+
+    // What matters is that nothing is left out, and that the list comes last —
+    // it stands in the same slot as the status push, so the view has the roots,
+    // pins and scope it needs to shape the list before the list arrives. The
+    // order of the other three is the implementation's business.
+    const types = fake.posted.map((m) => m.type);
+    expect(new Set(types)).toEqual(new Set(['workspaceRoots', 'pinned', 'scope', 'sessions']));
+    expect(types.at(-1)).toBe('sessions');
+    expect(fake.typesOf('pinned')[0].sessionIds).toEqual(['a']);
+    expect(fake.typesOf('scope')[0].scope).toBe('workspace');
+    expect((fake.typesOf('sessions')[0].sessions as Session[]).map((s) => s.sessionId)).toEqual([
+      'a',
+      'b',
+    ]);
+  });
+
+  it('answers the handshake with the status instead of the list while one stands in for it', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.posted.length = 0;
+    fake.send({ type: 'ready' });
+
+    expect(fake.typesOf('sessions')).toHaveLength(0);
+    expect(fake.typesOf('status')[0].text).toBe(CONNECTING_STATUS);
+  });
+
+  it('pushes connection states as status messages', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    p.setMessage('Reconnecting to daemon…');
+    p.setMessage('daemon bundle missing — run pnpm build');
+
+    expect(fake.typesOf('status').map((m) => m.text)).toEqual([
+      'Reconnecting to daemon…',
+      'daemon bundle missing — run pnpm build',
+    ]);
+  });
+
+  it('pushes a session list, then upserts on top of it', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    p.setSessions([session('a')]);
+    p.upsert(session('b'));
+    p.upsert(session('a', { status: 'running' }));
+
+    expect(fake.typesOf('sessionUpsert').map((m) => (m.session as Session).sessionId)).toEqual([
+      'b',
+      'a',
+    ]);
+    // The upserts land in the held list too, so the next full push carries them.
+    fake.posted.length = 0;
+    p.refreshView();
+    const sessions = fake.typesOf('sessions')[0].sessions as Session[];
+    expect(sessions.map((s) => s.sessionId)).toEqual(['a', 'b']);
+    expect(sessions[0].status).toBe('running');
+  });
+
+  it('holds state before the view resolves and pushes it on the handshake', () => {
+    const p = provider();
+    p.setSessions([session('a')]);
+    p.upsert(session('b'));
+
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'ready' });
+    const sessions = fake.typesOf('sessions').at(-1)?.sessions as Session[];
+    expect(sessions.map((s) => s.sessionId)).toEqual(['a', 'b']);
+  });
+
+  it('re-pushes the held list when the view becomes visible again, and not when it hides', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    p.setSessions([session('a')]);
+
+    fake.posted.length = 0;
+    fake.changeVisibility(false);
+    expect(p.visible).toBe(false);
+    expect(fake.typesOf('sessions')).toHaveLength(0);
+
+    fake.changeVisibility(true);
+    expect(p.visible).toBe(true);
+    expect(fake.typesOf('sessions')).toHaveLength(1);
+  });
+
+  it('skips the refresh push while a status stands in for the list', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    p.setSessions([session('a')]);
+    p.setMessage('Reconnecting to daemon…');
+
+    fake.posted.length = 0;
+    p.refreshView();
+    expect(fake.typesOf('sessions')).toHaveLength(0);
+  });
+
+  it('pushes the scope and remembers it in workspaceState', async () => {
+    const own = fakeContext();
+    const p = provider(own as unknown as import('vscode').ExtensionContext);
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+
+    await p.setScope('active');
+    expect(p.getScope()).toBe('active');
+    expect(fake.typesOf('scope').at(-1)?.scope).toBe('active');
+    expect(own.stored.get(SCOPE_STATE_KEY)).toBe('active');
+  });
+
+  it('starts on the scope the workspace was left in', () => {
+    const own = fakeContext({ [SCOPE_STATE_KEY]: 'workspace' });
+    const p = provider(own as unknown as import('vscode').ExtensionContext);
+    expect(p.getScope()).toBe('workspace');
+
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'ready' });
+    expect(fake.typesOf('scope').at(-1)?.scope).toBe('workspace');
+  });
+
+  it('ignores a stored scope this build does not know', () => {
+    const own = fakeContext({ [SCOPE_STATE_KEY]: 'everything-ever' });
+    expect(provider(own as unknown as import('vscode').ExtensionContext).getScope()).toBe('all');
+  });
+
+  it('takes a scope the view chose, and pushes it back', () => {
+    const own = fakeContext();
+    const p = provider(own as unknown as import('vscode').ExtensionContext);
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'setScope', scope: 'active' });
+
+    expect(p.getScope()).toBe('active');
+    expect(fake.typesOf('scope').at(-1)?.scope).toBe('active');
+  });
+
+  it('hands a pin the view asked for to the host', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'setPinned', sessionId: 'a', pinned: true });
+    fake.send({ type: 'setPinned', sessionId: 'a', pinned: false });
+
+    expect(pinCalls).toEqual([
+      { sessionId: 'a', pinned: true },
+      { sessionId: 'a', pinned: false },
+    ]);
+  });
+
+  it('hands a stop from a nested task row to the host, session and task both', () => {
+    // The stop control on a task row is the only route to sessions.stopTask
+    // from the sidebar, and the RPC takes both ids, so both have to survive
+    // the trip across the bridge.
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'stopTask', sessionId: 'a', taskId: 't1' });
+
+    expect(stopCalls).toEqual([{ sessionId: 'a', taskId: 't1' }]);
+  });
+
+  it('counts the sessions waiting on the user into the activity-bar badge', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    expect(fake.view.badge).toBeUndefined();
+
+    p.setSessions([session('a', { status: 'needs-input' }), session('b')]);
+    expect(fake.view.badge).toEqual({ value: 1, tooltip: '1 session needs you' });
+
+    p.upsert(session('b', { status: 'needs-input' }));
+    expect(fake.view.badge).toEqual({ value: 2, tooltip: '2 sessions need you' });
+
+    // Nothing waiting clears the badge rather than drawing a zero.
+    p.upsert(session('a', { status: 'running' }));
+    p.upsert(session('b', { status: 'running' }));
+    expect(fake.view.badge).toBeUndefined();
+  });
+
+  it('drops a session the daemon says is gone, and says whether it held it', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    p.setSessions([session('a', { status: 'needs-input' }), session('b')]);
+
+    expect(p.remove('a')).toBe(true);
+    expect(fake.typesOf('sessionRemoved').at(-1)?.sessionId).toBe('a');
+    // The badge is recounted without it, and the held list no longer carries it.
+    expect(fake.view.badge).toBeUndefined();
+    fake.posted.length = 0;
+    p.refreshView();
+    expect((fake.typesOf('sessions')[0].sessions as Session[]).map((s) => s.sessionId)).toEqual([
+      'b',
+    ]);
+
+    expect(p.remove('gone')).toBe(false);
+  });
+
+  it('drops a pinned session the daemon removed, badge and pin together', () => {
+    // What the host does with a session.removed for a pinned row: the row
+    // leaves the list, the needs-you count is taken again without it, and the
+    // pin the host prunes in response no longer names it.
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    p.setPinnedSessionIds(['a', 'b']);
+    p.setSessions([session('a', { status: 'needs-input' }), session('b', { status: 'needs-input' })]);
+    expect(fake.view.badge).toEqual({ value: 2, tooltip: '2 sessions need you' });
+
+    expect(p.remove('a')).toBe(true);
+    expect(fake.view.badge).toEqual({ value: 1, tooltip: '1 session needs you' });
+    // The host's pin bookkeeping is a separate push, as it is in the event handler.
+    p.setPinnedSessionIds(['b']);
+    expect(p.isPinned('a')).toBe(false);
+    expect(fake.typesOf('pinned').at(-1)?.sessionIds).toEqual(['b']);
+
+    fake.posted.length = 0;
+    p.refreshView();
+    expect((fake.typesOf('sessions')[0].sessions as Session[]).map((s) => s.sessionId)).toEqual([
+      'b',
+    ]);
+  });
+
+  it('drops the list a status stands in for, and the badge counted from it', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    p.setSessions([session('a', { status: 'needs-input' }), session('b')]);
+    expect(fake.view.badge).toEqual({ value: 1, tooltip: '1 session needs you' });
+
+    // The daemon went away: what the host was holding describes nothing now,
+    // so a badge counted from it would assert a number nothing backs.
+    p.setMessage('Reconnecting to daemon…');
+    expect(fake.view.badge).toBeUndefined();
+    expect(p.getSession('a')).toBeUndefined();
+
+    // And the list that comes back on reconnect is the daemon's, not a merge
+    // with the one from before the disconnect.
+    fake.posted.length = 0;
+    p.setSessions([session('c')]);
+    expect((fake.typesOf('sessions')[0].sessions as Session[]).map((s) => s.sessionId)).toEqual([
+      'c',
+    ]);
+  });
+
+  it('asks the view to reveal its search field, showing the view it posts to', async () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    await p.focusSearch();
+    expect(fake.typesOf('focusSearch')).toHaveLength(1);
+    // A view behind another one in the container would never see the field.
+    expect(fake.shown).toEqual([false]);
+    expect(commands.executed).toEqual([]);
+  });
+
+  it('reveals a closed view first, and delivers the search on its handshake', async () => {
+    const p = provider();
+    const fake = fakeView();
+    // The palette can reach the command with the sidebar never opened, so
+    // there is no view to post to and the reveal has to make one.
+    const revealed: string[] = [];
+    commands.executeCommand = (command: string): Promise<unknown> => {
+      revealed.push(command);
+      p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+      return Promise.resolve(undefined);
+    };
+    try {
+      await p.focusSearch();
+    } finally {
+      commands.executeCommand = (command: string, ...args: unknown[]) => {
+        commands.executed.push({ command, args });
+        return Promise.resolve(undefined);
+      };
+    }
+    expect(revealed).toEqual([SIDEBAR_FOCUS_COMMAND]);
+    // Nothing is posted to a view that has not said it is listening, so the
+    // request waits for the handshake the fresh view opens with.
+    expect(fake.typesOf('focusSearch')).toHaveLength(0);
+    fake.send({ type: 'ready' });
+    expect(fake.typesOf('focusSearch')).toHaveLength(1);
+    // And it is spent: the next view to resolve does not inherit it.
+    fake.send({ type: 'ready' });
+    expect(fake.typesOf('focusSearch')).toHaveLength(1);
+  });
+
+  it('hands out the session behind a row command', () => {
+    const p = provider();
+    p.setSessions([session('a')]);
+    expect(p.getSession('a')?.transcriptPath).toBe('/transcripts/a.jsonl');
+    expect(p.getSession('nope')).toBeUndefined();
+  });
+
+  it('pushes the workspace roots again when the folders change', () => {
+    let fire: (() => void) | undefined;
+    const previousListener = workspace.onDidChangeWorkspaceFolders;
+    const previousFolders = workspace.workspaceFolders;
+    workspace.onDidChangeWorkspaceFolders = (listener: () => void) => {
+      fire = listener;
+      return { dispose: () => undefined };
+    };
+    workspace.workspaceFolders = [{ uri: { fsPath: '/repos/alpha' } }];
+    try {
+      const p = provider();
+      const fake = fakeView();
+      p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+      fake.send({ type: 'ready' });
+      expect(fake.typesOf('workspaceRoots').at(-1)?.roots).toEqual(['/repos/alpha']);
+
+      workspace.workspaceFolders = [{ uri: { fsPath: '/repos/alpha' } }, { uri: { fsPath: '/repos/beta' } }];
+      fire?.();
+      expect(fake.typesOf('workspaceRoots').at(-1)?.roots).toEqual([
+        '/repos/alpha',
+        '/repos/beta',
+      ]);
+      // And the handshake answers with the new roots, not the ones the window
+      // opened with.
+      fake.posted.length = 0;
+      fake.send({ type: 'ready' });
+      expect(fake.typesOf('workspaceRoots')[0].roots).toEqual(['/repos/alpha', '/repos/beta']);
+    } finally {
+      workspace.onDidChangeWorkspaceFolders = previousListener;
+      workspace.workspaceFolders = previousFolders;
+    }
+  });
+
+  it('tracks pins and pushes them', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    p.setPinnedSessionIds(['a']);
+
+    expect(p.isPinned('a')).toBe(true);
+    expect(p.isPinned('b')).toBe(false);
+    expect(fake.typesOf('pinned').at(-1)?.sessionIds).toEqual(['a']);
+  });
+
+  it('opens the chat for a session the view clicked', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'openSession', sessionId: 'a' });
+    expect(opened).toEqual(['a']);
+  });
+
+  it('stops pushing to a disposed view', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.dispose();
+
+    p.setSessions([session('a')]);
+    expect(fake.posted).toHaveLength(0);
+    expect(p.visible).toBe(false);
+  });
+
+  it('serves a re-resolved view, and a late dispose of the old one does not deafen it', () => {
+    // Closing the sidebar and opening it again resolves a second view. The
+    // first view's dispose can arrive after that, and must take only its own
+    // listeners with it.
+    const p = provider();
+    const first = fakeView();
+    p.resolveWebviewView(first.view as unknown as import('vscode').WebviewView);
+
+    const second = fakeView();
+    p.resolveWebviewView(second.view as unknown as import('vscode').WebviewView);
+    first.dispose();
+
+    second.posted.length = 0;
+    second.send({ type: 'ready' });
+    expect(second.typesOf('status')).toHaveLength(1);
+
+    p.setSessions([session('a')]);
+    expect(second.typesOf('sessions')).toHaveLength(1);
+
+    second.changeVisibility(false);
+    second.changeVisibility(true);
+    expect(second.typesOf('sessions')).toHaveLength(2);
+
+    second.send({ type: 'openSession', sessionId: 'a' });
+    expect(opened).toEqual(['a']);
+
+    // The replaced view is not written to at all.
+    expect(first.posted.filter((m) => m.type === 'sessions')).toHaveLength(0);
+  });
+
+  it('serves a view resolved after the previous one disposed', () => {
+    const p = provider();
+    const first = fakeView();
+    p.resolveWebviewView(first.view as unknown as import('vscode').WebviewView);
+    first.dispose();
+    expect(p.visible).toBe(false);
+
+    const second = fakeView();
+    p.resolveWebviewView(second.view as unknown as import('vscode').WebviewView);
+    p.setSessions([session('a')]);
+    expect(second.typesOf('sessions')).toHaveLength(1);
+    expect(p.visible).toBe(true);
+  });
+
+  it('enables scripts and loads the sidebar entry', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    expect(fake.view.webview.options.enableScripts).toBe(true);
+    expect(fake.view.webview.html).toContain('/ext/dist/webview/sidebar.js');
+  });
+});
+
+describe('webviewHtml', () => {
+  function html(entry: 'main' | 'sidebar'): string {
+    const fake = fakeView();
+    return webviewHtml(fake.view.webview as unknown as import('vscode').Webview, context, entry);
+  }
+
+  function cspOf(document: string): string {
+    return /content="([^"]+)"/.exec(document)?.[1] ?? '';
+  }
+
+  it('loads each entry as a module', () => {
+    expect(html('main')).toContain('<script type="module"');
+    expect(html('main')).toContain('/ext/dist/webview/main.js');
+    expect(html('sidebar')).toContain('/ext/dist/webview/sidebar.js');
+  });
+
+  it("lets the entry pull its shared chunks through 'strict-dynamic'", () => {
+    const csp = cspOf(html('sidebar'));
+    expect(csp).toMatch(/script-src 'nonce-[0-9a-f]{32}' 'strict-dynamic'/);
+  });
+
+  it('keeps the extension dist out of script-src, so no unnonced script can run', () => {
+    // localResourceRoots is the whole dist directory — extension.js and the
+    // daemon bundle included — and this same document serves the chat panel,
+    // which renders sanitized markdown. Naming that origin in script-src would
+    // let an injected <script src> from it execute.
+    const csp = cspOf(html('main'));
+    const scriptSrc = /script-src ([^;]+)/.exec(csp)?.[1] ?? '';
+    expect(scriptSrc).not.toContain('vscode-resource://test');
+    expect(csp).toContain("default-src 'none'");
+    // Styles and images still load from the extension's own resource origin.
+    expect(csp).toContain('style-src vscode-resource://test');
+    expect(csp).toContain('img-src vscode-resource://test');
+  });
+
+  it('gives every document its own nonce', () => {
+    const nonce = (document: string): string => /'nonce-([0-9a-f]+)'/.exec(document)?.[1] ?? '';
+    expect(nonce(html('main'))).not.toBe(nonce(html('main')));
+  });
+
+  it('omits the stylesheet link when the build has not produced one', () => {
+    // The fake context points at a path that does not exist on disk.
+    expect(html('sidebar')).not.toContain('<link rel="stylesheet"');
+  });
+});
+
+// The tests above prove the document's shape against invented paths. This one
+// proves the paths are real: the entry the host names, and every hashed chunk
+// that entry imports, have to be in the dist the extension actually ships. A
+// missing chunk renders as a blank webview and nothing else catches it.
+describe('the built webview dist the document points at', () => {
+  const distDir = join(EXTENSION_ROOT, WEBVIEW_DIST_DIR);
+  const relativeImport = /(?:from|import)\s*["'](\.\/[^"']+)["']/g;
+
+  for (const entry of ['main', 'sidebar'] as const) {
+    it(`holds ${entry}.js and every chunk it imports`, () => {
+      const entryPath = join(distDir, `${entry}.js`);
+      expect(existsSync(entryPath), `${entryPath} is missing — run the extension build`).toBe(true);
+
+      const source = readFileSync(entryPath, 'utf8');
+      const chunks = [...source.matchAll(relativeImport)].map((match) => match[1]);
+      for (const chunk of chunks) {
+        expect(existsSync(join(distDir, chunk)), `${entry}.js imports missing ${chunk}`).toBe(true);
+      }
+    });
+  }
+});
+
+describe('rowCommandTarget', () => {
+  it('reads the context object a native webview menu hands the command', () => {
+    expect(rowCommandTarget({ webviewSection: 'vsagentSession', sessionId: 'a' })).toEqual({
+      sessionId: 'a',
+      projectPath: undefined,
+    });
+    expect(rowCommandTarget({ webviewSection: 'vsagentProject', projectPath: '/repos/alpha' })).toEqual(
+      { sessionId: undefined, projectPath: '/repos/alpha' },
+    );
+  });
+
+  it('also takes a bare session id, which is how other code invokes them', () => {
+    expect(rowCommandTarget('a')).toEqual({ sessionId: 'a', projectPath: undefined });
+  });
+
+  it('names nothing for an argument that names nothing', () => {
+    // A palette invocation passes no argument at all, and a menu contribution
+    // pointed at the wrong row would pass the wrong shape.
+    for (const argument of [undefined, null, 42, {}, { sessionId: 7 }]) {
+      expect(rowCommandTarget(argument)).toEqual({ sessionId: undefined, projectPath: undefined });
+    }
+  });
+});
+
+describe('resolveRowSession', () => {
+  beforeEach(() => {
+    window.warnings.length = 0;
+  });
+
+  function view(sessions: Session[]) {
+    return { getSession: (id: string) => sessions.find((s) => s.sessionId === id) };
+  }
+
+  it('hands back the session a row named', () => {
+    const found = resolveRowSession(view([session('a')]), { sessionId: 'a' });
+    expect(found?.sessionId).toBe('a');
+    expect(window.warnings).toEqual([]);
+  });
+
+  it('reports a session that is gone the same way whatever asked for it', () => {
+    // The row outlived the session: the point is that every caller says "that
+    // session is gone" rather than its own feature's complaint — a merge
+    // command blaming a missing worktree branch for a missing session sends
+    // the user looking in the wrong place.
+    expect(resolveRowSession(view([]), { sessionId: 'a' })).toBeUndefined();
+    expect(resolveRowSession(view([session('b')]), 'a')).toBeUndefined();
+    expect(resolveRowSession(view([session('b')]), undefined)).toBeUndefined();
+    expect(window.warnings).toEqual([
+      SESSION_GONE_MESSAGE,
+      SESSION_GONE_MESSAGE,
+      SESSION_GONE_MESSAGE,
+    ]);
+  });
+});
+
+// The native context menus themselves cannot be exercised outside the
+// extension host, so what is checked here is the wiring either side of them:
+// every command a menu names exists, and the sections the when-clauses match
+// on are the ones the webview writes into its rows.
+describe('the webview/context menu contributions', () => {
+  const manifest = JSON.parse(
+    readFileSync(join(EXTENSION_ROOT, 'package.json'), 'utf8'),
+  ) as {
+    contributes: {
+      commands: { command: string }[];
+      menus: Record<string, { command: string; when: string }[]>;
+    };
+  };
+  const menu = manifest.contributes.menus['webview/context'];
+
+  it('names only commands the extension contributes', () => {
+    const known = new Set(manifest.contributes.commands.map((c) => c.command));
+    for (const item of menu) expect(known.has(item.command), item.command).toBe(true);
+  });
+
+  it('matches on the sections the sidebar rows carry', () => {
+    const sections = new Set(
+      menu.map((item) => /webviewSection == '([^']+)'/.exec(item.when)?.[1]),
+    );
+    expect(sections).toEqual(new Set(['vsagentSession', 'vsagentProject']));
+  });
+
+  it('offers pin and unpin on opposite sides of the same fact', () => {
+    const whenOf = (command: string): string =>
+      menu.find((item) => item.command === command)?.when ?? '';
+    expect(whenOf('vsagent.pinSession')).toContain('!vsagentPinned');
+    expect(whenOf('vsagent.unpinSession')).toContain('&& vsagentPinned');
+  });
+
+  it('offers the worktree commands only where there is a worktree', () => {
+    for (const command of ['vsagent.worktreeMerge', 'vsagent.worktreeRemove']) {
+      expect(menu.find((item) => item.command === command)?.when).toContain('vsagentWorktree');
+    }
+  });
+
+  it('keeps the tree-only menus from surviving the TreeView they belonged to', () => {
+    expect(manifest.contributes.menus['view/item/context']).toBeUndefined();
+  });
+
+  it('keeps the command ids the smoke suite asserts', () => {
+    const known = new Set(manifest.contributes.commands.map((c) => c.command));
+    for (const command of [
+      'vsagent.refreshSessions',
+      'vsagent.revealTranscript',
+      'vsagent.copySessionId',
+    ]) {
+      expect(known.has(command), command).toBe(true);
+    }
+  });
+});
+
+describe('createVisibilityCatchUp', () => {
+  it('catches up once when the view becomes visible, and not when it hides', () => {
+    let listener: ((e: { visible: boolean }) => void) | undefined;
+    let disposed = false;
+    const view = {
+      onDidChangeVisibility(l: (e: { visible: boolean }) => void) {
+        listener = l;
+        return {
+          dispose: () => {
+            disposed = true;
+          },
+        };
+      },
+    };
+    let refreshes = 0;
+    const subscription = createVisibilityCatchUp(view, () => {
+      refreshes += 1;
+    });
+    listener?.({ visible: false });
+    expect(refreshes).toBe(0);
+    listener?.({ visible: true });
+    expect(refreshes).toBe(1);
+    subscription.dispose();
+    expect(disposed).toBe(true);
+  });
+
+  it('reads the visibility off the view when the event carries none, as a WebviewView does', () => {
+    let listener: ((e: undefined) => void) | undefined;
+    const view = {
+      visible: false,
+      onDidChangeVisibility(l: (e: undefined) => void) {
+        listener = l;
+        return { dispose: () => undefined };
+      },
+    };
+    let refreshes = 0;
+    createVisibilityCatchUp(view, () => {
+      refreshes += 1;
+    });
+    listener?.(undefined);
+    expect(refreshes).toBe(0);
+    view.visible = true;
+    listener?.(undefined);
+    expect(refreshes).toBe(1);
+  });
+});

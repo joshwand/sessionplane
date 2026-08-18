@@ -1,0 +1,766 @@
+@import '../tokens.css';
+
+/*
+ * Sessions sidebar, mock 4a. Structure only lives here; every colour comes
+ * from the shared token layer, so the sidebar follows the user's theme the
+ * same way the chat panel does. Sizes are absolute px from the mock, matching
+ * the panel's convention: the scale is tight enough that half a pixel
+ * separates the title line from the meta line.
+ */
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  color: var(--va-text);
+  background: var(--va-surface-chrome);
+  font-family: var(--va-font-ui);
+  font-size: 13px; /* mock 13px */
+}
+
+.sidebar-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* --------------------------------------------------------------------------
+ * Header: the search field and the scope chips of mock 1a. VS Code draws the
+ * view's own title bar, so this band carries only what the title bar cannot —
+ * the field and the chips that replaced the tree's description label.
+ * ----------------------------------------------------------------------- */
+
+.sidebar-header {
+  display: flex;
+  flex-direction: column;
+  gap: 7px; /* mock 7px */
+  padding: 8px 10px; /* mock 8px 10px */
+  border-bottom: 1px solid transparent;
+  border-bottom-color: var(--va-sidebar-divider);
+}
+
+/* Collapsed and expanded search share one box, so revealing the field moves
+   nothing around it. */
+.sidebar-search,
+.sidebar-search-open {
+  display: flex;
+  align-items: center;
+  gap: 7px; /* mock 7px */
+  width: 100%;
+  padding: 4px 8px; /* mock 4px 8px */
+  border: 1px solid transparent;
+  border-color: var(--va-border);
+  border-radius: var(--va-radius-chip);
+  background: var(--va-input-bg);
+  color: var(--va-text-muted);
+  font: inherit;
+  text-align: left;
+}
+
+.sidebar-search-open {
+  cursor: text;
+}
+
+.sidebar-search-open:hover {
+  border-color: var(--va-border-focus);
+}
+
+.sidebar-search:focus-within,
+.sidebar-search-open:focus-visible {
+  outline: 1px solid var(--va-border-focus);
+  outline-offset: -1px;
+}
+
+.sidebar-search-glyph {
+  flex: none;
+  color: var(--va-text-muted);
+  font-size: 12px; /* mock 12px */
+}
+
+.sidebar-search-open-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px; /* mock 12px */
+  color: var(--va-text-faint);
+}
+
+.sidebar-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  color: var(--va-input-fg);
+  font-family: inherit;
+  font-size: 12px; /* mock 12px */
+}
+
+.sidebar-search-input:focus {
+  outline: none;
+}
+
+.sidebar-chips {
+  display: flex;
+  gap: 4px; /* mock 4px */
+}
+
+.sidebar-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px; /* mock 5px 9px */
+  border: none;
+  border-radius: var(--va-radius-chip);
+  background: var(--va-pill-bg);
+  color: var(--va-text);
+  font: var(--va-font-control);
+  cursor: pointer;
+}
+
+.sidebar-chip:hover {
+  background: var(--va-list-hover-bg);
+}
+
+.sidebar-chip:focus-visible {
+  outline: 1px solid var(--va-border-focus);
+  outline-offset: 1px;
+}
+
+/* The chosen scope is the one thing in the sidebar drawn in the theme's own
+   selection colour: it is a control the user set, not a state the daemon
+   reported. */
+.sidebar-chip.is-selected {
+  background: var(--va-chip-selected-bg);
+  color: var(--va-chip-selected-fg);
+}
+
+.sidebar-chip-count {
+  font: var(--va-font-mono-small);
+  opacity: var(--va-chip-count-opacity);
+}
+
+/* An expanded project's sessions sit in a band of their own: inset from the
+   header above them, closed by the major rule that the next group row draws on
+   top of itself, so the last session of a project and the next project header
+   are never flush against one another. */
+.sidebar-session-block {
+  padding: 8px 0 6px; /* mock 8px 0 6px */
+  border-top: 1px solid transparent;
+  border-top-color: var(--va-sidebar-divider);
+}
+
+/* --------------------------------------------------------------------------
+ * Group rows: project headers, the pinned group, the archive bucket, and the
+ * footers for projects the scope filter is holding back.
+ * ----------------------------------------------------------------------- */
+
+.sidebar-group {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  background: var(--va-sidebar-group-bg);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+/* A row with something behind it to reveal is the one that answers a click;
+   the footers that stand in for hidden projects have nothing to open. */
+.sidebar-group.is-collapsible {
+  cursor: pointer;
+}
+
+.sidebar-group.is-collapsible:hover {
+  background: var(--va-list-hover-bg);
+}
+
+.sidebar-group:focus-visible {
+  outline: 1px solid var(--va-border-focus);
+  outline-offset: -1px;
+}
+
+/* Dividers run above a group row rather than below it, because what the rule
+   has to say is about the boundary the row opens.
+
+   A group row sitting directly under another group row — the run of closed
+   projects and buckets that ends the list — takes the minor rule, so that run
+   reads as one block. The major rule is reserved for the two edges of an
+   expanded project's sessions, which is the structural line the mock draws. */
+li + li > .sidebar-group {
+  border-top: 1px solid transparent;
+  border-top-color: var(--va-sidebar-divider-minor);
+}
+
+.sidebar-session-block + li > .sidebar-group {
+  border-top-color: var(--va-sidebar-divider);
+}
+
+.sidebar-group-name {
+  font: var(--va-font-group-name);
+  color: var(--va-text-strong);
+  white-space: nowrap;
+}
+
+/* A closed group is a place to go back to rather than the place work is being
+   watched, so its name steps back one contrast level. */
+.sidebar-group-name.is-collapsed {
+  color: var(--va-sidebar-group-name-collapsed);
+}
+
+/* The archive is a place to look in, not a place work is happening: its name
+   drops a weight and a contrast step. */
+.sidebar-group.is-archived .sidebar-group-name {
+  font: var(--va-font-group-name-muted);
+  color: var(--va-text-muted);
+}
+
+.sidebar-group-subtext {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--va-font-mono-meta);
+  color: var(--va-text-muted); /* mock #7a7a7a */
+}
+
+/* The count of what is waiting behind a closed group speaks with the same
+   voice as the status word on a row that is waiting. */
+.sidebar-group-subtext.is-rollup {
+  color: var(--va-status-needs-you-text);
+}
+
+.sidebar-count-pill {
+  margin-left: auto;
+  flex: none;
+  padding: 3px 7px;
+  border-radius: var(--va-radius-count-pill);
+  background: var(--va-pill-bg);
+  color: var(--va-pill-fg);
+  font: var(--va-font-mono-small);
+}
+
+.sidebar-folder {
+  flex: none;
+  width: var(--va-folder-size);
+  height: var(--va-folder-size);
+  fill: var(--va-folder-fill);
+  stroke: var(--va-folder-stroke);
+}
+
+.sidebar-folder.is-muted {
+  fill: var(--va-folder-fill-muted);
+  stroke: var(--va-folder-stroke-muted);
+}
+
+/* --------------------------------------------------------------------------
+ * Session rows: three lines at most, and the twisty gutter every row reserves
+ * so the titles line up whether or not a row has work nested under it.
+ * ----------------------------------------------------------------------- */
+
+/* One gutter for both shapes the twisty takes: the marker a group or leaf row
+   draws, and the button a session with delegated work under it offers. */
+.sidebar-twisty {
+  flex: none;
+  width: var(--va-twisty-size);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--va-twisty);
+  font-family: inherit;
+  font-size: var(--va-twisty-size);
+  line-height: inherit;
+  text-align: left;
+}
+
+button.sidebar-twisty {
+  cursor: pointer;
+}
+
+button.sidebar-twisty:hover {
+  color: var(--va-text-strong);
+}
+
+.sidebar-session {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px 9px 10px;
+  border: none;
+  /* The accent bar is the same width on every row, transparent until the row
+     has something to say with it, so selecting a row moves nothing. */
+  border-left: var(--va-sidebar-accent-width) solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-session:hover {
+  background: var(--va-list-hover-bg);
+}
+
+.sidebar-session:focus-visible {
+  outline: 1px solid var(--va-border-focus);
+  outline-offset: -1px;
+}
+
+.sidebar-session.is-selected {
+  border-left-color: var(--va-sidebar-selected-accent);
+  background: var(--va-sidebar-selected-bg);
+}
+
+/* A row waiting on the user carries its own accent whether or not it is the
+   selected one, so attention is visible without having to be looked for. */
+.sidebar-session.is-needs-you {
+  border-left-color: var(--va-sidebar-needs-you-accent);
+}
+
+.sidebar-session .sidebar-twisty {
+  margin-top: 3px;
+}
+
+/* A leaf's placeholder marks the gutter without offering to open anything. */
+.sidebar-twisty.is-leaf {
+  color: var(--va-twisty-leaf);
+}
+
+.sidebar-dot {
+  flex: none;
+  width: var(--va-dot-lg);
+  height: var(--va-dot-lg);
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--va-dot-running);
+}
+
+.sidebar-dot[data-state='running'] {
+  background: var(--va-dot-running);
+  animation: va-pulse 1.6s ease-in-out infinite;
+}
+
+.sidebar-dot[data-state='done'] {
+  background: var(--va-dot-done);
+}
+
+.sidebar-dot[data-state='failed'] {
+  background: var(--va-dot-failed);
+}
+
+/* Waiting reads as a different shape, not only a different colour. */
+.sidebar-dot[data-state='needs-you'] {
+  border-radius: var(--va-radius-dot-square);
+  background: var(--va-dot-needs-you);
+}
+
+/* Nothing is happening, so the dot is an outline with nothing in it. */
+.sidebar-dot[data-state='idle'],
+.sidebar-dot[data-state='unknown'] {
+  border: var(--va-dot-ring-width) solid var(--va-dot-idle-border);
+  background: none;
+}
+
+.sidebar-session-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sidebar-session-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.sidebar-session-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--va-font-row-title);
+  color: var(--va-text-muted);
+}
+
+/* Title weight and contrast track the state: a session doing something now
+   reads first, a finished one recedes, an idle one recedes further. */
+.sidebar-session.is-running .sidebar-session-title,
+.sidebar-session.is-needs-you .sidebar-session-title {
+  font-weight: var(--va-font-row-title-weight-live);
+  color: var(--va-text-strong);
+}
+
+.sidebar-session.is-done .sidebar-session-title,
+.sidebar-session.is-failed .sidebar-session-title {
+  color: var(--va-text);
+}
+
+.sidebar-session-time {
+  flex: none;
+  font: var(--va-font-mono-small);
+  color: var(--va-text-muted); /* mock #7a7a7a */
+}
+
+/* The pin sits at the end of the title line, outside the timestamp, and holds
+   its box on every row whether or not it is showing: revealing it on hover must
+   not move the title or the time under the pointer. */
+.sidebar-pin {
+  display: grid;
+  flex: none;
+  /* The line it sits on aligns its text on a shared baseline; a box with no
+     text of its own has nothing to put on that baseline, so it centres against
+     the line instead. */
+  align-self: center;
+  place-items: center;
+  width: var(--va-pin-target-size);
+  height: var(--va-pin-target-size);
+  padding: 0;
+  border: none;
+  border-radius: var(--va-radius-chip);
+  background: none;
+  color: var(--va-pin);
+  cursor: pointer;
+  /* Off until the row is under the pointer or holds the keyboard. Opacity
+     rather than display, so the control stays where it is and stays a target
+     an assistive technology can reach at any time. */
+  opacity: 0;
+}
+
+.sidebar-session:hover .sidebar-pin,
+.sidebar-session:focus .sidebar-pin,
+.sidebar-session:focus-within .sidebar-pin {
+  opacity: 1;
+}
+
+/* A pinned row keeps its pin lit whether or not anything is pointing at it —
+   otherwise the only way to see what is pinned is to hover every row. */
+.sidebar-pin.is-pinned {
+  color: var(--va-pin-active);
+  opacity: 1;
+}
+
+.sidebar-pin:hover {
+  background: var(--va-pin-hover-bg);
+  color: var(--va-pin-hover);
+  opacity: 1;
+}
+
+.sidebar-pin.is-pinned:hover {
+  color: var(--va-pin-active);
+}
+
+.sidebar-pin-glyph {
+  width: var(--va-pin-glyph-size);
+  height: var(--va-pin-glyph-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+/* Pinned is a filled pin against an outlined one, so the state reads as a
+   different shape and not only as a different colour. */
+.sidebar-pin.is-pinned .sidebar-pin-glyph {
+  fill: currentcolor;
+}
+
+/* The line clips as a last resort; each segment inside it ellipsizes on its
+   own, since text-overflow does nothing on a flex container — it has no text
+   of its own, only boxes. */
+.sidebar-session-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font: var(--va-font-mono-small);
+  color: var(--va-text-muted);
+}
+
+.sidebar-status-word {
+  flex: none;
+  color: var(--va-status-idle-text);
+}
+
+.sidebar-session.is-running .sidebar-status-word {
+  color: var(--va-status-running-text);
+}
+
+.sidebar-session.is-done .sidebar-status-word {
+  color: var(--va-status-done-text);
+}
+
+.sidebar-session.is-needs-you .sidebar-status-word {
+  color: var(--va-status-needs-you-text);
+}
+
+.sidebar-session.is-failed .sidebar-status-word {
+  color: var(--va-status-failed-text);
+}
+
+/* The chip shrinks before the trailing facts do: a branch name has no fixed
+   length, while "worktree" and a diff stat are short and known. */
+.sidebar-branch {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--va-branch-text);
+}
+
+/* An ellipsis replaces text, so it has to be declared on the box holding the
+   text rather than on the flex container arranging the glyph beside it. */
+.sidebar-branch-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sidebar-branch-glyph {
+  flex: none;
+  width: var(--va-branch-glyph-size);
+  height: var(--va-branch-glyph-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+}
+
+/* Last to give ground, and when it does it ellipsizes rather than being cut
+   off mid-number: a half-shown diff stat reads as a different number. */
+.sidebar-meta-trailing {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--va-text-muted); /* mock #7a7a7a */
+}
+
+.sidebar-activity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font: var(--va-font-mono-activity);
+  color: var(--va-activity-text);
+}
+
+/* What a session is waiting for is prose, so it reads in the UI face and in
+   the colour the status word above it uses. */
+.sidebar-activity.is-needs-you {
+  font: var(--va-font-row-activity);
+  color: var(--va-status-needs-you-text);
+}
+
+/* The mark in front of the phrase, one per kind of thing the daemon says it is
+   describing. It holds its width so the phrases on consecutive rows start at
+   the same x whichever glyph they carry. */
+.sidebar-activity-icon {
+  flex: none;
+  width: var(--va-activity-icon-size);
+  color: var(--va-activity-icon);
+  text-align: center;
+}
+
+/* A line the user has to answer speaks in one colour, glyph included: a mark
+   in the quiet blue would read as a second, unrelated thing on a line that is
+   asking for something. */
+.sidebar-activity.is-needs-you .sidebar-activity-icon {
+  color: inherit;
+}
+
+.sidebar-activity-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The line under a running session ends in the thing being worked on, and that
+   tail is the part that identifies it. Laying the box out right-to-left puts
+   the overflow at the head, so a narrow view eats "editing packages/protocol/"
+   and keeps "decode.ts"; text-align:left keeps the visible text against the
+   same edge as everything above it. */
+.sidebar-activity.is-running .sidebar-activity-text {
+  direction: rtl;
+  text-align: left;
+}
+
+/* What the box holds is a sentence, not a bare path. Isolating it gives it its
+   own base direction, so the right-to-left box above reorders nothing inside
+   it: without this, "running tests (2 failed)" renders with its parenthesis at
+   the wrong end. The isolate is a single run, so the head still overflows. */
+.sidebar-activity-prose {
+  unicode-bidi: isolate;
+}
+
+/* --------------------------------------------------------------------------
+ * Nested task rows (mock 3a): the delegated work an open session reveals. Only
+ * turn-scoped work is ever drawn here — detached jobs belong to the dock of
+ * mock 5c, not under the session that started them.
+ * ----------------------------------------------------------------------- */
+
+.sidebar-task {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px; /* mock 8px */
+  width: 100%;
+  /* Indented past the session title above it, so the nesting is visible
+     without a second twisty gutter that would never hold anything. */
+  padding: 6px 12px 6px var(--va-task-indent); /* mock 6px 12px 6px 14px */
+  border: none;
+  background: var(--va-task-row-bg);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-task:hover {
+  background: var(--va-list-hover-bg);
+}
+
+.sidebar-task:focus-visible {
+  outline: 1px solid var(--va-border-focus);
+  outline-offset: -1px;
+}
+
+.sidebar-task-badge {
+  flex: none;
+  padding: var(--va-task-badge-padding);
+  border-radius: var(--va-radius-badge);
+  background: var(--va-task-badge-bg);
+  color: var(--va-task-badge-fg);
+  font: var(--va-font-task-badge);
+}
+
+/* A subagent is delegated work, so its chip takes the delegated lane's blue;
+   every other kind is furniture-grey. */
+.sidebar-task-badge[data-kind='SUB'] {
+  background: var(--va-task-badge-sub-bg);
+  color: var(--va-task-badge-sub-fg);
+}
+
+.sidebar-task-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px; /* mock 3px */
+}
+
+.sidebar-task-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--va-font-task-title);
+  color: var(--va-task-title);
+}
+
+/* The live metrics. There is no character budget behind this line: it is a
+   line of its own and ellipsizes at whatever width the sidebar has. */
+.sidebar-task-detail {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--va-font-task-detail);
+  color: var(--va-task-detail);
+  /* The line holds its height before it has any text in it, so a task that has
+     not reported a metric yet is the same two lines tall as one that has. */
+  min-height: 1lh;
+}
+
+/* A settled task keeps its two lines but stops asserting anything live. */
+.sidebar-task:not(.is-running) .sidebar-task-title {
+  color: var(--va-text-muted);
+}
+
+.sidebar-task-pulse {
+  flex: none;
+  align-self: center;
+  width: var(--va-dot-md); /* mock 6px */
+  height: var(--va-dot-md);
+  border-radius: 50%;
+  background: var(--va-task-pulse);
+  animation: va-pulse 1.6s ease-in-out infinite;
+}
+
+/* The stop control on a running tool run. Held out of the tab order like the
+   pin above it, and lit whenever the row is under the pointer or holds the
+   keyboard, but always a target an assistive technology can reach. */
+.sidebar-task-stop {
+  display: grid;
+  flex: none;
+  align-self: center;
+  place-items: center;
+  width: var(--va-pin-target-size);
+  height: var(--va-pin-target-size);
+  padding: 0;
+  border: none;
+  border-radius: var(--va-radius-chip);
+  background: none;
+  color: var(--va-task-stop);
+  cursor: pointer;
+}
+
+.sidebar-task-stop:hover:not(:disabled) {
+  background: var(--va-pin-hover-bg);
+  color: var(--va-task-stop-hover);
+}
+
+/* Asked for and not yet settled. The control keeps its box so the row does
+   not reflow under the press, and stops offering a second one. */
+.sidebar-task-stop:disabled {
+  opacity: var(--va-task-stop-pending-opacity);
+  cursor: default;
+}
+
+/* The mock's filled square: a shape rather than a glyph, so it renders the
+   same whatever the host's font substitution does with a geometric character. */
+.sidebar-task-stop-glyph {
+  width: var(--va-task-stop-glyph-size);
+  height: var(--va-task-stop-glyph-size);
+  border-radius: 1px;
+  background: currentcolor;
+}
+
+.sidebar-message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 12px;
+  color: var(--va-text-muted);
+}
+
+/* The second line of an empty state says what to do about it, one step
+   quieter than the statement above it. */
+.sidebar-message-hint {
+  color: var(--va-text-faint);
+}
+
+/* Motion off for a reader who asked for it. A media query carries no cascade
+   weight of its own, so at equal specificity the later rule wins: this block
+   sits last in the file and matches every element, and the !important keeps it
+   ahead of any animation declared elsewhere regardless of where that rule
+   lands. Keep it at the end of the file. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+  }
+}

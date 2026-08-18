@@ -7,7 +7,7 @@
     "build": "pnpm -r build",
     "watch": "pnpm -r --parallel watch",
     "test": "pnpm -r test",
-    "typecheck": "tsc -b packages/protocol packages/transcript packages/extension"
+    "typecheck": "tsc -b packages/protocol packages/session-view packages/transcript packages/extension"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

@@ -1,0 +1,386 @@
+// Host side of the sessions sidebar: a WebviewViewProvider holding the state
+// the view renders (sessions, pins, scope, workspace roots, connection status)
+// and pushing it across the bridge. The view itself lives in the webview
+// package's sidebar bundle; the shaping rules both sides use come from
+// @vsagent/session-view.
+
+import * as vscode from 'vscode';
+
+import { type Session } from '@vsagent/protocol';
+import {
+  DEFAULT_SCOPE,
+  SESSION_SCOPES,
+  type SessionScope,
+  type SidebarHostMessage,
+  type SidebarViewMessage,
+} from '@vsagent/session-view';
+
+import { webviewHtml } from './webview-html.js';
+
+export const SIDEBAR_VIEW_ID = 'vsagent.sessions';
+
+/**
+ * The command VS Code contributes for every contributed view, which resolves
+ * the view if it has not been opened yet and reveals it. Asking for the search
+ * field of a view that is closed has to go through this first: a webview that
+ * was never resolved has nothing to post to.
+ */
+export const SIDEBAR_FOCUS_COMMAND = `${SIDEBAR_VIEW_ID}.focus`;
+
+/** Status text the view shows before the daemon has answered. */
+export const CONNECTING_STATUS = 'Connecting to daemon…';
+
+/**
+ * What a row command says when the session its row named is no longer one the
+ * sidebar holds — removed by the daemon, or dropped when the connection did.
+ */
+export const SESSION_GONE_MESSAGE = 'vsagent: that session is no longer in the list';
+
+/**
+ * workspaceState key holding the scope chip the user last chose. Scope is a
+ * property of the window's work, not of the machine, so it rides in the
+ * workspace state rather than globalState.
+ */
+export const SCOPE_STATE_KEY = 'vsagent.sessionScope';
+
+/** Tooltip on the activity-bar badge, which carries the needs-you count. */
+function badgeTooltip(count: number): string {
+  return count === 1 ? '1 session needs you' : `${count} sessions need you`;
+}
+
+/**
+ * The slice of a vscode view the visibility catch-up needs. The event payload
+ * is generic because a WebviewView's event carries nothing and the view itself
+ * holds the answer, while other view kinds put the new visibility in the event.
+ */
+export interface VisibilitySource<E> {
+  readonly visible?: boolean;
+  onDidChangeVisibility(listener: (e: E) => void): { dispose: () => void };
+}
+
+/**
+ * One catch-up render when a view becomes visible again. A hidden webview's
+ * timers are throttled or suspended, so a view parked for an hour would
+ * otherwise come back showing the times it had when it was parked. Typed
+ * against the shape rather than the vscode module, so it can be tested.
+ */
+export function createVisibilityCatchUp<E>(
+  view: VisibilitySource<E>,
+  onVisible: () => void,
+): { dispose: () => void } {
+  return view.onDidChangeVisibility((e) => {
+    const visible = (e as { visible?: boolean } | undefined)?.visible ?? view.visible;
+    if (visible === true) onVisible();
+  });
+}
+
+/** What the view asks the host to do on its behalf. */
+export interface SidebarHandlers {
+  openSession: (sessionId: string) => void;
+  /** Pin or unpin, which the host records in globalState and pushes back. */
+  setPinned: (sessionId: string, pinned: boolean) => void;
+  /**
+   * Stop one delegated task, from the stop control on its nested row. The
+   * daemon's `sessions.stopTask` is what answers it; the view is told nothing
+   * on success, because the session update carrying the task's stopped state
+   * is what redraws the row.
+   */
+  stopTask: (sessionId: string, taskId: string) => void;
+}
+
+export class SidebarViewProvider implements vscode.WebviewViewProvider {
+  private view: vscode.WebviewView | undefined;
+  /**
+   * Listeners per resolved view. A view's own dispose can arrive after the next
+   * one has resolved, so the subscriptions are keyed by the view they belong to
+   * rather than pooled — a late dispose that tore down a shared pool would take
+   * the live view's message and visibility listeners with it.
+   */
+  private readonly viewSubscriptions = new Map<vscode.WebviewView, vscode.Disposable[]>();
+
+  private sessions: Session[] = [];
+  private status: string | undefined = CONNECTING_STATUS;
+  private pinnedSessionIds: string[] = [];
+  private scope: SessionScope;
+  /** Folders open in the window, re-read whenever the workspace changes. */
+  private roots: string[] = workspaceRoots();
+  /**
+   * A search request that arrived with no view to post it to. The reveal that
+   * follows resolves the view, and its handshake is where the request is
+   * finally delivered.
+   */
+  private searchOnHandshake = false;
+  private readonly hostSubscriptions: vscode.Disposable[] = [];
+
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    private readonly handlers: SidebarHandlers,
+  ) {
+    this.scope = readStoredScope(context);
+    // Nothing in this extension watched the workspace before. The workspace
+    // scope is answered against these roots, so a folder added or removed
+    // while the view is open has to reach it, or the filter keeps answering
+    // against the folders the window opened with.
+    this.hostSubscriptions.push(
+      vscode.workspace.onDidChangeWorkspaceFolders(() => {
+        this.roots = workspaceRoots();
+        this.post({ type: 'workspaceRoots', roots: this.roots });
+      }),
+    );
+  }
+
+  resolveWebviewView(view: vscode.WebviewView): void {
+    this.view = view;
+    view.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [vscode.Uri.file(this.context.asAbsolutePath('dist'))],
+    };
+    this.viewSubscriptions.set(view, [
+      view.webview.onDidReceiveMessage((message: SidebarViewMessage) => {
+        if (message.type === 'ready') {
+          // A view resolved after the daemon answered has missed every push,
+          // so the handshake is answered with the whole state.
+          this.postAll();
+        } else if (message.type === 'openSession') {
+          this.handlers.openSession(message.sessionId);
+        } else if (message.type === 'setScope') {
+          void this.setScope(message.scope);
+        } else if (message.type === 'setPinned') {
+          this.handlers.setPinned(message.sessionId, message.pinned);
+        } else if (message.type === 'stopTask') {
+          this.handlers.stopTask(message.sessionId, message.taskId);
+        }
+      }),
+      // A hidden webview's timers are throttled or suspended, so the view's own
+      // clock can be arbitrarily far behind by the time it comes back. It
+      // re-reads the clock on any host message, so this one re-push on re-show
+      // is what brings its rows back in step — and it also delivers whatever
+      // the view missed while it was away.
+      createVisibilityCatchUp(view, () => {
+        this.refreshView();
+      }),
+      view.onDidDispose(() => {
+        this.disposeView(view);
+      }),
+    ]);
+    this.showBadge();
+    view.webview.html = webviewHtml(view.webview, this.context, 'sidebar');
+  }
+
+  /** True while the view is on screen; false when it is hidden or unresolved. */
+  get visible(): boolean {
+    return this.view?.visible ?? false;
+  }
+
+  setSessions(sessions: Session[]): void {
+    this.sessions = sessions;
+    this.status = undefined;
+    this.post({ type: 'sessions', sessions });
+    this.showBadge();
+  }
+
+  /** Update one session in place (from session.updated events). */
+  upsert(session: Session): void {
+    const index = this.sessions.findIndex((s) => s.sessionId === session.sessionId);
+    if (index === -1) this.sessions.push(session);
+    else this.sessions[index] = session;
+    this.post({ type: 'sessionUpsert', session });
+    this.showBadge();
+  }
+
+  /**
+   * Drop a session the daemon says is gone (session.removed). Returns true
+   * when the sidebar was holding it, so the caller can clean up whatever else
+   * referenced it.
+   */
+  remove(sessionId: string): boolean {
+    const index = this.sessions.findIndex((s) => s.sessionId === sessionId);
+    if (index !== -1) this.sessions.splice(index, 1);
+    this.post({ type: 'sessionRemoved', sessionId });
+    this.showBadge();
+    return index !== -1;
+  }
+
+  /**
+   * The session a row command names, from the list the view is rendering. The
+   * commands used to be handed a tree node carrying the whole record; a
+   * webview row can only carry its id across the bridge, so the record is
+   * looked up here.
+   */
+  getSession(sessionId: string): Session | undefined {
+    return this.sessions.find((s) => s.sessionId === sessionId);
+  }
+
+  /**
+   * Reveal the view's search field, from the title-bar search button or the
+   * command palette. The command is palette-visible, so it is reachable with
+   * the sidebar closed: a message posted then would go to a view that does not
+   * exist, so the view is revealed first and the request rides the handshake
+   * the freshly resolved view opens with.
+   */
+  async focusSearch(): Promise<void> {
+    if (this.view === undefined) {
+      this.searchOnHandshake = true;
+      try {
+        await vscode.commands.executeCommand(SIDEBAR_FOCUS_COMMAND);
+      } catch (error) {
+        this.searchOnHandshake = false;
+        throw error;
+      }
+      return;
+    }
+    // Already resolved but possibly hidden behind another view or a collapsed
+    // activity bar. show() takes focus, which is where the typing goes.
+    this.view.show(false);
+    this.post({ type: 'focusSearch' });
+  }
+
+  /**
+   * Put a status in place of the list. The status stands in for the whole list
+   * in the view, and the states it reports — reconnecting, no daemon bundle —
+   * are exactly the ones where what the host is holding stopped describing
+   * anything, so the sessions go with it. The badge is recounted from the
+   * emptied list rather than left asserting a number nothing backs.
+   */
+  setMessage(text: string): void {
+    this.status = text;
+    this.sessions = [];
+    this.post({ type: 'status', text });
+    this.showBadge();
+  }
+
+  /**
+   * Re-push what is already held, with no daemon round-trip. The view re-reads
+   * its clock whenever a message lands, so a push of unchanged data is how the
+   * host makes the relative times in the rows catch up.
+   */
+  refreshView(): void {
+    if (this.status !== undefined || this.sessions.length === 0) return;
+    this.post({ type: 'sessions', sessions: this.sessions });
+  }
+
+  setPinnedSessionIds(ids: readonly string[]): void {
+    this.pinnedSessionIds = [...ids];
+    this.post({ type: 'pinned', sessionIds: this.pinnedSessionIds });
+  }
+
+  isPinned(sessionId: string): boolean {
+    return this.pinnedSessionIds.includes(sessionId);
+  }
+
+  /**
+   * Change the scope and remember it. The chips in the view are the label now
+   * — the view.description the native tree used is gone — and the choice
+   * survives a window reload because it rides in workspaceState.
+   */
+  async setScope(scope: SessionScope): Promise<void> {
+    this.scope = scope;
+    this.post({ type: 'scope', scope });
+    await this.context.workspaceState.update(SCOPE_STATE_KEY, scope);
+  }
+
+  getScope(): SessionScope {
+    return this.scope;
+  }
+
+  /**
+   * The needs-you count on the activity-bar icon, so work waiting on the user
+   * is visible with the sidebar closed. Counted across every session the
+   * daemon reported rather than the scoped subset: a filter is about what the
+   * list shows, and attention hidden by a filter is exactly what a badge is
+   * for. Zero clears the badge rather than drawing a "0".
+   */
+  private showBadge(): void {
+    if (this.view === undefined) return;
+    const count = this.sessions.filter((s) => s.status === 'needs-input').length;
+    this.view.badge = count === 0 ? undefined : { value: count, tooltip: badgeTooltip(count) };
+  }
+
+  private postAll(): void {
+    this.post({ type: 'workspaceRoots', roots: this.roots });
+    this.post({ type: 'pinned', sessionIds: this.pinnedSessionIds });
+    this.post({ type: 'scope', scope: this.scope });
+    if (this.status !== undefined) this.post({ type: 'status', text: this.status });
+    else this.post({ type: 'sessions', sessions: this.sessions });
+    if (this.searchOnHandshake) {
+      this.searchOnHandshake = false;
+      this.post({ type: 'focusSearch' });
+    }
+  }
+
+  private post(message: SidebarHostMessage): void {
+    void this.view?.webview.postMessage(message);
+  }
+
+  /** Tears down one view's listeners, leaving any newer view untouched. */
+  private disposeView(view: vscode.WebviewView): void {
+    if (this.view === view) this.view = undefined;
+    for (const subscription of this.viewSubscriptions.get(view) ?? []) subscription.dispose();
+    this.viewSubscriptions.delete(view);
+  }
+
+  dispose(): void {
+    for (const view of [...this.viewSubscriptions.keys()]) this.disposeView(view);
+    for (const subscription of this.hostSubscriptions.splice(0)) subscription.dispose();
+  }
+}
+
+/**
+ * What a row command was invoked on.
+ *
+ * The sidebar is a webview now, so a native context menu on one of its rows
+ * hands the command the row's `data-vscode-context` object rather than a tree
+ * node. The same commands are also invoked with a bare session id (from the
+ * view's own messages and from other extension code), so both shapes are
+ * accepted and anything else names nothing.
+ */
+export interface RowCommandTarget {
+  sessionId: string | undefined;
+  projectPath: string | undefined;
+}
+
+export function rowCommandTarget(argument: unknown): RowCommandTarget {
+  if (typeof argument === 'string') return { sessionId: argument, projectPath: undefined };
+  if (typeof argument !== 'object' || argument === null) {
+    return { sessionId: undefined, projectPath: undefined };
+  }
+  const { sessionId, projectPath } = argument as Partial<RowCommandTarget>;
+  return {
+    sessionId: typeof sessionId === 'string' ? sessionId : undefined,
+    projectPath: typeof projectPath === 'string' ? projectPath : undefined,
+  };
+}
+
+/**
+ * The session a row command was invoked on, or nothing plus a word about why.
+ *
+ * A row can name a session the host is no longer holding: the daemon removed
+ * it, or the connection dropped and took the list with it. Every command that
+ * looks one up reports that miss the same way, rather than each falling
+ * through to its own feature's complaint — "no worktree branch to merge" for a
+ * session that simply is not there any more says the wrong thing.
+ */
+export function resolveRowSession(
+  view: Pick<SidebarViewProvider, 'getSession'>,
+  argument: unknown,
+): Session | undefined {
+  const { sessionId } = rowCommandTarget(argument);
+  const session = sessionId === undefined ? undefined : view.getSession(sessionId);
+  if (session === undefined) void vscode.window.showWarningMessage(SESSION_GONE_MESSAGE);
+  return session;
+}
+
+/** Absolute paths of the open workspace folders. */
+export function workspaceRoots(): string[] {
+  return (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
+}
+
+/**
+ * The stored scope, or the default. A value written by a newer build (or a
+ * hand-edited state file) that this one does not know is ignored rather than
+ * filtering the list by a rule with no chip to undo it.
+ */
+function readStoredScope(context: vscode.ExtensionContext): SessionScope {
+  const stored = context.workspaceState.get<string>(SCOPE_STATE_KEY);
+  return SESSION_SCOPES.find((scope) => scope === stored) ?? DEFAULT_SCOPE;
+}

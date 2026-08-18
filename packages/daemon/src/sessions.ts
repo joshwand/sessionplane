@@ -19,6 +19,14 @@ const LIST_CACHE_TTL_MS = 5_000;
 export interface SessionServiceOptions {
   /** Notified when a background diff-stat scan changes a session's totals. */
   onDiffStatUpdate?: (sessionId: string) => void;
+  /**
+   * Notified when a full store scan finds sessions that a previous scan saw
+   * and the store no longer holds — a deleted or moved transcript. The scan is
+   * the only moment the daemon can learn this, since nothing watches every
+   * transcript file. Returns the ids it chose not to announce, which stay
+   * known so a later scan diffs them again.
+   */
+  onSessionsRemoved?: (sessionIds: string[]) => string[] | void;
   /** Override/disable Codex discovery; primarily an integration-test seam. */
   codexCatalog?: CodexCatalog | null;
 }
@@ -33,11 +41,23 @@ export class SessionService {
    * rebuild an activity line synchronously while decorating a session.
    */
   private readonly lastTools = new Map<string, LastToolUse>();
+  /**
+   * Session ids the most recent full scan found, kept across cache
+   * invalidations so a scan can name what disappeared since the last one.
+   */
+  private knownSessionIds = new Set<string>();
+  /**
+   * Sessions the most recent complete scan found, so a later scan that fails
+   * partway can still answer for the sessions it could not read.
+   */
+  private lastGoodSessions: SessionMeta[] = [];
+  private readonly onSessionsRemoved: ((sessionIds: string[]) => string[] | void) | undefined;
 
   constructor(
     readonly env: DaemonEnv,
     options: SessionServiceOptions = {},
   ) {
+    this.onSessionsRemoved = options.onSessionsRemoved;
     this.store = new ClaudeStore({
       claudeDir: env.claudeDir,
       claudeStateFile: env.claudeStateFile,
@@ -61,7 +81,9 @@ export class SessionService {
     if (this.cache !== undefined && now - this.cache.at < LIST_CACHE_TTL_MS) {
       return this.cache.sessions;
     }
-    const sessions = await this.store.listAllSessions();
+    const scan = await this.store.scanAllSessions();
+    if (!scan.complete) return this.serveIncompleteScan(scan.sessions);
+    const sessions = scan.sessions;
     // A full scan is also the only moment we know which sessions still exist,
     // so it is where the last-tool map sheds sessions whose transcript is
     // gone. toSession repopulates every survivor on the way out.
@@ -69,8 +91,44 @@ export class SessionService {
     for (const sessionId of this.lastTools.keys()) {
       if (!alive.has(sessionId)) this.lastTools.delete(sessionId);
     }
+    // Same reasoning one level up: a session the previous scan found and this
+    // one does not has ceased to exist for every client, and this is the only
+    // place that fact is observable.
+    const gone = [...this.knownSessionIds].filter((sessionId) => !alive.has(sessionId));
+    this.knownSessionIds = alive;
+    this.lastGoodSessions = sessions;
     this.cache = { at: now, sessions };
+    if (gone.length > 0) {
+      // publishRemoved reports back the ids whose announcement it suppressed.
+      // Those stay known so a later scan can diff them again; forgetting them
+      // here would mean no scan ever names them and the removal is lost.
+      const suppressed = this.onSessionsRemoved?.(gone) ?? [];
+      for (const sessionId of suppressed) this.knownSessionIds.add(sessionId);
+    }
     return sessions;
+  }
+
+  /**
+   * A scan that could not read part of the store, answered from what the last
+   * good scan knew. Sessions the failed scan did see are current; the rest are
+   * carried forward at their last-known state rather than dropped, since a
+   * failed read is not evidence of deletion. Nothing is diffed as removed and
+   * the cache is left expired, so the next call retries the store.
+   */
+  private serveIncompleteScan(scanned: SessionMeta[]): SessionMeta[] {
+    const seen = new Set(scanned.map((s) => s.sessionId));
+    const merged = [
+      ...scanned,
+      ...this.lastGoodSessions.filter((s) => !seen.has(s.sessionId)),
+    ].sort((a, b) => b.mtimeMs - a.mtimeMs);
+    if (merged.length === 0) {
+      // Nothing scanned and nothing remembered: answering with an empty store
+      // would be indistinguishable from a user who has no sessions, and every
+      // client reads that as "everything is gone".
+      throw new Error('Could not read the Claude session store');
+    }
+    this.knownSessionIds = new Set(merged.map((s) => s.sessionId));
+    return merged;
   }
 
   invalidate(): void {

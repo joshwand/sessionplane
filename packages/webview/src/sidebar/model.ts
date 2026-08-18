@@ -1,0 +1,838 @@
+// Sidebar view state, and the row list the view renders from it. Both halves
+// are pure so they can be tested without a DOM. The grouping, scope and
+// archive rules come from the @vsagent/session-view package; what lives here is
+// the shape the mocks ask for — a group row with a count pill over session rows
+// of up to three lines, each of which nests its delegated work as task rows.
+
+import {
+  type Session,
+  type SessionActivity,
+  type SessionStatus,
+  type TaskState,
+  type TaskSummary,
+} from '@vsagent/protocol';
+import {
+  ARCHIVED_GROUP_ID,
+  DEFAULT_SCOPE,
+  SCOPE_LABELS,
+  SESSION_SCOPES,
+  buildSessionTree,
+  formatDiffStat,
+  formatTaskElapsed,
+  hasTaskRows,
+  isActiveSession,
+  isWorktreeSession,
+  needsYouRollup,
+  otherProjectDescription,
+  pathBasename,
+  plural,
+  relativeTime,
+  sessionTaskRows,
+  taskKindBadge,
+  type SessionScope,
+} from '@vsagent/session-view';
+
+import type { SidebarHostMessage } from './bridge.js';
+
+export interface SidebarState {
+  sessions: Session[];
+  pinnedSessionIds: string[];
+  scope: SessionScope;
+  workspaceRoots: string[];
+  /** Stands in for the list while set: connection states and the missing bundle. */
+  status: string | undefined;
+  /**
+   * The search box's text. Unlike everything above it this is the view's own,
+   * not the host's — but it shapes the same list, so it is folded in here and
+   * the row builder reads one state rather than two.
+   */
+  query: string;
+}
+
+export const initialSidebarState: SidebarState = {
+  sessions: [],
+  pinnedSessionIds: [],
+  scope: DEFAULT_SCOPE,
+  workspaceRoots: [],
+  status: 'Connecting to daemon…',
+  query: '',
+};
+
+/** Folds one host message into the view state. Never mutates the state given. */
+export function applySidebarMessage(
+  state: SidebarState,
+  message: SidebarHostMessage,
+): SidebarState {
+  switch (message.type) {
+    case 'sessions':
+      return { ...state, sessions: [...message.sessions], status: undefined };
+    case 'sessionUpsert': {
+      // An upsert that arrives while a status stands in for the list must not
+      // half-reveal the list; the status clears on the next full push.
+      const index = state.sessions.findIndex((s) => s.sessionId === message.session.sessionId);
+      const sessions =
+        index === -1
+          ? [...state.sessions, message.session]
+          : state.sessions.map((s, i) => (i === index ? message.session : s));
+      return { ...state, sessions };
+    }
+    case 'sessionRemoved':
+      return {
+        ...state,
+        sessions: state.sessions.filter((s) => s.sessionId !== message.sessionId),
+      };
+    case 'focusSearch':
+      // The search field is the view's own chrome; the host message only asks
+      // for it, and the component that owns the field answers.
+      return state;
+    case 'pinned':
+      return { ...state, pinnedSessionIds: [...message.sessionIds] };
+    case 'scope':
+      return { ...state, scope: message.scope };
+    case 'workspaceRoots':
+      return { ...state, workspaceRoots: [...message.roots] };
+    case 'status':
+      return { ...state, status: message.text };
+  }
+}
+
+/**
+ * The state a session row is drawn in: which dot, which status colour, which
+ * title weight. Derived from the session's status, with `activity.kind` as the
+ * tie-breaker for a session whose status the daemon could not read.
+ */
+export type SessionRowState = 'running' | 'needs-you' | 'done' | 'failed' | 'idle' | 'unknown';
+
+const STATUS_ROW_STATES: Record<SessionStatus, SessionRowState> = {
+  running: 'running',
+  'needs-input': 'needs-you',
+  idle: 'idle',
+  done: 'done',
+  error: 'failed',
+  unknown: 'unknown',
+};
+
+/**
+ * `activity.kind` read as a row state, for a session whose own status says
+ * nothing. The daemon writes the kind alongside the sentence it composed, so a
+ * session it could still describe is not drawn as a blank one.
+ */
+const ACTIVITY_ROW_STATES: Record<NonNullable<Session['activity']>['kind'], SessionRowState> = {
+  running: 'running',
+  'needs-input': 'needs-you',
+  result: 'done',
+  idle: 'idle',
+};
+
+const ROW_STATE_WORDS: Record<SessionRowState, string> = {
+  running: 'running',
+  'needs-you': 'needs you',
+  done: 'done',
+  failed: 'failed',
+  idle: 'idle',
+  unknown: '',
+};
+
+/** Which row state a session draws in. */
+export function sessionRowState(session: Session): SessionRowState {
+  const fromStatus = STATUS_ROW_STATES[session.status];
+  if (fromStatus !== 'unknown') return fromStatus;
+  const kind = session.activity?.kind;
+  return kind === undefined ? 'unknown' : ACTIVITY_ROW_STATES[kind];
+}
+
+/** Separator inside a compound status phrase, as mock 4a writes "idle · no tasks". */
+const STATUS_CLAUSE_SEPARATOR = ' · ';
+
+/** Second clause of the idle phrase, for a session whose runner reports no work. */
+const NO_TASKS_CLAUSE = 'no tasks';
+
+/**
+ * The status word the meta line opens with; empty when there is nothing to say.
+ *
+ * An idle session says "idle · no tasks" only when its runner is attached and
+ * reported an empty task list. `Session.tasks` absent means no runner is
+ * attached at all, which makes the task count unknown rather than zero, so
+ * that session says only "idle".
+ */
+export function sessionStatusWord(session: Session): string {
+  const word = ROW_STATE_WORDS[sessionRowState(session)];
+  if (word !== ROW_STATE_WORDS.idle) return word;
+  if (session.tasks === undefined || session.tasks.length > 0) return word;
+  return `${word}${STATUS_CLAUSE_SEPARATOR}${NO_TASKS_CLAUSE}`;
+}
+
+/**
+ * The third line of a session row, or undefined for a row that has only two.
+ *
+ * A session waiting on the user says what it is waiting for, in prose; a
+ * session mid-turn says what it is doing, which the daemon writes as a phrase
+ * ending in the thing being worked on ("editing packages/protocol/src/decode.ts")
+ * and renders in monospace with its head truncated. A settled session says
+ * nothing: the mock's done and idle rows are two lines, and repeating the last
+ * thing a finished session did would make every archived row three lines tall.
+ */
+export interface SessionActivityLine {
+  text: string;
+  /**
+   * Which of the two lines this is. A waiting session's line reads in the UI
+   * face in the blocking colour; a running session's reads in monospace and
+   * loses its head rather than its tail when the view is narrow, because the
+   * end of the daemon's phrase is the file or command that identifies it.
+   */
+  style: 'needs-you' | 'running';
+  /**
+   * What the daemon called the thing it described. The line's style follows the
+   * row's state, which is a coarser thing: a running row can carry a phrase the
+   * daemon marked as a result. The kind is what the glyph in front of the
+   * phrase is chosen by, so a line that is not an edit does not claim to be
+   * one — which is why the fixed pencil of mock 4a is not what gets drawn.
+   */
+  kind: SessionActivity['kind'];
+}
+
+export function sessionActivityLine(session: Session): SessionActivityLine | undefined {
+  const state = sessionRowState(session);
+  if (state === 'needs-you') {
+    const text = session.activity?.summary ?? session.needs;
+    // The fallback text is the thing the session is waiting to be told, so a
+    // line the daemon wrote no activity for is still a line about input.
+    const kind = session.activity?.kind ?? 'needs-input';
+    return text === undefined || text.trim() === '' ? undefined : { text, style: 'needs-you', kind };
+  }
+  if (state !== 'running') return undefined;
+  const activity = session.activity;
+  const text = activity?.summary;
+  return text === undefined || text.trim() === ''
+    ? undefined
+    : { text, style: 'running', kind: activity?.kind ?? 'running' };
+}
+
+/**
+ * Trailing segments of the meta line, after the status word and the branch
+ * chip: the worktree label and the diff stat. Both when both apply — a
+ * worktree session that changed files has two facts worth carrying, and the
+ * row has the width for them at this size.
+ */
+export function sessionMetaTrailing(session: Session): string[] {
+  const parts: string[] = [];
+  if (isWorktreeSession(session)) {
+    const label = pathBasename(session.worktreePath ?? '');
+    parts.push(label === '' || label === session.gitBranch ? 'worktree' : `worktree ${label}`);
+  }
+  const diff = formatDiffStat(session.diffStat);
+  if (diff !== undefined) parts.push(diff);
+  return parts;
+}
+
+/** A session row: the three-line row of mock 4a, as data. */
+export interface SidebarSessionRow {
+  kind: 'session';
+  id: string;
+  /** The id of the group row this one sits under, for collapsing and row ids. */
+  groupId: string;
+  sessionId: string;
+  title: string;
+  state: SessionRowState;
+  statusWord: string;
+  /** Relative time, right-aligned on line 1. */
+  time: string;
+  branch: string | undefined;
+  trailing: string[];
+  activity: SessionActivityLine | undefined;
+  pinned: boolean;
+  /** True when the session has delegated work the twisty stands for. */
+  hasChildren: boolean;
+  /** True when that work is on screen: the task rows follow this row. */
+  expanded: boolean;
+  /**
+   * True when the session runs in a managed worktree. The row carries it so
+   * the native context menu can offer the merge and remove commands only where
+   * there is a worktree to act on.
+   */
+  isWorktree: boolean;
+  /**
+   * What the row is called: the session, not the controls sitting inside it.
+   * See `sessionRowAccessibleName`.
+   */
+  accessibleName: string;
+}
+
+/** Between the clauses of a row's accessible name, as a reader pauses on them. */
+const NAME_PART_SEPARATOR = ', ';
+
+/** Says which of the two names on the meta line is the git branch. */
+const BRANCH_NAME_PREFIX = 'branch ';
+
+/**
+ * What a session row is called, spelled out rather than left to be gathered
+ * from the row's contents.
+ *
+ * A treeitem with no name of its own is named from everything inside it, and
+ * inside a session row that includes the twisty, the pin and — on a task row's
+ * neighbours — the stop: measured in Chromium, the row came out called "Show
+ * tasks Refactor auth 2m Pin session Running", opening with a control's label
+ * that contradicts the aria-expanded state right beside it. The controls are
+ * still there to be found and pressed, and they still carry their own names;
+ * what they stop doing is standing in for the session's.
+ *
+ * The parts are the row's own lines in the order they are drawn, so what is
+ * heard is what is on screen. The glyphs are left out — they are drawn
+ * aria-hidden and the words beside them carry the same facts.
+ */
+export function sessionRowAccessibleName(row: Omit<SidebarSessionRow, 'accessibleName'>): string {
+  const branch = row.branch === undefined ? undefined : `${BRANCH_NAME_PREFIX}${row.branch}`;
+  const parts = [row.title, row.statusWord, row.time, branch, ...row.trailing, row.activity?.text];
+  return parts
+    .filter((part): part is string => part !== undefined && part.trim() !== '')
+    .join(NAME_PART_SEPARATOR);
+}
+
+// ---------------------------------------------------------------------------
+// Task rows (mock 3a): the delegated work an expanded session row nests.
+// ---------------------------------------------------------------------------
+
+/** Separator between the facts on a task row's detail line, as mock 3a writes them. */
+const TASK_DETAIL_SEPARATOR = ' · ';
+
+/** Runs of whitespace in a substrate-written detail, collapsed to single spaces. */
+const WHITESPACE_RUN = /\s+/g;
+
+/** Tokens are reported exactly and read in thousands, as the mock's "38k tok". */
+const TOKENS_PER_K = 1000;
+const TOKENS_UNIT = 'tok';
+
+/**
+ * How a settled task ended, opening its detail line. A running task says
+ * nothing here: its row already carries a live affordance — a pulsing dot or a
+ * stop control — and the word would only repeat what that affordance shows.
+ */
+const TASK_STATE_WORDS: Record<TaskState, string | undefined> = {
+  running: undefined,
+  ok: 'done',
+  error: 'failed',
+  stopped: 'stopped',
+};
+
+/**
+ * The control at the right-hand end of a task row.
+ *
+ * Mock 3a gives a subagent a pulsing dot and a run a stop glyph, which is also
+ * the useful split: a subagent is the assistant's own delegation and stopping
+ * it mid-thought leaves the turn holding half an answer, while a tool run is a
+ * process the user can reasonably call off. A settled task offers neither —
+ * there is nothing left to pulse or to stop.
+ */
+export type TaskAffordance = 'pulse' | 'stop' | 'none';
+
+export function taskAffordance(task: TaskSummary): TaskAffordance {
+  if (task.state !== 'running') return 'none';
+  return task.kind === 'subagent' ? 'pulse' : 'stop';
+}
+
+/** "38k tok" / "412 tok": what a task has spent, as the mock's detail line reads. */
+export function formatTaskTokens(tokens: number): string {
+  const value =
+    tokens >= TOKENS_PER_K ? `${Math.round(tokens / TOKENS_PER_K)}k` : `${tokens}`;
+  return `${value} ${TOKENS_UNIT}`;
+}
+
+/**
+ * The monospace second line of a task row: "41 steps · 38k tok · 1m 20s" in the
+ * mock, and here whatever of that the substrate has actually reported. Every
+ * metric is optional and grows as the task runs, so a task that has just
+ * started renders an empty line rather than zeroes it cannot vouch for.
+ *
+ * Nothing is truncated to a character budget: the row is two real lines of
+ * layout, and the line ellipsizes in CSS at whatever width the sidebar has.
+ */
+export function taskDetailLine(task: TaskSummary): string {
+  const parts: string[] = [];
+  const stateWord = TASK_STATE_WORDS[task.state];
+  if (stateWord !== undefined) parts.push(stateWord);
+  // What the task is doing right now: its own sub-step when the substrate
+  // reports one, the tool it last reached for otherwise.
+  const detail = (task.detail ?? task.lastToolName ?? '').replace(WHITESPACE_RUN, ' ').trim();
+  if (detail !== '') parts.push(detail);
+  // Every metric here counts up from nothing, so a reported zero is the
+  // substrate saying it has not started rather than a fact about the task:
+  // the first progress event of a subagent's run carries stepCount 0, and
+  // "0 steps" is a claim the row cannot vouch for.
+  if (task.stepCount !== undefined && task.stepCount > 0) {
+    parts.push(plural(task.stepCount, 'step'));
+  }
+  if (task.tokens !== undefined && task.tokens > 0) parts.push(formatTaskTokens(task.tokens));
+  if (task.elapsedMs !== undefined && task.elapsedMs > 0) {
+    const elapsed = formatTaskElapsed(task.elapsedMs);
+    if (elapsed !== '') parts.push(elapsed);
+  }
+  return parts.join(TASK_DETAIL_SEPARATOR);
+}
+
+/** A task row: mock 3a's badge chip over a two-line body, nested under a session. */
+export interface SidebarTaskRow {
+  kind: 'task';
+  id: string;
+  /** The session row this one nests under — its parent in the tree. */
+  sessionRowId: string;
+  /** The session the task belongs to, which is what `sessions.stopTask` takes. */
+  sessionId: string;
+  taskId: string;
+  /** The type chip at the head of the row: SUB for a subagent, RUN for a tool run. */
+  badge: string;
+  title: string;
+  detail: string;
+  state: TaskState;
+  affordance: TaskAffordance;
+}
+
+/** A group row: project header, standalone group, or hidden-project footer. */
+export interface SidebarGroupRow {
+  kind: 'group';
+  id: string;
+  label: string;
+  /**
+   * Which chrome the row draws in: a project header carries a folder glyph and
+   * a path, the archived bucket is the same glyph drained of hue, and the
+   * pinned group and hidden-project footers carry neither.
+   */
+  variant: 'project' | 'pinned' | 'archived' | 'other';
+  /** The monospace line beside the name: a project path or an attention rollup. */
+  subtext: string | undefined;
+  /** True when the subtext is an attention rollup rather than a path. */
+  subtextIsRollup: boolean;
+  /** The number in the right-aligned pill. */
+  count: number;
+  collapsed: boolean;
+  /** False for a footer row, which has no sessions of its own to reveal. */
+  collapsible: boolean;
+  /**
+   * The repo root a project row stands for, for the project-scoped commands in
+   * the native context menu. Undefined on the rows that are not a project.
+   */
+  projectPath: string | undefined;
+}
+
+/**
+ * A row that stands in for the list: the connection states, the scope filter's
+ * "everything is hidden" note, and the empty state. The hint is a second, quieter
+ * line naming what to do about it, for the messages that have an answer.
+ */
+export interface SidebarMessageRow {
+  kind: 'message';
+  id: string;
+  text: string;
+  hint?: string;
+}
+
+export type SidebarRow =
+  | SidebarGroupRow
+  | SidebarSessionRow
+  | SidebarTaskRow
+  | SidebarMessageRow;
+
+/** A row that takes part in the tree: everything except the message rows. */
+export type SidebarTreeRow = SidebarGroupRow | SidebarSessionRow | SidebarTaskRow;
+
+export function isTreeRow(row: SidebarRow): row is SidebarTreeRow {
+  return row.kind !== 'message';
+}
+
+/** Depth of each kind of row: groups at the root, sessions under them, tasks under those. */
+const ROW_LEVELS: Record<SidebarTreeRow['kind'], number> = {
+  group: 1,
+  session: 2,
+  task: 3,
+};
+
+/** The row a given row is nested under, or undefined at the top level. */
+function rowParentId(row: SidebarTreeRow): string | undefined {
+  switch (row.kind) {
+    case 'group':
+      return undefined;
+    case 'session':
+      return row.groupId;
+    case 'task':
+      return row.sessionRowId;
+  }
+}
+
+/**
+ * Whether a row is open, closed, or has nothing to open — what aria-expanded
+ * states and what the arrow keys act on. Undefined means the row is a leaf.
+ */
+export function rowExpanded(row: SidebarTreeRow): boolean | undefined {
+  if (row.kind === 'group') return row.collapsible ? !row.collapsed : undefined;
+  if (row.kind === 'session') return row.hasChildren ? row.expanded : undefined;
+  return undefined;
+}
+
+/**
+ * What one row has to tell a screen reader about its place in the tree, and
+ * what the arrow keys need to find its parent.
+ *
+ * The rows are rendered flat rather than nested, the way VS Code's own lists
+ * are, so each row states its depth and its position among its siblings
+ * instead of the markup implying them.
+ */
+export interface TreeRowMeta {
+  /** 1 for group and footer rows, 2 for their sessions, 3 for a session's tasks. */
+  level: number;
+  /**
+   * 1-based position among the row's siblings, and how many there are. Both
+   * are counted per parent, so a session's tasks are numbered within that
+   * session rather than across the list.
+   */
+  posinset: number;
+  setsize: number;
+  /** The row this one is nested under; undefined at the top level. */
+  parentId: string | undefined;
+}
+
+export function treeRowMeta(rows: readonly SidebarRow[]): Map<string, TreeRowMeta> {
+  const byParent = new Map<string | undefined, SidebarTreeRow[]>();
+  for (const row of rows) {
+    if (!isTreeRow(row)) continue;
+    const parentId = rowParentId(row);
+    const siblings = byParent.get(parentId) ?? [];
+    siblings.push(row);
+    byParent.set(parentId, siblings);
+  }
+  const meta = new Map<string, TreeRowMeta>();
+  for (const [parentId, siblings] of byParent) {
+    siblings.forEach((row, index) => {
+      meta.set(row.id, {
+        level: ROW_LEVELS[row.kind],
+        posinset: index + 1,
+        setsize: siblings.length,
+        parentId,
+      });
+    });
+  }
+  return meta;
+}
+
+/**
+ * The row a row is nested under, then that row's parent, and so on up to the
+ * top level — nearest ancestor first.
+ *
+ * It is what focus falls back to when the row holding it stops being rendered:
+ * a twisty closing over the task row that held the keyboard, a runner
+ * detaching, or a pin moving a session into another group all take a row away
+ * while its ancestors are still on screen. The chain has to be read while the
+ * row is still there, because a row that has gone is no longer in the meta map
+ * to be asked where it sat.
+ */
+export function ancestorRowIds(
+  rowId: string,
+  meta: ReadonlyMap<string, TreeRowMeta>,
+): string[] {
+  const chain: string[] = [];
+  let current = meta.get(rowId)?.parentId;
+  while (current !== undefined && !chain.includes(current)) {
+    chain.push(current);
+    current = meta.get(current)?.parentId;
+  }
+  return chain;
+}
+
+/**
+ * What the search box matches against: the things a user knows a session by.
+ * The branch and the project are in because a session is as often looked for
+ * by where it is working as by what it is called, and the id is in because it
+ * is what "Copy Session ID" puts on the clipboard.
+ */
+function searchHaystack(session: Session): string[] {
+  return [
+    session.title,
+    session.project.name,
+    session.project.rootPath,
+    session.gitBranch ?? '',
+    session.sessionId,
+  ];
+}
+
+/**
+ * Sessions matching the search text, case-insensitively, on any of the fields
+ * above. An empty or blank query matches everything rather than nothing.
+ */
+export function filterSessions(sessions: readonly Session[], query: string): Session[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === '') return [...sessions];
+  return sessions.filter((session) =>
+    searchHaystack(session).some((field) => field.toLowerCase().includes(needle)),
+  );
+}
+
+/** One scope chip: mock 1a's `Active 4` / `This workspace` / `All 61` row. */
+export interface ScopeChip {
+  scope: SessionScope;
+  label: string;
+  /**
+   * The number beside the label, or undefined for a chip that has none. The
+   * workspace chip is the one without: what it counts depends on the folders
+   * open, which makes the number an answer to a different question than the
+   * one the other two chips ask.
+   */
+  count: number | undefined;
+  selected: boolean;
+}
+
+/**
+ * The chip row, counted against every session the daemon reported — not the
+ * search results, and not the scoped subset. A chip says how much is behind it,
+ * so it has to keep saying that while another chip is the one selected.
+ */
+export function scopeChips(state: SidebarState): ScopeChip[] {
+  const counts: Record<SessionScope, number | undefined> = {
+    active: state.sessions.filter(isActiveSession).length,
+    workspace: undefined,
+    all: state.sessions.length,
+  };
+  return SESSION_SCOPES.map((scope) => ({
+    scope,
+    label: SCOPE_LABELS[scope],
+    count: counts[scope],
+    selected: state.scope === scope,
+  }));
+}
+
+/**
+ * Said when the search text, rather than the scope, is what emptied the list.
+ */
+const NO_MATCHES_TEXT = 'No sessions match that search.';
+const NO_MATCHES_HINT = 'Clear the search box to see the whole list.';
+
+/**
+ * The empty state. A webview view gets no `viewsWelcome` contribution — that is
+ * a tree-view affordance — so a view with nothing to list has to say so itself,
+ * or it renders as a blank panel that reads as broken.
+ */
+const NO_SESSIONS_TEXT = 'No agent sessions yet.';
+const NO_SESSIONS_HINT = 'Run "vsagent: New Session" to start one.';
+
+/**
+ * Said when the daemon knows about sessions but the scope filter is holding all
+ * of them back and no footer row accounted for them either. The usual
+ * everything-hidden case is answered by buildSessionTree's own message, which
+ * counts the sessions and names the active filter; this covers the remainder.
+ */
+const ALL_HIDDEN_TEXT = 'No sessions match the current filter.';
+const ALL_HIDDEN_HINT = 'Widen it with "vsagent: Filter Sessions".';
+
+/**
+ * The archived bucket's label. The grouping rule calls the same group
+ * "Auto-archived", naming the rule; mock 4a calls it "Archived", naming the
+ * place, and the sidebar is the mock's.
+ */
+const ARCHIVED_LABEL = 'Archived';
+
+/** Groups the view starts with open. The archive stays shut until asked for. */
+function defaultExpanded(groupId: string): boolean {
+  return groupId !== `group:${ARCHIVED_GROUP_ID}`;
+}
+
+/**
+ * Whether each group is open. A group the user has not touched is absent, and
+ * falls back to the default for its kind, so a newly arrived project opens
+ * without the view having to seed anything.
+ */
+export type GroupExpansion = ReadonlyMap<string, boolean>;
+
+export function isGroupCollapsed(groupId: string, expansion: GroupExpansion): boolean {
+  return !(expansion.get(groupId) ?? defaultExpanded(groupId));
+}
+
+/** Prefix on a session's expansion key, holding it clear of the group ids. */
+const SESSION_EXPANSION_PREFIX = 'session:';
+
+/**
+ * Whether a session's task rows are on screen. Sessions start closed, unlike
+ * the groups above them: a project group is the list, while the delegated work
+ * under a session is detail the user asks for — opening every busy session by
+ * default would push the sessions themselves off the top of a narrow sidebar.
+ *
+ * The state is filed under the session, not under the row that draws it. A
+ * session row's id embeds the group it is rendered in, and a session changes
+ * groups while it sits there: pinning moves it from `project:<root>/<id>` to
+ * `group:pinned/<id>`. Keyed by the row, the open task list would be looked up
+ * under a name nothing had ever written — the tasks would shut on the pin —
+ * and the entry stranded under the old name would open them again on the way
+ * back. Keyed by the session, the state travels with it.
+ */
+export function isSessionExpanded(sessionId: string, expansion: GroupExpansion): boolean {
+  return expansion.get(`${SESSION_EXPANSION_PREFIX}${sessionId}`) ?? false;
+}
+
+/**
+ * Where a row's open/closed state is filed, or undefined for a row with
+ * nothing to open. Groups answer to their own row id, which is stable; a
+ * session answers to its session id, for the reason above. One map holds both
+ * because the two kinds of key cannot collide.
+ */
+export function expansionKey(row: SidebarTreeRow): string | undefined {
+  if (row.kind === 'group') return row.collapsible ? row.id : undefined;
+  if (row.kind === 'session') return `${SESSION_EXPANSION_PREFIX}${row.sessionId}`;
+  return undefined;
+}
+
+const NO_EXPANSION: GroupExpansion = new Map();
+
+/**
+ * The rows to render for a state. A status message stands in for the whole
+ * list rather than being rendered alongside it.
+ */
+export function sidebarRows(
+  state: SidebarState,
+  now: number = Date.now(),
+  expansion: GroupExpansion = NO_EXPANSION,
+): SidebarRow[] {
+  if (state.status !== undefined) {
+    return [{ kind: 'message', id: 'status', text: state.status }];
+  }
+  // The search runs before the grouping, so the counts, rollups and footers a
+  // group row carries describe the list actually on screen.
+  const matching = filterSessions(state.sessions, state.query);
+  const nodes = buildSessionTree({
+    sessions: matching,
+    pinnedSessionIds: state.pinnedSessionIds,
+    scope: state.scope,
+    workspaceRoots: state.workspaceRoots,
+    now,
+    // Mock 4a groups by project, and the project groups already arrive
+    // most-recently-active first, which is the recency the Today group was
+    // there to serve. Keeping it would only list today's sessions twice.
+    includeTodayGroup: false,
+  });
+  const pinned = new Set(state.pinnedSessionIds);
+  const rows: SidebarRow[] = [];
+
+  const pushGroup = (group: Omit<SidebarGroupRow, 'kind' | 'collapsed'>): boolean => {
+    const collapsed = group.collapsible && isGroupCollapsed(group.id, expansion);
+    rows.push({ kind: 'group', collapsed, ...group });
+    return !collapsed;
+  };
+
+  const pushTasks = (sessionRowId: string, session: Session): void => {
+    for (const task of sessionTaskRows(session)) {
+      rows.push({
+        kind: 'task',
+        id: `${sessionRowId}/task:${task.taskId}`,
+        sessionRowId,
+        sessionId: session.sessionId,
+        taskId: task.taskId,
+        badge: taskKindBadge(task.kind),
+        title: task.label,
+        detail: taskDetailLine(task),
+        state: task.state,
+        affordance: taskAffordance(task),
+      });
+    }
+  };
+
+  const pushSessions = (groupId: string, sessions: readonly Session[]): void => {
+    for (const session of sessions) {
+      const id = `${groupId}/${session.sessionId}`;
+      // Only a session with tasks can be open. A session whose runner detached
+      // while its rows were showing closes rather than leaving a chevron on a
+      // row with nothing behind it.
+      const expanded = hasTaskRows(session) && isSessionExpanded(session.sessionId, expansion);
+      const row: Omit<SidebarSessionRow, 'accessibleName'> = {
+        kind: 'session',
+        id,
+        groupId,
+        sessionId: session.sessionId,
+        title: session.title,
+        state: sessionRowState(session),
+        statusWord: sessionStatusWord(session),
+        time: relativeTime(session.lastActivityAt, now),
+        branch: session.gitBranch === '' ? undefined : session.gitBranch,
+        trailing: sessionMetaTrailing(session),
+        activity: sessionActivityLine(session),
+        pinned: pinned.has(session.sessionId),
+        hasChildren: hasTaskRows(session),
+        expanded,
+        isWorktree: isWorktreeSession(session),
+      };
+      rows.push({ ...row, accessibleName: sessionRowAccessibleName(row) });
+      if (expanded) pushTasks(id, session);
+    }
+  };
+
+  for (const node of nodes) {
+    switch (node.kind) {
+      case 'group': {
+        const id = `group:${node.id}`;
+        const archived = node.id === ARCHIVED_GROUP_ID;
+        const open = pushGroup({
+          id,
+          label: archived ? ARCHIVED_LABEL : node.label,
+          variant: archived ? 'archived' : 'pinned',
+          subtext: undefined,
+          subtextIsRollup: false,
+          count: node.sessions.length,
+          collapsible: true,
+          projectPath: undefined,
+        });
+        if (open) pushSessions(id, node.sessions);
+        break;
+      }
+      case 'project': {
+        const id = `project:${node.project.rootPath}`;
+        const collapsed = isGroupCollapsed(id, expansion);
+        // A collapsed group hides whatever is waiting behind it, so it trades
+        // its path for the count of what wants the user.
+        const rollup = collapsed ? needsYouRollup(node.needsYouCount) : undefined;
+        const open = pushGroup({
+          id,
+          label: node.project.name,
+          variant: 'project',
+          subtext: rollup ?? node.project.rootPath,
+          subtextIsRollup: rollup !== undefined,
+          count: node.sessions.length,
+          collapsible: true,
+          projectPath: node.project.rootPath,
+        });
+        if (open) pushSessions(id, node.sessions);
+        break;
+      }
+      case 'other-project':
+        // A footer row has nothing to expand: its sessions are the ones the
+        // scope filter is holding back, so the row states the count and the
+        // attention behind it rather than offering to open.
+        pushGroup({
+          id: `other:${node.project.rootPath}`,
+          label: node.project.name,
+          variant: 'other',
+          subtext: otherProjectDescription(node),
+          subtextIsRollup: node.needsYouCount > 0,
+          count: node.hiddenCount,
+          collapsible: false,
+          projectPath: node.project.rootPath,
+        });
+        break;
+      case 'message':
+        rows.push({ kind: 'message', id: `message:${rows.length}`, text: node.text });
+        break;
+      case 'session':
+      case 'task':
+        // buildSessionTree only returns these as children of the nodes above.
+        break;
+    }
+  }
+  if (rows.length === 0) {
+    // Nothing to list and nothing said about why. Which of the three it is
+    // turns on what took the sessions away: no sessions at all means the user
+    // has never started one, a search that matched none is answered by the
+    // search, and otherwise the scope filter took every last one.
+    let empty = { text: NO_SESSIONS_TEXT, hint: NO_SESSIONS_HINT };
+    if (state.sessions.length > 0) {
+      empty =
+        matching.length === 0
+          ? { text: NO_MATCHES_TEXT, hint: NO_MATCHES_HINT }
+          : { text: ALL_HIDDEN_TEXT, hint: ALL_HIDDEN_HINT };
+    }
+    rows.push({ kind: 'message', id: 'empty', ...empty });
+  }
+  return rows;
+}

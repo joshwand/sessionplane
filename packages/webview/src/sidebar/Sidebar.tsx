@@ -1,0 +1,1216 @@
+// Sidebar view: the session list the activity-bar view renders, laid out as
+// mock 4a asks — project groups with a folder glyph and a count pill, over
+// session rows of up to three lines whose typography tracks the session's
+// state. A row click asks the host to open that session's chat.
+//
+// The list is an ARIA tree the keyboard can drive on its own: the native
+// TreeView this replaced gave arrow-key navigation, type-to-search and the
+// tree semantics for free, and a webview has to build all three. Rows carry
+// data-vscode-context so a right-click gets the native VS Code menu rather
+// than an in-view imitation of one.
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
+
+import { onSidebarHostMessage, sidebarVscodeApi } from './bridge.js';
+import {
+  ancestorRowIds,
+  applySidebarMessage,
+  initialSidebarState,
+  expansionKey,
+  isTreeRow,
+  rowExpanded,
+  scopeChips,
+  sidebarRows,
+  treeRowMeta,
+  type GroupExpansion,
+  type ScopeChip,
+  type SessionActivityLine,
+  type SidebarGroupRow,
+  type SidebarMessageRow,
+  type SidebarRow,
+  type SidebarSessionRow,
+  type SidebarTaskRow,
+  type SidebarTreeRow,
+} from './model.js';
+
+/** What the daemon called the phrase on a row's activity line. */
+type SidebarActivityKind = SessionActivityLine['kind'];
+
+/** The rows that stand in for the list rather than taking part in the tree. */
+function isMessageRow(row: SidebarRow): row is SidebarMessageRow {
+  return row.kind === 'message';
+}
+
+/**
+ * How often the rows re-read the clock.
+ *
+ * The times on the rows are relative ("2m", "3h"), and the daemon only speaks
+ * when something happens, so a list nothing is touching would otherwise keep
+ * showing the ages it had when it went quiet. A minute matches the sharpest
+ * unit the rows render, so a tick is never off by more than one of them: an
+ * unaligned tick can leave a whole minute standing for up to a minute past its
+ * turn. The host used to do this by re-pushing the whole list on a timer; the
+ * view holds everything it needs to answer the question itself.
+ */
+const CLOCK_TICK_MS = 60_000;
+
+/** Twisty glyphs: open, has children to open, and leaf. */
+const TWISTY_OPEN = '⌄';
+const TWISTY_CLOSED = '›';
+const TWISTY_LEAF = '·';
+
+/** The folder outline both the project rows and the archive bucket draw. */
+const FOLDER_PATH = 'M1.5 3.6h4.2l1.3 1.6h7.5v7.2h-13z';
+
+/**
+ * The glyph the activity line opens with, one per kind of thing the daemon
+ * says it is describing.
+ *
+ * Mock 4a draws a fixed pencil here, but the daemon's `SessionActivity` carries
+ * a kind alongside the sentence, and a pencil in front of "waiting on your
+ * answer" asserts an edit that is not happening. So the pencil stays for the
+ * kind it was drawn for and the other three kinds get a mark of their own. The
+ * glyph adds nothing an assistive technology needs — the phrase beside it names
+ * its own verb — so it is drawn aria-hidden.
+ */
+const ACTIVITY_GLYPHS: Record<SidebarActivityKind, string> = {
+  running: '✎',
+  'needs-input': '?',
+  result: '✓',
+  idle: '◦',
+};
+
+/** The glyph in the search field, mock 1a's collapsed-search affordance. */
+const SEARCH_GLYPH = '⌕';
+
+const SEARCH_PLACEHOLDER = 'Filter sessions…';
+
+/** Accessible name of the tree, and of the search field. */
+const TREE_LABEL = 'Agent sessions';
+const SEARCH_LABEL = 'Filter sessions';
+
+/**
+ * The pin shortcut, as the physical key it rides and as aria-keyshortcuts
+ * spells it. It takes a modifier because the bare printable keys belong to
+ * type-to-search — a capital P has to be able to reach the search field like
+ * any other character — and it is matched by key code rather than by the
+ * character produced, because Alt on macOS produces a different character for
+ * every letter. Only session rows announce it: aria-keyshortcuts states the
+ * shortcuts of the element carrying it, and pinning is something only a
+ * session row can do.
+ */
+const PIN_KEY_CODE = 'KeyP';
+const PIN_KEY_SHORTCUT = 'Alt+P';
+
+/**
+ * The pin toggle a session row draws at the end of its title line, and the
+ * names it answers to.
+ *
+ * The native TreeView this replaced got a hover pin from a `"group": "inline"`
+ * menu contribution, and a webview view has no such thing, so the row draws the
+ * affordance itself. The name states the action the press performs rather than
+ * the state the row is in, which is what a reader hearing the row read out
+ * needs; aria-pressed carries the state alongside it.
+ */
+const PIN_PATH = 'M6 2h4v3l1.5 2.5v1.5h-3v4l-.5 1-.5-1v-4h-3V7.5L6 5z';
+const PIN_LABEL = 'Pin session';
+const UNPIN_LABEL = 'Unpin session';
+
+/**
+ * The stop control on a running tool-run's row, and the shortcut that reaches
+ * it from the keyboard.
+ *
+ * It is the same arrangement the pin is: a button held out of the tab order
+ * inside its treeitem, because Tab enters a tree once and the arrow keys do the
+ * rest. Task rows are not in the native context menu either, so without a
+ * shortcut of their own the control would be pointer-only. The key is matched
+ * by code rather than by the character produced, for the same reason the pin's
+ * is: Alt on macOS produces a different character for every letter.
+ */
+const STOP_KEY_CODE = 'KeyS';
+const STOP_KEY_SHORTCUT = 'Alt+S';
+const STOP_LABEL = 'Stop task';
+const STOP_PENDING_LABEL = 'Stopping task…';
+
+/**
+ * How long a stop stays pending before the control is handed back.
+ *
+ * Asking the daemon to stop a task settles as soon as it accepts the request,
+ * and nothing is posted on the success path: what clears the control is the
+ * task ending and its row saying so. A refusal says nothing at all — the
+ * sidebar bridge has no channel for one — so a control left disabled on the
+ * strength of the request alone would stay disabled for good. This is how long
+ * it waits before deciding the answer is not coming and letting the user ask
+ * again. The chat panel's cancel button waits the same way.
+ */
+const STOP_SETTLE_TIMEOUT_MS = 15_000;
+
+/** Names for the session twisty, which is the only pointer route to the tasks. */
+const SHOW_TASKS_LABEL = 'Show tasks';
+const HIDE_TASKS_LABEL = 'Hide tasks';
+
+/**
+ * How long a queued focus restore stays armed.
+ *
+ * It exists for the render or two it takes the rows it names to come back, and
+ * past that the moment it belonged to has gone: firing it later would take
+ * focus from wherever the user has since put it.
+ */
+export const PENDING_FOCUS_TTL_MS = 1_000;
+
+/**
+ * The webviewSection values the manifest's webview/context menus match on, and
+ * the context keys their when-clauses read. VS Code hands whatever object sits
+ * in data-vscode-context to the command as its argument, so these keys are
+ * both the menu's filter and the command's parameters.
+ */
+const SESSION_MENU_SECTION = 'vsagentSession';
+const PROJECT_MENU_SECTION = 'vsagentProject';
+
+/** Context object for a session row's native menu. */
+function sessionMenuContext(row: SidebarSessionRow): string {
+  return JSON.stringify({
+    webviewSection: SESSION_MENU_SECTION,
+    preventDefaultContextMenuItems: true,
+    sessionId: row.sessionId,
+    vsagentPinned: row.pinned,
+    vsagentWorktree: row.isWorktree,
+  });
+}
+
+/** Context object for a project row's native menu, or none for other groups. */
+function groupMenuContext(row: SidebarGroupRow): string | undefined {
+  if (row.projectPath === undefined) return undefined;
+  return JSON.stringify({
+    webviewSection: PROJECT_MENU_SECTION,
+    preventDefaultContextMenuItems: true,
+    projectPath: row.projectPath,
+  });
+}
+
+export function Sidebar(): JSX.Element {
+  const [state, dispatch] = useReducer(applySidebarMessage, initialSidebarState);
+  const [expansion, setExpansion] = useState<GroupExpansion>(() => new Map());
+  const [selectedSessionId, setSelectedSessionId] = useState<string | undefined>(undefined);
+  const [now, setNow] = useState(() => Date.now());
+  const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  /** Which row holds the tree's single tab stop (the roving tabindex). */
+  const [activeRowId, setActiveRowId] = useState<string | undefined>(undefined);
+  /**
+   * The tasks a stop has been asked for and not yet seen answered, against the
+   * moment each was asked. Held here rather than on the row because a task row
+   * is remounted whenever its session moves group, and an in-flight stop must
+   * not be forgotten by a repaint.
+   */
+  const [stopPending, setStopPending] = useState<ReadonlyMap<string, number>>(() => new Map());
+
+  const searchInput = useRef<HTMLInputElement | null>(null);
+  const rowElements = useRef(new Map<string, HTMLElement>());
+  /**
+   * The row focus goes back to once the search field closes, and the row it
+   * came from. Both are refs rather than state because the callbacks that read
+   * them must not be rebuilt every time the focus moves — the host-message
+   * subscription hangs off one of them.
+   */
+  const focusedRow = useRef<string | undefined>(undefined);
+  const searchReturn = useRef<string | undefined>(undefined);
+  /**
+   * A focus restore waiting for the row it names to be on screen, with the
+   * moment it was armed so a restore that never found its row expires instead
+   * of firing into whatever the user is doing later.
+   */
+  const pendingFocus = useRef<{ rowId: string | undefined; armedAt: number } | undefined>(
+    undefined,
+  );
+  /**
+   * The row that holds the keyboard, as the DOM has it rather than as the
+   * roving tabindex does. A row that unmounts under the focus — filtered out
+   * by the search, removed by the host, or torn down and rebuilt when its
+   * block re-keys — drops the keyboard on the document body without an event
+   * of any kind, and this is what that is detected against.
+   *
+   * The element is held alongside the id because the id alone cannot tell a
+   * row that is still mounted from one that was remounted: a remount detaches
+   * and re-attaches the ref inside the same commit, so by the time this effect
+   * runs the id is back in the map pointing at a different element. Comparing
+   * the element the focus was on against the one the map now holds is what
+   * separates the two.
+   */
+  const domFocusedRow = useRef<{ rowId: string; element: HTMLElement } | undefined>(undefined);
+
+  const openSearch = useCallback((seed?: string) => {
+    pendingFocus.current = undefined;
+    searchReturn.current = focusedRow.current;
+    setSearchOpen(true);
+    if (seed !== undefined) setQuery(seed);
+    // The field is mounted by the render this schedules, so the focus waits
+    // for it rather than reaching for an element that is not there yet.
+    queueMicrotask(() => {
+      const input = searchInput.current;
+      if (input === null) return;
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    });
+  }, []);
+
+  useEffect(() => {
+    const stop = onSidebarHostMessage((message) => {
+      // Anything the host says is also a moment to re-read the clock. A hidden
+      // webview's timers are throttled or suspended, so the tick below cannot
+      // be relied on to have run: without this, the host's catch-up push on
+      // re-show would redraw the rows against the stale clock they were
+      // holding, and the times would still be the ones from before the view
+      // was hidden.
+      setNow(Date.now());
+      dispatch(message);
+      if (message.type === 'focusSearch') openSearch();
+    });
+    // The host holds the session list before this view is resolved, and a view
+    // can be re-resolved, so the handshake is what makes it push everything.
+    sidebarVscodeApi().postMessage({ type: 'ready' });
+    return stop;
+  }, [openSearch]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(Date.now());
+    }, CLOCK_TICK_MS);
+    // The view answers for its own visibility too, so the times are current the
+    // moment it comes back rather than whenever the host next speaks: a view
+    // parked long enough for its timers to be suspended has no other way to
+    // know how much time passed while it was away.
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'visible') setNow(Date.now());
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
+
+  const rows = useMemo(
+    () => sidebarRows({ ...state, query }, now, expansion),
+    [state, query, now, expansion],
+  );
+  const treeRows = useMemo(() => rows.filter(isTreeRow), [rows]);
+  const messages = useMemo(() => rows.filter(isMessageRow), [rows]);
+  const meta = useMemo(() => treeRowMeta(rows), [rows]);
+  const chips = useMemo(() => scopeChips(state), [state]);
+
+  // The tab stop follows the rows: a row that scrolled out of the list on the
+  // last push must not take the tree's only tab stop with it, or a Tab into
+  // the list lands nowhere.
+  //
+  // Where it goes instead is up the tree, not back to the top of it. A twisty
+  // closing over the task row that held focus, a runner detaching and clamping
+  // the expansion shut, and a pin moving a session into another group all take
+  // the focused row away while the row it sat under is still on screen, and the
+  // ARIA practices put focus on a neighbour or the parent rather than on the
+  // first node of the whole tree. The first row only stands in when nothing
+  // the row was nested under survived either.
+  const activeRow = useMemo(
+    () => treeRows.find((row) => row.id === activeRowId),
+    [treeRows, activeRowId],
+  );
+  const rowIds = useMemo(() => new Set(treeRows.map((row) => row.id)), [treeRows]);
+  const activeAncestors = useRef<readonly string[]>([]);
+  const focusedRowId =
+    activeRow?.id ??
+    activeAncestors.current.find((id) => rowIds.has(id)) ??
+    treeRows[0]?.id ??
+    undefined;
+
+  // Read while the row is still rendered: once it has gone the meta map no
+  // longer holds it, and with it the answer to where it sat.
+  useEffect(() => {
+    if (activeRow === undefined) return;
+    activeAncestors.current = ancestorRowIds(activeRow.id, meta);
+  });
+
+  /**
+   * Lets go of a pending stop once it has been answered, or once it is clear
+   * nothing is going to answer it.
+   *
+   * A task that has stopped no longer offers a stop, and a task whose row has
+   * gone has ended one way or another; either is the answer. Failing both, the
+   * wait above expires and the control is handed back, because a refusal
+   * reaches this view as silence.
+   */
+  useEffect(() => {
+    if (stopPending.size === 0) return undefined;
+    const stoppable = new Set(
+      treeRows
+        .filter((row): row is SidebarTaskRow => row.kind === 'task' && row.affordance === 'stop')
+        .map((row) => row.taskId),
+    );
+    const now = Date.now();
+    const settled = [...stopPending].filter(
+      ([taskId, askedAt]) => !stoppable.has(taskId) || now - askedAt >= STOP_SETTLE_TIMEOUT_MS,
+    );
+    if (settled.length > 0) {
+      setStopPending((current) => {
+        const next = new Map(current);
+        for (const [taskId] of settled) next.delete(taskId);
+        return next;
+      });
+      return undefined;
+    }
+    // Nothing has settled yet, so wake up when the longest wait runs out.
+    const oldest = Math.min(...stopPending.values());
+    const timer = setTimeout(
+      () => setStopPending((current) => new Map(current)),
+      STOP_SETTLE_TIMEOUT_MS - (now - oldest),
+    );
+    return () => clearTimeout(timer);
+  }, [stopPending, treeRows]);
+
+  const open = useCallback((sessionId: string): void => {
+    setSelectedSessionId(sessionId);
+    sidebarVscodeApi().postMessage({ type: 'openSession', sessionId });
+  }, []);
+
+  /**
+   * Ask the host for the opposite of the pin the row is showing. The host owns
+   * the pins — it stores them and pushes them back — so nothing changes here
+   * until it answers. Both the row's own pin control and the Alt+P shortcut
+   * come through here, so the two can never drift apart.
+   */
+  const togglePin = useCallback((row: SidebarSessionRow): void => {
+    sidebarVscodeApi().postMessage({
+      type: 'setPinned',
+      sessionId: row.sessionId,
+      pinned: !row.pinned,
+    });
+  }, []);
+
+  /**
+   * Stop one delegated task. The daemon settles it and the session update that
+   * follows is what redraws the row, so nothing changes here on the way out.
+   */
+  const stopTask = useCallback((row: SidebarTaskRow): void => {
+    // One ask per task. The control disables itself on the way out, but the
+    // Alt+S shortcut can arrive faster than a repaint.
+    if (stopPending.has(row.taskId)) return;
+    setStopPending((current) => new Map(current).set(row.taskId, Date.now()));
+    sidebarVscodeApi().postMessage({
+      type: 'stopTask',
+      sessionId: row.sessionId,
+      taskId: row.taskId,
+    });
+  }, [stopPending]);
+
+  /**
+   * Open or close a row. One map holds both the groups and the sessions with
+   * task rows under them: what a row expands into differs, but the state is the
+   * same question, and the two kinds of key cannot collide.
+   *
+   * The key comes from `expansionKey` rather than from the row id, so a session
+   * keeps its open task list when a pin moves its row into another group.
+   */
+  const setRowExpanded = useCallback((row: SidebarTreeRow, expanded: boolean): void => {
+    const key = expansionKey(row);
+    if (key === undefined) return;
+    setExpansion((current) => {
+      const next = new Map(current);
+      next.set(key, expanded);
+      return next;
+    });
+  }, []);
+
+  const toggle = useCallback(
+    (row: SidebarTreeRow): void => {
+      const expanded = rowExpanded(row);
+      if (expanded === undefined) return;
+      setRowExpanded(row, !expanded);
+    },
+    [setRowExpanded],
+  );
+
+  const chooseScope = useCallback((scope: ScopeChip['scope']): void => {
+    // The host owns the scope: it persists it and pushes it back, and the
+    // state only changes when it does.
+    sidebarVscodeApi().postMessage({ type: 'setScope', scope });
+  }, []);
+
+  /**
+   * What Enter does on a row. A session or a task row opens the session's chat
+   * — a task is followed, cancelled and read there, which is where the native
+   * tree's task rows also led — and a group row opens or closes instead.
+   */
+  const activate = useCallback(
+    (row: SidebarTreeRow): void => {
+      if (row.kind === 'group') toggle(row);
+      else open(row.sessionId);
+    },
+    [open, toggle],
+  );
+
+  const focusRow = useCallback((rowId: string | undefined): void => {
+    if (rowId === undefined) return;
+    setActiveRowId(rowId);
+    rowElements.current.get(rowId)?.focus();
+  }, []);
+
+  // The tab stop follows whatever took focus, however it took it: a click, a
+  // Tab into the list, or the arrow keys above.
+  const onRowFocus = useCallback((rowId: string, element: HTMLElement): void => {
+    domFocusedRow.current = { rowId, element };
+    setActiveRowId(rowId);
+  }, []);
+
+  /**
+   * Focus leaving a row. Only a row still in the document counts: a row torn
+   * out from under the focus is the case the effect below repairs, and taking
+   * its unmount for the user having moved on would turn the repair off exactly
+   * when it is needed.
+   */
+  const onRowBlur = useCallback((rowId: string, element: HTMLElement): void => {
+    if (!element.isConnected) return;
+    if (domFocusedRow.current?.rowId === rowId) domFocusedRow.current = undefined;
+  }, []);
+
+  useEffect(() => {
+    focusedRow.current = focusedRowId;
+    const active = document.activeElement;
+    // Focus is going spare when nothing but the document itself holds it.
+    const looseFocus = active === null || active === document.body || active === document.documentElement;
+    const pending = pendingFocus.current;
+    if (pending !== undefined) {
+      // The field it was armed from still holds the keyboard on the render
+      // that closes the search, so that counts as spare too.
+      if ((!looseFocus && active !== searchInput.current) || Date.now() - pending.armedAt > PENDING_FOCUS_TTL_MS) {
+        // The user has put focus somewhere of their own since, or the rows it
+        // named never came back. Either way the moment it belonged to is over.
+        pendingFocus.current = undefined;
+        return;
+      }
+      // A row that never comes back — its session was filtered away and then
+      // removed — falls back to the first row once the list has rows again.
+      const element =
+        rowElements.current.get(pending.rowId ?? '') ??
+        rowElements.current.get(treeRows[0]?.id ?? '');
+      if (element === undefined) return;
+      pendingFocus.current = undefined;
+      element.focus();
+      return;
+    }
+    // The element that held the keyboard has left the document — its row was
+    // removed, or the row survived but was rebuilt around it. The tab stop is
+    // already on whichever row stands in its place, which for a rebuild is the
+    // same row's new element, so the focus follows it there rather than
+    // sitting on the body with the arrow keys dead.
+    const lost = domFocusedRow.current;
+    if (lost === undefined || !looseFocus) return;
+    if (rowElements.current.get(lost.rowId) === lost.element) return;
+    rowElements.current.get(focusedRowId ?? '')?.focus();
+  });
+
+  /** The id of the row that currently holds focus, if a row does. */
+  const focusedElementRow = useCallback((): string | undefined => {
+    const active = document.activeElement;
+    for (const [rowId, element] of rowElements.current) {
+      if (element === active) return rowId;
+    }
+    return undefined;
+  }, []);
+
+  /**
+   * Dismiss the search and put focus back on the list. Focus lives in the field
+   * while it is open, and closing it without handing focus back would drop the
+   * keyboard on the document body.
+   */
+  const closeSearch = useCallback((): void => {
+    // Focus goes to the row that is current now, not the one that was current
+    // when the field opened: the list moved under the search, and the row the
+    // user is looking at when they dismiss it is the row on screen. The one
+    // the search opened from only stands in when the filtered list has no rows
+    // to be on.
+    const target = focusedElementRow() ?? focusedRow.current ?? searchReturn.current;
+    // The rows the search narrowed the list to are about to be replaced by the
+    // whole list again, so the row to focus may not exist yet. The effect
+    // above picks it up once it does.
+    pendingFocus.current = { rowId: target, armedAt: Date.now() };
+    setSearchOpen(false);
+    setQuery('');
+  }, [focusedElementRow]);
+
+  const onTreeKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>): void => {
+      if (event.ctrlKey || event.metaKey) return;
+      // Which row the keystroke is about is answered by what actually holds
+      // focus, falling back to the tab stop for a key pressed on the tree
+      // itself. The two agree except in the moment after focus moved and
+      // before the re-render that records it.
+      const index = treeRows.findIndex((row) => row.id === (focusedElementRow() ?? focusedRowId));
+      const row = index === -1 ? undefined : treeRows[index];
+      if (event.altKey) {
+        // A held key repeats many times a second, and both shortcuts below
+        // post an RPC. Only the press counts; the repeats are dropped.
+        if (event.repeat) return;
+        // Pinning is a native context-menu item, and a context menu is not
+        // always reachable from a keyboard, so the focused row answers a
+        // shortcut of its own for the same round trip. Stopping a task is the
+        // same case with no menu at all behind it. Every other Alt combination
+        // belongs to VS Code, and each shortcut belongs to one kind of row.
+        if (event.code === PIN_KEY_CODE && row?.kind === 'session') {
+          event.preventDefault();
+          togglePin(row);
+        } else if (
+          event.code === STOP_KEY_CODE &&
+          row?.kind === 'task' &&
+          row.affordance === 'stop'
+        ) {
+          event.preventDefault();
+          stopTask(row);
+        }
+        return;
+      }
+      const move = (target: number): void => {
+        const next = treeRows[Math.max(0, Math.min(treeRows.length - 1, target))];
+        event.preventDefault();
+        focusRow(next?.id);
+      };
+      switch (event.key) {
+        case 'ArrowDown':
+          move(index + 1);
+          return;
+        case 'ArrowUp':
+          move(index - 1);
+          return;
+        case 'Home':
+          move(0);
+          return;
+        case 'End':
+          move(treeRows.length - 1);
+          return;
+        case 'ArrowRight': {
+          if (row === undefined) return;
+          event.preventDefault();
+          // Closed: open it. Open: step into it. A leaf has nowhere to go.
+          const expanded = rowExpanded(row);
+          if (expanded === false) setRowExpanded(row, true);
+          else if (expanded === true) move(index + 1);
+          return;
+        }
+        case 'ArrowLeft':
+          if (row === undefined) return;
+          event.preventDefault();
+          if (rowExpanded(row) === true) setRowExpanded(row, false);
+          else focusRow(meta.get(row.id)?.parentId);
+          return;
+        case 'Enter':
+        case ' ':
+          if (row === undefined) return;
+          event.preventDefault();
+          activate(row);
+          return;
+        case 'Escape':
+          if (searchOpen) {
+            event.preventDefault();
+            closeSearch();
+          }
+          return;
+        default:
+          break;
+      }
+      // Type-to-search, standing in for the native tree's type-to-filter: a
+      // printable character opens the search field and starts it off, so the
+      // keyboard never has to reach the field by itself.
+      if (event.key.length === 1 && event.key !== ' ') {
+        event.preventDefault();
+        openSearch(`${query}${event.key}`);
+      }
+    },
+    [
+      activate,
+      closeSearch,
+      focusRow,
+      focusedElementRow,
+      focusedRowId,
+      meta,
+      openSearch,
+      query,
+      searchOpen,
+      setRowExpanded,
+      stopTask,
+      togglePin,
+      treeRows,
+    ],
+  );
+
+  const registerRow = useCallback((rowId: string, element: HTMLElement | null): void => {
+    if (element === null) rowElements.current.delete(rowId);
+    else rowElements.current.set(rowId, element);
+  }, []);
+
+  return (
+    <div className="sidebar">
+      <SidebarHeader
+        chips={chips}
+        query={query}
+        searchOpen={searchOpen}
+        inputRef={searchInput}
+        onQueryChange={setQuery}
+        onCloseSearch={closeSearch}
+        onOpenSearch={openSearch}
+        onChooseScope={chooseScope}
+      />
+      {/* The empty state and the "nothing matched" note sit outside the tree.
+          They are not rows — a tree item they are not, and a role="none" list
+          item inside a role="tree" is content an assistive technology may drop
+          entirely, which is exactly the reader who most needs to be told why
+          the list is empty. A status region says it instead, and says it again
+          whenever it changes. */}
+      {/* The region is mounted whether or not it has anything in it. A live
+          region announces the changes an assistive technology observes inside
+          it, and a region that appears already holding its text arrives as one
+          mutation of its parent rather than as a change within a region being
+          watched — which is the case a screen reader drops. So the container
+          exists from the first render and only its children come and go. */}
+      <div className="sidebar-messages" role="status">
+        {messages.map((message) => (
+          <div className="sidebar-message" key={message.id}>
+            <span className="sidebar-message-text">{message.text}</span>
+            {message.hint === undefined ? null : (
+              <span className="sidebar-message-hint">{message.hint}</span>
+            )}
+          </div>
+        ))}
+      </div>
+      <ul className="sidebar-rows" role="tree" aria-label={TREE_LABEL} onKeyDown={onTreeKeyDown}>
+        {renderItems(treeRows).map((item) => {
+          if (item.kind === 'sessions') {
+            return (
+              <li className="sidebar-session-block" key={item.id} role="none">
+                <ul className="sidebar-rows" role="none">
+                  {item.rows.map((row) => (
+                    <li key={row.id} role="none">
+                      {row.kind === 'task' ? (
+                        <TaskRow
+                          row={row}
+                          meta={meta.get(row.id)}
+                          focused={row.id === focusedRowId}
+                          stopping={stopPending.has(row.taskId)}
+                          onOpen={open}
+                          onStop={stopTask}
+                          onRef={registerRow}
+                          onFocusRow={onRowFocus}
+                          onBlurRow={onRowBlur}
+                        />
+                      ) : (
+                        <SessionRow
+                          row={row}
+                          meta={meta.get(row.id)}
+                          selected={row.sessionId === selectedSessionId}
+                          focused={row.id === focusedRowId}
+                          onOpen={open}
+                          onToggle={toggle}
+                          onTogglePin={togglePin}
+                          onRef={registerRow}
+                          onFocusRow={onRowFocus}
+                          onBlurRow={onRowBlur}
+                        />
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            );
+          }
+          return (
+            <li key={item.row.id} role="none">
+              <GroupRow
+                row={item.row}
+                meta={meta.get(item.row.id)}
+                focused={item.row.id === focusedRowId}
+                onToggle={toggle}
+                onRef={registerRow}
+                onFocusRow={onRowFocus}
+                onBlurRow={onRowBlur}
+              />
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * The search field and the scope chips of mock 1a.
+ *
+ * Mock 4a hides search behind a `⌕` button in its own header bar, but a
+ * webview view does not draw its header: VS Code draws the title bar and fills
+ * it from the `view/title` menu. So the button lives there, as the
+ * `vsagent.searchSessions` command, and asks the view to reveal this field —
+ * which is also what a printable keystroke in the list does. The chips stay
+ * in view, where they replace the scope label the tree carried in its
+ * description.
+ */
+function SidebarHeader({
+  chips,
+  query,
+  searchOpen,
+  inputRef,
+  onQueryChange,
+  onCloseSearch,
+  onOpenSearch,
+  onChooseScope,
+}: {
+  chips: readonly ScopeChip[];
+  query: string;
+  searchOpen: boolean;
+  inputRef: React.MutableRefObject<HTMLInputElement | null>;
+  onQueryChange: (query: string) => void;
+  onCloseSearch: () => void;
+  onOpenSearch: () => void;
+  onChooseScope: (scope: ScopeChip['scope']) => void;
+}): JSX.Element {
+  return (
+    <div className="sidebar-header">
+      {searchOpen ? (
+        <div className="sidebar-search">
+          <span className="sidebar-search-glyph" aria-hidden="true">
+            {SEARCH_GLYPH}
+          </span>
+          <input
+            ref={inputRef}
+            className="sidebar-search-input"
+            type="text"
+            value={query}
+            aria-label={SEARCH_LABEL}
+            placeholder={SEARCH_PLACEHOLDER}
+            onChange={(event) => onQueryChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return;
+              event.preventDefault();
+              onCloseSearch();
+            }}
+          />
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="sidebar-search-open"
+          aria-label={SEARCH_LABEL}
+          onClick={() => onOpenSearch()}
+        >
+          <span className="sidebar-search-glyph" aria-hidden="true">
+            {SEARCH_GLYPH}
+          </span>
+          <span className="sidebar-search-open-text">{SEARCH_PLACEHOLDER}</span>
+        </button>
+      )}
+      <div className="sidebar-chips" role="group" aria-label="Session scope">
+        {chips.map((chip) => (
+          <button
+            key={chip.scope}
+            type="button"
+            className={`sidebar-chip${chip.selected ? ' is-selected' : ''}`}
+            data-scope={chip.scope}
+            aria-pressed={chip.selected}
+            onClick={() => onChooseScope(chip.scope)}
+          >
+            {chip.label}
+            {chip.count === undefined ? null : (
+              <span className="sidebar-chip-count">{chip.count}</span>
+            )}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * One rendered item per element of the tree: a group row on its own, and every
+ * unbroken run of session rows — with whatever task rows they have open under
+ * them — collected into one block.
+ *
+ * The block is what mock 4a insets and rules off — an expanded project's
+ * sessions sit in a padded band between the header above them and whatever
+ * follows — and a flat list of rows has nothing for those rules to hang on.
+ */
+type SidebarRenderItem =
+  | { kind: 'sessions'; id: string; rows: (SidebarSessionRow | SidebarTaskRow)[] }
+  | { kind: 'row'; row: SidebarGroupRow };
+
+function renderItems(rows: readonly SidebarTreeRow[]): SidebarRenderItem[] {
+  const items: SidebarRenderItem[] = [];
+  for (const row of rows) {
+    if (row.kind === 'group') {
+      items.push({ kind: 'row', row });
+      continue;
+    }
+    const last = items[items.length - 1];
+    if (last?.kind === 'sessions') last.rows.push(row);
+    // A block is identified by the group whose sessions it holds, not by
+    // whichever session happens to be at its head. A run breaks only at a group
+    // row, so one group contributes one block and the id is unique; and an
+    // activity update that reorders the sessions inside it leaves the id alone,
+    // so React moves the rows instead of tearing the block down and rebuilding
+    // it — a rebuild drops the keyboard on the document body. A task row only
+    // ever follows the session row it belongs to, so it never opens a block;
+    // its own parent stands in should the rows ever arrive out of order.
+    else {
+      const blockId = row.kind === 'session' ? row.groupId : row.sessionRowId;
+      items.push({ kind: 'sessions', id: `block:${blockId}`, rows: [row] });
+    }
+  }
+  return items;
+}
+
+/**
+ * What every row needs to take part in the tree: its depth and place, and the
+ * single tab stop the tree hands around between its rows.
+ */
+interface TreeItemProps {
+  meta: { level: number; posinset: number; setsize: number } | undefined;
+  focused: boolean;
+  onRef: (rowId: string, element: HTMLElement | null) => void;
+  /** Hands the tree's tab stop to whichever row took focus. */
+  onFocusRow: (rowId: string, element: HTMLElement) => void;
+  /** Reports focus leaving the row, so a row torn out under it can be told
+      apart from the user moving on of their own accord. */
+  onBlurRow: (rowId: string, element: HTMLElement) => void;
+}
+
+function GroupRow({
+  row,
+  meta,
+  focused,
+  onToggle,
+  onRef,
+  onFocusRow,
+  onBlurRow,
+}: {
+  row: SidebarGroupRow;
+  onToggle: (row: SidebarTreeRow) => void;
+} & TreeItemProps): JSX.Element {
+  const twisty = row.collapsed ? TWISTY_CLOSED : TWISTY_OPEN;
+  return (
+    <div
+      ref={(element) => onRef(row.id, element)}
+      className={`sidebar-group is-${row.variant}${row.collapsible ? ' is-collapsible' : ''}`}
+      data-group-id={row.id}
+      data-vscode-context={groupMenuContext(row)}
+      role="treeitem"
+      tabIndex={focused ? 0 : -1}
+      aria-level={meta?.level}
+      aria-posinset={meta?.posinset}
+      aria-setsize={meta?.setsize}
+      aria-expanded={row.collapsible ? !row.collapsed : undefined}
+      onFocus={(event) => onFocusRow(row.id, event.currentTarget)}
+      onBlur={(event) => onBlurRow(row.id, event.currentTarget)}
+      onClick={() => {
+        if (row.collapsible) onToggle(row);
+      }}
+    >
+      {/* The gutter is reserved even on a row with nothing to open, so every
+          name in the list starts at the same x. */}
+      <span className="sidebar-twisty" aria-hidden="true">
+        {row.collapsible ? twisty : ''}
+      </span>
+      {row.variant === 'project' || row.variant === 'archived' ? (
+        <FolderGlyph muted={row.variant === 'archived'} />
+      ) : null}
+      {/* A closed group's name steps back a contrast level, as the mock's
+          collapsed project does against its expanded one. */}
+      <span className={`sidebar-group-name${row.collapsed ? ' is-collapsed' : ''}`}>
+        {row.label}
+      </span>
+      {row.subtext === undefined ? null : (
+        <span className={`sidebar-group-subtext${row.subtextIsRollup ? ' is-rollup' : ''}`}>
+          {row.subtext}
+        </span>
+      )}
+      <span className="sidebar-count-pill">{row.count}</span>
+    </div>
+  );
+}
+
+function FolderGlyph({ muted }: { muted: boolean }): JSX.Element {
+  return (
+    <svg
+      className={`sidebar-folder${muted ? ' is-muted' : ''}`}
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+    >
+      <path d={FOLDER_PATH} strokeWidth="1" />
+    </svg>
+  );
+}
+
+function SessionRow({
+  row,
+  meta,
+  selected,
+  focused,
+  onOpen,
+  onToggle,
+  onTogglePin,
+  onRef,
+  onFocusRow,
+  onBlurRow,
+}: {
+  row: SidebarSessionRow;
+  selected: boolean;
+  onOpen: (sessionId: string) => void;
+  onToggle: (row: SidebarTreeRow) => void;
+  onTogglePin: (row: SidebarSessionRow) => void;
+} & TreeItemProps): JSX.Element {
+  const classes = ['sidebar-session', `is-${row.state}`];
+  if (selected) classes.push('is-selected');
+  if (row.pinned) classes.push('is-pinned');
+  return (
+    <div
+      ref={(element) => onRef(row.id, element)}
+      className={classes.join(' ')}
+      data-session-id={row.sessionId}
+      data-state={row.state}
+      data-vscode-context={sessionMenuContext(row)}
+      role="treeitem"
+      tabIndex={focused ? 0 : -1}
+      // The row names itself rather than being named from its contents: the
+      // twisty and the pin inside it are content too, and without this the row
+      // is announced as "Show tasks …" followed by "Pin session", which reads
+      // as a control rather than as the session it belongs to.
+      aria-label={row.accessibleName}
+      aria-level={meta?.level}
+      aria-posinset={meta?.posinset}
+      aria-setsize={meta?.setsize}
+      aria-selected={selected}
+      aria-expanded={row.hasChildren ? row.expanded : undefined}
+      aria-keyshortcuts={PIN_KEY_SHORTCUT}
+      onFocus={(event) => onFocusRow(row.id, event.currentTarget)}
+      onBlur={(event) => onBlurRow(row.id, event.currentTarget)}
+      onClick={() => onOpen(row.sessionId)}
+    >
+      {/* The gutter is reserved on every row so the titles line up, and on a row
+          with delegated work behind it the glyph is the control that reveals it.
+          A click on the row itself opens the chat, so without a control of its
+          own the tasks would be reachable only from the keyboard. */}
+      {row.hasChildren ? (
+        <button
+          type="button"
+          className="sidebar-twisty"
+          tabIndex={-1}
+          aria-label={row.expanded ? HIDE_TASKS_LABEL : SHOW_TASKS_LABEL}
+          title={row.expanded ? HIDE_TASKS_LABEL : SHOW_TASKS_LABEL}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggle(row);
+          }}
+        >
+          {row.expanded ? TWISTY_OPEN : TWISTY_CLOSED}
+        </button>
+      ) : (
+        <span className="sidebar-twisty is-leaf" aria-hidden="true">
+          {TWISTY_LEAF}
+        </span>
+      )}
+      <span className="sidebar-dot" data-state={row.state} aria-hidden="true" />
+      <span className="sidebar-session-body">
+        <span className="sidebar-session-line">
+          <span className="sidebar-session-title">{row.title}</span>
+          <span className="sidebar-session-time">{row.time}</span>
+          <PinToggle row={row} onTogglePin={onTogglePin} />
+        </span>
+        <span className="sidebar-session-meta">
+          {row.statusWord === '' ? null : (
+            <span className="sidebar-status-word">{row.statusWord}</span>
+          )}
+          {row.branch === undefined ? null : (
+            <span className="sidebar-branch">
+              <BranchGlyph />
+              {/* The name carries the truncation, not the chip: a flex box has
+                  no text of its own for an ellipsis to replace. */}
+              <span className="sidebar-branch-name">{row.branch}</span>
+            </span>
+          )}
+          {row.trailing.map((part) => (
+            <span className="sidebar-meta-trailing" key={part}>
+              {part}
+            </span>
+          ))}
+        </span>
+        {row.activity === undefined ? null : (
+          <span className={`sidebar-activity is-${row.activity.style}`}>
+            {/* What kind of thing the phrase describes, as a mark in front of
+                it. It is decoration: the phrase beside it carries the meaning,
+                so nothing here is announced as content of its own. */}
+            <span
+              className="sidebar-activity-icon"
+              data-kind={row.activity.kind}
+              aria-hidden="true"
+            >
+              {ACTIVITY_GLYPHS[row.activity.kind]}
+            </span>
+            {/* The running line is laid out right-to-left so it loses its head
+                rather than its tail, and what the daemon writes there is prose,
+                not a bare path. The inner bdi resolves that prose in its own
+                base direction, so its punctuation reads where it was written
+                instead of migrating to the other end of the line. */}
+            <span className="sidebar-activity-text">
+              <bdi className="sidebar-activity-prose">{row.activity.text}</bdi>
+            </span>
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * The pin at the end of a session row's title line.
+ *
+ * It is deliberately not a tab stop. The row is a `treeitem` in a hand-built
+ * tree with a roving tabindex, and a tab stop inside a tree item breaks that
+ * pattern: Tab is supposed to enter the tree once and leave it once, with the
+ * arrow keys doing everything in between. So the control is a button the
+ * pointer can press and an assistive technology can find and activate, while
+ * the keyboard reaches the same round trip through the row's own Alt+P — both
+ * of them through the one handler, so they always agree.
+ *
+ * The press must not also open the session: the click is stopped at the button,
+ * and the mousedown default is suppressed so pressing it leaves the keyboard on
+ * the row rather than moving it into the button and dropping the row's tab
+ * stop.
+ *
+ * The box it occupies is reserved on every row whether the pin is showing or
+ * not, so revealing it on hover moves neither the title nor the time.
+ */
+function PinToggle({
+  row,
+  onTogglePin,
+}: {
+  row: SidebarSessionRow;
+  onTogglePin: (row: SidebarSessionRow) => void;
+}): JSX.Element {
+  const label = row.pinned ? UNPIN_LABEL : PIN_LABEL;
+  return (
+    <button
+      type="button"
+      className={`sidebar-pin${row.pinned ? ' is-pinned' : ''}`}
+      tabIndex={-1}
+      aria-label={label}
+      aria-pressed={row.pinned}
+      title={label}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => {
+        event.stopPropagation();
+        onTogglePin(row);
+      }}
+    >
+      <svg className="sidebar-pin-glyph" viewBox="0 0 16 16" aria-hidden="true">
+        <path d={PIN_PATH} />
+      </svg>
+    </button>
+  );
+}
+
+/**
+ * One nested task row, mock 3a's design: a type chip, a two-line body of label
+ * over live metrics, and the affordance the task's kind and state ask for.
+ *
+ * Only turn-scoped work is ever drawn here. Mock 5a's lane model puts detached
+ * jobs in a dock of their own rather than under the session that started them,
+ * and today's TaskKind has none — SUB and RUN are both work the current turn is
+ * waiting on.
+ *
+ * Clicking the row opens the session's chat, which is where a task can be
+ * followed and read; the stop control is the one thing on the row that does
+ * something else, so it stops the click from reaching the row.
+ */
+function TaskRow({
+  row,
+  meta,
+  focused,
+  stopping,
+  onOpen,
+  onStop,
+  onRef,
+  onFocusRow,
+  onBlurRow,
+}: {
+  row: SidebarTaskRow;
+  /** True while a stop has been asked for and not yet answered. */
+  stopping: boolean;
+  onOpen: (sessionId: string) => void;
+  onStop: (row: SidebarTaskRow) => void;
+} & TreeItemProps): JSX.Element {
+  return (
+    <div
+      ref={(element) => onRef(row.id, element)}
+      className={`sidebar-task is-${row.state}`}
+      data-task-id={row.taskId}
+      data-state={row.state}
+      role="treeitem"
+      tabIndex={focused ? 0 : -1}
+      aria-level={meta?.level}
+      aria-posinset={meta?.posinset}
+      aria-setsize={meta?.setsize}
+      aria-keyshortcuts={row.affordance === 'stop' ? STOP_KEY_SHORTCUT : undefined}
+      onFocus={(event) => onFocusRow(row.id, event.currentTarget)}
+      onBlur={(event) => onBlurRow(row.id, event.currentTarget)}
+      onClick={() => onOpen(row.sessionId)}
+    >
+      <span className="sidebar-task-badge" data-kind={row.badge}>
+        {row.badge}
+      </span>
+      <span className="sidebar-task-body">
+        <span className="sidebar-task-title">{row.title}</span>
+        {/* Drawn whether or not there is anything to say yet. Mock 3a's task
+            row is two lines, and a row that grows its second line when the
+            first metric lands would shove every row under it down the list
+            mid-glance. */}
+        <span className="sidebar-task-detail">{row.detail}</span>
+      </span>
+      {row.affordance === 'pulse' ? (
+        // A subagent is the assistant's own delegation: the row reports that it
+        // is running rather than offering to end it. The mark is decoration —
+        // the detail line beside it carries the same fact in words.
+        <span className="sidebar-task-pulse" aria-hidden="true" />
+      ) : null}
+      {row.affordance === 'stop' ? (
+        <button
+          type="button"
+          className="sidebar-task-stop"
+          tabIndex={-1}
+          disabled={stopping}
+          aria-label={stopping ? STOP_PENDING_LABEL : STOP_LABEL}
+          title={stopping ? STOP_PENDING_LABEL : STOP_LABEL}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onStop(row);
+          }}
+        >
+          <span className="sidebar-task-stop-glyph" aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function BranchGlyph(): JSX.Element {
+  return (
+    <svg className="sidebar-branch-glyph" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="4" cy="3.5" r="1.8" />
+      <circle cx="4" cy="12.5" r="1.8" />
+      <circle cx="12" cy="3.5" r="1.8" />
+      <path d="M4 5.3v5.4M12 5.3c0 3-3 3.2-8 3.2" />
+    </svg>
+  );
+}

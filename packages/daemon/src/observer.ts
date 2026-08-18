@@ -100,6 +100,13 @@ export class Observer {
   constructor(
     private readonly env: DaemonEnv,
     private readonly onChange: (states: Map<string, ExternalSessionState>) => void,
+    /**
+     * Called when the global auth_required flag flips, in either direction.
+     * Separate from onChange because the flag is a property of the daemon
+     * rather than of any session, and it moves without any session's status
+     * moving with it.
+     */
+    private readonly onAuthRequiredChange?: (authRequired: boolean) => void,
   ) {}
 
   get authRequired(): boolean {
@@ -357,7 +364,10 @@ export class Observer {
   }
 
   private async readAuthFlag(): Promise<void> {
-    this.authRequiredFlag = await readAuthRequired(this.env.claudeDir);
+    const authRequired = await readAuthRequired(this.env.claudeDir);
+    if (authRequired === this.authRequiredFlag) return;
+    this.authRequiredFlag = authRequired;
+    this.onAuthRequiredChange?.(authRequired);
   }
 
   dispose(): void {

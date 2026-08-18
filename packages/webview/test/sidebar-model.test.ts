@@ -1,0 +1,908 @@
+// Sidebar view state and the row list it renders: how host pushes fold into
+// the state, and how the shared shaping rules come out as the group and
+// session rows mock 4a asks for. The grouping rules themselves are covered
+// against @vsagent/session-view elsewhere; what is tested here is the sidebar's
+// own reduction, flattening and row shaping.
+
+import { describe, expect, it } from 'vitest';
+
+import type { Session, TaskSummary } from '@vsagent/protocol';
+import type { SidebarHostMessage } from '@vsagent/session-view';
+
+import {
+  applySidebarMessage,
+  expansionKey,
+  filterSessions,
+  initialSidebarState,
+  scopeChips,
+  sessionActivityLine,
+  sessionMetaTrailing,
+  sessionRowState,
+  sessionStatusWord,
+  sidebarRows,
+  taskAffordance,
+  taskDetailLine,
+  treeRowMeta,
+  type SidebarGroupRow,
+  type SidebarSessionRow,
+  type SidebarTaskRow,
+  type SidebarState,
+} from '../src/sidebar/model.js';
+
+const NOW = Date.parse('2026-08-12T15:00:00.000Z');
+const MINUTE_MS = 60_000;
+const DAY_MS = 86_400_000;
+
+function iso(msAgo: number): string {
+  return new Date(NOW - msAgo).toISOString();
+}
+
+/** Days old, which is the age the auto-archive rule also wants to see. */
+function older(sessionId: string, overrides: Partial<Session> = {}): Session {
+  return session(sessionId, { lastActivityAt: iso(3 * DAY_MS), ...overrides });
+}
+
+function session(sessionId: string, overrides: Partial<Session> = {}): Session {
+  const rootPath = overrides.project?.rootPath ?? '/repos/alpha';
+  return {
+    project: { rootPath, name: rootPath.split('/').pop() ?? rootPath },
+    title: `session ${sessionId}`,
+    status: 'running',
+    liveness: 'live',
+    lastActivityAt: iso(5 * MINUTE_MS),
+    transcriptPath: `/transcripts/${sessionId}.jsonl`,
+    sessionId,
+    ...overrides,
+  };
+}
+
+/** A session the auto-archive heuristic takes: trivial, unchanged, and old. */
+function archivable(sessionId: string): Session {
+  return session(sessionId, {
+    status: 'done',
+    turnCount: 1,
+    assistantTurnCount: 1,
+    diffStat: { added: 0, removed: 0, files: 0 },
+    lastActivityAt: iso(4 * DAY_MS),
+  });
+}
+
+function task(overrides: Partial<TaskSummary> & { taskId: string }): TaskSummary {
+  return {
+    kind: 'subagent',
+    label: 'map v1 call sites',
+    state: 'running',
+    ...overrides,
+  };
+}
+
+function state(overrides: Partial<SidebarState> = {}): SidebarState {
+  return { ...initialSidebarState, status: undefined, ...overrides };
+}
+
+function tasks(rows: readonly ReturnType<typeof sidebarRows>[number][]): SidebarTaskRow[] {
+  return rows.filter((r): r is SidebarTaskRow => r.kind === 'task');
+}
+
+/** The expansion map with the given rows open, which is what a click leaves. */
+function opened(...rowIds: string[]): Map<string, boolean> {
+  return new Map(rowIds.map((id) => [id, true]));
+}
+
+function groups(rows: readonly ReturnType<typeof sidebarRows>[number][]): SidebarGroupRow[] {
+  return rows.filter((r): r is SidebarGroupRow => r.kind === 'group');
+}
+
+function sessions(rows: readonly ReturnType<typeof sidebarRows>[number][]): SidebarSessionRow[] {
+  return rows.filter((r): r is SidebarSessionRow => r.kind === 'session');
+}
+
+describe('applySidebarMessage', () => {
+  it('starts out saying it is connecting, so the view is never blank', () => {
+    expect(initialSidebarState.status).toBe('Connecting to daemon…');
+    expect(sidebarRows(initialSidebarState, NOW)).toEqual([
+      { kind: 'message', id: 'status', text: 'Connecting to daemon…' },
+    ]);
+  });
+
+  it('takes the session list and clears the standing status', () => {
+    const next = applySidebarMessage(initialSidebarState, {
+      type: 'sessions',
+      sessions: [session('a')],
+    });
+    expect(next.status).toBeUndefined();
+    expect(next.sessions.map((s) => s.sessionId)).toEqual(['a']);
+  });
+
+  it('appends an unknown session on upsert and replaces a known one in place', () => {
+    const listed = state({ sessions: [session('a'), session('b')] });
+    const added = applySidebarMessage(listed, { type: 'sessionUpsert', session: session('c') });
+    expect(added.sessions.map((s) => s.sessionId)).toEqual(['a', 'b', 'c']);
+
+    const replaced = applySidebarMessage(added, {
+      type: 'sessionUpsert',
+      session: session('b', { status: 'needs-input' }),
+    });
+    expect(replaced.sessions.map((s) => s.sessionId)).toEqual(['a', 'b', 'c']);
+    expect(replaced.sessions[1].status).toBe('needs-input');
+  });
+
+  it('leaves a standing status in place when an upsert arrives under it', () => {
+    const connecting = applySidebarMessage(initialSidebarState, {
+      type: 'sessionUpsert',
+      session: session('a'),
+    });
+    expect(connecting.status).toBe('Connecting to daemon…');
+    expect(connecting.sessions).toHaveLength(1);
+  });
+
+  it('never mutates the state it is given', () => {
+    const before = state({ sessions: [session('a')] });
+    const snapshot = before.sessions;
+    applySidebarMessage(before, { type: 'sessionUpsert', session: session('b') });
+    applySidebarMessage(before, { type: 'sessions', sessions: [] });
+    expect(before.sessions).toBe(snapshot);
+    expect(before.sessions).toHaveLength(1);
+  });
+
+  it('returns a fresh state object for every message, even one that changes nothing', () => {
+    // The view re-renders on a new state object and on nothing else: useReducer
+    // bails out on an identical reference, and Sidebar's useMemo recomputes the
+    // rows only when one of its inputs changes. The host re-pushes arrays it
+    // already holds — the same `sessions` array on every catch-up, the same
+    // pinned ids after a no-op edit — so folding one of those must still
+    // produce a new object, or the push is silently dropped. The rows' elapsed
+    // times do not ride on this: the view refreshes its clock from the message
+    // itself, which is separate state.
+    const before = state({
+      sessions: [session('a')],
+      pinnedSessionIds: ['a'],
+      scope: 'workspace',
+      workspaceRoots: ['/repos/alpha'],
+    });
+    const unchanged: SidebarHostMessage[] = [
+      { type: 'sessions', sessions: before.sessions },
+      { type: 'sessionUpsert', session: before.sessions[0] },
+      { type: 'pinned', sessionIds: before.pinnedSessionIds },
+      { type: 'scope', scope: before.scope },
+      { type: 'workspaceRoots', roots: before.workspaceRoots },
+      { type: 'status', text: 'Reconnecting to daemon…' },
+    ];
+    for (const message of unchanged) {
+      expect(applySidebarMessage(before, message), message.type).not.toBe(before);
+    }
+  });
+
+  it('takes pins, scope and workspace roots', () => {
+    let next = applySidebarMessage(state(), { type: 'pinned', sessionIds: ['a'] });
+    next = applySidebarMessage(next, { type: 'scope', scope: 'workspace' });
+    next = applySidebarMessage(next, { type: 'workspaceRoots', roots: ['/repos/alpha'] });
+    expect(next.pinnedSessionIds).toEqual(['a']);
+    expect(next.scope).toBe('workspace');
+    expect(next.workspaceRoots).toEqual(['/repos/alpha']);
+  });
+
+  it('takes a status that stands in for the list', () => {
+    const next = applySidebarMessage(state({ sessions: [session('a')] }), {
+      type: 'status',
+      text: 'Reconnecting to daemon…',
+    });
+    expect(next.status).toBe('Reconnecting to daemon…');
+    expect(sidebarRows(next, NOW)).toEqual([
+      { kind: 'message', id: 'status', text: 'Reconnecting to daemon…' },
+    ]);
+  });
+});
+
+describe('session row state', () => {
+  it('reads the row state and its status word off the session status', () => {
+    expect(sessionRowState(session('a', { status: 'running' }))).toBe('running');
+    expect(sessionStatusWord(session('a', { status: 'needs-input' }))).toBe('needs you');
+    expect(sessionStatusWord(session('a', { status: 'done' }))).toBe('done');
+    expect(sessionStatusWord(session('a', { status: 'error' }))).toBe('failed');
+    expect(sessionStatusWord(session('a', { status: 'idle' }))).toBe('idle');
+  });
+
+  it('falls back to activity.kind when the status itself says nothing', () => {
+    const unknown = session('a', { status: 'unknown' });
+    expect(sessionRowState(unknown)).toBe('unknown');
+    expect(sessionStatusWord(unknown)).toBe('');
+
+    const described = session('a', {
+      status: 'unknown',
+      activity: { summary: 'editing src/a.ts', kind: 'running' },
+    });
+    expect(sessionRowState(described)).toBe('running');
+    expect(sessionStatusWord(described)).toBe('running');
+    expect(sessionRowState(session('a', { status: 'unknown', activity: { summary: 'x', kind: 'result' } }))).toBe(
+      'done',
+    );
+  });
+
+  it('says "no tasks" only for an idle session whose runner reported none', () => {
+    // Absent tasks mean no runner is attached, which makes the count unknown
+    // rather than zero; an empty array is a runner saying there is nothing.
+    expect(sessionStatusWord(session('a', { status: 'idle' }))).toBe('idle');
+    expect(sessionStatusWord(session('a', { status: 'idle', tasks: [] }))).toBe('idle · no tasks');
+  });
+
+  it('keeps the plain word for a session that is not idle, whatever its tasks say', () => {
+    expect(sessionStatusWord(session('a', { status: 'done', tasks: [] }))).toBe('done');
+    expect(
+      sessionStatusWord(
+        session('a', {
+          status: 'idle',
+          tasks: [
+            {
+              taskId: 't1',
+              kind: 'subagent',
+              state: 'running',
+              title: 'Map v1 call sites',
+              startedAt: iso(MINUTE_MS),
+            },
+          ],
+        }),
+      ),
+    ).toBe('idle');
+  });
+
+  it('lets the session status win over an activity kind that disagrees', () => {
+    const settled = session('a', {
+      status: 'done',
+      activity: { summary: 'editing src/a.ts', kind: 'running' },
+    });
+    expect(sessionRowState(settled)).toBe('done');
+  });
+});
+
+describe('sessionActivityLine', () => {
+  it('gives a running session its path line, truncated head-first when drawn', () => {
+    const line = sessionActivityLine(
+      session('a', { activity: { summary: 'editing packages/protocol/src/decode.ts', kind: 'running' } }),
+    );
+    expect(line).toEqual({
+      text: 'editing packages/protocol/src/decode.ts',
+      style: 'running',
+      kind: 'running',
+    });
+  });
+
+  it('gives a waiting session what it is waiting for, as prose', () => {
+    const line = sessionActivityLine(
+      session('a', {
+        status: 'needs-input',
+        activity: { summary: 'approve 3 file edits · waiting 4m', kind: 'needs-input' },
+      }),
+    );
+    expect(line).toEqual({
+      text: 'approve 3 file edits · waiting 4m',
+      style: 'needs-you',
+      kind: 'needs-input',
+    });
+  });
+
+  it('falls back to the blocking need when the daemon composed no sentence', () => {
+    const line = sessionActivityLine(session('a', { status: 'needs-input', needs: 'approve edit' }));
+    // The daemon composed nothing, so there is no kind to carry either: the
+    // line is the thing the session is waiting to be told.
+    expect(line).toEqual({ text: 'approve edit', style: 'needs-you', kind: 'needs-input' });
+  });
+
+  it('carries the kind the daemon reported, which the row state does not say', () => {
+    // A running row can hold a phrase the daemon marked as a result. The line
+    // is styled as the row is, and the kind travels beside it for the glyph.
+    const line = sessionActivityLine(
+      session('a', { status: 'running', activity: { summary: 'tests passed', kind: 'result' } }),
+    );
+    expect(line).toEqual({ text: 'tests passed', style: 'running', kind: 'result' });
+  });
+
+  it('leaves settled sessions two lines tall', () => {
+    expect(sessionActivityLine(session('a', { status: 'done' }))).toBeUndefined();
+    expect(sessionActivityLine(session('a', { status: 'idle' }))).toBeUndefined();
+    expect(sessionActivityLine(session('a', { status: 'running' }))).toBeUndefined();
+  });
+});
+
+describe('sessionMetaTrailing', () => {
+  it('says worktree, naming it when the name adds something', () => {
+    expect(
+      sessionMetaTrailing(
+        session('a', { worktreePath: '/repos/wt/rpc-2', repoRootPath: '/repos/alpha' }),
+      ),
+    ).toEqual(['worktree rpc-2']);
+    expect(
+      sessionMetaTrailing(
+        session('a', {
+          worktreePath: '/repos/wt/rpc-2',
+          repoRootPath: '/repos/alpha',
+          gitBranch: 'rpc-2',
+        }),
+      ),
+    ).toEqual(['worktree']);
+  });
+
+  it('renders the diff stat with a typographic minus, and drops an empty one', () => {
+    expect(sessionMetaTrailing(session('a', { diffStat: { added: 312, removed: 44, files: 7 } }))).toEqual([
+      '+312 −44',
+    ]);
+    expect(
+      sessionMetaTrailing(session('a', { diffStat: { added: 0, removed: 0, files: 0 } })),
+    ).toEqual([]);
+  });
+
+  it('carries both facts when a worktree session also changed files', () => {
+    expect(
+      sessionMetaTrailing(
+        session('a', {
+          worktreePath: '/repos/wt/rpc-2',
+          repoRootPath: '/repos/alpha',
+          gitBranch: 'rpc-2',
+          diffStat: { added: 12, removed: 3, files: 2 },
+        }),
+      ),
+    ).toEqual(['worktree', '+12 −3']);
+  });
+});
+
+describe('sidebarRows', () => {
+  it('renders a project group over its sessions, with a path and a count pill', () => {
+    const rows = sidebarRows(state({ sessions: [older('a'), older('b')] }), NOW);
+    expect(rows.map((r) => r.kind)).toEqual(['group', 'session', 'session']);
+    expect(rows[0]).toMatchObject({
+      id: 'project:/repos/alpha',
+      label: 'alpha',
+      variant: 'project',
+      subtext: '/repos/alpha',
+      subtextIsRollup: false,
+      count: 2,
+      collapsed: false,
+      collapsible: true,
+    });
+    expect(rows[1]).toMatchObject({ sessionId: 'a', title: 'session a' });
+  });
+
+  it('shapes a session row into its three lines', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          session('a', {
+            gitBranch: 'rpc-2',
+            worktreePath: '/repos/wt/rpc-2',
+            repoRootPath: '/repos/alpha',
+            lastActivityAt: iso(2 * MINUTE_MS),
+            activity: { summary: 'editing packages/protocol/src/decode.ts', kind: 'running' },
+          }),
+        ],
+      }),
+      NOW,
+    );
+    expect(sessions(rows)[0]).toMatchObject({
+      state: 'running',
+      statusWord: 'running',
+      time: '2m',
+      branch: 'rpc-2',
+      trailing: ['worktree'],
+      activity: { text: 'editing packages/protocol/src/decode.ts', style: 'running' },
+      hasChildren: false,
+    });
+  });
+
+  it('shapes the needs-you variant', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          session('a', {
+            status: 'needs-input',
+            activity: { summary: 'approve 3 file edits · waiting 4m', kind: 'needs-input' },
+          }),
+        ],
+      }),
+      NOW,
+    );
+    expect(sessions(rows)[0]).toMatchObject({
+      state: 'needs-you',
+      statusWord: 'needs you',
+      activity: { text: 'approve 3 file edits · waiting 4m', style: 'needs-you' },
+    });
+  });
+
+  it('marks a session with delegated work so the twisty gutter can say so', () => {
+    const withTasks = session('a', {
+      tasks: [
+        {
+          taskId: 't1',
+          kind: 'subagent',
+          state: 'running',
+          title: 'Map v1 call sites',
+          startedAt: iso(MINUTE_MS),
+        },
+      ],
+    });
+    expect(sessions(sidebarRows(state({ sessions: [withTasks] }), NOW))[0].hasChildren).toBe(true);
+    expect(sessions(sidebarRows(state({ sessions: [session('b')] }), NOW))[0].hasChildren).toBe(
+      false,
+    );
+  });
+
+  it('gives rows of the same session under two groups ids of their own', () => {
+    const rows = sidebarRows(
+      state({ sessions: [session('a'), session('b')], pinnedSessionIds: ['a'] }),
+      NOW,
+    );
+    const ids = rows.map((r) => r.id);
+    expect(ids).toContain('group:pinned/a');
+    expect(ids).toContain('project:/repos/alpha/b');
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('marks pinned rows and heads them with the Pinned group', () => {
+    const rows = sidebarRows(
+      state({ sessions: [session('a'), session('b')], pinnedSessionIds: ['a'] }),
+      NOW,
+    );
+    expect(rows[0]).toMatchObject({ kind: 'group', label: 'Pinned', variant: 'pinned', count: 1 });
+    expect(rows[1]).toMatchObject({ kind: 'session', sessionId: 'a', pinned: true });
+    expect(sessions(rows).find((r) => r.sessionId === 'b')).toMatchObject({ pinned: false });
+  });
+
+  it('groups by project, most recently active project first', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          older('a', { project: { rootPath: '/repos/alpha', name: 'alpha' } }),
+          older('b', {
+            project: { rootPath: '/repos/beta', name: 'beta' },
+            lastActivityAt: iso(2 * DAY_MS),
+          }),
+        ],
+      }),
+      NOW,
+    );
+    expect(groups(rows).map((r) => r.label)).toEqual(['beta', 'alpha']);
+  });
+
+  it('lists a session once, under its project, with no Today group above it', () => {
+    // Mock 4a groups by project alone. Today used to list the same session a
+    // second time, and the project order already carries the recency it was
+    // there for, so the sidebar drops it: one session, one row.
+    const rows = sidebarRows(
+      state({ sessions: [session('a', { lastActivityAt: iso(MINUTE_MS) })] }),
+      NOW,
+    );
+    expect(groups(rows).map((r) => r.label)).toEqual(['alpha']);
+    expect(sessions(rows).map((r) => r.id)).toEqual(['project:/repos/alpha/a']);
+  });
+
+  it('closes the list with the Archived bucket, shut until it is asked for', () => {
+    const rows = sidebarRows(state({ sessions: [older('a'), archivable('stale')] }), NOW);
+    const archive = groups(rows).find((r) => r.id === 'group:archived');
+    expect(archive).toMatchObject({
+      label: 'Archived',
+      variant: 'archived',
+      count: 1,
+      collapsed: true,
+      collapsible: true,
+    });
+    expect(sessions(rows).map((r) => r.sessionId)).toEqual(['a']);
+  });
+
+  it('reveals the archived sessions once the bucket is opened', () => {
+    const rows = sidebarRows(
+      state({ sessions: [older('a'), archivable('stale')] }),
+      NOW,
+      new Map([['group:archived', true]]),
+    );
+    expect(groups(rows).find((r) => r.id === 'group:archived')?.collapsed).toBe(false);
+    expect(sessions(rows).map((r) => r.sessionId)).toEqual(['a', 'stale']);
+  });
+
+  it('hides a collapsed project group’s sessions and rolls up what waits behind it', () => {
+    const rows = sidebarRows(
+      state({ sessions: [older('a'), older('b', { status: 'needs-input' })] }),
+      NOW,
+      new Map([['project:/repos/alpha', false]]),
+    );
+    expect(sessions(rows)).toEqual([]);
+    expect(groups(rows)[0]).toMatchObject({
+      collapsed: true,
+      subtext: '1 needs you',
+      subtextIsRollup: true,
+      count: 2,
+    });
+  });
+
+  it('shows the path again, not a rollup, once the group is open', () => {
+    const rows = sidebarRows(
+      state({ sessions: [older('a', { status: 'needs-input' })] }),
+      NOW,
+    );
+    expect(groups(rows)[0]).toMatchObject({
+      collapsed: false,
+      subtext: '/repos/alpha',
+      subtextIsRollup: false,
+    });
+  });
+
+  it('renders a footer row for a project the scope hid entirely', () => {
+    const rows = sidebarRows(
+      state({
+        scope: 'workspace',
+        workspaceRoots: ['/repos/alpha'],
+        sessions: [
+          session('a'),
+          session('b', { project: { rootPath: '/repos/beta', name: 'beta' } }),
+        ],
+      }),
+      NOW,
+    );
+    expect(rows.find((r) => r.id === 'other:/repos/beta')).toMatchObject({
+      kind: 'group',
+      label: 'beta',
+      variant: 'other',
+      subtext: '1 hidden',
+      count: 1,
+      // Its sessions are the ones the filter is holding back, so there is
+      // nothing behind the row to open.
+      collapsible: false,
+      collapsed: false,
+    });
+  });
+
+  it('rolls the needs-you count into the footer of a project the scope hid', () => {
+    const rows = sidebarRows(
+      state({
+        scope: 'workspace',
+        workspaceRoots: ['/repos/alpha'],
+        sessions: [
+          session('a'),
+          session('b', {
+            project: { rootPath: '/repos/beta', name: 'beta' },
+            status: 'needs-input',
+          }),
+          session('c', { project: { rootPath: '/repos/beta', name: 'beta' } }),
+        ],
+      }),
+      NOW,
+    );
+    expect(rows.find((r) => r.id === 'other:/repos/beta')).toMatchObject({
+      kind: 'group',
+      label: 'beta',
+      subtext: '2 hidden · 1 needs you',
+      subtextIsRollup: true,
+      count: 2,
+    });
+  });
+
+  it('says so when the scope hid every session, rather than rendering nothing', () => {
+    const rows = sidebarRows(
+      state({ scope: 'active', sessions: [session('a', { status: 'done' })] }),
+      NOW,
+    );
+    expect(rows[0]).toMatchObject({ kind: 'message' });
+    expect(rows[0].kind === 'message' && rows[0].text).toContain('hidden by the Active filter');
+  });
+
+  it('offers an empty state when the daemon has no sessions to report', () => {
+    // A webview view gets no viewsWelcome contribution, so an empty list with
+    // nothing in it reads as a broken panel.
+    expect(sidebarRows(state(), NOW)).toEqual([
+      {
+        kind: 'message',
+        id: 'empty',
+        text: 'No agent sessions yet.',
+        hint: 'Run "vsagent: New Session" to start one.',
+      },
+    ]);
+  });
+
+  it('tells the two empty states apart, so the answer offered is the right one', () => {
+    const nothing = sidebarRows(state(), NOW);
+    const hidden = sidebarRows(
+      state({ scope: 'active', sessions: [session('a', { status: 'done' })] }),
+      NOW,
+    );
+    expect(nothing[0].kind === 'message' && nothing[0].hint).toContain('New Session');
+    expect(hidden[0].kind === 'message' && hidden[0].text).toContain('hidden by the Active filter');
+  });
+});
+
+describe('search', () => {
+  it('matches on the things a session is known by, and keeps the rest out', () => {
+    const sessions = [
+      session('a', { title: 'Decode the RPC frames' }),
+      session('b', { title: 'Something else', gitBranch: 'rpc-2' }),
+      session('c', {
+        title: 'Third',
+        project: { rootPath: '/repos/rpc-tools', name: 'rpc-tools' },
+      }),
+      session('unrelated', { title: 'Nothing to do with it' }),
+    ];
+    expect(filterSessions(sessions, 'rpc').map((s) => s.sessionId)).toEqual(['a', 'b', 'c']);
+    // The id is searchable because it is what "Copy Session ID" hands out.
+    expect(filterSessions(sessions, 'unrelated').map((s) => s.sessionId)).toEqual(['unrelated']);
+  });
+
+  it('is case-insensitive, and a blank query matches everything', () => {
+    const sessions = [session('a', { title: 'Decode' }), session('b', { title: 'Encode' })];
+    expect(filterSessions(sessions, 'DECODE').map((s) => s.sessionId)).toEqual(['a']);
+    expect(filterSessions(sessions, '   ')).toHaveLength(2);
+    expect(filterSessions(sessions, '')).toHaveLength(2);
+  });
+
+  it('shapes the rows against the search, counts and rollups included', () => {
+    const rows = sidebarRows(
+      state({
+        query: 'keep',
+        sessions: [
+          session('a', { title: 'keep this one' }),
+          session('b', { title: 'drop this one' }),
+        ],
+      }),
+      NOW,
+    );
+    expect(sessions(rows).map((r) => r.sessionId)).toEqual(['a']);
+    expect(groups(rows)[0].count).toBe(1);
+  });
+
+  it('says the search is what emptied the list, not the scope', () => {
+    const rows = sidebarRows(state({ query: 'nothing matches this', sessions: [session('a')] }), NOW);
+    expect(rows[0].kind === 'message' && rows[0].text).toBe('No sessions match that search.');
+  });
+});
+
+describe('scope chips', () => {
+  it('counts every session behind the chips, whichever one is selected', () => {
+    const chips = scopeChips(
+      state({
+        scope: 'active',
+        sessions: [
+          session('a', { status: 'running' }),
+          session('b', { status: 'needs-input' }),
+          session('c', { status: 'done' }),
+        ],
+      }),
+    );
+    expect(chips.map((c) => [c.scope, c.label, c.count, c.selected])).toEqual([
+      ['active', 'Active', 2, true],
+      // What the workspace chip would count depends on the folders open, which
+      // is a different question from the one the other two chips answer.
+      ['workspace', 'This workspace', undefined, false],
+      ['all', 'All', 3, false],
+    ]);
+  });
+
+  it('counts the whole list, not the search results', () => {
+    const chips = scopeChips(
+      state({ query: 'a', sessions: [session('a'), session('b'), session('c')] }),
+    );
+    expect(chips.find((c) => c.scope === 'all')?.count).toBe(3);
+  });
+});
+
+describe('tree structure', () => {
+  it('gives every row its depth and its place among its siblings', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          session('a'),
+          session('b'),
+          session('c', { project: { rootPath: '/repos/beta', name: 'beta' } }),
+        ],
+      }),
+      NOW,
+    );
+    const meta = treeRowMeta(rows);
+    const alpha = groups(rows).find((r) => r.label === 'alpha') as SidebarGroupRow;
+    expect(meta.get(alpha.id)).toEqual({
+      level: 1,
+      posinset: 1,
+      setsize: 2,
+      parentId: undefined,
+    });
+    const first = sessions(rows)[0];
+    expect(meta.get(first.id)).toEqual({
+      level: 2,
+      posinset: 1,
+      setsize: 2,
+      parentId: alpha.id,
+    });
+    // Message rows are not part of the tree and get no place in it.
+    expect(meta.size).toBe(rows.filter((r) => r.kind !== 'message').length);
+  });
+});
+
+describe('nested task rows', () => {
+  const busy = (): Session =>
+    session('a', {
+      liveness: 'attached',
+      tasks: [
+        task({ taskId: 't1' }),
+        task({ taskId: 't2', kind: 'tool-run', label: 'pnpm -r test', state: 'ok' }),
+      ],
+    });
+
+  /** What the one session in a list files its open state under. */
+  const sessionRowId = (list: Session[]): string =>
+    expansionKey(sessions(sidebarRows(state({ sessions: list }), NOW))[0]) as string;
+
+  it('keeps a session closed until it is asked to open', () => {
+    const rows = sidebarRows(state({ sessions: [busy()] }), NOW);
+    expect(sessions(rows)[0]).toMatchObject({ hasChildren: true, expanded: false });
+    expect(tasks(rows)).toEqual([]);
+  });
+
+  it('nests the session own tasks under it once it is open, running work first', () => {
+    const list = [busy()];
+    const rows = sidebarRows(
+      state({ sessions: list }),
+      NOW,
+      opened(sessionRowId(list)),
+    );
+    expect(sessions(rows)[0].expanded).toBe(true);
+    expect(tasks(rows).map((row) => row.taskId)).toEqual(['t1', 't2']);
+    // The rows follow their session rather than being collected at the end.
+    expect(rows.map((row) => row.kind)).toEqual(['group', 'session', 'task', 'task']);
+  });
+
+  it('shapes a task row from its kind, label and live metrics', () => {
+    const list = [
+      session('a', {
+        liveness: 'attached',
+        tasks: [
+          task({
+            taskId: 't1',
+            label: 'map v1 call sites',
+            stepCount: 41,
+            tokens: 38_400,
+            elapsedMs: 80_000,
+          }),
+        ],
+      }),
+    ];
+    const row = tasks(sidebarRows(state({ sessions: list }), NOW, opened(sessionRowId(list))))[0];
+    expect(row).toMatchObject({
+      badge: 'SUB',
+      title: 'map v1 call sites',
+      detail: '41 steps · 38k tok · 1m',
+      state: 'running',
+      affordance: 'pulse',
+      sessionId: 'a',
+      taskId: 't1',
+    });
+  });
+
+  it('gives a running tool run the stop affordance and a subagent the pulse', () => {
+    expect(taskAffordance(task({ taskId: 't1' }))).toBe('pulse');
+    expect(taskAffordance(task({ taskId: 't2', kind: 'tool-run' }))).toBe('stop');
+    // Nothing to stop and nothing to pulse once the task has settled.
+    expect(taskAffordance(task({ taskId: 't3', kind: 'tool-run', state: 'ok' }))).toBe('none');
+    expect(taskAffordance(task({ taskId: 't4', state: 'error' }))).toBe('none');
+  });
+
+  it('opens a settled task detail line with how it ended, and a running one with what it is doing', () => {
+    expect(taskDetailLine(task({ taskId: 't1', state: 'ok', elapsedMs: 3_600_000 }))).toBe(
+      'done · 1h',
+    );
+    expect(taskDetailLine(task({ taskId: 't2', state: 'error' }))).toBe('failed');
+    expect(taskDetailLine(task({ taskId: 't3', state: 'stopped' }))).toBe('stopped');
+    // A running row says nothing about its state: the pulse and the stop
+    // control say it, and the words are the metrics.
+    expect(taskDetailLine(task({ taskId: 't4', detail: 'reading model.ts' }))).toBe(
+      'reading model.ts',
+    );
+  });
+
+  it('says nothing for a metric still reported as zero', () => {
+    // Every metric on this line counts up from nothing, so a zero is the
+    // substrate saying it has not started rather than a fact about the task.
+    // A subagent's first progress event carries stepCount 0.
+    expect(
+      taskDetailLine(task({ taskId: 't1', stepCount: 0, tokens: 0, elapsedMs: 0 })),
+    ).toBe('');
+    expect(taskDetailLine(task({ taskId: 't2', stepCount: 1, tokens: 0 }))).toBe('1 step');
+  });
+
+  it('falls back to the last tool when the substrate reports no detail', () => {
+    expect(
+      taskDetailLine(task({ taskId: 't1', lastToolName: 'Grep', elapsedMs: 90_000, stepCount: 1 })),
+    ).toBe('Grep · 1 step · 1m');
+  });
+
+  it('says nothing at all for a task that has only just started', () => {
+    expect(taskDetailLine(task({ taskId: 't1' }))).toBe('');
+  });
+
+  it('collapses whitespace in a substrate-written detail onto the one line it has', () => {
+    expect(taskDetailLine(task({ taskId: 't1', detail: ' reading\n  model.ts ' }))).toBe(
+      'reading model.ts',
+    );
+  });
+
+  it('reads exact token counts in thousands, and small ones as they are', () => {
+    expect(taskDetailLine(task({ taskId: 't1', tokens: 38_400 }))).toBe('38k tok');
+    expect(taskDetailLine(task({ taskId: 't2', tokens: 412 }))).toBe('412 tok');
+  });
+
+  it('tells an attached runner with no tasks apart from a session with no runner', () => {
+    // D6: absent means nothing is watching, so the task count is unknown;
+    // an empty array means a runner is watching and has nothing to report.
+    // Neither draws rows, and neither may draw a chevron onto an empty list.
+    const attached = [session('a', { status: 'idle', liveness: 'attached', tasks: [] })];
+    const detached = [session('b', { status: 'idle' })];
+    const attachedRow = sessions(
+      sidebarRows(state({ sessions: attached }), NOW, opened(sessionRowId(attached))),
+    )[0];
+    const detachedRow = sessions(
+      sidebarRows(state({ sessions: detached }), NOW, opened(sessionRowId(detached))),
+    )[0];
+    expect(attachedRow).toMatchObject({ hasChildren: false, expanded: false });
+    expect(detachedRow).toMatchObject({ hasChildren: false, expanded: false });
+    expect(attachedRow.statusWord).toBe('idle · no tasks');
+    expect(detachedRow.statusWord).toBe('idle');
+  });
+
+  it('closes a session whose tasks went away while its rows were showing', () => {
+    // The expansion is remembered, but a row with nothing behind it must not
+    // claim to be open.
+    const list = [busy()];
+    const expansion = opened(sessionRowId(list));
+    const gone = sessions(
+      sidebarRows(state({ sessions: [session('a', { liveness: 'cold' })] }), NOW, expansion),
+    )[0];
+    expect(gone).toMatchObject({ hasChildren: false, expanded: false });
+  });
+
+  it('places a task row a level below its session, counted within it', () => {
+    const list = [busy(), session('b')];
+    const rows = sidebarRows(state({ sessions: list }), NOW, opened('session:a'));
+    const meta = treeRowMeta(rows);
+    const parent = sessions(rows).find((row) => row.sessionId === 'a') as SidebarSessionRow;
+    expect(meta.get(parent.id)).toMatchObject({ level: 2, posinset: 1, setsize: 2 });
+    const taskRows = tasks(rows);
+    expect(taskRows).toHaveLength(2);
+    expect(meta.get(taskRows[0].id)).toEqual({
+      level: 3,
+      posinset: 1,
+      setsize: 2,
+      parentId: parent.id,
+    });
+    expect(meta.get(taskRows[1].id)).toMatchObject({ level: 3, posinset: 2, setsize: 2 });
+  });
+});
+
+describe('row facts the native context menu reads', () => {
+  it('marks a worktree session and names a project row’s repo', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          session('a', { repoRootPath: '/repos/alpha', worktreePath: '/repos/wt/a' }),
+          session('b'),
+        ],
+      }),
+      NOW,
+    );
+    const rowFor = (id: string): SidebarSessionRow =>
+      sessions(rows).find((r) => r.sessionId === id) as SidebarSessionRow;
+    expect(rowFor('a').isWorktree).toBe(true);
+    expect(rowFor('b').isWorktree).toBe(false);
+    expect(groups(rows)[0].projectPath).toBe('/repos/alpha');
+  });
+});
+
+describe('session removal', () => {
+  it('drops the session the host says is gone and leaves the rest', () => {
+    const next = applySidebarMessage(
+      state({ sessions: [session('a'), session('b')] }),
+      { type: 'sessionRemoved', sessionId: 'a' },
+    );
+    expect(next.sessions.map((s) => s.sessionId)).toEqual(['b']);
+  });
+
+  it('ignores a removal for a session it never had', () => {
+    const before = state({ sessions: [session('a')] });
+    expect(
+      applySidebarMessage(before, { type: 'sessionRemoved', sessionId: 'ghost' }).sessions,
+    ).toHaveLength(1);
+  });
+});

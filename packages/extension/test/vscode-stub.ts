@@ -26,6 +26,20 @@ export const window = {
   }),
 };
 
+/**
+ * Command execution, which the sidebar uses to reveal its own view. A test
+ * drives it by reading `executed` or by replacing `executeCommand` with a fake
+ * that stands in for what revealing the view does.
+ */
+export const commands = {
+  /** Commands executeCommand was called with, in order. */
+  executed: [] as { command: string; args: unknown[] }[],
+  executeCommand: (command: string, ...args: unknown[]): Promise<unknown> => {
+    commands.executed.push({ command, args });
+    return Promise.resolve(undefined);
+  },
+};
+
 export const workspace = {
   findFiles: (_include: unknown, _exclude?: unknown, _maxResults?: number) =>
     Promise.resolve([] as { fsPath: string }[]),
@@ -35,6 +49,14 @@ export const workspace = {
   asRelativePath: (target: unknown, _includeWorkspaceFolder?: boolean): string =>
     typeof target === 'string' ? target : String((target as { fsPath?: string }).fsPath),
   onDidCloseTextDocument: (_listener: (document: unknown) => void) => ({
+    dispose: () => undefined,
+  }),
+  /**
+   * Workspace-folder changes. A test drives it by replacing this member with
+   * its own recorder; the default only has to satisfy the registration the
+   * sidebar provider makes when it is constructed.
+   */
+  onDidChangeWorkspaceFolders: (_listener: () => void) => ({
     dispose: () => undefined,
   }),
 };
