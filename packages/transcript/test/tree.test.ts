@@ -55,6 +55,41 @@ describe('buildTree / activeChain', () => {
     expect(activeChain(tree).map((r) => r.line.uuid)).toEqual(['u1', 'a1', 'u2a', 'a2a']);
   });
 
+  it('ignores a stale marker naming an ancestor of the last record', () => {
+    // The CLI writes the marker mid-turn and never rewrites it, so the records
+    // the turn appends afterwards must stay on the active chain.
+    const lines = parseLines(
+      jsonl([
+        { type: 'user', uuid: 'u1', parentUuid: null },
+        { type: 'assistant', uuid: 'a1', parentUuid: 'u1' },
+        { type: 'last-prompt', leafUuid: 'a1', sessionId: 's' },
+        { type: 'user', uuid: 'u2', parentUuid: 'a1' },
+        { type: 'assistant', uuid: 'a2', parentUuid: 'u2' },
+      ]),
+    );
+    const tree = buildTree(lines);
+    expect(tree.markedLeaf).toBe('a1');
+    expect(activeLeaf(tree)).toBe('a2');
+    expect(activeChain(tree).map((r) => r.line.uuid)).toEqual(['u1', 'a1', 'u2', 'a2']);
+  });
+
+  it('keeps the marker when the last record is on another branch', () => {
+    const lines = parseLines(
+      jsonl([
+        { type: 'user', uuid: 'u1', parentUuid: null },
+        { type: 'assistant', uuid: 'a1', parentUuid: 'u1' },
+        { type: 'user', uuid: 'u2a', parentUuid: 'a1' },
+        { type: 'assistant', uuid: 'a2a', parentUuid: 'u2a' },
+        { type: 'last-prompt', leafUuid: 'a2a', sessionId: 's' },
+        // Rewind to a1: the newest record in file order is off the marked chain.
+        { type: 'user', uuid: 'u2b', parentUuid: 'a1' },
+      ]),
+    );
+    const tree = buildTree(lines);
+    expect(activeLeaf(tree)).toBe('a2a');
+    expect(activeChain(tree).map((r) => r.line.uuid)).toEqual(['u1', 'a1', 'u2a', 'a2a']);
+  });
+
   it('ignores a marker leaf that is missing from the tree', () => {
     const lines = parseLines(
       jsonl([

@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import type { ChatItem } from '@vsagent/protocol';
 
 import { loadSessionItems, loadSubagents } from '../src/session.js';
-import { ChainReducer } from '../src/reduce.js';
+import { ChainReducer, type SubagentSource } from '../src/reduce.js';
+import { summarizeChain } from '../src/summary.js';
 import { parseLine } from '../src/parser.js';
 import { isRecordLine } from '../src/tree.js';
 
@@ -381,5 +382,121 @@ describe('fallback id namespacing across pages', () => {
 
   it('keeps the historical fallback ids when no namespace is given', () => {
     expect(pageIds()).toEqual(['anon:0', 'a:0']);
+  });
+});
+
+describe('ChainReducer.attachSubagent (sidecars seen after the fold)', () => {
+  function record(obj: object) {
+    const parsed = parseLine(JSON.stringify(obj));
+    if (parsed === null || !isRecordLine(parsed)) throw new Error('fixture line is not a record');
+    return parsed;
+  }
+
+  function agentCall(toolUseId: string) {
+    return record({
+      type: 'assistant',
+      uuid: 'a1',
+      timestamp: '2026-08-17T10:00:00.000Z',
+      message: {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool_use',
+            id: toolUseId,
+            name: 'Agent',
+            input: { description: 'look around', prompt: 'go' },
+          },
+        ],
+      },
+    });
+  }
+
+  function source(overrides: Partial<SubagentSource> = {}): SubagentSource {
+    return {
+      toolUseId: 't1',
+      agentType: 'Explore',
+      description: 'look around',
+      items: [{ kind: 'assistant-text', id: 's:0', text: 'found it' }],
+      ...overrides,
+    };
+  }
+
+  it('refreshes a subagent item that is already rendered', () => {
+    const subagents = new Map<string, SubagentSource>([['t1', source()]]);
+    const reducer = new ChainReducer({ subagents });
+    reducer.feed(agentCall('t1'));
+    expect(reducer.items[0]?.kind).toBe('subagent');
+
+    const grown = source({
+      agentId: 'sidecar-9',
+      model: 'opus',
+      items: [
+        { kind: 'assistant-text', id: 's:0', text: 'found it' },
+        { kind: 'assistant-text', id: 's:1', text: 'and more' },
+      ],
+    });
+    const replacements = reducer.attachSubagent('t1', grown);
+    expect(replacements).toHaveLength(1);
+    const item = replacements[0];
+    expect(item?.kind).toBe('subagent');
+    if (item?.kind !== 'subagent') return;
+    expect(item.id).toBe('t1');
+    expect(item.timestamp).toBe('2026-08-17T10:00:00.000Z');
+    expect(item.items).toHaveLength(2);
+    expect(item.agentId).toBe('sidecar-9');
+    expect(item.model).toBe('opus');
+    expect(item.summary).toEqual(summarizeChain(grown.items));
+    expect(reducer.items[0]).toBe(item);
+  });
+
+  it('upgrades a plain tool row into a subagent item in place', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(agentCall('t1'));
+    reducer.feed(
+      record({
+        type: 'user',
+        uuid: 'u1',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: 't1', content: 'done' }],
+        },
+      }),
+    );
+    expect(reducer.items[0]?.kind).toBe('tool');
+
+    const replacements = reducer.attachSubagent('t1', source({ agentId: 'sidecar-9' }));
+    expect(replacements).toHaveLength(1);
+    const item = replacements[0];
+    expect(item?.kind).toBe('subagent');
+    if (item?.kind !== 'subagent') return;
+    expect(item.id).toBe('t1');
+    expect(item.timestamp).toBe('2026-08-17T10:00:00.000Z');
+    // The tool's resolved status carries over rather than reverting to pending.
+    expect(item.status).toBe('ok');
+    expect(item.agentType).toBe('Explore');
+    expect(item.items).toHaveLength(1);
+    // Spliced at the same index; the tool row it replaced is gone.
+    expect(reducer.items).toHaveLength(1);
+    expect(reducer.items[0]).toBe(item);
+  });
+
+  it('returns nothing when the sidecar beats its tool_use record to disk', () => {
+    const reducer = new ChainReducer();
+    expect(reducer.attachSubagent('t1', source())).toEqual([]);
+    expect(reducer.items).toEqual([]);
+  });
+
+  it('folds a record fed after an early attach straight into a subagent item', () => {
+    const reducer = new ChainReducer();
+    reducer.attachSubagent('t1', source({ agentId: 'sidecar-9', model: 'opus' }));
+    const { appended } = reducer.feed(agentCall('t1'));
+    expect(appended).toHaveLength(1);
+    const item = appended[0];
+    expect(item?.kind).toBe('subagent');
+    if (item?.kind !== 'subagent') return;
+    expect(item.id).toBe('t1');
+    expect(item.agentType).toBe('Explore');
+    expect(item.agentId).toBe('sidecar-9');
+    expect(item.items).toHaveLength(1);
   });
 });

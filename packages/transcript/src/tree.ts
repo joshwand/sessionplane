@@ -79,12 +79,31 @@ export function buildTree(lines: Iterable<ParsedLine>): TranscriptTree {
 }
 
 /**
- * Resolve the active leaf: prefer the marked leaf when it exists in the tree,
- * otherwise the last record in file order.
+ * Resolve the active leaf.
+ *
+ * The marker is written mid-turn and never rewritten as the turn continues, so
+ * on a running session it names an ancestor of the newest record rather than
+ * the leaf. Trusting it there drops every record the turn appended after it.
+ * The marker only carries information the file order lacks when the newest
+ * record sits on a different branch — a rewind or a fork — so it wins only
+ * when it is off the path from the last record back to the root.
  */
 export function activeLeaf(tree: TranscriptTree): string | undefined {
-  if (tree.markedLeaf !== undefined && tree.byUuid.has(tree.markedLeaf)) return tree.markedLeaf;
-  return tree.lastRecordUuid;
+  const { markedLeaf, lastRecordUuid } = tree;
+  if (markedLeaf === undefined || !tree.byUuid.has(markedLeaf)) return lastRecordUuid;
+  if (lastRecordUuid === undefined) return markedLeaf;
+  // Cycles (which should never occur) are guarded against, as in chainToRoot.
+  const seen = new Set<string>();
+  let current: string | undefined = lastRecordUuid;
+  while (current !== undefined && !seen.has(current)) {
+    if (current === markedLeaf) return lastRecordUuid;
+    seen.add(current);
+    const record = tree.byUuid.get(current);
+    if (!record) break;
+    const parent = record.line.parentUuid;
+    current = typeof parent === 'string' ? parent : undefined;
+  }
+  return markedLeaf;
 }
 
 /**

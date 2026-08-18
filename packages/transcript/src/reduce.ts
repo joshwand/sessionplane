@@ -208,6 +208,63 @@ export class ChainReducer {
     }
     return { appended: this.built.slice(before), updated };
   }
+
+  /**
+   * Attach or refresh a subagent conversation after the fold has already run.
+   *
+   * A sidecar can appear or grow at any time, and the fold decides once — from
+   * whatever `options.subagents` held when the Agent tool_use came through —
+   * whether the call renders as a subagent or as a plain tool row. This is the
+   * upgrade path for everything that arrives afterwards. Returns the items the
+   * caller should re-emit as replacements, empty when nothing rendered changes.
+   */
+  attachSubagent(toolUseId: string, source: SubagentSource): ChatItem[] {
+    const subagents = this.options.subagents ?? new Map<string, SubagentSource>();
+    // reduceAssistant reads options.subagents, so a map minted here has to be
+    // the one it sees on the next record fed.
+    this.options.subagents = subagents;
+    subagents.set(toolUseId, source);
+
+    const existing = this.subagentItems.get(toolUseId);
+    if (existing) {
+      existing.items = source.items;
+      existing.summary = summarizeChain(source.items);
+      if (source.agentId !== undefined) existing.agentId = source.agentId;
+      if (source.model !== undefined) existing.model = source.model;
+      if (source.agentType.length > 0) existing.agentType = source.agentType;
+      if (source.description.length > 0) existing.description = source.description;
+      return [existing];
+    }
+
+    const tool = this.toolItems.get(toolUseId);
+    if (tool) {
+      const index = this.built.indexOf(tool);
+      if (index < 0) return [];
+      // The built array holds references, and ChatItem is a discriminated
+      // union: the row is replaced with a fresh object rather than having its
+      // kind rewritten in place.
+      const item: Extract<ChatItem, { kind: 'subagent' }> = {
+        kind: 'subagent',
+        id: tool.id,
+        agentType: source.agentType,
+        description: source.description,
+        status: tool.status,
+        items: source.items,
+        summary: summarizeChain(source.items),
+      };
+      if (source.agentId !== undefined) item.agentId = source.agentId;
+      if (source.model !== undefined) item.model = source.model;
+      if (tool.timestamp !== undefined) item.timestamp = tool.timestamp;
+      this.built[index] = item;
+      this.toolItems.delete(toolUseId);
+      this.subagentItems.set(toolUseId, item);
+      return [item];
+    }
+
+    // The sidecar beat its tool_use record to disk; the ordinary fold path
+    // picks the source up from the map when that record arrives.
+    return [];
+  }
 }
 
 export function reduceChain(chain: RecordLine[], options: ReduceOptions = {}): ChatItem[] {
