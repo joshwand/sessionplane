@@ -4,17 +4,31 @@ Ordered; from the plan's milestone breakdown. M1 is complete.
 
 When Alex says to record something for later, record it and stop — the point of "for later" is that he does not want tokens or context focus spent on it now, so investigating before writing the entry defeats the request. Write what does not regenerate: his observation and its date, decisions taken, things tried and why they failed, and measurements that were expensive to gather. Leave out what a grep reproduces in a minute; line numbers and constants rot, and a stale specific reads as more authoritative than an honest vague, which makes it worse than omitting it. Add these items to "triage" and then before starting new tasks, offer to explore/schedule items in triage section.
 
-## Triage
+## Triage (inbox)
 
-Sequenced with Alex 2026-08-17 into the clusters below (IDs B22-B42 assigned then). No implementation started anywhere; kickoff is a separate ask. Two design passes gate parts of the work.
+Empty. New raw items land here per the recording rule above; sequencing them moves them into Next up.
+
+## Next up (sequenced with Alex 2026-08-17)
+
+At a glance — four independent lanes plus two design passes, each lane internally ordered. Cross-lane order is not decided; B18 and B13 depend on no design pass and can start anytime. Nothing below has been started.
+
+| Lane | Order |
+|---|---|
+| Design passes | DP1 state-refresh (gates subagent lane) · DP2 editor lifetime (delivers B26 force-background) |
+| Subagent visibility (after DP1) | B11 (+B23) → B17 → B16; B24 rides along; B22 = acceptance test |
+| Daemon | B13 → B12 → B25 |
+| Sidebar polish | Brief A (B19 B20 B21 B28 B29) → Brief B (B30 B31 B14) → Brief C (B32 B33 B34 B35) |
+| Quick wins | B18 → B15 |
+
+Full entries below, in queue order.
 
 ### Design passes to schedule
 
-- DP1. State-refresh family: treat B10 (stale last-prompt marker), B11 (subagent map built once), and B4/B6 (task state live-only) — all the same "state built at open, never revisited" shape — as one problem and design a shared refresh mechanism before fixing any of them; Alex chose this over local fixes. Gates cluster 1. The B10/B4/B6 entries live in the M2 bugs section below.
+- DP1. State-refresh family: treat B10 (stale last-prompt marker), B11 (subagent map built once), and B4/B6 (task state live-only) — all the same "state built at open, never revisited" shape — as one problem and design a shared refresh mechanism before fixing any of them; Alex chose this over local fixes. Gates the subagent-visibility lane. The B10/B4/B6 entries live in the "Open bugs, not yet sequenced" section below.
 - DP2. Editor lifetime vs agent lifetime — full statement in Open questions. First concrete deliverable is B26:
 - B26. enh: critical: need a way to force-background an agent session so edh can detach. First concrete deliverable of DP2, not a standalone build (decided 2026-08-17).
 
-### Cluster 1 — subagent visibility (after DP1; fix order B11 → B17 → B16)
+### Lane: subagent visibility (after DP1; fix order B11 → B17 → B16)
 
 - B22. need to be able to live-tail/view subagents (both fg/bg). analog to claudecode navigating agent tree. from within session, and from treeview. Acceptance test for cluster 1 as a whole, not a separate build; the treeview entry point overlaps B4/B6 and stays with them.
 
@@ -34,7 +48,7 @@ Sequenced with Alex 2026-08-17 into the clusters below (IDs B22-B42 assigned the
 
 - B24. bug: in subagent blue lane, can't scroll horizontally to read full line (screenshot on desktop 8/17 ~00:43). Bundles into whichever brief touches the lane UI.
 
-### Cluster 2 — background agents / daemon (fix order B13 → B12 → B25)
+### Lane: background agents / daemon (fix order B13 → B12 → B25)
 
 - B13. Runner errors are swallowed end to end — the user gets a status color and nothing else (found while diagnosing B12, 2026-08-15). Two gaps compound: `setStatus('error', String(error))` in `packages/daemon/src/runners/claude-sdk.ts` passes the real error text as the detail argument, but the server's `onStatus` handler in `attach()` (`packages/daemon/src/server.ts`) is declared `(status) =>` and drops it — never logged, never broadcast, never shown; and the extension spawns the daemon with `stdio: 'ignore'` (`packages/extension/src/daemon-client.ts`), so even the runner's own `console.error` paths go nowhere. This is why B12 showed no error in the extension host or devtools despite the CLI printing a perfectly good one-line explanation. Candidate fixes, independent: plumb the detail through `onStatus` into the status broadcast (so the tooltip/panel can show it) and into a log; give the daemon a real log file instead of ignored stdio.
 
@@ -42,7 +56,7 @@ Sequenced with Alex 2026-08-17 into the clusters below (IDs B22-B42 assigned the
 
 - B25. bug: turn status was slow to update to "running" w a claude session. Characterize once B13's daemon log exists rather than guessing now.
 
-### Cluster 3 — sidebar polish (briefs A → B → C; the sidebar webview is merged, fc12c1a, and live-verified by Alex — no gate)
+### Lane: sidebar polish (briefs A → B → C; the sidebar webview is merged, fc12c1a, and live-verified by Alex — no gate)
 
 Brief A — mechanical review leftovers and small affordances:
 
@@ -74,13 +88,13 @@ Brief C — visual legibility (amend `sidebar-visual-spec.md` first, then code):
 
 - B35. :ux: sidebar: green "done" looks too much like "unread". I think we need to keep our own read/unread status of session. Sequenced as a color-only fix in Brief C; the read/unread feature itself is B36.
 
-### Cluster 4 — standalone quick wins (order B18 → B15)
+### Lane: standalone quick wins (order B18 → B15)
 
 - B18. Meta records render as ordinary user messages in the session view (Alex, dogfooding 2026-08-16: saw `[Image: original 2704x1756, displayed at 2000x1299. Multiply coordinates by 1.35 to map to original image.]` appear as a user message in the transcript). Root cause confirmed by inspection of this session's own transcript, do not re-derive: Claude Code writes these as `type: "user"`, `message.role: "user"`, `isMeta: true`, with `message.content` a plain string rather than a block array. `packages/transcript/src/store.ts` already handles the family correctly — `isUserTurn` (around line 189) returns false for `isSidechain === true || isCompactSummary === true || isMeta === true`, and the comment above it enumerates the whole family: local command caveat, command stdout, hook feedback, interrupt markers. But `packages/transcript/src/reduce.ts`, which builds the ChatItems the panel actually renders, checks only `isCompactSummary` (around line 378) and never `isMeta` — so turn counting excludes meta records while turn rendering includes them. `isMeta` is declared on the raw line type at `packages/transcript/src/raw.ts:112`, so the field is known to the parser; only the reducer ignores it. Blast radius is the whole meta family, not just image dimension notes — the same shape carries `<local-command-caveat>` blocks, skill base-directory preambles, and hook feedback; this session's transcript held two image-metadata records and one local-command-caveat record, all `isMeta: true`. Candidate fix, one line: have `reduce.ts` honor `isMeta` the way `store.ts` does, with fixture coverage — existing fixtures already contain `isMeta: true` records (`packages/transcript/test/fixtures/forked.jsonl`, `subagents.jsonl`), so the corpus for a test exists. Fix was offered to Alex but not yet made. `packages/transcript` is untouched by the in-flight sidebar work, so this can be fixed on a separate branch.
 
 - B15. bug: notification for AskUserQuestion comes up as accept/deny to run the tool--but click accept actually dismisses the tool without answering.
 
-### Unscheduled, kept as separate items per Alex
+## Later (unscheduled, kept as separate items per Alex)
 
 - B36. enh: per-session read/unread status owned by vsagent — the real fix behind B35's complaint. Kept separate from B37/B38 per Alex 2026-08-17 rather than scoped as one per-session-state feature.
 - B37. :enh: archive sessions
@@ -90,19 +104,9 @@ Brief C — visual legibility (amend `sidebar-visual-spec.md` first, then code):
 - B41. need to be able to explicitly send messages to subagents to be inserted before next turn (this is an enhancement, not core)
 - B42. enh: ability to edit plan in vscode
 
-## M2 — done and merged to main
+## Open bugs, not yet sequenced (found dogfooding 2026-08-14/15)
 
-Items 1-9 (file-history diff viewer, new-session UI, permission-mode switching, worktree support, fork-from-message, setModel + context meter, settings inspector, pagination, daemon version skew) and the full D-series (D1-D17 plus `Session.costUsd` and `dontAsk`/`auto` modes) are all built, adversarially reviewed, merged to main, and in the dogfood build Alex has been running since 2026-08-14. The per-item build detail that used to live here was pruned 2026-08-17; durable measurements moved to `../knowledgeBase/reference/claude-store-facts.md` ("Measured facts from the D-series builds"); implementation history is in git (`git log` on main, batches landed 2026-08-10 through 2026-08-13). Remaining defects found by dogfooding are tracked as B-numbered items in Triage and the section below.
-
-Still-open follow-ups from that work, not yet scheduled:
-
-- Worktree support: `worktree.baseRef` setting unhandled (creates always branch from current HEAD); the per-project worktree preference is keyed by exact cwd rather than repo root, so subdirectory cwds of one repo don't share it.
-- Pagination (item 8), KNOWN BUG deferred per Alex 2026-08-12: EDH showed no pagination — entire transcripts load. Pagination only engages above `FULL_LOAD_LIMIT_BYTES` (8MB, feed.ts) and typical transcripts sit under it, so the gate — not the paging machinery — decides; the earlier-cursor path may have a defect masked by the gate. Performance acceptable for now. When picked up: reproduce with a >8MB transcript (or drop `VSAGENT_FULL_LOAD_LIMIT_BYTES`) to separate gate from machinery before changing anything.
-- Message queue (D15) is not persisted — panel close, window reload, or extension-host restart loses queued text.
-- Forked sessions start without file-history, so inherited diff buttons find no backups.
-- Lesson kept from B3 (a "missing mode" report that was really a stale extension build): a stale build shows a mode list silently predating the protocol, with no version cue to the user.
-
-### Bugs / gaps (found dogfooding, open)
+These predate the 2026-08-17 sequencing round and were left out of it, except that B4, B6, and B10 are subjects of design pass DP1 above.
 
 - B4. Task rows vanish from the tree when a session detaches (Alex, dogfooding 2026-08-14: "i restarted the edh ... i can't expand this session anymore in the tree"). Diagnosed: a session row only gets a chevron when the daemon reports tasks, and the daemon populates those purely from live runner state, so detaching withdraws the affordance and every task with it. The runs are still on disk as subagent sidecars, which `sessions.subagentTranscript` already reads. D6 deliberately chose no-chevron over an empty expansion, which is right for a session with no tasks but conflates "unknown" with "none". Open decision: whether cold task rows become full openable rows or a lighter historical treatment, given a settled task has no live metrics.
 
@@ -123,6 +127,19 @@ Still-open follow-ups from that work, not yet scheduled:
   Recommended fix (not applied): in `activeLeaf`, walk parents from `lastRecordUuid`; if `markedLeaf` lies on that path the marker is merely stale, so return `lastRecordUuid`. Fall back to `markedLeaf` only when the walk does not reach it, which is the rewind/fork case the marker exists to disambiguate. A few lines, and it leaves branch selection intact.
 
   Not merged with B5 (composer send lag): composer appends bypass the tree entirely via `drainOnce`, so B5 has a different path and stays a separate item until someone tests the link.
+
+
+## M2 — done and merged to main
+
+Items 1-9 (file-history diff viewer, new-session UI, permission-mode switching, worktree support, fork-from-message, setModel + context meter, settings inspector, pagination, daemon version skew) and the full D-series (D1-D17 plus `Session.costUsd` and `dontAsk`/`auto` modes) are all built, adversarially reviewed, merged to main, and in the dogfood build Alex has been running since 2026-08-14. The per-item build detail that used to live here was pruned 2026-08-17; durable measurements moved to `../knowledgeBase/reference/claude-store-facts.md` ("Measured facts from the D-series builds"); implementation history is in git (`git log` on main, batches landed 2026-08-10 through 2026-08-13). Remaining defects found by dogfooding are tracked as B-numbered items in Triage and the section below.
+
+Still-open follow-ups from that work, not yet scheduled:
+
+- Worktree support: `worktree.baseRef` setting unhandled (creates always branch from current HEAD); the per-project worktree preference is keyed by exact cwd rather than repo root, so subdirectory cwds of one repo don't share it.
+- Pagination (item 8), KNOWN BUG deferred per Alex 2026-08-12: EDH showed no pagination — entire transcripts load. Pagination only engages above `FULL_LOAD_LIMIT_BYTES` (8MB, feed.ts) and typical transcripts sit under it, so the gate — not the paging machinery — decides; the earlier-cursor path may have a defect masked by the gate. Performance acceptable for now. When picked up: reproduce with a >8MB transcript (or drop `VSAGENT_FULL_LOAD_LIMIT_BYTES`) to separate gate from machinery before changing anything.
+- Message queue (D15) is not persisted — panel close, window reload, or extension-host restart loses queued text.
+- Forked sessions start without file-history, so inherited diff buttons find no backups.
+- Lesson kept from B3 (a "missing mode" report that was really a stale extension build): a stale build shows a mode list silently predating the protocol, with no version cue to the user.
 
 ### Agent Hub design series — done
 
