@@ -451,6 +451,13 @@ describe('ChainReducer.attachSubagent (sidecars seen after the fold)', () => {
 
   it('upgrades a plain tool row into a subagent item in place', () => {
     const reducer = new ChainReducer();
+    reducer.feed(
+      record({
+        type: 'assistant',
+        uuid: 'a0',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'delegating' }] },
+      }),
+    );
     reducer.feed(agentCall('t1'));
     reducer.feed(
       record({
@@ -462,7 +469,7 @@ describe('ChainReducer.attachSubagent (sidecars seen after the fold)', () => {
         },
       }),
     );
-    expect(reducer.items[0]?.kind).toBe('tool');
+    expect(reducer.items[1]?.kind).toBe('tool');
 
     const replacements = reducer.attachSubagent('t1', source({ agentId: 'sidecar-9' }));
     expect(replacements).toHaveLength(1);
@@ -475,7 +482,32 @@ describe('ChainReducer.attachSubagent (sidecars seen after the fold)', () => {
     expect(item.status).toBe('ok');
     expect(item.agentType).toBe('Explore');
     expect(item.items).toHaveLength(1);
-    // Spliced at the same index; the tool row it replaced is gone.
+    // Spliced at the same index, behind the untouched text item; the tool row
+    // it replaced is gone.
+    expect(reducer.items).toHaveLength(2);
+    expect(reducer.items[0]?.kind).toBe('assistant-text');
+    expect(reducer.items[1]).toBe(item);
+  });
+
+  it('refreshes an item it previously upgraded, as the sidecar keeps growing', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(agentCall('t1'));
+    expect(reducer.attachSubagent('t1', source())).toHaveLength(1);
+
+    const grown = source({
+      agentId: 'sidecar-9',
+      items: [
+        { kind: 'assistant-text', id: 's:0', text: 'found it' },
+        { kind: 'assistant-text', id: 's:1', text: 'and more' },
+      ],
+    });
+    const replacements = reducer.attachSubagent('t1', grown);
+    expect(replacements).toHaveLength(1);
+    const item = replacements[0];
+    expect(item?.kind).toBe('subagent');
+    if (item?.kind !== 'subagent') return;
+    expect(item.items).toHaveLength(2);
+    expect(item.agentId).toBe('sidecar-9');
     expect(reducer.items).toHaveLength(1);
     expect(reducer.items[0]).toBe(item);
   });
