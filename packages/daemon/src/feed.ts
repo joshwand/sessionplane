@@ -11,18 +11,30 @@ import {
   activeChain,
   buildTree,
   isRecordLine,
-  loadSubagents,
+  listSidecars,
+  loadSidecarItems,
   parseLine,
   readTailWindow,
   snapWindowToTurnStart,
   streamParsedLines,
+  subagentsDirFor,
   watchPath,
   type ParsedLine,
+  type SidecarRef,
   type SubagentSource,
 } from '@vsagent/transcript';
 
 const FULL_LOAD_LIMIT_BYTES = 8 * 1024 * 1024;
 export const TAIL_SNAPSHOT_LINES = 500;
+
+/**
+ * How long sidecar-directory events are coalesced before the feed re-reads
+ * them. Deliberately much coarser than the transcript watcher's debounce: a
+ * running subagent appends to its sidecar on every tool call, and a lane
+ * summary is worth a second of latency to avoid re-reducing that sidecar
+ * once per append.
+ */
+export const SIDECAR_REFRESH_DEBOUNCE_MS = 1000;
 
 /** Positive-integer env override, for tests that force windowed read paths. */
 export function envInt(name: string): number | undefined {
@@ -37,6 +49,8 @@ export interface SessionFeedOptions {
   fullLoadLimitBytes?: number;
   /** Minimum line count of a tail-window snapshot. */
   tailSnapshotLines?: number;
+  /** Coalescing window for sidecar-directory events, ms. */
+  sidecarDebounceMs?: number;
 }
 
 export interface FeedEvents {
@@ -48,11 +62,18 @@ export class SessionFeed {
   private reducer: ChainReducer | undefined;
   private reader: JsonlTailReader | undefined;
   private stopWatching: (() => void) | undefined;
+  private stopWatchingSidecars: (() => void) | undefined;
   private draining = false;
   private drainQueued = false;
+  private refreshingSidecars = false;
+  private sidecarRefreshQueued = false;
+  private sidecarDebounceTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Per-sidecar signature of the last read: jsonl size, mtime, meta presence. */
+  private readonly sidecarFingerprints = new Map<string, string>();
   private readonly listeners = new Set<FeedEvents>();
   private readonly fullLoadLimitBytes: number;
   private readonly tailSnapshotLines: number;
+  private readonly sidecarDebounceMs: number;
   /** Reduced subagent conversations, cached for backward paging. */
   private subagents: Map<string, SubagentSource> | undefined;
   /** Byte offset where the tail-window snapshot begins; undefined when fully loaded. */
@@ -66,6 +87,7 @@ export class SessionFeed {
       options.fullLoadLimitBytes ?? envInt('VSAGENT_FULL_LOAD_LIMIT_BYTES') ?? FULL_LOAD_LIMIT_BYTES;
     this.tailSnapshotLines =
       options.tailSnapshotLines ?? envInt('VSAGENT_TAIL_SNAPSHOT_LINES') ?? TAIL_SNAPSHOT_LINES;
+    this.sidecarDebounceMs = options.sidecarDebounceMs ?? SIDECAR_REFRESH_DEBOUNCE_MS;
   }
 
   get listenerCount(): number {
@@ -102,8 +124,11 @@ export class SessionFeed {
   async start(): Promise<ChatItem[]> {
     if (this.reducer !== undefined) return this.reducer.items;
 
-    const subagents = await loadSubagents(this.transcriptPath);
+    // The map is the feed's live cache as well as the reducer's input: the
+    // sidecar watcher keeps mutating it for the rest of the feed's life.
+    const subagents = new Map<string, SubagentSource>();
     this.subagents = subagents;
+    await this.reloadChangedSidecars();
     const reducer = new ChainReducer({ subagents });
 
     let fileSize = 0;
@@ -143,7 +168,118 @@ export class SessionFeed {
     this.reducer = reducer;
     this.reader = new JsonlTailReader(this.transcriptPath, tailOffset);
     this.stopWatching = watchPath(this.transcriptPath, () => void this.drain());
+    // One watch plus poll for the sidecar directory, per subscribed feed. The
+    // directory may not exist yet (a session that never delegated); watchPath's
+    // poll fallback picks it up the moment the CLI creates it, at the cost of
+    // one failing stat per poll tick. The coalescing window lives here rather
+    // than in watchPath so it can be driven deterministically.
+    this.stopWatchingSidecars = watchPath(
+      subagentsDirFor(this.transcriptPath),
+      () => this.notifySidecarChange(),
+      { debounceMs: 0 },
+    );
     return reducer.items;
+  }
+
+  /**
+   * Something happened in the sidecar directory. Bursts collapse into one
+   * refresh at the end of the debounce window; this is also the hook a test
+   * drives instead of waiting on fs.watch.
+   */
+  notifySidecarChange(): void {
+    if (this.sidecarDebounceTimer !== undefined) clearTimeout(this.sidecarDebounceTimer);
+    this.sidecarDebounceTimer = setTimeout(() => {
+      this.sidecarDebounceTimer = undefined;
+      void this.refreshSidecars();
+    }, this.sidecarDebounceMs);
+    this.sidecarDebounceTimer.unref?.();
+  }
+
+  /**
+   * Re-read the sidecar directory and push whatever changed into the reducer.
+   * Serialized like drain: a refresh arriving mid-refresh queues one more pass
+   * rather than interleaving reads.
+   */
+  async refreshSidecars(): Promise<void> {
+    if (this.refreshingSidecars) {
+      this.sidecarRefreshQueued = true;
+      return;
+    }
+    this.refreshingSidecars = true;
+    try {
+      do {
+        this.sidecarRefreshQueued = false;
+        await this.reloadChangedSidecars();
+      } while (this.sidecarRefreshQueued);
+    } finally {
+      this.refreshingSidecars = false;
+    }
+  }
+
+  /**
+   * Signature of a sidecar as it stands on disk. Meta presence is part of it
+   * because a sidecar's .meta.json — which carries the spawning toolUseId —
+   * is often written after the conversation has already started.
+   */
+  private async fingerprint(ref: SidecarRef): Promise<string> {
+    let size = -1;
+    let mtimeMs = -1;
+    try {
+      const s = await stat(ref.jsonlPath);
+      size = s.size;
+      mtimeMs = s.mtimeMs;
+    } catch {
+      // Vanished between readdir and stat: a fingerprint of its absence.
+    }
+    return `${size}:${mtimeMs}:${ref.metaPath === undefined ? 0 : 1}`;
+  }
+
+  /**
+   * Diff the sidecars on disk against the fingerprints from the last read and
+   * reload only what changed. Before the reducer exists this just fills the
+   * map the snapshot will be reduced against; afterwards each reload goes
+   * through attachSubagent, whose returned items are emitted as replacements.
+   */
+  private async reloadChangedSidecars(): Promise<void> {
+    const subagents = this.subagents;
+    if (subagents === undefined) return;
+
+    const refs = await listSidecars(this.transcriptPath);
+    const seen = new Set<string>();
+    for (const ref of refs) {
+      seen.add(ref.agentId);
+      const signature = await this.fingerprint(ref);
+      if (this.sidecarFingerprints.get(ref.agentId) === signature) continue;
+      this.sidecarFingerprints.set(ref.agentId, signature);
+      // No toolUseId means no Agent call in the main transcript to stitch onto.
+      // The fingerprint is still recorded, so the reload happens once its
+      // metadata lands rather than on every event until then.
+      if (ref.toolUseId === undefined) continue;
+
+      const source: SubagentSource = {
+        toolUseId: ref.toolUseId,
+        agentId: ref.agentId,
+        agentType: ref.agentType ?? 'agent',
+        description: ref.description ?? '',
+        items: await loadSidecarItems(ref),
+      };
+      if (ref.model !== undefined) source.model = ref.model;
+
+      const reducer = this.reducer;
+      if (reducer === undefined) {
+        subagents.set(ref.toolUseId, source);
+        continue;
+      }
+      for (const item of reducer.attachSubagent(ref.toolUseId, source)) {
+        for (const l of this.listeners) l.onReplace(item);
+      }
+    }
+
+    // A sidecar that disappeared leaves its rendered lane alone; only the
+    // fingerprint goes, so a file returning under the same name is re-read.
+    for (const agentId of [...this.sidecarFingerprints.keys()]) {
+      if (!seen.has(agentId)) this.sidecarFingerprints.delete(agentId);
+    }
   }
 
   subscribe(events: FeedEvents): () => void {
@@ -198,6 +334,13 @@ export class SessionFeed {
   dispose(): void {
     this.stopWatching?.();
     this.stopWatching = undefined;
+    this.stopWatchingSidecars?.();
+    this.stopWatchingSidecars = undefined;
+    if (this.sidecarDebounceTimer !== undefined) {
+      clearTimeout(this.sidecarDebounceTimer);
+      this.sidecarDebounceTimer = undefined;
+    }
+    this.sidecarFingerprints.clear();
     this.listeners.clear();
     this.reducer = undefined;
     this.reader = undefined;
