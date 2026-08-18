@@ -19,3 +19,22 @@
 - Daemon spawned by the extension has `stdio: 'ignore'` — daemon-side errors are invisible; the vsagent output channel logs client-side connection state.
 - The live tests leave tiny throwaway sessions under temp-dir project folders in `~/.claude/projects`; harmless.
 - Screenshots of Alex's screen only capture the active Space; visual verification of VS Code windows needs Alex.
+
+**Environment traps (each cost real time at least once):**
+
+- node and pnpm come from asdf shims and are not on the default PATH. Every shell must
+  start with `export PATH="$HOME/.asdf/shims:$PATH"` or neither resolves.
+- `@vscode/vsce`'s `.vscodeignore` parser is not gitignore-ordered: it splits lines into
+  an ignore list and a negate list, and negate always wins regardless of line order, so
+  a subset cannot be re-excluded after a directory-wide `!`. `packages/extension/.vscodeignore`
+  is a strict allowlist, so any new build output must be admitted explicitly. Asserting
+  against the dist directory does not prove a file ships — assert against `vsce ls`,
+  which is how a two-year-latent blank-sidebar defect was finally caught.
+- jsdom cannot verify accessible names: testing-library's dom-accessibility-api computes
+  a different, cleaner name than Chromium does, so name-pollution defects pass in vitest
+  and fail for real users. Verify those in headless Chromium. jsdom also matches no
+  pseudo-classes, so `:hover`/`:focus` rules and computed lengths such as `1lh` cannot
+  be asserted and need a live check.
+- The CLI reports hitting the "monthly spend limit" even when the binding constraint is
+  the 5-hour or weekly window. The settings link it offers is usually not the right
+  action; waiting for the window to roll over is.
