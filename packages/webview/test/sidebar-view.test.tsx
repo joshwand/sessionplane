@@ -34,6 +34,18 @@ afterEach(() => {
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 
+/**
+ * One clock reading for every fixture built off the default activity time.
+ *
+ * Reading the clock per session made two sessions built back to back differ by
+ * whatever millisecond fell between the two calls, and the list sorts on that
+ * time: whenever the tick landed mid-fixture the rows came out in the other
+ * order and the tests that read positions off them failed. A single reading
+ * ties them, and a stable sort then leaves the rows in the order the fixture
+ * wrote them.
+ */
+const FIXTURE_NOW = Date.now();
+
 function session(sessionId: string, overrides: Partial<Session> = {}): Session {
   return {
     sessionId,
@@ -41,7 +53,7 @@ function session(sessionId: string, overrides: Partial<Session> = {}): Session {
     title: `session ${sessionId}`,
     status: 'running',
     liveness: 'live',
-    lastActivityAt: new Date(Date.now() - 3 * DAY_MS).toISOString(),
+    lastActivityAt: new Date(FIXTURE_NOW - 3 * DAY_MS).toISOString(),
     transcriptPath: `/transcripts/${sessionId}.jsonl`,
     ...overrides,
   };
@@ -301,7 +313,7 @@ describe('Sidebar group rows', () => {
           turnCount: 1,
           assistantTurnCount: 1,
           diffStat: { added: 0, removed: 0, files: 0 },
-          lastActivityAt: new Date(Date.now() - 4 * DAY_MS).toISOString(),
+          lastActivityAt: new Date(FIXTURE_NOW - 4 * DAY_MS).toISOString(),
         }),
       ],
     });
@@ -566,7 +578,7 @@ describe('sidebar stylesheet', () => {
         session('a'),
         session('b', {
           project: { rootPath: '/repos/beta', name: 'beta' },
-          lastActivityAt: new Date(Date.now() - 4 * DAY_MS).toISOString(),
+          lastActivityAt: new Date(FIXTURE_NOW - 4 * DAY_MS).toISOString(),
         }),
         // Auto-archived, so a second group row closes the list.
         session('stale', {
@@ -574,7 +586,7 @@ describe('sidebar stylesheet', () => {
           turnCount: 1,
           assistantTurnCount: 1,
           diffStat: { added: 0, removed: 0, files: 0 },
-          lastActivityAt: new Date(Date.now() - 5 * DAY_MS).toISOString(),
+          lastActivityAt: new Date(FIXTURE_NOW - 5 * DAY_MS).toISOString(),
         }),
       ],
     });
@@ -1217,7 +1229,7 @@ describe('Sidebar native context menus', () => {
           turnCount: 1,
           assistantTurnCount: 1,
           diffStat: { added: 0, removed: 0, files: 0 },
-          lastActivityAt: new Date(Date.now() - 4 * DAY_MS).toISOString(),
+          lastActivityAt: new Date(FIXTURE_NOW - 4 * DAY_MS).toISOString(),
         }),
       ],
     });
