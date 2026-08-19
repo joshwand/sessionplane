@@ -516,13 +516,22 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   const task = findTask(item, delegation.tasks);
   const fetched = findTranscript(item, delegation.transcripts);
   const fetchedReady = fetched?.status === 'ready' ? fetched : undefined;
-  const stats = delegationStats(item, task, fetchedReady?.summary);
-  const summary = fetchedReady?.summary ?? item.summary ?? summarizeItems(item.items);
+  // A lane that carries its own chain is reading the same sidecar the fetch
+  // would, and the daemon's watcher reloads it as that file grows. The fetch
+  // is one snapshot of it, so preferring the snapshot pinned the lane to the
+  // moment the transcript was opened and no later record ever appeared —
+  // which is what made opening the transcript of a running subagent the one
+  // action that stopped it from updating. Here the item wins; the fetch is
+  // left to serve the standalone reader and a lane with nothing loaded.
+  const ownChain = item.items.length > 0;
+  const fromFetch = ownChain ? undefined : fetchedReady;
+  const stats = delegationStats(item, task, fromFetch?.summary);
+  const summary = fromFetch?.summary ?? item.summary ?? summarizeItems(item.items);
   const metrics = formatChainSummary(summary);
   const lead = item.description.length > 0 ? item.description : item.agentType;
   const running = task?.state === 'running';
   const stopError = task === undefined ? undefined : delegation.taskErrors?.[task.taskId];
-  const children = fetchedReady?.items ?? item.items;
+  const children = fromFetch?.items ?? item.items;
   const openTodos = useMemo(() => openTodoIds(children), [children]);
   // Two different truncations can apply to one panel, and they are different
   // facts: the daemon's says the payload itself is missing the beginning of
@@ -539,7 +548,11 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   // through the Agent call's result text when no sidecar metadata named an
   // agentId, which is about a third of them.
   const ref = transcriptRef(item);
-  const addressable = ref.agentId !== undefined || ref.toolUseId !== undefined;
+  // A lane already drawing its own chain has nothing to fetch: the sidecar is
+  // what it is drawing, and it is fresher than a fetch would be. Offering the
+  // button there would be offering a control that changes nothing.
+  const addressable =
+    !ownChain && (ref.agentId !== undefined || ref.toolUseId !== undefined);
 
   const stopPending = stopAttempt > 0 && stopError === undefined;
   const stopStalled = stopPending && stalledAttempt === stopAttempt;

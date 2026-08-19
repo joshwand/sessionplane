@@ -278,6 +278,35 @@ describe('subagent stat strip', () => {
     expect(delegationStats(item, undefined).source).toBe('cold');
     expect(delegationStats(item, liveTask).source).toBe('live');
   });
+
+  // A row derived from a sidecar matches the same item a runner's row would,
+  // and carries no numbers. Reading it as the live source blanked the strip
+  // of the steps and elapsed time the chain summary had, and then explained
+  // the blank as a live reading.
+  it('keeps the chain summary when the matching task row reports no numbers', () => {
+    const item = subagent({
+      agentId: 'agent-1',
+      summary: { stepCount: 11, toolNames: ['grep'], elapsedMs: 14_000, status: 'ok' },
+    }) as Extract<ChatItem, { kind: 'subagent' }>;
+    const cold: TaskSummary = {
+      taskId: 'agent-1',
+      kind: 'subagent',
+      label: 'Explored the transcript protocol',
+      state: 'closed',
+      origin: 'transcript',
+    };
+    expect(delegationStats(item, cold)).toEqual({ source: 'cold', steps: 11, elapsedMs: 14_000 });
+    // Promoting the same row to running says the subagent is still working;
+    // it does not give the row numbers it never had.
+    expect(delegationStats(item, { ...cold, state: 'running' })).toEqual({
+      source: 'cold',
+      steps: 11,
+      elapsedMs: 14_000,
+    });
+    // A runner row with nothing reported yet is in the same position.
+    const { origin: _origin, ...unreported } = cold;
+    expect(delegationStats(item, unreported).source).toBe('cold');
+  });
 });
 
 describe('subagent controls', () => {

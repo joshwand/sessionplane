@@ -3,7 +3,7 @@
 // expanded subagent panel exchanges.
 
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { ChatItem, Session } from '@vsagent/protocol';
 
@@ -149,6 +149,46 @@ describe('delegation in the transcript', () => {
     expect(container.querySelector('.subagent-scroll')?.textContent).toContain(
       'resolved by tool use id',
     );
+  });
+
+  // Opening the transcript of a running subagent used to be the one action
+  // that stopped it from updating: the fetched copy won over the item, and
+  // nothing ever invalidated it, so the lane stayed at the moment it was
+  // read while the daemon's watcher kept delivering fresher chains.
+  it('draws the lane the watcher refreshes, not a snapshot read once', () => {
+    const lane = (texts: string[]): ChatItem => ({
+      kind: 'subagent',
+      id: 'toolu_live',
+      agentId: 'agent-live',
+      agentType: 'Explore',
+      description: 'watch it work',
+      status: 'pending',
+      items: texts.map((text, index) => ({
+        kind: 'assistant-text' as const,
+        id: `a${index}`,
+        text,
+      })),
+    });
+    const { container } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [lane(['first step'])] });
+    const body = (): string => container.querySelector('.subagent-scroll')?.textContent ?? '';
+    expect(body()).toContain('first step');
+    // The lane is already drawing the sidecar, so there is nothing to fetch.
+    expect(container.querySelector('.delegation-control.open-transcript')).toBeNull();
+
+    // A transcript read for this agent by any other route must not take the
+    // body over — it is the same file, read once, and the lane's is fresher.
+    dispatch({
+      type: 'subagentTranscript',
+      agentId: 'agent-live',
+      items: [{ kind: 'assistant-text', id: 'stale', text: 'the snapshot' }],
+      summary: { stepCount: 1, toolNames: [], status: 'ok' },
+    });
+    expect(body()).toContain('first step');
+    expect(body()).not.toContain('the snapshot');
+
+    dispatch({ type: 'replace', item: lane(['first step', 'second step']) });
+    expect(body()).toContain('second step');
   });
 
   it('cancels a live subagent by its task id and reports a refusal', () => {
@@ -319,6 +359,76 @@ describe('the read-only subagent reader', () => {
     if (close === null) throw new Error('no close control on the reader');
     fireEvent.click(close);
     expect(container.querySelector(READER)).toBeNull();
+  });
+
+  // The reader holds one answer to one RPC and nothing pushes sidecar
+  // records at it, so a run that is still going has to be asked about again.
+  const runningReader = (state: 'running' | 'closed'): Session => ({
+    ...session,
+    tasks: [
+      {
+        taskId: 'agent-9',
+        kind: 'subagent',
+        label: 'map the store',
+        state,
+        origin: 'transcript',
+      },
+    ],
+  });
+
+  it('re-reads the sidecar while the run behind it is still going', () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<App />);
+      dispatch({ type: 'snapshot', session: runningReader('running'), items: [] });
+      dispatch({ type: 'showSubagent', label: 'map the store', agentId: 'agent-9' });
+      expect(container.querySelector('.subagent-reader-note')?.textContent).toContain(
+        'still working',
+      );
+      posted.length = 0;
+      act(() => {
+        vi.advanceTimersByTime(9_000);
+      });
+      const asks = posted.filter((m) => m.type === 'loadSubagentTranscript');
+      expect(asks.length).toBeGreaterThanOrEqual(2);
+      expect(asks[0]).toEqual({ type: 'loadSubagentTranscript', agentId: 'agent-9' });
+      // A re-read must not blank the reader back to its loading line.
+      expect(container.querySelector('.subagent-reader-status')?.textContent).not.toBe(undefined);
+
+      // The run ends: the transcript is final and nothing is asked again.
+      dispatch({ type: 'session', session: runningReader('closed') });
+      posted.length = 0;
+      act(() => {
+        vi.advanceTimersByTime(9_000);
+      });
+      expect(posted.filter((m) => m.type === 'loadSubagentTranscript')).toHaveLength(0);
+      expect(container.querySelector('.subagent-reader-note')?.textContent).toContain(
+        'finished subagent run',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops re-reading when the reader closes', () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<App />);
+      dispatch({ type: 'snapshot', session: runningReader('running'), items: [] });
+      dispatch({ type: 'showSubagent', label: 'map the store', agentId: 'agent-9' });
+      const close = container.querySelector<HTMLButtonElement>('.subagent-reader-close');
+      if (close === null) throw new Error('no close control on the reader');
+      act(() => {
+        fireEvent.click(close);
+      });
+      posted.length = 0;
+      act(() => {
+        vi.advanceTimersByTime(9_000);
+      });
+      expect(posted.filter((m) => m.type === 'loadSubagentTranscript')).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reuses a transcript an inline panel already read instead of refetching', () => {
