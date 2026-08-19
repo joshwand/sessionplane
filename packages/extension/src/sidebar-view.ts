@@ -400,6 +400,35 @@ export function resolveRowSession(
   return session;
 }
 
+/**
+ * The folder a row stands for, for the commands that act on a directory rather
+ * than on a session: reveal it in the OS file manager, open it in a window of
+ * its own.
+ *
+ * A project row names its folder outright. A session row names a session, and
+ * the folder it is working in is its worktree when it has one — that is the
+ * checkout its edits are landing in, and it is the answer a "reveal worktree"
+ * has to give — falling back to the project the session belongs to.
+ */
+export function rowFolderPath(
+  view: Pick<SidebarViewProvider, 'getSession'>,
+  argument: unknown,
+): string | undefined {
+  const { projectPath } = rowCommandTarget(argument);
+  if (projectPath !== undefined) return projectPath;
+  const session = resolveRowSession(view, argument);
+  if (session === undefined) return undefined;
+  const folder = session.worktreePath ?? session.project.rootPath;
+  if (folder === undefined || folder === '') {
+    void vscode.window.showWarningMessage(NO_FOLDER_MESSAGE);
+    return undefined;
+  }
+  return folder;
+}
+
+/** What a folder command says when the row it was invoked on names no folder. */
+export const NO_FOLDER_MESSAGE = 'vsagent: that row has no folder on disk';
+
 /** Absolute paths of the open workspace folders. */
 export function workspaceRoots(): string[] {
   return (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);

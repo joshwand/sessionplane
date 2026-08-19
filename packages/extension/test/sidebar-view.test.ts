@@ -16,12 +16,14 @@ import { commands, window, workspace } from '../test/vscode-stub.js';
 import {
   CONNECTING_STATUS,
   SCOPE_STATE_KEY,
+  NO_FOLDER_MESSAGE,
   SESSION_GONE_MESSAGE,
   SIDEBAR_FOCUS_COMMAND,
   SidebarViewProvider,
   createVisibilityCatchUp,
   resolveRowSession,
   rowCommandTarget,
+  rowFolderPath,
   type SubagentRef,
 } from '../src/sidebar-view.js';
 import { WEBVIEW_DIST_DIR, webviewHtml } from '../src/webview-html.js';
@@ -739,6 +741,52 @@ describe('resolveRowSession', () => {
   });
 });
 
+describe('rowFolderPath', () => {
+  beforeEach(() => {
+    window.warnings.length = 0;
+  });
+
+  function view(sessions: Session[]) {
+    return { getSession: (id: string) => sessions.find((s) => s.sessionId === id) };
+  }
+
+  it('takes a project row at its word', () => {
+    expect(
+      rowFolderPath(view([]), { webviewSection: 'vsagentProject', projectPath: '/repos/alpha' }),
+    ).toBe('/repos/alpha');
+    expect(window.warnings).toEqual([]);
+  });
+
+  it('answers a worktree session with its checkout, not with the project', () => {
+    // The worktree is where that session's edits are landing, which is what a
+    // reveal from its row has to show.
+    const sessions = [
+      session('a', {
+        project: { rootPath: '/repos/alpha', name: 'alpha' },
+        worktreePath: '/repos/alpha/.claude/worktrees/wt-x',
+      }),
+    ];
+    expect(rowFolderPath(view(sessions), { sessionId: 'a' })).toBe(
+      '/repos/alpha/.claude/worktrees/wt-x',
+    );
+  });
+
+  it('falls back to the project a plain session belongs to', () => {
+    const sessions = [session('a', { project: { rootPath: '/repos/alpha', name: 'alpha' } })];
+    expect(rowFolderPath(view(sessions), { sessionId: 'a' })).toBe('/repos/alpha');
+  });
+
+  it('says so rather than guessing when the row names no folder', () => {
+    expect(rowFolderPath(view([]), { sessionId: 'gone' })).toBeUndefined();
+    expect(window.warnings).toEqual([SESSION_GONE_MESSAGE]);
+
+    window.warnings.length = 0;
+    const sessions = [session('a', { project: { rootPath: '', name: '' } })];
+    expect(rowFolderPath(view(sessions), { sessionId: 'a' })).toBeUndefined();
+    expect(window.warnings).toEqual([NO_FOLDER_MESSAGE]);
+  });
+});
+
 // The native context menus themselves cannot be exercised outside the
 // extension host, so what is checked here is the wiring either side of them:
 // every command a menu names exists, and the sections the when-clauses match
@@ -776,6 +824,24 @@ describe('the webview/context menu contributions', () => {
   it('offers the worktree commands only where there is a worktree', () => {
     for (const command of ['vsagent.worktreeMerge', 'vsagent.worktreeRemove']) {
       expect(menu.find((item) => item.command === command)?.when).toContain('vsagentWorktree');
+    }
+  });
+
+  it('offers the folder commands on both kinds of row', () => {
+    // A project row and a session row both stand for a directory, and both are
+    // places the user reaches for Finder or a second window from.
+    for (const command of ['vsagent.revealInFinder', 'vsagent.openInNewWindow']) {
+      const sections = menu
+        .filter((item) => item.command === command)
+        .map((item) => /webviewSection == '([^']+)'/.exec(item.when)?.[1]);
+      expect(new Set(sections), command).toEqual(new Set(['vsagentSession', 'vsagentProject']));
+    }
+  });
+
+  it('keeps the folder commands out of the palette, where they would name nothing', () => {
+    const palette = manifest.contributes.menus.commandPalette;
+    for (const command of ['vsagent.revealInFinder', 'vsagent.openInNewWindow']) {
+      expect(palette.find((item) => item.command === command)?.when, command).toBe('false');
     }
   });
 

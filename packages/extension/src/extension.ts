@@ -15,6 +15,7 @@ import {
   SidebarViewProvider,
   resolveRowSession,
   rowCommandTarget,
+  rowFolderPath,
 } from './sidebar-view.js';
 import { stopTaskFailureMessage } from './task-errors.js';
 
@@ -23,6 +24,15 @@ const WORKTREE_PREF_KEY = 'vsagent.worktreePreferences';
 
 /** globalState key: session ids the user pinned to the top of the tree. */
 const PINNED_SESSIONS_KEY = 'vsagent.pinnedSessions';
+
+/**
+ * VS Code's own commands for the two things a row's folder can be handed to.
+ * Both are built in, so the sidebar asks the editor to do them rather than
+ * shelling out to `open`/`explorer` and having to answer for the platform
+ * itself.
+ */
+const REVEAL_IN_OS_COMMAND = 'revealFileInOS';
+const OPEN_FOLDER_COMMAND = 'vscode.openFolder';
 
 type WorktreePreference = 'always' | 'never';
 type WorktreePrefs = Record<string, WorktreePreference>;
@@ -392,6 +402,18 @@ export function activate(context: vscode.ExtensionContext): void {
         afterMerge: false,
       });
       if (removed) void refresh();
+    }),
+    vscode.commands.registerCommand('vsagent.revealInFinder', async (argument: unknown) => {
+      const folder = rowFolderPath(sessionsView, argument);
+      if (folder === undefined) return;
+      await vscode.commands.executeCommand(REVEAL_IN_OS_COMMAND, vscode.Uri.file(folder));
+    }),
+    vscode.commands.registerCommand('vsagent.openInNewWindow', async (argument: unknown) => {
+      const folder = rowFolderPath(sessionsView, argument);
+      if (folder === undefined) return;
+      await vscode.commands.executeCommand(OPEN_FOLDER_COMMAND, vscode.Uri.file(folder), {
+        forceNewWindow: true,
+      });
     }),
     vscode.commands.registerCommand('vsagent.pinSession', async (argument: unknown) => {
       const { sessionId } = rowCommandTarget(argument);

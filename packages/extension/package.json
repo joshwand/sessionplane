@@ -104,6 +104,14 @@
         "command": "vsagent.searchSessions",
         "title": "vsagent: Search Sessions",
         "icon": "$(search)"
+      },
+      {
+        "command": "vsagent.revealInFinder",
+        "title": "Reveal in Finder"
+      },
+      {
+        "command": "vsagent.openInNewWindow",
+        "title": "Open in New Window"
       }
     ],
     "menus": {
@@ -158,6 +166,16 @@
           "group": "2_session"
         },
         {
+          "command": "vsagent.revealInFinder",
+          "when": "webviewSection == 'vsagentSession'",
+          "group": "4_folder"
+        },
+        {
+          "command": "vsagent.openInNewWindow",
+          "when": "webviewSection == 'vsagentSession'",
+          "group": "4_folder"
+        },
+        {
           "command": "vsagent.worktreeMerge",
           "when": "webviewSection == 'vsagentSession' && vsagentWorktree",
           "group": "3_worktree"
@@ -176,6 +194,16 @@
           "command": "vsagent.worktrees",
           "when": "webviewSection == 'vsagentProject'",
           "group": "3_worktree"
+        },
+        {
+          "command": "vsagent.revealInFinder",
+          "when": "webviewSection == 'vsagentProject'",
+          "group": "4_folder"
+        },
+        {
+          "command": "vsagent.openInNewWindow",
+          "when": "webviewSection == 'vsagentProject'",
+          "group": "4_folder"
         }
       ],
       "commandPalette": [
@@ -201,6 +229,14 @@
         },
         {
           "command": "vsagent.newSessionInProject",
+          "when": "false"
+        },
+        {
+          "command": "vsagent.revealInFinder",
+          "when": "false"
+        },
+        {
+          "command": "vsagent.openInNewWindow",
           "when": "false"
         }
       ]
