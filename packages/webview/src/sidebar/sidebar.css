@@ -746,6 +746,13 @@ button.sidebar-twisty:hover {
   color: var(--va-text-muted);
 }
 
+/* A refusal reads at full strength in the theme's error colour: the other
+   messages here describe a quiet list, and this one describes a press that did
+   not do what it said it would. */
+.sidebar-message.is-error {
+  color: var(--va-error);
+}
+
 /* The second line of an empty state says what to do about it, one step
    quieter than the statement above it. */
 .sidebar-message-hint {

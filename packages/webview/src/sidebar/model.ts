@@ -86,6 +86,11 @@ export function applySidebarMessage(
       // The search field is the view's own chrome; the host message only asks
       // for it, and the component that owns the field answers.
       return state;
+    case 'taskStopFailed':
+      // A refused stop is about a control the component owns — the pending ask
+      // it has to let go of, and the note it puts up — not about the sessions
+      // this state holds.
+      return state;
     case 'pinned':
       return { ...state, pinnedSessionIds: [...message.sessionIds] };
     case 'scope':

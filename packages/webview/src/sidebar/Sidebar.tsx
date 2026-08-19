@@ -153,6 +153,16 @@ const STOP_PENDING_LABEL = 'Stopping task…';
  */
 const STOP_SETTLE_TIMEOUT_MS = 15_000;
 
+/**
+ * How long a refused stop stays on screen.
+ *
+ * The note is about a press the user has just made, so it belongs to that
+ * moment: left up, it would still be there explaining a stop the user has since
+ * forgotten about, above a row that has moved on. Long enough to be read at the
+ * length these messages run to, and gone before it is stale.
+ */
+export const STOP_ERROR_TTL_MS = 10_000;
+
 /** Names for the session twisty, which is the only pointer route to the tasks. */
 const SHOW_TASKS_LABEL = 'Show tasks';
 const HIDE_TASKS_LABEL = 'Hide tasks';
@@ -212,6 +222,13 @@ export function Sidebar(): JSX.Element {
    * not be forgotten by a repaint.
    */
   const [stopPending, setStopPending] = useState<ReadonlyMap<string, number>>(() => new Map());
+  /**
+   * What the host said about a stop it could not carry out, held until it
+   * expires or another stop is asked for. One at a time: the note is about the
+   * press that just happened, and a second refusal replaces the first rather
+   * than stacking a list nobody asked for over the rows.
+   */
+  const [stopError, setStopError] = useState<{ text: string; at: number } | undefined>(undefined);
 
   const searchInput = useRef<HTMLInputElement | null>(null);
   const rowElements = useRef(new Map<string, HTMLElement>());
@@ -273,6 +290,18 @@ export function Sidebar(): JSX.Element {
       setNow(Date.now());
       dispatch(message);
       if (message.type === 'focusSearch') openSearch();
+      else if (message.type === 'taskStopFailed') {
+        // The ask has been answered, so the control goes back to the user now
+        // rather than waiting out the timeout that covers a silent refusal.
+        const { taskId } = message;
+        setStopPending((current) => {
+          if (!current.has(taskId)) return current;
+          const next = new Map(current);
+          next.delete(taskId);
+          return next;
+        });
+        setStopError({ text: message.message, at: Date.now() });
+      }
     });
     // The host holds the session list before this view is resolved, and a view
     // can be re-resolved, so the handshake is what makes it push everything.
@@ -374,6 +403,15 @@ export function Sidebar(): JSX.Element {
     return () => clearTimeout(timer);
   }, [stopPending, treeRows]);
 
+  // The note about a refused stop belongs to the press that drew it, so it goes
+  // away on its own rather than standing over the rows for the rest of the
+  // session.
+  useEffect(() => {
+    if (stopError === undefined) return undefined;
+    const timer = setTimeout(() => setStopError(undefined), STOP_ERROR_TTL_MS);
+    return () => clearTimeout(timer);
+  }, [stopError]);
+
   const open = useCallback((sessionId: string): void => {
     setSelectedSessionId(sessionId);
     sidebarVscodeApi().postMessage({ type: 'openSession', sessionId });
@@ -432,6 +470,8 @@ export function Sidebar(): JSX.Element {
     // One ask per task. The control disables itself on the way out, but the
     // Alt+S shortcut can arrive faster than a repaint.
     if (stopPending.has(row.taskId)) return;
+    // Whatever the last refusal said was about the last press, not this one.
+    setStopError(undefined);
     setStopPending((current) => new Map(current).set(row.taskId, Date.now()));
     sidebarVscodeApi().postMessage({
       type: 'stopTask',
@@ -710,6 +750,14 @@ export function Sidebar(): JSX.Element {
           watched — which is the case a screen reader drops. So the container
           exists from the first render and only its children come and go. */}
       <div className="sidebar-messages" role="status">
+        {/* A refused stop, said where the other list-level notes are said. The
+            row's own control cannot carry it: it has one line of glyph and it
+            has just been handed back. */}
+        {stopError === undefined ? null : (
+          <div className="sidebar-message is-error">
+            <span className="sidebar-message-text">{stopError.text}</span>
+          </div>
+        )}
         {messages.map((message) => (
           <div className="sidebar-message" key={message.id}>
             <span className="sidebar-message-text">{message.text}</span>

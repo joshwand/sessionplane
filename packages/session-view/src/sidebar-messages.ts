@@ -38,7 +38,16 @@ export type SidebarHostMessage =
    * search button, which is where a webview view's icon buttons have to live
    * because VS Code draws the title bar itself.
    */
-  | { type: 'focusSearch' };
+  | { type: 'focusSearch' }
+  /**
+   * A `sessions.stopTask` the view asked for was refused. Success stays silent
+   * — the session update carrying the task's stopped state is what redraws the
+   * row — but a refusal used to reach the view as silence too, so the stop
+   * control sat disabled until a timeout handed it back. This is the answer
+   * that was missing: it hands the control back at once and gives the view
+   * something to say about why.
+   */
+  | { type: 'taskStopFailed'; sessionId: string; taskId: string; message: string };
 
 /** Sidebar view -> host. */
 export type SidebarViewMessage =

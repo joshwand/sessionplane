@@ -279,6 +279,16 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     this.post({ type: 'sessions', sessions: this.sessions });
   }
 
+  /**
+   * Tell the view a stop it asked for was refused. Nothing is said on the
+   * success path — the session update carrying the task's stopped state is what
+   * redraws the row — so this is the only thing the view ever hears back about
+   * a stop, and without it a refusal reached it as silence.
+   */
+  taskStopFailed(sessionId: string, taskId: string, message: string): void {
+    this.post({ type: 'taskStopFailed', sessionId, taskId, message });
+  }
+
   setPinnedSessionIds(ids: readonly string[]): void {
     this.pinnedSessionIds = [...ids];
     this.post({ type: 'pinned', sessionIds: this.pinnedSessionIds });

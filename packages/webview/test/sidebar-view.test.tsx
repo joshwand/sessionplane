@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '@vsagent/protocol';
 
-import { PENDING_FOCUS_TTL_MS, Sidebar } from '../src/sidebar/Sidebar.js';
+import { PENDING_FOCUS_TTL_MS, STOP_ERROR_TTL_MS, Sidebar } from '../src/sidebar/Sidebar.js';
 import type { SidebarHostMessage, SidebarViewMessage } from '../src/sidebar/bridge.js';
 
 const posted: SidebarViewMessage[] = [];
@@ -1541,6 +1541,60 @@ describe('Sidebar nested task rows', () => {
     fireEvent.click(stop());
     press('s', { key: 's', code: 'KeyS', altKey: true });
     expect(posted.filter((m) => m.type === 'stopTask')).toHaveLength(1);
+  });
+
+  it('hands the stop back the moment the host says it was refused', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    const stop = () => taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement;
+    fireEvent.click(stop());
+    expect(stop().disabled).toBe(true);
+
+    push({
+      type: 'taskStopFailed',
+      sessionId: 'a',
+      taskId: 't2',
+      message: 'that task is no longer running',
+    });
+
+    // No waiting out the settle timeout: the answer arrived, so the control is
+    // usable again and a second press is a second request.
+    expect(stop().disabled).toBe(false);
+    expect(stop().getAttribute('aria-label')).toBe('Stop task');
+    expect(document.querySelector('.sidebar-message.is-error')?.textContent).toBe(
+      'that task is no longer running',
+    );
+    fireEvent.click(stop());
+    expect(posted.filter((m) => m.type === 'stopTask')).toHaveLength(2);
+    // Asking again is not the moment to keep explaining the last refusal.
+    expect(document.querySelector('.sidebar-message.is-error')).toBeNull();
+  });
+
+  it('leaves a refused stop on another task alone', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    const stop = () => taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement;
+    fireEvent.click(stop());
+
+    push({ type: 'taskStopFailed', sessionId: 'a', taskId: 'other', message: 'no such task' });
+    expect(stop().disabled).toBe(true);
+  });
+
+  it('takes the refusal note down once the moment it belonged to has passed', () => {
+    vi.useFakeTimers();
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    fireEvent.click(taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement);
+    push({ type: 'taskStopFailed', sessionId: 'a', taskId: 't2', message: 'daemon not connected yet' });
+    expect(document.querySelector('.sidebar-message.is-error')).not.toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(STOP_ERROR_TTL_MS + 1);
+    });
+    expect(document.querySelector('.sidebar-message.is-error')).toBeNull();
   });
 
   it('hands the stop back when the task ends', () => {

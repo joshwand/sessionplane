@@ -323,6 +323,21 @@ describe('SidebarViewProvider', () => {
     expect(stopCalls).toEqual([{ sessionId: 'a', taskId: 't1' }]);
   });
 
+  it('tells the view about a stop that was refused, which is all it ever hears back', () => {
+    // Success is silent — the session update carrying the stopped state is the
+    // answer — so a refusal that stayed silent too left the row's stop control
+    // disabled with nothing coming to hand it back.
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.posted.length = 0;
+    p.taskStopFailed('a', 't1', 'that task is no longer running');
+
+    expect(fake.typesOf('taskStopFailed')).toEqual([
+      { type: 'taskStopFailed', sessionId: 'a', taskId: 't1', message: 'that task is no longer running' },
+    ]);
+  });
+
   it('hands a read-only task row to the host as a subagent to read', () => {
     // A sidecar is addressed by either identifier and named by the row's own
     // title, so all three have to survive the trip across the bridge.

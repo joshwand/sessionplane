@@ -159,7 +159,12 @@ export function activate(context: vscode.ExtensionContext): void {
       void setPinned(sessionId, pinned);
     },
     stopTask: (sessionId, taskId) => {
-      void stopSessionTask(sessionId, taskId, (m) => output.appendLine(m));
+      void stopSessionTask(
+        sessionId,
+        taskId,
+        (m) => output.appendLine(m),
+        (message) => sessionsView.taskStopFailed(sessionId, taskId, message),
+      );
     },
     openSubagent: (sessionId, ref) => {
       void panels?.openSubagent(sessionId, ref);
@@ -452,28 +457,39 @@ const RECENT_PROJECT_LIMIT = 15;
 const HISTORY_LABEL_MAX_CHARS = 80;
 
 /** Milliseconds per unit for relative-time rendering, below a day. */
+/** Said when a stop is asked for before the daemon connection is up. */
+const DAEMON_NOT_CONNECTED_MESSAGE = 'daemon not connected yet';
+
 /**
  * Stop one delegated task from its row in the sidebar, through the same
  * `sessions.stopTask` the chat panel's task rows call. Success is silent: the
  * substrate settles the task asynchronously and the session update carrying
- * its stopped state is what redraws the row. A refusal is worded by the shared
- * task-error rules and shown as a warning, because the sidebar row — unlike
- * the panel's — has no channel of its own to explain itself on.
+ * its stopped state is what redraws the row.
+ *
+ * A refusal is worded by the shared task-error rules and reported twice: as a
+ * warning, which is what a user with the sidebar hidden sees, and back to the
+ * row that asked, which is what hands its stop control back. The row cannot
+ * infer either for itself — nothing else is ever posted about a stop.
  */
 async function stopSessionTask(
   sessionId: string,
   taskId: string,
   log: (message: string) => void,
+  onFailure: (message: string) => void,
 ): Promise<void> {
+  const fail = (message: string): void => {
+    void vscode.window.showWarningMessage(`vsagent: ${message}`);
+    onFailure(message);
+  };
   if (client === undefined || !client.connected) {
-    void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
+    fail(DAEMON_NOT_CONNECTED_MESSAGE);
     return;
   }
   try {
     await client.call('sessions.stopTask', { sessionId, taskId });
   } catch (error) {
     log(`stop task failed for ${sessionId}/${taskId}: ${String(error)}`);
-    void vscode.window.showWarningMessage(`vsagent: ${stopTaskFailureMessage(error)}`);
+    fail(stopTaskFailureMessage(error));
   }
 }
 
