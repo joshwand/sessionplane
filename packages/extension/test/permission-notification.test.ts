@@ -1,0 +1,204 @@
+// B15: the toast for a hidden chat panel offered Allow/Deny for every tool,
+// including AskUserQuestion. Allowing that tool without an `answers` map runs
+// it with no answer, so pressing Allow dismissed the question instead of
+// answering it. The toast now carries the question's own options, and falls
+// back to routing the user to the chat panel rather than to allow/deny.
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  MAX_MESSAGE_CHARS,
+  OPEN_CHAT_LABEL,
+  planPermissionNotification,
+  presentPermissionNotification,
+  type PermissionNotificationDeps,
+} from '../src/permission-notification.js';
+
+const ASK = 'AskUserQuestion';
+
+function singleQuestion(overrides: Record<string, unknown> = {}): unknown {
+  return {
+    questions: [
+      {
+        question: 'Which database?',
+        header: 'Storage',
+        multiSelect: false,
+        options: [
+          { label: 'Postgres', description: 'Relational' },
+          { label: 'SQLite', description: 'Embedded' },
+        ],
+        ...overrides,
+      },
+    ],
+  };
+}
+
+interface Recorded {
+  shown: { message: string; items: string[] }[];
+  responses: unknown[];
+  opened: number;
+}
+
+function deps(press: (items: string[]) => string | undefined): {
+  deps: PermissionNotificationDeps;
+  recorded: Recorded;
+} {
+  const recorded: Recorded = { shown: [], responses: [], opened: 0 };
+  return {
+    recorded,
+    deps: {
+      show: (message: string, ...items: string[]) => {
+        recorded.shown.push({ message, items });
+        return Promise.resolve(press(items));
+      },
+      respond: (response) => recorded.responses.push(response),
+      openChat: () => {
+        recorded.opened += 1;
+      },
+    },
+  };
+}
+
+describe('planPermissionNotification', () => {
+  it('keeps allow/deny for an ordinary tool', () => {
+    const plan = planPermissionNotification({ toolName: 'Bash', input: { command: 'ls' } });
+    expect(plan.message).toBe('Agent session requests permission: Bash');
+    expect(plan.choices.map((c) => c.label)).toEqual(['Allow', 'Deny', OPEN_CHAT_LABEL]);
+  });
+
+  it('offers a question its own options instead of allow/deny', () => {
+    const plan = planPermissionNotification({ toolName: ASK, input: singleQuestion() });
+    expect(plan.message).toBe('Storage: Which database?');
+    expect(plan.choices.map((c) => c.label)).toEqual(['Postgres', 'SQLite', OPEN_CHAT_LABEL]);
+    expect(plan.choices.some((c) => c.label === 'Allow' || c.label === 'Deny')).toBe(false);
+  });
+
+  it('answers with the question-text -> label map the SDK expects', () => {
+    const plan = planPermissionNotification({ toolName: ASK, input: singleQuestion() });
+    const choice = plan.choices.find((c) => c.label === 'SQLite');
+    expect(choice?.action).toEqual({
+      kind: 'respond',
+      behavior: 'allow',
+      updatedInput: {
+        questions: (singleQuestion() as { questions: unknown }).questions,
+        answers: { 'Which database?': 'SQLite' },
+      },
+    });
+  });
+
+  it('drops the header prefix when the tool omitted one', () => {
+    const plan = planPermissionNotification({ toolName: ASK, input: singleQuestion({ header: undefined }) });
+    expect(plan.message).toBe('Which database?');
+  });
+
+  it('routes a multi-select question to the chat panel', () => {
+    const plan = planPermissionNotification({
+      toolName: ASK,
+      input: singleQuestion({ multiSelect: true }),
+    });
+    expect(plan.choices.map((c) => c.label)).toEqual([OPEN_CHAT_LABEL]);
+  });
+
+  it('routes a multi-question set to the chat panel and says how many', () => {
+    const plan = planPermissionNotification({
+      toolName: ASK,
+      input: {
+        questions: [
+          (singleQuestion() as { questions: unknown[] }).questions[0],
+          { question: 'Which cache?', header: 'Cache', options: [{ label: 'Redis' }] },
+        ],
+      },
+    });
+    expect(plan.message).toBe('Storage: Which database? (+1 more)');
+    expect(plan.choices.map((c) => c.label)).toEqual([OPEN_CHAT_LABEL]);
+  });
+
+  it('routes past the option-count cap', () => {
+    const plan = planPermissionNotification({
+      toolName: ASK,
+      input: singleQuestion({
+        options: [{ label: 'a' }, { label: 'b' }, { label: 'c' }, { label: 'd' }],
+      }),
+    });
+    expect(plan.choices.map((c) => c.label)).toEqual([OPEN_CHAT_LABEL]);
+  });
+
+  it('routes when a label is too long to read as a button', () => {
+    const plan = planPermissionNotification({
+      toolName: ASK,
+      input: singleQuestion({ options: [{ label: 'x'.repeat(40) }, { label: 'y' }] }),
+    });
+    expect(plan.choices.map((c) => c.label)).toEqual([OPEN_CHAT_LABEL]);
+  });
+
+  it('routes when a label would be ambiguous with another button', () => {
+    const collide = planPermissionNotification({
+      toolName: ASK,
+      input: singleQuestion({ options: [{ label: OPEN_CHAT_LABEL }, { label: 'Other' }] }),
+    });
+    expect(collide.choices.map((c) => c.label)).toEqual([OPEN_CHAT_LABEL]);
+    const duplicate = planPermissionNotification({
+      toolName: ASK,
+      input: singleQuestion({ options: [{ label: 'Same' }, { label: 'Same' }] }),
+    });
+    expect(duplicate.choices.map((c) => c.label)).toEqual([OPEN_CHAT_LABEL]);
+  });
+
+  it('never offers allow/deny for an unparseable question', () => {
+    const plan = planPermissionNotification({ toolName: ASK, input: { questions: 'nope' } });
+    expect(plan.message).toBe('Agent has a question');
+    expect(plan.choices.map((c) => c.label)).toEqual([OPEN_CHAT_LABEL]);
+  });
+
+  it('elides a long question to one toast line', () => {
+    const plan = planPermissionNotification({
+      toolName: ASK,
+      input: singleQuestion({ header: '', question: 'q'.repeat(400) }),
+    });
+    expect(plan.message.length).toBe(MAX_MESSAGE_CHARS);
+    expect(plan.message.endsWith('…')).toBe(true);
+  });
+});
+
+describe('presentPermissionNotification', () => {
+  it('sends the answer when an option button is pressed', async () => {
+    const { deps: fake, recorded } = deps((items) => items[1]);
+    await presentPermissionNotification({ toolName: ASK, input: singleQuestion() }, fake);
+    expect(recorded.responses).toEqual([
+      {
+        behavior: 'allow',
+        updatedInput: {
+          questions: (singleQuestion() as { questions: unknown }).questions,
+          answers: { 'Which database?': 'SQLite' },
+        },
+      },
+    ]);
+    expect(recorded.opened).toBe(0);
+  });
+
+  it('opens the chat panel without answering when routed there', async () => {
+    const { deps: fake, recorded } = deps(() => OPEN_CHAT_LABEL);
+    await presentPermissionNotification(
+      { toolName: ASK, input: singleQuestion({ multiSelect: true }) },
+      fake,
+    );
+    expect(recorded.responses).toEqual([]);
+    expect(recorded.opened).toBe(1);
+  });
+
+  it('leaves the request parked when the toast is dismissed', async () => {
+    const { deps: fake, recorded } = deps(() => undefined);
+    await presentPermissionNotification({ toolName: ASK, input: singleQuestion() }, fake);
+    expect(recorded.responses).toEqual([]);
+    expect(recorded.opened).toBe(0);
+  });
+
+  it('still allows and denies an ordinary tool', async () => {
+    const { deps: allowDeps, recorded: allowed } = deps(() => 'Allow');
+    await presentPermissionNotification({ toolName: 'Bash', input: {} }, allowDeps);
+    expect(allowed.responses).toEqual([{ behavior: 'allow' }]);
+    const { deps: denyDeps, recorded: denied } = deps(() => 'Deny');
+    await presentPermissionNotification({ toolName: 'Bash', input: {} }, denyDeps);
+    expect(denied.responses).toEqual([{ behavior: 'deny' }]);
+  });
+});
