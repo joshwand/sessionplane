@@ -20,6 +20,12 @@ export interface RawEnvelope {
   promptId?: string;
   effort?: string;
   permissionMode?: string;
+  /**
+   * Set when a record starts a new `parentUuid` chain but continues an earlier
+   * one logically — a /compact boundary carries the pre-compaction leaf here.
+   * Observed on `system`/`compact_boundary` records and on user records.
+   */
+  logicalParentUuid?: string | null;
 }
 
 export interface RawUsage {
@@ -111,7 +117,6 @@ export interface RawUserLine extends RawEnvelope {
    */
   isMeta?: boolean;
   isVisibleInTranscriptOnly?: boolean;
-  logicalParentUuid?: string | null;
   origin?: { kind?: string };
   promptSource?: string;
 }

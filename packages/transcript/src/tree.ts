@@ -21,10 +21,25 @@ export function isRecordLine(parsed: ParsedLine): parsed is RecordLine {
   );
 }
 
+/**
+ * The uuid this record hangs off for chain purposes.
+ *
+ * A /compact boundary is written with `parentUuid: null` and the pre-compaction
+ * leaf in `logicalParentUuid`. Following only `parentUuid` there would make the
+ * boundary a second root and hide every pre-compaction record, so the logical
+ * link stands in whenever the structural one is absent.
+ */
+export function effectiveParentUuid(record: RecordLine): string | undefined {
+  const parent = record.line.parentUuid;
+  if (typeof parent === 'string') return parent;
+  const logical = record.line.logicalParentUuid;
+  return typeof logical === 'string' ? logical : undefined;
+}
+
 export interface TranscriptTree {
   byUuid: Map<string, RecordLine>;
   children: Map<string, string[]>; // parentUuid -> child uuids in file order
-  roots: string[]; // uuids with parentUuid null/absent, in file order
+  roots: string[]; // uuids with no effective parent, in file order
   /** leafUuid from the last `last-prompt` marker seen, if any. */
   markedLeaf?: string;
   /** uuid of the last record in file order (fallback leaf). */
@@ -60,8 +75,8 @@ export function buildTree(lines: Iterable<ParsedLine>): TranscriptTree {
     // later duplicates are the same content re-written with a new sessionId.
     if (!byUuid.has(uuid)) {
       byUuid.set(uuid, parsed);
-      const parent = parsed.line.parentUuid;
-      if (typeof parent === 'string') {
+      const parent = effectiveParentUuid(parsed);
+      if (parent !== undefined) {
         const list = children.get(parent);
         if (list) list.push(uuid);
         else children.set(parent, [uuid]);
@@ -100,8 +115,7 @@ export function activeLeaf(tree: TranscriptTree): string | undefined {
     seen.add(current);
     const record = tree.byUuid.get(current);
     if (!record) break;
-    const parent = record.line.parentUuid;
-    current = typeof parent === 'string' ? parent : undefined;
+    current = effectiveParentUuid(record);
   }
   return markedLeaf;
 }
@@ -119,8 +133,7 @@ export function chainToRoot(tree: TranscriptTree, leafUuid: string): RecordLine[
     const record = tree.byUuid.get(current);
     if (!record) break;
     chain.push(record);
-    const parent = record.line.parentUuid;
-    current = typeof parent === 'string' ? parent : undefined;
+    current = effectiveParentUuid(record);
   }
   chain.reverse();
   return chain;
