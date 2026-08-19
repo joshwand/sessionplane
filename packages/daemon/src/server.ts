@@ -175,6 +175,17 @@ const WAITING_REFRESH_MS = 15_000;
 const PUBLISHED_CACHE_MAX = 200;
 
 /**
+ * The statuses a running subagent sidecar is allowed to speak over.
+ *
+ * All three are a session with nothing left to say for itself: the transcript
+ * ended and no driver is reporting. 'running' is left out because it is
+ * already the answer, and 'needs-input' and 'error' are left out because they
+ * are facts about the parent that a busy child says nothing about — a session
+ * parked on a permission request is still parked while its subagent works.
+ */
+const SIDECAR_PROMOTABLE_STATUSES = new Set<SessionStatus>(['idle', 'done', 'unknown']);
+
+/**
  * Refuse a permission mode this build cannot set. Modes travel as plain
  * strings on the wire, so a client (or an older extension) can name one the
  * SDK would not accept; saying so is better than passing it down and having
@@ -557,6 +568,27 @@ export class DaemonServer {
         liveness: 'observed',
         origin: 'external',
       };
+    }
+    // Nothing live is reporting on this session, and the transcript on disk
+    // ended with an assistant message — which is what a session looks like
+    // while it waits for a subagent it delegated to. The sidecar being
+    // written right now is the one witness that the work is still going, so
+    // it speaks for the session as well as for the row it produced; without
+    // this the parent reads as finished with a running child under it.
+    //
+    // Only where nobody better is answering: a runner and a live process file
+    // both report the session's own state directly, and either of those is
+    // fresher evidence than a file's mtime. And only over the settled
+    // statuses — a session already running says so, and one that failed or is
+    // waiting on the user is saying something a subagent does not contradict.
+    if (
+      driverStatus === undefined &&
+      external === undefined &&
+      SIDECAR_PROMOTABLE_STATUSES.has(decorated.status) &&
+      this.runnerState.get(session.sessionId)?.tasks === undefined &&
+      this.coldTasks.hasRunningTasks(session.sessionId)
+    ) {
+      decorated = { ...decorated, status: 'running' };
     }
     // A session we host reports what it is blocked on through its permission
     // requests; the observer's reason describes sessions driven elsewhere.

@@ -150,10 +150,26 @@ export class ColdTaskCache {
    */
   runningSessionIds(): string[] {
     const ids: string[] = [];
-    for (const [sessionId, entry] of this.entries) {
-      if (entry.tasks.some((task) => task.state === 'running')) ids.push(sessionId);
+    for (const sessionId of this.entries.keys()) {
+      if (this.hasRunningTasks(sessionId)) ids.push(sessionId);
     }
     return ids;
+  }
+
+  /**
+   * Whether this one session's rows claim a subagent is still at work.
+   *
+   * Same evidence `runningSessionIds` gathers, asked about a single session,
+   * because it answers a second question too: a sidecar being written right
+   * now is the only witness a session nobody is driving has that it is still
+   * working, so it is what keeps the session itself from being drawn as
+   * settled while its delegated work runs. Synchronous, like `peek`, so the
+   * decorator can consult it inline.
+   */
+  hasRunningTasks(sessionId: string): boolean {
+    const entry = this.entries.get(sessionId);
+    if (entry === undefined) return false;
+    return entry.tasks.some((task) => task.state === 'running');
   }
 
   /** Drop a session's entry, for a session that left the store. */
