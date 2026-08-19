@@ -771,6 +771,39 @@ export function expansionKey(row: SidebarTreeRow): string | undefined {
   return undefined;
 }
 
+/** True when anything in the list is open, which is what "collapse all" needs. */
+export function anyRowExpanded(rows: readonly SidebarRow[]): boolean {
+  return rows.some((row) => isTreeRow(row) && rowExpanded(row) === true);
+}
+
+/**
+ * Every group and every session set open, or every one set shut.
+ *
+ * It answers for more than the rows on screen: a session inside a collapsed
+ * group has no row, and an expand-all that only wrote what it could see would
+ * open the groups and leave the sessions inside them shut, so a second press
+ * would be needed for what the first one said it did. The group rows are all
+ * rendered whatever their state, so they come from the rows; the sessions come
+ * from the state, which holds them all. A session with no delegated work
+ * ignores the entry — `sidebarRows` only opens a session that has task rows.
+ */
+export function allExpanded(
+  rows: readonly SidebarRow[],
+  sessions: readonly Session[],
+  expanded: boolean,
+): GroupExpansion {
+  const next = new Map<string, boolean>();
+  for (const row of rows) {
+    if (!isTreeRow(row)) continue;
+    const key = expansionKey(row);
+    if (key !== undefined) next.set(key, expanded);
+  }
+  for (const session of sessions) {
+    next.set(`${SESSION_EXPANSION_PREFIX}${session.sessionId}`, expanded);
+  }
+  return next;
+}
+
 const NO_EXPANSION: GroupExpansion = new Map();
 
 /**

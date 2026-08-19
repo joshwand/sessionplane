@@ -21,7 +21,9 @@ import {
 
 import { onSidebarHostMessage, sidebarVscodeApi, type SidebarViewMessage } from './bridge.js';
 import {
+  allExpanded,
   ancestorRowIds,
+  anyRowExpanded,
   applySidebarMessage,
   initialSidebarState,
   expansionKey,
@@ -91,6 +93,21 @@ const ACTIVITY_GLYPHS: Record<SidebarActivityKind, string> = {
 
 /** The glyph in the search field, mock 1a's collapsed-search affordance. */
 const SEARCH_GLYPH = '⌕';
+
+/**
+ * The one control that opens or shuts the whole list, and what it answers to.
+ *
+ * A native TreeView gets collapse-all from VS Code for nothing, and it is
+ * collapse-only; a hand-built tree has to draw it, and having drawn it there is
+ * no reason to leave the other direction out. Which way it goes is read from
+ * the list rather than remembered: with anything open the press shuts
+ * everything, and from a shut list it opens everything. The chevrons are the
+ * twisties' own vocabulary, pointing the way the press moves the list.
+ */
+const EXPAND_ALL_GLYPH = '⌄';
+const COLLAPSE_ALL_GLYPH = '⌃';
+const EXPAND_ALL_LABEL = 'Expand all';
+const COLLAPSE_ALL_LABEL = 'Collapse all';
 
 const SEARCH_PLACEHOLDER = 'Filter sessions…';
 
@@ -517,6 +534,18 @@ export function Sidebar(): JSX.Element {
     [setRowExpanded],
   );
 
+  /** True while any group or session in the list is open. */
+  const expandedSomewhere = useMemo(() => anyRowExpanded(rows), [rows]);
+
+  /**
+   * Open the whole list, or shut it. Which way is the opposite of where the
+   * list is now, so the control always does the thing the user can see is not
+   * already done.
+   */
+  const toggleAll = useCallback((): void => {
+    setExpansion(allExpanded(rows, state.sessions, !expandedSomewhere));
+  }, [expandedSomewhere, rows, state.sessions]);
+
   const chooseScope = useCallback((scope: ScopeChip['scope']): void => {
     // The host owns the scope: it persists it and pushes it back, and the
     // state only changes when it does.
@@ -746,6 +775,9 @@ export function Sidebar(): JSX.Element {
         onCloseSearch={closeSearch}
         onOpenSearch={openSearch}
         onChooseScope={chooseScope}
+        expanded={expandedSomewhere}
+        canToggleAll={treeRows.length > 0}
+        onToggleAll={toggleAll}
       />
       {/* The empty state and the "nothing matched" note sit outside the tree.
           They are not rows — a tree item they are not, and a role="none" list
@@ -856,6 +888,9 @@ function SidebarHeader({
   onCloseSearch,
   onOpenSearch,
   onChooseScope,
+  expanded,
+  canToggleAll,
+  onToggleAll,
 }: {
   chips: readonly ScopeChip[];
   query: string;
@@ -865,6 +900,11 @@ function SidebarHeader({
   onCloseSearch: () => void;
   onOpenSearch: () => void;
   onChooseScope: (scope: ScopeChip['scope']) => void;
+  /** True while anything in the list is open, which is which way the toggle goes. */
+  expanded: boolean;
+  /** False when there are no rows for the toggle to act on. */
+  canToggleAll: boolean;
+  onToggleAll: () => void;
 }): JSX.Element {
   return (
     <div className="sidebar-header">
@@ -901,22 +941,40 @@ function SidebarHeader({
           <span className="sidebar-search-open-text">{SEARCH_PLACEHOLDER}</span>
         </button>
       )}
-      <div className="sidebar-chips" role="group" aria-label="Session scope">
-        {chips.map((chip) => (
+      {/* The chips and the whole-list toggle share the second line: the chips
+          say what the list holds, and the toggle is the one control over how
+          much of it is on screen. The toggle sits outside the chips' group —
+          it is not a scope, and a reader stepping through that group should
+          not be handed it as one. */}
+      <div className="sidebar-toolbar">
+        <div className="sidebar-chips" role="group" aria-label="Session scope">
+          {chips.map((chip) => (
+            <button
+              key={chip.scope}
+              type="button"
+              className={`sidebar-chip${chip.selected ? ' is-selected' : ''}`}
+              data-scope={chip.scope}
+              aria-pressed={chip.selected}
+              onClick={() => onChooseScope(chip.scope)}
+            >
+              {chip.label}
+              {chip.count === undefined ? null : (
+                <span className="sidebar-chip-count">{chip.count}</span>
+              )}
+            </button>
+          ))}
+        </div>
+        {canToggleAll ? (
           <button
-            key={chip.scope}
             type="button"
-            className={`sidebar-chip${chip.selected ? ' is-selected' : ''}`}
-            data-scope={chip.scope}
-            aria-pressed={chip.selected}
-            onClick={() => onChooseScope(chip.scope)}
+            className="sidebar-expand-all"
+            aria-label={expanded ? COLLAPSE_ALL_LABEL : EXPAND_ALL_LABEL}
+            title={expanded ? COLLAPSE_ALL_LABEL : EXPAND_ALL_LABEL}
+            onClick={onToggleAll}
           >
-            {chip.label}
-            {chip.count === undefined ? null : (
-              <span className="sidebar-chip-count">{chip.count}</span>
-            )}
+            <span aria-hidden="true">{expanded ? COLLAPSE_ALL_GLYPH : EXPAND_ALL_GLYPH}</span>
           </button>
-        ))}
+        ) : null}
       </div>
     </div>
   );

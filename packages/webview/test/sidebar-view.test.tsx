@@ -1233,6 +1233,69 @@ function pin(sessionId: string): HTMLButtonElement {
   return found as HTMLButtonElement;
 }
 
+/** The one control over how much of the list is on screen. */
+function expandAll(): HTMLButtonElement {
+  const found = document.querySelector<HTMLButtonElement>('.sidebar-expand-all');
+  expect(found, 'no expand/collapse-all control in the header').not.toBeNull();
+  return found as HTMLButtonElement;
+}
+
+describe('Sidebar expand and collapse all', () => {
+  it('shuts every open group on one press, and says which way it goes', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('true');
+    expect(expandAll().getAttribute('aria-label')).toBe('Collapse all');
+
+    fireEvent.click(expandAll());
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('false');
+    expect(groupRow('beta').getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelectorAll('.sidebar-session')).toHaveLength(0);
+    expect(expandAll().getAttribute('aria-label')).toBe('Expand all');
+  });
+
+  it('opens the groups and the sessions under them in the same press', () => {
+    // A session inside a collapsed group has no row to read the ask off, so an
+    // expand-all that only wrote what it could see would need a second press
+    // to do what the first one said.
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(expandAll());
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(expandAll());
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('true');
+    expect(row('a').getAttribute('aria-expanded')).toBe('true');
+    expect(taskRows()).toHaveLength(2);
+  });
+
+  it('collapses a session’s open tasks along with everything else', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    expect(taskRows()).toHaveLength(2);
+
+    fireEvent.click(expandAll());
+    expect(taskRows()).toHaveLength(0);
+    fireEvent.click(expandAll());
+    expect(taskRows()).toHaveLength(2);
+  });
+
+  it('draws no whole-list control when there is no list', () => {
+    render(<Sidebar />);
+    push({ type: 'status', text: 'Reconnecting to daemon…' });
+    expect(document.querySelector('.sidebar-expand-all')).toBeNull();
+  });
+
+  it('keeps the toggle out of the scope group, which it is not a member of', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    const scopes = document.querySelector('.sidebar-chips') as HTMLElement;
+    expect(scopes.getAttribute('aria-label')).toBe('Session scope');
+    expect(scopes.contains(expandAll())).toBe(false);
+  });
+});
+
 describe('Sidebar pin control', () => {
   it('pins an unpinned row, and opens nothing while doing it', () => {
     render(<Sidebar />);
