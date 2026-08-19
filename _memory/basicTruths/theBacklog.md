@@ -10,6 +10,7 @@ Empty. New raw items land here per the recording rule above; sequencing them mov
 
 - feat: SEARCH! WE NEED TO BE ABLE TO SEARCH ALL SESSION TRANSCRIPTS. 
 - enh: start new session in existing worktree
+- bug: history before a /compact is missing from the session viewer (Alex observed 2026-08-18). Diagnosed same day: Claude Code writes the compaction as a `system` record with `subtype: "compact_boundary"`, `parentUuid: null`, and the pre-compaction leaf carried in `logicalParentUuid`; the summary user record then chains from the boundary. `raw.ts` already parses `logicalParentUuid`, but `tree.ts`'s `chainToRoot`/`activeLeaf` walk `parentUuid` only, so the active chain starts at the boundary and every earlier record becomes an unreachable root. Fix direction: follow `logicalParentUuid` when `parentUuid` is null (at minimum for compact_boundary records) so the chain continues through the boundary. Verified against real transcript 8700cc1b (boundary at line 456 of 488; ~455 records dropped).
 
 ## Next up (sequenced with Alex 2026-08-17)
 
