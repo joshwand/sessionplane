@@ -11,7 +11,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { listSidecars } from '@vsagent/transcript';
 
-import { ColdTaskCache } from '../src/cold-tasks.js';
+import {
+  ColdTaskCache,
+  SIDECAR_FRESHNESS_RECHECK_MS,
+  SIDECAR_RUNNING_WINDOW_MS,
+} from '../src/cold-tasks.js';
 
 const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-cold-tasks-'));
 const SESSION = 'cccccccc-1111-2222-3333-444444444444';
@@ -20,9 +24,14 @@ const AGENT_WITH_META = 'b1010101010101010';
 const AGENT_NO_META = 'b2020202020202020';
 const TOOL_USE_WITH_META = 'toolu_cold_meta';
 
+const LIVE_SESSION = 'eeeeeeee-1111-2222-3333-444444444444';
+const LIVE_AGENT = 'b4040404040404040';
+
 const transcriptPath = join(fixtureRoot, `${SESSION}.jsonl`);
 const emptyTranscriptPath = join(fixtureRoot, `${EMPTY_SESSION}.jsonl`);
 const subagentsDir = join(fixtureRoot, SESSION, 'subagents');
+const liveTranscriptPath = join(fixtureRoot, `${LIVE_SESSION}.jsonl`);
+const liveSidecar = join(fixtureRoot, LIVE_SESSION, 'subagents', `agent-${LIVE_AGENT}.jsonl`);
 
 /** listSidecars with a call count, so a test can prove a readdir did not happen. */
 function countingList(): typeof listSidecars & { calls: number } {
@@ -49,7 +58,28 @@ beforeAll(() => {
     }),
   );
   writeFileSync(join(subagentsDir, `agent-${AGENT_NO_META}.jsonl`), '');
+  // Both of these stand for runs that are over. The cache reads a sidecar's
+  // mtime to decide that, so the fixture states it rather than inheriting
+  // whatever the clock said when the file was written.
+  settle(join(subagentsDir, `agent-${AGENT_WITH_META}.jsonl`));
+  settle(join(subagentsDir, `agent-${AGENT_NO_META}.jsonl`));
+
+  writeFileSync(liveTranscriptPath, '');
+  mkdirSync(join(fixtureRoot, LIVE_SESSION, 'subagents'), { recursive: true });
+  writeFileSync(liveSidecar, '');
 });
+
+/** Backdate a sidecar past the running window, so it reads as finished. */
+function settle(path: string): void {
+  const at = new Date(Date.now() - SIDECAR_RUNNING_WINDOW_MS - 60_000);
+  utimesSync(path, at, at);
+}
+
+/** Put the live fixture's sidecar back to just-written, as a growing one is. */
+function touchLive(): void {
+  const at = new Date();
+  utimesSync(liveSidecar, at, at);
+}
 
 afterAll(() => {
   rmSync(fixtureRoot, { recursive: true, force: true });
@@ -117,6 +147,54 @@ describe('ColdTaskCache', () => {
     expect(await cache.revalidate(EMPTY_SESSION, emptyTranscriptPath)).toBe(false);
     expect(list.calls).toBe(0);
     expect(cache.peek(EMPTY_SESSION)).toBeUndefined();
+  });
+
+  // A session vsagent only observes has no runner to say what is running, so
+  // the sidecar's own mtime is the only witness: a file written moments ago
+  // belongs to a subagent still at work. Without this the panel's Follow
+  // output, which is gated on a running task, was permanently out of reach
+  // for exactly the sessions that needed it.
+  it('calls a sidecar written moments ago a running row, still with no live metrics', async () => {
+    touchLive();
+    const cache = new ColdTaskCache();
+    expect(await cache.revalidate(LIVE_SESSION, liveTranscriptPath)).toBe(true);
+    const task = cache.peek(LIVE_SESSION)?.[0];
+    expect(task).toMatchObject({ taskId: LIVE_AGENT, state: 'running', origin: 'transcript' });
+    // Nothing behind this row can be stopped, and nothing is reporting on it:
+    // the promotion is about liveness only, and leaves the row read-only.
+    expect(task?.stepCount).toBeUndefined();
+    expect(task?.tokens).toBeUndefined();
+    expect(task?.elapsedMs).toBeUndefined();
+  });
+
+  it('drops the row back to closed once the sidecar goes quiet, and says so', async () => {
+    touchLive();
+    let clock = Date.now();
+    const list = countingList();
+    const cache = new ColdTaskCache({ list, now: () => clock });
+    await cache.revalidate(LIVE_SESSION, liveTranscriptPath);
+    expect(cache.peek(LIVE_SESSION)?.[0]?.state).toBe('running');
+    clock += SIDECAR_RUNNING_WINDOW_MS + SIDECAR_FRESHNESS_RECHECK_MS;
+    expect(await cache.revalidate(LIVE_SESSION, liveTranscriptPath)).toBe(true);
+    expect(cache.peek(LIVE_SESSION)?.[0]?.state).toBe('closed');
+    // A sidecar growing never moves its directory's mtime, so none of this
+    // came from reading the directory again — only the files already known.
+    expect(list.calls).toBe(1);
+  });
+
+  it('re-reads the sidecar mtimes no more often than the recheck interval', async () => {
+    touchLive();
+    let clock = Date.now();
+    const cache = new ColdTaskCache({ now: () => clock });
+    await cache.revalidate(LIVE_SESSION, liveTranscriptPath);
+    expect(cache.peek(LIVE_SESSION)?.[0]?.state).toBe('running');
+    settle(liveSidecar);
+    clock += SIDECAR_FRESHNESS_RECHECK_MS - 1;
+    expect(await cache.revalidate(LIVE_SESSION, liveTranscriptPath)).toBe(false);
+    expect(cache.peek(LIVE_SESSION)?.[0]?.state).toBe('running');
+    clock += 2;
+    expect(await cache.revalidate(LIVE_SESSION, liveTranscriptPath)).toBe(true);
+    expect(cache.peek(LIVE_SESSION)?.[0]?.state).toBe('closed');
   });
 
   it('forgets a session, so a removed one stops being carried', async () => {

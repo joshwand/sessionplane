@@ -158,8 +158,10 @@ const HISTORY_DEFAULT_LIMIT = 50;
  * How often a session that is sitting on a question gets re-published so its
  * "waiting 4m" clause advances. Nothing else changes about such a session, so
  * without this tick the elapsed figure freezes at whatever it read when the
- * session went quiet. The tick only runs while a client is connected and at
- * least one session is actually blocked, both of which are in-memory checks.
+ * session went quiet. It is also how a subagent that a session vsagent merely
+ * observes is seen to start and to stop, since a sidecar growing on disk
+ * raises no event either. The tick only runs while a client is connected and
+ * at least one session needs revisiting, both of which are in-memory checks.
  */
 const WAITING_REFRESH_MS = 15_000;
 
@@ -351,6 +353,25 @@ export class DaemonServer {
     return blocked;
   }
 
+  /**
+   * Sessions the periodic tick has to revisit, because something about them
+   * moves with the clock rather than with an event.
+   *
+   * A blocked session's "waiting 4m" clause is one. The other two are the
+   * disk-derived task rows: a subagent of a session vsagent only observes
+   * starts and stops writing its sidecar with nothing to announce either, so
+   * a session someone is watching is revisited in case one appeared, and a
+   * session already showing one is revisited until it settles. Without the
+   * second of those a promoted row would be published once and stay
+   * 'running' for the rest of the daemon's life.
+   */
+  private tickingSessionIds(): Set<string> {
+    const ticking = this.blockedSessionIds();
+    for (const sessionId of this.feeds.keys()) ticking.add(sessionId);
+    for (const sessionId of this.coldTasks.runningSessionIds()) ticking.add(sessionId);
+    return ticking;
+  }
+
   /** The status a session's live driver reports right now, if it has one. */
   private liveStatusFor(sessionId: string): SessionStatus | undefined {
     const runner = this.runners.get(sessionId);
@@ -383,18 +404,18 @@ export class DaemonServer {
   private async refreshWaitingSessions(): Promise<void> {
     if (this.refreshingWaiting) return;
     if (this.connections.size === 0) return;
-    const blocked = this.blockedSessionIds();
-    if (blocked.size === 0) return;
+    const ticking = this.tickingSessionIds();
+    if (ticking.size === 0) return;
     this.refreshingWaiting = true;
     try {
-      for (const sessionId of blocked) {
+      for (const sessionId of ticking) {
         const previous = this.lastPublished.get(sessionId);
         if (previous === undefined || previous.status !== this.liveStatusFor(sessionId)) {
           await this.pushSessionUpdate(sessionId);
           continue;
         }
         // The tick is one of the paths that already decorate a session, so it
-        // is also where a blocked session's disk-derived rows revalidate.
+        // is also where a session's disk-derived rows revalidate.
         const tasksChanged = await this.coldTasks.revalidate(sessionId, previous.transcriptPath);
         const refreshed = this.decorate(previous);
         // Below a minute the clause reads in seconds and below an hour in

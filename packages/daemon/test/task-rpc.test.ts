@@ -2,7 +2,7 @@
 // session.updated, sessions.stopTask, and sessions.subagentTranscript
 // addressed both ways (by agentId, and by the tool call that spawned it).
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -212,6 +212,13 @@ beforeAll(async () => {
     }),
   );
   writeFileSync(join(subagentsDir, `agent-${AGENT_NO_META}.jsonl`), conversation);
+  // These sidecars record runs that are over, and the daemon reads a
+  // sidecar's own mtime to tell a finished run from one still writing. Left
+  // at whenever the fixture happened to be written they would read as work in
+  // progress, so the settled time is stated rather than assumed.
+  const settled = new Date(Date.now() - 10 * 60_000);
+  utimesSync(join(subagentsDir, `agent-${AGENT_WITH_META}.jsonl`), settled, settled);
+  utimesSync(join(subagentsDir, `agent-${AGENT_NO_META}.jsonl`), settled, settled);
 
   server = new DaemonServer({
     claudeDir: CLAUDE_DIR,
