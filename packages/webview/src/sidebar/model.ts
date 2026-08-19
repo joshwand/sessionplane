@@ -258,6 +258,18 @@ export interface SidebarSessionRow {
    */
   isWorktree: boolean;
   /**
+   * Why the runner stopped, in its own words, when the daemon has it. It is
+   * the same text the chat panel puts in its error banner, and the daemon
+   * clears it as soon as the session is driven again — so a row carrying it is
+   * a row whose failure has not been recovered from.
+   *
+   * The row has no line to spend on it: the meta line is already three facts
+   * wide and the text is a runner's message, as long as the runner made it. So
+   * it rides the row's tooltip and the name the row is announced by, both of
+   * which hold prose without pushing anything off screen.
+   */
+  statusDetail?: string;
+  /**
    * What the row is called: the session, not the controls sitting inside it.
    * See `sessionRowAccessibleName`.
    */
@@ -269,6 +281,13 @@ const NAME_PART_SEPARATOR = ', ';
 
 /** Says which of the two names on the meta line is the git branch. */
 const BRANCH_NAME_PREFIX = 'branch ';
+
+/**
+ * Says that what follows is the runner's own failure text rather than another
+ * fact about the session. It shares its word with the banner the chat panel
+ * opens on, so the two places the same text appears introduce it the same way.
+ */
+const ERROR_DETAIL_PREFIX = 'error: ';
 
 /**
  * What a session row is called, spelled out rather than left to be gathered
@@ -285,10 +304,24 @@ const BRANCH_NAME_PREFIX = 'branch ';
  * The parts are the row's own lines in the order they are drawn, so what is
  * heard is what is on screen. The glyphs are left out — they are drawn
  * aria-hidden and the words beside them carry the same facts.
+ *
+ * The failure text closes the name rather than opening it: it is the one part
+ * with nothing on screen behind it, and a reader arriving at the row still
+ * hears the title, the state and the time first.
  */
 export function sessionRowAccessibleName(row: Omit<SidebarSessionRow, 'accessibleName'>): string {
   const branch = row.branch === undefined ? undefined : `${BRANCH_NAME_PREFIX}${row.branch}`;
-  const parts = [row.title, row.statusWord, row.time, branch, ...row.trailing, row.activity?.text];
+  const detail =
+    row.statusDetail === undefined ? undefined : `${ERROR_DETAIL_PREFIX}${row.statusDetail}`;
+  const parts = [
+    row.title,
+    row.statusWord,
+    row.time,
+    branch,
+    ...row.trailing,
+    row.activity?.text,
+    detail,
+  ];
   return parts
     .filter((part): part is string => part !== undefined && part.trim() !== '')
     .join(NAME_PART_SEPARATOR);
@@ -912,6 +945,11 @@ export function sidebarRows(
         expanded,
         isWorktree: isWorktreeSession(session),
       };
+      // A detail of nothing but whitespace is the same as none: it would put an
+      // empty tooltip on the row and an "error: " with nothing after it in the
+      // name.
+      const detail = session.statusDetail?.replace(WHITESPACE_RUN, ' ').trim();
+      if (detail !== undefined && detail !== '') row.statusDetail = detail;
       rows.push({ ...row, accessibleName: sessionRowAccessibleName(row) });
       if (expanded) pushTasks(id, session);
     }

@@ -1178,7 +1178,13 @@ function SessionRow({
         </span>
       )}
       <span className="sidebar-dot" data-state={row.state} aria-hidden="true" />
-      <span className="sidebar-session-body">
+      {/* Why the runner stopped, for a row whose failure the daemon still holds
+          text for. The row has no line to draw it on, so the pointer gets it as
+          a tooltip. It hangs on the body rather than on the row itself: a title
+          beside an aria-label becomes the row's accessible description, and the
+          same text is already at the end of that label, so the row would be
+          read out with its error text twice. */}
+      <span className="sidebar-session-body" title={row.statusDetail}>
         <span className="sidebar-session-line">
           <span className="sidebar-session-title">{row.title}</span>
           <span className="sidebar-session-time">{row.time}</span>
