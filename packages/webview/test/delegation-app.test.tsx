@@ -277,6 +277,26 @@ describe('the read-only subagent reader', () => {
     expect(container.querySelector(`${READER} .delegation-control`)).toBeNull();
   });
 
+  it('takes the transcript scroll region out of the accessible tree while it is shown', () => {
+    const { container } = render(<App />);
+    dispatch({
+      type: 'snapshot',
+      session,
+      items: [{ kind: 'assistant-text', id: 'x1', text: 'the transcript so far' }],
+    });
+    const scroll = container.querySelector<HTMLElement>('.scroll');
+    if (scroll === null) throw new Error('no transcript scroll region');
+    expect(scroll.textContent).toContain('the transcript so far');
+    expect(scroll.getAttribute('aria-hidden')).toBeNull();
+
+    dispatch({ type: 'showSubagent', label: 'map the store', agentId: 'agent-9' });
+
+    // Still mounted (state survives the round trip), but hidden: the reader
+    // takes its place rather than sharing the column with it.
+    expect(scroll.getAttribute('aria-hidden')).toBe('true');
+    expect(getComputedStyle(scroll).display).toBe('none');
+  });
+
   it('shows the failed read rather than a reader stuck on loading', () => {
     const { container } = render(<App />);
     dispatch({ type: 'snapshot', session, items: [] });

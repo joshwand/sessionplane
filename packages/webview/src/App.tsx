@@ -640,7 +640,16 @@ export function App(): JSX.Element {
           onClose={() => setSubagentView(undefined)}
         />
       )}
-      <div className="scroll" ref={scrollRef} onScroll={onScroll}>
+      <div
+        className="scroll"
+        ref={scrollRef}
+        onScroll={onScroll}
+        // The reader takes the transcript's place rather than floating over
+        // it: hidden, not unmounted, so scroll position and virtualization
+        // state survive the round trip back when the reader closes.
+        style={subagentView !== undefined ? { display: 'none' } : undefined}
+        aria-hidden={subagentView !== undefined || undefined}
+      >
         {earlierCursor !== undefined && (
           <div className="load-earlier-row">
             <button className="load-earlier" disabled={loadingEarlier} onClick={onLoadEarlier}>

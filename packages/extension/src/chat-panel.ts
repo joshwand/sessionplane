@@ -100,6 +100,13 @@ export class ChatPanels {
    * here and goes out on the view's own ready handshake.
    */
   private readonly pendingSubagents = new Map<string, SubagentView>();
+  /**
+   * Sessions whose panel has completed the webview's ready handshake. A
+   * panel's existence in `panels` says nothing about whether its webview is
+   * listening yet, so `openSubagent` keys on this set rather than on panel
+   * existence.
+   */
+  private readonly readyPanels = new Set<string>();
   private readonly editors = new ActiveEditorTracker();
   /**
    * Kept so the tracker subscription is torn down with the manager. The
@@ -270,6 +277,7 @@ export class ChatPanels {
       this.panels.delete(sessionId);
       this.emptyModelLists.delete(sessionId);
       this.pendingSubagents.delete(sessionId);
+      this.readyPanels.delete(sessionId);
       if (this.lastFocusedSessionId === sessionId) this.lastFocusedSessionId = undefined;
       void this.client.call('sessions.unsubscribe', { sessionId }).catch(() => undefined);
     });
@@ -288,13 +296,15 @@ export class ChatPanels {
    * with no live handle takes.
    */
   async openSubagent(sessionId: string, view: SubagentView): Promise<void> {
-    const booted = this.panels.has(sessionId);
     await this.open(sessionId);
     const panel = this.panels.get(sessionId);
     if (panel === undefined) return;
-    // A panel created by the call above has no listener yet; its ready
-    // handshake is what flushes the request.
-    if (!booted) {
+    // A panel's presence in `panels` does not mean its webview is listening:
+    // that starts only once its ready handshake arrives. Until then, queue
+    // the request, overwriting any earlier one still waiting, so a second
+    // click on the same session before ready replaces the first rather than
+    // racing it.
+    if (!this.readyPanels.has(sessionId)) {
       this.pendingSubagents.set(sessionId, view);
       return;
     }
@@ -308,6 +318,7 @@ export class ChatPanels {
   ): Promise<void> {
     switch (message.type) {
       case 'ready': {
+        this.readyPanels.add(sessionId);
         this.postEditorState(panel);
         await this.subscribe(sessionId, panel);
         const pending = this.pendingSubagents.get(sessionId);
