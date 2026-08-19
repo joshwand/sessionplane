@@ -1600,6 +1600,38 @@ describe('Sidebar nested task rows', () => {
     expect(detail?.textContent).toBe('');
   });
 
+  it('names a task row after the task, not after the stop control inside it', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+
+    // jsdom computes a cleaner accessible name than Chromium does, so this
+    // asserts the attribute the row states rather than the name a browser would
+    // derive from it; the pollution itself is only visible in a real browser.
+    const running = taskRow('t2').getAttribute('aria-label');
+    expect(running).toBe('pnpm -r test, running');
+    expect(running).not.toContain('Stop task');
+
+    // A settled row's detail line already says how it ended, so the name does
+    // not repeat the state word in front of it.
+    push({
+      type: 'sessionUpsert',
+      session: busySession('a', {
+        tasks: [{ taskId: 't2', kind: 'tool-run', label: 'pnpm -r test', state: 'error' }],
+      }),
+    });
+    expect(taskRow('t2').getAttribute('aria-label')).toBe('pnpm -r test, failed');
+  });
+
+  it('leaves the stop control naming only itself', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    const stop = taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement;
+    expect(stop.getAttribute('aria-label')).toBe('Stop task');
+    expect(stop.getAttribute('aria-label')).not.toContain('pnpm');
+  });
+
   it('holds the stop out of the tab order, as the pin beside it is', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [busySession()] });

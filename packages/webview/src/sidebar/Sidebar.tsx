@@ -1191,6 +1191,10 @@ function TaskRow({
       data-state={row.state}
       role="treeitem"
       tabIndex={focused ? 0 : -1}
+      // The row names itself for the same reason a session row does: the stop
+      // button inside it is content, and without this the row is announced as
+      // "pnpm -r test running Stop task", ending on a control's label.
+      aria-label={row.accessibleName}
       aria-level={meta?.level}
       aria-posinset={meta?.posinset}
       aria-setsize={meta?.setsize}

@@ -420,6 +420,39 @@ export interface SidebarTaskRow {
    * so the row leads to what can be read rather than to what can be driven.
    */
   readOnly: boolean;
+  /**
+   * What the row is called: the task, not the stop control sitting inside it.
+   * See `taskRowAccessibleName`.
+   */
+  accessibleName: string;
+}
+
+/**
+ * The word a running task's name carries for its state.
+ *
+ * A settled task's detail line opens with how it ended — `TASK_STATE_WORDS`
+ * puts "done", "failed", "stopped" or "ended" there — so the name already says
+ * what state the row is in. A running task's detail line says nothing about its
+ * state, because on screen the pulse or the stop control shows it, and neither
+ * of those is announced. This is the word that stands in for them.
+ */
+const TASK_RUNNING_WORD = 'running';
+
+/**
+ * What a task row is called, spelled out rather than gathered from the row's
+ * contents.
+ *
+ * The same defect the session rows had: a treeitem with no name of its own is
+ * named from everything inside it, and inside a task row that includes the stop
+ * button, so the row came out called "pnpm -r test running Stop task" — a
+ * control's label standing in for the task's own name. The button keeps its
+ * label, which describes the button; what it stops doing is naming the row.
+ */
+export function taskRowAccessibleName(row: Omit<SidebarTaskRow, 'accessibleName'>): string {
+  const state = row.state === 'running' ? TASK_RUNNING_WORD : undefined;
+  return [row.title, state, row.detail]
+    .filter((part): part is string => part !== undefined && part.trim() !== '')
+    .join(NAME_PART_SEPARATOR);
 }
 
 /** A group row: project header, standalone group, or hidden-project footer. */
@@ -751,7 +784,7 @@ export function sidebarRows(
 
   const pushTasks = (sessionRowId: string, session: Session): void => {
     for (const task of sessionTaskRows(session)) {
-      const row: SidebarTaskRow = {
+      const row: Omit<SidebarTaskRow, 'accessibleName'> = {
         kind: 'task',
         id: `${sessionRowId}/task:${task.taskId}`,
         sessionRowId,
@@ -766,7 +799,7 @@ export function sidebarRows(
         readOnly: task.origin === 'transcript' || session.liveness !== 'attached',
       };
       if (task.toolUseId !== undefined) row.toolUseId = task.toolUseId;
-      rows.push(row);
+      rows.push({ ...row, accessibleName: taskRowAccessibleName(row) });
     }
   };
 
