@@ -32,6 +32,14 @@ export const MAX_OPTION_LABEL_CHARS = 24;
 /** Longest toast message before it is elided. */
 export const MAX_MESSAGE_CHARS = 120;
 
+/**
+ * Least room a question gets after its prefix. A header long enough to squeeze
+ * the question below this is dropped rather than allowed to crowd it out; the
+ * tool's own schema calls for headers of twelve characters or fewer, but
+ * nothing enforces that on the wire.
+ */
+const MIN_QUESTION_CHARS = 20;
+
 export type NotificationAction =
   | { kind: 'respond'; behavior: 'allow' | 'deny'; updatedInput?: unknown; message?: string }
   | { kind: 'openChat' };
@@ -83,14 +91,32 @@ function routeToChat(): NotificationChoice {
   return { label: OPEN_CHAT_LABEL, action: { kind: 'openChat' } };
 }
 
-/** The question itself, prefixed by its header chip, elided to one toast line. */
+/**
+ * The question on one toast line. A notification arrives with nothing around it
+ * to say where it came from, so the text names the agent before it asks — a
+ * bare "Which database?" among the editor's other toasts says nothing about who
+ * wants an answer.
+ */
 function questionMessage(question: AskUserQuestion, total: number): string {
-  const headline =
-    question.header.length > 0 ? `${question.header}: ${question.question}` : question.question;
   const suffix = total > 1 ? ` (+${total - 1} more)` : '';
-  const room = MAX_MESSAGE_CHARS - suffix.length;
-  const elided = headline.length > room ? `${headline.slice(0, room - 1)}…` : headline;
-  return `${elided}${suffix}`;
+  let prefix = question.header.length > 0 ? `Agent question (${question.header}): ` : QUESTION_PREFIX;
+  if (MAX_MESSAGE_CHARS - prefix.length - suffix.length < MIN_QUESTION_CHARS) prefix = QUESTION_PREFIX;
+  const room = MAX_MESSAGE_CHARS - prefix.length - suffix.length;
+  return `${prefix}${elide(question.question, room)}${suffix}`;
+}
+
+/** Prefix for a question with no header chip, and the fallback for an oversized one. */
+const QUESTION_PREFIX = 'Agent question: ';
+
+/**
+ * Cuts `text` to `room` characters, ellipsis included. Counted in code points
+ * rather than UTF-16 units so the cut never lands inside a surrogate pair and
+ * leaves half an emoji before the ellipsis.
+ */
+function elide(text: string, room: number): string {
+  const characters = [...text];
+  if (characters.length <= room) return text;
+  return `${characters.slice(0, room - 1).join('')}…`;
 }
 
 /**
@@ -128,7 +154,11 @@ function inlineChoices(
 export interface PermissionNotificationDeps {
   /** Shows the toast and resolves with the label the user pressed, if any. */
   show(message: string, ...items: string[]): Thenable<string | undefined>;
-  /** Answers the parked canUseTool request. */
+  /**
+   * Answers the parked canUseTool request. The caller must forward
+   * `updatedInput` to `permissions.respond`: that field carries the answer, and
+   * an allow without it is exactly the bug this module exists to fix.
+   */
   respond(response: { behavior: 'allow' | 'deny'; updatedInput?: unknown; message?: string }): void;
   /** Reveals the session's chat panel. */
   openChat(): void;

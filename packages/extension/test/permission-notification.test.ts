@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   MAX_MESSAGE_CHARS,
+  MAX_OPTION_LABEL_CHARS,
   OPEN_CHAT_LABEL,
   planPermissionNotification,
   presentPermissionNotification,
@@ -68,7 +69,7 @@ describe('planPermissionNotification', () => {
 
   it('offers a question its own options instead of allow/deny', () => {
     const plan = planPermissionNotification({ toolName: ASK, input: singleQuestion() });
-    expect(plan.message).toBe('Storage: Which database?');
+    expect(plan.message).toBe('Agent question (Storage): Which database?');
     expect(plan.choices.map((c) => c.label)).toEqual(['Postgres', 'SQLite', OPEN_CHAT_LABEL]);
     expect(plan.choices.some((c) => c.label === 'Allow' || c.label === 'Deny')).toBe(false);
   });
@@ -86,9 +87,20 @@ describe('planPermissionNotification', () => {
     });
   });
 
-  it('drops the header prefix when the tool omitted one', () => {
-    const plan = planPermissionNotification({ toolName: ASK, input: singleQuestion({ header: undefined }) });
-    expect(plan.message).toBe('Which database?');
+  it('names the agent even when the tool omitted the header chip', () => {
+    const plan = planPermissionNotification({
+      toolName: ASK,
+      input: singleQuestion({ header: undefined }),
+    });
+    expect(plan.message).toBe('Agent question: Which database?');
+  });
+
+  it('drops an oversized header rather than crowding out the question', () => {
+    const plan = planPermissionNotification({
+      toolName: ASK,
+      input: singleQuestion({ header: 'h'.repeat(150) }),
+    });
+    expect(plan.message).toBe('Agent question: Which database?');
   });
 
   it('routes a multi-select question to the chat panel', () => {
@@ -109,7 +121,7 @@ describe('planPermissionNotification', () => {
         ],
       },
     });
-    expect(plan.message).toBe('Storage: Which database? (+1 more)');
+    expect(plan.message).toBe('Agent question (Storage): Which database? (+1 more)');
     expect(plan.choices.map((c) => c.label)).toEqual([OPEN_CHAT_LABEL]);
   });
 
@@ -150,6 +162,25 @@ describe('planPermissionNotification', () => {
     expect(plan.choices.map((c) => c.label)).toEqual([OPEN_CHAT_LABEL]);
   });
 
+  it('inlines a question that sits exactly on the option and label caps', () => {
+    const plan = planPermissionNotification({
+      toolName: ASK,
+      input: singleQuestion({
+        options: [
+          { label: 'x'.repeat(MAX_OPTION_LABEL_CHARS) },
+          { label: 'b' },
+          { label: 'c' },
+        ],
+      }),
+    });
+    expect(plan.choices.map((c) => c.label)).toEqual([
+      'x'.repeat(MAX_OPTION_LABEL_CHARS),
+      'b',
+      'c',
+      OPEN_CHAT_LABEL,
+    ]);
+  });
+
   it('elides a long question to one toast line', () => {
     const plan = planPermissionNotification({
       toolName: ASK,
@@ -157,6 +188,47 @@ describe('planPermissionNotification', () => {
     });
     expect(plan.message.length).toBe(MAX_MESSAGE_CHARS);
     expect(plan.message.endsWith('…')).toBe(true);
+  });
+
+  it('leaves a question that just fits alone, and elides the next character up', () => {
+    const room = MAX_MESSAGE_CHARS - 'Agent question: '.length;
+    const fits = planPermissionNotification({
+      toolName: ASK,
+      input: singleQuestion({ header: '', question: 'q'.repeat(room) }),
+    });
+    expect(fits.message).toBe(`Agent question: ${'q'.repeat(room)}`);
+    expect(fits.message.endsWith('…')).toBe(false);
+    const over = planPermissionNotification({
+      toolName: ASK,
+      input: singleQuestion({ header: '', question: 'q'.repeat(room + 1) }),
+    });
+    expect(over.message).toBe(`Agent question: ${'q'.repeat(room - 1)}…`);
+  });
+
+  it('keeps the +N suffix when the question has to be elided around it', () => {
+    const plan = planPermissionNotification({
+      toolName: ASK,
+      input: {
+        questions: [
+          { question: 'q'.repeat(400), header: '', options: [{ label: 'a' }, { label: 'b' }] },
+          { question: 'second?', header: '', options: [{ label: 'c' }] },
+        ],
+      },
+    });
+    expect(plan.message.length).toBe(MAX_MESSAGE_CHARS);
+    expect(plan.message.startsWith('Agent question: ')).toBe(true);
+    expect(plan.message.endsWith('… (+1 more)')).toBe(true);
+  });
+
+  it('never cuts a surrogate pair in half', () => {
+    const plan = planPermissionNotification({
+      toolName: ASK,
+      input: singleQuestion({ header: '', question: '🙂'.repeat(200) }),
+    });
+    expect(plan.message).not.toContain('�');
+    expect([...plan.message].every((character) => character === '🙂' || !/[\ud800-\udfff]/.test(character))).toBe(
+      true,
+    );
   });
 });
 
