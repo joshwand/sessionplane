@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -9,7 +10,7 @@ import { loadSessionItems, loadSubagents } from '../src/session.js';
 import { ChainReducer, type SubagentSource } from '../src/reduce.js';
 import { summarizeChain } from '../src/summary.js';
 import { parseLine } from '../src/parser.js';
-import { isRecordLine } from '../src/tree.js';
+import { activeChain, buildTree, isRecordLine, type RecordLine } from '../src/tree.js';
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
@@ -92,6 +93,166 @@ describe('reduce over real (scrubbed) transcripts', () => {
         expect(curr).toBeGreaterThanOrEqual(prev - 5000);
       }
     }
+  });
+});
+
+describe('meta user records (CC injections) are not conversation turns', () => {
+  /**
+   * uuids of the isMeta records on a fixture's active chain — the chain the
+   * reducer is actually fed. Reading them off the raw file instead would count
+   * records on abandoned branches, which a forked transcript drops anyway, and
+   * the absence assertions below would then hold for the wrong reason.
+   */
+  function metaUuids(name: string): string[] {
+    const records: RecordLine[] = [];
+    for (const line of readFileSync(join(fixturesDir, name), 'utf8').split('\n')) {
+      if (line.length === 0) continue;
+      const parsed = parseLine(line);
+      if (parsed !== null && isRecordLine(parsed)) records.push(parsed);
+    }
+    return activeChain(buildTree(records))
+      .filter((r) => r.kind === 'user' && r.line.isMeta === true)
+      .map((r) => r.line.uuid)
+      .filter((uuid): uuid is string => uuid !== undefined);
+  }
+
+  it('drops the caveat and skill-preamble records in forked.jsonl', async () => {
+    const meta = metaUuids('forked.jsonl');
+    expect(meta).toHaveLength(5);
+
+    const items = await loadSessionItems(join(fixturesDir, 'forked.jsonl'));
+    const userIds = new Set(items.filter((i) => i.kind === 'user').map((i) => i.id));
+    for (const uuid of meta) expect(userIds.has(uuid)).toBe(false);
+    // No item of any kind stands in for a meta record either.
+    const allIds = new Set(items.map((i) => i.id));
+    for (const uuid of meta) expect(allIds.has(uuid)).toBe(false);
+
+    // Pinned so a regression that re-admits the meta family is loud: before
+    // the fix this chain reduced to 143 items with 14 user messages.
+    expect(items).toHaveLength(138);
+    expect(byKind(items)).toEqual({
+      user: 9,
+      system: 1,
+      'assistant-text': 43,
+      tool: 82,
+      subagent: 3,
+    });
+  });
+
+  it('drops the caveat record in subagents.jsonl', async () => {
+    const meta = metaUuids('subagents.jsonl');
+    expect(meta).toHaveLength(1);
+
+    const items = await loadSessionItems(join(fixturesDir, 'subagents.jsonl'));
+    const allIds = new Set(items.map((i) => i.id));
+    for (const uuid of meta) expect(allIds.has(uuid)).toBe(false);
+
+    // Before the fix: 6 items, 4 of them user messages.
+    expect(items).toHaveLength(5);
+    expect(byKind(items)).toEqual({ user: 3, 'assistant-text': 1, tool: 1 });
+  });
+});
+
+describe('meta user records fed to ChainReducer', () => {
+  function record(obj: object) {
+    const parsed = parseLine(JSON.stringify(obj));
+    if (parsed === null || !isRecordLine(parsed)) throw new Error('fixture line is not a record');
+    return parsed;
+  }
+
+  it('emits nothing for a meta record whose content is a plain string', () => {
+    const reducer = new ChainReducer();
+    const { appended } = reducer.feed(
+      record({
+        type: 'user',
+        uuid: 'm1',
+        isMeta: true,
+        message: {
+          role: 'user',
+          content: '[Image: original 2704x1756, displayed at 2000x1299]',
+        },
+      }),
+    );
+    expect(appended).toEqual([]);
+    expect(reducer.items).toEqual([]);
+  });
+
+  it('emits nothing for a meta record whose content is a text block array', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(
+      record({
+        type: 'user',
+        uuid: 'm2',
+        isMeta: true,
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'Base directory for this skill: /tmp/skill' }],
+        },
+      }),
+    );
+    expect(reducer.items).toEqual([]);
+  });
+
+  it('withholds the bubble but still resolves a tool_result riding on a meta record', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(
+      record({
+        type: 'assistant',
+        uuid: 'a1',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }],
+        },
+      }),
+    );
+    const { appended, updated } = reducer.feed(
+      record({
+        type: 'user',
+        uuid: 'm3',
+        isMeta: true,
+        message: {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 't1', content: 'done' },
+            { type: 'text', text: 'hook feedback nobody typed' },
+          ],
+        },
+      }),
+    );
+    expect(appended).toEqual([]);
+    expect(updated).toHaveLength(1);
+    const items = reducer.items;
+    expect(items).toHaveLength(1);
+    expect(items[0]?.kind === 'tool' && items[0].status).toBe('ok');
+    expect(items[0]?.kind === 'tool' && items[0].result?.text).toBe('done');
+  });
+
+  it('does not spend the inline-image budget on a meta record', () => {
+    // A 1x1 PNG on a meta record, with a per-image ceiling that admits exactly
+    // one such image: the real turn after it must still carry its bytes.
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } };
+    const reducer = new ChainReducer({ maxChainImageBase64: png.length });
+    reducer.feed(record({ type: 'user', uuid: 'm4', isMeta: true, message: { role: 'user', content: [image] } }));
+    reducer.feed(record({ type: 'user', uuid: 'u1', message: { role: 'user', content: [image] } }));
+    const items = reducer.items;
+    expect(items).toHaveLength(1);
+    expect(items[0]?.kind === 'user' && items[0].attachments?.[0]).toEqual({
+      kind: 'image',
+      mediaType: 'image/png',
+      byteSize: 70,
+      data: png,
+    });
+  });
+
+  it('still emits an ordinary user turn when isMeta is absent or false', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(
+      record({ type: 'user', uuid: 'u1', isMeta: false, message: { role: 'user', content: 'typed this' } }),
+    );
+    expect(reducer.items).toHaveLength(1);
+    expect(reducer.items[0]?.kind === 'user' && reducer.items[0].text).toBe('typed this');
   });
 });
 

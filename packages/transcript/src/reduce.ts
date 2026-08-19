@@ -443,7 +443,14 @@ function reduceUser(
     return;
   }
 
+  // CC's own injections — slash-command caveats, skill preambles, hook
+  // feedback, image dimension notes — arrive as user records carrying
+  // isMeta. Nobody typed them, so they produce no user message; store.ts
+  // excludes the same family from its turn count (isUserTurn).
+  const isMeta = line.isMeta === true;
+
   if (typeof content === 'string') {
+    if (isMeta) return;
     items.push(
       withTimestamp(
         { kind: 'user', id: idFor(line.uuid, items, idNamespace), text: content },
@@ -458,6 +465,9 @@ function reduceUser(
   const attachments: ChatAttachment[] = [];
   for (const block of content) {
     if (block.type === 'image' || block.type === 'document') {
+      // Nothing on a meta record is rendered, so an attachment on one must not
+      // spend the message's inline-image allowance and elide a real image later.
+      if (isMeta) continue;
       const attachment = attachmentFor(block, imageBudget);
       if (attachment !== undefined) attachments.push(attachment);
     } else if (block.type === 'tool_result') {
@@ -484,6 +494,9 @@ function reduceUser(
       textParts.push(block.text);
     }
   }
+  // A meta record's blocks are still walked above, so a tool_result riding on
+  // one resolves its call as usual; only the message bubble is withheld.
+  if (isMeta) return;
   // An attached screenshot is often sent with no prose at all, so attachments
   // alone are enough to emit the turn.
   if (textParts.length > 0 || attachments.length > 0) {
