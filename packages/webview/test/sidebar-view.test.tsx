@@ -34,6 +34,18 @@ afterEach(() => {
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 
+/**
+ * One clock reading for every fixture built off the default activity time.
+ *
+ * Reading the clock per session made two sessions built back to back differ by
+ * whatever millisecond fell between the two calls, and the list sorts on that
+ * time: whenever the tick landed mid-fixture the rows came out in the other
+ * order and the tests that read positions off them failed. A single reading
+ * ties them, and a stable sort then leaves the rows in the order the fixture
+ * wrote them.
+ */
+const FIXTURE_NOW = Date.now();
+
 function session(sessionId: string, overrides: Partial<Session> = {}): Session {
   return {
     sessionId,
@@ -41,7 +53,7 @@ function session(sessionId: string, overrides: Partial<Session> = {}): Session {
     title: `session ${sessionId}`,
     status: 'running',
     liveness: 'live',
-    lastActivityAt: new Date(Date.now() - 3 * DAY_MS).toISOString(),
+    lastActivityAt: new Date(FIXTURE_NOW - 3 * DAY_MS).toISOString(),
     transcriptPath: `/transcripts/${sessionId}.jsonl`,
     ...overrides,
   };
@@ -73,6 +85,18 @@ function row(sessionId: string): HTMLElement {
   const found = document.querySelector<HTMLElement>(`[data-session-id="${sessionId}"]`);
   expect(found, `no row rendered for session ${sessionId}`).not.toBeNull();
   return found as HTMLElement;
+}
+
+/**
+ * What the pointer is shown over a session row, or null for a row with nothing
+ * to say. It hangs on the row's body rather than the row, so that the text does
+ * not also become the accessible description of a row that already carries an
+ * aria-label.
+ */
+function tooltip(sessionId: string): string | null {
+  const body = row(sessionId).querySelector('.sidebar-session-body');
+  expect(body, `no body in the row for session ${sessionId}`).not.toBeNull();
+  return body?.getAttribute('title') ?? null;
 }
 
 function groupRow(label: string): HTMLElement {
@@ -301,7 +325,7 @@ describe('Sidebar group rows', () => {
           turnCount: 1,
           assistantTurnCount: 1,
           diffStat: { added: 0, removed: 0, files: 0 },
-          lastActivityAt: new Date(Date.now() - 4 * DAY_MS).toISOString(),
+          lastActivityAt: new Date(FIXTURE_NOW - 4 * DAY_MS).toISOString(),
         }),
       ],
     });
@@ -566,7 +590,7 @@ describe('sidebar stylesheet', () => {
         session('a'),
         session('b', {
           project: { rootPath: '/repos/beta', name: 'beta' },
-          lastActivityAt: new Date(Date.now() - 4 * DAY_MS).toISOString(),
+          lastActivityAt: new Date(FIXTURE_NOW - 4 * DAY_MS).toISOString(),
         }),
         // Auto-archived, so a second group row closes the list.
         session('stale', {
@@ -574,7 +598,7 @@ describe('sidebar stylesheet', () => {
           turnCount: 1,
           assistantTurnCount: 1,
           diffStat: { added: 0, removed: 0, files: 0 },
-          lastActivityAt: new Date(Date.now() - 5 * DAY_MS).toISOString(),
+          lastActivityAt: new Date(FIXTURE_NOW - 5 * DAY_MS).toISOString(),
         }),
       ],
     });
@@ -723,6 +747,70 @@ describe('Sidebar tree semantics', () => {
     expect(row('a').getAttribute('aria-label')).toBe(
       'Refactor auth, needs you, 2m, branch rpc-2, approve 3 file edits',
     );
+  });
+
+  it('gives a failed row the runner’s own words, in the tooltip and in the name', () => {
+    // The daemon holds the runner's error text on the session while the failure
+    // stands, and the chat panel opens on it as a banner. A row in the list has
+    // no line to spare for it, so the pointer gets it as a tooltip and a reader
+    // gets it at the end of the row's name.
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          title: 'Refactor auth',
+          status: 'error',
+          lastActivityAt: new Date(Date.now() - 2 * MINUTE_MS).toISOString(),
+          statusDetail: 'spawn claude ENOENT',
+        }),
+      ],
+    });
+
+    expect(tooltip('a')).toBe('spawn claude ENOENT');
+    expect(row('a').getAttribute('aria-label')).toBe(
+      'Refactor auth, failed, 2m, error: spawn claude ENOENT',
+    );
+    // A title on the row itself would be its accessible description, and the
+    // name already ends in the same text: the row would be read out with its
+    // error twice over.
+    expect(row('a').hasAttribute('title')).toBe(false);
+  });
+
+  it('leaves the tooltip off a row the daemon has no failure text for', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          title: 'Refactor auth',
+          status: 'error',
+          lastActivityAt: new Date(Date.now() - 2 * MINUTE_MS).toISOString(),
+        }),
+      ],
+    });
+
+    expect(tooltip('a')).toBeNull();
+    expect(row('a').getAttribute('aria-label')).toBe('Refactor auth, failed, 2m');
+  });
+
+  it('drops the detail again once the session is recovered', () => {
+    // The daemon clears statusDetail as soon as the session is driven again, so
+    // the row has to let go of it rather than keeping the tooltip from the
+    // failure it has moved on from.
+    render(<Sidebar />);
+    const lastActivityAt = new Date(Date.now() - 2 * MINUTE_MS).toISOString();
+    push({
+      type: 'sessions',
+      sessions: [session('a', { status: 'error', lastActivityAt, statusDetail: 'spawn claude ENOENT' })],
+    });
+    expect(tooltip('a')).toBe('spawn claude ENOENT');
+
+    // The push that follows carries no statusDetail at all, which is how the
+    // daemon reports a session it has cleared the failure from.
+    push({ type: 'sessionUpsert', session: session('a', { status: 'running', lastActivityAt }) });
+    expect(tooltip('a')).toBeNull();
+    expect(row('a').getAttribute('aria-label')).not.toContain('ENOENT');
   });
 
   it('states the tree, its rows, their depth and their place', () => {
@@ -1217,7 +1305,7 @@ describe('Sidebar native context menus', () => {
           turnCount: 1,
           assistantTurnCount: 1,
           diffStat: { added: 0, removed: 0, files: 0 },
-          lastActivityAt: new Date(Date.now() - 4 * DAY_MS).toISOString(),
+          lastActivityAt: new Date(FIXTURE_NOW - 4 * DAY_MS).toISOString(),
         }),
       ],
     });

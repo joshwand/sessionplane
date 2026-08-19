@@ -418,6 +418,40 @@ describe('sidebarRows', () => {
     });
   });
 
+  it('carries the runner’s failure text onto the row, and nothing when there is none', () => {
+    const failed = sessions(
+      sidebarRows(
+        state({ sessions: [session('a', { status: 'error', statusDetail: 'spawn claude ENOENT' })] }),
+        NOW,
+      ),
+    )[0];
+    expect(failed.statusDetail).toBe('spawn claude ENOENT');
+    expect(failed.accessibleName).toContain('error: spawn claude ENOENT');
+
+    const fine = sessions(sidebarRows(state({ sessions: [session('b')] }), NOW))[0];
+    expect(fine.statusDetail).toBeUndefined();
+    expect(fine.accessibleName).not.toContain('error');
+  });
+
+  it('treats failure text of nothing but whitespace as none, and folds the rest onto one line', () => {
+    const blank = sessions(
+      sidebarRows(state({ sessions: [session('a', { status: 'error', statusDetail: '  \n ' })] }), NOW),
+    )[0];
+    expect(blank.statusDetail).toBeUndefined();
+
+    // A runner's message can arrive with its own line breaks; the row is a
+    // tooltip and a name, both of which want it as one run of prose.
+    const wrapped = sessions(
+      sidebarRows(
+        state({
+          sessions: [session('a', { status: 'error', statusDetail: 'spawn claude ENOENT\n  at run()' })],
+        }),
+        NOW,
+      ),
+    )[0];
+    expect(wrapped.statusDetail).toBe('spawn claude ENOENT at run()');
+  });
+
   it('marks a session with delegated work so the twisty gutter can say so', () => {
     const withTasks = session('a', {
       tasks: [
