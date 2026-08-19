@@ -7,17 +7,22 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
 import { daemonInfoPath, resolveEnv } from './env.js';
 import { IdleGovernor } from './idle.js';
+import { configureLog, describeError, log } from './log.js';
 import { DaemonServer } from './server.js';
 
 async function main(): Promise<void> {
   const env = resolveEnv();
   await mkdir(env.vsagentDir, { recursive: true });
+  // Configured before anything else can fail: the extension spawns us with
+  // stdio: 'ignore', so a line that only reaches stderr reaches nobody.
+  configureLog(env);
 
   const infoPath = daemonInfoPath(env);
   // Refuse to clobber a live daemon.
   try {
     const existing = JSON.parse(await readFile(infoPath, 'utf8')) as { pid?: number };
     if (typeof existing.pid === 'number' && isAlive(existing.pid)) {
+      log('info', `daemon already running with pid ${existing.pid}; exiting`);
       console.error(`daemon already running with pid ${existing.pid}; exiting`);
       process.exit(0);
     }
@@ -36,11 +41,12 @@ async function main(): Promise<void> {
     startedAt: server.startedAt,
   };
   await writeFile(infoPath, JSON.stringify(info, null, 2), { mode: 0o600 });
-  console.error(
-    `vsagent daemon listening on 127.0.0.1:${port} (pid ${process.pid}, build ${BUILD_ID})`,
-  );
+  const banner = `vsagent daemon listening on 127.0.0.1:${port} (pid ${process.pid}, build ${BUILD_ID})`;
+  log('info', banner);
+  console.error(banner);
 
   const shutdown = async (reason: string): Promise<void> => {
+    log('info', `vsagent daemon shutting down: ${reason}`);
     console.error(`vsagent daemon shutting down: ${reason}`);
     idle.stop();
     await server.close();
@@ -68,6 +74,15 @@ async function main(): Promise<void> {
   server.onRetireWhenIdle = () => idle.retireWhenIdle();
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   process.on('SIGINT', () => void shutdown('SIGINT'));
+  // A detached daemon dies silently otherwise. These handlers only record
+  // what happened; the process still ends the way it would have.
+  process.on('uncaughtException', (error) => {
+    log('error', `uncaught exception: ${describeError(error)}`);
+    process.exit(1);
+  });
+  process.on('unhandledRejection', (reason) => {
+    log('error', `unhandled rejection: ${describeError(reason)}`);
+  });
 }
 
 function isAlive(pid: number): boolean {
@@ -80,6 +95,7 @@ function isAlive(pid: number): boolean {
 }
 
 main().catch((error) => {
+  log('error', `vsagent daemon failed to start: ${describeError(error)}`);
   console.error('vsagent daemon failed to start:', error);
   process.exit(1);
 });

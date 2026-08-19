@@ -17,6 +17,8 @@ import {
 
 import { isPermissionMode, type TaskSummary } from '@vsagent/protocol';
 
+import { describeError, log } from '../log.js';
+
 import { TaskTracker, isTaskEvent, type TaskEvent } from './tasks.js';
 
 import type { UserContentBlock } from '../attachments.js';
@@ -267,6 +269,9 @@ export class ClaudeSdkRunner implements Runner {
       }
       this.setStatus('exited');
     } catch (error) {
+      // The status detail carries the one-line text a client can render; the
+      // log gets the stack, which is the part that says where it broke.
+      log('error', `claude-sdk consume loop failed: ${describeError(error)}`);
       this.setStatus('error', String(error));
     }
   }

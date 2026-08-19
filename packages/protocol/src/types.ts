@@ -66,6 +66,17 @@ export interface Session {
   project: ProjectRef;
   title: string;
   status: SessionStatus;
+  /**
+   * Why the session's last run under this daemon failed, in the substrate's
+   * own words (the SDK transport error, the Codex turn failure message). Set
+   * when a driver reports an error status and cleared when the session is
+   * driven again, so it outlasts the status itself: an error detaches the
+   * runner that reported it, and from then on the status derived from disk is
+   * 'unknown' while the reason is still the thing the user needs to read.
+   * Absent means nothing failed under our watch, and a client can render it
+   * whenever it is present rather than checking the status alongside it.
+   */
+  statusDetail?: string;
   origin?: SessionOrigin;
   liveness: SessionLiveness;
   model?: string;

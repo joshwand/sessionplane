@@ -84,6 +84,20 @@ body {
   border-bottom: 1px solid var(--va-error-border);
 }
 
+/* The daemon's account of a failed run. Substrate errors arrive as one long
+   unbroken string, so it wraps anywhere rather than forcing a sideways
+   scroll, and is capped so a stack trace cannot push the transcript away. */
+.session-error {
+  max-height: 8em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.session-error-label {
+  font-weight: 600;
+}
+
 /* The transcript column. Children are flex: none because the virtualized list
    carries its own measured height and would otherwise be shrunk to fit. */
 .scroll {
