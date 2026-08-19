@@ -23,7 +23,7 @@ export interface RawEnvelope {
   /**
    * Set when a record starts a new `parentUuid` chain but continues an earlier
    * one logically — a /compact boundary carries the pre-compaction leaf here.
-   * Observed on `system`/`compact_boundary` records and on user records.
+   * Observed on `system`/`compact_boundary` records.
    */
   logicalParentUuid?: string | null;
 }

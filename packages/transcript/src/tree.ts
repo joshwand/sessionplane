@@ -39,7 +39,14 @@ export function effectiveParentUuid(record: RecordLine): string | undefined {
 export interface TranscriptTree {
   byUuid: Map<string, RecordLine>;
   children: Map<string, string[]>; // parentUuid -> child uuids in file order
-  roots: string[]; // uuids with no effective parent, in file order
+  /**
+   * Uuids naming no effective parent at all, in file order. A record whose
+   * parent uuid is named but absent from the file — a compact boundary in a
+   * transcript that starts mid-history — is not a root by this definition, so
+   * a file can have none. The chain walks handle that: they stop at the
+   * missing uuid and return what they have.
+   */
+  roots: string[];
   /** leafUuid from the last `last-prompt` marker seen, if any. */
   markedLeaf?: string;
   /** uuid of the last record in file order (fallback leaf). */

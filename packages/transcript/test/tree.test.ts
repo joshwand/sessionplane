@@ -152,6 +152,34 @@ describe('buildTree / activeChain', () => {
     ]);
   });
 
+  it('returns the partial chain when the boundary names a uuid absent from the file', () => {
+    // A transcript that starts mid-history: the pre-compaction leaf lives in an
+    // older file, so the walk has nowhere to go past the boundary.
+    const lines = parseLines(
+      jsonl([
+        {
+          type: 'system',
+          subtype: 'compact_boundary',
+          uuid: 'cb',
+          parentUuid: null,
+          logicalParentUuid: 'gone',
+        },
+        {
+          type: 'user',
+          uuid: 'sum',
+          parentUuid: 'cb',
+          isCompactSummary: true,
+          message: { role: 'user', content: 'summary' },
+        },
+        { type: 'assistant', uuid: 'a1', parentUuid: 'sum' },
+      ]),
+    );
+    const tree = buildTree(lines);
+    // Nothing in the file names no parent at all, so there is no root to list.
+    expect(tree.roots).toEqual([]);
+    expect(activeChain(tree).map((r) => r.line.uuid)).toEqual(['cb', 'sum', 'a1']);
+  });
+
   it('composes the stale-marker rule with a compact boundary', () => {
     // The marker still names the pre-compaction leaf; the walk back from the
     // last record has to cross the boundary to discover that.
