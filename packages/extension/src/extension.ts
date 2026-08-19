@@ -15,6 +15,7 @@ import {
   SidebarViewProvider,
   resolveRowSession,
   rowCommandTarget,
+  rowFolderPath,
 } from './sidebar-view.js';
 import { stopTaskFailureMessage } from './task-errors.js';
 
@@ -23,6 +24,15 @@ const WORKTREE_PREF_KEY = 'vsagent.worktreePreferences';
 
 /** globalState key: session ids the user pinned to the top of the tree. */
 const PINNED_SESSIONS_KEY = 'vsagent.pinnedSessions';
+
+/**
+ * VS Code's own commands for the two things a row's folder can be handed to.
+ * Both are built in, so the sidebar asks the editor to do them rather than
+ * shelling out to `open`/`explorer` and having to answer for the platform
+ * itself.
+ */
+const REVEAL_IN_OS_COMMAND = 'revealFileInOS';
+const OPEN_FOLDER_COMMAND = 'vscode.openFolder';
 
 type WorktreePreference = 'always' | 'never';
 type WorktreePrefs = Record<string, WorktreePreference>;
@@ -159,7 +169,12 @@ export function activate(context: vscode.ExtensionContext): void {
       void setPinned(sessionId, pinned);
     },
     stopTask: (sessionId, taskId) => {
-      void stopSessionTask(sessionId, taskId, (m) => output.appendLine(m));
+      void stopSessionTask(
+        sessionId,
+        taskId,
+        (m) => output.appendLine(m),
+        (message) => sessionsView.taskStopFailed(sessionId, taskId, message),
+      );
     },
     openSubagent: (sessionId, ref) => {
       void panels?.openSubagent(sessionId, ref);
@@ -388,6 +403,18 @@ export function activate(context: vscode.ExtensionContext): void {
       });
       if (removed) void refresh();
     }),
+    vscode.commands.registerCommand('vsagent.revealInFinder', async (argument: unknown) => {
+      const folder = rowFolderPath(sessionsView, argument);
+      if (folder === undefined) return;
+      await vscode.commands.executeCommand(REVEAL_IN_OS_COMMAND, vscode.Uri.file(folder));
+    }),
+    vscode.commands.registerCommand('vsagent.openInNewWindow', async (argument: unknown) => {
+      const folder = rowFolderPath(sessionsView, argument);
+      if (folder === undefined) return;
+      await vscode.commands.executeCommand(OPEN_FOLDER_COMMAND, vscode.Uri.file(folder), {
+        forceNewWindow: true,
+      });
+    }),
     vscode.commands.registerCommand('vsagent.pinSession', async (argument: unknown) => {
       const { sessionId } = rowCommandTarget(argument);
       if (sessionId === undefined) return;
@@ -451,29 +478,40 @@ const RECENT_PROJECT_LIMIT = 15;
 /** QuickPick label cap for a recent-activity prompt. */
 const HISTORY_LABEL_MAX_CHARS = 80;
 
+/** Said when a stop is asked for before the daemon connection is up. */
+const DAEMON_NOT_CONNECTED_MESSAGE = 'daemon not connected yet';
+
 /** Milliseconds per unit for relative-time rendering, below a day. */
 /**
  * Stop one delegated task from its row in the sidebar, through the same
  * `sessions.stopTask` the chat panel's task rows call. Success is silent: the
  * substrate settles the task asynchronously and the session update carrying
- * its stopped state is what redraws the row. A refusal is worded by the shared
- * task-error rules and shown as a warning, because the sidebar row — unlike
- * the panel's — has no channel of its own to explain itself on.
+ * its stopped state is what redraws the row.
+ *
+ * A refusal is worded by the shared task-error rules and reported twice: as a
+ * warning, which is what a user with the sidebar hidden sees, and back to the
+ * row that asked, which is what hands its stop control back. The row cannot
+ * infer either for itself — nothing else is ever posted about a stop.
  */
 async function stopSessionTask(
   sessionId: string,
   taskId: string,
   log: (message: string) => void,
+  onFailure: (message: string) => void,
 ): Promise<void> {
+  const fail = (message: string): void => {
+    void vscode.window.showWarningMessage(`vsagent: ${message}`);
+    onFailure(message);
+  };
   if (client === undefined || !client.connected) {
-    void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
+    fail(DAEMON_NOT_CONNECTED_MESSAGE);
     return;
   }
   try {
     await client.call('sessions.stopTask', { sessionId, taskId });
   } catch (error) {
     log(`stop task failed for ${sessionId}/${taskId}: ${String(error)}`);
-    void vscode.window.showWarningMessage(`vsagent: ${stopTaskFailureMessage(error)}`);
+    fail(stopTaskFailureMessage(error));
   }
 }
 

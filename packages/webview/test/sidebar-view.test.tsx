@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '@vsagent/protocol';
 
-import { PENDING_FOCUS_TTL_MS, Sidebar } from '../src/sidebar/Sidebar.js';
+import { PENDING_FOCUS_TTL_MS, STOP_ERROR_TTL_MS, Sidebar } from '../src/sidebar/Sidebar.js';
 import type { SidebarHostMessage, SidebarViewMessage } from '../src/sidebar/bridge.js';
 
 const posted: SidebarViewMessage[] = [];
@@ -1053,7 +1053,7 @@ describe('Sidebar focus recovery', () => {
     expect(document.activeElement).not.toBe(treeItems()[0]);
   });
 
-  it('moves focus to the group a pinned session left, not to the top of the tree', () => {
+  it('follows a pinned session into the Pinned group rather than staying behind', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [session('a'), session('b')] });
     act(() => {
@@ -1062,13 +1062,56 @@ describe('Sidebar focus recovery', () => {
     pinKeyEvent(row('a'));
     expect(posted).toContainEqual({ type: 'setPinned', sessionId: 'a', pinned: true });
 
-    // The host answers, and the pin renames the row: session a is now under
-    // the Pinned group, so the id the focus was on has gone. The group it left
-    // is still on screen and is where focus belongs.
+    // The host answers, and the pin renames the row: a row id embeds the group
+    // it is drawn in, so session a's row has a new id under the Pinned group.
+    // It is the same row the user was on, and the one they just acted on, so
+    // that is where focus goes — not to the project group it left.
     push({ type: 'pinned', sessionIds: ['a'] });
+    const moved = row('a');
+    expect(treeItems().indexOf(moved)).toBe(treeItems().indexOf(groupRow('Pinned')) + 1);
+    expect(document.activeElement).toBe(moved);
+    expect(moved.tabIndex).toBe(0);
+    expect(groupRow('alpha').tabIndex).toBe(-1);
+  });
+
+  it('follows an unpin back out of the Pinned group', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), session('b')] });
+    push({ type: 'pinned', sessionIds: ['a'] });
+    act(() => {
+      row('a').focus();
+    });
+    pinKeyEvent(row('a'));
+    push({ type: 'pinned', sessionIds: [] });
+
+    expect(document.activeElement).toBe(row('a'));
+  });
+
+  it('follows a focused task row when the session it hangs off moves', () => {
+    // A task row's id is built from its session row's, so pinning renames it
+    // too. The row the keyboard was on is still there under the same task.
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    act(() => {
+      taskRow('t1').focus();
+    });
+
+    push({ type: 'pinned', sessionIds: ['a'] });
+    expect(document.activeElement).toBe(taskRow('t1'));
+  });
+
+  it('still falls back to the group when the focused session is removed outright', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), session('b')] });
+    act(() => {
+      row('a').focus();
+    });
+
+    // Nothing to follow: the row is not somewhere else, it is gone.
+    push({ type: 'sessionRemoved', sessionId: 'a' });
     const alpha = groupRow('alpha');
     expect(document.activeElement).toBe(alpha);
-    expect(document.activeElement).not.toBe(treeItems()[0]);
     expect(alpha.tabIndex).toBe(0);
   });
 
@@ -1203,6 +1246,97 @@ function pin(sessionId: string): HTMLButtonElement {
   expect(found, `no pin control on the row for session ${sessionId}`).not.toBeNull();
   return found as HTMLButtonElement;
 }
+
+/** The one control over how much of the list is on screen. */
+function expandAll(): HTMLButtonElement {
+  const found = document.querySelector<HTMLButtonElement>('.sidebar-expand-all');
+  expect(found, 'no expand/collapse-all control in the header').not.toBeNull();
+  return found as HTMLButtonElement;
+}
+
+describe('Sidebar expand and collapse all', () => {
+  it('shuts every open group on one press, and says which way it goes', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('true');
+    expect(expandAll().getAttribute('aria-label')).toBe('Collapse all');
+
+    fireEvent.click(expandAll());
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('false');
+    expect(groupRow('beta').getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelectorAll('.sidebar-session')).toHaveLength(0);
+    expect(expandAll().getAttribute('aria-label')).toBe('Expand all');
+  });
+
+  it('opens the groups and the sessions under them in the same press', () => {
+    // A session inside a collapsed group has no row to read the ask off, so an
+    // expand-all that only wrote what it could see would need a second press
+    // to do what the first one said.
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(expandAll());
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(expandAll());
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('true');
+    expect(row('a').getAttribute('aria-expanded')).toBe('true');
+    expect(taskRows()).toHaveLength(2);
+  });
+
+  it('collapses a session’s open tasks along with everything else', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    expect(taskRows()).toHaveLength(2);
+
+    fireEvent.click(expandAll());
+    expect(taskRows()).toHaveLength(0);
+    fireEvent.click(expandAll());
+    expect(taskRows()).toHaveLength(2);
+  });
+
+  it('draws no whole-list control when there is no list', () => {
+    render(<Sidebar />);
+    push({ type: 'status', text: 'Reconnecting to daemon…' });
+    expect(document.querySelector('.sidebar-expand-all')).toBeNull();
+  });
+
+  it('acts on the groups a search is hiding, not just the rows left standing', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    // beta is shut by hand, and then hidden behind a search that only alpha
+    // matches.
+    fireEvent.click(groupRow('beta'));
+    expect(groupRow('beta').getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(document.querySelector('.sidebar-search-open') as HTMLElement);
+    const input = document.querySelector('.sidebar-search-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'session a' } });
+    expect(document.querySelector('[data-group-id="project:/repos/beta"]')).toBeNull();
+
+    // Collapse-all while it is out of sight, then let it back: it must not
+    // come back open, which is what a press that only wrote the visible rows
+    // would do — its stored state would have gone with the map.
+    fireEvent.click(expandAll());
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(groupRow('beta').getAttribute('aria-expanded')).toBe('false');
+
+    // And expand-all reaches it too, from behind the same search.
+    fireEvent.click(document.querySelector('.sidebar-search-open') as HTMLElement);
+    const again = document.querySelector('.sidebar-search-input') as HTMLInputElement;
+    fireEvent.change(again, { target: { value: 'session a' } });
+    fireEvent.click(expandAll());
+    fireEvent.keyDown(again, { key: 'Escape' });
+    expect(groupRow('beta').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('keeps the toggle out of the scope group, which it is not a member of', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    const scopes = document.querySelector('.sidebar-chips') as HTMLElement;
+    expect(scopes.getAttribute('aria-label')).toBe('Session scope');
+    expect(scopes.contains(expandAll())).toBe(false);
+  });
+});
 
 describe('Sidebar pin control', () => {
   it('pins an unpinned row, and opens nothing while doing it', () => {
@@ -1543,6 +1677,60 @@ describe('Sidebar nested task rows', () => {
     expect(posted.filter((m) => m.type === 'stopTask')).toHaveLength(1);
   });
 
+  it('hands the stop back the moment the host says it was refused', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    const stop = () => taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement;
+    fireEvent.click(stop());
+    expect(stop().disabled).toBe(true);
+
+    push({
+      type: 'taskStopFailed',
+      sessionId: 'a',
+      taskId: 't2',
+      message: 'that task is no longer running',
+    });
+
+    // No waiting out the settle timeout: the answer arrived, so the control is
+    // usable again and a second press is a second request.
+    expect(stop().disabled).toBe(false);
+    expect(stop().getAttribute('aria-label')).toBe('Stop task');
+    expect(document.querySelector('.sidebar-message.is-error')?.textContent).toBe(
+      'that task is no longer running',
+    );
+    fireEvent.click(stop());
+    expect(posted.filter((m) => m.type === 'stopTask')).toHaveLength(2);
+    // Asking again is not the moment to keep explaining the last refusal.
+    expect(document.querySelector('.sidebar-message.is-error')).toBeNull();
+  });
+
+  it('leaves a refused stop on another task alone', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    const stop = () => taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement;
+    fireEvent.click(stop());
+
+    push({ type: 'taskStopFailed', sessionId: 'a', taskId: 'other', message: 'no such task' });
+    expect(stop().disabled).toBe(true);
+  });
+
+  it('takes the refusal note down once the moment it belonged to has passed', () => {
+    vi.useFakeTimers();
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    fireEvent.click(taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement);
+    push({ type: 'taskStopFailed', sessionId: 'a', taskId: 't2', message: 'daemon not connected yet' });
+    expect(document.querySelector('.sidebar-message.is-error')).not.toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(STOP_ERROR_TTL_MS + 1);
+    });
+    expect(document.querySelector('.sidebar-message.is-error')).toBeNull();
+  });
+
   it('hands the stop back when the task ends', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [busySession()] });
@@ -1598,6 +1786,43 @@ describe('Sidebar nested task rows', () => {
     const detail = taskRow('t3').querySelector('.sidebar-task-detail');
     expect(detail).not.toBeNull();
     expect(detail?.textContent).toBe('');
+  });
+
+  it('names a task row after the task, not after the stop control inside it', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+
+    // jsdom computes a cleaner accessible name than Chromium does, so this
+    // asserts the attribute the row states rather than the name a browser would
+    // derive from it; the pollution itself is only visible in a real browser.
+    const running = taskRow('t2').getAttribute('aria-label');
+    expect(running).toBe('tool run, pnpm -r test, running');
+    expect(running).not.toContain('Stop task');
+    // The badge chip is the only thing that tells a subagent from a tool run,
+    // and an aria-label answers for the whole row, so it says so in words.
+    expect(taskRow('t1').getAttribute('aria-label')).toBe(
+      'subagent, map v1 call sites, running, 41 steps · 38k tok · 1m',
+    );
+
+    // A settled row's detail line already says how it ended, so the name does
+    // not repeat the state word in front of it.
+    push({
+      type: 'sessionUpsert',
+      session: busySession('a', {
+        tasks: [{ taskId: 't2', kind: 'tool-run', label: 'pnpm -r test', state: 'error' }],
+      }),
+    });
+    expect(taskRow('t2').getAttribute('aria-label')).toBe('tool run, pnpm -r test, failed');
+  });
+
+  it('leaves the stop control naming only itself', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    const stop = taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement;
+    expect(stop.getAttribute('aria-label')).toBe('Stop task');
+    expect(stop.getAttribute('aria-label')).not.toContain('pnpm');
   });
 
   it('holds the stop out of the tab order, as the pin beside it is', () => {
