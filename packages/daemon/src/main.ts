@@ -7,6 +7,7 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
 import { daemonInfoPath, resolveEnv } from './env.js';
 import { IdleGovernor } from './idle.js';
+import { configureLog, describeError, log } from './log.js';
 import { DaemonServer } from './server.js';
 
 async function main(): Promise<void> {
@@ -25,6 +26,14 @@ async function main(): Promise<void> {
     // Missing or stale info file: proceed.
   }
 
+  // Only the daemon that wins the race opens the log. Two editor windows can
+  // both find no live daemon and both spawn; the loser exits above, and had it
+  // configured the log first it would have rotated away the lines the winner
+  // was already writing.
+  // The extension spawns us with stdio: 'ignore', so from here on a line that
+  // only reaches stderr reaches nobody.
+  configureLog(env);
+
   const server = new DaemonServer(env);
   const { port, token } = await server.listen();
   const info = {
@@ -36,11 +45,12 @@ async function main(): Promise<void> {
     startedAt: server.startedAt,
   };
   await writeFile(infoPath, JSON.stringify(info, null, 2), { mode: 0o600 });
-  console.error(
-    `vsagent daemon listening on 127.0.0.1:${port} (pid ${process.pid}, build ${BUILD_ID})`,
-  );
+  const banner = `vsagent daemon listening on 127.0.0.1:${port} (pid ${process.pid}, build ${BUILD_ID})`;
+  log('info', banner);
+  console.error(banner);
 
   const shutdown = async (reason: string): Promise<void> => {
+    log('info', `vsagent daemon shutting down: ${reason}`);
     console.error(`vsagent daemon shutting down: ${reason}`);
     idle.stop();
     await server.close();
@@ -68,6 +78,18 @@ async function main(): Promise<void> {
   server.onRetireWhenIdle = () => idle.retireWhenIdle();
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   process.on('SIGINT', () => void shutdown('SIGINT'));
+  // A detached daemon dies silently otherwise. An uncaught exception is still
+  // fatal, logged on the way out. An unhandled rejection is not: registering
+  // this handler overrides Node's crash-by-default, deliberately, because one
+  // stray rejection deep in a stream should not take down a daemon hosting
+  // live sessions in other windows. The line in the log is how it gets found.
+  process.on('uncaughtException', (error) => {
+    log('error', `uncaught exception: ${describeError(error)}`);
+    process.exit(1);
+  });
+  process.on('unhandledRejection', (reason) => {
+    log('error', `unhandled rejection (daemon kept running): ${describeError(reason)}`);
+  });
 }
 
 function isAlive(pid: number): boolean {
@@ -80,6 +102,7 @@ function isAlive(pid: number): boolean {
 }
 
 main().catch((error) => {
+  log('error', `vsagent daemon failed to start: ${describeError(error)}`);
   console.error('vsagent daemon failed to start:', error);
   process.exit(1);
 });

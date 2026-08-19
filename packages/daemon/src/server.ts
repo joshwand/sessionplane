@@ -65,6 +65,7 @@ import {
   WorktreeDirtyError,
   type WorktreeInfo,
 } from './worktree.js';
+import { configureLog, describeError, log } from './log.js';
 import { Observer } from './observer.js';
 import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
 import { BUSY_RUNNER_STATUSES } from './idle.js';
@@ -233,6 +234,13 @@ export class DaemonServer {
   private readonly sessionCost = new Map<string, SessionCost>();
   /** When each attached runner last changed status, for "waiting 4m" clauses. */
   private readonly runnerStatusSince = new Map<string, { status: RunnerStatus; at: number }>();
+  /**
+   * The text a driver gave for an error status, per session. Kept apart from
+   * runnerState because an error detaches the runner that reported it: the
+   * overlay dies with the runner, while the reason the run died is the one
+   * thing the user still needs to read afterwards.
+   */
+  private readonly statusDetail = new Map<string, string>();
   /** Undecided permission requests per attached session, keyed by request id. */
   private readonly pendingPermissions = new Map<string, Map<string, string>>();
   /** Most recent record any client received per session; insertion-ordered for eviction. */
@@ -284,6 +292,7 @@ export class DaemonServer {
     token?: string,
     options: DaemonServerOptions = {},
   ) {
+    configureLog(env);
     this.sessions = new SessionService(env, {
       onDiffStatUpdate: (sessionId) => void this.pushSessionUpdate(sessionId),
       onSessionsRemoved: (sessionIds) => this.publishRemoved(sessionIds),
@@ -441,6 +450,7 @@ export class DaemonServer {
         continue;
       }
       this.lastPublished.delete(sessionId);
+      this.statusDetail.delete(sessionId);
       this.coldTasks.forget(sessionId);
       for (const connection of this.connections) {
         this.notify(connection, 'session.removed', { sessionId });
@@ -571,6 +581,21 @@ export class DaemonServer {
     } else if (merged.tasks !== undefined) {
       if (merged === session) merged = { ...session };
       delete merged.tasks;
+    }
+    // Why the last run under this daemon died. It outlives the runner that
+    // reported it deliberately: an error detaches the runner, after which the
+    // status derived from disk is 'unknown', and a client that reconnected
+    // then would be back to a colour with no reason behind it. The map is the
+    // only source — recomputed on every pass rather than carried along on the
+    // record, so a session driven again, or one re-rendered from the published
+    // cache by the waiting tick, never keeps showing a dead run's reason.
+    const detail = this.statusDetail.get(session.sessionId);
+    if (detail !== undefined) {
+      if (merged === session) merged = { ...session };
+      merged.statusDetail = detail;
+    } else if (merged.statusDetail !== undefined) {
+      if (merged === session) merged = { ...session };
+      delete merged.statusDetail;
     }
     // Spend is layered here rather than read from the store because no
     // transcript on disk carries it; see costFor.
@@ -1782,12 +1807,28 @@ export class DaemonServer {
     provider: AgentProvider = 'claude',
   ): Promise<string> {
     // Whatever the previous run spent is final; the run about to start reports
-    // its own running total from zero.
+    // its own running total from zero. A previous run's failure is equally
+    // finished: the session is being driven again, so the old reason goes.
     this.bankSessionCost(sessionId);
+    this.statusDetail.delete(sessionId);
     let activeSessionId = sessionId;
     const factory = provider === 'codex' ? this.codexRunnerFactory : this.runnerFactory;
     const runner = factory({
-      onStatus: (status) => {
+      onStatus: (status, detail) => {
+        // The detail is the only account of what went wrong that ever reaches
+        // a user: it goes to the log for a post-mortem and onto the session
+        // record for the chat panel to show. Any status other than 'error'
+        // ends the error, so the stale reason goes with it.
+        if (status === 'error') {
+          // A substrate can fail with an empty message (a process that exits
+          // non-zero having said nothing). Banner text reading "Session error:"
+          // and then nothing is worse than saying there was no detail.
+          const reason = detail === undefined || detail.trim() === '' ? 'no detail reported' : detail;
+          this.statusDetail.set(activeSessionId, reason);
+          log('error', `runner error on session ${activeSessionId}: ${reason}`);
+        } else {
+          this.statusDetail.delete(activeSessionId);
+        }
         // 'error' means the substrate transport died (e.g. the SDK consume
         // loop threw); the runner is as gone as on 'exited', so detach it and
         // drop its overlay while still broadcasting the error status below.
@@ -1859,12 +1900,20 @@ export class DaemonServer {
           this.runnerState.delete(sessionId);
           this.runnerState.set(providerSessionId, state);
         }
+        // A status reported before the provider named the session keyed its
+        // detail under the placeholder id; move it with the runner.
+        const detail = this.statusDetail.get(sessionId);
+        if (detail !== undefined) {
+          this.statusDetail.delete(sessionId);
+          this.statusDetail.set(providerSessionId, detail);
+        }
         activeSessionId = providerSessionId;
         this.runners.set(activeSessionId, runner);
       }
     } catch (error) {
       this.runners.delete(sessionId);
       this.dropPendingPermissions(sessionId);
+      log('error', `runner start failed on session ${sessionId}: ${describeError(error)}`);
       throw new RpcError(RpcErrorCodes.InternalError, `runner start failed: ${String(error)}`);
     }
     return activeSessionId;
@@ -1957,6 +2006,7 @@ export class DaemonServer {
     this.runners.clear();
     this.runnerState.clear();
     this.sessionCost.clear();
+    this.statusDetail.clear();
     this.runnerStatusSince.clear();
     this.pendingPermissions.clear();
     this.lastPublished.clear();

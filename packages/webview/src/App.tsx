@@ -616,7 +616,10 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <header className="header">
-        <span className={`status-dot status-${session?.status ?? 'unknown'}`} />
+        <span
+          className={`status-dot status-${session?.status ?? 'unknown'}`}
+          title={session?.statusDetail}
+        />
         <span className="title">{session?.title ?? 'Loading…'}</span>
         <SessionHeader
           session={session}
@@ -625,6 +628,15 @@ export function App(): JSX.Element {
           onShowChanges={lastChangeIndex >= 0 ? showLastChange : undefined}
         />
       </header>
+      {/* Why the session's dot went red. The daemon sets statusDetail only for
+          a failed run, so its presence is the whole condition; it has no
+          dismiss button because nothing the user does in here fixes a dead
+          runner — driving the session again is what clears it. */}
+      {session?.statusDetail !== undefined && (
+        <div className="error-banner session-error">
+          <span className="session-error-label">Session error:</span> {session.statusDetail}
+        </div>
+      )}
       {error !== undefined && (
         <div className="error-banner">
           {error}
