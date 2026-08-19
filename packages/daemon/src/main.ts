@@ -13,22 +13,26 @@ import { DaemonServer } from './server.js';
 async function main(): Promise<void> {
   const env = resolveEnv();
   await mkdir(env.vsagentDir, { recursive: true });
-  // Configured before anything else can fail: the extension spawns us with
-  // stdio: 'ignore', so a line that only reaches stderr reaches nobody.
-  configureLog(env);
 
   const infoPath = daemonInfoPath(env);
   // Refuse to clobber a live daemon.
   try {
     const existing = JSON.parse(await readFile(infoPath, 'utf8')) as { pid?: number };
     if (typeof existing.pid === 'number' && isAlive(existing.pid)) {
-      log('info', `daemon already running with pid ${existing.pid}; exiting`);
       console.error(`daemon already running with pid ${existing.pid}; exiting`);
       process.exit(0);
     }
   } catch {
     // Missing or stale info file: proceed.
   }
+
+  // Only the daemon that wins the race opens the log. Two editor windows can
+  // both find no live daemon and both spawn; the loser exits above, and had it
+  // configured the log first it would have rotated away the lines the winner
+  // was already writing.
+  // The extension spawns us with stdio: 'ignore', so from here on a line that
+  // only reaches stderr reaches nobody.
+  configureLog(env);
 
   const server = new DaemonServer(env);
   const { port, token } = await server.listen();
@@ -74,14 +78,17 @@ async function main(): Promise<void> {
   server.onRetireWhenIdle = () => idle.retireWhenIdle();
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   process.on('SIGINT', () => void shutdown('SIGINT'));
-  // A detached daemon dies silently otherwise. These handlers only record
-  // what happened; the process still ends the way it would have.
+  // A detached daemon dies silently otherwise. An uncaught exception is still
+  // fatal, logged on the way out. An unhandled rejection is not: registering
+  // this handler overrides Node's crash-by-default, deliberately, because one
+  // stray rejection deep in a stream should not take down a daemon hosting
+  // live sessions in other windows. The line in the log is how it gets found.
   process.on('uncaughtException', (error) => {
     log('error', `uncaught exception: ${describeError(error)}`);
     process.exit(1);
   });
   process.on('unhandledRejection', (reason) => {
-    log('error', `unhandled rejection: ${describeError(reason)}`);
+    log('error', `unhandled rejection (daemon kept running): ${describeError(reason)}`);
   });
 }
 

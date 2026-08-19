@@ -8,7 +8,7 @@
 // from the env it was constructed with, so tests pointed at a temp
 // VSAGENT_HOME write their log there and never touch a real home directory.
 
-import { appendFileSync, mkdirSync, renameSync, statSync, truncateSync } from 'node:fs';
+import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import type { DaemonEnv } from './env.js';
@@ -32,30 +32,30 @@ export function daemonLogPath(env: DaemonEnv): string {
 }
 
 /**
- * Point the log at this env's state directory and start a fresh file. Called
- * once per daemon process (and once per server in tests); truncating here is
- * what keeps the file from carrying every past daemon's output forever.
+ * Point the log at this env's state directory and start a fresh file, keeping
+ * the previous daemon's as daemon.log.1. Starting over is what bounds the
+ * file; keeping one generation is what lets a crash still be read after the
+ * next spawn, which is the case this file exists for — the extension respawns
+ * the daemon the moment a user touches vsagent again, and a log that truncated
+ * on start would have wiped the crash before anyone looked.
+ *
+ * Both the entry point and the server call this. A repeat call for the same
+ * path is a no-op rather than another rotation, so lines already written this
+ * run stay put; a call naming a different path moves the log there, which in
+ * production never happens and in a test process means the last server
+ * constructed owns the sink.
  */
 export function configureLog(env: DaemonEnv): void {
   const path = daemonLogPath(env);
-  // Both the entry point and the server configure the log, and in a test
-  // process several servers share one env. Truncating on every call would
-  // throw away lines already written this run, so only a change of file
-  // starts over.
   if (path === logPath) return;
   try {
     mkdirSync(env.vsagentDir, { recursive: true });
-    truncateSync(path, 0);
+    if (statSync(path).size > 0) renameSync(path, join(env.vsagentDir, ROTATED_FILE));
   } catch {
     // No file yet, or an unwritable state dir: the first append decides.
   }
   logPath = path;
   log('info', 'log opened');
-}
-
-/** Where the log is currently being written, or undefined before configureLog. */
-export function currentLogPath(): string | undefined {
-  return logPath;
 }
 
 /**

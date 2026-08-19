@@ -35,11 +35,11 @@ describe('daemon log', () => {
     expect(line).toMatch(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z ERROR runner blew up$/);
   });
 
-  it('starts a fresh file when the log moves to a new home', () => {
+  it('starts a fresh file on a new run and keeps the previous one alongside it', () => {
     const dir = join(root, 'fresh');
     const env = envAt(dir);
     configureLog(env);
-    log('info', 'first run');
+    log('error', 'the crash nobody saw');
     // A second daemon in the same directory starts the file over. Moving away
     // and back is what a real restart does to the singleton.
     configureLog(envAt(join(root, 'elsewhere')));
@@ -48,7 +48,10 @@ describe('daemon log', () => {
 
     const contents = readFileSync(daemonLogPath(env), 'utf8');
     expect(contents).toContain('second run');
-    expect(contents).not.toContain('first run');
+    expect(contents).not.toContain('the crash nobody saw');
+    // The whole point of keeping a generation: a crash is still readable after
+    // the extension has respawned the daemon.
+    expect(readFileSync(join(dir, 'daemon.log.1'), 'utf8')).toContain('the crash nobody saw');
   });
 
   it('rotates rather than growing without bound', () => {
@@ -57,12 +60,16 @@ describe('daemon log', () => {
     configureLog(env);
     const path = daemonLogPath(env);
     // Stand in for a daemon that has been logging for weeks.
-    writeFileSync(path, 'x'.repeat(3 * 1024 * 1024));
+    writeFileSync(path, `${'x'.repeat(3 * 1024 * 1024)}\nthe last line before the cap\n`);
     log('info', 'after the flood');
 
     expect(statSync(path).size).toBeLessThan(1024);
     expect(readFileSync(path, 'utf8')).toContain('after the flood');
     expect(existsSync(join(dir, 'daemon.log.1'))).toBe(true);
+    // Rotated, not deleted: the generation before the cap is still readable.
+    expect(readFileSync(join(dir, 'daemon.log.1'), 'utf8')).toContain(
+      'the last line before the cap',
+    );
   });
 
   it('renders a thrown Error with its stack', () => {

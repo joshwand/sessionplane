@@ -25,15 +25,30 @@ const logPath = join(vsagentDir, 'daemon.log');
 const SESSION = 'dddddddd-1111-2222-3333-444444444444';
 const FAILURE = 'Error: SDK transport closed unexpectedly (code 1)';
 
-/** A runner that does nothing until the test tells it to fail. */
+/**
+ * A runner that does nothing until the test tells it to fail. `silentStart`
+ * models a substrate that reports no status when it comes up, which is what
+ * separates the attach-time clear from the clear a fresh 'idle' would do
+ * anyway; `renameTo` models a provider that mints its own session id.
+ */
 class FailingRunner implements Runner {
   readonly kind = 'fake';
   status: RunnerStatus = 'starting';
+  silentStart = false;
+  failDuringStart: string | undefined;
+  renameTo: string | undefined;
   constructor(readonly events: RunnerEvents) {}
 
-  async start(): Promise<void> {
+  async start(): Promise<string | void> {
+    if (this.failDuringStart !== undefined) {
+      this.status = 'error';
+      this.events.onStatus('error', this.failDuringStart);
+      return this.renameTo;
+    }
+    if (this.silentStart) return this.renameTo;
     this.status = 'idle';
     this.events.onStatus('idle');
+    return this.renameTo;
   }
 
   fail(detail: string): void {
@@ -62,6 +77,8 @@ let server: DaemonServer;
 let port: number;
 let token: string;
 let lastRunner: FailingRunner | undefined;
+/** Applied to the next runner the server builds, so a test can shape its start. */
+let nextRunnerSetup: ((runner: FailingRunner) => void) | undefined;
 
 beforeAll(async () => {
   const projectDir = join(fixtureRoot, '.claude', 'projects', '-Users-test-beta');
@@ -83,10 +100,15 @@ beforeAll(async () => {
     claudeStateFile: join(fixtureRoot, '.claude.json'),
     vsagentDir,
   });
-  server.runnerFactory = (events) => {
+  const factory = (events: RunnerEvents): FailingRunner => {
     lastRunner = new FailingRunner(events);
+    nextRunnerSetup?.(lastRunner);
+    nextRunnerSetup = undefined;
     return lastRunner;
   };
+  server.runnerFactory = factory;
+  // Codex creates are the path where a provider names the session itself.
+  server.codexRunnerFactory = factory;
   const info = await server.listen();
   port = info.port;
   token = info.token;
@@ -196,6 +218,53 @@ describe('runner error detail', () => {
       {},
     );
     expect(listed.find((s) => s.sessionId === SESSION)?.statusDetail).toBeUndefined();
+    client.close();
+  });
+});
+
+describe('runner error detail lifecycle', () => {
+  it('clears on attach, even when the new runner reports no status of its own', async () => {
+    const client = await connect();
+    await client.call('sessions.resume', { sessionId: SESSION });
+    lastRunner!.fail(FAILURE);
+    await eventually(() => sessions(client).some((s) => s.status === 'error'));
+
+    // Driving the session again is what ends the old run's reason. A runner
+    // that says nothing on start cannot clear it through onStatus, so this
+    // fails if attach stops clearing.
+    nextRunnerSetup = (runner) => {
+      runner.silentStart = true;
+    };
+    await client.call('sessions.resume', { sessionId: SESSION });
+
+    const listed = await client.call<{ sessionId: string; statusDetail?: string }[]>(
+      'sessions.list',
+      {},
+    );
+    expect(listed.find((s) => s.sessionId === SESSION)?.statusDetail).toBeUndefined();
+    client.close();
+  });
+
+  it('follows the session when the provider renames it mid-start', async () => {
+    const client = await connect();
+    const renamed = 'eeeeeeee-1111-2222-3333-444444444444';
+    nextRunnerSetup = (runner) => {
+      // Reported before the provider names the session: the detail is keyed
+      // under the placeholder id and has to move with the runner.
+      runner.failDuringStart = FAILURE;
+      runner.renameTo = renamed;
+    };
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      provider: 'codex',
+    });
+    expect(session.sessionId).toBe(renamed);
+
+    const listed = await client.call<{ sessionId: string; statusDetail?: string }[]>(
+      'sessions.list',
+      {},
+    );
+    expect(listed.find((s) => s.sessionId === renamed)?.statusDetail).toBe(FAILURE);
     client.close();
   });
 });

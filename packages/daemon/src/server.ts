@@ -1820,7 +1820,10 @@ export class DaemonServer {
         // record for the chat panel to show. Any status other than 'error'
         // ends the error, so the stale reason goes with it.
         if (status === 'error') {
-          const reason = detail ?? 'no detail reported';
+          // A substrate can fail with an empty message (a process that exits
+          // non-zero having said nothing). Banner text reading "Session error:"
+          // and then nothing is worse than saying there was no detail.
+          const reason = detail === undefined || detail.trim() === '' ? 'no detail reported' : detail;
           this.statusDetail.set(activeSessionId, reason);
           log('error', `runner error on session ${activeSessionId}: ${reason}`);
         } else {
