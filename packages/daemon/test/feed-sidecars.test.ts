@@ -298,4 +298,181 @@ describe('SessionFeed sidecar watcher', () => {
 
     feed.dispose();
   });
+
+  it('catches sidecar growth via its own poll when fs.watch never attached', async () => {
+    const fx = makeFixture();
+    writeFileSync(fx.transcriptPath, userPrompt('u1', null, 'delegate please'));
+    appendFileSync(fx.transcriptPath, agentCall('a1', 'u1'));
+    appendFileSync(fx.transcriptPath, agentResult('u2', 'a1'));
+    // No subagents directory yet when the feed starts: watchPath's fs.watch
+    // throws synchronously on the missing path and is never retried, so
+    // directory-level watching never attaches for this feed's lifetime.
+    // watch.ts's own poll fallback (5s, unconfigured here) stats only the
+    // directory and would eventually notice the directory's own creation,
+    // but never a file growing inside it. Everything below has to be caught
+    // by the feed's dedicated sidecar poll instead, well inside 5s. Real
+    // timers here (not fake ones) so the chain of real disk reads the poll
+    // triggers actually resolves.
+    const pollIntervalMs = 50;
+    const debounceMs = 20;
+    const settleMs = pollIntervalMs + debounceMs + 200;
+    const feed = new SessionFeed(fx.transcriptPath, {
+      sidecarPollIntervalMs: pollIntervalMs,
+      sidecarDebounceMs: debounceMs,
+    });
+    await feed.start();
+
+    const seen = collector();
+    feed.subscribe(seen);
+
+    writeSidecar(fx, 'first');
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+
+    expect(seen.events).toHaveLength(1);
+    expect(seen.events[0]?.kind).toBe('subagent');
+    seen.events.length = 0;
+
+    appendFileSync(fx.sidecarPath, sidecarTurn('s2', 's1', 'ran a command'));
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+
+    expect(seen.events).toHaveLength(1);
+    const replaced = seen.events[0];
+    expect(replaced?.kind).toBe('subagent');
+    if (replaced?.kind !== 'subagent') return;
+    expect(replaced.items).toHaveLength(2);
+    feed.dispose();
+  });
+
+  it('does not poison fingerprints when dispose races an in-flight refresh', async () => {
+    const fx = makeFixture();
+    writeFileSync(fx.transcriptPath, userPrompt('u1', null, 'delegate please'));
+    appendFileSync(fx.transcriptPath, agentCall('a1', 'u1'));
+    appendFileSync(fx.transcriptPath, agentResult('u2', 'a1'));
+    writeSidecar(fx, 'starting');
+
+    const feed = new SessionFeed(fx.transcriptPath);
+    await feed.start();
+
+    // Grow the sidecar so the racing refresh below has a real change to write.
+    appendFileSync(fx.sidecarPath, sidecarTurn('s2', 's1', 'ran a command'));
+
+    // dispose() runs synchronously to completion before any of
+    // refreshSidecars' pending disk reads resolve, reproducing dispose
+    // arriving mid-refresh without needing to mock timing.
+    const refreshPromise = feed.refreshSidecars();
+    feed.dispose();
+    await refreshPromise;
+
+    // A later subscriber restarts the same feed instance, exactly like a
+    // session re-subscribed to after its last listener dropped off.
+    const items = await feed.start();
+    const lane = items.find((i) => i.kind === 'subagent');
+    expect(lane?.kind).toBe('subagent');
+    if (lane?.kind !== 'subagent') return;
+    expect(lane.items).toHaveLength(2);
+    feed.dispose();
+  });
+
+  it('does not wipe an existing lane when a reload yields zero items', async () => {
+    const fx = makeFixture();
+    writeFileSync(fx.transcriptPath, userPrompt('u1', null, 'delegate please'));
+    appendFileSync(fx.transcriptPath, agentCall('a1', 'u1'));
+    appendFileSync(fx.transcriptPath, agentResult('u2', 'a1'));
+    writeSidecar(fx, 'starting');
+
+    const feed = new SessionFeed(fx.transcriptPath);
+    const items = await feed.start();
+    const lane = items.find((i) => i.kind === 'subagent');
+    if (lane?.kind !== 'subagent') throw new Error('expected a subagent lane');
+    expect(lane.items).toHaveLength(1);
+
+    const seen = collector();
+    feed.subscribe(seen);
+
+    // Truncate the sidecar to empty: the stat differs (a genuine fingerprint
+    // change) but the reduced conversation is now empty, the same shape a
+    // reload that raced a delete or a read error would produce.
+    writeFileSync(fx.sidecarPath, '');
+
+    await feed.refreshSidecars();
+
+    expect(seen.events).toHaveLength(0);
+    expect(lane.items).toHaveLength(1);
+    expect(lane.items[0]).toMatchObject({ text: 'starting' });
+    feed.dispose();
+  });
+
+  it('re-reads a sidecar whose meta content changes with the jsonl untouched', async () => {
+    const fx = makeFixture();
+    writeFileSync(fx.transcriptPath, userPrompt('u1', null, 'delegate please'));
+    appendFileSync(fx.transcriptPath, agentCall('a1', 'u1'));
+    appendFileSync(fx.transcriptPath, agentResult('u2', 'a1'));
+
+    mkdirSync(fx.subagentsDir, { recursive: true });
+    writeFileSync(fx.sidecarPath, sidecarTurn('s1', null, 'found it'));
+    // Meta present from the start, but without the toolUseId that ties it to
+    // the Agent call: nothing to attach to yet.
+    writeFileSync(
+      fx.metaPath,
+      JSON.stringify({ agentId: AGENT_ID, agentType: 'Explore', description: 'look around', model: 'opus' }),
+    );
+
+    const feed = new SessionFeed(fx.transcriptPath);
+    const items = await feed.start();
+    expect(items.find((i) => i.kind === 'subagent')).toBeUndefined();
+    expect(feed.subagentsCache?.has(TOOL_USE_ID)).toBe(false);
+
+    const seen = collector();
+    feed.subscribe(seen);
+
+    // The jsonl is untouched; only the meta file's content changes, gaining
+    // the toolUseId. A fingerprint recording only whether meta exists (not
+    // its content) would see the same jsonl stat and "meta exists" both
+    // before and after, and never re-read this.
+    writeFileSync(
+      fx.metaPath,
+      JSON.stringify({
+        toolUseId: TOOL_USE_ID,
+        agentId: AGENT_ID,
+        agentType: 'Explore',
+        description: 'look around',
+        model: 'opus',
+      }),
+    );
+
+    await feed.refreshSidecars();
+
+    expect(seen.events).toHaveLength(1);
+    const replaced = seen.events[0];
+    expect(replaced?.kind).toBe('subagent');
+    if (replaced?.kind !== 'subagent') return;
+    expect(replaced.agentId).toBe(AGENT_ID);
+    feed.dispose();
+  });
+
+  it('fires a refresh within the max-wait cap despite a steady stream of events', () => {
+    vi.useFakeTimers();
+    const fx = makeFixture();
+    writeFileSync(fx.transcriptPath, userPrompt('u1', null, 'delegate please'));
+
+    const feed = new SessionFeed(fx.transcriptPath, {
+      sidecarDebounceMs: 1000,
+      sidecarMaxWaitMs: 3000,
+    });
+    const refresh = vi.spyOn(feed, 'refreshSidecars').mockResolvedValue(undefined);
+
+    // 60s of events spaced under the debounce window apart: the trailing
+    // debounce alone would reset on every one of these and never fire.
+    for (let elapsed = 0; elapsed < 60_000; elapsed += 900) {
+      feed.notifySidecarChange();
+      vi.advanceTimersByTime(900);
+    }
+
+    expect(refresh.mock.calls.length).toBeGreaterThan(0);
+    // Roughly one refresh per max-wait window, not zero and not one per event.
+    expect(refresh.mock.calls.length).toBeGreaterThanOrEqual(15);
+    expect(refresh.mock.calls.length).toBeLessThan(60);
+
+    feed.dispose();
+  });
 });
