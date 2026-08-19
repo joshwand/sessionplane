@@ -10,7 +10,7 @@ import { loadSessionItems, loadSubagents } from '../src/session.js';
 import { ChainReducer, type SubagentSource } from '../src/reduce.js';
 import { summarizeChain } from '../src/summary.js';
 import { parseLine } from '../src/parser.js';
-import { isRecordLine } from '../src/tree.js';
+import { activeChain, buildTree, isRecordLine, type RecordLine } from '../src/tree.js';
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
@@ -97,16 +97,23 @@ describe('reduce over real (scrubbed) transcripts', () => {
 });
 
 describe('meta user records (CC injections) are not conversation turns', () => {
-  /** uuids of every isMeta record in a fixture, read straight from the file. */
+  /**
+   * uuids of the isMeta records on a fixture's active chain — the chain the
+   * reducer is actually fed. Reading them off the raw file instead would count
+   * records on abandoned branches, which a forked transcript drops anyway, and
+   * the absence assertions below would then hold for the wrong reason.
+   */
   function metaUuids(name: string): string[] {
-    const uuids: string[] = [];
+    const records: RecordLine[] = [];
     for (const line of readFileSync(join(fixturesDir, name), 'utf8').split('\n')) {
       if (line.length === 0) continue;
-      const parsed: unknown = JSON.parse(line);
-      const record = parsed as { uuid?: string; isMeta?: boolean };
-      if (record.isMeta === true && typeof record.uuid === 'string') uuids.push(record.uuid);
+      const parsed = parseLine(line);
+      if (parsed !== null && isRecordLine(parsed)) records.push(parsed);
     }
-    return uuids;
+    return activeChain(buildTree(records))
+      .filter((r) => r.kind === 'user' && r.line.isMeta === true)
+      .map((r) => r.line.uuid)
+      .filter((uuid): uuid is string => uuid !== undefined);
   }
 
   it('drops the caveat and skill-preamble records in forked.jsonl', async () => {
