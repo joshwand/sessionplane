@@ -27,6 +27,7 @@ import {
   expansionKey,
   isTreeRow,
   rowExpanded,
+  rowIdentity,
   scopeChips,
   sidebarRows,
   treeRowMeta,
@@ -340,21 +341,29 @@ export function Sidebar(): JSX.Element {
   // last push must not take the tree's only tab stop with it, or a Tab into
   // the list lands nowhere.
   //
-  // Where it goes instead is up the tree, not back to the top of it. A twisty
-  // closing over the task row that held focus, a runner detaching and clamping
-  // the expansion shut, and a pin moving a session into another group all take
-  // the focused row away while the row it sat under is still on screen, and the
-  // ARIA practices put focus on a neighbour or the parent rather than on the
-  // first node of the whole tree. The first row only stands in when nothing
-  // the row was nested under survived either.
+  // Where it goes is the row itself wherever it now is, and failing that up the
+  // tree rather than back to the top of it. A row id embeds the group the row
+  // is drawn in, so a pin lifting a session into the pinned group gives the
+  // same session a new id: the row the user was on is still there, and focus
+  // belongs on it in its new place. Only a row that is genuinely gone — a
+  // twisty closed over it, a runner detached and the expansion clamped shut —
+  // falls back to what it sat under, which is where the ARIA practices put it.
+  // The first row stands in when nothing it was nested under survived either.
   const activeRow = useMemo(
     () => treeRows.find((row) => row.id === activeRowId),
     [treeRows, activeRowId],
   );
   const rowIds = useMemo(() => new Set(treeRows.map((row) => row.id)), [treeRows]);
+  const rowIdsByIdentity = useMemo(
+    () => new Map(treeRows.map((row) => [rowIdentity(row), row.id])),
+    [treeRows],
+  );
   const activeAncestors = useRef<readonly string[]>([]);
+  /** What the row holding the tab stop was, so a row that moved can be found. */
+  const activeIdentity = useRef<string | undefined>(undefined);
   const focusedRowId =
     activeRow?.id ??
+    rowIdsByIdentity.get(activeIdentity.current ?? '') ??
     activeAncestors.current.find((id) => rowIds.has(id)) ??
     treeRows[0]?.id ??
     undefined;
@@ -364,6 +373,7 @@ export function Sidebar(): JSX.Element {
   useEffect(() => {
     if (activeRow === undefined) return;
     activeAncestors.current = ancestorRowIds(activeRow.id, meta);
+    activeIdentity.current = rowIdentity(activeRow);
   });
 
   /**

@@ -587,15 +587,36 @@ export function treeRowMeta(rows: readonly SidebarRow[]): Map<string, TreeRowMet
 }
 
 /**
+ * What a row is, as opposed to where it is drawn.
+ *
+ * A row id embeds the row's place in the tree — a session's is
+ * `<group>/<sessionId>` — so a session that changes group gets a new id for the
+ * same session, and a task row under it gets a new id too. That is what the
+ * expansion state is keyed around, and it is what focus recovery needs as well:
+ * a row that moved is still on screen and still the row the user was on, and
+ * following it there is not the same problem as a row that has gone.
+ */
+export function rowIdentity(row: SidebarTreeRow): string {
+  if (row.kind === 'session') return `${SESSION_IDENTITY_PREFIX}${row.sessionId}`;
+  if (row.kind === 'task') return `${TASK_IDENTITY_PREFIX}${row.sessionId}/${row.taskId}`;
+  // A group row's id does not move: it is built from what the group is.
+  return row.id;
+}
+
+const SESSION_IDENTITY_PREFIX = 'session:';
+const TASK_IDENTITY_PREFIX = 'task:';
+
+/**
  * The row a row is nested under, then that row's parent, and so on up to the
  * top level — nearest ancestor first.
  *
  * It is what focus falls back to when the row holding it stops being rendered:
- * a twisty closing over the task row that held the keyboard, a runner
- * detaching, or a pin moving a session into another group all take a row away
- * while its ancestors are still on screen. The chain has to be read while the
- * row is still there, because a row that has gone is no longer in the meta map
- * to be asked where it sat.
+ * a twisty closing over the task row that held the keyboard, and a runner
+ * detaching, both take a row away while its ancestors are still on screen. A
+ * row that only moved — a pin lifting a session into the pinned group — is
+ * found by `rowIdentity` instead, and never reaches this. The chain has to be
+ * read while the row is still there, because a row that has gone is no longer
+ * in the meta map to be asked where it sat.
  */
 export function ancestorRowIds(
   rowId: string,

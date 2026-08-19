@@ -1053,7 +1053,7 @@ describe('Sidebar focus recovery', () => {
     expect(document.activeElement).not.toBe(treeItems()[0]);
   });
 
-  it('moves focus to the group a pinned session left, not to the top of the tree', () => {
+  it('follows a pinned session into the Pinned group rather than staying behind', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [session('a'), session('b')] });
     act(() => {
@@ -1062,13 +1062,42 @@ describe('Sidebar focus recovery', () => {
     pinKeyEvent(row('a'));
     expect(posted).toContainEqual({ type: 'setPinned', sessionId: 'a', pinned: true });
 
-    // The host answers, and the pin renames the row: session a is now under
-    // the Pinned group, so the id the focus was on has gone. The group it left
-    // is still on screen and is where focus belongs.
+    // The host answers, and the pin renames the row: a row id embeds the group
+    // it is drawn in, so session a's row has a new id under the Pinned group.
+    // It is the same row the user was on, and the one they just acted on, so
+    // that is where focus goes — not to the project group it left.
     push({ type: 'pinned', sessionIds: ['a'] });
+    const moved = row('a');
+    expect(treeItems().indexOf(moved)).toBe(treeItems().indexOf(groupRow('Pinned')) + 1);
+    expect(document.activeElement).toBe(moved);
+    expect(moved.tabIndex).toBe(0);
+    expect(groupRow('alpha').tabIndex).toBe(-1);
+  });
+
+  it('follows an unpin back out of the Pinned group', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), session('b')] });
+    push({ type: 'pinned', sessionIds: ['a'] });
+    act(() => {
+      row('a').focus();
+    });
+    pinKeyEvent(row('a'));
+    push({ type: 'pinned', sessionIds: [] });
+
+    expect(document.activeElement).toBe(row('a'));
+  });
+
+  it('still falls back to the group when the focused session is removed outright', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), session('b')] });
+    act(() => {
+      row('a').focus();
+    });
+
+    // Nothing to follow: the row is not somewhere else, it is gone.
+    push({ type: 'sessionRemoved', sessionId: 'a' });
     const alpha = groupRow('alpha');
     expect(document.activeElement).toBe(alpha);
-    expect(document.activeElement).not.toBe(treeItems()[0]);
     expect(alpha.tabIndex).toBe(0);
   });
 
