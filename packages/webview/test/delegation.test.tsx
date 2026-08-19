@@ -332,6 +332,15 @@ describe('subagent controls', () => {
     // No runner at all: nothing to stop.
     const cold = withDelegation(<ChatItemView item={subagent({ agentId: 'agent-1' })} />);
     expect(cold.container.querySelector('.delegation-control.cancel')).toBeNull();
+
+    // A row derived from a sidecar can say 'running' — the file is still
+    // growing — without anyone here holding a handle to stop it. The panel
+    // follows that run; it must not offer to cancel it.
+    const observed = withDelegation(<ChatItemView item={item} />, {
+      tasks: [{ ...runningTask, origin: 'transcript' }],
+    });
+    expect(observed.container.querySelector('.delegation-control.cancel')).toBeNull();
+    expect(observed.container.querySelector('.delegation-control.follow')).not.toBeNull();
   });
 
   it('stops the task by its task id and disarms until the daemon answers', () => {

@@ -554,6 +554,12 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   const addressable =
     !ownChain && (ref.agentId !== undefined || ref.toolUseId !== undefined);
 
+  // Running says the subagent is working; it does not say anyone here can
+  // stop it. A row derived from a sidecar is running because the file is
+  // still growing, and no runner in this daemon holds a handle the stop RPC
+  // could reach — so the panel watches it and offers nothing to cancel.
+  const stoppable = running && task !== undefined && task.origin !== 'transcript';
+
   const stopPending = stopAttempt > 0 && stopError === undefined;
   const stopStalled = stopPending && stalledAttempt === stopAttempt;
 
@@ -562,10 +568,10 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   // that would clear this button is the task ending. Give up waiting after a
   // while and hand the control back rather than disabling it forever.
   useEffect(() => {
-    if (!stopPending || !running) return undefined;
+    if (!stopPending || !stoppable) return undefined;
     const timer = setTimeout(() => setStalledAttempt(stopAttempt), STOP_SETTLE_TIMEOUT_MS);
     return () => clearTimeout(timer);
-  }, [stopAttempt, stopPending, running]);
+  }, [stopAttempt, stopPending, stoppable]);
 
   // Following means the panel tracks its own newest line as the subagent
   // works; it is a per-panel choice, so it lives here rather than in the
@@ -600,7 +606,7 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
               {following ? 'Following output' : 'Follow output'}
             </button>
           )}
-          {running && task !== undefined && (
+          {stoppable && task !== undefined && (
             <button
               type="button"
               className="delegation-control cancel"
