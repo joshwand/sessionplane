@@ -396,10 +396,16 @@ export function App(): JSX.Element {
           break;
         case 'subagentTranscriptError':
           setTranscripts((prev) =>
-            storeTranscript(prev, [message.agentId, message.toolUseId], {
-              status: 'error',
-              message: message.message,
-            }),
+            // A refused re-read is not a reason to throw away the transcript
+            // already on screen. The reader asks again every few seconds
+            // while a run is going, and one failed ask would otherwise
+            // replace the whole conversation with an error line.
+            readTranscript(prev, message)?.status === 'ready'
+              ? prev
+              : storeTranscript(prev, [message.agentId, message.toolUseId], {
+                  status: 'error',
+                  message: message.message,
+                }),
           );
           break;
         case 'showSubagent': {

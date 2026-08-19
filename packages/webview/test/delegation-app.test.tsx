@@ -410,6 +410,27 @@ describe('the read-only subagent reader', () => {
     }
   });
 
+  it('keeps the transcript on screen when a re-read is refused', () => {
+    const { container } = render(<App />);
+    dispatch({ type: 'snapshot', session: runningReader('running'), items: [] });
+    dispatch({ type: 'showSubagent', label: 'map the store', agentId: 'agent-9' });
+    dispatch({
+      type: 'subagentTranscript',
+      agentId: 'agent-9',
+      items: [{ kind: 'assistant-text', id: 'x1', text: 'what the subagent found' }],
+      summary: { stepCount: 1, toolNames: [], status: 'ok' },
+    });
+    dispatch({
+      type: 'subagentTranscriptError',
+      agentId: 'agent-9',
+      message: 'sidecar busy',
+    });
+    expect(container.querySelector('.subagent-reader-body')?.textContent).toContain(
+      'what the subagent found',
+    );
+    expect(container.querySelector('.subagent-reader-status.error')).toBeNull();
+  });
+
   it('stops re-reading when the reader closes', () => {
     vi.useFakeTimers();
     try {
