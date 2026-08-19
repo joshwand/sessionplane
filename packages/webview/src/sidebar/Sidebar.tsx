@@ -19,7 +19,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 
-import { onSidebarHostMessage, sidebarVscodeApi } from './bridge.js';
+import { onSidebarHostMessage, sidebarVscodeApi, type SidebarViewMessage } from './bridge.js';
 import {
   ancestorRowIds,
   applySidebarMessage,
@@ -380,6 +380,37 @@ export function Sidebar(): JSX.Element {
   }, []);
 
   /**
+   * What a task row leads to. A live task is followed, cancelled and read in
+   * its session's chat, which is where the native tree's task rows also led.
+   * A read-only subagent row has no live handle to offer any of that, so it
+   * leads to the sidecar transcript instead — the one thing left to do with a
+   * run that is already over.
+   *
+   * The pointer and the keyboard both come through here, so a row cannot open
+   * one thing when clicked and another when Entered.
+   */
+  const openTask = useCallback(
+    (row: SidebarTaskRow): void => {
+      if (!row.readOnly || row.taskKind !== 'subagent') {
+        open(row.sessionId);
+        return;
+      }
+      // The chat panel this opens belongs to the parent session, so the
+      // selection highlight follows it exactly as opening the session does.
+      setSelectedSessionId(row.sessionId);
+      const message: SidebarViewMessage = {
+        type: 'openSubagent',
+        sessionId: row.sessionId,
+        label: row.title,
+        agentId: row.taskId,
+      };
+      if (row.toolUseId !== undefined) message.toolUseId = row.toolUseId;
+      sidebarVscodeApi().postMessage(message);
+    },
+    [open],
+  );
+
+  /**
    * Ask the host for the opposite of the pin the row is showing. The host owns
    * the pins — it stores them and pushes them back — so nothing changes here
    * until it answers. Both the row's own pin control and the Alt+P shortcut
@@ -443,16 +474,17 @@ export function Sidebar(): JSX.Element {
   }, []);
 
   /**
-   * What Enter does on a row. A session or a task row opens the session's chat
-   * — a task is followed, cancelled and read there, which is where the native
-   * tree's task rows also led — and a group row opens or closes instead.
+   * What Enter does on a row. A group row opens or closes, a session row opens
+   * its chat, and a task row goes wherever openTask sends it, so the keyboard
+   * and the pointer reach the same place from the same row.
    */
   const activate = useCallback(
     (row: SidebarTreeRow): void => {
       if (row.kind === 'group') toggle(row);
+      else if (row.kind === 'task') openTask(row);
       else open(row.sessionId);
     },
-    [open, toggle],
+    [open, openTask, toggle],
   );
 
   const focusRow = useCallback((rowId: string | undefined): void => {
@@ -701,7 +733,7 @@ export function Sidebar(): JSX.Element {
                           meta={meta.get(row.id)}
                           focused={row.id === focusedRowId}
                           stopping={stopPending.has(row.taskId)}
-                          onOpen={open}
+                          onOpen={openTask}
                           onStop={stopTask}
                           onRef={registerRow}
                           onFocusRow={onRowFocus}
@@ -1129,9 +1161,10 @@ function PinToggle({
  * and today's TaskKind has none — SUB and RUN are both work the current turn is
  * waiting on.
  *
- * Clicking the row opens the session's chat, which is where a task can be
- * followed and read; the stop control is the one thing on the row that does
- * something else, so it stops the click from reaching the row.
+ * Clicking the row opens the session's chat, which is where a live task can be
+ * followed and read, or the sidecar transcript for a row with no live handle
+ * behind it; the stop control is the one thing on the row that does something
+ * else, so it stops the click from reaching the row.
  */
 function TaskRow({
   row,
@@ -1147,7 +1180,7 @@ function TaskRow({
   row: SidebarTaskRow;
   /** True while a stop has been asked for and not yet answered. */
   stopping: boolean;
-  onOpen: (sessionId: string) => void;
+  onOpen: (row: SidebarTaskRow) => void;
   onStop: (row: SidebarTaskRow) => void;
 } & TreeItemProps): JSX.Element {
   return (
@@ -1164,7 +1197,7 @@ function TaskRow({
       aria-keyshortcuts={row.affordance === 'stop' ? STOP_KEY_SHORTCUT : undefined}
       onFocus={(event) => onFocusRow(row.id, event.currentTarget)}
       onBlur={(event) => onBlurRow(row.id, event.currentTarget)}
-      onClick={() => onOpen(row.sessionId)}
+      onClick={() => onOpen(row)}
     >
       <span className="sidebar-task-badge" data-kind={row.badge}>
         {row.badge}

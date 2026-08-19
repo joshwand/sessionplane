@@ -76,6 +76,17 @@ function task(overrides: Partial<TaskSummary> & { taskId: string }): TaskSummary
   };
 }
 
+/** A row the daemon derived from a sidecar: closed, no metrics, no handle. */
+function cold(overrides: Partial<TaskSummary> & { taskId: string }): TaskSummary {
+  return task({
+    label: 'map the store',
+    state: 'closed',
+    origin: 'transcript',
+    agentType: 'Explore',
+    ...overrides,
+  });
+}
+
 function state(overrides: Partial<SidebarState> = {}): SidebarState {
   return { ...initialSidebarState, status: undefined, ...overrides };
 }
@@ -778,6 +789,60 @@ describe('nested task rows', () => {
     // Nothing to stop and nothing to pulse once the task has settled.
     expect(taskAffordance(task({ taskId: 't3', kind: 'tool-run', state: 'ok' }))).toBe('none');
     expect(taskAffordance(task({ taskId: 't4', state: 'error' }))).toBe('none');
+  });
+
+  it('rules a transcript-origin row out of every live affordance on its origin', () => {
+    // A row derived from a sidecar has no handle behind it, whatever state it
+    // claims: even one that read as running would offer nothing to press.
+    expect(taskAffordance(cold({ taskId: 'a1' }))).toBe('none');
+    expect(taskAffordance(cold({ taskId: 'a2', kind: 'tool-run' }))).toBe('none');
+    expect(taskAffordance(cold({ taskId: 'a3', state: 'running' }))).toBe('none');
+  });
+
+  it('builds a cold detail line from what the sidecar holds, not the missing metrics', () => {
+    expect(taskDetailLine(cold({ taskId: 'a1' }))).toBe('ended · Explore');
+    expect(taskDetailLine(cold({ taskId: 'a2', agentType: undefined }))).toBe('ended');
+    // Live fields are skipped outright rather than each falling away on its
+    // own absence, so a stray metric on a cold row cannot leak into the line.
+    expect(
+      taskDetailLine(cold({ taskId: 'a3', stepCount: 41, tokens: 38_400, elapsedMs: 80_000 })),
+    ).toBe('ended · Explore');
+  });
+
+  it('carries the sidecar identifiers and the read-only flag onto the row', () => {
+    const list = [
+      session('a', {
+        liveness: 'cold',
+        tasks: [cold({ taskId: 'a1', toolUseId: 'toolu_1' })],
+      }),
+    ];
+    const row = tasks(sidebarRows(state({ sessions: list }), NOW, opened(sessionRowId(list))))[0];
+    expect(row).toMatchObject({
+      taskId: 'a1',
+      toolUseId: 'toolu_1',
+      taskKind: 'subagent',
+      state: 'closed',
+      readOnly: true,
+      affordance: 'none',
+    });
+  });
+
+  it('marks a row under a session vsagent only observes read-only too', () => {
+    const list = [
+      session('a', {
+        liveness: 'observed',
+        tasks: [task({ taskId: 't1' })],
+      }),
+    ];
+    const row = tasks(sidebarRows(state({ sessions: list }), NOW, opened(sessionRowId(list))))[0];
+    // The runner is somebody else's; nothing here holds a handle on the task.
+    expect(row).toMatchObject({ readOnly: true });
+  });
+
+  it('leaves a runner row under an attached session drivable', () => {
+    const list = [session('a', { liveness: 'attached', tasks: [task({ taskId: 't1' })] })];
+    const row = tasks(sidebarRows(state({ sessions: list }), NOW, opened(sessionRowId(list))))[0];
+    expect(row).toMatchObject({ readOnly: false, affordance: 'pulse' });
   });
 
   it('opens a settled task detail line with how it ended, and a running one with what it is doing', () => {

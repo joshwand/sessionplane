@@ -75,6 +75,18 @@ type ViewMessage =
   | { type: 'loadSubagentTranscript'; agentId?: string; toolUseId?: string }
   | { type: 'stopTask'; taskId: string };
 
+/**
+ * A subagent the chat panel is asked to show read-only. Either identifier
+ * addresses the sidecar, matching the `sessions.subagentTranscript` params:
+ * the agentId names the sidecar file, and the toolUseId reaches the roughly
+ * one subagent in three whose sidecar carries no metadata naming an agentId.
+ */
+export interface SubagentView {
+  label: string;
+  agentId?: string;
+  toolUseId?: string;
+}
+
 export class ChatPanels {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   private readonly resumed = new Set<string>();
@@ -82,6 +94,12 @@ export class ChatPanels {
   private readonly emptyModelLists = new Set<string>();
   /** Session whose panel was last focused, for commands that target "the chat". */
   private lastFocusedSessionId: string | undefined;
+  /**
+   * Subagent views asked for against a panel that had not booted yet. A fresh
+   * panel's webview is not listening when open() returns, so the request waits
+   * here and goes out on the view's own ready handshake.
+   */
+  private readonly pendingSubagents = new Map<string, SubagentView>();
   private readonly editors = new ActiveEditorTracker();
   /**
    * Kept so the tracker subscription is torn down with the manager. The
@@ -251,6 +269,7 @@ export class ChatPanels {
     panel.onDidDispose(() => {
       this.panels.delete(sessionId);
       this.emptyModelLists.delete(sessionId);
+      this.pendingSubagents.delete(sessionId);
       if (this.lastFocusedSessionId === sessionId) this.lastFocusedSessionId = undefined;
       void this.client.call('sessions.unsubscribe', { sessionId }).catch(() => undefined);
     });
@@ -262,16 +281,42 @@ export class ChatPanels {
     panel.webview.html = this.html(panel.webview);
   }
 
+  /**
+   * Show one subagent's sidecar transcript in its parent session's chat panel,
+   * opening or revealing that panel first. A sidecar is not a session — it
+   * cannot be resumed or driven — so this is the read-only route a task row
+   * with no live handle takes.
+   */
+  async openSubagent(sessionId: string, view: SubagentView): Promise<void> {
+    const booted = this.panels.has(sessionId);
+    await this.open(sessionId);
+    const panel = this.panels.get(sessionId);
+    if (panel === undefined) return;
+    // A panel created by the call above has no listener yet; its ready
+    // handshake is what flushes the request.
+    if (!booted) {
+      this.pendingSubagents.set(sessionId, view);
+      return;
+    }
+    void panel.webview.postMessage({ type: 'showSubagent', ...view });
+  }
+
   private async onViewMessage(
     sessionId: string,
     panel: vscode.WebviewPanel,
     message: ViewMessage,
   ): Promise<void> {
     switch (message.type) {
-      case 'ready':
+      case 'ready': {
         this.postEditorState(panel);
         await this.subscribe(sessionId, panel);
+        const pending = this.pendingSubagents.get(sessionId);
+        if (pending !== undefined) {
+          this.pendingSubagents.delete(sessionId);
+          void panel.webview.postMessage({ type: 'showSubagent', ...pending });
+        }
         break;
+      }
       case 'send':
         await this.send(sessionId, panel, message.text, message.attachments);
         break;

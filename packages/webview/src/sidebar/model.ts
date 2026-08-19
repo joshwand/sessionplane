@@ -8,6 +8,7 @@ import {
   type Session,
   type SessionActivity,
   type SessionStatus,
+  type TaskKind,
   type TaskState,
   type TaskSummary,
 } from '@vsagent/protocol';
@@ -306,12 +307,17 @@ const TOKENS_UNIT = 'tok';
  * How a settled task ended, opening its detail line. A running task says
  * nothing here: its row already carries a live affordance — a pulsing dot or a
  * stop control — and the word would only repeat what that affordance shows.
+ *
+ * 'ended' is deliberately not 'done': a row recovered from a sidecar records
+ * that the run happened and nothing about how it turned out, so the word
+ * reports that it is over without claiming it succeeded.
  */
 const TASK_STATE_WORDS: Record<TaskState, string | undefined> = {
   running: undefined,
   ok: 'done',
   error: 'failed',
   stopped: 'stopped',
+  closed: 'ended',
 };
 
 /**
@@ -326,6 +332,10 @@ const TASK_STATE_WORDS: Record<TaskState, string | undefined> = {
 export type TaskAffordance = 'pulse' | 'stop' | 'none';
 
 export function taskAffordance(task: TaskSummary): TaskAffordance {
+  // A row derived from a sidecar has no live handle behind it at all, so the
+  // origin is what rules the affordance out — read from the field the daemon
+  // set rather than guessed at from the metrics the row happens to lack.
+  if (task.origin === 'transcript') return 'none';
   if (task.state !== 'running') return 'none';
   return task.kind === 'subagent' ? 'pulse' : 'stop';
 }
@@ -345,11 +355,22 @@ export function formatTaskTokens(tokens: number): string {
  *
  * Nothing is truncated to a character budget: the row is two real lines of
  * layout, and the line ellipsizes in CSS at whatever width the sidebar has.
+ *
+ * A row derived from a sidecar has none of these metrics to report, so its
+ * line is built from what the sidecar does hold — how the row ended, and the
+ * agent type that ran — rather than from the live fields, which are skipped
+ * outright instead of each falling away on its own absence.
  */
 export function taskDetailLine(task: TaskSummary): string {
   const parts: string[] = [];
   const stateWord = TASK_STATE_WORDS[task.state];
   if (stateWord !== undefined) parts.push(stateWord);
+  if (task.origin === 'transcript') {
+    if (task.agentType !== undefined && task.agentType.trim() !== '') {
+      parts.push(task.agentType.trim());
+    }
+    return parts.join(TASK_DETAIL_SEPARATOR);
+  }
   // What the task is doing right now: its own sub-step when the substrate
   // reports one, the tool it last reached for otherwise.
   const detail = (task.detail ?? task.lastToolName ?? '').replace(WHITESPACE_RUN, ' ').trim();
@@ -378,12 +399,27 @@ export interface SidebarTaskRow {
   /** The session the task belongs to, which is what `sessions.stopTask` takes. */
   sessionId: string;
   taskId: string;
+  /** What the row delegates to, kept apart from the badge the chip draws. */
+  taskKind: TaskKind;
+  /**
+   * The Agent call that spawned a subagent, when the source named one. It is
+   * the second way to address the sidecar, for the roughly one subagent in
+   * three whose sidecar carries no metadata naming an agentId.
+   */
+  toolUseId?: string;
   /** The type chip at the head of the row: SUB for a subagent, RUN for a tool run. */
   badge: string;
   title: string;
   detail: string;
   state: TaskState;
   affordance: TaskAffordance;
+  /**
+   * True when nothing on this row can be acted on: a row recovered from a
+   * sidecar, or a row under a session vsagent only observes. Both cases have
+   * the same consequence — the extension holds no live handle on the task —
+   * so the row leads to what can be read rather than to what can be driven.
+   */
+  readOnly: boolean;
 }
 
 /** A group row: project header, standalone group, or hidden-project footer. */
@@ -715,18 +751,22 @@ export function sidebarRows(
 
   const pushTasks = (sessionRowId: string, session: Session): void => {
     for (const task of sessionTaskRows(session)) {
-      rows.push({
+      const row: SidebarTaskRow = {
         kind: 'task',
         id: `${sessionRowId}/task:${task.taskId}`,
         sessionRowId,
         sessionId: session.sessionId,
         taskId: task.taskId,
+        taskKind: task.kind,
         badge: taskKindBadge(task.kind),
         title: task.label,
         detail: taskDetailLine(task),
         state: task.state,
         affordance: taskAffordance(task),
-      });
+        readOnly: task.origin === 'transcript' || session.liveness !== 'attached',
+      };
+      if (task.toolUseId !== undefined) row.toolUseId = task.toolUseId;
+      rows.push(row);
     }
   };
 

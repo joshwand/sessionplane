@@ -26,7 +26,11 @@ import {
 } from './attachments.js';
 import { BlockingBar } from './BlockingBar.js';
 import { ChatItemView, OpenTodosProvider, ToolChainView } from './blocks.js';
-import { DelegationProvider, type SubagentTranscript } from './delegation.js';
+import {
+  DelegationProvider,
+  type SubagentTranscript,
+  type TranscriptRef,
+} from './delegation.js';
 import { groupRows, openTodoIds } from './folds.js';
 import { StatusLine } from './StatusLine.js';
 import {
@@ -100,6 +104,27 @@ export function App(): JSX.Element {
   const [transcripts, setTranscripts] = useState<Record<string, SubagentTranscript>>({});
   /** Stops the daemon refused, by taskId, so the row that asked can say so. */
   const [taskErrors, setTaskErrors] = useState<Record<string, string>>({});
+  /**
+   * The subagent shown read-only over the transcript, asked for from outside
+   * it. Undefined while nothing is being read that way.
+   */
+  const [subagentView, setSubagentView] = useState<SubagentViewRequest | undefined>(undefined);
+  /**
+   * Ask the host for one sidecar transcript and park the row on 'loading'
+   * until it answers. Both the inline subagent panels and the read-only reader
+   * come through here, so one fetch serves whichever asks second.
+   */
+  /** Mirror of the fetched transcripts, read from the host-message listener. */
+  const transcriptsRef = useRef<Record<string, SubagentTranscript>>({});
+  useEffect(() => {
+    transcriptsRef.current = transcripts;
+  }, [transcripts]);
+  const requestTranscript = useCallback((ref: TranscriptRef): void => {
+    setTranscripts((prev) =>
+      storeTranscript(prev, [ref.agentId, ref.toolUseId], { status: 'loading' }),
+    );
+    vscodeApi().postMessage({ type: 'loadSubagentTranscript', ...ref });
+  }, []);
   // The queue machine is driven from the host-message listener and from event
   // handlers, both of which close over stale state; mirrors keep the reductions
   // reading current values.
@@ -342,6 +367,23 @@ export function App(): JSX.Element {
             }),
           );
           break;
+        case 'showSubagent': {
+          const ref: SubagentViewRequest = { label: message.label };
+          if (message.agentId !== undefined) ref.agentId = message.agentId;
+          if (message.toolUseId !== undefined) ref.toolUseId = message.toolUseId;
+          setSubagentView(ref);
+          // The fetch is addressed by the identifiers alone: the label is the
+          // reader's own, and the host has no use for it.
+          const fetchRef: TranscriptRef = {};
+          if (ref.agentId !== undefined) fetchRef.agentId = ref.agentId;
+          if (ref.toolUseId !== undefined) fetchRef.toolUseId = ref.toolUseId;
+          // A transcript already read for an inline panel is the same fetch,
+          // so the reader shows it rather than asking for it again.
+          if (readTranscript(transcriptsRef.current, fetchRef)?.status !== 'ready') {
+            requestTranscript(fetchRef);
+          }
+          break;
+        }
         case 'taskStopFailed':
           setTaskErrors((prev) => ({ ...prev, [message.taskId]: message.message }));
           break;
@@ -591,6 +633,13 @@ export function App(): JSX.Element {
           </button>
         </div>
       )}
+      {subagentView !== undefined && (
+        <SubagentReader
+          view={subagentView}
+          transcript={readTranscript(transcripts, subagentView)}
+          onClose={() => setSubagentView(undefined)}
+        />
+      )}
       <div className="scroll" ref={scrollRef} onScroll={onScroll}>
         {earlierCursor !== undefined && (
           <div className="load-earlier-row">
@@ -604,12 +653,7 @@ export function App(): JSX.Element {
             tasks: session?.tasks,
             transcripts,
             taskErrors,
-            requestTranscript: (ref) => {
-              setTranscripts((prev) =>
-                storeTranscript(prev, [ref.agentId, ref.toolUseId], { status: 'loading' }),
-              );
-              vscodeApi().postMessage({ type: 'loadSubagentTranscript', ...ref });
-            },
+            requestTranscript,
             stopTask: (taskId) => {
               // A retry starts from a clean slate: the previous refusal is no
               // longer what happened to this request.
@@ -750,6 +794,75 @@ export function App(): JSX.Element {
         />
       </div>
     </div>
+  );
+}
+
+/**
+ * One subagent the reader is showing: how the sidecar is addressed, plus the
+ * name the row that asked gave it, which is all there is to show until the
+ * transcript arrives.
+ */
+export interface SubagentViewRequest extends TranscriptRef {
+  label: string;
+}
+
+/** What the reader says about the run it is showing. */
+const READER_NOTE =
+  'Read-only: a finished subagent run, recovered from its transcript on disk.';
+const READER_CLOSE_LABEL = 'Close subagent';
+const READER_LOADING = 'Loading subagent transcript…';
+
+/** The transcript held for a request, under either identifier it carries. */
+function readTranscript(
+  transcripts: Record<string, SubagentTranscript>,
+  ref: TranscriptRef,
+): SubagentTranscript | undefined {
+  for (const key of [ref.agentId, ref.toolUseId]) {
+    if (key === undefined || key.length === 0) continue;
+    const found = transcripts[key];
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/**
+ * A subagent read on its own, without the Agent call that spawned it. A task
+ * row for a run that is over has no item in this transcript to expand — the
+ * run may predate the session's loaded window, or belong to a session vsagent
+ * only observes — so the sidecar is shown here instead.
+ *
+ * Nothing here drives anything: there is no live handle behind a sidecar, so
+ * the view carries no Stop, no Follow, and no composer.
+ */
+function SubagentReader({
+  view,
+  transcript,
+  onClose,
+}: {
+  view: SubagentViewRequest;
+  transcript: SubagentTranscript | undefined;
+  onClose: () => void;
+}): JSX.Element {
+  return (
+    <section className="subagent-reader" aria-label={view.label}>
+      <header className="subagent-reader-head">
+        <span className="subagent-badge">SUB</span>
+        <span className="subagent-reader-title">{view.label}</span>
+        <button type="button" className="subagent-reader-close" onClick={onClose}>
+          {READER_CLOSE_LABEL}
+        </button>
+      </header>
+      <p className="subagent-reader-note">{READER_NOTE}</p>
+      <div className="subagent-reader-body">
+        {transcript === undefined || transcript.status === 'loading' ? (
+          <div className="subagent-reader-status">{READER_LOADING}</div>
+        ) : transcript.status === 'error' ? (
+          <div className="subagent-reader-status error">{transcript.message}</div>
+        ) : (
+          transcript.items.map((item) => <ChatItemView key={item.id} item={item} />)
+        )}
+      </div>
+    </section>
   );
 }
 

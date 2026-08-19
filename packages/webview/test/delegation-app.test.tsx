@@ -238,3 +238,82 @@ describe('delegation in the transcript', () => {
     expect(container.querySelector('.status-line')).toBeNull();
   });
 });
+
+describe('the read-only subagent reader', () => {
+  const READER = '.subagent-reader';
+
+  it('opens on a host request, fetches the sidecar, and shows what came back', () => {
+    const { container } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [] });
+    expect(container.querySelector(READER)).toBeNull();
+
+    dispatch({
+      type: 'showSubagent',
+      label: 'map the store',
+      agentId: 'agent-9',
+      toolUseId: 'toolu_9',
+    });
+    expect(posted).toContainEqual({
+      type: 'loadSubagentTranscript',
+      agentId: 'agent-9',
+      toolUseId: 'toolu_9',
+    });
+    // The row's own title names the run while the sidecar is still loading.
+    expect(container.querySelector('.subagent-reader-title')?.textContent).toBe('map the store');
+    expect(container.querySelector('.subagent-reader-status')?.textContent).toBe(
+      'Loading subagent transcript…',
+    );
+
+    dispatch({
+      type: 'subagentTranscript',
+      agentId: 'agent-9',
+      items: [{ kind: 'assistant-text', id: 'x1', text: 'what the subagent found' }],
+      summary: { stepCount: 3, toolNames: ['Grep'], status: 'ok' },
+    });
+    expect(container.querySelector('.subagent-reader-body')?.textContent).toContain(
+      'what the subagent found',
+    );
+    // Nothing here drives anything: a sidecar has no live handle behind it.
+    expect(container.querySelector(`${READER} .delegation-control`)).toBeNull();
+  });
+
+  it('shows the failed read rather than a reader stuck on loading', () => {
+    const { container } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [] });
+    dispatch({ type: 'showSubagent', label: 'map the store', agentId: 'agent-9' });
+    dispatch({
+      type: 'subagentTranscriptError',
+      agentId: 'agent-9',
+      message: 'session s1 has no subagent transcript for agent-9',
+    });
+    expect(container.querySelector('.subagent-reader-status.error')?.textContent).toBe(
+      'session s1 has no subagent transcript for agent-9',
+    );
+  });
+
+  it('closes back to the transcript', () => {
+    const { container } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [] });
+    dispatch({ type: 'showSubagent', label: 'map the store', agentId: 'agent-9' });
+    const close = container.querySelector<HTMLButtonElement>('.subagent-reader-close');
+    if (close === null) throw new Error('no close control on the reader');
+    fireEvent.click(close);
+    expect(container.querySelector(READER)).toBeNull();
+  });
+
+  it('reuses a transcript an inline panel already read instead of refetching', () => {
+    const { container } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [] });
+    dispatch({
+      type: 'subagentTranscript',
+      agentId: 'agent-9',
+      items: [{ kind: 'assistant-text', id: 'x1', text: 'already read' }],
+      summary: { stepCount: 1, toolNames: [], status: 'ok' },
+    });
+    posted.length = 0;
+
+    dispatch({ type: 'showSubagent', label: 'map the store', agentId: 'agent-9' });
+    expect(posted.filter((m) => m.type === 'loadSubagentTranscript')).toHaveLength(0);
+    expect(container.querySelector('.subagent-reader-body')?.textContent).toContain('already read');
+  });
+});

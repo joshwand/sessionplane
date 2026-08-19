@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 
 import { RpcErrorCodes } from '@vsagent/protocol';
 
+import { window } from '../test/vscode-stub.js';
+
 import { ChatPanels } from '../src/chat-panel.js';
 import { DaemonRpcError } from '../src/daemon-client.js';
 
@@ -30,8 +32,10 @@ function harness(answer: (method: string, params: unknown) => unknown): {
     },
   };
   const panel = { webview: { postMessage: (message: unknown) => posted.push(message) } };
+  // Only asAbsolutePath is reached: it is what the panel html is built from.
+  const context = { asAbsolutePath: (relative: string) => `/ext/${relative}` };
   const panels = new ChatPanels(
-    {} as never,
+    context as never,
     client as never,
     () => undefined,
   );
@@ -107,5 +111,115 @@ describe('reading a sidecar the row can only name by tool use id', () => {
           'No sidecar transcript exists for this subagent. A subagent writes one only once it starts working.',
       },
     ]);
+  });
+});
+
+/**
+ * A webview panel far enough along for ChatPanels to drive: it records what is
+ * posted to it, and answers the reveal and lifecycle calls open() makes.
+ */
+function fakePanel(): {
+  panel: unknown;
+  posted: unknown[];
+  reveals: number;
+  fire: (message: unknown) => void;
+} {
+  const posted: unknown[] = [];
+  const state = { reveals: 0 };
+  let listener: ((message: unknown) => void) | undefined;
+  const panel = {
+    active: false,
+    webview: {
+      options: {} as Record<string, unknown>,
+      html: '',
+      asWebviewUri: (uri: unknown) => uri,
+      cspSource: 'vscode-webview:',
+      postMessage: (message: unknown) => posted.push(message),
+      onDidReceiveMessage: (fn: (message: unknown) => void) => {
+        listener = fn;
+        return { dispose: () => undefined };
+      },
+    },
+    reveal: () => {
+      state.reveals += 1;
+    },
+    onDidChangeViewState: () => ({ dispose: () => undefined }),
+    onDidDispose: () => ({ dispose: () => undefined }),
+    dispose: () => undefined,
+  };
+  return {
+    panel,
+    posted,
+    get reveals() {
+      return state.reveals;
+    },
+    fire: (message: unknown) => listener?.(message),
+  };
+}
+
+/** The private panel registry, which open() fills and openSubagent reads. */
+function panelMap(panels: ChatPanels): Map<string, unknown> {
+  return (panels as unknown as { panels: Map<string, unknown> }).panels;
+}
+
+describe('opening a subagent from outside the transcript', () => {
+  it('reveals the session panel and tells it which sidecar to show', async () => {
+    const { panels } = harness(() => undefined);
+    const fake = fakePanel();
+    panelMap(panels).set('s1', fake.panel);
+
+    await panels.openSubagent('s1', {
+      label: 'map the store',
+      agentId: 'agent-1',
+      toolUseId: 'toolu_1',
+    });
+
+    expect(fake.reveals).toBe(1);
+    expect(fake.posted).toEqual([
+      {
+        type: 'showSubagent',
+        label: 'map the store',
+        agentId: 'agent-1',
+        toolUseId: 'toolu_1',
+      },
+    ]);
+  });
+
+  it('holds the request for a panel that has not booted, and sends it on ready', async () => {
+    const { panels } = harness((method) =>
+      method === 'sessions.subscribe'
+        ? {
+            session: {
+              sessionId: 's1',
+              project: { rootPath: '/repos/alpha', name: 'alpha' },
+              title: 'session s1',
+              status: 'done',
+              liveness: 'cold',
+              lastActivityAt: '2026-08-13T00:00:00.000Z',
+              transcriptPath: '/transcripts/s1.jsonl',
+            },
+            items: [],
+          }
+        : [],
+    );
+    const fake = fakePanel();
+    const previous = window.createWebviewPanel;
+    window.createWebviewPanel = (() => fake.panel) as typeof window.createWebviewPanel;
+    try {
+      await panels.openSubagent('s1', { label: 'map the store', agentId: 'agent-1' });
+      // A panel created here has no listener yet, so nothing can have arrived.
+      expect(fake.posted).toEqual([]);
+
+      fake.fire({ type: 'ready' });
+      // The ready handler awaits the subscribe round trip before it flushes.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fake.posted).toContainEqual({
+        type: 'showSubagent',
+        label: 'map the store',
+        agentId: 'agent-1',
+      });
+    } finally {
+      window.createWebviewPanel = previous;
+    }
   });
 });

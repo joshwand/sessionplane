@@ -68,4 +68,26 @@ export type SidebarViewMessage =
    * silent: the substrate settles the task and the session update carrying its
    * stopped state is what redraws the row.
    */
-  | { type: 'stopTask'; sessionId: string; taskId: string };
+  | { type: 'stopTask'; sessionId: string; taskId: string }
+  /**
+   * Read one subagent's sidecar transcript, from a task row that has no live
+   * handle on the work it names. The session is the one that spawned the
+   * subagent — a sidecar carries its parent's session id, so this opens that
+   * session's panel and shows the sidecar inside it rather than opening a
+   * session of its own.
+   *
+   * Either identifier addresses the sidecar, which is why both are optional
+   * and shaped to match the `sessions.subagentTranscript` params: the agentId
+   * names the sidecar file directly, and when no sidecar metadata named one —
+   * roughly a third of subagents — the daemon resolves the toolUseId through
+   * the agentId written into the Agent call's result text. The label is the
+   * row's own title, so the panel has something to name the run before the
+   * transcript arrives.
+   */
+  | {
+      type: 'openSubagent';
+      sessionId: string;
+      label: string;
+      agentId?: string;
+      toolUseId?: string;
+    };

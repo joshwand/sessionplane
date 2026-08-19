@@ -161,6 +161,9 @@ export function activate(context: vscode.ExtensionContext): void {
     stopTask: (sessionId, taskId) => {
       void stopSessionTask(sessionId, taskId, (m) => output.appendLine(m));
     },
+    openSubagent: (sessionId, ref) => {
+      void panels?.openSubagent(sessionId, ref);
+    },
   });
   sessionsView.setPinnedSessionIds(context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []));
   // retainContextWhenHidden belongs to the registration for a view, not to the

@@ -1388,6 +1388,33 @@ function busySession(sessionId = 'a', overrides: Partial<Session> = {}): Session
   });
 }
 
+/** A sidecar's agentId, which is also the task id of the row derived from it. */
+const COLD_AGENT_ID = 'a1010101010101010';
+const COLD_TOOL_USE_ID = 'toolu_with_meta';
+
+/**
+ * A session no runner reports on, whose rows the daemon derived from the
+ * sidecars on disk: closed, transcript-origin, and carrying no metrics.
+ */
+function coldSession(sessionId = 'a'): Session {
+  return session(sessionId, {
+    liveness: 'cold',
+    status: 'done',
+    tasks: [
+      {
+        taskId: COLD_AGENT_ID,
+        toolUseId: COLD_TOOL_USE_ID,
+        kind: 'subagent',
+        label: 'map the store',
+        state: 'closed',
+        origin: 'transcript',
+        agentType: 'Explore',
+        model: 'sonnet',
+      },
+    ],
+  });
+}
+
 /** The twisty on a session row, which is the pointer route to its tasks. */
 function twisty(sessionId: string): HTMLButtonElement {
   const found = row(sessionId).querySelector<HTMLButtonElement>('button.sidebar-twisty');
@@ -1583,11 +1610,68 @@ describe('Sidebar nested task rows', () => {
     expect(twisty('a').tabIndex).toBe(-1);
   });
 
-  it('opens the session chat from a task row, which is where a task is followed', () => {
+  it('opens the session chat from a live task row, which is where a task is followed', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [busySession()] });
     fireEvent.click(twisty('a'));
     fireEvent.click(taskRow('t1'));
+    expect(posted).toContainEqual({ type: 'openSession', sessionId: 'a' });
+  });
+
+  it('opens the sidecar transcript from a task row recovered from disk', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [coldSession()] });
+    fireEvent.click(twisty('a'));
+
+    fireEvent.click(taskRow(COLD_AGENT_ID));
+    expect(posted).toContainEqual({
+      type: 'openSubagent',
+      sessionId: 'a',
+      label: 'map the store',
+      agentId: COLD_AGENT_ID,
+      toolUseId: COLD_TOOL_USE_ID,
+    });
+    // The row leads one place only: opening the parent session instead would
+    // land the reader on a transcript that never mentions this run.
+    expect(posted.filter((m) => m.type === 'openSession')).toHaveLength(0);
+  });
+
+  it('sends a cold task row to the same place from the keyboard as from a click', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [coldSession()] });
+    row('a').focus();
+    press('ArrowRight');
+    press('ArrowRight');
+    expect(document.activeElement).toBe(taskRow(COLD_AGENT_ID));
+    press('Enter');
+    expect(posted.filter((m) => m.type === 'openSubagent')).toHaveLength(1);
+  });
+
+  it('offers a cold task row no stop and no pulse, on the origin rather than the metrics', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [coldSession()] });
+    fireEvent.click(twisty('a'));
+
+    const cold = taskRow(COLD_AGENT_ID);
+    expect(cold.querySelector('.sidebar-task-stop')).toBeNull();
+    expect(cold.querySelector('.sidebar-task-pulse')).toBeNull();
+    expect(cold.querySelector('.sidebar-task-detail')?.textContent).toBe('ended · Explore');
+  });
+
+  it('keeps a tool run under an observed session on the session chat', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          liveness: 'observed',
+          tasks: [{ taskId: 'r1', kind: 'tool-run', label: 'pnpm -r test', state: 'running' }],
+        }),
+      ],
+    });
+    fireEvent.click(twisty('a'));
+    fireEvent.click(taskRow('r1'));
+    // Only a subagent has a sidecar to read; a tool run has nowhere else to go.
     expect(posted).toContainEqual({ type: 'openSession', sessionId: 'a' });
   });
 

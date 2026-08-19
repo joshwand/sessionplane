@@ -22,6 +22,7 @@ import {
   createVisibilityCatchUp,
   resolveRowSession,
   rowCommandTarget,
+  type SubagentRef,
 } from '../src/sidebar-view.js';
 import { WEBVIEW_DIST_DIR, webviewHtml } from '../src/webview-html.js';
 
@@ -126,11 +127,13 @@ describe('SidebarViewProvider', () => {
   let opened: string[];
   let pinCalls: { sessionId: string; pinned: boolean }[];
   let stopCalls: { sessionId: string; taskId: string }[];
+  let subagentCalls: { sessionId: string; ref: SubagentRef }[];
 
   beforeEach(() => {
     opened = [];
     pinCalls = [];
     stopCalls = [];
+    subagentCalls = [];
     commands.executed.length = 0;
     window.warnings.length = 0;
   });
@@ -142,6 +145,7 @@ describe('SidebarViewProvider', () => {
       openSession: (sessionId) => opened.push(sessionId),
       setPinned: (sessionId, pinned) => pinCalls.push({ sessionId, pinned }),
       stopTask: (sessionId, taskId) => stopCalls.push({ sessionId, taskId }),
+      openSubagent: (sessionId, ref) => subagentCalls.push({ sessionId, ref }),
     });
   }
 
@@ -317,6 +321,36 @@ describe('SidebarViewProvider', () => {
     fake.send({ type: 'stopTask', sessionId: 'a', taskId: 't1' });
 
     expect(stopCalls).toEqual([{ sessionId: 'a', taskId: 't1' }]);
+  });
+
+  it('hands a read-only task row to the host as a subagent to read', () => {
+    // A sidecar is addressed by either identifier and named by the row's own
+    // title, so all three have to survive the trip across the bridge.
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({
+      type: 'openSubagent',
+      sessionId: 'a',
+      label: 'map the store',
+      agentId: 'a1010101010101010',
+      toolUseId: 'toolu_with_meta',
+    });
+    fake.send({ type: 'openSubagent', sessionId: 'a', label: 'run the build' });
+
+    expect(subagentCalls).toEqual([
+      {
+        sessionId: 'a',
+        ref: {
+          label: 'map the store',
+          agentId: 'a1010101010101010',
+          toolUseId: 'toolu_with_meta',
+        },
+      },
+      { sessionId: 'a', ref: { label: 'run the build' } },
+    ]);
+    // A subagent row is not a session row: nothing opened a session chat.
+    expect(opened).toEqual([]);
   });
 
   it('counts the sessions waiting on the user into the activity-bar badge', () => {

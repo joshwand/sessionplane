@@ -86,6 +86,21 @@ export interface SidebarHandlers {
    * is what redraws the row.
    */
   stopTask: (sessionId: string, taskId: string) => void;
+  /**
+   * Show one subagent's sidecar transcript, from a task row with no live
+   * handle on the run it names. The sidecar belongs to the session that
+   * spawned it, so this opens that session's chat panel and shows the
+   * transcript inside it rather than opening a session of its own.
+   */
+  openSubagent: (sessionId: string, ref: SubagentRef) => void;
+}
+
+/** How a task row addresses the sidecar behind it. Either id resolves it. */
+export interface SubagentRef {
+  /** The row's own title, so the panel can name the run before it loads. */
+  label: string;
+  agentId?: string;
+  toolUseId?: string;
 }
 
 export class SidebarViewProvider implements vscode.WebviewViewProvider {
@@ -149,6 +164,11 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
           this.handlers.setPinned(message.sessionId, message.pinned);
         } else if (message.type === 'stopTask') {
           this.handlers.stopTask(message.sessionId, message.taskId);
+        } else if (message.type === 'openSubagent') {
+          const ref: SubagentRef = { label: message.label };
+          if (message.agentId !== undefined) ref.agentId = message.agentId;
+          if (message.toolUseId !== undefined) ref.toolUseId = message.toolUseId;
+          this.handlers.openSubagent(message.sessionId, ref);
         }
       }),
       // A hidden webview's timers are throttled or suspended, so the view's own
