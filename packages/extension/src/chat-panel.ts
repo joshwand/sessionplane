@@ -26,6 +26,7 @@ import {
   rankFileMatches,
   type FileCandidate,
 } from './file-search.js';
+import { presentPermissionNotification } from './permission-notification.js';
 import {
   sendFailureMessage,
   stopTaskFailureMessage,
@@ -162,26 +163,22 @@ export class ChatPanels {
     }
     // Surface a toast too, in case the panel is hidden.
     if (panel === undefined || !panel.visible) {
-      void vscode.window
-        .showInformationMessage(
-          `Agent session requests permission: ${request.toolName}`,
-          'Allow',
-          'Deny',
-          'Open Chat',
-        )
-        .then((choice) => {
-          if (choice === 'Allow' || choice === 'Deny') {
+      void presentPermissionNotification(
+        { toolName: request.toolName, input: request.input },
+        {
+          show: (message, ...items) => vscode.window.showInformationMessage(message, ...items),
+          respond: (response) => {
             void this.client
               .call('permissions.respond', {
                 sessionId: request.sessionId,
                 requestId: request.requestId,
-                behavior: choice === 'Allow' ? 'allow' : 'deny',
+                ...response,
               })
               .catch((error) => this.log(`permission respond failed: ${String(error)}`));
-          } else if (choice === 'Open Chat') {
-            void this.open(request.sessionId);
-          }
-        });
+          },
+          openChat: () => void this.open(request.sessionId),
+        },
+      );
     }
   }
 
