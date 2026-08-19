@@ -133,8 +133,10 @@ export interface Session {
    * An attached runner reports the live list, which wins while it is attached.
    * With no runner reporting, the daemon derives the list from the subagent
    * sidecars on disk, so rows survive a detach and observed sessions get them
-   * too; those rows carry `origin: 'transcript'`, state `'closed'` and no live
-   * metrics. Absent and empty still mean different things: `[]` is a runner
+   * too; those rows carry `origin: 'transcript'` and no live metrics, and
+   * they are `'closed'` unless the sidecar was written moments ago, which is
+   * the only thing on disk that says a subagent is still at work. Absent and
+   * empty still mean different things: `[]` is a runner
    * saying it is watching and nothing is running, while absent covers both no
    * runner and no sidecars on disk — a derivation that finds nothing leaves
    * the field off rather than claiming a watcher's empty list.
@@ -160,6 +162,11 @@ export type TaskKind = 'subagent' | 'tool-run';
  * recovered from a sidecar on disk, where the record says the run happened but
  * nothing says whether it ended ok, errored or was cancelled. Reporting 'ok'
  * there would state an outcome nobody checked.
+ *
+ * A sidecar-derived row can still be 'running': a file written seconds ago
+ * belongs to a subagent that has not finished. Such a row is running and
+ * read-only at once — there is no runner behind it to stop — so the state
+ * says what is happening and `origin` says what can be done about it.
  */
 export type TaskState = 'running' | 'ok' | 'error' | 'stopped' | 'closed';
 
