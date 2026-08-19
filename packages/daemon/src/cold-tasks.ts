@@ -139,6 +139,23 @@ export class ColdTaskCache {
     return !sameTasks(before, tasks);
   }
 
+  /**
+   * Sessions whose rows currently claim a subagent is still at work.
+   *
+   * A row promoted from a sidecar's mtime settles back to 'closed' on nothing
+   * but the passage of time: no event fires when a subagent stops writing, so
+   * whoever published the promotion has to come back and look, or every
+   * client keeps a finished run pulsing forever. This is who it has to come
+   * back for.
+   */
+  runningSessionIds(): string[] {
+    const ids: string[] = [];
+    for (const [sessionId, entry] of this.entries) {
+      if (entry.tasks.some((task) => task.state === 'running')) ids.push(sessionId);
+    }
+    return ids;
+  }
+
   /** Drop a session's entry, for a session that left the store. */
   forget(sessionId: string): void {
     this.entries.delete(sessionId);

@@ -385,6 +385,12 @@ describe('the read-only subagent reader', () => {
       expect(container.querySelector('.subagent-reader-note')?.textContent).toContain(
         'still working',
       );
+      dispatch({
+        type: 'subagentTranscript',
+        agentId: 'agent-9',
+        items: [{ kind: 'assistant-text', id: 'x1', text: 'what it found so far' }],
+        summary: { stepCount: 1, toolNames: [], status: 'ok' },
+      });
       posted.length = 0;
       act(() => {
         vi.advanceTimersByTime(9_000);
@@ -392,8 +398,11 @@ describe('the read-only subagent reader', () => {
       const asks = posted.filter((m) => m.type === 'loadSubagentTranscript');
       expect(asks.length).toBeGreaterThanOrEqual(2);
       expect(asks[0]).toEqual({ type: 'loadSubagentTranscript', agentId: 'agent-9' });
-      // A re-read must not blank the reader back to its loading line.
-      expect(container.querySelector('.subagent-reader-status')?.textContent).not.toBe(undefined);
+      // A re-read must not blank what is on screen back to the loading line.
+      expect(container.querySelector('.subagent-reader-body')?.textContent).toContain(
+        'what it found so far',
+      );
+      expect(container.querySelector('.subagent-reader-status')).toBeNull();
 
       // The run ends: the transcript is final and nothing is asked again.
       dispatch({ type: 'session', session: runningReader('closed') });
