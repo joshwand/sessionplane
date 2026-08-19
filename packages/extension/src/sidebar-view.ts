@@ -415,10 +415,19 @@ export function rowFolderPath(
   argument: unknown,
 ): string | undefined {
   const { projectPath } = rowCommandTarget(argument);
-  if (projectPath !== undefined) return projectPath;
-  const session = resolveRowSession(view, argument);
-  if (session === undefined) return undefined;
-  const folder = session.worktreePath ?? session.project.rootPath;
+  if (projectPath !== undefined && projectPath !== '') return projectPath;
+  // An empty path is a path nothing can be done with, so it is treated as the
+  // absence it is rather than handed to Uri.file to become the process's own
+  // working directory. That goes for a worktree path too, which is why the
+  // fallback is written out rather than left to ?? — an empty string is not
+  // nullish and would take the fallback with it.
+  const session = projectPath === undefined ? resolveRowSession(view, argument) : undefined;
+  if (session === undefined) {
+    if (projectPath !== undefined) void vscode.window.showWarningMessage(NO_FOLDER_MESSAGE);
+    return undefined;
+  }
+  const worktree = session.worktreePath;
+  const folder = worktree === undefined || worktree === '' ? session.project.rootPath : worktree;
   if (folder === undefined || folder === '') {
     void vscode.window.showWarningMessage(NO_FOLDER_MESSAGE);
     return undefined;

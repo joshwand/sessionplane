@@ -246,7 +246,7 @@ export function Sidebar(): JSX.Element {
    * press that just happened, and a second refusal replaces the first rather
    * than stacking a list nobody asked for over the rows.
    */
-  const [stopError, setStopError] = useState<{ text: string; at: number } | undefined>(undefined);
+  const [stopError, setStopError] = useState<string | undefined>(undefined);
 
   const searchInput = useRef<HTMLInputElement | null>(null);
   const rowElements = useRef(new Map<string, HTMLElement>());
@@ -318,7 +318,7 @@ export function Sidebar(): JSX.Element {
           next.delete(taskId);
           return next;
         });
-        setStopError({ text: message.message, at: Date.now() });
+        setStopError(message.message);
       }
     });
     // The host holds the session list before this view is resolved, and a view
@@ -543,8 +543,17 @@ export function Sidebar(): JSX.Element {
    * already done.
    */
   const toggleAll = useCallback((): void => {
-    setExpansion(allExpanded(rows, state.sessions, !expandedSomewhere));
-  }, [expandedSomewhere, rows, state.sessions]);
+    // Against the whole list, not the rows the search left standing: a group
+    // the search is hiding is still a group the press is about, and a fresh map
+    // built from the visible rows alone would drop the state it was holding —
+    // the group would come back at its default the moment the search cleared.
+    // Merged over what is held for the same reason: a group outside the current
+    // scope has no row anywhere, and a press that cannot see it must not reset
+    // it either.
+    const everyRow = sidebarRows({ ...state, query: '' }, now, expansion);
+    const written = allExpanded(everyRow, state.sessions, !expandedSomewhere);
+    setExpansion((current) => new Map([...current, ...written]));
+  }, [expandedSomewhere, expansion, now, state]);
 
   const chooseScope = useCallback((scope: ScopeChip['scope']): void => {
     // The host owns the scope: it persists it and pushes it back, and the
@@ -797,7 +806,7 @@ export function Sidebar(): JSX.Element {
             has just been handed back. */}
         {stopError === undefined ? null : (
           <div className="sidebar-message is-error">
-            <span className="sidebar-message-text">{stopError.text}</span>
+            <span className="sidebar-message-text">{stopError}</span>
           </div>
         )}
         {messages.map((message) => (

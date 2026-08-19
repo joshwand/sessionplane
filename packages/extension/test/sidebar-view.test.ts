@@ -785,6 +785,24 @@ describe('rowFolderPath', () => {
     expect(rowFolderPath(view(sessions), { sessionId: 'a' })).toBeUndefined();
     expect(window.warnings).toEqual([NO_FOLDER_MESSAGE]);
   });
+
+  it('treats an empty path as the absence it is, on either kind of row', () => {
+    // An empty string reaching Uri.file names the process's own working
+    // directory, which is a folder nobody asked for.
+    expect(
+      rowFolderPath(view([]), { webviewSection: 'vsagentProject', projectPath: '' }),
+    ).toBeUndefined();
+    expect(window.warnings).toEqual([NO_FOLDER_MESSAGE]);
+
+    // And an empty worktree path is not a worktree: the project it belongs to
+    // is still the answer, which `??` would have skipped past.
+    window.warnings.length = 0;
+    const sessions = [
+      session('a', { project: { rootPath: '/repos/alpha', name: 'alpha' }, worktreePath: '' }),
+    ];
+    expect(rowFolderPath(view(sessions), { sessionId: 'a' })).toBe('/repos/alpha');
+    expect(window.warnings).toEqual([]);
+  });
 });
 
 // The native context menus themselves cannot be exercised outside the

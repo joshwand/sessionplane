@@ -444,6 +444,21 @@ export interface SidebarTaskRow {
 const TASK_RUNNING_WORD = 'running';
 
 /**
+ * The badge chip in words. The chip itself is the abbreviation the row has
+ * width for, and "S U B" is not what a reader wants to hear; the name says what
+ * the row would say aloud. A kind this build has not heard of falls back to the
+ * daemon's own word for it, on the same reasoning `taskKindBadge` does.
+ */
+const TASK_KIND_WORDS: Record<string, string> = {
+  subagent: 'subagent',
+  'tool-run': 'tool run',
+};
+
+function taskKindWord(kind: string): string {
+  return TASK_KIND_WORDS[kind] ?? kind.replace(/-/g, ' ');
+}
+
+/**
  * What a task row is called, spelled out rather than gathered from the row's
  * contents.
  *
@@ -452,10 +467,14 @@ const TASK_RUNNING_WORD = 'running';
  * button, so the row came out called "pnpm -r test running Stop task" — a
  * control's label standing in for the task's own name. The button keeps its
  * label, which describes the button; what it stops doing is naming the row.
+ *
+ * The badge is the one piece of the row that is spelled out rather than left
+ * out: it is the only thing on a live row that says a subagent apart from a
+ * tool run, and unlike the glyphs elsewhere no words beside it repeat the fact.
  */
 export function taskRowAccessibleName(row: Omit<SidebarTaskRow, 'accessibleName'>): string {
   const state = row.state === 'running' ? TASK_RUNNING_WORD : undefined;
-  return [row.title, state, row.detail]
+  return [taskKindWord(row.taskKind), row.title, state, row.detail]
     .filter((part): part is string => part !== undefined && part.trim() !== '')
     .join(NAME_PART_SEPARATOR);
 }
@@ -782,10 +801,17 @@ export function anyRowExpanded(rows: readonly SidebarRow[]): boolean {
  * It answers for more than the rows on screen: a session inside a collapsed
  * group has no row, and an expand-all that only wrote what it could see would
  * open the groups and leave the sessions inside them shut, so a second press
- * would be needed for what the first one said it did. The group rows are all
- * rendered whatever their state, so they come from the rows; the sessions come
- * from the state, which holds them all. A session with no delegated work
- * ignores the entry — `sidebarRows` only opens a session that has task rows.
+ * would be needed for what the first one said it did. The sessions come from
+ * the state, which holds them all; the groups come from whatever rows the
+ * caller passes, so it is the caller's business to pass rows that were not
+ * narrowed by the search — a group the search is hiding is still a group the
+ * press is about.
+ *
+ * What it writes is a patch, not the whole answer: it names only the rows it
+ * was given, and a group outside the current scope has no row anywhere to be
+ * named by. Merged over the expansion already held, such a group keeps the
+ * state the user left it in rather than being reset to a default by a press
+ * that could not see it.
  */
 export function allExpanded(
   rows: readonly SidebarRow[],

@@ -1087,6 +1087,20 @@ describe('Sidebar focus recovery', () => {
     expect(document.activeElement).toBe(row('a'));
   });
 
+  it('follows a focused task row when the session it hangs off moves', () => {
+    // A task row's id is built from its session row's, so pinning renames it
+    // too. The row the keyboard was on is still there under the same task.
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    act(() => {
+      taskRow('t1').focus();
+    });
+
+    push({ type: 'pinned', sessionIds: ['a'] });
+    expect(document.activeElement).toBe(taskRow('t1'));
+  });
+
   it('still falls back to the group when the focused session is removed outright', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [session('a'), session('b')] });
@@ -1285,6 +1299,34 @@ describe('Sidebar expand and collapse all', () => {
     render(<Sidebar />);
     push({ type: 'status', text: 'Reconnecting to daemon…' });
     expect(document.querySelector('.sidebar-expand-all')).toBeNull();
+  });
+
+  it('acts on the groups a search is hiding, not just the rows left standing', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    // beta is shut by hand, and then hidden behind a search that only alpha
+    // matches.
+    fireEvent.click(groupRow('beta'));
+    expect(groupRow('beta').getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(document.querySelector('.sidebar-search-open') as HTMLElement);
+    const input = document.querySelector('.sidebar-search-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'session a' } });
+    expect(document.querySelector('[data-group-id="project:/repos/beta"]')).toBeNull();
+
+    // Collapse-all while it is out of sight, then let it back: it must not
+    // come back open, which is what a press that only wrote the visible rows
+    // would do — its stored state would have gone with the map.
+    fireEvent.click(expandAll());
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(groupRow('beta').getAttribute('aria-expanded')).toBe('false');
+
+    // And expand-all reaches it too, from behind the same search.
+    fireEvent.click(document.querySelector('.sidebar-search-open') as HTMLElement);
+    const again = document.querySelector('.sidebar-search-input') as HTMLInputElement;
+    fireEvent.change(again, { target: { value: 'session a' } });
+    fireEvent.click(expandAll());
+    fireEvent.keyDown(again, { key: 'Escape' });
+    expect(groupRow('beta').getAttribute('aria-expanded')).toBe('true');
   });
 
   it('keeps the toggle out of the scope group, which it is not a member of', () => {
@@ -1755,8 +1797,13 @@ describe('Sidebar nested task rows', () => {
     // asserts the attribute the row states rather than the name a browser would
     // derive from it; the pollution itself is only visible in a real browser.
     const running = taskRow('t2').getAttribute('aria-label');
-    expect(running).toBe('pnpm -r test, running');
+    expect(running).toBe('tool run, pnpm -r test, running');
     expect(running).not.toContain('Stop task');
+    // The badge chip is the only thing that tells a subagent from a tool run,
+    // and an aria-label answers for the whole row, so it says so in words.
+    expect(taskRow('t1').getAttribute('aria-label')).toBe(
+      'subagent, map v1 call sites, running, 41 steps · 38k tok · 1m',
+    );
 
     // A settled row's detail line already says how it ended, so the name does
     // not repeat the state word in front of it.
@@ -1766,7 +1813,7 @@ describe('Sidebar nested task rows', () => {
         tasks: [{ taskId: 't2', kind: 'tool-run', label: 'pnpm -r test', state: 'error' }],
       }),
     });
-    expect(taskRow('t2').getAttribute('aria-label')).toBe('pnpm -r test, failed');
+    expect(taskRow('t2').getAttribute('aria-label')).toBe('tool run, pnpm -r test, failed');
   });
 
   it('leaves the stop control naming only itself', () => {

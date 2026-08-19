@@ -478,10 +478,10 @@ const RECENT_PROJECT_LIMIT = 15;
 /** QuickPick label cap for a recent-activity prompt. */
 const HISTORY_LABEL_MAX_CHARS = 80;
 
-/** Milliseconds per unit for relative-time rendering, below a day. */
 /** Said when a stop is asked for before the daemon connection is up. */
 const DAEMON_NOT_CONNECTED_MESSAGE = 'daemon not connected yet';
 
+/** Milliseconds per unit for relative-time rendering, below a day. */
 /**
  * Stop one delegated task from its row in the sidebar, through the same
  * `sessions.stopTask` the chat panel's task rows call. Success is silent: the
