@@ -265,6 +265,18 @@ export interface ChainSummary {
   toolNames: string[];
   /** Last timestamp minus first, when at least two records carried one. */
   elapsedMs?: number;
+  /**
+   * ISO timestamp of when the chain started, when anything in hand said so.
+   *
+   * Separate from elapsedMs because the two answer different questions. The
+   * span is what the loaded records prove happened; the start is the anchor a
+   * client needs to read a live chain against its own clock, so a lane that is
+   * still working shows time passing rather than a figure that only moves when
+   * the file behind it grows. For a truncated read this is the true first
+   * record's time, recovered from the head of the file, not the first record
+   * inside the window.
+   */
+  startedAt?: string;
   /** Distinct file paths the chain's tools touched, when any did. */
   filesTouched?: number;
   /** Worst outcome in the chain: an error anywhere makes the whole chain an error. */

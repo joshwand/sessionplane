@@ -463,6 +463,47 @@ const OPEN_TRANSCRIPT_TITLE =
 const FOLLOW_TITLE = 'Keep this panel scrolled to the newest line as the subagent works.';
 const CANCEL_TITLE = 'Stop this subagent. The rest of the turn keeps running.';
 
+/** How often a running subagent's chip re-reads the clock. */
+const SUBAGENT_ELAPSED_TICK_MS = 1000;
+
+/**
+ * How long a still-working subagent has been at it, measured against the
+ * clock rather than against its own records.
+ *
+ * A chain summary's elapsed is the span between the first and last record
+ * loaded, which is exactly right for a finished conversation and wrong for a
+ * live one: it advances only when the sidecar grows, so a subagent halfway
+ * through a five-minute tool call reads as having stopped five minutes ago.
+ * Returns undefined when the chain never said when it began, which leaves the
+ * summary's own figure to stand.
+ */
+export function liveElapsedMs(startedAt: string | undefined, now: number): number | undefined {
+  if (startedAt === undefined) return undefined;
+  const began = Date.parse(startedAt);
+  if (!Number.isFinite(began)) return undefined;
+  return Math.max(now - began, 0);
+}
+
+/**
+ * A chip that reads the clock while its subagent works, and settles onto the
+ * record span when the subagent stops.
+ *
+ * The ticker is mounted only while the lane is live, so a transcript of
+ * finished subagents runs no timers at all.
+ */
+function useChipElapsed(live: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!live) return undefined;
+    // A lane that only just went live would otherwise measure itself against
+    // the clock as of the last render until the first tick landed.
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), SUBAGENT_ELAPSED_TICK_MS);
+    return () => clearInterval(timer);
+  }, [live]);
+  return now;
+}
+
 /** The stat strip of the expanded subagent panel (D9). */
 function StatStrip({ stats }: { stats: DelegationStats }): JSX.Element | null {
   const title = stats.source === 'live' ? LIVE_STATS_TITLE : COLD_STATS_TITLE;
@@ -527,9 +568,21 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   const fromFetch = ownChain ? undefined : fetchedReady;
   const stats = delegationStats(item, task, fromFetch?.summary);
   const summary = fromFetch?.summary ?? item.summary ?? summarizeItems(item.items);
-  const metrics = formatChainSummary(summary);
   const lead = item.description.length > 0 ? item.description : item.agentType;
   const running = task?.state === 'running';
+  // Two ways a lane is still working. A task row saying so is the reliable
+  // one, and since B17 an observed session's growing sidecar gets such a row
+  // too. Failing that, the Agent call's own tool_result has not come back, so
+  // as far as this transcript knows the subagent has not finished.
+  const live = running || (task === undefined && item.status === 'pending');
+  const now = useChipElapsed(live);
+  const ticking = live ? liveElapsedMs(summary.startedAt, now) : undefined;
+  // The clock reading replaces the record span only in the chip's wording; the
+  // summary itself stays what the records proved, so nothing downstream of it
+  // inherits a number that changes on a timer.
+  const metrics = formatChainSummary(
+    ticking === undefined ? summary : { ...summary, elapsedMs: ticking },
+  );
   const stopError = task === undefined ? undefined : delegation.taskErrors?.[task.taskId];
   const children = fromFetch?.items ?? item.items;
   const openTodos = useMemo(() => openTodoIds(children), [children]);

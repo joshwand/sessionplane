@@ -155,6 +155,12 @@ export function summarizeItems(items: readonly ChatItem[]): ChainSummary {
     toolNames,
     status: sawError ? 'error' : sawPending ? 'pending' : 'ok',
   };
+  // The start is reported alongside the span for the same reason the
+  // transcript package reports it: a live lane reads it against the clock.
+  // Nothing here can recover a start the items do not carry — a locally
+  // grouped run is never tail-bounded — so this is always the earliest record
+  // in hand, which for these inputs is what summarizeChain says too.
+  if (earliest !== undefined) summary.startedAt = new Date(earliest).toISOString();
   if (timestamps >= 2 && earliest !== undefined && latest !== undefined) {
     summary.elapsedMs = latest - earliest;
   }

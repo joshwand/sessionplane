@@ -477,3 +477,112 @@ describe('the read-only subagent reader', () => {
     expect(container.querySelector('.subagent-reader-body')?.textContent).toContain('already read');
   });
 });
+
+/**
+ * B16: the collapsed chip's duration. A chain summary's elapsed is the span
+ * between the first and last record loaded, which stops moving the moment the
+ * sidecar stops growing — so a subagent halfway through a long tool call reads
+ * as having finished minutes ago. While the lane is live the chip measures the
+ * summary's start against the clock instead, and hands back to the record span
+ * once the lane settles.
+ */
+describe('the subagent chip’s elapsed time', () => {
+  const STARTED_AT = '2026-08-18T00:00:00.000Z';
+  /** Ten minutes past the start, so the clock and the record span disagree. */
+  const NOW = Date.parse(STARTED_AT) + 10 * 60_000;
+
+  function lane(status: 'pending' | 'ok'): ChatItem {
+    return {
+      kind: 'subagent',
+      id: 'toolu_task',
+      agentId: 'agent-1',
+      agentType: 'Explore',
+      description: 'map the store',
+      status,
+      items: [],
+      // What the records prove: two minutes of them, and when they began.
+      summary: {
+        stepCount: 4,
+        toolNames: ['grep'],
+        elapsedMs: 120_000,
+        startedAt: STARTED_AT,
+        status: 'ok',
+      },
+    };
+  }
+
+  function runningSession(state: 'running' | 'closed'): Session {
+    return {
+      ...session,
+      tasks: [
+        {
+          taskId: 'agent-1',
+          kind: 'subagent',
+          label: 'map the store',
+          state,
+          origin: 'transcript',
+        },
+      ],
+    };
+  }
+
+  function metrics(container: HTMLElement): string {
+    return container.querySelector('.chain-metrics')?.textContent ?? '';
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('ticks a running lane against the clock, second by second', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const { container } = render(<App />);
+    dispatch({ type: 'snapshot', session: runningSession('running'), items: [lane('pending')] });
+    // Ten minutes of wall clock, not the two minutes of records in hand.
+    expect(metrics(container)).toBe('4 steps · 10m · grep');
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(metrics(container)).toBe('4 steps · 10m 1s · grep');
+
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(metrics(container)).toBe('4 steps · 10m 5s · grep');
+  });
+
+  it('shows the record span once the lane has settled', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const { container } = render(<App />);
+    dispatch({ type: 'snapshot', session: runningSession('closed'), items: [lane('ok')] });
+    expect(metrics(container)).toBe('4 steps · 2m · grep');
+
+    // And it stays put: nothing is following the clock here.
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(metrics(container)).toBe('4 steps · 2m · grep');
+  });
+
+  it('treats an unfinished Agent call with no task row as live', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const { container } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [lane('pending')] });
+    expect(metrics(container)).toBe('4 steps · 10m · grep');
+  });
+
+  it('leaves the record span alone when the chain never said when it began', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const { container } = render(<App />);
+    const undated = lane('pending');
+    if (undated.kind !== 'subagent') throw new Error('expected a subagent lane');
+    undated.summary = { stepCount: 4, toolNames: ['grep'], elapsedMs: 120_000, status: 'ok' };
+    dispatch({ type: 'snapshot', session: runningSession('running'), items: [undated] });
+    expect(metrics(container)).toBe('4 steps · 2m · grep');
+  });
+});

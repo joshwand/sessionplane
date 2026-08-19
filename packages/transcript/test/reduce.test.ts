@@ -610,6 +610,38 @@ describe('ChainReducer.attachSubagent (sidecars seen after the fold)', () => {
     expect(reducer.items[0]).toBe(item);
   });
 
+  it('measures a lane from the start its loader recovered, not from its window', () => {
+    // The source a tail-bounded sidecar read produces: items from the end of
+    // the conversation, and separately the time the conversation began.
+    const windowed = source({
+      startedAt: '2026-08-13T00:00:00.000Z',
+      items: [
+        { kind: 'assistant-text', id: 's:0', text: 'late', timestamp: '2026-08-13T01:30:00.000Z' },
+        { kind: 'assistant-text', id: 's:1', text: 'later', timestamp: '2026-08-13T02:00:00.000Z' },
+      ],
+    });
+    const reducer = new ChainReducer({ subagents: new Map([['t1', windowed]]) });
+    reducer.feed(agentCall('t1'));
+    const item = reducer.items[0];
+    expect(item?.kind).toBe('subagent');
+    if (item?.kind !== 'subagent') return;
+    expect(item.summary?.startedAt).toBe('2026-08-13T00:00:00.000Z');
+    expect(item.summary?.elapsedMs).toBe(2 * 60 * 60_000);
+
+    // And again on the refresh path, where a growing sidecar is re-read.
+    const grown = source({
+      startedAt: '2026-08-13T00:00:00.000Z',
+      items: [
+        ...windowed.items,
+        { kind: 'assistant-text', id: 's:2', text: 'last', timestamp: '2026-08-13T02:30:00.000Z' },
+      ],
+    });
+    const replaced = reducer.attachSubagent('t1', grown)[0];
+    if (replaced?.kind !== 'subagent') return;
+    expect(replaced.summary?.startedAt).toBe('2026-08-13T00:00:00.000Z');
+    expect(replaced.summary?.elapsedMs).toBe(2.5 * 60 * 60_000);
+  });
+
   it('upgrades a plain tool row into a subagent item in place', () => {
     const reducer = new ChainReducer();
     reducer.feed(

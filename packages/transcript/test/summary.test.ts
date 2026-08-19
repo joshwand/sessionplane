@@ -93,6 +93,58 @@ describe('summarizeChain', () => {
     expect(none.elapsedMs).toBeUndefined();
   });
 
+  it('reports when the chain began, alongside how long it ran', () => {
+    const summary = summarizeChain([
+      tool('t1', 'Grep', { timestamp: '2026-08-13T00:00:02.000Z' }),
+      tool('t2', 'Read', { timestamp: '2026-08-13T00:00:16.000Z' }),
+    ]);
+    expect(summary.startedAt).toBe('2026-08-13T00:00:02.000Z');
+    expect(summary.elapsedMs).toBe(14_000);
+    expect(summarizeChain([tool('t1', 'Grep')]).startedAt).toBeUndefined();
+  });
+
+  it('measures from a supplied start the items are too late to show', () => {
+    // What a tail-bounded sidecar read hands over: the window opens well after
+    // the conversation did, so the records alone understate its whole life.
+    const window = [
+      tool('t1', 'Grep', { timestamp: '2026-08-13T01:30:00.000Z' }),
+      tool('t2', 'Read', { timestamp: '2026-08-13T02:00:00.000Z' }),
+    ];
+    expect(summarizeChain(window).elapsedMs).toBe(30 * 60_000);
+    const whole = summarizeChain(window, { startedAt: '2026-08-13T00:00:00.000Z' });
+    expect(whole.startedAt).toBe('2026-08-13T00:00:00.000Z');
+    expect(whole.elapsedMs).toBe(2 * 60 * 60_000);
+  });
+
+  it('gives a one-record window a duration once its real start is known', () => {
+    const one = [tool('t1', 'Grep', { timestamp: '2026-08-13T00:05:00.000Z' })];
+    expect(summarizeChain(one).elapsedMs).toBeUndefined();
+    expect(summarizeChain(one, { startedAt: '2026-08-13T00:00:00.000Z' }).elapsedMs).toBe(300_000);
+  });
+
+  it('does not let a start that restates the first record invent a duration', () => {
+    // A sidecar read whole reports its first record as the start. Counting it
+    // twice would measure that record against itself and call it 0ms, where
+    // the chain in fact has no duration to report.
+    const at = '2026-08-13T00:00:00.000Z';
+    const summary = summarizeChain([tool('t1', 'Grep', { timestamp: at })], { startedAt: at });
+    expect(summary.startedAt).toBe(at);
+    expect(summary.elapsedMs).toBeUndefined();
+  });
+
+  it('ignores a start later than the records, and an unparseable one', () => {
+    const items = [
+      tool('t1', 'Grep', { timestamp: '2026-08-13T00:00:00.000Z' }),
+      tool('t2', 'Read', { timestamp: '2026-08-13T00:00:10.000Z' }),
+    ];
+    const late = summarizeChain(items, { startedAt: '2026-08-13T00:00:05.000Z' });
+    expect(late.startedAt).toBe('2026-08-13T00:00:00.000Z');
+    expect(late.elapsedMs).toBe(10_000);
+    const junk = summarizeChain(items, { startedAt: 'not a time' });
+    expect(junk.startedAt).toBe('2026-08-13T00:00:00.000Z');
+    expect(junk.elapsedMs).toBe(10_000);
+  });
+
   it('takes the span between extremes, not between the first and last item', () => {
     // Out-of-order timestamps must not produce a negative duration.
     const summary = summarizeChain([

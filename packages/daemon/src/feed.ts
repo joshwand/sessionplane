@@ -12,7 +12,7 @@ import {
   buildTree,
   isRecordLine,
   listSidecars,
-  loadSidecarItems,
+  loadSidecarChain,
   parseLine,
   readTailWindow,
   snapWindowToTurnStart,
@@ -335,7 +335,11 @@ export class SessionFeed {
         continue;
       }
 
-      const items = await loadSidecarItems(ref);
+      // The sidecar's own start comes back beside its items: when this read is
+      // tail-bounded the surviving window no longer holds the conversation's
+      // first record, and the lane's duration would be measured from wherever
+      // the window happens to open.
+      const { items, startedAt } = await loadSidecarChain(ref);
       if (this.disposed) return;
 
       const previous = subagents.get(ref.toolUseId);
@@ -355,6 +359,7 @@ export class SessionFeed {
         items,
       };
       if (ref.model !== undefined) source.model = ref.model;
+      if (startedAt !== undefined) source.startedAt = startedAt;
       this.sidecarFingerprints.set(ref.agentId, signature);
 
       const reducer = this.reducer;
