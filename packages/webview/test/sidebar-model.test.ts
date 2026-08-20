@@ -332,12 +332,17 @@ describe('sessionActivityLine', () => {
 });
 
 describe('sessionMetaTrailing', () => {
-  it('says worktree, naming it when the name adds something', () => {
+  it('names the worktree only where the branch chip does not already show it', () => {
+    // Nothing on the branch chip to compare against, so the directory name is
+    // the only name the row has.
     expect(
       sessionMetaTrailing(
         session('a', { worktreePath: '/repos/wt/rpc-2', repoRootPath: '/repos/alpha' }),
       ),
-    ).toEqual(['worktree rpc-2']);
+    ).toEqual(['rpc-2']);
+    // The usual case: the worktree was made branch-named, so the chip beside it
+    // already says "rpc-2" and the meta line says nothing. What is left to say —
+    // that this is a worktree at all — is said by the chip's glyph.
     expect(
       sessionMetaTrailing(
         session('a', {
@@ -346,7 +351,7 @@ describe('sessionMetaTrailing', () => {
           gitBranch: 'rpc-2',
         }),
       ),
-    ).toEqual(['worktree']);
+    ).toEqual([]);
   });
 
   it('renders the diff stat with a typographic minus, and drops an empty one', () => {
@@ -358,17 +363,17 @@ describe('sessionMetaTrailing', () => {
     ).toEqual([]);
   });
 
-  it('carries both facts when a worktree session also changed files', () => {
+  it('carries both facts when a worktree names something the chip does not', () => {
     expect(
       sessionMetaTrailing(
         session('a', {
-          worktreePath: '/repos/wt/rpc-2',
+          worktreePath: '/repos/wt/scratch',
           repoRootPath: '/repos/alpha',
           gitBranch: 'rpc-2',
           diffStat: { added: 12, removed: 3, files: 2 },
         }),
       ),
-    ).toEqual(['worktree', '+12 −3']);
+    ).toEqual(['scratch', '+12 −3']);
   });
 });
 
@@ -409,7 +414,10 @@ describe('sidebarRows', () => {
       statusWord: 'running',
       time: '2m',
       branch: 'rpc-2',
-      trailing: ['worktree'],
+      // The worktree is branch-named, so its name is already on the chip and
+      // the meta line spends nothing on saying it again.
+      trailing: [],
+      isWorktree: true,
       activity: { text: 'editing packages/protocol/src/decode.ts', style: 'running' },
       hasChildren: false,
     });
@@ -1086,7 +1094,11 @@ describe('a worktree session listed beside its repo', () => {
     );
     const row = sessions(rows)[0] as SidebarSessionRow;
     expect(row.isWorktree).toBe(true);
-    expect(row.trailing).toContain('worktree feature-work');
+    // The glyph on the chip says it on screen; the word survives in the two
+    // composed strings, which is where a reader and the pointer find it.
+    expect(row.worktreeLabel).toBe('feature-work');
+    expect(row.accessibleName).toContain('worktree feature-work');
+    expect(row.tooltip.split('\n')).toContain('worktree feature-work');
   });
 });
 

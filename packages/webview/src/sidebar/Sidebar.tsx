@@ -25,6 +25,7 @@ import {
   ancestorRowIds,
   anyRowExpanded,
   applySidebarMessage,
+  branchChipTitle,
   initialSidebarState,
   expansionKey,
   isTreeRow,
@@ -1195,8 +1196,17 @@ function SessionRow({
             <span className="sidebar-status-word">{row.statusWord}</span>
           )}
           {row.branch === undefined ? null : (
-            <span className="sidebar-branch">
-              <BranchGlyph />
+            /* Which checkout the session runs in is a glyph rather than the
+               mock's literal word "worktree": the word cost a whole trailing
+               segment to say something an icon says at a glance, and the name
+               it sat next to was usually the branch name over again. The chip
+               says which glyph it is drawing when the pointer rests on it, and
+               the row's own name says it in words. */
+            <span
+              className="sidebar-branch"
+              title={branchChipTitle(row.branch, row.isWorktree)}
+            >
+              {row.isWorktree ? <WorktreeGlyph /> : <BranchGlyph />}
               {/* The name carries the truncation, not the chip: a flex box has
                   no text of its own for an ellipsis to replace. */}
               <span className="sidebar-branch-name">{row.branch}</span>
@@ -1421,6 +1431,23 @@ function BranchGlyph(): JSX.Element {
       <circle cx="4" cy="12.5" r="1.8" />
       <circle cx="12" cy="3.5" r="1.8" />
       <path d="M4 5.3v5.4M12 5.3c0 3-3 3.2-8 3.2" />
+    </svg>
+  );
+}
+
+/**
+ * The branch mark for a session that runs in a managed worktree: the same
+ * trunk and fork, with the fork ending in a checked-out box rather than in
+ * another commit. It is the one thing that says the session's files are
+ * somewhere other than the repo the group row above it names.
+ */
+function WorktreeGlyph(): JSX.Element {
+  return (
+    <svg className="sidebar-branch-glyph" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="4" cy="3.5" r="1.8" />
+      <circle cx="4" cy="12.5" r="1.8" />
+      <path d="M4 5.3v5.4M4 8.5c5 0 8-.2 8-3.2" />
+      <rect x="9" y="1.4" width="6" height="6" rx="1" />
     </svg>
   );
 }

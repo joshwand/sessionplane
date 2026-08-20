@@ -216,17 +216,32 @@ export function sessionActivityLine(session: Session): SessionActivityLine | und
 }
 
 /**
+ * The worktree's own directory name, for the rare session where that is not
+ * already the branch name on the chip beside it.
+ *
+ * Worktrees are made branch-named — vsagent's own are, and `git worktree add`
+ * defaults to it — so the basename and the branch are usually the same string,
+ * and mock 4a's meta line spent width on saying it twice. The fact that a
+ * session runs in a worktree at all is carried by the glyph on the branch chip
+ * instead; this is only the leftover name, and undefined whenever the chip
+ * already shows it.
+ */
+export function sessionWorktreeLabel(session: Session): string | undefined {
+  if (!isWorktreeSession(session)) return undefined;
+  const label = pathBasename(session.worktreePath ?? '');
+  return label === '' || label === session.gitBranch ? undefined : label;
+}
+
+/**
  * Trailing segments of the meta line, after the status word and the branch
- * chip: the worktree label and the diff stat. Both when both apply — a
- * worktree session that changed files has two facts worth carrying, and the
- * row has the width for them at this size.
+ * chip: the worktree's own name where it differs from the branch, and the diff
+ * stat. The word "worktree" is no longer among them — see
+ * `sessionWorktreeLabel` and the chip glyph that replaced it.
  */
 export function sessionMetaTrailing(session: Session): string[] {
   const parts: string[] = [];
-  if (isWorktreeSession(session)) {
-    const label = pathBasename(session.worktreePath ?? '');
-    parts.push(label === '' || label === session.gitBranch ? 'worktree' : `worktree ${label}`);
-  }
+  const worktree = sessionWorktreeLabel(session);
+  if (worktree !== undefined) parts.push(worktree);
   const diff = formatDiffStat(session.diffStat);
   if (diff !== undefined) parts.push(diff);
   return parts;
@@ -255,9 +270,15 @@ export interface SidebarSessionRow {
   /**
    * True when the session runs in a managed worktree. The row carries it so
    * the native context menu can offer the merge and remove commands only where
-   * there is a worktree to act on.
+   * there is a worktree to act on, and the branch chip draws the worktree glyph
+   * rather than the plain branch one.
    */
   isWorktree: boolean;
+  /**
+   * The worktree's directory name, when it is not the branch name already on
+   * the chip. Usually undefined. See `sessionWorktreeLabel`.
+   */
+  worktreeLabel?: string;
   /**
    * Why the runner stopped, in its own words, when the daemon has it. It is
    * the same text the chat panel puts in its error banner, and the daemon
@@ -287,6 +308,32 @@ const NAME_PART_SEPARATOR = ', ';
 
 /** Says which of the two names on the meta line is the git branch. */
 const BRANCH_NAME_PREFIX = 'branch ';
+
+/**
+ * The word the branch chip's glyph stands for. The glyph is drawn aria-hidden,
+ * so this is the only place a reader is told the session runs in a worktree
+ * rather than in the repo's main checkout — the word left the visible row with
+ * B34 and must not leave the name with it.
+ */
+const WORKTREE_WORD = 'worktree';
+
+/** What the branch chip says about itself when the pointer rests on it. */
+export function branchChipTitle(branch: string, isWorktree: boolean): string {
+  return isWorktree ? `${WORKTREE_WORD} ${branch}` : `${BRANCH_NAME_PREFIX}${branch}`;
+}
+
+/**
+ * How the worktree is spoken about, for the two composed strings that carry it
+ * in words: the word alone when the chip beside it already shows the name, and
+ * the word plus the directory name when they differ.
+ */
+function worktreePhrase(row: {
+  isWorktree: boolean;
+  worktreeLabel?: string;
+}): string | undefined {
+  if (!row.isWorktree) return undefined;
+  return row.worktreeLabel === undefined ? WORKTREE_WORD : `${WORKTREE_WORD} ${row.worktreeLabel}`;
+}
 
 /**
  * Says that what follows is the runner's own failure text rather than another
@@ -324,7 +371,11 @@ export function sessionRowAccessibleName(row: Omit<SidebarSessionRow, 'accessibl
     row.statusWord,
     row.time,
     branch,
-    ...row.trailing,
+    // The worktree is spoken as a phrase with its word in it, so the bare
+    // directory name the meta line draws beside the glyph is dropped here
+    // rather than said twice.
+    worktreePhrase(row),
+    ...row.trailing.filter((part) => part !== row.worktreeLabel),
     row.activity?.text,
     detail,
   ];
@@ -364,7 +415,11 @@ export function sessionRowTooltip(
     row.title,
     status,
     row.branch === undefined ? undefined : `${BRANCH_NAME_PREFIX}${row.branch}`,
-    row.trailing.join(TOOLTIP_FACT_SEPARATOR),
+    // Same as the name: the glyph on the chip is not readable as text, so the
+    // tooltip says the word and the meta line's bare directory name is not
+    // repeated under it.
+    worktreePhrase(row),
+    row.trailing.filter((part) => part !== row.worktreeLabel).join(TOOLTIP_FACT_SEPARATOR),
     row.activity?.text,
     row.statusDetail === undefined ? undefined : `${ERROR_DETAIL_PREFIX}${row.statusDetail}`,
     projectPath,
@@ -1012,6 +1067,8 @@ export function sidebarRows(
         expanded,
         isWorktree: isWorktreeSession(session),
       };
+      const worktreeLabel = sessionWorktreeLabel(session);
+      if (worktreeLabel !== undefined) row.worktreeLabel = worktreeLabel;
       // A detail of nothing but whitespace is the same as none: it would put an
       // empty tooltip on the row and an "error: " with nothing after it in the
       // name.

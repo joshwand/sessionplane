@@ -212,7 +212,10 @@ describe('Sidebar row chrome', () => {
     expect(el.querySelector('.sidebar-spinner')).not.toBeNull();
     expect(el.querySelector('.sidebar-status-word')?.textContent).toBe('running');
     expect(el.querySelector('.sidebar-branch')?.textContent).toContain('rpc-2');
-    expect(el.querySelector('.sidebar-meta-trailing')?.textContent).toBe('worktree');
+    // The worktree is branch-named, so the row draws that name once and says
+    // which checkout it is with the chip's glyph.
+    expect(el.querySelector('.sidebar-meta-trailing')).toBeNull();
+    expect(el.querySelector('.sidebar-branch')?.getAttribute('title')).toBe('worktree rpc-2');
     expect(el.querySelector('.sidebar-session-time')?.textContent).toBe('2m');
     expect(el.querySelector('.sidebar-activity-text')?.textContent).toBe(
       'editing packages/protocol/src/decode.ts',
@@ -268,6 +271,57 @@ describe('Sidebar row chrome', () => {
     expect(el.querySelector('.sidebar-activity-text')?.textContent).toBe(
       'approve 3 file edits · waiting 4m',
     );
+  });
+
+  it('tells a worktree from a main checkout by the chip glyph, not by a word', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('wt', {
+          gitBranch: 'rpc-2',
+          worktreePath: '/repos/wt/rpc-2',
+          repoRootPath: '/repos/alpha',
+        }),
+        session('main', { gitBranch: 'main' }),
+      ],
+    });
+    const worktreeChip = row('wt').querySelector('.sidebar-branch') as HTMLElement;
+    const mainChip = row('main').querySelector('.sidebar-branch') as HTMLElement;
+    // The two glyphs differ by the checked-out box on the end of the fork; the
+    // word "worktree" is on neither row.
+    expect(worktreeChip.querySelector('rect')).not.toBeNull();
+    expect(mainChip.querySelector('rect')).toBeNull();
+    expect(row('wt').textContent).not.toContain('worktree');
+    expect(worktreeChip.getAttribute('title')).toBe('worktree rpc-2');
+    expect(mainChip.getAttribute('title')).toBe('branch main');
+    // The glyph is decoration, so the word has to survive in the row's name.
+    expect(row('wt').getAttribute('aria-label')).toContain('worktree');
+    expect(row('main').getAttribute('aria-label')).not.toContain('worktree');
+  });
+
+  it('draws the worktree’s own name only when it is not the branch name again', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('same', {
+          gitBranch: 'rpc-2',
+          worktreePath: '/repos/wt/rpc-2',
+          repoRootPath: '/repos/alpha',
+        }),
+        session('differs', {
+          gitBranch: 'rpc-2',
+          worktreePath: '/repos/wt/scratch',
+          repoRootPath: '/repos/alpha',
+        }),
+      ],
+    });
+    expect(row('same').querySelector('.sidebar-meta-trailing')).toBeNull();
+    expect(row('differs').querySelector('.sidebar-meta-trailing')?.textContent).toBe('scratch');
+    expect(row('differs').getAttribute('aria-label')).toContain('worktree scratch');
+    // Said once in the name, not once as a phrase and again as a bare name.
+    expect(row('differs').getAttribute('aria-label')?.match(/scratch/g)).toHaveLength(1);
   });
 
   it('draws the running mark as a shape, so it survives the motion being taken away', () => {
