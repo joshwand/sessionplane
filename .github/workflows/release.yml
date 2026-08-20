@@ -27,11 +27,13 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Test
-        run: pnpm test
-
+      # Build first: the extension packaging tests assert against a built
+      # packages/extension/dist/webview, which a clean runner does not have.
       - name: Build
         run: pnpm build
+
+      - name: Test
+        run: pnpm test
 
       - name: Stamp version from tag
         working-directory: packages/extension
