@@ -13,6 +13,7 @@ New raw items land here per the recording rule above; sequencing them moves them
 - B45. cleanup (from B15 review 2026-08-18): `packages/webview/src/permissions.tsx` keeps its own duplicate `parseQuestions` and separator constant; switch it to the `packages/protocol` ask-user-question exports before they drift.
 - B46. :ux: in subagent rows in session view and sidebar, need to see token usage prominently
 - B47. :bug: running subagents not shown in sidebar--only ended subagents visible. Expected already fixed by the 2026-08-19 merges — B17's `'running'` promotion of fresh sidecars (f70a276) plus B30's session-status promotion (7f6e218) target exactly this liveness hole; close after Alex's live check rather than building anything.
+- B48 :ux: :enh: @ commands need to refernce paths in that session's workdir, not the open vscode workspace. (this will be especially important for remote)
 
 Folded into existing entries during the 2026-08-19 tidy, not renumbered: "start new session in existing worktree" is B14's remaining picker half (see Brief B); "composer must retain the prompt when a send fails" is the bug half of B39 (see Later).
 
