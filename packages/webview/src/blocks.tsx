@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import {
   formatChainSummary,
   formatDuration,
+  type ChainSummary,
   type ChatAttachment,
   type ChatItem,
   type ToolResultView,
@@ -463,6 +464,81 @@ const OPEN_TRANSCRIPT_TITLE =
 const FOLLOW_TITLE = 'Keep this panel scrolled to the newest line as the subagent works.';
 const CANCEL_TITLE = 'Stop this subagent. The rest of the turn keeps running.';
 
+/** How often a running subagent's chip re-reads the clock. */
+const SUBAGENT_ELAPSED_TICK_MS = 1000;
+
+/**
+ * How long after its newest record a lane with no task row is still presumed
+ * to be working.
+ *
+ * A subagent item's status is the spawning Agent call's status, so a call that
+ * never received its tool_result — a parent killed mid-call — reads as pending
+ * for the rest of the transcript's life. Nothing else vouches for such a lane:
+ * the task row that would normally settle it is exactly what is missing. Left
+ * ungated it would be presumed live forever, and a transcript opened a week
+ * later would show its chip counting up through the days since.
+ *
+ * The bound only has to tell work happening now from work that finished in
+ * some earlier week, so it is set far above any step a subagent might still be
+ * inside — a long build or test run leaves the records silent for many minutes
+ * and that lane is exactly the one B16 wants ticking — and far below the age
+ * of a transcript being read back as history. Nothing turns on the precise
+ * value; there is an hour of dead zone on either side of it.
+ */
+const SUBAGENT_PRESUMED_LIVE_MS = 60 * 60_000;
+
+/**
+ * Whether a lane with no task row behind it should still be read as working.
+ *
+ * The last record in hand is the start plus the span the records prove; a lane
+ * whose newest record is recent is one whose sidecar is still being written.
+ * A lane that never said when it began cannot be aged at all, so it is left to
+ * its record span rather than presumed live.
+ */
+export function presumedLive(summary: ChainSummary, now: number): boolean {
+  const began = Date.parse(summary.startedAt ?? '');
+  if (!Number.isFinite(began)) return false;
+  return now - (began + (summary.elapsedMs ?? 0)) <= SUBAGENT_PRESUMED_LIVE_MS;
+}
+
+/**
+ * How long a still-working subagent has been at it, measured against the
+ * clock rather than against its own records.
+ *
+ * A chain summary's elapsed is the span between the first and last record
+ * loaded, which is exactly right for a finished conversation and wrong for a
+ * live one: it advances only when the sidecar grows, so a subagent halfway
+ * through a five-minute tool call reads as having stopped five minutes ago.
+ * Returns undefined when the chain never said when it began, which leaves the
+ * summary's own figure to stand.
+ */
+export function liveElapsedMs(startedAt: string | undefined, now: number): number | undefined {
+  if (startedAt === undefined) return undefined;
+  const began = Date.parse(startedAt);
+  if (!Number.isFinite(began)) return undefined;
+  return Math.max(now - began, 0);
+}
+
+/**
+ * A chip that reads the clock while its subagent works, and settles onto the
+ * record span when the subagent stops.
+ *
+ * The ticker is mounted only while the lane is live, so a transcript of
+ * finished subagents runs no timers at all.
+ */
+function useChipElapsed(live: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!live) return undefined;
+    // A lane that only just went live would otherwise measure itself against
+    // the clock as of the last render until the first tick landed.
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), SUBAGENT_ELAPSED_TICK_MS);
+    return () => clearInterval(timer);
+  }, [live]);
+  return now;
+}
+
 /** The stat strip of the expanded subagent panel (D9). */
 function StatStrip({ stats }: { stats: DelegationStats }): JSX.Element | null {
   const title = stats.source === 'live' ? LIVE_STATS_TITLE : COLD_STATS_TITLE;
@@ -516,13 +592,39 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   const task = findTask(item, delegation.tasks);
   const fetched = findTranscript(item, delegation.transcripts);
   const fetchedReady = fetched?.status === 'ready' ? fetched : undefined;
-  const stats = delegationStats(item, task, fetchedReady?.summary);
-  const summary = fetchedReady?.summary ?? item.summary ?? summarizeItems(item.items);
-  const metrics = formatChainSummary(summary);
+  // A lane that carries its own chain is reading the same sidecar the fetch
+  // would, and the daemon's watcher reloads it as that file grows. The fetch
+  // is one snapshot of it, so preferring the snapshot pinned the lane to the
+  // moment the transcript was opened and no later record ever appeared —
+  // which is what made opening the transcript of a running subagent the one
+  // action that stopped it from updating. Here the item wins; the fetch is
+  // left to serve the standalone reader and a lane with nothing loaded.
+  const ownChain = item.items.length > 0;
+  const fromFetch = ownChain ? undefined : fetchedReady;
+  const stats = delegationStats(item, task, fromFetch?.summary);
+  const summary = fromFetch?.summary ?? item.summary ?? summarizeItems(item.items);
   const lead = item.description.length > 0 ? item.description : item.agentType;
   const running = task?.state === 'running';
+  // Two ways a lane is still working. A task row saying so is the reliable
+  // one, and since B17 (chip liveness) an observed session's growing sidecar
+  // gets such a row too. Failing that, the Agent call's own tool_result has
+  // not come back — but that alone would also describe a call abandoned when
+  // its parent died months ago, so an unvouched-for lane has to have been
+  // written to recently as well. Read at render rather than off the ticker
+  // below, which would make the two circular.
+  const live =
+    summary.startedAt !== undefined &&
+    (running || (task === undefined && item.status === 'pending' && presumedLive(summary, Date.now())));
+  const now = useChipElapsed(live);
+  const ticking = live ? liveElapsedMs(summary.startedAt, now) : undefined;
+  // The clock reading replaces the record span only in the chip's wording; the
+  // summary itself stays what the records proved, so nothing downstream of it
+  // inherits a number that changes on a timer.
+  const metrics = formatChainSummary(
+    ticking === undefined ? summary : { ...summary, elapsedMs: ticking },
+  );
   const stopError = task === undefined ? undefined : delegation.taskErrors?.[task.taskId];
-  const children = fetchedReady?.items ?? item.items;
+  const children = fromFetch?.items ?? item.items;
   const openTodos = useMemo(() => openTodoIds(children), [children]);
   // Two different truncations can apply to one panel, and they are different
   // facts: the daemon's says the payload itself is missing the beginning of
@@ -539,7 +641,17 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   // through the Agent call's result text when no sidecar metadata named an
   // agentId, which is about a third of them.
   const ref = transcriptRef(item);
-  const addressable = ref.agentId !== undefined || ref.toolUseId !== undefined;
+  // A lane already drawing its own chain has nothing to fetch: the sidecar is
+  // what it is drawing, and it is fresher than a fetch would be. Offering the
+  // button there would be offering a control that changes nothing.
+  const addressable =
+    !ownChain && (ref.agentId !== undefined || ref.toolUseId !== undefined);
+
+  // Running says the subagent is working; it does not say anyone here can
+  // stop it. A row derived from a sidecar is running because the file is
+  // still growing, and no runner in this daemon holds a handle the stop RPC
+  // could reach — so the panel watches it and offers nothing to cancel.
+  const stoppable = running && task !== undefined && task.origin !== 'transcript';
 
   const stopPending = stopAttempt > 0 && stopError === undefined;
   const stopStalled = stopPending && stalledAttempt === stopAttempt;
@@ -549,10 +661,10 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   // that would clear this button is the task ending. Give up waiting after a
   // while and hand the control back rather than disabling it forever.
   useEffect(() => {
-    if (!stopPending || !running) return undefined;
+    if (!stopPending || !stoppable) return undefined;
     const timer = setTimeout(() => setStalledAttempt(stopAttempt), STOP_SETTLE_TIMEOUT_MS);
     return () => clearTimeout(timer);
-  }, [stopAttempt, stopPending, running]);
+  }, [stopAttempt, stopPending, stoppable]);
 
   // Following means the panel tracks its own newest line as the subagent
   // works; it is a per-panel choice, so it lives here rather than in the
@@ -587,7 +699,7 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
               {following ? 'Following output' : 'Follow output'}
             </button>
           )}
-          {running && task !== undefined && (
+          {stoppable && task !== undefined && (
             <button
               type="button"
               className="delegation-control cancel"

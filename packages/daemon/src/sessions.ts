@@ -3,7 +3,7 @@
 // the Observer; until then sessions surface with cold-derived statuses.
 
 import { readFile } from 'node:fs/promises';
-import { basename, join, sep } from 'node:path';
+import { basename, join } from 'node:path';
 
 import type { ProjectRef, Session, SessionStatus } from '@vsagent/protocol';
 import { ClaudeStore, type LastToolUse, type SessionMeta } from '@vsagent/transcript';
@@ -12,7 +12,7 @@ import type { DaemonEnv } from './env.js';
 import { readAuthRequired } from './auth-status.js';
 import { CodexCatalog } from './codex-catalog.js';
 import { DiffStatIndex } from './diff-stat.js';
-import { WORKTREES_PATH_MARKER } from './worktree.js';
+import { locateWorktree } from './worktree.js';
 
 const LIST_CACHE_TTL_MS = 5_000;
 
@@ -208,16 +208,14 @@ export class SessionService {
       lastActivityAt: new Date(meta.mtimeMs).toISOString(),
       transcriptPath: meta.transcriptPath,
     };
-    // Cold worktree recovery: a cwd under <repo>/.claude/worktrees/ identifies
-    // the parent repo purely by string, with no git calls in this hot path.
-    // worktreePath is the worktree root itself, so a cwd deeper inside the
-    // worktree truncates to <repo>/.claude/worktrees/<name>.
-    const markerIndex = meta.cwd.indexOf(WORKTREES_PATH_MARKER);
-    if (markerIndex > 0) {
-      const afterMarker = markerIndex + WORKTREES_PATH_MARKER.length;
-      const worktreeName = meta.cwd.slice(afterMarker).split(sep)[0] ?? '';
-      session.repoRootPath = meta.cwd.slice(0, markerIndex);
-      session.worktreePath = meta.cwd.slice(0, afterMarker) + worktreeName;
+    // Cold worktree recovery, for a worktree vsagent made and for one made
+    // outside it alike. Grouping reads repoRootPath, so this is what keeps a
+    // session launched in a worktree under the repo it is a checkout of
+    // instead of standing up a project of its own beside it.
+    const worktree = locateWorktree(meta.cwd);
+    if (worktree !== undefined) {
+      session.repoRootPath = worktree.repoRootPath;
+      session.worktreePath = worktree.worktreePath;
     }
     if (meta.model !== undefined) session.model = meta.model;
     if (meta.permissionMode !== undefined) session.permissionMode = meta.permissionMode;

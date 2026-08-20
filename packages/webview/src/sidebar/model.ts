@@ -8,6 +8,7 @@ import {
   type Session,
   type SessionActivity,
   type SessionStatus,
+  type TaskKind,
   type TaskState,
   type TaskSummary,
 } from '@vsagent/protocol';
@@ -21,6 +22,7 @@ import {
   formatTaskElapsed,
   hasTaskRows,
   isActiveSession,
+  isTodaySession,
   isWorktreeSession,
   needsYouRollup,
   otherProjectDescription,
@@ -84,6 +86,11 @@ export function applySidebarMessage(
     case 'focusSearch':
       // The search field is the view's own chrome; the host message only asks
       // for it, and the component that owns the field answers.
+      return state;
+    case 'taskStopFailed':
+      // A refused stop is about a control the component owns — the pending ask
+      // it has to let go of, and the note it puts up — not about the sessions
+      // this state holds.
       return state;
     case 'pinned':
       return { ...state, pinnedSessionIds: [...message.sessionIds] };
@@ -252,6 +259,18 @@ export interface SidebarSessionRow {
    */
   isWorktree: boolean;
   /**
+   * Why the runner stopped, in its own words, when the daemon has it. It is
+   * the same text the chat panel puts in its error banner, and the daemon
+   * clears it as soon as the session is driven again — so a row carrying it is
+   * a row whose failure has not been recovered from.
+   *
+   * The row has no line to spend on it: the meta line is already three facts
+   * wide and the text is a runner's message, as long as the runner made it. So
+   * it rides the row's tooltip and the name the row is announced by, both of
+   * which hold prose without pushing anything off screen.
+   */
+  statusDetail?: string;
+  /**
    * What the row is called: the session, not the controls sitting inside it.
    * See `sessionRowAccessibleName`.
    */
@@ -263,6 +282,13 @@ const NAME_PART_SEPARATOR = ', ';
 
 /** Says which of the two names on the meta line is the git branch. */
 const BRANCH_NAME_PREFIX = 'branch ';
+
+/**
+ * Says that what follows is the runner's own failure text rather than another
+ * fact about the session. It shares its word with the banner the chat panel
+ * opens on, so the two places the same text appears introduce it the same way.
+ */
+const ERROR_DETAIL_PREFIX = 'error: ';
 
 /**
  * What a session row is called, spelled out rather than left to be gathered
@@ -279,10 +305,24 @@ const BRANCH_NAME_PREFIX = 'branch ';
  * The parts are the row's own lines in the order they are drawn, so what is
  * heard is what is on screen. The glyphs are left out — they are drawn
  * aria-hidden and the words beside them carry the same facts.
+ *
+ * The failure text closes the name rather than opening it: it is the one part
+ * with nothing on screen behind it, and a reader arriving at the row still
+ * hears the title, the state and the time first.
  */
 export function sessionRowAccessibleName(row: Omit<SidebarSessionRow, 'accessibleName'>): string {
   const branch = row.branch === undefined ? undefined : `${BRANCH_NAME_PREFIX}${row.branch}`;
-  const parts = [row.title, row.statusWord, row.time, branch, ...row.trailing, row.activity?.text];
+  const detail =
+    row.statusDetail === undefined ? undefined : `${ERROR_DETAIL_PREFIX}${row.statusDetail}`;
+  const parts = [
+    row.title,
+    row.statusWord,
+    row.time,
+    branch,
+    ...row.trailing,
+    row.activity?.text,
+    detail,
+  ];
   return parts
     .filter((part): part is string => part !== undefined && part.trim() !== '')
     .join(NAME_PART_SEPARATOR);
@@ -306,12 +346,17 @@ const TOKENS_UNIT = 'tok';
  * How a settled task ended, opening its detail line. A running task says
  * nothing here: its row already carries a live affordance — a pulsing dot or a
  * stop control — and the word would only repeat what that affordance shows.
+ *
+ * 'ended' is deliberately not 'done': a row recovered from a sidecar records
+ * that the run happened and nothing about how it turned out, so the word
+ * reports that it is over without claiming it succeeded.
  */
 const TASK_STATE_WORDS: Record<TaskState, string | undefined> = {
   running: undefined,
   ok: 'done',
   error: 'failed',
   stopped: 'stopped',
+  closed: 'ended',
 };
 
 /**
@@ -326,6 +371,10 @@ const TASK_STATE_WORDS: Record<TaskState, string | undefined> = {
 export type TaskAffordance = 'pulse' | 'stop' | 'none';
 
 export function taskAffordance(task: TaskSummary): TaskAffordance {
+  // A row derived from a sidecar has no live handle behind it at all, so the
+  // origin is what rules the affordance out — read from the field the daemon
+  // set rather than guessed at from the metrics the row happens to lack.
+  if (task.origin === 'transcript') return 'none';
   if (task.state !== 'running') return 'none';
   return task.kind === 'subagent' ? 'pulse' : 'stop';
 }
@@ -345,11 +394,22 @@ export function formatTaskTokens(tokens: number): string {
  *
  * Nothing is truncated to a character budget: the row is two real lines of
  * layout, and the line ellipsizes in CSS at whatever width the sidebar has.
+ *
+ * A row derived from a sidecar has none of these metrics to report, so its
+ * line is built from what the sidecar does hold — how the row ended, and the
+ * agent type that ran — rather than from the live fields, which are skipped
+ * outright instead of each falling away on its own absence.
  */
 export function taskDetailLine(task: TaskSummary): string {
   const parts: string[] = [];
   const stateWord = TASK_STATE_WORDS[task.state];
   if (stateWord !== undefined) parts.push(stateWord);
+  if (task.origin === 'transcript') {
+    if (task.agentType !== undefined && task.agentType.trim() !== '') {
+      parts.push(task.agentType.trim());
+    }
+    return parts.join(TASK_DETAIL_SEPARATOR);
+  }
   // What the task is doing right now: its own sub-step when the substrate
   // reports one, the tool it last reached for otherwise.
   const detail = (task.detail ?? task.lastToolName ?? '').replace(WHITESPACE_RUN, ' ').trim();
@@ -378,12 +438,79 @@ export interface SidebarTaskRow {
   /** The session the task belongs to, which is what `sessions.stopTask` takes. */
   sessionId: string;
   taskId: string;
+  /** What the row delegates to, kept apart from the badge the chip draws. */
+  taskKind: TaskKind;
+  /**
+   * The Agent call that spawned a subagent, when the source named one. It is
+   * the second way to address the sidecar, for the roughly one subagent in
+   * three whose sidecar carries no metadata naming an agentId.
+   */
+  toolUseId?: string;
   /** The type chip at the head of the row: SUB for a subagent, RUN for a tool run. */
   badge: string;
   title: string;
   detail: string;
   state: TaskState;
   affordance: TaskAffordance;
+  /**
+   * True when nothing on this row can be acted on: a row recovered from a
+   * sidecar, or a row under a session vsagent only observes. Both cases have
+   * the same consequence — the extension holds no live handle on the task —
+   * so the row leads to what can be read rather than to what can be driven.
+   */
+  readOnly: boolean;
+  /**
+   * What the row is called: the task, not the stop control sitting inside it.
+   * See `taskRowAccessibleName`.
+   */
+  accessibleName: string;
+}
+
+/**
+ * The word a running task's name carries for its state.
+ *
+ * A settled task's detail line opens with how it ended — `TASK_STATE_WORDS`
+ * puts "done", "failed", "stopped" or "ended" there — so the name already says
+ * what state the row is in. A running task's detail line says nothing about its
+ * state, because on screen the pulse or the stop control shows it, and neither
+ * of those is announced. This is the word that stands in for them.
+ */
+const TASK_RUNNING_WORD = 'running';
+
+/**
+ * The badge chip in words. The chip itself is the abbreviation the row has
+ * width for, and "S U B" is not what a reader wants to hear; the name says what
+ * the row would say aloud. A kind this build has not heard of falls back to the
+ * daemon's own word for it, on the same reasoning `taskKindBadge` does.
+ */
+const TASK_KIND_WORDS: Record<string, string> = {
+  subagent: 'subagent',
+  'tool-run': 'tool run',
+};
+
+function taskKindWord(kind: string): string {
+  return TASK_KIND_WORDS[kind] ?? kind.replace(/-/g, ' ');
+}
+
+/**
+ * What a task row is called, spelled out rather than gathered from the row's
+ * contents.
+ *
+ * The same defect the session rows had: a treeitem with no name of its own is
+ * named from everything inside it, and inside a task row that includes the stop
+ * button, so the row came out called "pnpm -r test running Stop task" — a
+ * control's label standing in for the task's own name. The button keeps its
+ * label, which describes the button; what it stops doing is naming the row.
+ *
+ * The badge is the one piece of the row that is spelled out rather than left
+ * out: it is the only thing on a live row that says a subagent apart from a
+ * tool run, and unlike the glyphs elsewhere no words beside it repeat the fact.
+ */
+export function taskRowAccessibleName(row: Omit<SidebarTaskRow, 'accessibleName'>): string {
+  const state = row.state === 'running' ? TASK_RUNNING_WORD : undefined;
+  return [taskKindWord(row.taskKind), row.title, state, row.detail]
+    .filter((part): part is string => part !== undefined && part.trim() !== '')
+    .join(NAME_PART_SEPARATOR);
 }
 
 /** A group row: project header, standalone group, or hidden-project footer. */
@@ -513,15 +640,36 @@ export function treeRowMeta(rows: readonly SidebarRow[]): Map<string, TreeRowMet
 }
 
 /**
+ * What a row is, as opposed to where it is drawn.
+ *
+ * A row id embeds the row's place in the tree — a session's is
+ * `<group>/<sessionId>` — so a session that changes group gets a new id for the
+ * same session, and a task row under it gets a new id too. That is what the
+ * expansion state is keyed around, and it is what focus recovery needs as well:
+ * a row that moved is still on screen and still the row the user was on, and
+ * following it there is not the same problem as a row that has gone.
+ */
+export function rowIdentity(row: SidebarTreeRow): string {
+  if (row.kind === 'session') return `${SESSION_IDENTITY_PREFIX}${row.sessionId}`;
+  if (row.kind === 'task') return `${TASK_IDENTITY_PREFIX}${row.sessionId}/${row.taskId}`;
+  // A group row's id does not move: it is built from what the group is.
+  return row.id;
+}
+
+const SESSION_IDENTITY_PREFIX = 'session:';
+const TASK_IDENTITY_PREFIX = 'task:';
+
+/**
  * The row a row is nested under, then that row's parent, and so on up to the
  * top level — nearest ancestor first.
  *
  * It is what focus falls back to when the row holding it stops being rendered:
- * a twisty closing over the task row that held the keyboard, a runner
- * detaching, or a pin moving a session into another group all take a row away
- * while its ancestors are still on screen. The chain has to be read while the
- * row is still there, because a row that has gone is no longer in the meta map
- * to be asked where it sat.
+ * a twisty closing over the task row that held the keyboard, and a runner
+ * detaching, both take a row away while its ancestors are still on screen. A
+ * row that only moved — a pin lifting a session into the pinned group — is
+ * found by `rowIdentity` instead, and never reaches this. The chain has to be
+ * read while the row is still there, because a row that has gone is no longer
+ * in the meta map to be asked where it sat.
  */
 export function ancestorRowIds(
   rowId: string,
@@ -572,7 +720,7 @@ export interface ScopeChip {
    * The number beside the label, or undefined for a chip that has none. The
    * workspace chip is the one without: what it counts depends on the folders
    * open, which makes the number an answer to a different question than the
-   * one the other two chips ask.
+   * one the other chips ask.
    */
   count: number | undefined;
   selected: boolean;
@@ -583,9 +731,10 @@ export interface ScopeChip {
  * search results, and not the scoped subset. A chip says how much is behind it,
  * so it has to keep saying that while another chip is the one selected.
  */
-export function scopeChips(state: SidebarState): ScopeChip[] {
+export function scopeChips(state: SidebarState, now: number = Date.now()): ScopeChip[] {
   const counts: Record<SessionScope, number | undefined> = {
     active: state.sessions.filter(isActiveSession).length,
+    today: state.sessions.filter((session) => isTodaySession(session, now)).length,
     workspace: undefined,
     all: state.sessions.length,
   };
@@ -676,6 +825,46 @@ export function expansionKey(row: SidebarTreeRow): string | undefined {
   return undefined;
 }
 
+/** True when anything in the list is open, which is what "collapse all" needs. */
+export function anyRowExpanded(rows: readonly SidebarRow[]): boolean {
+  return rows.some((row) => isTreeRow(row) && rowExpanded(row) === true);
+}
+
+/**
+ * Every group and every session set open, or every one set shut.
+ *
+ * It answers for more than the rows on screen: a session inside a collapsed
+ * group has no row, and an expand-all that only wrote what it could see would
+ * open the groups and leave the sessions inside them shut, so a second press
+ * would be needed for what the first one said it did. The sessions come from
+ * the state, which holds them all; the groups come from whatever rows the
+ * caller passes, so it is the caller's business to pass rows that were not
+ * narrowed by the search — a group the search is hiding is still a group the
+ * press is about.
+ *
+ * What it writes is a patch, not the whole answer: it names only the rows it
+ * was given, and a group outside the current scope has no row anywhere to be
+ * named by. Merged over the expansion already held, such a group keeps the
+ * state the user left it in rather than being reset to a default by a press
+ * that could not see it.
+ */
+export function allExpanded(
+  rows: readonly SidebarRow[],
+  sessions: readonly Session[],
+  expanded: boolean,
+): GroupExpansion {
+  const next = new Map<string, boolean>();
+  for (const row of rows) {
+    if (!isTreeRow(row)) continue;
+    const key = expansionKey(row);
+    if (key !== undefined) next.set(key, expanded);
+  }
+  for (const session of sessions) {
+    next.set(`${SESSION_EXPANSION_PREFIX}${session.sessionId}`, expanded);
+  }
+  return next;
+}
+
 const NO_EXPANSION: GroupExpansion = new Map();
 
 /**
@@ -715,18 +904,22 @@ export function sidebarRows(
 
   const pushTasks = (sessionRowId: string, session: Session): void => {
     for (const task of sessionTaskRows(session)) {
-      rows.push({
+      const row: Omit<SidebarTaskRow, 'accessibleName'> = {
         kind: 'task',
         id: `${sessionRowId}/task:${task.taskId}`,
         sessionRowId,
         sessionId: session.sessionId,
         taskId: task.taskId,
+        taskKind: task.kind,
         badge: taskKindBadge(task.kind),
         title: task.label,
         detail: taskDetailLine(task),
         state: task.state,
         affordance: taskAffordance(task),
-      });
+        readOnly: task.origin === 'transcript' || session.liveness !== 'attached',
+      };
+      if (task.toolUseId !== undefined) row.toolUseId = task.toolUseId;
+      rows.push({ ...row, accessibleName: taskRowAccessibleName(row) });
     }
   };
 
@@ -754,6 +947,11 @@ export function sidebarRows(
         expanded,
         isWorktree: isWorktreeSession(session),
       };
+      // A detail of nothing but whitespace is the same as none: it would put an
+      // empty tooltip on the row and an "error: " with nothing after it in the
+      // name.
+      const detail = session.statusDetail?.replace(WHITESPACE_RUN, ' ').trim();
+      if (detail !== undefined && detail !== '') row.statusDetail = detail;
       rows.push({ ...row, accessibleName: sessionRowAccessibleName(row) });
       if (expanded) pushTasks(id, session);
     }

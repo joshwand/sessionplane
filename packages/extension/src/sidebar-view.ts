@@ -86,6 +86,21 @@ export interface SidebarHandlers {
    * is what redraws the row.
    */
   stopTask: (sessionId: string, taskId: string) => void;
+  /**
+   * Show one subagent's sidecar transcript, from a task row with no live
+   * handle on the run it names. The sidecar belongs to the session that
+   * spawned it, so this opens that session's chat panel and shows the
+   * transcript inside it rather than opening a session of its own.
+   */
+  openSubagent: (sessionId: string, ref: SubagentRef) => void;
+}
+
+/** How a task row addresses the sidecar behind it. Either id resolves it. */
+export interface SubagentRef {
+  /** The row's own title, so the panel can name the run before it loads. */
+  label: string;
+  agentId?: string;
+  toolUseId?: string;
 }
 
 export class SidebarViewProvider implements vscode.WebviewViewProvider {
@@ -149,6 +164,11 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
           this.handlers.setPinned(message.sessionId, message.pinned);
         } else if (message.type === 'stopTask') {
           this.handlers.stopTask(message.sessionId, message.taskId);
+        } else if (message.type === 'openSubagent') {
+          const ref: SubagentRef = { label: message.label };
+          if (message.agentId !== undefined) ref.agentId = message.agentId;
+          if (message.toolUseId !== undefined) ref.toolUseId = message.toolUseId;
+          this.handlers.openSubagent(message.sessionId, ref);
         }
       }),
       // A hidden webview's timers are throttled or suspended, so the view's own
@@ -257,6 +277,16 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   refreshView(): void {
     if (this.status !== undefined || this.sessions.length === 0) return;
     this.post({ type: 'sessions', sessions: this.sessions });
+  }
+
+  /**
+   * Tell the view a stop it asked for was refused. Nothing is said on the
+   * success path — the session update carrying the task's stopped state is what
+   * redraws the row — so this is the only thing the view ever hears back about
+   * a stop, and without it a refusal reached it as silence.
+   */
+  taskStopFailed(sessionId: string, taskId: string, message: string): void {
+    this.post({ type: 'taskStopFailed', sessionId, taskId, message });
   }
 
   setPinnedSessionIds(ids: readonly string[]): void {
@@ -369,6 +399,44 @@ export function resolveRowSession(
   if (session === undefined) void vscode.window.showWarningMessage(SESSION_GONE_MESSAGE);
   return session;
 }
+
+/**
+ * The folder a row stands for, for the commands that act on a directory rather
+ * than on a session: reveal it in the OS file manager, open it in a window of
+ * its own.
+ *
+ * A project row names its folder outright. A session row names a session, and
+ * the folder it is working in is its worktree when it has one — that is the
+ * checkout its edits are landing in, and it is the answer a "reveal worktree"
+ * has to give — falling back to the project the session belongs to.
+ */
+export function rowFolderPath(
+  view: Pick<SidebarViewProvider, 'getSession'>,
+  argument: unknown,
+): string | undefined {
+  const { projectPath } = rowCommandTarget(argument);
+  if (projectPath !== undefined && projectPath !== '') return projectPath;
+  // An empty path is a path nothing can be done with, so it is treated as the
+  // absence it is rather than handed to Uri.file to become the process's own
+  // working directory. That goes for a worktree path too, which is why the
+  // fallback is written out rather than left to ?? — an empty string is not
+  // nullish and would take the fallback with it.
+  const session = projectPath === undefined ? resolveRowSession(view, argument) : undefined;
+  if (session === undefined) {
+    if (projectPath !== undefined) void vscode.window.showWarningMessage(NO_FOLDER_MESSAGE);
+    return undefined;
+  }
+  const worktree = session.worktreePath;
+  const folder = worktree === undefined || worktree === '' ? session.project.rootPath : worktree;
+  if (folder === undefined || folder === '') {
+    void vscode.window.showWarningMessage(NO_FOLDER_MESSAGE);
+    return undefined;
+  }
+  return folder;
+}
+
+/** What a folder command says when the row it was invoked on names no folder. */
+export const NO_FOLDER_MESSAGE = 'vsagent: that row has no folder on disk';
 
 /** Absolute paths of the open workspace folders. */
 export function workspaceRoots(): string[] {

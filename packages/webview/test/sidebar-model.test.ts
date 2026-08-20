@@ -37,6 +37,22 @@ function iso(msAgo: number): string {
   return new Date(NOW - msAgo).toISOString();
 }
 
+/**
+ * A timestamp on NOW's local calendar day, or one `dayOffset` away from it.
+ * The Today scope asks a local-calendar question, so its boundary cases have
+ * to be built in local terms rather than as UTC offsets from NOW.
+ */
+function localIso(dayOffset: number, hours: number, minutes: number): string {
+  const anchor = new Date(NOW);
+  return new Date(
+    anchor.getFullYear(),
+    anchor.getMonth(),
+    anchor.getDate() + dayOffset,
+    hours,
+    minutes,
+  ).toISOString();
+}
+
 /** Days old, which is the age the auto-archive rule also wants to see. */
 function older(sessionId: string, overrides: Partial<Session> = {}): Session {
   return session(sessionId, { lastActivityAt: iso(3 * DAY_MS), ...overrides });
@@ -74,6 +90,17 @@ function task(overrides: Partial<TaskSummary> & { taskId: string }): TaskSummary
     state: 'running',
     ...overrides,
   };
+}
+
+/** A row the daemon derived from a sidecar: closed, no metrics, no handle. */
+function cold(overrides: Partial<TaskSummary> & { taskId: string }): TaskSummary {
+  return task({
+    label: 'map the store',
+    state: 'closed',
+    origin: 'transcript',
+    agentType: 'Explore',
+    ...overrides,
+  });
 }
 
 function state(overrides: Partial<SidebarState> = {}): SidebarState {
@@ -407,6 +434,40 @@ describe('sidebarRows', () => {
     });
   });
 
+  it('carries the runner’s failure text onto the row, and nothing when there is none', () => {
+    const failed = sessions(
+      sidebarRows(
+        state({ sessions: [session('a', { status: 'error', statusDetail: 'spawn claude ENOENT' })] }),
+        NOW,
+      ),
+    )[0];
+    expect(failed.statusDetail).toBe('spawn claude ENOENT');
+    expect(failed.accessibleName).toContain('error: spawn claude ENOENT');
+
+    const fine = sessions(sidebarRows(state({ sessions: [session('b')] }), NOW))[0];
+    expect(fine.statusDetail).toBeUndefined();
+    expect(fine.accessibleName).not.toContain('error');
+  });
+
+  it('treats failure text of nothing but whitespace as none, and folds the rest onto one line', () => {
+    const blank = sessions(
+      sidebarRows(state({ sessions: [session('a', { status: 'error', statusDetail: '  \n ' })] }), NOW),
+    )[0];
+    expect(blank.statusDetail).toBeUndefined();
+
+    // A runner's message can arrive with its own line breaks; the row is a
+    // tooltip and a name, both of which want it as one run of prose.
+    const wrapped = sessions(
+      sidebarRows(
+        state({
+          sessions: [session('a', { status: 'error', statusDetail: 'spawn claude ENOENT\n  at run()' })],
+        }),
+        NOW,
+      ),
+    )[0];
+    expect(wrapped.statusDetail).toBe('spawn claude ENOENT at run()');
+  });
+
   it('marks a session with delegated work so the twisty gutter can say so', () => {
     const withTasks = session('a', {
       tasks: [
@@ -645,6 +706,28 @@ describe('search', () => {
     expect(groups(rows)[0].count).toBe(1);
   });
 
+  it('lists only today under the Today scope, and names the filter when it empties the list', () => {
+    const shown = sidebarRows(
+      state({
+        scope: 'today',
+        sessions: [
+          session('a', { lastActivityAt: localIso(0, 9, 30) }),
+          session('b', { lastActivityAt: localIso(-1, 23, 59) }),
+        ],
+      }),
+      NOW,
+    );
+    expect(sessions(shown).map((r) => r.sessionId)).toEqual(['a']);
+
+    const empty = sidebarRows(
+      state({ scope: 'today', sessions: [session('b', { lastActivityAt: localIso(-1, 9, 30) })] }),
+      NOW,
+    );
+    expect(empty[0].kind === 'message' && empty[0].text).toBe(
+      '1 session hidden by the Today filter',
+    );
+  });
+
   it('says the search is what emptied the list, not the scope', () => {
     const rows = sidebarRows(state({ query: 'nothing matches this', sessions: [session('a')] }), NOW);
     expect(rows[0].kind === 'message' && rows[0].text).toBe('No sessions match that search.');
@@ -662,19 +745,36 @@ describe('scope chips', () => {
           session('c', { status: 'done' }),
         ],
       }),
+      NOW,
     );
     expect(chips.map((c) => [c.scope, c.label, c.count, c.selected])).toEqual([
       ['active', 'Active', 2, true],
+      ['today', 'Today', 3, false],
       // What the workspace chip would count depends on the folders open, which
-      // is a different question from the one the other two chips answer.
+      // is a different question from the one the other chips answer.
       ['workspace', 'This workspace', undefined, false],
       ['all', 'All', 3, false],
     ]);
   });
 
+  it('counts only sessions last active today behind the Today chip', () => {
+    const chips = scopeChips(
+      state({
+        sessions: [
+          session('a', { lastActivityAt: localIso(0, 9, 30) }),
+          session('b', { lastActivityAt: localIso(-1, 23, 59) }),
+          session('c', { lastActivityAt: localIso(0, 0, 1) }),
+        ],
+      }),
+      NOW,
+    );
+    expect(chips.find((c) => c.scope === 'today')?.count).toBe(2);
+  });
+
   it('counts the whole list, not the search results', () => {
     const chips = scopeChips(
       state({ query: 'a', sessions: [session('a'), session('b'), session('c')] }),
+      NOW,
     );
     expect(chips.find((c) => c.scope === 'all')?.count).toBe(3);
   });
@@ -780,6 +880,60 @@ describe('nested task rows', () => {
     expect(taskAffordance(task({ taskId: 't4', state: 'error' }))).toBe('none');
   });
 
+  it('rules a transcript-origin row out of every live affordance on its origin', () => {
+    // A row derived from a sidecar has no handle behind it, whatever state it
+    // claims: even one that read as running would offer nothing to press.
+    expect(taskAffordance(cold({ taskId: 'a1' }))).toBe('none');
+    expect(taskAffordance(cold({ taskId: 'a2', kind: 'tool-run' }))).toBe('none');
+    expect(taskAffordance(cold({ taskId: 'a3', state: 'running' }))).toBe('none');
+  });
+
+  it('builds a cold detail line from what the sidecar holds, not the missing metrics', () => {
+    expect(taskDetailLine(cold({ taskId: 'a1' }))).toBe('ended · Explore');
+    expect(taskDetailLine(cold({ taskId: 'a2', agentType: undefined }))).toBe('ended');
+    // Live fields are skipped outright rather than each falling away on its
+    // own absence, so a stray metric on a cold row cannot leak into the line.
+    expect(
+      taskDetailLine(cold({ taskId: 'a3', stepCount: 41, tokens: 38_400, elapsedMs: 80_000 })),
+    ).toBe('ended · Explore');
+  });
+
+  it('carries the sidecar identifiers and the read-only flag onto the row', () => {
+    const list = [
+      session('a', {
+        liveness: 'cold',
+        tasks: [cold({ taskId: 'a1', toolUseId: 'toolu_1' })],
+      }),
+    ];
+    const row = tasks(sidebarRows(state({ sessions: list }), NOW, opened(sessionRowId(list))))[0];
+    expect(row).toMatchObject({
+      taskId: 'a1',
+      toolUseId: 'toolu_1',
+      taskKind: 'subagent',
+      state: 'closed',
+      readOnly: true,
+      affordance: 'none',
+    });
+  });
+
+  it('marks a row under a session vsagent only observes read-only too', () => {
+    const list = [
+      session('a', {
+        liveness: 'observed',
+        tasks: [task({ taskId: 't1' })],
+      }),
+    ];
+    const row = tasks(sidebarRows(state({ sessions: list }), NOW, opened(sessionRowId(list))))[0];
+    // The runner is somebody else's; nothing here holds a handle on the task.
+    expect(row).toMatchObject({ readOnly: true });
+  });
+
+  it('leaves a runner row under an attached session drivable', () => {
+    const list = [session('a', { liveness: 'attached', tasks: [task({ taskId: 't1' })] })];
+    const row = tasks(sidebarRows(state({ sessions: list }), NOW, opened(sessionRowId(list))))[0];
+    expect(row).toMatchObject({ readOnly: false, affordance: 'pulse' });
+  });
+
   it('opens a settled task detail line with how it ended, and a running one with what it is doing', () => {
     expect(taskDetailLine(task({ taskId: 't1', state: 'ok', elapsedMs: 3_600_000 }))).toBe(
       'done · 1h',
@@ -868,6 +1022,59 @@ describe('nested task rows', () => {
       parentId: parent.id,
     });
     expect(meta.get(taskRows[1].id)).toMatchObject({ level: 3, posinset: 2, setsize: 2 });
+  });
+});
+
+// A session started in a worktree has the worktree as its own project root —
+// that is where it works — and the daemon names the repo behind it. The
+// sidebar groups on the repo, so the two land in one group instead of the
+// worktree standing up a project of its own beside the repo it came from.
+// Nothing in the worktree's path says what it belongs to, which is exactly the
+// case for a worktree made outside vsagent.
+describe('a worktree session listed beside its repo', () => {
+  it('sits in the repo’s group, under the repo’s name and path', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          session('in-worktree', {
+            project: { rootPath: '/elsewhere/feature-work', name: 'feature-work' },
+            repoRootPath: '/repos/alpha',
+            worktreePath: '/elsewhere/feature-work',
+          }),
+          session('in-repo', { project: { rootPath: '/repos/alpha', name: 'alpha' } }),
+        ],
+      }),
+      NOW,
+    );
+    const projectRows = groups(rows).filter((row) => row.variant === 'project');
+    expect(projectRows).toHaveLength(1);
+    expect(projectRows[0]).toMatchObject({
+      label: 'alpha',
+      subtext: '/repos/alpha',
+      count: 2,
+      projectPath: '/repos/alpha',
+    });
+    expect(sessions(rows).map((row) => row.sessionId)).toEqual(['in-worktree', 'in-repo']);
+    // Both rows hang off that one group, so collapsing it takes both away.
+    expect(new Set(sessions(rows).map((row) => row.groupId)).size).toBe(1);
+  });
+
+  it('still says which of the two is the worktree', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          session('in-worktree', {
+            project: { rootPath: '/elsewhere/feature-work', name: 'feature-work' },
+            repoRootPath: '/repos/alpha',
+            worktreePath: '/elsewhere/feature-work',
+          }),
+        ],
+      }),
+      NOW,
+    );
+    const row = sessions(rows)[0] as SidebarSessionRow;
+    expect(row.isWorktree).toBe(true);
+    expect(row.trailing).toContain('worktree feature-work');
   });
 });
 

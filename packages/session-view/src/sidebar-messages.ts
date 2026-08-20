@@ -38,7 +38,16 @@ export type SidebarHostMessage =
    * search button, which is where a webview view's icon buttons have to live
    * because VS Code draws the title bar itself.
    */
-  | { type: 'focusSearch' };
+  | { type: 'focusSearch' }
+  /**
+   * A `sessions.stopTask` the view asked for was refused. Success stays silent
+   * — the session update carrying the task's stopped state is what redraws the
+   * row — but a refusal used to reach the view as silence too, so the stop
+   * control sat disabled until a timeout handed it back. This is the answer
+   * that was missing: it hands the control back at once and gives the view
+   * something to say about why.
+   */
+  | { type: 'taskStopFailed'; sessionId: string; taskId: string; message: string };
 
 /** Sidebar view -> host. */
 export type SidebarViewMessage =
@@ -68,4 +77,26 @@ export type SidebarViewMessage =
    * silent: the substrate settles the task and the session update carrying its
    * stopped state is what redraws the row.
    */
-  | { type: 'stopTask'; sessionId: string; taskId: string };
+  | { type: 'stopTask'; sessionId: string; taskId: string }
+  /**
+   * Read one subagent's sidecar transcript, from a task row that has no live
+   * handle on the work it names. The session is the one that spawned the
+   * subagent — a sidecar carries its parent's session id, so this opens that
+   * session's panel and shows the sidecar inside it rather than opening a
+   * session of its own.
+   *
+   * Either identifier addresses the sidecar, which is why both are optional
+   * and shaped to match the `sessions.subagentTranscript` params: the agentId
+   * names the sidecar file directly, and when no sidecar metadata named one —
+   * roughly a third of subagents — the daemon resolves the toolUseId through
+   * the agentId written into the Agent call's result text. The label is the
+   * row's own title, so the panel has something to name the run before the
+   * transcript arrives.
+   */
+  | {
+      type: 'openSubagent';
+      sessionId: string;
+      label: string;
+      agentId?: string;
+      toolUseId?: string;
+    };

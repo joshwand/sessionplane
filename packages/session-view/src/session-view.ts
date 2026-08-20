@@ -7,11 +7,12 @@
 import type { ProjectRef, Session, SessionStatus, TaskSummary, TaskState } from '@vsagent/protocol';
 
 /** Scopes the sessions view can be filtered to. */
-export const SESSION_SCOPES = ['active', 'workspace', 'all'] as const;
+export const SESSION_SCOPES = ['active', 'today', 'workspace', 'all'] as const;
 export type SessionScope = (typeof SESSION_SCOPES)[number];
 
 export const SCOPE_LABELS: Record<SessionScope, string> = {
   active: 'Active',
+  today: 'Today',
   workspace: 'This workspace',
   all: 'All',
 };
@@ -257,12 +258,19 @@ const SECOND_MS = 1000;
 const MINUTE_MS = 60 * SECOND_MS;
 const HOUR_MS = 60 * MINUTE_MS;
 
-/** Order tasks render in: whatever is still running, then everything settled. */
+/**
+ * Order tasks render in: whatever is still running, then everything the
+ * substrate watched end, then the rows recovered from a sidecar on disk. A
+ * 'closed' row is the coldest thing in the list — nobody watched it end and it
+ * may be from a run that finished days ago — so it sorts behind the outcomes
+ * this daemon actually saw.
+ */
 const TASK_STATE_ORDER: Record<TaskState, number> = {
   running: 0,
   error: 1,
   stopped: 2,
   ok: 3,
+  closed: 4,
 };
 
 /** The badge shown at the head of a task row's label. */
@@ -290,7 +298,9 @@ export function formatTaskElapsed(elapsedMs: number): string {
  * Retention is the daemon's to decide: it reports what its runner is driving
  * or has driven this process lifetime, and this shows all of it rather than
  * filtering settled tasks out, so a task that just finished does not vanish
- * from under the user mid-glance.
+ * from under the user mid-glance. The list is not live-only either: with no
+ * runner reporting, the daemon derives rows from the subagent sidecars on
+ * disk, and those arrive as 'closed' with `origin: 'transcript'`.
  */
 export function sessionTaskRows(session: Session): TaskSummary[] {
   if (session.tasks === undefined) return [];
@@ -338,14 +348,23 @@ function isInWorkspace(session: Session, workspaceRoots: readonly string[]): boo
   return workspaceRoots.some((root) => candidates.some((path) => isUnderRoot(path, root)));
 }
 
+/**
+ * The clock is a parameter rather than read here: "today" is a question about
+ * the moment the tree was built, and every session in one rebuild has to be
+ * asked against the same instant, or a list built across midnight answers
+ * inconsistently. It is also what lets the tests pin a date.
+ */
 function matchesScope(
   session: Session,
   scope: SessionScope,
   workspaceRoots: readonly string[],
+  now: number,
 ): boolean {
   switch (scope) {
     case 'active':
       return ACTIVE_STATUSES.has(session.status);
+    case 'today':
+      return isTodaySession(session, now);
     case 'workspace':
       // With no folder open there is nothing to scope to; showing everything
       // beats blanking the view.
@@ -353,6 +372,15 @@ function matchesScope(
     case 'all':
       return true;
   }
+}
+
+/**
+ * True when the session was last active on the same local calendar day as
+ * `now`. Exported so the chip row can count the scope without re-deriving the
+ * rule the filter uses.
+ */
+export function isTodaySession(session: Session, now: number): boolean {
+  return isSameDay(session.lastActivityAt, now);
 }
 
 function isSameDay(iso: string, now: number): boolean {
@@ -452,8 +480,8 @@ export function buildSessionTree(options: BuildTreeOptions): TreeNode[] {
   const ordered = [...options.sessions].sort(
     (a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt),
   );
-  const visible = ordered.filter((s) => matchesScope(s, scope, workspaceRoots));
-  const hidden = ordered.filter((s) => !matchesScope(s, scope, workspaceRoots));
+  const visible = ordered.filter((s) => matchesScope(s, scope, workspaceRoots, now));
+  const hidden = ordered.filter((s) => !matchesScope(s, scope, workspaceRoots, now));
 
   const pinned = visible.filter((s) => pinnedIds.has(s.sessionId));
   const rest = visible.filter((s) => !pinnedIds.has(s.sessionId));

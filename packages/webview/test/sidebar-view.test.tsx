@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '@vsagent/protocol';
 
-import { PENDING_FOCUS_TTL_MS, Sidebar } from '../src/sidebar/Sidebar.js';
+import { PENDING_FOCUS_TTL_MS, STOP_ERROR_TTL_MS, Sidebar } from '../src/sidebar/Sidebar.js';
 import type { SidebarHostMessage, SidebarViewMessage } from '../src/sidebar/bridge.js';
 
 const posted: SidebarViewMessage[] = [];
@@ -34,6 +34,18 @@ afterEach(() => {
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 
+/**
+ * One clock reading for every fixture built off the default activity time.
+ *
+ * Reading the clock per session made two sessions built back to back differ by
+ * whatever millisecond fell between the two calls, and the list sorts on that
+ * time: whenever the tick landed mid-fixture the rows came out in the other
+ * order and the tests that read positions off them failed. A single reading
+ * ties them, and a stable sort then leaves the rows in the order the fixture
+ * wrote them.
+ */
+const FIXTURE_NOW = Date.now();
+
 function session(sessionId: string, overrides: Partial<Session> = {}): Session {
   return {
     sessionId,
@@ -41,7 +53,7 @@ function session(sessionId: string, overrides: Partial<Session> = {}): Session {
     title: `session ${sessionId}`,
     status: 'running',
     liveness: 'live',
-    lastActivityAt: new Date(Date.now() - 3 * DAY_MS).toISOString(),
+    lastActivityAt: new Date(FIXTURE_NOW - 3 * DAY_MS).toISOString(),
     transcriptPath: `/transcripts/${sessionId}.jsonl`,
     ...overrides,
   };
@@ -73,6 +85,18 @@ function row(sessionId: string): HTMLElement {
   const found = document.querySelector<HTMLElement>(`[data-session-id="${sessionId}"]`);
   expect(found, `no row rendered for session ${sessionId}`).not.toBeNull();
   return found as HTMLElement;
+}
+
+/**
+ * What the pointer is shown over a session row, or null for a row with nothing
+ * to say. It hangs on the row's body rather than the row, so that the text does
+ * not also become the accessible description of a row that already carries an
+ * aria-label.
+ */
+function tooltip(sessionId: string): string | null {
+  const body = row(sessionId).querySelector('.sidebar-session-body');
+  expect(body, `no body in the row for session ${sessionId}`).not.toBeNull();
+  return body?.getAttribute('title') ?? null;
 }
 
 function groupRow(label: string): HTMLElement {
@@ -130,7 +154,12 @@ describe('Sidebar', () => {
       type: 'sessions',
       sessions: [session('a', { lastActivityAt: new Date(Date.now() - MINUTE_MS).toISOString() })],
     });
-    expect(screen.queryByText('Today')).toBeNull();
+    // "Today" also names a scope chip, so what has to be absent is a Today row
+    // in the tree, not the word anywhere on the panel.
+    const inTree = screen
+      .queryAllByText('Today')
+      .filter((element) => element.closest('.sidebar-chips') === null);
+    expect(inTree).toEqual([]);
     expect(screen.getAllByText('session a')).toHaveLength(1);
   });
 
@@ -301,7 +330,7 @@ describe('Sidebar group rows', () => {
           turnCount: 1,
           assistantTurnCount: 1,
           diffStat: { added: 0, removed: 0, files: 0 },
-          lastActivityAt: new Date(Date.now() - 4 * DAY_MS).toISOString(),
+          lastActivityAt: new Date(FIXTURE_NOW - 4 * DAY_MS).toISOString(),
         }),
       ],
     });
@@ -566,7 +595,7 @@ describe('sidebar stylesheet', () => {
         session('a'),
         session('b', {
           project: { rootPath: '/repos/beta', name: 'beta' },
-          lastActivityAt: new Date(Date.now() - 4 * DAY_MS).toISOString(),
+          lastActivityAt: new Date(FIXTURE_NOW - 4 * DAY_MS).toISOString(),
         }),
         // Auto-archived, so a second group row closes the list.
         session('stale', {
@@ -574,7 +603,7 @@ describe('sidebar stylesheet', () => {
           turnCount: 1,
           assistantTurnCount: 1,
           diffStat: { added: 0, removed: 0, files: 0 },
-          lastActivityAt: new Date(Date.now() - 5 * DAY_MS).toISOString(),
+          lastActivityAt: new Date(FIXTURE_NOW - 5 * DAY_MS).toISOString(),
         }),
       ],
     });
@@ -723,6 +752,70 @@ describe('Sidebar tree semantics', () => {
     expect(row('a').getAttribute('aria-label')).toBe(
       'Refactor auth, needs you, 2m, branch rpc-2, approve 3 file edits',
     );
+  });
+
+  it('gives a failed row the runner’s own words, in the tooltip and in the name', () => {
+    // The daemon holds the runner's error text on the session while the failure
+    // stands, and the chat panel opens on it as a banner. A row in the list has
+    // no line to spare for it, so the pointer gets it as a tooltip and a reader
+    // gets it at the end of the row's name.
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          title: 'Refactor auth',
+          status: 'error',
+          lastActivityAt: new Date(Date.now() - 2 * MINUTE_MS).toISOString(),
+          statusDetail: 'spawn claude ENOENT',
+        }),
+      ],
+    });
+
+    expect(tooltip('a')).toBe('spawn claude ENOENT');
+    expect(row('a').getAttribute('aria-label')).toBe(
+      'Refactor auth, failed, 2m, error: spawn claude ENOENT',
+    );
+    // A title on the row itself would be its accessible description, and the
+    // name already ends in the same text: the row would be read out with its
+    // error twice over.
+    expect(row('a').hasAttribute('title')).toBe(false);
+  });
+
+  it('leaves the tooltip off a row the daemon has no failure text for', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          title: 'Refactor auth',
+          status: 'error',
+          lastActivityAt: new Date(Date.now() - 2 * MINUTE_MS).toISOString(),
+        }),
+      ],
+    });
+
+    expect(tooltip('a')).toBeNull();
+    expect(row('a').getAttribute('aria-label')).toBe('Refactor auth, failed, 2m');
+  });
+
+  it('drops the detail again once the session is recovered', () => {
+    // The daemon clears statusDetail as soon as the session is driven again, so
+    // the row has to let go of it rather than keeping the tooltip from the
+    // failure it has moved on from.
+    render(<Sidebar />);
+    const lastActivityAt = new Date(Date.now() - 2 * MINUTE_MS).toISOString();
+    push({
+      type: 'sessions',
+      sessions: [session('a', { status: 'error', lastActivityAt, statusDetail: 'spawn claude ENOENT' })],
+    });
+    expect(tooltip('a')).toBe('spawn claude ENOENT');
+
+    // The push that follows carries no statusDetail at all, which is how the
+    // daemon reports a session it has cleared the failure from.
+    push({ type: 'sessionUpsert', session: session('a', { status: 'running', lastActivityAt }) });
+    expect(tooltip('a')).toBeNull();
+    expect(row('a').getAttribute('aria-label')).not.toContain('ENOENT');
   });
 
   it('states the tree, its rows, their depth and their place', () => {
@@ -1053,7 +1146,7 @@ describe('Sidebar focus recovery', () => {
     expect(document.activeElement).not.toBe(treeItems()[0]);
   });
 
-  it('moves focus to the group a pinned session left, not to the top of the tree', () => {
+  it('follows a pinned session into the Pinned group rather than staying behind', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [session('a'), session('b')] });
     act(() => {
@@ -1062,13 +1155,56 @@ describe('Sidebar focus recovery', () => {
     pinKeyEvent(row('a'));
     expect(posted).toContainEqual({ type: 'setPinned', sessionId: 'a', pinned: true });
 
-    // The host answers, and the pin renames the row: session a is now under
-    // the Pinned group, so the id the focus was on has gone. The group it left
-    // is still on screen and is where focus belongs.
+    // The host answers, and the pin renames the row: a row id embeds the group
+    // it is drawn in, so session a's row has a new id under the Pinned group.
+    // It is the same row the user was on, and the one they just acted on, so
+    // that is where focus goes — not to the project group it left.
     push({ type: 'pinned', sessionIds: ['a'] });
+    const moved = row('a');
+    expect(treeItems().indexOf(moved)).toBe(treeItems().indexOf(groupRow('Pinned')) + 1);
+    expect(document.activeElement).toBe(moved);
+    expect(moved.tabIndex).toBe(0);
+    expect(groupRow('alpha').tabIndex).toBe(-1);
+  });
+
+  it('follows an unpin back out of the Pinned group', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), session('b')] });
+    push({ type: 'pinned', sessionIds: ['a'] });
+    act(() => {
+      row('a').focus();
+    });
+    pinKeyEvent(row('a'));
+    push({ type: 'pinned', sessionIds: [] });
+
+    expect(document.activeElement).toBe(row('a'));
+  });
+
+  it('follows a focused task row when the session it hangs off moves', () => {
+    // A task row's id is built from its session row's, so pinning renames it
+    // too. The row the keyboard was on is still there under the same task.
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    act(() => {
+      taskRow('t1').focus();
+    });
+
+    push({ type: 'pinned', sessionIds: ['a'] });
+    expect(document.activeElement).toBe(taskRow('t1'));
+  });
+
+  it('still falls back to the group when the focused session is removed outright', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), session('b')] });
+    act(() => {
+      row('a').focus();
+    });
+
+    // Nothing to follow: the row is not somewhere else, it is gone.
+    push({ type: 'sessionRemoved', sessionId: 'a' });
     const alpha = groupRow('alpha');
     expect(document.activeElement).toBe(alpha);
-    expect(document.activeElement).not.toBe(treeItems()[0]);
     expect(alpha.tabIndex).toBe(0);
   });
 
@@ -1174,7 +1310,7 @@ describe('Sidebar native context menus', () => {
           turnCount: 1,
           assistantTurnCount: 1,
           diffStat: { added: 0, removed: 0, files: 0 },
-          lastActivityAt: new Date(Date.now() - 4 * DAY_MS).toISOString(),
+          lastActivityAt: new Date(FIXTURE_NOW - 4 * DAY_MS).toISOString(),
         }),
       ],
     });
@@ -1203,6 +1339,97 @@ function pin(sessionId: string): HTMLButtonElement {
   expect(found, `no pin control on the row for session ${sessionId}`).not.toBeNull();
   return found as HTMLButtonElement;
 }
+
+/** The one control over how much of the list is on screen. */
+function expandAll(): HTMLButtonElement {
+  const found = document.querySelector<HTMLButtonElement>('.sidebar-expand-all');
+  expect(found, 'no expand/collapse-all control in the header').not.toBeNull();
+  return found as HTMLButtonElement;
+}
+
+describe('Sidebar expand and collapse all', () => {
+  it('shuts every open group on one press, and says which way it goes', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('true');
+    expect(expandAll().getAttribute('aria-label')).toBe('Collapse all');
+
+    fireEvent.click(expandAll());
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('false');
+    expect(groupRow('beta').getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelectorAll('.sidebar-session')).toHaveLength(0);
+    expect(expandAll().getAttribute('aria-label')).toBe('Expand all');
+  });
+
+  it('opens the groups and the sessions under them in the same press', () => {
+    // A session inside a collapsed group has no row to read the ask off, so an
+    // expand-all that only wrote what it could see would need a second press
+    // to do what the first one said.
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(expandAll());
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(expandAll());
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('true');
+    expect(row('a').getAttribute('aria-expanded')).toBe('true');
+    expect(taskRows()).toHaveLength(2);
+  });
+
+  it('collapses a session’s open tasks along with everything else', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    expect(taskRows()).toHaveLength(2);
+
+    fireEvent.click(expandAll());
+    expect(taskRows()).toHaveLength(0);
+    fireEvent.click(expandAll());
+    expect(taskRows()).toHaveLength(2);
+  });
+
+  it('draws no whole-list control when there is no list', () => {
+    render(<Sidebar />);
+    push({ type: 'status', text: 'Reconnecting to daemon…' });
+    expect(document.querySelector('.sidebar-expand-all')).toBeNull();
+  });
+
+  it('acts on the groups a search is hiding, not just the rows left standing', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    // beta is shut by hand, and then hidden behind a search that only alpha
+    // matches.
+    fireEvent.click(groupRow('beta'));
+    expect(groupRow('beta').getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(document.querySelector('.sidebar-search-open') as HTMLElement);
+    const input = document.querySelector('.sidebar-search-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'session a' } });
+    expect(document.querySelector('[data-group-id="project:/repos/beta"]')).toBeNull();
+
+    // Collapse-all while it is out of sight, then let it back: it must not
+    // come back open, which is what a press that only wrote the visible rows
+    // would do — its stored state would have gone with the map.
+    fireEvent.click(expandAll());
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(groupRow('beta').getAttribute('aria-expanded')).toBe('false');
+
+    // And expand-all reaches it too, from behind the same search.
+    fireEvent.click(document.querySelector('.sidebar-search-open') as HTMLElement);
+    const again = document.querySelector('.sidebar-search-input') as HTMLInputElement;
+    fireEvent.change(again, { target: { value: 'session a' } });
+    fireEvent.click(expandAll());
+    fireEvent.keyDown(again, { key: 'Escape' });
+    expect(groupRow('beta').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('keeps the toggle out of the scope group, which it is not a member of', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: ordered() });
+    const scopes = document.querySelector('.sidebar-chips') as HTMLElement;
+    expect(scopes.getAttribute('aria-label')).toBe('Session scope');
+    expect(scopes.contains(expandAll())).toBe(false);
+  });
+});
 
 describe('Sidebar pin control', () => {
   it('pins an unpinned row, and opens nothing while doing it', () => {
@@ -1388,6 +1615,33 @@ function busySession(sessionId = 'a', overrides: Partial<Session> = {}): Session
   });
 }
 
+/** A sidecar's agentId, which is also the task id of the row derived from it. */
+const COLD_AGENT_ID = 'a1010101010101010';
+const COLD_TOOL_USE_ID = 'toolu_with_meta';
+
+/**
+ * A session no runner reports on, whose rows the daemon derived from the
+ * sidecars on disk: closed, transcript-origin, and carrying no metrics.
+ */
+function coldSession(sessionId = 'a'): Session {
+  return session(sessionId, {
+    liveness: 'cold',
+    status: 'done',
+    tasks: [
+      {
+        taskId: COLD_AGENT_ID,
+        toolUseId: COLD_TOOL_USE_ID,
+        kind: 'subagent',
+        label: 'map the store',
+        state: 'closed',
+        origin: 'transcript',
+        agentType: 'Explore',
+        model: 'sonnet',
+      },
+    ],
+  });
+}
+
 /** The twisty on a session row, which is the pointer route to its tasks. */
 function twisty(sessionId: string): HTMLButtonElement {
   const found = row(sessionId).querySelector<HTMLButtonElement>('button.sidebar-twisty');
@@ -1516,6 +1770,60 @@ describe('Sidebar nested task rows', () => {
     expect(posted.filter((m) => m.type === 'stopTask')).toHaveLength(1);
   });
 
+  it('hands the stop back the moment the host says it was refused', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    const stop = () => taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement;
+    fireEvent.click(stop());
+    expect(stop().disabled).toBe(true);
+
+    push({
+      type: 'taskStopFailed',
+      sessionId: 'a',
+      taskId: 't2',
+      message: 'that task is no longer running',
+    });
+
+    // No waiting out the settle timeout: the answer arrived, so the control is
+    // usable again and a second press is a second request.
+    expect(stop().disabled).toBe(false);
+    expect(stop().getAttribute('aria-label')).toBe('Stop task');
+    expect(document.querySelector('.sidebar-message.is-error')?.textContent).toBe(
+      'that task is no longer running',
+    );
+    fireEvent.click(stop());
+    expect(posted.filter((m) => m.type === 'stopTask')).toHaveLength(2);
+    // Asking again is not the moment to keep explaining the last refusal.
+    expect(document.querySelector('.sidebar-message.is-error')).toBeNull();
+  });
+
+  it('leaves a refused stop on another task alone', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    const stop = () => taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement;
+    fireEvent.click(stop());
+
+    push({ type: 'taskStopFailed', sessionId: 'a', taskId: 'other', message: 'no such task' });
+    expect(stop().disabled).toBe(true);
+  });
+
+  it('takes the refusal note down once the moment it belonged to has passed', () => {
+    vi.useFakeTimers();
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    fireEvent.click(taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement);
+    push({ type: 'taskStopFailed', sessionId: 'a', taskId: 't2', message: 'daemon not connected yet' });
+    expect(document.querySelector('.sidebar-message.is-error')).not.toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(STOP_ERROR_TTL_MS + 1);
+    });
+    expect(document.querySelector('.sidebar-message.is-error')).toBeNull();
+  });
+
   it('hands the stop back when the task ends', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [busySession()] });
@@ -1573,6 +1881,43 @@ describe('Sidebar nested task rows', () => {
     expect(detail?.textContent).toBe('');
   });
 
+  it('names a task row after the task, not after the stop control inside it', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+
+    // jsdom computes a cleaner accessible name than Chromium does, so this
+    // asserts the attribute the row states rather than the name a browser would
+    // derive from it; the pollution itself is only visible in a real browser.
+    const running = taskRow('t2').getAttribute('aria-label');
+    expect(running).toBe('tool run, pnpm -r test, running');
+    expect(running).not.toContain('Stop task');
+    // The badge chip is the only thing that tells a subagent from a tool run,
+    // and an aria-label answers for the whole row, so it says so in words.
+    expect(taskRow('t1').getAttribute('aria-label')).toBe(
+      'subagent, map v1 call sites, running, 41 steps · 38k tok · 1m',
+    );
+
+    // A settled row's detail line already says how it ended, so the name does
+    // not repeat the state word in front of it.
+    push({
+      type: 'sessionUpsert',
+      session: busySession('a', {
+        tasks: [{ taskId: 't2', kind: 'tool-run', label: 'pnpm -r test', state: 'error' }],
+      }),
+    });
+    expect(taskRow('t2').getAttribute('aria-label')).toBe('tool run, pnpm -r test, failed');
+  });
+
+  it('leaves the stop control naming only itself', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [busySession()] });
+    fireEvent.click(twisty('a'));
+    const stop = taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement;
+    expect(stop.getAttribute('aria-label')).toBe('Stop task');
+    expect(stop.getAttribute('aria-label')).not.toContain('pnpm');
+  });
+
   it('holds the stop out of the tab order, as the pin beside it is', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [busySession()] });
@@ -1583,11 +1928,68 @@ describe('Sidebar nested task rows', () => {
     expect(twisty('a').tabIndex).toBe(-1);
   });
 
-  it('opens the session chat from a task row, which is where a task is followed', () => {
+  it('opens the session chat from a live task row, which is where a task is followed', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [busySession()] });
     fireEvent.click(twisty('a'));
     fireEvent.click(taskRow('t1'));
+    expect(posted).toContainEqual({ type: 'openSession', sessionId: 'a' });
+  });
+
+  it('opens the sidecar transcript from a task row recovered from disk', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [coldSession()] });
+    fireEvent.click(twisty('a'));
+
+    fireEvent.click(taskRow(COLD_AGENT_ID));
+    expect(posted).toContainEqual({
+      type: 'openSubagent',
+      sessionId: 'a',
+      label: 'map the store',
+      agentId: COLD_AGENT_ID,
+      toolUseId: COLD_TOOL_USE_ID,
+    });
+    // The row leads one place only: opening the parent session instead would
+    // land the reader on a transcript that never mentions this run.
+    expect(posted.filter((m) => m.type === 'openSession')).toHaveLength(0);
+  });
+
+  it('sends a cold task row to the same place from the keyboard as from a click', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [coldSession()] });
+    row('a').focus();
+    press('ArrowRight');
+    press('ArrowRight');
+    expect(document.activeElement).toBe(taskRow(COLD_AGENT_ID));
+    press('Enter');
+    expect(posted.filter((m) => m.type === 'openSubagent')).toHaveLength(1);
+  });
+
+  it('offers a cold task row no stop and no pulse, on the origin rather than the metrics', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [coldSession()] });
+    fireEvent.click(twisty('a'));
+
+    const cold = taskRow(COLD_AGENT_ID);
+    expect(cold.querySelector('.sidebar-task-stop')).toBeNull();
+    expect(cold.querySelector('.sidebar-task-pulse')).toBeNull();
+    expect(cold.querySelector('.sidebar-task-detail')?.textContent).toBe('ended · Explore');
+  });
+
+  it('keeps a tool run under an observed session on the session chat', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          liveness: 'observed',
+          tasks: [{ taskId: 'r1', kind: 'tool-run', label: 'pnpm -r test', state: 'running' }],
+        }),
+      ],
+    });
+    fireEvent.click(twisty('a'));
+    fireEvent.click(taskRow('r1'));
+    // Only a subagent has a sidecar to read; a tool run has nowhere else to go.
     expect(posted).toContainEqual({ type: 'openSession', sessionId: 'a' });
   });
 

@@ -15,7 +15,7 @@ import {
   isRecordLine,
   isTurnStart,
   listSidecars,
-  loadSidecarItems,
+  loadSidecarChain,
   loadSubagents,
   parseLine,
   summarizeChain,
@@ -47,6 +47,7 @@ import type { AgentProvider, Session, SessionStatus, TaskSummary } from '@vsagen
 import { AttachmentError, validateAttachments, type ValidatedAttachments } from './attachments.js';
 import { SessionService } from './sessions.js';
 import { buildActivity, type ActivityInput } from './activity.js';
+import { ColdTaskCache } from './cold-tasks.js';
 import { envInt, SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
 import { CodexFeed } from './codex-feed.js';
 import type { CodexCatalog } from './codex-catalog.js';
@@ -56,6 +57,7 @@ import {
   createWorktree,
   gitRepoRoot,
   listWorktrees,
+  locateWorktree,
   mergeWorktree,
   removeWorktree,
   BranchNotMergedError,
@@ -64,6 +66,7 @@ import {
   WorktreeDirtyError,
   type WorktreeInfo,
 } from './worktree.js';
+import { configureLog, describeError, log } from './log.js';
 import { Observer } from './observer.js';
 import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
 import { BUSY_RUNNER_STATUSES } from './idle.js';
@@ -124,6 +127,11 @@ export interface DaemonServerOptions {
   waitingRefreshMs?: number;
   /** Override/disable Codex discovery; primarily an integration-test seam. */
   codexCatalog?: CodexCatalog | null;
+  /**
+   * Sidecar listing behind the cold-task derivation. Tests substitute one to
+   * count how often the directory is actually read.
+   */
+  listSidecars?: typeof listSidecars;
 }
 
 /** Placeholder rootPath for sessions whose transcript never recorded a cwd. */
@@ -151,8 +159,10 @@ const HISTORY_DEFAULT_LIMIT = 50;
  * How often a session that is sitting on a question gets re-published so its
  * "waiting 4m" clause advances. Nothing else changes about such a session, so
  * without this tick the elapsed figure freezes at whatever it read when the
- * session went quiet. The tick only runs while a client is connected and at
- * least one session is actually blocked, both of which are in-memory checks.
+ * session went quiet. It is also how a subagent that a session vsagent merely
+ * observes is seen to start and to stop, since a sidecar growing on disk
+ * raises no event either. The tick only runs while a client is connected and
+ * at least one session needs revisiting, both of which are in-memory checks.
  */
 const WAITING_REFRESH_MS = 15_000;
 
@@ -164,6 +174,23 @@ const WAITING_REFRESH_MS = 15_000;
  * has fallen out takes the authoritative path instead.
  */
 const PUBLISHED_CACHE_MAX = 200;
+
+/**
+ * The statuses a running subagent sidecar is allowed to speak over.
+ *
+ * All three are a session with nothing left to say for itself: the transcript
+ * ended and no driver is reporting. 'running' is left out because it is
+ * already the answer, and 'needs-input' and 'error' are left out because they
+ * are facts about the parent that a busy child says nothing about — a session
+ * parked on a permission request is still parked while its subagent works.
+ *
+ * Excluding 'error' does not on its own protect a run that failed, which is
+ * why the promotion also checks statusDetail: an error detaches the runner
+ * that reported it, and from that moment the status derived from disk is
+ * 'unknown' — in this set — while the failure is still the thing the user
+ * needs to read.
+ */
+const SIDECAR_PROMOTABLE_STATUSES = new Set<SessionStatus>(['idle', 'done', 'unknown']);
 
 /**
  * Refuse a permission mode this build cannot set. Modes travel as plain
@@ -227,6 +254,13 @@ export class DaemonServer {
   private readonly sessionCost = new Map<string, SessionCost>();
   /** When each attached runner last changed status, for "waiting 4m" clauses. */
   private readonly runnerStatusSince = new Map<string, { status: RunnerStatus; at: number }>();
+  /**
+   * The text a driver gave for an error status, per session. Kept apart from
+   * runnerState because an error detaches the runner that reported it: the
+   * overlay dies with the runner, while the reason the run died is the one
+   * thing the user still needs to read afterwards.
+   */
+  private readonly statusDetail = new Map<string, string>();
   /** Undecided permission requests per attached session, keyed by request id. */
   private readonly pendingPermissions = new Map<string, Map<string, string>>();
   /** Most recent record any client received per session; insertion-ordered for eviction. */
@@ -270,11 +304,15 @@ export class DaemonServer {
 
   readonly observer: Observer;
 
+  /** Disk-derived task rows for sessions no runner is reporting on. */
+  private readonly coldTasks: ColdTaskCache;
+
   constructor(
     readonly env: DaemonEnv,
     token?: string,
     options: DaemonServerOptions = {},
   ) {
+    configureLog(env);
     this.sessions = new SessionService(env, {
       onDiffStatUpdate: (sessionId) => void this.pushSessionUpdate(sessionId),
       onSessionsRemoved: (sessionIds) => this.publishRemoved(sessionIds),
@@ -289,6 +327,9 @@ export class DaemonServer {
     this.forkFn = options.forkFn ?? ((sessionId, forkOptions) => this.sdkFork(sessionId, forkOptions));
     this.scheduleTeardown = options.scheduleTeardown ?? ((fn) => setTimeout(fn, 0));
     this.waitingRefreshMs = options.waitingRefreshMs ?? WAITING_REFRESH_MS;
+    this.coldTasks = new ColdTaskCache(
+      options.listSidecars === undefined ? {} : { list: options.listSidecars },
+    );
   }
 
   /**
@@ -330,6 +371,25 @@ export class DaemonServer {
     return blocked;
   }
 
+  /**
+   * Sessions the periodic tick has to revisit, because something about them
+   * moves with the clock rather than with an event.
+   *
+   * A blocked session's "waiting 4m" clause is one. The other two are the
+   * disk-derived task rows: a subagent of a session vsagent only observes
+   * starts and stops writing its sidecar with nothing to announce either, so
+   * a session someone is watching is revisited in case one appeared, and a
+   * session already showing one is revisited until it settles. Without the
+   * second of those a promoted row would be published once and stay
+   * 'running' for the rest of the daemon's life.
+   */
+  private tickingSessionIds(): Set<string> {
+    const ticking = this.blockedSessionIds();
+    for (const sessionId of this.feeds.keys()) ticking.add(sessionId);
+    for (const sessionId of this.coldTasks.runningSessionIds()) ticking.add(sessionId);
+    return ticking;
+  }
+
   /** The status a session's live driver reports right now, if it has one. */
   private liveStatusFor(sessionId: string): SessionStatus | undefined {
     const runner = this.runners.get(sessionId);
@@ -362,20 +422,23 @@ export class DaemonServer {
   private async refreshWaitingSessions(): Promise<void> {
     if (this.refreshingWaiting) return;
     if (this.connections.size === 0) return;
-    const blocked = this.blockedSessionIds();
-    if (blocked.size === 0) return;
+    const ticking = this.tickingSessionIds();
+    if (ticking.size === 0) return;
     this.refreshingWaiting = true;
     try {
-      for (const sessionId of blocked) {
+      for (const sessionId of ticking) {
         const previous = this.lastPublished.get(sessionId);
         if (previous === undefined || previous.status !== this.liveStatusFor(sessionId)) {
           await this.pushSessionUpdate(sessionId);
           continue;
         }
+        // The tick is one of the paths that already decorate a session, so it
+        // is also where a session's disk-derived rows revalidate.
+        const tasksChanged = await this.coldTasks.revalidate(sessionId, previous.transcriptPath);
         const refreshed = this.decorate(previous);
         // Below a minute the clause reads in seconds and below an hour in
         // minutes, so most ticks would re-send the identical sentence.
-        if (refreshed.activity?.summary === previous.activity?.summary) continue;
+        if (!tasksChanged && refreshed.activity?.summary === previous.activity?.summary) continue;
         this.publish(refreshed);
       }
     } finally {
@@ -426,6 +489,8 @@ export class DaemonServer {
         continue;
       }
       this.lastPublished.delete(sessionId);
+      this.statusDetail.delete(sessionId);
+      this.coldTasks.forget(sessionId);
       for (const connection of this.connections) {
         this.notify(connection, 'session.removed', { sessionId });
       }
@@ -511,6 +576,28 @@ export class DaemonServer {
         origin: 'external',
       };
     }
+    // Nothing live is reporting on this session, and the transcript on disk
+    // ended with an assistant message — which is what a session looks like
+    // while it waits for a subagent it delegated to. The sidecar being
+    // written right now is the one witness that the work is still going, so
+    // it speaks for the session as well as for the row it produced; without
+    // this the parent reads as finished with a running child under it.
+    //
+    // Only where nobody better is answering: a runner and a live process file
+    // both report the session's own state directly, and either of those is
+    // fresher evidence than a file's mtime. And only over the settled
+    // statuses — a session already running says so, and one that failed or is
+    // waiting on the user is saying something a subagent does not contradict.
+    if (
+      driverStatus === undefined &&
+      external === undefined &&
+      SIDECAR_PROMOTABLE_STATUSES.has(decorated.status) &&
+      !this.statusDetail.has(session.sessionId) &&
+      this.runnerState.get(session.sessionId)?.tasks === undefined &&
+      this.coldTasks.hasRunningTasks(session.sessionId)
+    ) {
+      decorated = { ...decorated, status: 'running' };
+    }
     // A session we host reports what it is blocked on through its permission
     // requests; the observer's reason describes sessions driven elsewhere.
     if (!attached && external?.needs !== undefined) {
@@ -538,19 +625,38 @@ export class DaemonServer {
         merged.contextUsage = { ...session.contextUsage, ...state.contextUsage };
       }
     }
-    // Tasks are live-only: an attached runner reports its list, and a session
-    // with no runner carries no tasks field at all rather than an empty one,
-    // because nothing is watching to say the list is empty. The stripping
-    // branch matters because the waiting tick re-decorates the record a client
-    // already holds — without it, a runner's task list would outlive the
-    // runner and keep being broadcast back.
-    const tasks = state?.tasks;
+    // A runner's own list wins while it is attached: only it knows what is
+    // running right now, and only its task ids can be stopped. With no runner
+    // reporting, the rows come from the sidecars on disk, so a session that
+    // detached — or one vsagent merely observes — keeps rows a client can open
+    // read-only. Either branch replaces whatever the incoming record carried,
+    // which is what keeps a dead runner's list from being broadcast back by
+    // the waiting tick.
+    const tasks = state?.tasks ?? this.coldTasks.peek(session.sessionId);
     if (tasks !== undefined) {
       if (merged === session) merged = { ...session };
-      merged.tasks = tasks;
+      merged.tasks =
+        state?.tasks === undefined
+          ? tasks
+          : tasks.map((task) => ({ ...task, origin: task.origin ?? 'runner' }));
     } else if (merged.tasks !== undefined) {
       if (merged === session) merged = { ...session };
       delete merged.tasks;
+    }
+    // Why the last run under this daemon died. It outlives the runner that
+    // reported it deliberately: an error detaches the runner, after which the
+    // status derived from disk is 'unknown', and a client that reconnected
+    // then would be back to a colour with no reason behind it. The map is the
+    // only source — recomputed on every pass rather than carried along on the
+    // record, so a session driven again, or one re-rendered from the published
+    // cache by the waiting tick, never keeps showing a dead run's reason.
+    const detail = this.statusDetail.get(session.sessionId);
+    if (detail !== undefined) {
+      if (merged === session) merged = { ...session };
+      merged.statusDetail = detail;
+    } else if (merged.statusDetail !== undefined) {
+      if (merged === session) merged = { ...session };
+      delete merged.statusDetail;
     }
     // Spend is layered here rather than read from the store because no
     // transcript on disk carries it; see costFor.
@@ -597,7 +703,9 @@ export class DaemonServer {
 
   private async decoratedSession(sessionId: string): Promise<Session | undefined> {
     const session = await this.findSessionAnywhere(sessionId);
-    return session === undefined ? undefined : this.decorate(session);
+    if (session === undefined) return undefined;
+    await this.coldTasks.revalidate(session.sessionId, session.transcriptPath);
+    return this.decorate(session);
   }
 
   get clientCount(): number {
@@ -804,6 +912,11 @@ export class DaemonServer {
           if (p.projectPath !== undefined && session.project.rootPath !== p.projectPath) continue;
           sessions.push(session);
         }
+        // One stat per session here, and a readdir only for the ones whose
+        // sidecar directory moved since the last pass.
+        await Promise.all(
+          sessions.map((s) => this.coldTasks.revalidate(s.sessionId, s.transcriptPath)),
+        );
         return sessions.map((s) => this.decorate(s));
       }
       case 'sessions.subscribe': {
@@ -1384,11 +1497,11 @@ export class DaemonServer {
     // with a system item saying so, which is what tells a client it is looking
     // at the end of a conversation rather than all of it.
     const maxBytes = envInt('VSAGENT_SIDECAR_MAX_BYTES') ?? DEFAULT_SIDECAR_MAX_BYTES;
-    const items = await loadSidecarItems(ref, { maxBytes });
+    const { items, startedAt } = await loadSidecarChain(ref, { maxBytes });
     const result: RpcRequestMap['sessions.subagentTranscript']['result'] = {
       agentId: ref.agentId,
       items,
-      summary: summarizeChain(items),
+      summary: summarizeChain(items, { startedAt }),
     };
     if (toolUseId !== undefined) result.toolUseId = toolUseId;
     if (ref.agentType !== undefined) result.agentType = ref.agentType;
@@ -1519,6 +1632,8 @@ export class DaemonServer {
         session.worktreePath = worktree.path;
         session.gitBranch = worktree.branch;
         session.repoRootPath = worktree.repoRoot;
+      } else {
+        applyExistingWorktree(session, cwd);
       }
       if (params.model !== undefined) session.model = params.model;
       this.created.set(sessionId, session);
@@ -1538,13 +1653,15 @@ export class DaemonServer {
       lastActivityAt: new Date().toISOString(),
       transcriptPath: transcriptPathFor(this.env.claudeDir, cwd, sessionId),
     };
-    // repoRootPath only for worktree sessions: cold sessions derive it solely
-    // from the worktree path marker, so setting it for plain-repo creates
-    // would group them differently before and after the transcript appears.
+    // repoRootPath only for worktree sessions: cold sessions derive it from
+    // the same lookup, so setting it for a plain repo would group the session
+    // differently before and after the transcript appears.
     if (worktree !== undefined) {
       session.worktreePath = worktree.path;
       session.gitBranch = worktree.branch;
       session.repoRootPath = worktree.repoRoot;
+    } else {
+      applyExistingWorktree(session, cwd);
     }
     if (params.model !== undefined) session.model = params.model;
     this.created.set(sessionId, session);
@@ -1755,12 +1872,28 @@ export class DaemonServer {
     provider: AgentProvider = 'claude',
   ): Promise<string> {
     // Whatever the previous run spent is final; the run about to start reports
-    // its own running total from zero.
+    // its own running total from zero. A previous run's failure is equally
+    // finished: the session is being driven again, so the old reason goes.
     this.bankSessionCost(sessionId);
+    this.statusDetail.delete(sessionId);
     let activeSessionId = sessionId;
     const factory = provider === 'codex' ? this.codexRunnerFactory : this.runnerFactory;
     const runner = factory({
-      onStatus: (status) => {
+      onStatus: (status, detail) => {
+        // The detail is the only account of what went wrong that ever reaches
+        // a user: it goes to the log for a post-mortem and onto the session
+        // record for the chat panel to show. Any status other than 'error'
+        // ends the error, so the stale reason goes with it.
+        if (status === 'error') {
+          // A substrate can fail with an empty message (a process that exits
+          // non-zero having said nothing). Banner text reading "Session error:"
+          // and then nothing is worse than saying there was no detail.
+          const reason = detail === undefined || detail.trim() === '' ? 'no detail reported' : detail;
+          this.statusDetail.set(activeSessionId, reason);
+          log('error', `runner error on session ${activeSessionId}: ${reason}`);
+        } else {
+          this.statusDetail.delete(activeSessionId);
+        }
         // 'error' means the substrate transport died (e.g. the SDK consume
         // loop threw); the runner is as gone as on 'exited', so detach it and
         // drop its overlay while still broadcasting the error status below.
@@ -1832,12 +1965,20 @@ export class DaemonServer {
           this.runnerState.delete(sessionId);
           this.runnerState.set(providerSessionId, state);
         }
+        // A status reported before the provider named the session keyed its
+        // detail under the placeholder id; move it with the runner.
+        const detail = this.statusDetail.get(sessionId);
+        if (detail !== undefined) {
+          this.statusDetail.delete(sessionId);
+          this.statusDetail.set(providerSessionId, detail);
+        }
         activeSessionId = providerSessionId;
         this.runners.set(activeSessionId, runner);
       }
     } catch (error) {
       this.runners.delete(sessionId);
       this.dropPendingPermissions(sessionId);
+      log('error', `runner start failed on session ${sessionId}: ${describeError(error)}`);
       throw new RpcError(RpcErrorCodes.InternalError, `runner start failed: ${String(error)}`);
     }
     return activeSessionId;
@@ -1930,6 +2071,7 @@ export class DaemonServer {
     this.runners.clear();
     this.runnerState.clear();
     this.sessionCost.clear();
+    this.statusDetail.clear();
     this.runnerStatusSince.clear();
     this.pendingPermissions.clear();
     this.lastPublished.clear();
@@ -1943,6 +2085,27 @@ export class DaemonServer {
       this.http.close(() => resolve());
     });
   }
+}
+
+/**
+ * Mark a session being created in a worktree that already existed, so it
+ * groups under the repo the worktree belongs to rather than standing up a
+ * project of its own at the worktree's path.
+ *
+ * It reads the same lookup the cold derivation does, which is what keeps the
+ * record consistent across the moment the transcript appears: a new session
+ * has no transcript yet, so the row a client sees now is built here and the
+ * row it sees on the next list refresh is built from disk, and the two have to
+ * agree about which project the session belongs to.
+ *
+ * The branch is left to that refresh. Reading it means a git call, and the
+ * transcript carries it as soon as the session has written anything.
+ */
+function applyExistingWorktree(session: Session, cwd: string): void {
+  const existing = locateWorktree(cwd);
+  if (existing === undefined) return;
+  session.worktreePath = existing.worktreePath;
+  session.repoRootPath = existing.repoRootPath;
 }
 
 /** Record kinds the SDK's fork slices over; sidechain records are excluded. */

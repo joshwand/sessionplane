@@ -66,6 +66,17 @@ export interface Session {
   project: ProjectRef;
   title: string;
   status: SessionStatus;
+  /**
+   * Why the session's last run under this daemon failed, in the substrate's
+   * own words (the SDK transport error, the Codex turn failure message). Set
+   * when a driver reports an error status and cleared when the session is
+   * driven again, so it outlasts the status itself: an error detaches the
+   * runner that reported it, and from then on the status derived from disk is
+   * 'unknown' while the reason is still the thing the user needs to read.
+   * Absent means nothing failed under our watch, and a client can render it
+   * whenever it is present rather than checking the status alongside it.
+   */
+  statusDetail?: string;
   origin?: SessionOrigin;
   liveness: SessionLiveness;
   model?: string;
@@ -118,12 +129,17 @@ export interface Session {
    */
   costUsd?: number;
   /**
-   * Delegated work the session's live runner is driving or has driven this
-   * process lifetime: subagents and backgrounded tool runs. Live-only — a
-   * session with no attached runner has no tasks field at all, because the
-   * substrate's task ids exist only in the running CLI process. Absent and
-   * empty mean different things: absent is "nothing is watching", `[]` is
-   * "watching, and there is nothing running".
+   * Delegated work under this session: subagents and backgrounded tool runs.
+   * An attached runner reports the live list, which wins while it is attached.
+   * With no runner reporting, the daemon derives the list from the subagent
+   * sidecars on disk, so rows survive a detach and observed sessions get them
+   * too; those rows carry `origin: 'transcript'` and no live metrics, and
+   * they are `'closed'` unless the sidecar was written moments ago, which is
+   * the only thing on disk that says a subagent is still at work. Absent and
+   * empty still mean different things: `[]` is a runner
+   * saying it is watching and nothing is running, while absent covers both no
+   * runner and no sidecars on disk — a derivation that finds nothing leaves
+   * the field off rather than claiming a watcher's empty list.
    */
   tasks?: TaskSummary[];
   /** Path to the transcript file backing this session. */
@@ -141,8 +157,27 @@ export type TaskKind = 'subagent' | 'tool-run';
  * Lifecycle of a delegated task as the substrate reports it. 'stopped' is a
  * cancel that landed, distinct from 'error' so a client can word it as the
  * user's own doing rather than a failure.
+ *
+ * 'closed' is the one value no substrate reports: it belongs to a task
+ * recovered from a sidecar on disk, where the record says the run happened but
+ * nothing says whether it ended ok, errored or was cancelled. Reporting 'ok'
+ * there would state an outcome nobody checked.
+ *
+ * A sidecar-derived row can still be 'running': a file written seconds ago
+ * belongs to a subagent that has not finished. Such a row is running and
+ * read-only at once — there is no runner behind it to stop — so the state
+ * says what is happening and `origin` says what can be done about it.
  */
-export type TaskState = 'running' | 'ok' | 'error' | 'stopped';
+export type TaskState = 'running' | 'ok' | 'error' | 'stopped' | 'closed';
+
+/**
+ * Where a task row came from. 'runner' is a live runner's own report, with
+ * metrics that keep moving and a task id `sessions.stopTask` accepts.
+ * 'transcript' is derived from a subagent sidecar on disk: it carries no live
+ * metrics and no live handle, so clients read this field to skip live-only
+ * affordances rather than inferring them from missing metrics.
+ */
+export type TaskOrigin = 'runner' | 'transcript';
 
 /**
  * One row of delegated work under a session: a subagent, or a tool run the
@@ -164,8 +199,15 @@ export interface TaskSummary {
   /** Short human label: the task's description, or the tool name. */
   label: string;
   state: TaskState;
+  /**
+   * Which source produced this row. Absent means 'runner', so records from a
+   * daemon that predates the field keep their meaning.
+   */
+  origin?: TaskOrigin;
   /** Subagent type name (e.g. 'general-purpose'). Subagent tasks only. */
   agentType?: string;
+  /** Model the subagent ran on, when the source names one. */
+  model?: string;
   /** Tool calls the task has made so far, as the substrate counts them. */
   stepCount?: number;
   /** Wall time the substrate reports for the task, in milliseconds. */
@@ -223,6 +265,18 @@ export interface ChainSummary {
   toolNames: string[];
   /** Last timestamp minus first, when at least two records carried one. */
   elapsedMs?: number;
+  /**
+   * ISO timestamp of when the chain started, when anything in hand said so.
+   *
+   * Separate from elapsedMs because the two answer different questions. The
+   * span is what the loaded records prove happened; the start is the anchor a
+   * client needs to read a live chain against its own clock, so a lane that is
+   * still working shows time passing rather than a figure that only moves when
+   * the file behind it grows. For a truncated read this is the true first
+   * record's time, recovered from the head of the file, not the first record
+   * inside the window.
+   */
+  startedAt?: string;
   /** Distinct file paths the chain's tools touched, when any did. */
   filesTouched?: number;
   /** Worst outcome in the chain: an error anywhere makes the whole chain an error. */

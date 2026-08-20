@@ -140,6 +140,13 @@ export type HostMessage =
    */
   | { type: 'subagentTranscriptError'; agentId?: string; toolUseId?: string; message: string }
   /**
+   * Show one subagent read-only, asked for from outside the transcript — a
+   * sidebar task row whose run is over and has no live handle behind it. The
+   * label is the row's own title, so the view can name the run while the
+   * sidecar is still loading; either identifier addresses the sidecar.
+   */
+  | { type: 'showSubagent'; label: string; agentId?: string; toolUseId?: string }
+  /**
    * A stopTask the daemon refused. The row re-arms its Cancel and explains,
    * rather than leaving a disabled button that will never settle.
    */
