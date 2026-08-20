@@ -232,6 +232,54 @@ describe('planPermissionNotification', () => {
   });
 });
 
+describe('Open Chat is never dropped from a question toast', () => {
+  // AskUserQuestion always accepts free text: the SDK's own schema comment
+  // for the tool's options field says "There should be no 'Other' option,
+  // that will be provided automatically", and the webview's question card
+  // (packages/webview/src/permissions.tsx) renders that free-text "Other"
+  // entry unconditionally for every question, listed options or not. A toast
+  // that shrinks to fit its option cap therefore has to keep Open Chat no
+  // matter which option labels it drops — Open Chat is the only route to
+  // that free-text input from the toast itself.
+  const variants: { name: string; input: unknown }[] = [
+    { name: 'one option short of the cap', input: singleQuestion({ options: [{ label: 'a' }] }) },
+    {
+      name: 'exactly at the cap',
+      input: singleQuestion({ options: [{ label: 'a' }, { label: 'b' }, { label: 'c' }] }),
+    },
+    {
+      name: 'one past the cap, routed entirely to chat',
+      input: singleQuestion({
+        options: [{ label: 'a' }, { label: 'b' }, { label: 'c' }, { label: 'd' }],
+      }),
+    },
+    { name: 'multi-select, routed entirely to chat', input: singleQuestion({ multiSelect: true }) },
+    {
+      name: 'multi-question set, routed entirely to chat',
+      input: {
+        questions: [
+          (singleQuestion() as { questions: unknown[] }).questions[0],
+          { question: 'Which cache?', header: 'Cache', options: [{ label: 'Redis' }] },
+        ],
+      },
+    },
+    {
+      name: 'oversized label, routed entirely to chat',
+      input: singleQuestion({ options: [{ label: 'x'.repeat(40) }, { label: 'y' }] }),
+    },
+    {
+      name: 'colliding label, routed entirely to chat',
+      input: singleQuestion({ options: [{ label: OPEN_CHAT_LABEL }, { label: 'Other' }] }),
+    },
+    { name: 'unparseable question', input: { questions: 'nope' } },
+  ];
+
+  it.each(variants)('keeps Open Chat for: $name', ({ input }) => {
+    const plan = planPermissionNotification({ toolName: ASK, input });
+    expect(plan.choices.map((c) => c.label)).toContain(OPEN_CHAT_LABEL);
+  });
+});
+
 describe('presentPermissionNotification', () => {
   it('sends the answer when an option button is pressed', async () => {
     const { deps: fake, recorded } = deps((items) => items[1]);
