@@ -37,6 +37,22 @@ function iso(msAgo: number): string {
   return new Date(NOW - msAgo).toISOString();
 }
 
+/**
+ * A timestamp on NOW's local calendar day, or one `dayOffset` away from it.
+ * The Today scope asks a local-calendar question, so its boundary cases have
+ * to be built in local terms rather than as UTC offsets from NOW.
+ */
+function localIso(dayOffset: number, hours: number, minutes: number): string {
+  const anchor = new Date(NOW);
+  return new Date(
+    anchor.getFullYear(),
+    anchor.getMonth(),
+    anchor.getDate() + dayOffset,
+    hours,
+    minutes,
+  ).toISOString();
+}
+
 /** Days old, which is the age the auto-archive rule also wants to see. */
 function older(sessionId: string, overrides: Partial<Session> = {}): Session {
   return session(sessionId, { lastActivityAt: iso(3 * DAY_MS), ...overrides });
@@ -645,6 +661,28 @@ describe('search', () => {
     expect(groups(rows)[0].count).toBe(1);
   });
 
+  it('lists only today under the Today scope, and names the filter when it empties the list', () => {
+    const shown = sidebarRows(
+      state({
+        scope: 'today',
+        sessions: [
+          session('a', { lastActivityAt: localIso(0, 9, 30) }),
+          session('b', { lastActivityAt: localIso(-1, 23, 59) }),
+        ],
+      }),
+      NOW,
+    );
+    expect(sessions(shown).map((r) => r.sessionId)).toEqual(['a']);
+
+    const empty = sidebarRows(
+      state({ scope: 'today', sessions: [session('b', { lastActivityAt: localIso(-1, 9, 30) })] }),
+      NOW,
+    );
+    expect(empty[0].kind === 'message' && empty[0].text).toBe(
+      '1 session hidden by the Today filter',
+    );
+  });
+
   it('says the search is what emptied the list, not the scope', () => {
     const rows = sidebarRows(state({ query: 'nothing matches this', sessions: [session('a')] }), NOW);
     expect(rows[0].kind === 'message' && rows[0].text).toBe('No sessions match that search.');
@@ -662,19 +700,36 @@ describe('scope chips', () => {
           session('c', { status: 'done' }),
         ],
       }),
+      NOW,
     );
     expect(chips.map((c) => [c.scope, c.label, c.count, c.selected])).toEqual([
       ['active', 'Active', 2, true],
+      ['today', 'Today', 3, false],
       // What the workspace chip would count depends on the folders open, which
-      // is a different question from the one the other two chips answer.
+      // is a different question from the one the other chips answer.
       ['workspace', 'This workspace', undefined, false],
       ['all', 'All', 3, false],
     ]);
   });
 
+  it('counts only sessions last active today behind the Today chip', () => {
+    const chips = scopeChips(
+      state({
+        sessions: [
+          session('a', { lastActivityAt: localIso(0, 9, 30) }),
+          session('b', { lastActivityAt: localIso(-1, 23, 59) }),
+          session('c', { lastActivityAt: localIso(0, 0, 1) }),
+        ],
+      }),
+      NOW,
+    );
+    expect(chips.find((c) => c.scope === 'today')?.count).toBe(2);
+  });
+
   it('counts the whole list, not the search results', () => {
     const chips = scopeChips(
       state({ query: 'a', sessions: [session('a'), session('b'), session('c')] }),
+      NOW,
     );
     expect(chips.find((c) => c.scope === 'all')?.count).toBe(3);
   });

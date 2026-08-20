@@ -41,6 +41,7 @@ const UNSTAMPED_BUILD_LABEL = 'unknown build';
 /** Quick-pick hint for each filter scope. */
 const SCOPE_DESCRIPTIONS: Record<SessionScope, string> = {
   active: 'running, waiting on you, or live and idle',
+  today: 'sessions last active today',
   workspace: 'sessions under an open workspace folder',
   all: 'every session the daemon knows about',
 };

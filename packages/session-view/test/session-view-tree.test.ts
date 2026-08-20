@@ -32,6 +32,23 @@ function iso(msAgo: number): string {
   return new Date(NOW - msAgo).toISOString();
 }
 
+/**
+ * A timestamp on NOW's local calendar day, or one `dayOffset` away from it.
+ * "Today" is a local-calendar question, so the boundary cases have to be built
+ * in local terms rather than as UTC offsets from NOW, or the test would pass
+ * only in the timezone it was written in.
+ */
+function localIso(dayOffset: number, hours: number, minutes: number): string {
+  const anchor = new Date(NOW);
+  return new Date(
+    anchor.getFullYear(),
+    anchor.getMonth(),
+    anchor.getDate() + dayOffset,
+    hours,
+    minutes,
+  ).toISOString();
+}
+
 function session(overrides: Partial<Session> & { sessionId: string }): Session {
   const rootPath = overrides.project?.rootPath ?? '/repos/alpha';
   return {
@@ -324,6 +341,69 @@ describe('buildSessionTree scopes', () => {
     // Alpha is already on screen, so the hidden finished session earns no
     // footer row of its own.
     expect(nodes.some((n) => n.kind === 'other-project')).toBe(false);
+  });
+
+  it('keeps only sessions last active today under the Today scope', () => {
+    const nodes = build({
+      sessions: [
+        session({ sessionId: 'this-morning', lastActivityAt: localIso(0, 9, 30) }),
+        session({ sessionId: 'yesterday', lastActivityAt: localIso(-1, 9, 30) }),
+      ],
+      scope: 'today',
+    });
+    expect(sessionIdsIn(nodes, 'alpha')).toEqual(['this-morning']);
+  });
+
+  it('cuts the Today scope at local midnight', () => {
+    const nodes = build({
+      sessions: [
+        session({ sessionId: 'just-before', lastActivityAt: localIso(-1, 23, 59) }),
+        session({ sessionId: 'just-after', lastActivityAt: localIso(0, 0, 1) }),
+      ],
+      scope: 'today',
+    });
+    expect(sessionIdsIn(nodes, 'alpha')).toEqual(['just-after']);
+  });
+
+  it('excludes a session with a malformed lastActivityAt from the Today scope', () => {
+    const nodes = build({
+      sessions: [session({ sessionId: 'bad-date', lastActivityAt: 'not-a-date' })],
+      scope: 'today',
+    });
+    expect(sessionIdsIn(nodes, 'alpha')).toEqual([]);
+  });
+
+  it('excludes a session whose lastActivityAt falls on a future local day', () => {
+    const nodes = build({
+      sessions: [session({ sessionId: 'tomorrow', lastActivityAt: localIso(1, 12, 0) })],
+      scope: 'today',
+    });
+    expect(sessionIdsIn(nodes, 'alpha')).toEqual([]);
+  });
+
+  it('holds a pinned session back from the Today scope like any other', () => {
+    const nodes = build({
+      sessions: [
+        session({ sessionId: 'pinned-old', lastActivityAt: localIso(-1, 9, 30) }),
+        session({ sessionId: 'today-one', lastActivityAt: localIso(0, 9, 30) }),
+      ],
+      pinnedSessionIds: ['pinned-old'],
+      scope: 'today',
+      includeTodayGroup: false,
+    });
+    expect(groupIds(nodes)).toEqual(['project:alpha']);
+    expect(sessionIdsIn(nodes, 'alpha')).toEqual(['today-one']);
+  });
+
+  it('says the Today filter is what emptied the list', () => {
+    const nodes = build({
+      sessions: [session({ sessionId: 'a', lastActivityAt: localIso(-2, 9, 30) })],
+      scope: 'today',
+    });
+    expect(groupIds(nodes)).toEqual([
+      'message:1 session hidden by the Today filter',
+      'other:alpha',
+    ]);
   });
 
   it('keeps only workspace sessions under the This workspace scope, with a footer for the rest', () => {

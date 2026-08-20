@@ -130,7 +130,12 @@ describe('Sidebar', () => {
       type: 'sessions',
       sessions: [session('a', { lastActivityAt: new Date(Date.now() - MINUTE_MS).toISOString() })],
     });
-    expect(screen.queryByText('Today')).toBeNull();
+    // "Today" also names a scope chip, so what has to be absent is a Today row
+    // in the tree, not the word anywhere on the panel.
+    const inTree = screen
+      .queryAllByText('Today')
+      .filter((element) => element.closest('.sidebar-chips') === null);
+    expect(inTree).toEqual([]);
     expect(screen.getAllByText('session a')).toHaveLength(1);
   });
 

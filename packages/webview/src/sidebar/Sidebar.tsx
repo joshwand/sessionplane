@@ -305,7 +305,7 @@ export function Sidebar(): JSX.Element {
   const treeRows = useMemo(() => rows.filter(isTreeRow), [rows]);
   const messages = useMemo(() => rows.filter(isMessageRow), [rows]);
   const meta = useMemo(() => treeRowMeta(rows), [rows]);
-  const chips = useMemo(() => scopeChips(state), [state]);
+  const chips = useMemo(() => scopeChips(state, now), [state, now]);
 
   // The tab stop follows the rows: a row that scrolled out of the list on the
   // last push must not take the tree's only tab stop with it, or a Tab into

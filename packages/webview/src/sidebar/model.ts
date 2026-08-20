@@ -21,6 +21,7 @@ import {
   formatTaskElapsed,
   hasTaskRows,
   isActiveSession,
+  isTodaySession,
   isWorktreeSession,
   needsYouRollup,
   otherProjectDescription,
@@ -572,7 +573,7 @@ export interface ScopeChip {
    * The number beside the label, or undefined for a chip that has none. The
    * workspace chip is the one without: what it counts depends on the folders
    * open, which makes the number an answer to a different question than the
-   * one the other two chips ask.
+   * one the other chips ask.
    */
   count: number | undefined;
   selected: boolean;
@@ -583,9 +584,10 @@ export interface ScopeChip {
  * search results, and not the scoped subset. A chip says how much is behind it,
  * so it has to keep saying that while another chip is the one selected.
  */
-export function scopeChips(state: SidebarState): ScopeChip[] {
+export function scopeChips(state: SidebarState, now: number = Date.now()): ScopeChip[] {
   const counts: Record<SessionScope, number | undefined> = {
     active: state.sessions.filter(isActiveSession).length,
+    today: state.sessions.filter((session) => isTodaySession(session, now)).length,
     workspace: undefined,
     all: state.sessions.length,
   };

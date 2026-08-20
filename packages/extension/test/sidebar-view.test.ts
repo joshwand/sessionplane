@@ -278,6 +278,20 @@ describe('SidebarViewProvider', () => {
     expect(fake.typesOf('scope').at(-1)?.scope).toBe('workspace');
   });
 
+  it('round-trips the Today scope through workspaceState', async () => {
+    const own = fakeContext();
+    const p = provider(own as unknown as import('vscode').ExtensionContext);
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+
+    await p.setScope('today');
+    expect(own.stored.get(SCOPE_STATE_KEY)).toBe('today');
+    expect(fake.typesOf('scope').at(-1)?.scope).toBe('today');
+    expect(
+      provider(own as unknown as import('vscode').ExtensionContext).getScope(),
+    ).toBe('today');
+  });
+
   it('ignores a stored scope this build does not know', () => {
     const own = fakeContext({ [SCOPE_STATE_KEY]: 'everything-ever' });
     expect(provider(own as unknown as import('vscode').ExtensionContext).getScope()).toBe('all');
