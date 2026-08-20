@@ -24,6 +24,7 @@ function lineByteLength(line: string): number {
 export function isTurnStart(parsed: ParsedLine): boolean {
   if (parsed.kind !== 'user') return false;
   if (parsed.line.isCompactSummary === true) return true;
+  if (parsed.line.isMeta === true) return false;
   const content = parsed.line.message?.content;
   if (typeof content === 'string') return true;
   if (!Array.isArray(content)) return false;

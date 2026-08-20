@@ -16,12 +16,15 @@ import { commands, window, workspace } from '../test/vscode-stub.js';
 import {
   CONNECTING_STATUS,
   SCOPE_STATE_KEY,
+  NO_FOLDER_MESSAGE,
   SESSION_GONE_MESSAGE,
   SIDEBAR_FOCUS_COMMAND,
   SidebarViewProvider,
   createVisibilityCatchUp,
   resolveRowSession,
   rowCommandTarget,
+  rowFolderPath,
+  type SubagentRef,
 } from '../src/sidebar-view.js';
 import { WEBVIEW_DIST_DIR, webviewHtml } from '../src/webview-html.js';
 
@@ -126,11 +129,13 @@ describe('SidebarViewProvider', () => {
   let opened: string[];
   let pinCalls: { sessionId: string; pinned: boolean }[];
   let stopCalls: { sessionId: string; taskId: string }[];
+  let subagentCalls: { sessionId: string; ref: SubagentRef }[];
 
   beforeEach(() => {
     opened = [];
     pinCalls = [];
     stopCalls = [];
+    subagentCalls = [];
     commands.executed.length = 0;
     window.warnings.length = 0;
   });
@@ -142,6 +147,7 @@ describe('SidebarViewProvider', () => {
       openSession: (sessionId) => opened.push(sessionId),
       setPinned: (sessionId, pinned) => pinCalls.push({ sessionId, pinned }),
       stopTask: (sessionId, taskId) => stopCalls.push({ sessionId, taskId }),
+      openSubagent: (sessionId, ref) => subagentCalls.push({ sessionId, ref }),
     });
   }
 
@@ -331,6 +337,51 @@ describe('SidebarViewProvider', () => {
     fake.send({ type: 'stopTask', sessionId: 'a', taskId: 't1' });
 
     expect(stopCalls).toEqual([{ sessionId: 'a', taskId: 't1' }]);
+  });
+
+  it('tells the view about a stop that was refused, which is all it ever hears back', () => {
+    // Success is silent — the session update carrying the stopped state is the
+    // answer — so a refusal that stayed silent too left the row's stop control
+    // disabled with nothing coming to hand it back.
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.posted.length = 0;
+    p.taskStopFailed('a', 't1', 'that task is no longer running');
+
+    expect(fake.typesOf('taskStopFailed')).toEqual([
+      { type: 'taskStopFailed', sessionId: 'a', taskId: 't1', message: 'that task is no longer running' },
+    ]);
+  });
+
+  it('hands a read-only task row to the host as a subagent to read', () => {
+    // A sidecar is addressed by either identifier and named by the row's own
+    // title, so all three have to survive the trip across the bridge.
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({
+      type: 'openSubagent',
+      sessionId: 'a',
+      label: 'map the store',
+      agentId: 'a1010101010101010',
+      toolUseId: 'toolu_with_meta',
+    });
+    fake.send({ type: 'openSubagent', sessionId: 'a', label: 'run the build' });
+
+    expect(subagentCalls).toEqual([
+      {
+        sessionId: 'a',
+        ref: {
+          label: 'map the store',
+          agentId: 'a1010101010101010',
+          toolUseId: 'toolu_with_meta',
+        },
+      },
+      { sessionId: 'a', ref: { label: 'run the build' } },
+    ]);
+    // A subagent row is not a session row: nothing opened a session chat.
+    expect(opened).toEqual([]);
   });
 
   it('counts the sessions waiting on the user into the activity-bar badge', () => {
@@ -704,6 +755,70 @@ describe('resolveRowSession', () => {
   });
 });
 
+describe('rowFolderPath', () => {
+  beforeEach(() => {
+    window.warnings.length = 0;
+  });
+
+  function view(sessions: Session[]) {
+    return { getSession: (id: string) => sessions.find((s) => s.sessionId === id) };
+  }
+
+  it('takes a project row at its word', () => {
+    expect(
+      rowFolderPath(view([]), { webviewSection: 'vsagentProject', projectPath: '/repos/alpha' }),
+    ).toBe('/repos/alpha');
+    expect(window.warnings).toEqual([]);
+  });
+
+  it('answers a worktree session with its checkout, not with the project', () => {
+    // The worktree is where that session's edits are landing, which is what a
+    // reveal from its row has to show.
+    const sessions = [
+      session('a', {
+        project: { rootPath: '/repos/alpha', name: 'alpha' },
+        worktreePath: '/repos/alpha/.claude/worktrees/wt-x',
+      }),
+    ];
+    expect(rowFolderPath(view(sessions), { sessionId: 'a' })).toBe(
+      '/repos/alpha/.claude/worktrees/wt-x',
+    );
+  });
+
+  it('falls back to the project a plain session belongs to', () => {
+    const sessions = [session('a', { project: { rootPath: '/repos/alpha', name: 'alpha' } })];
+    expect(rowFolderPath(view(sessions), { sessionId: 'a' })).toBe('/repos/alpha');
+  });
+
+  it('says so rather than guessing when the row names no folder', () => {
+    expect(rowFolderPath(view([]), { sessionId: 'gone' })).toBeUndefined();
+    expect(window.warnings).toEqual([SESSION_GONE_MESSAGE]);
+
+    window.warnings.length = 0;
+    const sessions = [session('a', { project: { rootPath: '', name: '' } })];
+    expect(rowFolderPath(view(sessions), { sessionId: 'a' })).toBeUndefined();
+    expect(window.warnings).toEqual([NO_FOLDER_MESSAGE]);
+  });
+
+  it('treats an empty path as the absence it is, on either kind of row', () => {
+    // An empty string reaching Uri.file names the process's own working
+    // directory, which is a folder nobody asked for.
+    expect(
+      rowFolderPath(view([]), { webviewSection: 'vsagentProject', projectPath: '' }),
+    ).toBeUndefined();
+    expect(window.warnings).toEqual([NO_FOLDER_MESSAGE]);
+
+    // And an empty worktree path is not a worktree: the project it belongs to
+    // is still the answer, which `??` would have skipped past.
+    window.warnings.length = 0;
+    const sessions = [
+      session('a', { project: { rootPath: '/repos/alpha', name: 'alpha' }, worktreePath: '' }),
+    ];
+    expect(rowFolderPath(view(sessions), { sessionId: 'a' })).toBe('/repos/alpha');
+    expect(window.warnings).toEqual([]);
+  });
+});
+
 // The native context menus themselves cannot be exercised outside the
 // extension host, so what is checked here is the wiring either side of them:
 // every command a menu names exists, and the sections the when-clauses match
@@ -741,6 +856,24 @@ describe('the webview/context menu contributions', () => {
   it('offers the worktree commands only where there is a worktree', () => {
     for (const command of ['vsagent.worktreeMerge', 'vsagent.worktreeRemove']) {
       expect(menu.find((item) => item.command === command)?.when).toContain('vsagentWorktree');
+    }
+  });
+
+  it('offers the folder commands on both kinds of row', () => {
+    // A project row and a session row both stand for a directory, and both are
+    // places the user reaches for Finder or a second window from.
+    for (const command of ['vsagent.revealInFinder', 'vsagent.openInNewWindow']) {
+      const sections = menu
+        .filter((item) => item.command === command)
+        .map((item) => /webviewSection == '([^']+)'/.exec(item.when)?.[1]);
+      expect(new Set(sections), command).toEqual(new Set(['vsagentSession', 'vsagentProject']));
+    }
+  });
+
+  it('keeps the folder commands out of the palette, where they would name nothing', () => {
+    const palette = manifest.contributes.menus.commandPalette;
+    for (const command of ['vsagent.revealInFinder', 'vsagent.openInNewWindow']) {
+      expect(palette.find((item) => item.command === command)?.when, command).toBe('false');
     }
   });
 

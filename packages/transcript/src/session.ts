@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 
 import type { ChatItem } from '@vsagent/protocol';
 
-import { readTailLines } from './io.js';
+import { readHeadLines, readTailLines } from './io.js';
 import { parseLine, type ParsedLine } from './parser.js';
 import { reduceChain, type SubagentSource } from './reduce.js';
 import { activeChain, buildTree } from './tree.js';
@@ -178,21 +178,71 @@ function truncationNotice(agentId: string, droppedBytes: number, totalBytes: num
 }
 
 /**
- * Read and reduce one sidecar's conversation, bounded to maxBytes. Unreadable
- * sidecars reduce to nothing. A truncated read leads with a system item saying
- * so, so a partial conversation never reads as a whole one.
+ * How much of a truncated sidecar's head is read back to recover the moment
+ * its conversation began. The first record is the first line of the file, so
+ * this only has to be large enough to hold one — generously sized because a
+ * leading record can carry a pasted attachment, and small enough that the read
+ * stays a page or two rather than a file.
  */
-export async function loadSidecarItems(
+export const SIDECAR_HEAD_PROBE_BYTES = 256 * 1024;
+
+/** The `timestamp` of the first head line that carries one. */
+function firstRecordTimestamp(rawLines: readonly string[]): string | undefined {
+  for (const text of rawLines) {
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      continue;
+    }
+    if (typeof value !== 'object' || value === null) continue;
+    const at = (value as Record<string, unknown>)['timestamp'];
+    if (typeof at === 'string' && Number.isFinite(Date.parse(at))) return at;
+  }
+  return undefined;
+}
+
+/** One sidecar's conversation, with the moment it began. */
+export interface SidecarChain {
+  items: ChatItem[];
+  /**
+   * ISO time of the sidecar's first record — the real one, read from the head
+   * of the file even when only the tail was loaded. Absent when the file is
+   * unreadable or carries no timestamps.
+   */
+  startedAt?: string;
+}
+
+/**
+ * Read and reduce one sidecar's conversation, bounded to maxBytes, and report
+ * when it started. Unreadable sidecars reduce to nothing. A truncated read
+ * leads with a system item saying so, so a partial conversation never reads as
+ * a whole one.
+ *
+ * A truncated read costs one extra bounded read of the file's head. That start
+ * is the only thing lost by keeping the tail that a client cannot reconstruct:
+ * the dropped records are merely absent, but a missing start makes the
+ * conversation's whole duration read short, and makes a running lane
+ * impossible to measure against the clock at all. Neither read is of the whole
+ * file — a head window and a tail window, and nothing between them.
+ */
+export async function loadSidecarChain(
   ref: SidecarRef,
   options: SidecarReadOptions = {},
-): Promise<ChatItem[]> {
+): Promise<SidecarChain> {
   const maxBytes = options.maxBytes ?? DEFAULT_SIDECAR_MAX_BYTES;
   try {
     const { size } = await stat(ref.jsonlPath);
     if (size <= maxBytes) {
       const lines: ParsedLine[] = [];
-      for await (const parsed of streamParsedLines(ref.jsonlPath)) lines.push(parsed);
-      return reduceChain(activeChain(buildTree(lines)));
+      let startedAt: string | undefined;
+      for await (const parsed of streamParsedLines(ref.jsonlPath)) {
+        lines.push(parsed);
+        if (startedAt === undefined) startedAt = timestampOf(parsed);
+      }
+      const chain: SidecarChain = { items: reduceChain(activeChain(buildTree(lines))) };
+      if (startedAt !== undefined) chain.startedAt = startedAt;
+      return chain;
     }
     const rawLines = await readTailLines(ref.jsonlPath, maxBytes);
     const lines: ParsedLine[] = [];
@@ -204,10 +254,35 @@ export async function loadSidecarItems(
     // does: a parent outside the window simply ends the walk.
     const items = reduceChain(activeChain(buildTree(lines)));
     const dropped = Math.max(size - byteLengthOfLines(rawLines), 0);
-    return [truncationNotice(ref.agentId, dropped, size), ...items];
+    const startedAt = firstRecordTimestamp(
+      await readHeadLines(ref.jsonlPath, SIDECAR_HEAD_PROBE_BYTES),
+    );
+    const chain: SidecarChain = {
+      items: [truncationNotice(ref.agentId, dropped, size), ...items],
+    };
+    if (startedAt !== undefined) chain.startedAt = startedAt;
+    return chain;
   } catch {
-    return [];
+    return { items: [] };
   }
+}
+
+/** The record's own time, for the line kinds that carry one. */
+function timestampOf(parsed: ParsedLine): string | undefined {
+  if (parsed.kind === 'malformed' || parsed.kind === 'unknown') return undefined;
+  const at = parsed.line.timestamp;
+  return typeof at === 'string' && Number.isFinite(Date.parse(at)) ? at : undefined;
+}
+
+/**
+ * Read and reduce one sidecar's conversation, bounded to maxBytes. The items
+ * of `loadSidecarChain`, for callers with no use for when it began.
+ */
+export async function loadSidecarItems(
+  ref: SidecarRef,
+  options: SidecarReadOptions = {},
+): Promise<ChatItem[]> {
+  return (await loadSidecarChain(ref, options)).items;
 }
 
 /**
@@ -224,14 +299,16 @@ export async function loadSubagents(
   const out = new Map<string, SubagentSource>();
   for (const ref of await listSidecars(transcriptPath)) {
     if (ref.toolUseId === undefined) continue;
+    const chain = await loadSidecarChain(ref, options);
     const source: SubagentSource = {
       toolUseId: ref.toolUseId,
       agentId: ref.agentId,
       agentType: ref.agentType ?? 'agent',
       description: ref.description ?? '',
-      items: await loadSidecarItems(ref, options),
+      items: chain.items,
     };
     if (ref.model !== undefined) source.model = ref.model;
+    if (chain.startedAt !== undefined) source.startedAt = chain.startedAt;
     out.set(ref.toolUseId, source);
   }
   return out;

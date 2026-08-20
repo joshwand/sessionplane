@@ -112,6 +112,24 @@ export interface DelegationStats {
 }
 
 /**
+ * Whether a task row is actually reporting numbers of its own.
+ *
+ * A row derived from a sidecar on disk matches a subagent item the same way a
+ * runner's row does — same taskId, same toolUseId — but it carries no metrics
+ * at all. Taking the live branch for one erases the chain summary's steps and
+ * elapsed time from the strip and then labels the emptiness as live, so the
+ * origin the daemon set rules it out, and so does a row that reports nothing:
+ * there is no reading of an all-absent row under which it is the better
+ * source than the summary sitting on the item.
+ */
+function hasLiveMetrics(task: TaskSummary): boolean {
+  if (task.origin === 'transcript') return false;
+  return (
+    task.stepCount !== undefined || task.tokens !== undefined || task.elapsedMs !== undefined
+  );
+}
+
+/**
  * The numbers for a subagent's stat strip. A live task row is the current
  * truth while the runner drives the subagent; the chain summary is what is
  * left once it has finished.
@@ -127,7 +145,7 @@ export function delegationStats(
 ): DelegationStats {
   const cold = item.summary;
   const filesTouched = fetched?.filesTouched ?? cold?.filesTouched;
-  if (task !== undefined) {
+  if (task !== undefined && hasLiveMetrics(task)) {
     const stats: DelegationStats = { source: 'live' };
     if (task.stepCount !== undefined) stats.steps = task.stepCount;
     if (task.tokens !== undefined) stats.tokens = task.tokens;

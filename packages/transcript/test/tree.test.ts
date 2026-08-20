@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseLines } from '../src/parser.js';
-import { activeChain, activeLeaf, buildTree, forkPoints } from '../src/tree.js';
+import { activeChain, activeLeaf, buildTree, chainToRoot, forkPoints } from '../src/tree.js';
 
 function jsonl(objects: object[]): string {
   return objects.map((o) => JSON.stringify(o)).join('\n');
@@ -112,6 +112,103 @@ describe('buildTree / activeChain', () => {
     const tree = buildTree(lines);
     expect(tree.roots).toEqual(['u1']);
     expect(tree.byUuid.size).toBe(2);
+  });
+
+  it('crosses a compact boundary via logicalParentUuid', () => {
+    const lines = parseLines(
+      jsonl([
+        { type: 'user', uuid: 'u1', parentUuid: null },
+        { type: 'assistant', uuid: 'a1', parentUuid: 'u1' },
+        {
+          type: 'system',
+          subtype: 'compact_boundary',
+          uuid: 'cb',
+          parentUuid: null,
+          logicalParentUuid: 'a1',
+          content: 'Conversation compacted',
+        },
+        {
+          type: 'user',
+          uuid: 'sum',
+          parentUuid: 'cb',
+          isCompactSummary: true,
+          message: { role: 'user', content: 'summary' },
+        },
+        { type: 'user', uuid: 'u2', parentUuid: 'sum' },
+        { type: 'assistant', uuid: 'a2', parentUuid: 'u2' },
+      ]),
+    );
+    const tree = buildTree(lines);
+    // The boundary hangs off the pre-compaction leaf, so it is not a second root.
+    expect(tree.roots).toEqual(['u1']);
+    expect(tree.children.get('a1')).toEqual(['cb']);
+    expect(chainToRoot(tree, 'a2').map((r) => r.line.uuid)).toEqual([
+      'u1',
+      'a1',
+      'cb',
+      'sum',
+      'u2',
+      'a2',
+    ]);
+  });
+
+  it('returns the partial chain when the boundary names a uuid absent from the file', () => {
+    // A transcript that starts mid-history: the pre-compaction leaf lives in an
+    // older file, so the walk has nowhere to go past the boundary.
+    const lines = parseLines(
+      jsonl([
+        {
+          type: 'system',
+          subtype: 'compact_boundary',
+          uuid: 'cb',
+          parentUuid: null,
+          logicalParentUuid: 'gone',
+        },
+        {
+          type: 'user',
+          uuid: 'sum',
+          parentUuid: 'cb',
+          isCompactSummary: true,
+          message: { role: 'user', content: 'summary' },
+        },
+        { type: 'assistant', uuid: 'a1', parentUuid: 'sum' },
+      ]),
+    );
+    const tree = buildTree(lines);
+    // Nothing in the file names no parent at all, so there is no root to list.
+    expect(tree.roots).toEqual([]);
+    expect(activeChain(tree).map((r) => r.line.uuid)).toEqual(['cb', 'sum', 'a1']);
+  });
+
+  it('composes the stale-marker rule with a compact boundary', () => {
+    // The marker still names the pre-compaction leaf; the walk back from the
+    // last record has to cross the boundary to discover that.
+    const lines = parseLines(
+      jsonl([
+        { type: 'user', uuid: 'u1', parentUuid: null },
+        { type: 'assistant', uuid: 'a1', parentUuid: 'u1' },
+        { type: 'last-prompt', leafUuid: 'a1', sessionId: 's' },
+        {
+          type: 'system',
+          subtype: 'compact_boundary',
+          uuid: 'cb',
+          parentUuid: null,
+          logicalParentUuid: 'a1',
+        },
+        {
+          type: 'user',
+          uuid: 'sum',
+          parentUuid: 'cb',
+          isCompactSummary: true,
+          message: { role: 'user', content: 'summary' },
+        },
+        { type: 'assistant', uuid: 'a2', parentUuid: 'sum' },
+      ]),
+    );
+    const tree = buildTree(lines);
+    expect(tree.markedLeaf).toBe('a1');
+    expect(activeLeaf(tree)).toBe('a2');
+    expect(activeChain(tree).map((r) => r.line.uuid)).toEqual(['u1', 'a1', 'cb', 'sum', 'a2']);
   });
 
   it('survives a parent cycle without hanging', () => {

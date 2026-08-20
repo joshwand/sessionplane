@@ -32,6 +32,13 @@ export interface SubagentSource {
   model?: string;
   /** The subagent's own chain, already reduced. */
   items: ChatItem[];
+  /**
+   * ISO time of the sidecar's first record, from the loader that read it. A
+   * tail-bounded read drops the beginning of the conversation, so the items
+   * alone would date the subagent's start to whenever the surviving window
+   * happens to open; this is the real one.
+   */
+  startedAt?: string;
 }
 
 export interface ReduceOptions {
@@ -228,7 +235,7 @@ export class ChainReducer {
     const existing = this.subagentItems.get(toolUseId);
     if (existing) {
       existing.items = source.items;
-      existing.summary = summarizeChain(source.items);
+      existing.summary = summarizeChain(source.items, { startedAt: source.startedAt });
       if (source.agentId !== undefined) existing.agentId = source.agentId;
       if (source.model !== undefined) existing.model = source.model;
       if (source.agentType.length > 0) existing.agentType = source.agentType;
@@ -250,7 +257,7 @@ export class ChainReducer {
         description: source.description,
         status: tool.status,
         items: source.items,
-        summary: summarizeChain(source.items),
+        summary: summarizeChain(source.items, { startedAt: source.startedAt }),
       };
       if (source.agentId !== undefined) item.agentId = source.agentId;
       if (source.model !== undefined) item.model = source.model;
@@ -352,7 +359,7 @@ function reduceAssistant(
             description: subagent.description,
             status: 'pending',
             items: subagent.items,
-            summary: summarizeChain(subagent.items),
+            summary: summarizeChain(subagent.items, { startedAt: subagent.startedAt }),
           };
           if (subagent.agentId !== undefined) item.agentId = subagent.agentId;
           if (subagent.model !== undefined) item.model = subagent.model;
@@ -443,7 +450,14 @@ function reduceUser(
     return;
   }
 
+  // CC's own injections — slash-command caveats, skill preambles, hook
+  // feedback, image dimension notes — arrive as user records carrying
+  // isMeta. Nobody typed them, so they produce no user message; store.ts
+  // excludes the same family from its turn count (isUserTurn).
+  const isMeta = line.isMeta === true;
+
   if (typeof content === 'string') {
+    if (isMeta) return;
     items.push(
       withTimestamp(
         { kind: 'user', id: idFor(line.uuid, items, idNamespace), text: content },
@@ -458,6 +472,9 @@ function reduceUser(
   const attachments: ChatAttachment[] = [];
   for (const block of content) {
     if (block.type === 'image' || block.type === 'document') {
+      // Nothing on a meta record is rendered, so an attachment on one must not
+      // spend the message's inline-image allowance and elide a real image later.
+      if (isMeta) continue;
       const attachment = attachmentFor(block, imageBudget);
       if (attachment !== undefined) attachments.push(attachment);
     } else if (block.type === 'tool_result') {
@@ -484,6 +501,9 @@ function reduceUser(
       textParts.push(block.text);
     }
   }
+  // A meta record's blocks are still walked above, so a tool_result riding on
+  // one resolves its call as usual; only the message bubble is withheld.
+  if (isMeta) return;
   // An attached screenshot is often sent with no prose at all, so attachments
   // alone are enough to emit the turn.
   if (textParts.length > 0 || attachments.length > 0) {

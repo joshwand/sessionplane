@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   agentIdFromToolResult,
   listSidecars,
+  loadSidecarChain,
   loadSidecarItems,
   loadSubagents,
   subagentsDirFor,
@@ -15,6 +16,7 @@ import {
   SIDECAR_TRUNCATION_SUBTYPE,
   type SidecarRef,
 } from '../src/session.js';
+import { summarizeChain } from '../src/summary.js';
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
@@ -190,6 +192,113 @@ describe('loadSidecarItems bounds', () => {
     const map = await loadSubagents(transcriptPath, { maxBytes: 16 * 1024 });
     expect(map.size).toBeGreaterThan(0);
     for (const source of map.values()) expect(source.items.length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * A tail-bounded read keeps the end of a sidecar and drops its beginning, so
+ * the earliest record left in hand is not the earliest record there was. The
+ * shape measured on a real 5.7MB sidecar: a two-hour run whose surviving 4MB
+ * window began an hour and a half in, rendering as 1h24m. Reproduced here at
+ * the same shape and a size a test can write.
+ */
+describe('loadSidecarChain start recovery', () => {
+  const LONG = 'a5555555555555555';
+  const BEGAN_AT = '2026-08-13T00:00:00.000Z';
+  const ENDED_AT = '2026-08-13T02:00:00.000Z';
+  const RECORDS = 400;
+  const WINDOW_BYTES = 16 * 1024;
+  let longRef: SidecarRef;
+  let longPath: string;
+  const truncatedRoots: string[] = [];
+
+  afterAll(() => {
+    for (const dir of truncatedRoots.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  beforeAll(() => {
+    const dir = subagentsDirFor(transcriptPath);
+    const began = Date.parse(BEGAN_AT);
+    const step = (Date.parse(ENDED_AT) - began) / (RECORDS - 1);
+    const records: Record<string, unknown>[] = [
+      {
+        type: 'user',
+        uuid: 'long-0',
+        parentUuid: null,
+        isSidechain: true,
+        sessionId: SESSION,
+        timestamp: BEGAN_AT,
+        message: { role: 'user', content: 'go look' },
+      },
+    ];
+    for (let i = 1; i < RECORDS; i += 1) {
+      records.push({
+        type: 'assistant',
+        uuid: `long-${i}`,
+        parentUuid: `long-${i - 1}`,
+        isSidechain: true,
+        sessionId: SESSION,
+        timestamp: new Date(began + step * i).toISOString(),
+        message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(200) }] },
+      });
+    }
+    longPath = join(dir, `agent-${LONG}.jsonl`);
+    writeFileSync(longPath, jsonl(records));
+    longRef = { agentId: LONG, jsonlPath: longPath };
+  });
+
+  it('reports the first record of a sidecar read whole', async () => {
+    const chain = await loadSidecarChain(longRef, { maxBytes: 8 * 1024 * 1024 });
+    expect(chain.items).toHaveLength(RECORDS);
+    expect(chain.startedAt).toBe(BEGAN_AT);
+  });
+
+  it('recovers the true start from the head when only the tail was read', async () => {
+    const chain = await loadSidecarChain(longRef, { maxBytes: WINDOW_BYTES });
+    expect(chain.items[0]).toMatchObject({ subtype: SIDECAR_TRUNCATION_SUBTYPE });
+    // The window really did drop the beginning: without the head read the
+    // start would be whatever survived, which is well after the real one.
+    const survivingFirst = chain.items.find((item) => item.timestamp !== undefined)?.timestamp;
+    expect(survivingFirst).toBeDefined();
+    expect(Date.parse(survivingFirst as string)).toBeGreaterThan(Date.parse(BEGAN_AT));
+    expect(chain.startedAt).toBe(BEGAN_AT);
+  });
+
+  it('measures a truncated sidecar over its whole life, not its surviving window', async () => {
+    const chain = await loadSidecarChain(longRef, { maxBytes: WINDOW_BYTES });
+    const whole = Date.parse(ENDED_AT) - Date.parse(BEGAN_AT);
+    const windowOnly = summarizeChain(chain.items);
+    expect(windowOnly.elapsedMs).toBeLessThan(whole / 2);
+
+    const recovered = summarizeChain(chain.items, { startedAt: chain.startedAt });
+    expect(recovered.elapsedMs).toBe(whole);
+    expect(recovered.startedAt).toBe(BEGAN_AT);
+  });
+
+  it('hands the recovered start to the source loadSubagents keys', async () => {
+    // Its own session, so the sidecar being truncated is the one keyed. The
+    // shared fixture above cannot show this: its keyed sidecar is small enough
+    // to be read whole, so a start read from the head and a start read from
+    // the items would agree there whether or not the head read exists.
+    const ownRoot = mkdtempSync(join(tmpdir(), 'vsagent-sidecar-truncated-'));
+    truncatedRoots.push(ownRoot);
+    const ownTranscript = join(ownRoot, `${SESSION}.jsonl`);
+    writeFileSync(ownTranscript, jsonl([{ type: 'user', uuid: 'u1', parentUuid: null }]));
+    const ownDir = subagentsDirFor(ownTranscript);
+    mkdirSync(ownDir, { recursive: true });
+    copyFileSync(longPath, join(ownDir, `agent-${LONG}.jsonl`));
+    writeFileSync(
+      join(ownDir, `agent-${LONG}.meta.json`),
+      JSON.stringify({ toolUseId: 'toolu_long', agentType: 'Explore', description: 'the long one' }),
+    );
+
+    const map = await loadSubagents(ownTranscript, { maxBytes: WINDOW_BYTES });
+    const source = map.get('toolu_long');
+    expect(source).toBeDefined();
+    expect(source?.startedAt).toBe(BEGAN_AT);
+    // Genuinely truncated: the items themselves no longer reach back that far.
+    const inHand = source?.items.find((item) => item.timestamp !== undefined)?.timestamp;
+    expect(Date.parse(inHand as string)).toBeGreaterThan(Date.parse(BEGAN_AT));
   });
 });
 

@@ -22,8 +22,18 @@ import { TODO_WRITE_TOOL, type ChainSummary, type ChatItem } from '@vsagent/prot
  * records, so a chain ending in one is measured to when that subagent stopped
  * working rather than to when it was spawned. A chain whose records carry no
  * timestamps reports no duration rather than zero.
+ *
+ * `options.startedAt` supplies a start the items themselves cannot show. A
+ * sidecar read tail-bounded holds only the end of its conversation, so the
+ * earliest record in hand is not the earliest record there was, and both the
+ * reported span and the start would be short by however much was dropped —
+ * measured at over half an hour on a two-hour run. The loader recovers the
+ * real first timestamp from the head of the file and passes it here.
  */
-export function summarizeChain(items: readonly ChatItem[]): ChainSummary {
+export function summarizeChain(
+  items: readonly ChatItem[],
+  options: { startedAt?: string | undefined } = {},
+): ChainSummary {
   let stepCount = 0;
   const toolNames: string[] = [];
   const seenNames = new Set<string>();
@@ -99,6 +109,19 @@ export function summarizeChain(items: readonly ChatItem[]): ChainSummary {
     toolNames,
     status: sawError ? 'error' : sawPending ? 'pending' : 'ok',
   };
+  // A supplied start counts as a record of its own only when it is earlier
+  // than everything in hand — that is the case where it says something the
+  // items could not, because the window they came from opens after the
+  // conversation did. A start that merely restates the first record in hand
+  // must not count twice: a chain of one record would then measure itself
+  // against itself and report a duration of zero where it has none.
+  const startedAt = Date.parse(options.startedAt ?? '');
+  if (Number.isFinite(startedAt) && (earliest === undefined || startedAt < earliest)) {
+    earliest = startedAt;
+    timestamps += 1;
+  }
+
+  if (earliest !== undefined) summary.startedAt = new Date(earliest).toISOString();
   if (timestamps >= 2 && earliest !== undefined && latest !== undefined) {
     summary.elapsedMs = latest - earliest;
   }

@@ -26,6 +26,7 @@ import {
   rankFileMatches,
   type FileCandidate,
 } from './file-search.js';
+import { presentPermissionNotification } from './permission-notification.js';
 import {
   sendFailureMessage,
   stopTaskFailureMessage,
@@ -75,6 +76,18 @@ type ViewMessage =
   | { type: 'loadSubagentTranscript'; agentId?: string; toolUseId?: string }
   | { type: 'stopTask'; taskId: string };
 
+/**
+ * A subagent the chat panel is asked to show read-only. Either identifier
+ * addresses the sidecar, matching the `sessions.subagentTranscript` params:
+ * the agentId names the sidecar file, and the toolUseId reaches the roughly
+ * one subagent in three whose sidecar carries no metadata naming an agentId.
+ */
+export interface SubagentView {
+  label: string;
+  agentId?: string;
+  toolUseId?: string;
+}
+
 export class ChatPanels {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   private readonly resumed = new Set<string>();
@@ -82,6 +95,19 @@ export class ChatPanels {
   private readonly emptyModelLists = new Set<string>();
   /** Session whose panel was last focused, for commands that target "the chat". */
   private lastFocusedSessionId: string | undefined;
+  /**
+   * Subagent views asked for against a panel that had not booted yet. A fresh
+   * panel's webview is not listening when open() returns, so the request waits
+   * here and goes out on the view's own ready handshake.
+   */
+  private readonly pendingSubagents = new Map<string, SubagentView>();
+  /**
+   * Sessions whose panel has completed the webview's ready handshake. A
+   * panel's existence in `panels` says nothing about whether its webview is
+   * listening yet, so `openSubagent` keys on this set rather than on panel
+   * existence.
+   */
+  private readonly readyPanels = new Set<string>();
   private readonly editors = new ActiveEditorTracker();
   /**
    * Kept so the tracker subscription is torn down with the manager. The
@@ -137,26 +163,22 @@ export class ChatPanels {
     }
     // Surface a toast too, in case the panel is hidden.
     if (panel === undefined || !panel.visible) {
-      void vscode.window
-        .showInformationMessage(
-          `Agent session requests permission: ${request.toolName}`,
-          'Allow',
-          'Deny',
-          'Open Chat',
-        )
-        .then((choice) => {
-          if (choice === 'Allow' || choice === 'Deny') {
+      void presentPermissionNotification(
+        { toolName: request.toolName, input: request.input },
+        {
+          show: (message, ...items) => vscode.window.showInformationMessage(message, ...items),
+          respond: (response) => {
             void this.client
               .call('permissions.respond', {
                 sessionId: request.sessionId,
                 requestId: request.requestId,
-                behavior: choice === 'Allow' ? 'allow' : 'deny',
+                ...response,
               })
               .catch((error) => this.log(`permission respond failed: ${String(error)}`));
-          } else if (choice === 'Open Chat') {
-            void this.open(request.sessionId);
-          }
-        });
+          },
+          openChat: () => void this.open(request.sessionId),
+        },
+      );
     }
   }
 
@@ -251,6 +273,8 @@ export class ChatPanels {
     panel.onDidDispose(() => {
       this.panels.delete(sessionId);
       this.emptyModelLists.delete(sessionId);
+      this.pendingSubagents.delete(sessionId);
+      this.readyPanels.delete(sessionId);
       if (this.lastFocusedSessionId === sessionId) this.lastFocusedSessionId = undefined;
       void this.client.call('sessions.unsubscribe', { sessionId }).catch(() => undefined);
     });
@@ -262,16 +286,45 @@ export class ChatPanels {
     panel.webview.html = this.html(panel.webview);
   }
 
+  /**
+   * Show one subagent's sidecar transcript in its parent session's chat panel,
+   * opening or revealing that panel first. A sidecar is not a session — it
+   * cannot be resumed or driven — so this is the read-only route a task row
+   * with no live handle takes.
+   */
+  async openSubagent(sessionId: string, view: SubagentView): Promise<void> {
+    await this.open(sessionId);
+    const panel = this.panels.get(sessionId);
+    if (panel === undefined) return;
+    // A panel's presence in `panels` does not mean its webview is listening:
+    // that starts only once its ready handshake arrives. Until then, queue
+    // the request, overwriting any earlier one still waiting, so a second
+    // click on the same session before ready replaces the first rather than
+    // racing it.
+    if (!this.readyPanels.has(sessionId)) {
+      this.pendingSubagents.set(sessionId, view);
+      return;
+    }
+    void panel.webview.postMessage({ type: 'showSubagent', ...view });
+  }
+
   private async onViewMessage(
     sessionId: string,
     panel: vscode.WebviewPanel,
     message: ViewMessage,
   ): Promise<void> {
     switch (message.type) {
-      case 'ready':
+      case 'ready': {
+        this.readyPanels.add(sessionId);
         this.postEditorState(panel);
         await this.subscribe(sessionId, panel);
+        const pending = this.pendingSubagents.get(sessionId);
+        if (pending !== undefined) {
+          this.pendingSubagents.delete(sessionId);
+          void panel.webview.postMessage({ type: 'showSubagent', ...pending });
+        }
         break;
+      }
       case 'send':
         await this.send(sessionId, panel, message.text, message.attachments);
         break;

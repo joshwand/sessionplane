@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
-import type { ChatItem, Session, TurnTokenEstimate } from '@vsagent/protocol';
+import type { ChatItem, Session, TaskSummary, TurnTokenEstimate } from '@vsagent/protocol';
 
 import {
   onHostMessage,
@@ -26,7 +26,11 @@ import {
 } from './attachments.js';
 import { BlockingBar } from './BlockingBar.js';
 import { ChatItemView, OpenTodosProvider, ToolChainView } from './blocks.js';
-import { DelegationProvider, type SubagentTranscript } from './delegation.js';
+import {
+  DelegationProvider,
+  type SubagentTranscript,
+  type TranscriptRef,
+} from './delegation.js';
 import { groupRows, openTodoIds } from './folds.js';
 import { StatusLine } from './StatusLine.js';
 import {
@@ -48,6 +52,16 @@ import { EMPTY_QUEUE, canRelease, queueReduce, type QueueEvent, type QueueState 
 const STICK_TO_BOTTOM_THRESHOLD_PX = 60;
 /** Breathing room between the last transcript item and the dock below the list. */
 const LIST_BOTTOM_GAP_PX = 8;
+/**
+ * How often the standalone subagent reader asks for its sidecar again while
+ * the run behind it is still going. Nothing pushes sidecar records at the
+ * reader — it holds one answer to one RPC — so following a live subagent is
+ * asking again, and this is the gap between asks. Close enough to the
+ * daemon's own sidecar refresh that the reader does not visibly lag the
+ * inline lane, far enough apart that a long run is not a steady stream of
+ * whole-transcript reads.
+ */
+const SUBAGENT_FOLLOW_POLL_MS = 3_000;
 
 interface LiveText {
   text: string;
@@ -100,6 +114,52 @@ export function App(): JSX.Element {
   const [transcripts, setTranscripts] = useState<Record<string, SubagentTranscript>>({});
   /** Stops the daemon refused, by taskId, so the row that asked can say so. */
   const [taskErrors, setTaskErrors] = useState<Record<string, string>>({});
+  /**
+   * The subagent shown read-only over the transcript, asked for from outside
+   * it. Undefined while nothing is being read that way.
+   */
+  const [subagentView, setSubagentView] = useState<SubagentViewRequest | undefined>(undefined);
+  /**
+   * Ask the host for one sidecar transcript and park the row on 'loading'
+   * until it answers. Both the inline subagent panels and the read-only reader
+   * come through here, so one fetch serves whichever asks second.
+   */
+  /** Mirror of the fetched transcripts, read from the host-message listener. */
+  const transcriptsRef = useRef<Record<string, SubagentTranscript>>({});
+  useEffect(() => {
+    transcriptsRef.current = transcripts;
+  }, [transcripts]);
+  const requestTranscript = useCallback((ref: TranscriptRef): void => {
+    setTranscripts((prev) =>
+      storeTranscript(prev, [ref.agentId, ref.toolUseId], { status: 'loading' }),
+    );
+    vscodeApi().postMessage({ type: 'loadSubagentTranscript', ...ref });
+  }, []);
+  /**
+   * Ask again for a transcript already on screen, without parking it back on
+   * 'loading'. The RPC reads the sidecar off disk on every call, so the only
+   * stale thing is this cache; blanking the reader to a loading line every
+   * few seconds would cost more than the staleness it announces.
+   */
+  const refreshTranscript = useCallback((ref: TranscriptRef): void => {
+    vscodeApi().postMessage({ type: 'loadSubagentTranscript', ...ref });
+  }, []);
+  /** Whether the run the reader is showing is still going. */
+  const readerFollowing =
+    subagentView !== undefined && readerTask(session?.tasks, subagentView)?.state === 'running';
+  // Following a live subagent in the reader means asking for its sidecar
+  // again on an interval: the run is nobody's runner here, so no records are
+  // pushed and the answer already on screen never grows on its own. A run
+  // that has stopped needs none of this — its transcript is final — so the
+  // polling ends with the run, and with the reader.
+  useEffect(() => {
+    if (subagentView === undefined || !readerFollowing) return undefined;
+    const ref: TranscriptRef = {};
+    if (subagentView.agentId !== undefined) ref.agentId = subagentView.agentId;
+    if (subagentView.toolUseId !== undefined) ref.toolUseId = subagentView.toolUseId;
+    const timer = setInterval(() => refreshTranscript(ref), SUBAGENT_FOLLOW_POLL_MS);
+    return () => clearInterval(timer);
+  }, [subagentView, readerFollowing, refreshTranscript]);
   // The queue machine is driven from the host-message listener and from event
   // handlers, both of which close over stale state; mirrors keep the reductions
   // reading current values.
@@ -336,12 +396,35 @@ export function App(): JSX.Element {
           break;
         case 'subagentTranscriptError':
           setTranscripts((prev) =>
-            storeTranscript(prev, [message.agentId, message.toolUseId], {
-              status: 'error',
-              message: message.message,
-            }),
+            // A refused re-read is not a reason to throw away the transcript
+            // already on screen. The reader asks again every few seconds
+            // while a run is going, and one failed ask would otherwise
+            // replace the whole conversation with an error line.
+            readTranscript(prev, message)?.status === 'ready'
+              ? prev
+              : storeTranscript(prev, [message.agentId, message.toolUseId], {
+                  status: 'error',
+                  message: message.message,
+                }),
           );
           break;
+        case 'showSubagent': {
+          const ref: SubagentViewRequest = { label: message.label };
+          if (message.agentId !== undefined) ref.agentId = message.agentId;
+          if (message.toolUseId !== undefined) ref.toolUseId = message.toolUseId;
+          setSubagentView(ref);
+          // The fetch is addressed by the identifiers alone: the label is the
+          // reader's own, and the host has no use for it.
+          const fetchRef: TranscriptRef = {};
+          if (ref.agentId !== undefined) fetchRef.agentId = ref.agentId;
+          if (ref.toolUseId !== undefined) fetchRef.toolUseId = ref.toolUseId;
+          // A transcript already read for an inline panel is the same fetch,
+          // so the reader shows it rather than asking for it again.
+          if (readTranscript(transcriptsRef.current, fetchRef)?.status !== 'ready') {
+            requestTranscript(fetchRef);
+          }
+          break;
+        }
         case 'taskStopFailed':
           setTaskErrors((prev) => ({ ...prev, [message.taskId]: message.message }));
           break;
@@ -574,7 +657,10 @@ export function App(): JSX.Element {
   return (
     <div className="app">
       <header className="header">
-        <span className={`status-dot status-${session?.status ?? 'unknown'}`} />
+        <span
+          className={`status-dot status-${session?.status ?? 'unknown'}`}
+          title={session?.statusDetail}
+        />
         <span className="title">{session?.title ?? 'Loading…'}</span>
         <SessionHeader
           session={session}
@@ -583,6 +669,15 @@ export function App(): JSX.Element {
           onShowChanges={lastChangeIndex >= 0 ? showLastChange : undefined}
         />
       </header>
+      {/* Why the session's dot went red. The daemon sets statusDetail only for
+          a failed run, so its presence is the whole condition; it has no
+          dismiss button because nothing the user does in here fixes a dead
+          runner — driving the session again is what clears it. */}
+      {session?.statusDetail !== undefined && (
+        <div className="error-banner session-error">
+          <span className="session-error-label">Session error:</span> {session.statusDetail}
+        </div>
+      )}
       {error !== undefined && (
         <div className="error-banner">
           {error}
@@ -591,7 +686,24 @@ export function App(): JSX.Element {
           </button>
         </div>
       )}
-      <div className="scroll" ref={scrollRef} onScroll={onScroll}>
+      {subagentView !== undefined && (
+        <SubagentReader
+          view={subagentView}
+          transcript={readTranscript(transcripts, subagentView)}
+          following={readerFollowing}
+          onClose={() => setSubagentView(undefined)}
+        />
+      )}
+      <div
+        className="scroll"
+        ref={scrollRef}
+        onScroll={onScroll}
+        // The reader takes the transcript's place rather than floating over
+        // it: hidden, not unmounted, so scroll position and virtualization
+        // state survive the round trip back when the reader closes.
+        style={subagentView !== undefined ? { display: 'none' } : undefined}
+        aria-hidden={subagentView !== undefined || undefined}
+      >
         {earlierCursor !== undefined && (
           <div className="load-earlier-row">
             <button className="load-earlier" disabled={loadingEarlier} onClick={onLoadEarlier}>
@@ -604,12 +716,7 @@ export function App(): JSX.Element {
             tasks: session?.tasks,
             transcripts,
             taskErrors,
-            requestTranscript: (ref) => {
-              setTranscripts((prev) =>
-                storeTranscript(prev, [ref.agentId, ref.toolUseId], { status: 'loading' }),
-              );
-              vscodeApi().postMessage({ type: 'loadSubagentTranscript', ...ref });
-            },
+            requestTranscript,
             stopTask: (taskId) => {
               // A retry starts from a clean slate: the previous refusal is no
               // longer what happened to this request.
@@ -750,6 +857,100 @@ export function App(): JSX.Element {
         />
       </div>
     </div>
+  );
+}
+
+/**
+ * One subagent the reader is showing: how the sidecar is addressed, plus the
+ * name the row that asked gave it, which is all there is to show until the
+ * transcript arrives.
+ */
+export interface SubagentViewRequest extends TranscriptRef {
+  label: string;
+}
+
+/** What the reader says about the run it is showing. */
+const READER_NOTE =
+  'Read-only: a finished subagent run, recovered from its transcript on disk.';
+/** …and what it says while that run is still going. */
+const READER_FOLLOWING_NOTE =
+  'Read-only: this subagent is still working. Its transcript refreshes as it goes.';
+const READER_CLOSE_LABEL = 'Close subagent';
+const READER_LOADING = 'Loading subagent transcript…';
+
+/**
+ * The task row for the subagent the reader is showing, under either
+ * identifier it was opened with. A row derived from a sidecar names the same
+ * agentId a runner's row would, so this finds the run whether the session is
+ * one vsagent drives or one it only watches.
+ */
+export function readerTask(
+  tasks: TaskSummary[] | undefined,
+  view: TranscriptRef,
+): TaskSummary | undefined {
+  if (tasks === undefined) return undefined;
+  return tasks.find(
+    (task) =>
+      (view.agentId !== undefined && task.taskId === view.agentId) ||
+      (view.toolUseId !== undefined && task.toolUseId === view.toolUseId),
+  );
+}
+
+/** The transcript held for a request, under either identifier it carries. */
+function readTranscript(
+  transcripts: Record<string, SubagentTranscript>,
+  ref: TranscriptRef,
+): SubagentTranscript | undefined {
+  for (const key of [ref.agentId, ref.toolUseId]) {
+    if (key === undefined || key.length === 0) continue;
+    const found = transcripts[key];
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/**
+ * A subagent read on its own, without the Agent call that spawned it. A task
+ * row for a run that is over has no item in this transcript to expand — the
+ * run may predate the session's loaded window, or belong to a session vsagent
+ * only observes — so the sidecar is shown here instead.
+ *
+ * Nothing here drives anything: there is no live handle behind a sidecar, so
+ * the view carries no Stop, no Follow, and no composer.
+ */
+function SubagentReader({
+  view,
+  transcript,
+  following,
+  onClose,
+}: {
+  view: SubagentViewRequest;
+  transcript: SubagentTranscript | undefined;
+  /** True while the run behind this transcript is still going. */
+  following: boolean;
+  onClose: () => void;
+}): JSX.Element {
+  return (
+    <section className="subagent-reader" aria-label={view.label}>
+      <header className="subagent-reader-head">
+        <span className="subagent-badge">SUB</span>
+        <span className="subagent-reader-title">{view.label}</span>
+        {following && <span className="subagent-dot va-pulse" aria-hidden="true" />}
+        <button type="button" className="subagent-reader-close" onClick={onClose}>
+          {READER_CLOSE_LABEL}
+        </button>
+      </header>
+      <p className="subagent-reader-note">{following ? READER_FOLLOWING_NOTE : READER_NOTE}</p>
+      <div className="subagent-reader-body">
+        {transcript === undefined || transcript.status === 'loading' ? (
+          <div className="subagent-reader-status">{READER_LOADING}</div>
+        ) : transcript.status === 'error' ? (
+          <div className="subagent-reader-status error">{transcript.message}</div>
+        ) : (
+          transcript.items.map((item) => <ChatItemView key={item.id} item={item} />)
+        )}
+      </div>
+    </section>
   );
 }
 

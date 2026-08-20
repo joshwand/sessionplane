@@ -2,7 +2,7 @@
 // session.updated, sessions.stopTask, and sessions.subagentTranscript
 // addressed both ways (by agentId, and by the tool call that spawned it).
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -212,6 +212,13 @@ beforeAll(async () => {
     }),
   );
   writeFileSync(join(subagentsDir, `agent-${AGENT_NO_META}.jsonl`), conversation);
+  // These sidecars record runs that are over, and the daemon reads a
+  // sidecar's own mtime to tell a finished run from one still writing. Left
+  // at whenever the fixture happened to be written they would read as work in
+  // progress, so the settled time is stated rather than assumed.
+  const settled = new Date(Date.now() - 10 * 60_000);
+  utimesSync(join(subagentsDir, `agent-${AGENT_WITH_META}.jsonl`), settled, settled);
+  utimesSync(join(subagentsDir, `agent-${AGENT_NO_META}.jsonl`), settled, settled);
 
   server = new DaemonServer({
     claudeDir: CLAUDE_DIR,
@@ -308,7 +315,7 @@ interface SubagentTranscriptResult {
 }
 
 describe('Session.tasks', () => {
-  it('is absent for a cold session, because nothing is watching to say it is empty', async () => {
+  it('derives closed rows from the sidecars on disk for a cold session', async () => {
     const client = await connect();
     const sessions = await client.call<{ sessionId: string; tasks?: TaskSummary[] }[]>(
       'sessions.list',
@@ -316,7 +323,27 @@ describe('Session.tasks', () => {
     );
     const session = sessions.find((s) => s.sessionId === SESSION);
     expect(session).toBeDefined();
-    expect(session?.tasks).toBeUndefined();
+    // Directory order is the filesystem's to choose; the rows are the claim here.
+    const tasks = [...(session?.tasks ?? [])].sort((a, b) => a.taskId.localeCompare(b.taskId));
+    expect(tasks).toEqual([
+      {
+        taskId: AGENT_WITH_META,
+        toolUseId: TOOL_USE_WITH_META,
+        kind: 'subagent',
+        label: 'map the store',
+        state: 'closed',
+        origin: 'transcript',
+        agentType: 'Explore',
+        model: 'sonnet',
+      },
+      {
+        taskId: AGENT_NO_META,
+        kind: 'subagent',
+        label: `subagent ${AGENT_NO_META.slice(0, 8)}`,
+        state: 'closed',
+        origin: 'transcript',
+      },
+    ]);
     client.close();
   });
 
@@ -324,38 +351,47 @@ describe('Session.tasks', () => {
     const client = await connect();
     await client.call('sessions.resume', { sessionId: SESSION });
     lastRunner?.emitTasks([RUNNING_TASK]);
-    const session = await waitForSession(client, (s) => (s.tasks?.length ?? 0) > 0);
-    expect(session.tasks).toEqual([RUNNING_TASK]);
+    const session = await waitForSession(client, (s) => s.tasks?.[0]?.state === 'running');
+    expect(session.tasks).toEqual([{ ...RUNNING_TASK, origin: 'runner' }]);
     client.close();
   });
 
-  it('drops the task list when the runner goes, rather than letting it go stale', async () => {
+  it('hands the rows back to the disk derivation when the runner goes', async () => {
     const client = await connect();
     await client.call('sessions.resume', { sessionId: SESSION });
     lastRunner?.emitTasks([RUNNING_TASK]);
-    await waitForSession(client, (s) => (s.tasks?.length ?? 0) > 0);
+    await waitForSession(client, (s) => s.tasks?.[0]?.state === 'running');
     await lastRunner?.stop();
-    const session = await waitForSession(client, (s) => (s.tasks?.length ?? 0) === 0);
-    expect(session.tasks ?? []).toEqual([]);
+    // The live row for the same subagent gives way to the cold one: same
+    // taskId, no metrics, and a state that claims no outcome.
+    const session = await waitForSession(client, (s) =>
+      (s.tasks ?? []).every((task) => task.state === 'closed'),
+    );
+    const task = session.tasks?.find((t) => t.taskId === TASK_ID);
+    expect(task).toMatchObject({ state: 'closed', origin: 'transcript', label: 'map the store' });
+    expect(task?.stepCount).toBeUndefined();
+    expect(task?.elapsedMs).toBeUndefined();
     client.close();
   });
 
-  it('carries no task list at all once the runner has exited, in either event order', async () => {
+  it('keeps a dead runner from putting a live list back, in either event order', async () => {
     const client = await connect();
     await client.call('sessions.resume', { sessionId: SESSION });
     const runner = lastRunner!;
     runner.emitTasks([RUNNING_TASK]);
-    await waitForSession(client, (s) => (s.tasks?.length ?? 0) > 0);
+    await waitForSession(client, (s) => s.tasks?.[0]?.state === 'running');
     // A runner can report its final, empty list after its exit was announced.
-    // A session with no runner carries no tasks field, so the late report must
-    // not put one back: nothing is watching to say the list is empty.
+    // Its list dies with it, so what a client sees afterwards is the disk
+    // derivation rather than anything the runner said.
     runner.events.onStatus('exited');
     runner.events.onTasksChanged?.([]);
     const sessions = await client.call<{ sessionId: string; tasks?: TaskSummary[] }[]>(
       'sessions.list',
       {},
     );
-    expect(sessions.find((s) => s.sessionId === SESSION)?.tasks).toBeUndefined();
+    const tasks = sessions.find((s) => s.sessionId === SESSION)?.tasks ?? [];
+    expect(tasks.length).toBe(2);
+    expect(tasks.every((task) => task.origin === 'transcript')).toBe(true);
     client.close();
   });
 });
