@@ -317,7 +317,15 @@ function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.
       <summary>
         <span className={`glyph status-${item.status}`}>{statusGlyph(item.status)}</span>
         <span className="tool-name">{item.name}</span>
-        {arg.length > 0 && <span className="tool-arg">{truncateMiddle(arg, SUMMARY_ARG_MAX)}</span>}
+        {/* The row shows a bounded middle-elided argument, so a pathological
+            50 KB command cannot become a 50 KB row. Past that bound the full
+            text is only reachable on hover, which is the one place a row
+            longer than the cap can still be read in full. */}
+        {arg.length > 0 && (
+          <span className="tool-arg" title={arg}>
+            {truncateMiddle(arg, SUMMARY_ARG_MAX)}
+          </span>
+        )}
         {hasDiff && <span className="summary-badge diff-stat">{diffStatText(diffTotals(patch))}</span>}
         {testOutcome !== undefined && (
           // The badge exists so the fold's verdict is legible closed, so it
@@ -680,7 +688,11 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
       <summary>
         <span className={`glyph status-${item.status}`}>{statusGlyph(item.status)}</span>
         <span className="subagent-badge">{SUB_BADGE}</span>
-        <span className="tool-name">{truncateMiddle(lead, SUMMARY_ARG_MAX)}</span>
+        {/* The lane's own collapsed row sits outside the panel's scroller and
+            still ellipsizes, so its full description lives on the title. */}
+        <span className="tool-name" title={lead}>
+          {truncateMiddle(lead, SUMMARY_ARG_MAX)}
+        </span>
         {running && <span className="subagent-dot va-pulse" aria-hidden="true" />}
         {metrics.length > 0 && <span className="chain-metrics">{metrics}</span>}
         <span className="agent-type">{item.agentType}</span>
@@ -792,7 +804,9 @@ export function ToolChainView({ items }: { items: ToolItem[] }): JSX.Element {
     >
       <summary>
         <span className={`glyph status-${status}`}>{statusGlyph(status)}</span>
-        <span className="tool-name">{truncateMiddle(lead, SUMMARY_ARG_MAX)}</span>
+        <span className="tool-name" title={lead}>
+          {truncateMiddle(lead, SUMMARY_ARG_MAX)}
+        </span>
         <span className="chain-metrics">{formatChainSummary(summary)}</span>
       </summary>
       <div className="tool-chain-body">
