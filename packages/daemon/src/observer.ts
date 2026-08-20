@@ -26,6 +26,34 @@ import { readAuthRequired } from './auth-status.js';
  */
 const TIMELINE_TAIL_BYTES = 256 * 1024;
 
+/**
+ * The `kind` CC records for a session someone is driving by hand. Every other
+ * kind — 'bg' is the one observed — is a process the user is not sitting in
+ * front of, and it is precisely that distinction the CLI's own resume guard
+ * turns on: it refuses `--resume` when another live session record claims the
+ * same session under a non-interactive kind. Nothing about the job's state
+ * file enters that decision, so nothing about it enters this one either.
+ */
+const INTERACTIVE_SESSION_KIND = 'interactive';
+
+/**
+ * True while a Claude Code background agent is driving this session, which is
+ * the condition under which the CLI refuses to resume it (B12).
+ *
+ * The evidence is the live session record: pid-validated against procStart, so
+ * a crashed agent stops counting the moment its process is gone. A job's
+ * state.json is deliberately not consulted — only the live process heartbeats
+ * it, so a job that died leaves the file frozen at 'working' forever, and
+ * refusing on that would wedge a session the CLI would happily resume.
+ */
+export function isBackgroundDriver(external: ExternalSessionState): boolean {
+  return (
+    external.source === 'process' &&
+    external.processKind !== undefined &&
+    external.processKind !== INTERACTIVE_SESSION_KIND
+  );
+}
+
 export interface ExternalSessionState {
   sessionId: string;
   status: SessionStatus;
@@ -33,6 +61,24 @@ export interface ExternalSessionState {
   needs?: string;
   source: 'process' | 'job';
   pid?: number;
+  /**
+   * How CC labels the process holding this session: 'interactive' for one a
+   * user is sitting in front of, 'bg' for a background agent. Only set for a
+   * 'process' entry.
+   */
+  processKind?: string;
+  /**
+   * The jobs/<short> directory name behind this session, when a job wrote one.
+   * This is the handle `claude agents` lists, so it is what a message about
+   * the background agent can name. Survives the process entry overwriting the
+   * job entry, because the message needs it exactly when both exist.
+   */
+  jobId?: string;
+  /**
+   * The job's own state word, unmapped: working | blocked | done | failed |
+   * stopped. Distinct from `status`, which collapses several of them.
+   */
+  jobState?: string;
   /** Epoch ms this session entered its current status. */
   sinceMs?: number;
 }
@@ -191,7 +237,19 @@ export class Observer {
         source: 'process',
         pid: info.pid,
       };
+      if (typeof info.kind === 'string') state.processKind = info.kind;
       if (typeof info.waitingFor === 'string') state.needs = info.waitingFor;
+      // A background agent writes both files, and this entry replaces the job
+      // entry collected a moment ago. The process record is the fresher
+      // account of what the session is doing, but the job facts are the ones
+      // that name the agent for a user, so they come across rather than being
+      // dropped on the floor.
+      const job = out.get(info.sessionId);
+      if (job?.source === 'job') {
+        if (job.jobId !== undefined) state.jobId = job.jobId;
+        if (job.jobState !== undefined) state.jobState = job.jobState;
+        if (state.needs === undefined && job.needs !== undefined) state.needs = job.needs;
+      }
       // statusUpdatedAt dates the transition and is the only field here that
       // does: updatedAt and the file's mtime both move on every rewrite, and
       // CC rewrites these files while nothing about the status has changed.
@@ -233,7 +291,8 @@ export class Observer {
       // attribute status to the session that is actually live.
       const sessionId =
         typeof job.resumeSessionId === 'string' ? job.resumeSessionId : job.sessionId;
-      const state: ExternalSessionState = { sessionId, status, source: 'job' };
+      const state: ExternalSessionState = { sessionId, status, source: 'job', jobId: entry.name };
+      if (typeof job.state === 'string') state.jobState = job.state;
       if (typeof job.needs === 'string' && job.needs.length > 0) state.needs = job.needs;
       // Not the state file's mtime: it is rewritten every few seconds with the
       // state unchanged, so it dates the last heartbeat rather than the last
@@ -426,7 +485,16 @@ function statesEqual(
       valueB === undefined ||
       valueA.status !== valueB.status ||
       valueA.needs !== valueB.needs ||
-      valueA.pid !== valueB.pid
+      valueA.pid !== valueB.pid ||
+      // Facts a client renders that the status alone does not carry: which
+      // background agent owns the session, and what its own state file calls
+      // its state ('done' and 'stopped' both read as status done). A session
+      // handed from one job to the next in the same state changes neither
+      // status nor pid, and a message naming the old job would otherwise
+      // stand.
+      valueA.processKind !== valueB.processKind ||
+      valueA.jobId !== valueB.jobId ||
+      valueA.jobState !== valueB.jobState
     ) {
       return false;
     }
