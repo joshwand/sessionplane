@@ -183,6 +183,12 @@ const PUBLISHED_CACHE_MAX = 200;
  * already the answer, and 'needs-input' and 'error' are left out because they
  * are facts about the parent that a busy child says nothing about — a session
  * parked on a permission request is still parked while its subagent works.
+ *
+ * Excluding 'error' does not on its own protect a run that failed, which is
+ * why the promotion also checks statusDetail: an error detaches the runner
+ * that reported it, and from that moment the status derived from disk is
+ * 'unknown' — in this set — while the failure is still the thing the user
+ * needs to read.
  */
 const SIDECAR_PROMOTABLE_STATUSES = new Set<SessionStatus>(['idle', 'done', 'unknown']);
 
@@ -586,6 +592,7 @@ export class DaemonServer {
       driverStatus === undefined &&
       external === undefined &&
       SIDECAR_PROMOTABLE_STATUSES.has(decorated.status) &&
+      !this.statusDetail.has(session.sessionId) &&
       this.runnerState.get(session.sessionId)?.tasks === undefined &&
       this.coldTasks.hasRunningTasks(session.sessionId)
     ) {

@@ -40,6 +40,12 @@ const GITDIR_LINE_PREFIX = 'gitdir:';
  * worktree state under `<repo>/.git/worktrees/<name>`. A submodule points at
  * `<repo>/.git/modules/<name>` instead and is a repository of its own, not a
  * second checkout of the parent, so it must not group under it.
+ *
+ * The marker is not enough on its own, because a submodule checked out inside
+ * a linked worktree nests under both: git writes it as
+ * `<repo>/.git/worktrees/<name>/modules/<sub>`, which carries the worktree
+ * marker while naming a different repository. Only a git directory that ends
+ * one segment after the marker is the worktree's own.
  */
 const GITDIR_WORKTREES_MARKER = `${sep}${GIT_ENTRY}${sep}worktrees${sep}`;
 
@@ -53,6 +59,19 @@ const GIT_SEARCH_MAX_DEPTH = 24;
 
 /** Distinct cwds whose worktree lookup is remembered. */
 const WORKTREE_CACHE_MAX = 500;
+
+/**
+ * How long a remembered lookup stands before the directory is read again.
+ *
+ * The cache exists to keep sessions.list off the filesystem, and that list
+ * runs every few seconds — so almost all of the saving is already had within
+ * a minute, and holding an answer longer only widens the window in which a
+ * wrong one can be served. The answer that goes wrong is a checkout that
+ * changed identity under a path: `git worktree remove` followed by a
+ * `git worktree add` of the same path against another repo is a thing people
+ * do with a scratch directory, and a daemon lives for days.
+ */
+export const WORKTREE_CACHE_TTL_MS = 60_000;
 
 export interface WorktreeInfo {
   name: string;
@@ -100,21 +119,31 @@ export interface WorktreeLocation {
   repoRootPath: string;
 }
 
-/**
- * Remembered lookups, keyed by cwd; null records a cwd that is not in a linked
- * worktree, which is the common answer and the one worth not paying for twice.
- *
- * A directory does not stop being a worktree of the repo it was cut from while
- * a session that ran there still exists, so nothing invalidates this. The one
- * thing it cannot see is a checkout created after a session's cwd was first
- * looked at, which means a directory that was a plain repo when the daemon
- * first saw it and was later replaced by a worktree of another repo — the
- * daemon restarts far more often than that happens.
- */
-const worktreeCache = new Map<string, WorktreeLocation | null>();
+/** One remembered lookup, with the moment it was read. */
+interface CachedLocation {
+  /** Null records a cwd that is not in a linked worktree — the common answer. */
+  location: WorktreeLocation | null;
+  readAt: number;
+}
 
-function rememberWorktree(cwd: string, location: WorktreeLocation | null): WorktreeLocation | undefined {
-  worktreeCache.set(cwd, location);
+/**
+ * Remembered lookups, keyed by cwd, each standing for WORKTREE_CACHE_TTL_MS.
+ * What it saves is the repeated filesystem walk inside one sessions.list pass
+ * and the passes right behind it; what the expiry buys back is that a
+ * directory which changed identity is not misattributed for the daemon's life.
+ */
+const worktreeCache = new Map<string, CachedLocation>();
+
+function rememberWorktree(
+  cwd: string,
+  location: WorktreeLocation | null,
+  at: number,
+): WorktreeLocation | undefined {
+  // Delete first so a refreshed entry moves to the end: the eviction below
+  // takes the oldest insertion, and an entry re-read on every list pass would
+  // otherwise keep the position it was first given.
+  worktreeCache.delete(cwd);
+  worktreeCache.set(cwd, { location, readAt: at });
   if (worktreeCache.size > WORKTREE_CACHE_MAX) {
     const oldest = worktreeCache.keys().next();
     if (oldest.done !== true) worktreeCache.delete(oldest.value);
@@ -163,6 +192,10 @@ function repoRootOfLinkedCheckout(path: string): string | undefined {
   const gitDir = isAbsolute(named) ? resolve(named) : resolve(path, named);
   const markerIndex = gitDir.indexOf(GITDIR_WORKTREES_MARKER);
   if (markerIndex <= 0) return undefined;
+  // Anything below the worktree's own directory belongs to a repository
+  // nested inside it — a submodule — rather than to the worktree.
+  const belowMarker = gitDir.slice(markerIndex + GITDIR_WORKTREES_MARKER.length);
+  if (belowMarker === '' || belowMarker.includes(sep)) return undefined;
   return gitDir.slice(0, markerIndex);
 }
 
@@ -179,14 +212,17 @@ function repoRootOfLinkedCheckout(path: string): string | undefined {
  * and the sidebar lists it as a project of its own, next to the repo it is a
  * checkout of.
  *
- * Cached per cwd, because sessions.list runs this over every session on disk.
- * The reads are one stat per directory climbed and one small file read at the
- * end, and only for a cwd that has never been asked about.
+ * Cached per cwd for WORKTREE_CACHE_TTL_MS, because sessions.list runs this
+ * over every session on disk. The reads are one stat per directory climbed
+ * and one small file read at the end, and only for a cwd whose answer has
+ * gone stale. `now` is a test seam; callers take the clock.
  */
-export function locateWorktree(cwd: string): WorktreeLocation | undefined {
+export function locateWorktree(cwd: string, now: number = Date.now()): WorktreeLocation | undefined {
   if (cwd === '') return undefined;
   const cached = worktreeCache.get(cwd);
-  if (cached !== undefined) return cached ?? undefined;
+  if (cached !== undefined && now - cached.readAt < WORKTREE_CACHE_TTL_MS) {
+    return cached.location ?? undefined;
+  }
   // A managed worktree identifies itself by path, with no git calls in this
   // hot path. worktreePath is the worktree root itself, so a cwd deeper inside
   // the worktree truncates to <repo>/.claude/worktrees/<name>.
@@ -194,16 +230,20 @@ export function locateWorktree(cwd: string): WorktreeLocation | undefined {
   if (markerIndex > 0) {
     const afterMarker = markerIndex + WORKTREES_PATH_MARKER.length;
     const worktreeName = cwd.slice(afterMarker).split(sep)[0] ?? '';
-    return rememberWorktree(cwd, {
-      repoRootPath: cwd.slice(0, markerIndex),
-      worktreePath: cwd.slice(0, afterMarker) + worktreeName,
-    });
+    return rememberWorktree(
+      cwd,
+      {
+        repoRootPath: cwd.slice(0, markerIndex),
+        worktreePath: cwd.slice(0, afterMarker) + worktreeName,
+      },
+      now,
+    );
   }
   let current = cwd;
   for (let depth = 0; depth < GIT_SEARCH_MAX_DEPTH; depth += 1) {
     const repoRootPath = repoRootOfLinkedCheckout(current);
     if (repoRootPath !== undefined) {
-      return rememberWorktree(cwd, { worktreePath: current, repoRootPath });
+      return rememberWorktree(cwd, { worktreePath: current, repoRootPath }, now);
     }
     // A `.git` directory is a main checkout, and the climb stops there: a
     // repository inside a worktree is its own repository, not part of the
@@ -213,7 +253,7 @@ export function locateWorktree(cwd: string): WorktreeLocation | undefined {
     if (parent === current) break;
     current = parent;
   }
-  return rememberWorktree(cwd, null);
+  return rememberWorktree(cwd, null, now);
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {

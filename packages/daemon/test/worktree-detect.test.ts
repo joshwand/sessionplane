@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { clearWorktreeCache, locateWorktree } from '../src/worktree.js';
+import { WORKTREE_CACHE_TTL_MS, clearWorktreeCache, locateWorktree } from '../src/worktree.js';
 
 const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-wt-detect-'));
 
@@ -24,6 +24,13 @@ const EXTERNAL = join(fixtureRoot, 'elsewhere', 'feature-x');
 const RELATIVE = join(fixtureRoot, 'relative-wt');
 /** A submodule: a `.git` file too, and not a checkout of the parent. */
 const SUBMODULE = join(REPO, 'vendor', 'lib');
+/**
+ * A submodule checked out inside a linked worktree. git scopes its git
+ * directory to the worktree that holds it — verified against git 2.51.0, which
+ * writes `<repo>/.git/worktrees/<name>/modules/<sub>` — so the path carries
+ * the worktree marker while naming a repository that is not the parent.
+ */
+const SUBMODULE_IN_WORKTREE = join(EXTERNAL, 'vendor', 'nested');
 /** A repository of its own that happens to sit inside a worktree. */
 const NESTED_REPO = join(EXTERNAL, 'fixtures', 'inner');
 
@@ -43,6 +50,13 @@ beforeAll(() => {
   // to be shorter, and it only means anything read against the checkout.
   writeGitLink(RELATIVE, join('..', 'repo', '.git', 'worktrees', 'relative-wt'));
   writeGitLink(SUBMODULE, join(REPO, '.git', 'modules', 'vendor', 'lib'));
+  mkdirSync(join(REPO, '.git', 'worktrees', 'feature-x', 'modules', 'vendor', 'nested'), {
+    recursive: true,
+  });
+  writeGitLink(
+    SUBMODULE_IN_WORKTREE,
+    join(REPO, '.git', 'worktrees', 'feature-x', 'modules', 'vendor', 'nested'),
+  );
   mkdirSync(join(NESTED_REPO, '.git'), { recursive: true });
 });
 
@@ -74,6 +88,14 @@ describe('locateWorktree', () => {
 
   it('leaves a submodule alone: its git dir is under modules, not worktrees', () => {
     expect(locateWorktree(SUBMODULE)).toBeUndefined();
+  });
+
+  // The marker alone is not enough to tell these apart: a submodule inside a
+  // worktree nests under the worktree's own git directory, so its path carries
+  // the marker while naming a different repository. Grouping it with the
+  // parent repo would file a session under a repo it is not a checkout of.
+  it('leaves a submodule inside a worktree alone, marker in its path or not', () => {
+    expect(locateWorktree(SUBMODULE_IN_WORKTREE)).toBeUndefined();
   });
 
   it('says nothing about a main checkout, whose .git is a directory', () => {
@@ -113,6 +135,30 @@ describe('locateWorktree', () => {
     clearWorktreeCache();
     expect(locateWorktree(EXTERNAL)).toBeUndefined();
     writeGitLink(EXTERNAL, join(REPO, '.git', 'worktrees', 'feature-x'));
+  });
+
+  // A scratch path people reuse — removed and re-added against another repo —
+  // is the case a permanent answer gets wrong, and a daemon runs for days.
+  it('reads the directory again once its answer has stood long enough', () => {
+    const reused = join(fixtureRoot, 'scratch');
+    writeGitLink(reused, join(REPO, '.git', 'worktrees', 'feature-x'));
+    const clock = Date.now();
+    expect(locateWorktree(reused, clock)).toEqual({
+      worktreePath: reused,
+      repoRootPath: REPO,
+    });
+    // The same path, now a checkout of somewhere else entirely.
+    const otherRepo = join(fixtureRoot, 'other-repo');
+    mkdirSync(join(otherRepo, '.git', 'worktrees', 'scratch'), { recursive: true });
+    writeGitLink(reused, join(otherRepo, '.git', 'worktrees', 'scratch'));
+    expect(locateWorktree(reused, clock + WORKTREE_CACHE_TTL_MS - 1)).toEqual({
+      worktreePath: reused,
+      repoRootPath: REPO,
+    });
+    expect(locateWorktree(reused, clock + WORKTREE_CACHE_TTL_MS)).toEqual({
+      worktreePath: reused,
+      repoRootPath: otherRepo,
+    });
   });
 
   it('ignores a .git file that names nothing', () => {

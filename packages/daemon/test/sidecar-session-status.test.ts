@@ -16,6 +16,11 @@ import { mangleProjectPath } from '@vsagent/transcript';
 import type { Session } from '@vsagent/protocol';
 
 import { DaemonServer } from '../src/server.js';
+import type {
+  Runner,
+  RunnerEvents,
+  RunnerStatus,
+} from '../src/runners/runner.js';
 
 const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-sidecar-status-'));
 const CLAUDE_DIR = join(fixtureRoot, '.claude');
@@ -23,25 +28,52 @@ const PROJECT_CWD = '/Users/test/sidecarstatus';
 const SESSION = 'a9a9a9a9-1111-2222-3333-444444444444';
 const AGENT = 'd2020202020202020';
 
+/** A second session, with no process file: nothing live reports on this one. */
+const FAILED_SESSION = 'a8a8a8a8-1111-2222-3333-444444444444';
+const FAILED_AGENT = 'd3030303030303030';
+const FAILURE = 'Error: SDK transport closed unexpectedly (code 1)';
+
 let server: DaemonServer;
 let port: number;
 let token: string;
+
+/** Reports the failure the moment it is started, then is gone, as a real one is. */
+class FailingRunner implements Runner {
+  readonly kind = 'fake';
+  status: RunnerStatus = 'starting';
+  constructor(readonly events: RunnerEvents) {}
+  async start(): Promise<void> {
+    this.status = 'error';
+    this.events.onStatus('error', FAILURE);
+  }
+  send(): void {}
+  async interrupt(): Promise<void> {}
+  async setPermissionMode(): Promise<void> {}
+  respondPermission(): boolean {
+    return false;
+  }
+  async stop(): Promise<void> {
+    this.status = 'exited';
+    this.events.onStatus('exited');
+  }
+}
 
 function line(record: Record<string, unknown>): string {
   return JSON.stringify(record);
 }
 
-beforeAll(async () => {
+/** A transcript ending on the assistant's delegation, plus a sidecar written now. */
+function writeDelegatingSession(sessionId: string, agentId: string): void {
   const projectDir = join(CLAUDE_DIR, 'projects', mangleProjectPath(PROJECT_CWD));
   mkdirSync(projectDir, { recursive: true });
   writeFileSync(
-    join(projectDir, `${SESSION}.jsonl`),
+    join(projectDir, `${sessionId}.jsonl`),
     [
       line({
         type: 'user',
         uuid: 'u1',
         parentUuid: null,
-        sessionId: SESSION,
+        sessionId,
         cwd: PROJECT_CWD,
         timestamp: '2026-08-14T00:00:00.000Z',
         message: { role: 'user', content: 'delegate it' },
@@ -50,7 +82,7 @@ beforeAll(async () => {
         type: 'assistant',
         uuid: 'a1',
         parentUuid: 'u1',
-        sessionId: SESSION,
+        sessionId,
         cwd: PROJECT_CWD,
         timestamp: '2026-08-14T00:00:01.000Z',
         message: {
@@ -58,7 +90,7 @@ beforeAll(async () => {
           content: [
             {
               type: 'tool_use',
-              id: 'toolu_sidecar_status',
+              id: `toolu_${agentId}`,
               name: 'Agent',
               input: { subagent_type: 'Explore', description: 'read the store' },
             },
@@ -67,18 +99,23 @@ beforeAll(async () => {
       }),
     ].join('\n') + '\n',
   );
-
-  // A sidecar written just now: on its own this is what promotes the session.
-  const subagentsDir = join(projectDir, SESSION, 'subagents');
+  const subagentsDir = join(projectDir, sessionId, 'subagents');
   mkdirSync(subagentsDir, { recursive: true });
-  writeFileSync(join(subagentsDir, `agent-${AGENT}.jsonl`), '');
+  writeFileSync(join(subagentsDir, `agent-${agentId}.jsonl`), '');
   writeFileSync(
-    join(subagentsDir, `agent-${AGENT}.meta.json`),
+    join(subagentsDir, `agent-${agentId}.meta.json`),
     JSON.stringify({ agentType: 'Explore', description: 'read the store' }),
   );
+}
 
-  // The live process file CC keeps for the session, saying it is idle. No
-  // procStart, so the observer validates it on PID liveness alone and this
+beforeAll(async () => {
+  // Both sessions look the same on disk: a transcript ending on a delegation,
+  // and a sidecar written just now. What differs is who else is reporting.
+  writeDelegatingSession(SESSION, AGENT);
+  writeDelegatingSession(FAILED_SESSION, FAILED_AGENT);
+
+  // The live process file CC keeps for the first session, saying it is idle.
+  // No procStart, so the observer validates it on PID liveness alone and this
   // process stands in for the CLI.
   const sessionsDir = join(CLAUDE_DIR, 'sessions');
   mkdirSync(sessionsDir, { recursive: true });
@@ -92,6 +129,7 @@ beforeAll(async () => {
     claudeStateFile: join(fixtureRoot, '.claude.json'),
     vsagentDir: join(fixtureRoot, '.vsagent'),
   });
+  server.runnerFactory = (events) => new FailingRunner(events);
   const info = await server.listen();
   port = info.port;
   token = info.token;
@@ -134,5 +172,23 @@ describe('a session whose live process reports on itself', () => {
     // the subagent, which is a different question from what the parent is
     // doing.
     expect(session?.tasks?.find((task) => task.taskId === AGENT)?.state).toBe('running');
+  });
+});
+
+// An error detaches the runner that reported it, and from then on the status
+// derived from disk is 'unknown' — one of the three the sidecar is allowed to
+// speak over. So excluding 'error' from that set does nothing on its own here:
+// the run that failed would come back as 'running' for the rest of the
+// freshness window, wearing the error text it still carries.
+describe('a session whose last run under this daemon failed', () => {
+  it('keeps saying so while a sidecar from the failed run is still warm', async () => {
+    await call('sessions.resume', { sessionId: FAILED_SESSION });
+    const listed = await call<Session[]>('sessions.list');
+    const session = listed.find((s) => s.sessionId === FAILED_SESSION);
+    expect(session?.statusDetail).toBe(FAILURE);
+    expect(session?.status).not.toBe('running');
+    // The row underneath still reports the subagent, which is a fact about the
+    // sidecar rather than about the run that failed.
+    expect(session?.tasks?.find((task) => task.taskId === FAILED_AGENT)?.state).toBe('running');
   });
 });
