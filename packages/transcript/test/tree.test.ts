@@ -211,6 +211,59 @@ describe('buildTree / activeChain', () => {
     expect(activeChain(tree).map((r) => r.line.uuid)).toEqual(['u1', 'a1', 'cb', 'sum', 'a2']);
   });
 
+  it('keeps the marker when the last record is on a separate root', () => {
+    const lines = parseLines(
+      jsonl([
+        { type: 'user', uuid: 'r1', parentUuid: null },
+        { type: 'assistant', uuid: 'r1a', parentUuid: 'r1' },
+        { type: 'last-prompt', leafUuid: 'r1a', sessionId: 's' },
+        { type: 'user', uuid: 'r2', parentUuid: null },
+      ]),
+    );
+    const tree = buildTree(lines);
+    expect(tree.lastRecordUuid).toBe('r2');
+    expect(activeLeaf(tree)).toBe('r1a');
+  });
+
+  it('resolves the leaf without hanging on a self-parenting last record', () => {
+    const lines = parseLines(
+      jsonl([
+        { type: 'user', uuid: 'u1', parentUuid: null },
+        { type: 'user', uuid: 'loop', parentUuid: 'loop' },
+        { type: 'last-prompt', leafUuid: 'u1', sessionId: 's' },
+      ]),
+    );
+    const tree = buildTree(lines);
+    expect(activeLeaf(tree)).toBe('u1');
+  });
+
+  it('resolves the leaf without hanging when a cycle excludes the marked leaf', () => {
+    const lines = parseLines(
+      jsonl([
+        { type: 'user', uuid: 'u1', parentUuid: null },
+        { type: 'user', uuid: 'x', parentUuid: 'y' },
+        { type: 'user', uuid: 'y', parentUuid: 'x' },
+        { type: 'last-prompt', leafUuid: 'u1', sessionId: 's' },
+      ]),
+    );
+    const tree = buildTree(lines);
+    expect(tree.lastRecordUuid).toBe('y');
+    // The walk up from 'y' never reaches 'u1', so the marker stands.
+    expect(activeLeaf(tree)).toBe('u1');
+  });
+
+  it('resolves the leaf without hanging when a cycle passes through the marked leaf', () => {
+    const lines = parseLines(
+      jsonl([
+        { type: 'user', uuid: 'x', parentUuid: 'y' },
+        { type: 'user', uuid: 'y', parentUuid: 'x' },
+        { type: 'last-prompt', leafUuid: 'x', sessionId: 's' },
+      ]),
+    );
+    const tree = buildTree(lines);
+    expect(activeLeaf(tree)).toBe('y');
+  });
+
   it('survives a parent cycle without hanging', () => {
     const lines = parseLines(
       jsonl([
