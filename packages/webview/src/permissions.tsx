@@ -4,6 +4,14 @@
 
 import { useState } from 'react';
 
+import {
+  ASK_USER_QUESTION_ANSWER_SEPARATOR,
+  ASK_USER_QUESTION_TOOL,
+  askUserQuestionInput,
+  parseAskUserQuestion,
+  type AskUserQuestion,
+} from '@vsagent/protocol';
+
 import { vscodeApi } from './bridge.js';
 import { Markdown } from './markdown.js';
 
@@ -13,15 +21,8 @@ export interface PermissionRequestState {
   input: unknown;
 }
 
-/** Tools with dedicated cards. */
-const ASK_USER_QUESTION_TOOL = 'AskUserQuestion';
+/** Tools with dedicated cards. AskUserQuestion's name comes from the protocol. */
 const EXIT_PLAN_MODE_TOOL = 'ExitPlanMode';
-
-/**
- * The SDK's AskUserQuestion input carries `answers` as question text -> answer
- * string, with multi-select answers comma-separated (sdk-tools.d.ts).
- */
-const MULTI_SELECT_ANSWER_SEPARATOR = ', ';
 
 const PLAN_REJECTED_MESSAGE = 'User rejected the plan. Stay in plan mode and revise it based on their feedback.';
 const QUESTION_DECLINED_MESSAGE = 'User declined to answer the question.';
@@ -82,53 +83,19 @@ function GenericPermissionCard({ request }: { request: PermissionRequestState })
   );
 }
 
-interface AskOption {
-  label: string;
-  description?: string;
-}
-
-interface AskQuestion {
-  question: string;
-  header: string;
-  options: AskOption[];
-  multiSelect: boolean;
-}
-
-/** Validates the AskUserQuestion input off the wire; undefined falls back to the generic card. */
-export function parseQuestions(input: unknown): AskQuestion[] | undefined {
-  if (typeof input !== 'object' || input === null) return undefined;
-  const raw = (input as { questions?: unknown }).questions;
-  if (!Array.isArray(raw) || raw.length === 0) return undefined;
-  const questions: AskQuestion[] = [];
-  for (const entry of raw) {
-    if (typeof entry !== 'object' || entry === null) return undefined;
-    const q = entry as Record<string, unknown>;
-    if (typeof q['question'] !== 'string' || !Array.isArray(q['options'])) return undefined;
-    const options: AskOption[] = [];
-    for (const rawOption of q['options']) {
-      if (typeof rawOption !== 'object' || rawOption === null) return undefined;
-      const o = rawOption as Record<string, unknown>;
-      if (typeof o['label'] !== 'string') return undefined;
-      const option: AskOption = { label: o['label'] };
-      if (typeof o['description'] === 'string') option.description = o['description'];
-      options.push(option);
-    }
-    questions.push({
-      question: q['question'],
-      header: typeof q['header'] === 'string' ? q['header'] : '',
-      options,
-      multiSelect: q['multiSelect'] === true,
-    });
-  }
-  return questions;
-}
+/**
+ * The wire shape and its parser live in @vsagent/protocol: the extension's
+ * notification path answers the same tool call, and one parser keeps the two
+ * from drifting. Re-exported under the name this webview's callers already use.
+ */
+export const parseQuestions = parseAskUserQuestion;
 
 function AskUserQuestionCard({
   request,
   questions,
 }: {
   request: PermissionRequestState;
-  questions: AskQuestion[];
+  questions: AskUserQuestion[];
 }): JSX.Element {
   // Per-question selection state: chosen option labels, whether the free-text
   // "Other" entry is active, and its text.
@@ -170,18 +137,19 @@ function AskUserQuestionCard({
       if (question.multiSelect) parts.push(free);
       else return free;
     }
-    return parts.join(MULTI_SELECT_ANSWER_SEPARATOR);
+    return parts.join(ASK_USER_QUESTION_ANSWER_SEPARATOR);
   };
 
   const complete = questions.every((_, qi) => answerFor(qi).length > 0);
 
   const submit = (): void => {
-    const answers: Record<string, string> = {};
-    questions.forEach((question, qi) => {
-      answers[question.question] = answerFor(qi);
+    respond(request.requestId, 'allow', {
+      updatedInput: askUserQuestionInput(
+        request.input,
+        questions,
+        questions.map((_, qi) => answerFor(qi)),
+      ),
     });
-    const base = typeof request.input === 'object' && request.input !== null ? request.input : {};
-    respond(request.requestId, 'allow', { updatedInput: { ...base, answers } });
   };
 
   return (

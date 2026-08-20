@@ -10,7 +10,6 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
   agentIdFromToolResult,
   ChainReducer,
-  DEFAULT_SIDECAR_MAX_BYTES,
   DEFAULT_WINDOW_MAX_BYTES,
   isRecordLine,
   isTurnStart,
@@ -48,7 +47,7 @@ import { AttachmentError, validateAttachments, type ValidatedAttachments } from 
 import { SessionService } from './sessions.js';
 import { buildActivity, type ActivityInput } from './activity.js';
 import { ColdTaskCache } from './cold-tasks.js';
-import { envInt, SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
+import { SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
 import { CodexFeed } from './codex-feed.js';
 import type { CodexCatalog } from './codex-catalog.js';
 import { listCommands } from './commands.js';
@@ -82,6 +81,7 @@ import type {
   RunnerStatus,
 } from './runners/runner.js';
 import type { DaemonEnv } from './env.js';
+import { envInt, resolveSidecarMaxBytes } from './env.js';
 
 export interface DaemonServerInfo {
   port: number;
@@ -1269,7 +1269,7 @@ export class DaemonServer {
     const liveFeed = this.feeds.get(params.sessionId);
     const subagents =
       (liveFeed instanceof SessionFeed ? liveFeed.subagentsCache : undefined) ??
-      (await loadSubagents(session.transcriptPath));
+      (await loadSubagents(session.transcriptPath, { maxBytes: resolveSidecarMaxBytes() }));
     // Namespaced fallback ids: each page has its own reducer, and without a
     // namespace uuid-less records on different pages would mint colliding ids.
     const reducer = new ChainReducer({ subagents, idNamespace: String(snapped.startOffset) });
@@ -1496,7 +1496,7 @@ export class DaemonServer {
     // reduction crosses this socket in one response. A truncated read leads
     // with a system item saying so, which is what tells a client it is looking
     // at the end of a conversation rather than all of it.
-    const maxBytes = envInt('VSAGENT_SIDECAR_MAX_BYTES') ?? DEFAULT_SIDECAR_MAX_BYTES;
+    const maxBytes = resolveSidecarMaxBytes();
     const { items, startedAt } = await loadSidecarChain(ref, { maxBytes });
     const result: RpcRequestMap['sessions.subagentTranscript']['result'] = {
       agentId: ref.agentId,
