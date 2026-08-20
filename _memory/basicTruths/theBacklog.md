@@ -8,28 +8,26 @@ When Alex says to record something for later, record it and stop — the point o
 
 New raw items land here per the recording rule above; sequencing them moves them into Next up.
 
-- feat: SEARCH! WE NEED TO BE ABLE TO SEARCH ALL SESSION TRANSCRIPTS. 
-- bug (from B17 review 2026-08-18): the subagentTranscript RPC honors the `VSAGENT_SIDECAR_MAX_BYTES` env override but `feed.ts` does not — with the override set, lane content and reader content read different windows.
-- cleanup (from B15 review 2026-08-18): `packages/webview/src/permissions.tsx` keeps its own duplicate `parseQuestions` and separator constant; switch it to the `packages/protocol` ask-user-question exports before they drift.
+- B43. feat: SEARCH! WE NEED TO BE ABLE TO SEARCH ALL SESSION TRANSCRIPTS. 
+- B44. bug (from B17 review 2026-08-18): the subagentTranscript RPC honors the `VSAGENT_SIDECAR_MAX_BYTES` env override but `feed.ts` does not — with the override set, lane content and reader content read different windows.
+- B45. cleanup (from B15 review 2026-08-18): `packages/webview/src/permissions.tsx` keeps its own duplicate `parseQuestions` and separator constant; switch it to the `packages/protocol` ask-user-question exports before they drift.
+- B46. :ux: in subagent rows in session view and sidebar, need to see token usage prominently
+- B47. :bug: running subagents not shown in sidebar--only ended subagents visible. Expected already fixed by the 2026-08-19 merges — B17's `'running'` promotion of fresh sidecars (f70a276) plus B30's session-status promotion (7f6e218) target exactly this liveness hole; close after Alex's live check rather than building anything.
 
-- :enh: start new session in existing worktree
-
-- :bug: we should not remove the prompt from the composer until the message has been successfully sent to the agent. when sending a message to a session fails, the composer needs to retain the state.
-- :ux: in subagent rows in session view and sidebar, need to see token usage prominently
-- :bug: running subagents not shown in sidebar--only ended subagents visible
+Folded into existing entries during the 2026-08-19 tidy, not renumbered: "start new session in existing worktree" is B14's remaining picker half (see Brief B); "composer must retain the prompt when a send fails" is the bug half of B39 (see Later).
 
 
 ## Next up (sequenced with Alex 2026-08-17)
 
-At a glance — four independent lanes plus two design passes, each lane internally ordered. Cross-lane order is not decided; B18 and B13 depend on no design pass and can start anytime. Nothing below has been started.
+At a glance, updated 2026-08-19 after the parallel build-out: every sequenced lane is built and merged except the tail below. What actually remains to build, in no decided cross-lane order: B12 (bg-job resume refusal, daemon) → B25 (slow status, characterize with B13's log), Brief C (sidebar visual legibility: B32 B33 B34 B35, spec amendment first), B24 (lane horizontal scroll), B14's picker UI, and DP2 (needs Alex, delivers B26). B22 is the acceptance test over the finished subagent-visibility lane. The gate on everything already merged is Alex's live-check pass in the EDH (list in currentTaskState.md and the DONE entries below).
 
 | Lane | Order |
 |---|---|
-| Design passes | DP1 state-refresh DONE 2026-08-17 (design + decisions in `../knowledgeBase/designs/state-refresh.md`; briefs DP1-a/b/c ready to build) · DP2 editor lifetime (delivers B26 force-background) |
-| Subagent visibility (ungated: DP1 done) | DP1-a DONE → DP1-b DONE 2026-08-18 (closes B11 + B23, pending live check) → B17 DONE 2026-08-18 (merge f70a276) → B16 DONE 2026-08-19 (merge 772a435); B24 rides along; B22 = acceptance test; DP1-c DONE 2026-08-18 (closes B4; B6 pending live check) |
+| Design passes | DP1 state-refresh DONE 2026-08-17 (design + decisions in `../knowledgeBase/designs/state-refresh.md`) · DP2 editor lifetime (delivers B26 force-background) — NOT started, needs Alex |
+| Subagent visibility | DP1-a DONE → DP1-b DONE 2026-08-18 (closes B11 + B23, pending live check) → B17 DONE 2026-08-18 (merge f70a276) → B16 DONE 2026-08-19 (merge 772a435); DP1-c DONE 2026-08-18 (closes B4; B6 pending live check). Remaining: B24 rides the next lane-UI brief; B22 = acceptance test |
 | Daemon | B13 DONE 2026-08-18 (merge 55c079a) → B12 → B25 |
 | Sidebar polish | Brief A DONE 2026-08-18 (merge 2c3ad26) + statusDetail tooltip/flake fix (merge bd380c2) → Brief B DONE 2026-08-19 (merge 7f6e218) → Brief C (B32 B33 B34 B35) |
-| Quick wins | B18 DONE 2026-08-18 (merges 57097e0, 9a6909a) → B15 DONE 2026-08-18 (merge 36268df; wiring merged dfc8c0d) |
+| Quick wins | B18 DONE 2026-08-18 (merges 57097e0, 9a6909a) → B15 DONE 2026-08-18 (merge 36268df; wiring dfc8c0d; Open Chat pinned as a tested contract b6af9fe) |
 
 Full entries below, in queue order.
 
@@ -87,7 +85,7 @@ Brief B — status correctness:
 
 - B31 (+B14). FIXED 2026-08-19 (aafa521 + review fixes a1c67c1, merge 7f6e218). Root cause: `SessionService.toSession` recognized only the `<repo>/.claude/worktrees/<name>` path convention. Fix: `locateWorktree()` keeps the convention as first answer, else reads the `.git` FILE a linked checkout carries and takes the repo root from its `.git/worktrees/<name>` gitdir (no git subprocess; submodule-inside-worktree excluded — gitdir must end one segment after the marker; 60s lookup-cache TTL). Used by both `toSession` and `sessions.create` so grouping is identical before/after the transcript appears (B14's core). No protocol change (`repoRootPath` existed). Remaining, recorded not built: a picker offering existing worktrees for new sessions (B14 UI half); `projects.list` still shows an existing worktree as its own row in the quick pick (pre-existing, also true of managed worktrees; fix lives in transcript `groupByProject`). Known limitations in code: `--separate-git-dir` undetected; symlinked repo paths may not string-match. Original: detect worktree-dir sessions, group with parent; B14 bundled.
 
-- B14. bug: need to be able to create new session in existing subtree. right now i have to manually specify the worktree dir, but vsagent doesn't recognize it as a subtree and it adds the subtree as a new project root. Per the 2026-08-17 sequencing, bundled with B31 (worktree-dir detection, same mechanism), not a standalone fix.
+- B14. bug: need to be able to create new session in existing subtree. right now i have to manually specify the worktree dir, but vsagent doesn't recognize it as a subtree and it adds the subtree as a new project root. Per the 2026-08-17 sequencing, bundled with B31 (worktree-dir detection, same mechanism), not a standalone fix. Detection half FIXED with B31 2026-08-19 (merge 7f6e218); what remains is the picker UI offering existing worktrees for new sessions — the 2026-08-19 triage note "start new session in existing worktree" is this same remaining half, folded here rather than renumbered.
 
 Brief C — visual legibility (amend `sidebar-visual-spec.md` first, then code):
 
@@ -110,7 +108,7 @@ Brief C — visual legibility (amend `sidebar-visual-spec.md` first, then code):
 - B38. DONE 2026-08-19 (b7b6665, merge c5e5892; adversarially reviewed by Sonnet at Alex's request, no blockers): "Today" added as a fourth mutually exclusive scope chip (Active, Today, This workspace, All) in the webview sidebar — `matchesScope`/`scopeChips` take an injected `now`, the filter is same-local-calendar-day over `Session.lastActivityAt`, and it rides the existing scope persistence/QuickPick/empty-state paths; no protocol or daemon changes. Malformed and future-day timestamps are excluded, with tests. Known bounded staleness: the set rolls over within the existing 60s clock tick after midnight, chips and list together. Live check owed: eyeball the fourth chip in the EDH. The slider idea from the original entry was not built. Original entry: :enh: :ux: hide older sessions ("today" pill; and/or a slider?)
 - B36. enh: per-session read/unread status owned by vsagent — the real fix behind B35's complaint. Kept separate from B37/B38 per Alex 2026-08-17 rather than scoped as one per-session-state feature.
 - B37. :enh: archive sessions
-- B39. :enh: :ux: up arrow to get to earlier prompts (need local state saved immediately, before dispatchiung to agent, in case of agent send failure - we lose the prompt when that happens). Composer item, not sidebar.
+- B39. :enh: :ux: composer: up arrow to get to earlier prompts (need local state saved immediately, before dispatchiung to agent, in case of agent send failure - we lose the prompt when that happens). Same as B5? The 2026-08-19 triage note "do not remove the prompt from the composer until the message has been successfully sent; a failed send must retain composer state" is the bug half of this item, folded here rather than renumbered — it is the concrete failure the parenthetical describes, and arguably worth fixing before the history feature.
 - B40. enh: edit queued message. Composer item.
 - B41. need to be able to explicitly send messages to subagents to be inserted before next turn (this is an enhancement, not core)
 - B42. enh: ability to edit plan in vscode
@@ -202,6 +200,8 @@ Detached lane, deferred here per Alex (2026-08-10):
 
 ## Recent changes
 
+- 2026-08-19 (merge b6af9fe, wt-toastchat): Open Chat pinned as a tested contract on every question-toast path. No behavior change — `planQuestion` already appended `routeToChat()` on every code path (unparseable input, over-cap options, multi-select, multi-question, colliding/oversized labels, normal inline) — a parameterized test in `permission-notification.test.ts` now fails if any future change drops it. B15 family.
+- 2026-08-19 backlog tidy: triage items numbered B43-B47; "start new session in existing worktree" folded into B14, composer-retains-prompt-on-failed-send folded into B39; B47 (running subagents missing from sidebar) recorded as expected-fixed by B17+B30 pending live check; at-a-glance table refreshed to show the remaining build queue.
 
 - FIXED 2026-08-18 (merge 4dd4aab; `effectiveParentUuid` in tree.ts falls back to `logicalParentUuid`; hand-written compact-boundary fixture since the scrubbed one can't show the bug; reviewed, no blockers): bug: history before a /compact is missing from the session viewer (Alex observed 2026-08-18). Diagnosed same day: Claude Code writes the compaction as a `system` record with `subtype: "compact_boundary"`, `parentUuid: null`, and the pre-compaction leaf carried in `logicalParentUuid`; the summary user record then chains from the boundary. `raw.ts` already parses `logicalParentUuid`, but `tree.ts`'s `chainToRoot`/`activeLeaf` walk `parentUuid` only, so the active chain starts at the boundary and every earlier record becomes an unreachable root. Fix direction: follow `logicalParentUuid` when `parentUuid` is null (at minimum for compact_boundary records) so the chain continues through the boundary. Verified against real transcript 8700cc1b (boundary at line 456 of 488; ~455 records dropped).
 
