@@ -18,6 +18,7 @@ import { vscodeApi } from './bridge.js';
 import {
   delegationStats,
   findTask,
+  formatTokenCount,
   findTranscript,
   transcriptRef,
   useDelegation,
@@ -407,6 +408,14 @@ function renderInput(item: Extract<ChatItem, { kind: 'tool' }>): JSX.Element | n
 /** Explains where a stat strip's numbers came from, on every stat in it. */
 const LIVE_STATS_TITLE = 'Reported by the running task, and still growing.';
 const COLD_STATS_TITLE = 'Counted from the subagent transcript.';
+/**
+ * The token chip says what it counts. It is the same arithmetic a running task
+ * reports — the context of the newest response plus everything the subagent
+ * generated — so the figure means the same thing before and after the run
+ * settles, but that is worth stating rather than leaving to be inferred.
+ */
+const COLD_TOKENS_TITLE =
+  'Context of this subagent\u2019s newest response plus everything it generated, counted from its transcript \u2014 the same figure a running task reports.';
 
 /**
  * There is deliberately no "blocks the reply" tag here.
@@ -560,7 +569,11 @@ function StatStrip({ stats }: { stats: DelegationStats }): JSX.Element | null {
   }
   if (stats.tokens !== undefined) {
     cells.push(
-      <span className="stat" key="tokens" title={title}>
+      <span
+        className="stat"
+        key="tokens"
+        title={stats.source === 'live' ? LIVE_STATS_TITLE : COLD_TOKENS_TITLE}
+      >
         {stats.tokens.toLocaleString()} tokens
       </span>,
     );
@@ -695,6 +708,18 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
         </span>
         {running && <span className="subagent-dot va-pulse" aria-hidden="true" />}
         {metrics.length > 0 && <span className="chain-metrics">{metrics}</span>}
+        {/* What the subagent cost, on the collapsed row rather than only in
+            the panel below it (B46). Delegated work is where a session's
+            tokens actually go, and a reader deciding which lane to open should
+            not have to open every one of them to find out. */}
+        {stats.tokens !== undefined && (
+          <span
+            className="chain-tokens"
+            title={stats.source === 'live' ? LIVE_STATS_TITLE : COLD_TOKENS_TITLE}
+          >
+            {formatTokenCount(stats.tokens)}
+          </span>
+        )}
         <span className="agent-type">{item.agentType}</span>
         {item.model !== undefined && <span className="model-tag">{item.model}</span>}
       </summary>

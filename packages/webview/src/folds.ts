@@ -8,7 +8,7 @@
 // reinvented here — `formatChainSummary` from the protocol package owns that,
 // so a folded tool run and a folded subagent read identically.
 
-import { TODO_WRITE_TOOL, type ChainSummary, type ChatItem } from '@vsagent/protocol';
+import { TODO_WRITE_TOOL, chainTokens, type ChainSummary, type ChatItem } from '@vsagent/protocol';
 
 export type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 
@@ -165,6 +165,11 @@ export function summarizeItems(items: readonly ChatItem[]): ChainSummary {
     summary.elapsedMs = latest - earliest;
   }
   if (files.size > 0) summary.filesTouched = files.size;
+  // Token cost comes from the shared counter in the protocol package rather
+  // than a second implementation here, because this rollup and the transcript
+  // package's have to produce the same number for the same items.
+  const tokens = chainTokens(items);
+  if (tokens !== undefined) summary.tokens = tokens;
   return summary;
 }
 

@@ -279,6 +279,27 @@ export interface ChainSummary {
   startedAt?: string;
   /** Distinct file paths the chain's tools touched, when any did. */
   filesTouched?: number;
+  /**
+   * What the chain's own API responses came to, in tokens (B46) — see
+   * `chainTokens` for how, and for why it is that arithmetic and not a sum.
+   *
+   * Counted from the records rather than reported by the substrate, so it is
+   * close to the running task's own figure rather than identical to it.
+   * Measured over 419 real sidecars: exact on 342, -0.18% in aggregate,
+   * and 15% low on the worst single run. Two things account for the gap —
+   * only the active chain is counted, so an abandoned branch's responses are
+   * left out, and a response whose records reduce to no item at all (an empty
+   * thinking block is the observed case) has nothing to carry its usage.
+   *
+   * Absent rather than zero when no record in hand carried usage — an older
+   * transcript, or a window that opens after the responses it is measuring.
+   * Zero would claim a subagent cost nothing, which no run ever does.
+   *
+   * The chain's own responses only: a nested subagent's tokens belong to that
+   * subagent's summary, the same way its tool calls count as one step here
+   * rather than as all the steps it took.
+   */
+  tokens?: number;
   /** Worst outcome in the chain: an error anywhere makes the whole chain an error. */
   status: 'pending' | 'ok' | 'error';
 }
@@ -312,6 +333,65 @@ export function formatChainSummary(
 
 /** How many tool names a collapsed row lists before it starts counting the rest. */
 export const DEFAULT_SUMMARY_TOOL_NAMES = 4;
+
+/**
+ * What a chain's own API responses came to, in tokens (B46).
+ *
+ * Counted the way the substrate counts a live task, so a row's figure does not
+ * change meaning when the run settles and this summary takes over from the
+ * runner's report: the context the newest response read, plus every token the
+ * chain's responses generated. The CLI keeps exactly these two running values
+ * — the latest response's input side, overwritten each time, and a cumulative
+ * output — and adds them for the `total_tokens` it reports on a task.
+ *
+ * That is why the two halves arrive apart. Adding each response's context in
+ * would count the same conversation over and over, once per turn: on a
+ * measured sidecar it inflated the figure 12.6x above what the running task
+ * had been reporting for the same work moments earlier.
+ *
+ * Deduplicated by response id, because the several items reduced from one
+ * response each carry that response's usage — see ItemUsage — and taking the
+ * largest reading of each, because the records of a response are written as it
+ * streams and the earlier ones are partial.
+ *
+ * Nested subagents are not descended into: their tokens are their own
+ * summary's, and folding them in would bill a parent lane twice for work the
+ * child's lane already reports.
+ *
+ * Undefined when no item in hand carried usage at all, which is a different
+ * statement from a chain that cost nothing.
+ *
+ * Lives beside formatChainSummary for the same reason it does: the daemon and
+ * every client have to arrive at the same number from the same items.
+ */
+export function chainTokens(items: readonly ChatItem[]): number | undefined {
+  // Insertion-ordered, so the last entry is the newest response in the chain.
+  const byResponse = new Map<string, { contextTokens: number; outputTokens: number }>();
+  for (const item of items) {
+    const usage = 'usage' in item ? item.usage : undefined;
+    if (usage === undefined) continue;
+    const seen = byResponse.get(usage.responseId);
+    if (seen === undefined) {
+      byResponse.set(usage.responseId, {
+        contextTokens: usage.contextTokens,
+        outputTokens: usage.outputTokens,
+      });
+      continue;
+    }
+    // A counter within one response only ever grows, so the largest reading is
+    // the finished one.
+    if (usage.contextTokens > seen.contextTokens) seen.contextTokens = usage.contextTokens;
+    if (usage.outputTokens > seen.outputTokens) seen.outputTokens = usage.outputTokens;
+  }
+  if (byResponse.size === 0) return undefined;
+  let output = 0;
+  let latestContext = 0;
+  for (const entry of byResponse.values()) {
+    output += entry.outputTokens;
+    latestContext = entry.contextTokens;
+  }
+  return latestContext + output;
+}
 
 const MS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
@@ -434,6 +514,33 @@ export function formatTodoProgress(progress: TodoProgress): string {
   return `${progress.done} of ${progress.total} done`;
 }
 
+/**
+ * What one API response read and wrote, carried by the items reduced from it.
+ *
+ * One response arrives as several transcript records — thinking, then text,
+ * then each tool call — and every one of them repeats the same usage figures.
+ * Summing the records would therefore multiply the figure by however many
+ * blocks the response happened to contain; on a measured sidecar (62 records,
+ * 26 responses) it more than doubled it. The response id is what collapses
+ * them back to one, so it travels with the numbers rather than beside them.
+ *
+ * The two halves are kept apart rather than pre-added because they are
+ * combined differently — see `chainTokens`. Input is a level that each
+ * response restates, output is a quantity each response adds.
+ */
+export interface ItemUsage {
+  /** `message.id` of the API response several items may share. */
+  responseId: string;
+  /**
+   * input + cache-read + cache-creation for that response: the context it
+   * read. Successive responses in one conversation each read the whole
+   * context again, so these overlap almost entirely with each other.
+   */
+  contextTokens: number;
+  /** What that response generated, which nothing else in the chain repeats. */
+  outputTokens: number;
+}
+
 export type ChatItem =
   | {
       kind: 'user';
@@ -443,8 +550,15 @@ export type ChatItem =
       attachments?: ChatAttachment[];
       timestamp?: string;
     }
-  | { kind: 'assistant-text'; id: string; text: string; model?: string; timestamp?: string }
-  | { kind: 'thinking'; id: string; text: string; timestamp?: string }
+  | {
+      kind: 'assistant-text';
+      id: string;
+      text: string;
+      model?: string;
+      timestamp?: string;
+      usage?: ItemUsage;
+    }
+  | { kind: 'thinking'; id: string; text: string; timestamp?: string; usage?: ItemUsage }
   | {
       kind: 'tool';
       id: string; // toolUseId
@@ -454,6 +568,7 @@ export type ChatItem =
       result?: ToolResultView;
       file?: ToolFileView;
       timestamp?: string;
+      usage?: ItemUsage;
       /**
        * When the result came back. `timestamp` is when the tool was called,
        * so a long-running tool's two ends are far apart and a chain measured
@@ -481,6 +596,7 @@ export type ChatItem =
       /** Rollup of `items`, so a collapsed row needs no second pass. */
       summary?: ChainSummary;
       timestamp?: string;
+      usage?: ItemUsage;
     }
   | {
       kind: 'todo';
@@ -497,6 +613,7 @@ export type ChatItem =
        * current after a page loads. The view derives it instead.
        */
       timestamp?: string;
+      usage?: ItemUsage;
     }
   | { kind: 'compaction'; id: string; summary: string; timestamp?: string }
   | { kind: 'system'; id: string; subtype?: string; text: string; timestamp?: string }

@@ -1478,6 +1478,19 @@ pre.stderr { color: var(--va-error); }
   flex: none;
 }
 
+/* What the subagent cost, on the collapsed lane row (B46). It carries the
+   lane's own blue rather than the muted grey of the metrics beside it, so the
+   figure reads as the row's headline number instead of as more tail text. */
+.chain-tokens {
+  flex: none;
+  font: var(--va-font-mono-small);
+  font-weight: 600;
+  color: var(--va-delegated-label);
+  background: var(--va-delegated-badge-bg);
+  border-radius: var(--va-radius-badge);
+  padding: 3px 5px;
+}
+
 /* The delegated lane (D7/D9): a blue wash over the base surface. The wash is
    drawn on the fold's own header and panel rather than on the item, because the
    item carries the gap the virtualizer measures below a turn and a background
