@@ -567,12 +567,38 @@ describe('the subagent chip’s elapsed time', () => {
     expect(metrics(container)).toBe('4 steps · 2m · grep');
   });
 
-  it('treats an unfinished Agent call with no task row as live', () => {
+  it('treats a recently written Agent call with no task row as live', () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
     const { container } = render(<App />);
     dispatch({ type: 'snapshot', session, items: [lane('pending')] });
     expect(metrics(container)).toBe('4 steps · 10m · grep');
+  });
+
+  it('does not count the days since an abandoned Agent call', () => {
+    // A subagent's status is the spawning call's status, so a call whose
+    // parent died mid-flight stays pending forever. With no task row to settle
+    // it, an ungated ticker would present a week-old corpse as hard at work.
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse(STARTED_AT) + 7 * 24 * 60 * 60_000);
+    const { container } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [lane('pending')] });
+    expect(metrics(container)).toBe('4 steps · 2m · grep');
+
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(metrics(container)).toBe('4 steps · 2m · grep');
+  });
+
+  it('still ticks an abandoned-looking lane a running task row vouches for', () => {
+    // The staleness gate applies only where nothing else speaks for the lane.
+    // A task row saying 'running' is authoritative and outranks the records.
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse(STARTED_AT) + 7 * 24 * 60 * 60_000);
+    const { container } = render(<App />);
+    dispatch({ type: 'snapshot', session: runningSession('running'), items: [lane('pending')] });
+    expect(metrics(container)).toBe('4 steps · 168h · grep');
   });
 
   it('leaves the record span alone when the chain never said when it began', () => {

@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import {
   formatChainSummary,
   formatDuration,
+  type ChainSummary,
   type ChatAttachment,
   type ChatItem,
   type ToolResultView,
@@ -467,6 +468,40 @@ const CANCEL_TITLE = 'Stop this subagent. The rest of the turn keeps running.';
 const SUBAGENT_ELAPSED_TICK_MS = 1000;
 
 /**
+ * How long after its newest record a lane with no task row is still presumed
+ * to be working.
+ *
+ * A subagent item's status is the spawning Agent call's status, so a call that
+ * never received its tool_result — a parent killed mid-call — reads as pending
+ * for the rest of the transcript's life. Nothing else vouches for such a lane:
+ * the task row that would normally settle it is exactly what is missing. Left
+ * ungated it would be presumed live forever, and a transcript opened a week
+ * later would show its chip counting up through the days since.
+ *
+ * The bound only has to tell work happening now from work that finished in
+ * some earlier week, so it is set far above any step a subagent might still be
+ * inside — a long build or test run leaves the records silent for many minutes
+ * and that lane is exactly the one B16 wants ticking — and far below the age
+ * of a transcript being read back as history. Nothing turns on the precise
+ * value; there is an hour of dead zone on either side of it.
+ */
+const SUBAGENT_PRESUMED_LIVE_MS = 60 * 60_000;
+
+/**
+ * Whether a lane with no task row behind it should still be read as working.
+ *
+ * The last record in hand is the start plus the span the records prove; a lane
+ * whose newest record is recent is one whose sidecar is still being written.
+ * A lane that never said when it began cannot be aged at all, so it is left to
+ * its record span rather than presumed live.
+ */
+export function presumedLive(summary: ChainSummary, now: number): boolean {
+  const began = Date.parse(summary.startedAt ?? '');
+  if (!Number.isFinite(began)) return false;
+  return now - (began + (summary.elapsedMs ?? 0)) <= SUBAGENT_PRESUMED_LIVE_MS;
+}
+
+/**
  * How long a still-working subagent has been at it, measured against the
  * clock rather than against its own records.
  *
@@ -571,10 +606,15 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   const lead = item.description.length > 0 ? item.description : item.agentType;
   const running = task?.state === 'running';
   // Two ways a lane is still working. A task row saying so is the reliable
-  // one, and since B17 an observed session's growing sidecar gets such a row
-  // too. Failing that, the Agent call's own tool_result has not come back, so
-  // as far as this transcript knows the subagent has not finished.
-  const live = running || (task === undefined && item.status === 'pending');
+  // one, and since B17 (chip liveness) an observed session's growing sidecar
+  // gets such a row too. Failing that, the Agent call's own tool_result has
+  // not come back — but that alone would also describe a call abandoned when
+  // its parent died months ago, so an unvouched-for lane has to have been
+  // written to recently as well. Read at render rather than off the ticker
+  // below, which would make the two circular.
+  const live =
+    summary.startedAt !== undefined &&
+    (running || (task === undefined && item.status === 'pending' && presumedLive(summary, Date.now())));
   const now = useChipElapsed(live);
   const ticking = live ? liveElapsedMs(summary.startedAt, now) : undefined;
   // The clock reading replaces the record span only in the chip's wording; the

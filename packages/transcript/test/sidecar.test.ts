@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -209,6 +209,12 @@ describe('loadSidecarChain start recovery', () => {
   const RECORDS = 400;
   const WINDOW_BYTES = 16 * 1024;
   let longRef: SidecarRef;
+  let longPath: string;
+  const truncatedRoots: string[] = [];
+
+  afterAll(() => {
+    for (const dir of truncatedRoots.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
 
   beforeAll(() => {
     const dir = subagentsDirFor(transcriptPath);
@@ -236,8 +242,9 @@ describe('loadSidecarChain start recovery', () => {
         message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(200) }] },
       });
     }
-    writeFileSync(join(dir, `agent-${LONG}.jsonl`), jsonl(records));
-    longRef = { agentId: LONG, jsonlPath: join(dir, `agent-${LONG}.jsonl`) };
+    longPath = join(dir, `agent-${LONG}.jsonl`);
+    writeFileSync(longPath, jsonl(records));
+    longRef = { agentId: LONG, jsonlPath: longPath };
   });
 
   it('reports the first record of a sidecar read whole', async () => {
@@ -268,12 +275,30 @@ describe('loadSidecarChain start recovery', () => {
     expect(recovered.startedAt).toBe(BEGAN_AT);
   });
 
-  it('hands the start to every source loadSubagents keys', async () => {
-    const map = await loadSubagents(transcriptPath, { maxBytes: WINDOW_BYTES });
-    expect(map.size).toBeGreaterThan(0);
-    for (const source of map.values()) {
-      expect(source.startedAt).toBe('2026-08-13T00:00:00.000Z');
-    }
+  it('hands the recovered start to the source loadSubagents keys', async () => {
+    // Its own session, so the sidecar being truncated is the one keyed. The
+    // shared fixture above cannot show this: its keyed sidecar is small enough
+    // to be read whole, so a start read from the head and a start read from
+    // the items would agree there whether or not the head read exists.
+    const ownRoot = mkdtempSync(join(tmpdir(), 'vsagent-sidecar-truncated-'));
+    truncatedRoots.push(ownRoot);
+    const ownTranscript = join(ownRoot, `${SESSION}.jsonl`);
+    writeFileSync(ownTranscript, jsonl([{ type: 'user', uuid: 'u1', parentUuid: null }]));
+    const ownDir = subagentsDirFor(ownTranscript);
+    mkdirSync(ownDir, { recursive: true });
+    copyFileSync(longPath, join(ownDir, `agent-${LONG}.jsonl`));
+    writeFileSync(
+      join(ownDir, `agent-${LONG}.meta.json`),
+      JSON.stringify({ toolUseId: 'toolu_long', agentType: 'Explore', description: 'the long one' }),
+    );
+
+    const map = await loadSubagents(ownTranscript, { maxBytes: WINDOW_BYTES });
+    const source = map.get('toolu_long');
+    expect(source).toBeDefined();
+    expect(source?.startedAt).toBe(BEGAN_AT);
+    // Genuinely truncated: the items themselves no longer reach back that far.
+    const inHand = source?.items.find((item) => item.timestamp !== undefined)?.timestamp;
+    expect(Date.parse(inHand as string)).toBeGreaterThan(Date.parse(BEGAN_AT));
   });
 });
 
