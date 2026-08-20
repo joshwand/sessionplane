@@ -19,7 +19,7 @@ Folded into existing entries during the 2026-08-19 tidy, not renumbered: "start 
 
 ## Next up (sequenced with Alex 2026-08-17)
 
-At a glance, updated 2026-08-19 after the parallel build-out: every sequenced lane is built and merged except the tail below. What actually remains to build, in no decided cross-lane order: B12 (bg-job resume refusal, daemon) → B25 (slow status, characterize with B13's log), Brief C (sidebar visual legibility: B32 B33 B34 B35, spec amendment first), B24 (lane horizontal scroll), B14's picker UI, and DP2 (needs Alex, delivers B26). B22 is the acceptance test over the finished subagent-visibility lane. The gate on everything already merged is Alex's live-check pass in the EDH (list in currentTaskState.md and the DONE entries below).
+At a glance, updated 2026-08-19 after the parallel build-out: every sequenced lane is built and merged except the tail below. What actually remains to build, in no decided cross-lane order: B12 (bg-job resume refusal, daemon) → B25 (slow status, characterize with B13's log), Brief C (sidebar visual legibility: B32 B33 B34 B35, spec amendment first), B24 (lane horizontal scroll), B14's picker UI, and DP2 (needs Alex, delivers B26). B22 is the acceptance test over the finished subagent-visibility lane. Alex verified major functionality in a live EDH on 2026-08-19, clearing the headline nothing-has-run-live gate on the 2026-08-18/19 merges; the per-item "live check owed" notes in the DONE entries stand until he confirms the specific behavior or reports a failure, but they no longer block new work.
 
 | Lane | Order |
 |---|---|
@@ -200,6 +200,7 @@ Detached lane, deferred here per Alex (2026-08-10):
 
 ## Recent changes
 
+- 2026-08-19: Alex verified major functionality in a live EDH — the first live run of everything merged in the 2026-08-18/19 parallel build-out. Coarse pass, not an item-by-item sign-off: individual "live check owed" notes stay open until confirmed or failed, but the blanket "nothing has run live" caveat in older entries and in currentTaskState.md is superseded.
 - 2026-08-19 (merge b6af9fe, wt-toastchat): Open Chat pinned as a tested contract on every question-toast path. No behavior change — `planQuestion` already appended `routeToChat()` on every code path (unparseable input, over-cap options, multi-select, multi-question, colliding/oversized labels, normal inline) — a parameterized test in `permission-notification.test.ts` now fails if any future change drops it. B15 family.
 - 2026-08-19 backlog tidy: triage items numbered B43-B47; "start new session in existing worktree" folded into B14, composer-retains-prompt-on-failed-send folded into B39; B47 (running subagents missing from sidebar) recorded as expected-fixed by B17+B30 pending live check; at-a-glance table refreshed to show the remaining build queue.
 
