@@ -20,12 +20,15 @@ const COLD_REPO = '/Users/test/coldproj';
 const COLD_WORKTREE = `${COLD_REPO}/.claude/worktrees/abcd1234`;
 const COLD_DEEP_CWD = `${COLD_WORKTREE}/packages/deep`;
 
+const GIT_IDENT_NAME = 't';
+const GIT_IDENT_EMAIL = 't@t';
+
 const gitEnv = {
   ...process.env,
-  GIT_AUTHOR_NAME: 't',
-  GIT_AUTHOR_EMAIL: 't@t',
-  GIT_COMMITTER_NAME: 't',
-  GIT_COMMITTER_EMAIL: 't@t',
+  GIT_AUTHOR_NAME: GIT_IDENT_NAME,
+  GIT_AUTHOR_EMAIL: GIT_IDENT_EMAIL,
+  GIT_COMMITTER_NAME: GIT_IDENT_NAME,
+  GIT_COMMITTER_EMAIL: GIT_IDENT_EMAIL,
 };
 
 function sh(cwd: string, args: string[]): string {
@@ -37,6 +40,10 @@ function makeRepo(name: string): string {
   const dir = join(fixtureRoot, name);
   mkdirSync(dir, { recursive: true });
   execFileSync('git', ['-C', dir, 'init', '-q'], { env: gitEnv });
+  // Repo-local identity: the daemon merges in this repo from its own process, which
+  // has no ambient git identity on CI runners.
+  sh(dir, ['config', 'user.name', GIT_IDENT_NAME]);
+  sh(dir, ['config', 'user.email', GIT_IDENT_EMAIL]);
   writeFileSync(join(dir, 'file.txt'), 'base\n');
   sh(dir, ['add', '.']);
   sh(dir, ['commit', '-q', '-m', 'init']);
