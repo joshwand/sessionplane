@@ -171,3 +171,34 @@ Each reaches a compiling, tested state; one agent each.
    cache has proven itself.
 5. Extract-cache memory budget. Recommendation: 256 MB LRU, overflow falls back to an
    uncached streaming scan, tune from real telemetry.
+
+## Increment 1 built 2026-08-20 (ec5b1c0, merged)
+
+`packages/transcript/src/search.ts` plus 37 tests. Exports `extractSearchableText`, `parseQuery`,
+`matchRecord`, `buildSnippet`, `recencyDecay`, `termProximityBonus`, `scoreMatch`, with the
+weights, half-life, snippet width, proximity window, and wrapper lists as named constants.
+
+Bug found by adversarial review and fixed, worth remembering: `toLowerCase()` is not
+length-preserving - Turkish capital I with dot becomes two code units - so match ranges drifted
+off the verbatim text after such a character. Replaced with a length-preserving `foldCase`. The
+regression test slices the ORIGINAL text at the reported range, which is the only assertion shape
+that catches this.
+
+Choices made where the design was silent. Items 1 and 2 widen or extend the design's rules and
+want Alex's confirmation; the rest are recorded so nobody re-litigates them.
+
+1. `<command-args>` is KEPT alongside `<command-message>`. The design named only the latter, but
+   sampling the real store showed `command-args` holds text the person typed. `<command-name>`
+   stays rejected. This widens the design's rule.
+2. Compaction-summary user records (`isCompactSummary`) are classified as `assistant` text rather
+   than dropped, so compacted sessions stay findable. Not in the design's table.
+3. `system` records are rejected - they carry Claude Code's own local-command echoes.
+4. A record with no usable timestamp gets a recency factor of 1; a missing field says nothing
+   about age.
+5. Terms AND across the whole record, but a hit reports one field, so the reported chunk is the
+   one covering the most terms, ties broken on field weight. The design did not say what field a
+   cross-field hit reports.
+6. The value of any `type` key is dropped when stringifying tool inputs and outputs - it is a
+   discriminator, so keeping it would make every tool result match "text".
+7. `buildSnippet` inserts no ellipsis, since that would shift every offset. It returns
+   `truncatedStart`/`truncatedEnd` for the UI to render one.
