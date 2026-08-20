@@ -67,7 +67,7 @@ import {
   type WorktreeInfo,
 } from './worktree.js';
 import { configureLog, describeError, log } from './log.js';
-import { Observer } from './observer.js';
+import { Observer, isBackgroundDriver, type ExternalSessionState } from './observer.js';
 import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
 import { BUSY_RUNNER_STATUSES } from './idle.js';
 import { readEffectiveSettings, withClaudeConfigDir } from './settings.js';
@@ -262,6 +262,12 @@ export class DaemonServer {
    * thing the user still needs to read afterwards.
    */
   private readonly statusDetail = new Map<string, string>();
+  /**
+   * Sessions carrying a statusDetail that a refused resume put there, rather
+   * than a runner failure. Tracked apart from the map because these are the
+   * only reasons this daemon has to withdraw on its own.
+   */
+  private readonly resumeRefusals = new Set<string>();
   /** Undecided permission requests per attached session, keyed by request id. */
   private readonly pendingPermissions = new Map<string, Map<string, string>>();
   /** Most recent record any client received per session; insertion-ordered for eviction. */
@@ -353,9 +359,14 @@ export class DaemonServer {
   }
 
   private async onObserverChange(): Promise<void> {
-    // Push fresh decorated sessions for everything the observer knows about.
-    for (const state of this.observer.snapshot().values()) {
-      await this.pushSessionUpdate(state.sessionId);
+    // Push fresh decorated sessions for everything the observer knows about,
+    // plus any session whose refusal reason this change retired — that one is
+    // typically no longer in the snapshot at all, which is exactly why it
+    // needs republishing.
+    const republish = new Set(this.clearSettledRefusals());
+    for (const state of this.observer.snapshot().values()) republish.add(state.sessionId);
+    for (const sessionId of republish) {
+      await this.pushSessionUpdate(sessionId);
     }
   }
 
@@ -494,6 +505,7 @@ export class DaemonServer {
       }
       this.lastPublished.delete(sessionId);
       this.statusDetail.delete(sessionId);
+      this.resumeRefusals.delete(sessionId);
       this.coldTasks.forget(sessionId);
       for (const connection of this.connections) {
         this.notify(connection, 'session.removed', { sessionId });
@@ -1562,11 +1574,21 @@ export class DaemonServer {
     if (session === undefined) {
       throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
     }
-    // One live driver per session: refuse while an external process owns it.
+    // One live driver per session: refuse while something else owns it.
+    //
+    // A background agent is the case worth naming separately (B12). The claude
+    // CLI refuses `--resume` for a session a bg agent holds, and it refuses it
+    // inside the spawned process, moments after query() has been handed back —
+    // far too late for the resume RPC to report. So the refusal is decided
+    // here instead, from the same evidence the CLI's own guard reads: the live
+    // session record's kind. Nothing parses the CLI's message.
     const external = this.observer.lookup(sessionId);
+    if (external !== undefined && isBackgroundDriver(external)) {
+      throw await this.refuseResume(sessionId, backgroundAgentBusyReason(sessionId, external));
+    }
     if (external?.source === 'process' && external.status === 'running') {
-      throw new RpcError(
-        RpcErrorCodes.SessionBusyElsewhere,
+      throw await this.refuseResume(
+        sessionId,
         `session ${sessionId} is busy in another process (pid ${external.pid ?? '?'})`,
       );
     }
@@ -1581,6 +1603,46 @@ export class DaemonServer {
     await this.attach(sessionId, start, session.provider ?? 'claude');
     await this.broadcastSessionStatus(sessionId, 'idle');
     return { ok: true };
+  }
+
+  /**
+   * Turn down a resume and make sure the user can read why. The RPC error
+   * alone only reaches whoever asked; the reason also goes onto the session
+   * record through B13's statusDetail channel, so the chat banner and the
+   * status-dot tooltip say the same thing to anyone looking at the row.
+   *
+   * The id is remembered so the reason can be withdrawn again: a refusal
+   * describes a condition outside this daemon, and when the observer reports
+   * that condition gone the banner has to go with it rather than sit there
+   * describing a job that finished an hour ago.
+   */
+  private async refuseResume(sessionId: string, reason: string): Promise<RpcError> {
+    this.statusDetail.set(sessionId, reason);
+    this.resumeRefusals.add(sessionId);
+    log('error', `resume refused for session ${sessionId}: ${reason}`);
+    await this.pushSessionUpdate(sessionId);
+    return new RpcError(RpcErrorCodes.SessionBusyElsewhere, reason);
+  }
+
+  /**
+   * Drop refusal reasons whose condition has lifted. Called on every observer
+   * change, so the banner clears as soon as the job stops owning the session —
+   * without waiting for the user to try resuming again.
+   */
+  private clearSettledRefusals(): string[] {
+    const cleared: string[] = [];
+    for (const sessionId of [...this.resumeRefusals]) {
+      const external = this.observer.lookup(sessionId);
+      const stillBusy =
+        external !== undefined &&
+        (isBackgroundDriver(external) ||
+          (external.source === 'process' && external.status === 'running'));
+      if (stillBusy) continue;
+      this.resumeRefusals.delete(sessionId);
+      this.statusDetail.delete(sessionId);
+      cleared.push(sessionId);
+    }
+    return cleared;
   }
 
   private async create(
@@ -1922,6 +1984,7 @@ export class DaemonServer {
     // finished: the session is being driven again, so the old reason goes.
     this.bankSessionCost(sessionId);
     this.statusDetail.delete(sessionId);
+    this.resumeRefusals.delete(sessionId);
     let activeSessionId = sessionId;
     const factory = provider === 'codex' ? this.codexRunnerFactory : this.runnerFactory;
     const runner = factory({
@@ -2118,6 +2181,7 @@ export class DaemonServer {
     this.runnerState.clear();
     this.sessionCost.clear();
     this.statusDetail.clear();
+    this.resumeRefusals.clear();
     this.runnerStatusSince.clear();
     this.pendingPermissions.clear();
     this.lastPublished.clear();
@@ -2223,6 +2287,44 @@ async function resolveForkPoint(transcriptPath: string, atUuid: string): Promise
   // atUuid was found but its tool_use chain runs to the end of the file.
   if (pending !== undefined) return { found: true };
   return { found: false };
+}
+
+/**
+ * Plain wording for a background agent with no job state file behind it, so a
+ * message never shows a reader an internal status word like 'needs-input'.
+ * Anything not listed leaves the state clause off rather than inventing one.
+ */
+const BACKGROUND_AGENT_ACTIVITY: Partial<Record<SessionStatus, string>> = {
+  running: 'working',
+  'needs-input': 'waiting for input',
+  idle: 'idle',
+};
+
+/** How a user gets out from under a background agent holding their session. */
+const BACKGROUND_AGENT_REMEDY =
+  'Attach to it with `claude agents`, or stop the job, then resume here; ' +
+  'forking the session branches off a copy you can drive now.';
+
+/**
+ * Why a resume was turned down for a session a background agent is driving.
+ * Names the job, because `claude agents` lists jobs by that id and finding the
+ * right one is the first thing the reader has to do.
+ */
+function backgroundAgentBusyReason(sessionId: string, external: ExternalSessionState): string {
+  const job = external.jobId === undefined ? '' : ` (job ${external.jobId})`;
+  // The job's own word for what it is doing where there is one; a bg agent
+  // started outside the jobs machinery has no job file, so its live process
+  // record answers instead, rendered in words a reader recognises.
+  const activity = external.jobState ?? BACKGROUND_AGENT_ACTIVITY[external.status];
+  const state = activity === undefined ? '' : `, ${activity}`;
+  const blockedOn =
+    external.needs === undefined || external.needs.trim() === ''
+      ? ''
+      : ` It is waiting on: ${external.needs.trim()}.`;
+  return (
+    `Session ${sessionId} is running as a Claude Code background agent${job}${state}, ` +
+    `so the CLI will not resume it here.${blockedOn} ${BACKGROUND_AGENT_REMEDY}`
+  );
 }
 
 function mapRunnerStatus(status: RunnerStatus): SessionStatus {
