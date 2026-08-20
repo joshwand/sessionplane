@@ -10,3 +10,4 @@ export * from './session.js';
 export * from './jsonl-tail.js';
 export * from './paging.js';
 export * from './watch.js';
+export * from './search.js';
