@@ -8,7 +8,7 @@ When Alex says to record something for later, record it and stop — the point o
 
 New raw items land here per the recording rule above; sequencing them moves them into Next up.
 
-- B43. feat: SEARCH! WE NEED TO BE ABLE TO SEARCH ALL SESSION TRANSCRIPTS. 
+- B43. feat: SEARCH! WE NEED TO BE ABLE TO SEARCH ALL SESSION TRANSCRIPTS. DESIGNED 2026-08-19, `../knowledgeBase/designs/transcript-search.md` - measured on Alex's machine (793 transcripts / 779 MB, 0.9 s warm pure-Node scan) and decided NO persistent index; a stat-validated in-memory extract cache in the daemon instead. The third-party `~/.claude/.search-index/` is rejected as a source: `usage.db` holds no text at all, `search.db` has message content but no FTS index and last wrote 2026-07-05 (541 sessions vs 793 on disk). Five build increments in the design; increment 1 (transcript search primitives) is under way. Five decisions await Alex, all with recommendations.
 - B44. bug (from B17 review 2026-08-18): the subagentTranscript RPC honors the `VSAGENT_SIDECAR_MAX_BYTES` env override but `feed.ts` does not — with the override set, lane content and reader content read different windows.
 - B45. cleanup (from B15 review 2026-08-18): `packages/webview/src/permissions.tsx` keeps its own duplicate `parseQuestions` and separator constant; switch it to the `packages/protocol` ask-user-question exports before they drift.
 - B46. :ux: in subagent rows in session view and sidebar, need to see token usage prominently
