@@ -57,6 +57,7 @@ import {
   createWorktree,
   gitRepoRoot,
   listWorktrees,
+  locateWorktree,
   mergeWorktree,
   removeWorktree,
   BranchNotMergedError,
@@ -173,6 +174,23 @@ const WAITING_REFRESH_MS = 15_000;
  * has fallen out takes the authoritative path instead.
  */
 const PUBLISHED_CACHE_MAX = 200;
+
+/**
+ * The statuses a running subagent sidecar is allowed to speak over.
+ *
+ * All three are a session with nothing left to say for itself: the transcript
+ * ended and no driver is reporting. 'running' is left out because it is
+ * already the answer, and 'needs-input' and 'error' are left out because they
+ * are facts about the parent that a busy child says nothing about — a session
+ * parked on a permission request is still parked while its subagent works.
+ *
+ * Excluding 'error' does not on its own protect a run that failed, which is
+ * why the promotion also checks statusDetail: an error detaches the runner
+ * that reported it, and from that moment the status derived from disk is
+ * 'unknown' — in this set — while the failure is still the thing the user
+ * needs to read.
+ */
+const SIDECAR_PROMOTABLE_STATUSES = new Set<SessionStatus>(['idle', 'done', 'unknown']);
 
 /**
  * Refuse a permission mode this build cannot set. Modes travel as plain
@@ -557,6 +575,28 @@ export class DaemonServer {
         liveness: 'observed',
         origin: 'external',
       };
+    }
+    // Nothing live is reporting on this session, and the transcript on disk
+    // ended with an assistant message — which is what a session looks like
+    // while it waits for a subagent it delegated to. The sidecar being
+    // written right now is the one witness that the work is still going, so
+    // it speaks for the session as well as for the row it produced; without
+    // this the parent reads as finished with a running child under it.
+    //
+    // Only where nobody better is answering: a runner and a live process file
+    // both report the session's own state directly, and either of those is
+    // fresher evidence than a file's mtime. And only over the settled
+    // statuses — a session already running says so, and one that failed or is
+    // waiting on the user is saying something a subagent does not contradict.
+    if (
+      driverStatus === undefined &&
+      external === undefined &&
+      SIDECAR_PROMOTABLE_STATUSES.has(decorated.status) &&
+      !this.statusDetail.has(session.sessionId) &&
+      this.runnerState.get(session.sessionId)?.tasks === undefined &&
+      this.coldTasks.hasRunningTasks(session.sessionId)
+    ) {
+      decorated = { ...decorated, status: 'running' };
     }
     // A session we host reports what it is blocked on through its permission
     // requests; the observer's reason describes sessions driven elsewhere.
@@ -1592,6 +1632,8 @@ export class DaemonServer {
         session.worktreePath = worktree.path;
         session.gitBranch = worktree.branch;
         session.repoRootPath = worktree.repoRoot;
+      } else {
+        applyExistingWorktree(session, cwd);
       }
       if (params.model !== undefined) session.model = params.model;
       this.created.set(sessionId, session);
@@ -1611,13 +1653,15 @@ export class DaemonServer {
       lastActivityAt: new Date().toISOString(),
       transcriptPath: transcriptPathFor(this.env.claudeDir, cwd, sessionId),
     };
-    // repoRootPath only for worktree sessions: cold sessions derive it solely
-    // from the worktree path marker, so setting it for plain-repo creates
-    // would group them differently before and after the transcript appears.
+    // repoRootPath only for worktree sessions: cold sessions derive it from
+    // the same lookup, so setting it for a plain repo would group the session
+    // differently before and after the transcript appears.
     if (worktree !== undefined) {
       session.worktreePath = worktree.path;
       session.gitBranch = worktree.branch;
       session.repoRootPath = worktree.repoRoot;
+    } else {
+      applyExistingWorktree(session, cwd);
     }
     if (params.model !== undefined) session.model = params.model;
     this.created.set(sessionId, session);
@@ -2041,6 +2085,27 @@ export class DaemonServer {
       this.http.close(() => resolve());
     });
   }
+}
+
+/**
+ * Mark a session being created in a worktree that already existed, so it
+ * groups under the repo the worktree belongs to rather than standing up a
+ * project of its own at the worktree's path.
+ *
+ * It reads the same lookup the cold derivation does, which is what keeps the
+ * record consistent across the moment the transcript appears: a new session
+ * has no transcript yet, so the row a client sees now is built here and the
+ * row it sees on the next list refresh is built from disk, and the two have to
+ * agree about which project the session belongs to.
+ *
+ * The branch is left to that refresh. Reading it means a git call, and the
+ * transcript carries it as soon as the session has written anything.
+ */
+function applyExistingWorktree(session: Session, cwd: string): void {
+  const existing = locateWorktree(cwd);
+  if (existing === undefined) return;
+  session.worktreePath = existing.worktreePath;
+  session.repoRootPath = existing.repoRootPath;
 }
 
 /** Record kinds the SDK's fork slices over; sidechain records are excluded. */

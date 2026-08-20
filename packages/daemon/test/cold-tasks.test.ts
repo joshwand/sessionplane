@@ -197,6 +197,25 @@ describe('ColdTaskCache', () => {
     expect(cache.peek(LIVE_SESSION)?.[0]?.state).toBe('closed');
   });
 
+  // The same freshness the rows are built from, asked about one session,
+  // because it answers for the session itself as well: a parent whose child
+  // is at work is not finished, and nothing else on disk says so.
+  it('answers for a single session, and says no for one it has never seen', async () => {
+    touchLive();
+    let clock = Date.now();
+    const cache = new ColdTaskCache({ now: () => clock });
+    await cache.revalidate(LIVE_SESSION, liveTranscriptPath);
+    expect(cache.hasRunningTasks(LIVE_SESSION)).toBe(true);
+    // A session with rows, none of them running, is as settled as one with no
+    // rows at all.
+    await cache.revalidate(SESSION, transcriptPath);
+    expect(cache.hasRunningTasks(SESSION)).toBe(false);
+    expect(cache.hasRunningTasks(EMPTY_SESSION)).toBe(false);
+    clock += SIDECAR_RUNNING_WINDOW_MS + SIDECAR_FRESHNESS_RECHECK_MS;
+    await cache.revalidate(LIVE_SESSION, liveTranscriptPath);
+    expect(cache.hasRunningTasks(LIVE_SESSION)).toBe(false);
+  });
+
   it('forgets a session, so a removed one stops being carried', async () => {
     const cache = new ColdTaskCache();
     await cache.revalidate(SESSION, transcriptPath);

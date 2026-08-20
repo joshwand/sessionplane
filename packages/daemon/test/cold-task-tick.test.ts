@@ -139,6 +139,15 @@ function latestRow(updates: Session[]): TaskSummary | undefined {
   return undefined;
 }
 
+/** The newest session.updated that carried a subagent row at all. */
+function latestSession(updates: Session[]): Session | undefined {
+  for (let i = updates.length - 1; i >= 0; i -= 1) {
+    const update = updates[i];
+    if (update?.tasks?.some((task) => task.taskId === AGENT) === true) return update;
+  }
+  return undefined;
+}
+
 async function waitForRowState(
   updates: Session[],
   state: TaskSummary['state'],
@@ -168,12 +177,19 @@ describe('a subagent of a session vsagent only observes', () => {
     // the origin says nothing here can stop it.
     expect(running.origin).toBe('transcript');
     expect(running.stepCount).toBeUndefined();
+    // And the session itself says so. Its transcript ends with the assistant
+    // message that made the delegation, which on its own derives 'done' — a
+    // parent drawn as finished with a working child under it.
+    expect(latestSession(client.updates)?.status).toBe('running');
 
     // The run ends, which on disk is just the file going quiet.
     const quiet = new Date(Date.now() - SIDECAR_RUNNING_WINDOW_MS - 60_000);
     utimesSync(sidecarPath, quiet, quiet);
     const closed = await waitForRowState(client.updates, 'closed');
     expect(closed.origin).toBe('transcript');
+    // The parent settles with it: the promotion is only ever as good as the
+    // sidecar behind it, so nothing keeps claiming the session is at work.
+    expect(latestSession(client.updates)?.status).toBe('done');
     client.close();
   }, 30_000);
 });
