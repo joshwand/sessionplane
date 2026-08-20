@@ -808,6 +808,72 @@ describe('Sidebar tree semantics', () => {
     );
   });
 
+  it('puts the whole of a row’s status in its tooltip, a fact per line', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          title: 'Refactor auth',
+          gitBranch: 'rpc-2',
+          lastActivityAt: new Date(Date.now() - (2 * MINUTE_MS + 5_000)).toISOString(),
+          diffStat: { added: 312, removed: 44, files: 7 },
+          activity: { summary: 'editing packages/protocol/src/decode.ts', kind: 'running' },
+        }),
+      ],
+    });
+
+    // The three drawn lines all ellipsize, and the project path is not drawn on
+    // the row at all — it is on the group header the row sits under, which is
+    // off screen once the list is scrolled.
+    expect(tooltip('a')?.split('\n')).toEqual([
+      'Refactor auth',
+      'running · 2m',
+      'branch rpc-2',
+      '+312 −44',
+      'editing packages/protocol/src/decode.ts',
+      '/repos/alpha',
+    ]);
+  });
+
+  it('keeps the tooltip and the accessible name as two separate strings', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a', { title: 'Refactor auth' })] });
+    // The pointer reads lines; a reader hears clauses, and hears them from the
+    // row's own name. Neither is built from the other, and the tooltip stays
+    // off the row so it never becomes the row's accessible description.
+    expect(tooltip('a')).toContain('\n');
+    expect(row('a').getAttribute('aria-label')).not.toContain('\n');
+    expect(row('a').hasAttribute('title')).toBe(false);
+  });
+
+  it('tells a task row’s tooltip what kind of work it is and how it is going', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          tasks: [
+            {
+              taskId: 't1',
+              kind: 'subagent',
+              state: 'running',
+              label: 'Map every v1 call site in the daemon and report back',
+              startedAt: new Date(Date.now() - MINUTE_MS).toISOString(),
+            },
+          ],
+        }),
+      ],
+    });
+    fireEvent.click(row('a').querySelector('.sidebar-twisty') as HTMLElement);
+    const body = taskRow('t1').querySelector('.sidebar-task-body');
+    const lines = body?.getAttribute('title')?.split('\n') ?? [];
+    expect(lines[0]).toBe('subagent, Map every v1 call site in the daemon and report back');
+    expect(lines).toContain('running');
+    // Same rule as the session row: the tooltip hangs on the body, not the row.
+    expect(taskRow('t1').hasAttribute('title')).toBe(false);
+  });
+
   it('gives a failed row the runner’s own words, in the tooltip and in the name', () => {
     // The daemon holds the runner's error text on the session while the failure
     // stands, and the chat panel opens on it as a banner. A row in the list has
@@ -826,7 +892,7 @@ describe('Sidebar tree semantics', () => {
       ],
     });
 
-    expect(tooltip('a')).toBe('spawn claude ENOENT');
+    expect(tooltip('a')?.split('\n')).toContain('error: spawn claude ENOENT');
     expect(row('a').getAttribute('aria-label')).toBe(
       'Refactor auth, failed, 2m, error: spawn claude ENOENT',
     );
@@ -836,7 +902,7 @@ describe('Sidebar tree semantics', () => {
     expect(row('a').hasAttribute('title')).toBe(false);
   });
 
-  it('leaves the tooltip off a row the daemon has no failure text for', () => {
+  it('leaves the error line out of the tooltip when the daemon has no failure text', () => {
     render(<Sidebar />);
     push({
       type: 'sessions',
@@ -849,7 +915,9 @@ describe('Sidebar tree semantics', () => {
       ],
     });
 
-    expect(tooltip('a')).toBeNull();
+    // The row still has a tooltip — it carries the whole of the row's status —
+    // but nothing in it opens with "error:".
+    expect(tooltip('a')).not.toContain('error:');
     expect(row('a').getAttribute('aria-label')).toBe('Refactor auth, failed, 2m');
   });
 
@@ -863,12 +931,12 @@ describe('Sidebar tree semantics', () => {
       type: 'sessions',
       sessions: [session('a', { status: 'error', lastActivityAt, statusDetail: 'spawn claude ENOENT' })],
     });
-    expect(tooltip('a')).toBe('spawn claude ENOENT');
+    expect(tooltip('a')).toContain('error: spawn claude ENOENT');
 
     // The push that follows carries no statusDetail at all, which is how the
     // daemon reports a session it has cleared the failure from.
     push({ type: 'sessionUpsert', session: session('a', { status: 'running', lastActivityAt }) });
-    expect(tooltip('a')).toBeNull();
+    expect(tooltip('a')).not.toContain('ENOENT');
     expect(row('a').getAttribute('aria-label')).not.toContain('ENOENT');
   });
 

@@ -1178,13 +1178,13 @@ function SessionRow({
         </span>
       )}
       <StatusMark state={row.state} />
-      {/* Why the runner stopped, for a row whose failure the daemon still holds
-          text for. The row has no line to draw it on, so the pointer gets it as
-          a tooltip. It hangs on the body rather than on the row itself: a title
-          beside an aria-label becomes the row's accessible description, and the
-          same text is already at the end of that label, so the row would be
-          read out with its error text twice. */}
-      <span className="sidebar-session-body" title={row.statusDetail}>
+      {/* The whole of what the row knows, for the pointer. Three ellipsizing
+          lines is what the sidebar has room to draw; the project path and the
+          runner's failure text are not on the row at all. It hangs on the body
+          rather than on the row itself: a title beside an aria-label becomes
+          the row's accessible description, and a reader who already heard the
+          name would then hear most of it again. */}
+      <span className="sidebar-session-body" title={row.tooltip}>
         <span className="sidebar-session-line">
           <span className="sidebar-session-title">{row.title}</span>
           <span className="sidebar-session-time">{row.time}</span>
@@ -1337,7 +1337,11 @@ function TaskRow({
       <span className="sidebar-task-badge" data-kind={row.badge}>
         {row.badge}
       </span>
-      <span className="sidebar-task-body">
+      {/* Same reasoning as the session row above: the tooltip hangs on the body
+          so it stays out of the accessible description of a row that already
+          names itself. Both of a task row's lines ellipsize, and a subagent's
+          title is the prompt it was handed. */}
+      <span className="sidebar-task-body" title={row.tooltip}>
         <span className="sidebar-task-title">{row.title}</span>
         {/* Drawn whether or not there is anything to say yet. Mock 3a's task
             row is two lines, and a row that grows its second line when the

@@ -415,6 +415,18 @@ describe('sidebarRows', () => {
     });
   });
 
+  it('drops the lines a session has nothing to say on from its tooltip', () => {
+    // An idle session with no branch, no worktree, no diff and no activity: the
+    // tooltip is the three facts that exist, not seven lines of blanks.
+    const rows = sidebarRows(
+      state({ sessions: [session('a', { status: 'idle', tasks: [] })] }),
+      NOW,
+    );
+    expect(sessions(rows)[0].tooltip).toBe(
+      ['session a', 'idle · no tasks · 5m', '/repos/alpha'].join('\n'),
+    );
+  });
+
   it('shapes the needs-you variant', () => {
     const rows = sidebarRows(
       state({

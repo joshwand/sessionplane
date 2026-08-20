@@ -275,6 +275,11 @@ export interface SidebarSessionRow {
    * See `sessionRowAccessibleName`.
    */
   accessibleName: string;
+  /**
+   * What the pointer is shown when it rests on the row: everything the row
+   * knows about the session, a fact per line. See `sessionRowTooltip`.
+   */
+  tooltip: string;
 }
 
 /** Between the clauses of a row's accessible name, as a reader pauses on them. */
@@ -310,7 +315,7 @@ const ERROR_DETAIL_PREFIX = 'error: ';
  * with nothing on screen behind it, and a reader arriving at the row still
  * hears the title, the state and the time first.
  */
-export function sessionRowAccessibleName(row: Omit<SidebarSessionRow, 'accessibleName'>): string {
+export function sessionRowAccessibleName(row: Omit<SidebarSessionRow, 'accessibleName' | 'tooltip'>): string {
   const branch = row.branch === undefined ? undefined : `${BRANCH_NAME_PREFIX}${row.branch}`;
   const detail =
     row.statusDetail === undefined ? undefined : `${ERROR_DETAIL_PREFIX}${row.statusDetail}`;
@@ -326,6 +331,47 @@ export function sessionRowAccessibleName(row: Omit<SidebarSessionRow, 'accessibl
   return parts
     .filter((part): part is string => part !== undefined && part.trim() !== '')
     .join(NAME_PART_SEPARATOR);
+}
+
+/** Between the status word and the time on the tooltip's second line. */
+const TOOLTIP_FACT_SEPARATOR = ' · ';
+
+/**
+ * What resting the pointer on a session row says.
+ *
+ * The row is three short lines that all ellipsize, and two of the facts behind
+ * them — the project the session belongs to and the runner's failure text —
+ * are not drawn on it at all. The tooltip is where the whole of it is
+ * readable, which is what the native TreeView gave and the webview took away.
+ *
+ * It is not the accessible name and must not be built from it. A reader
+ * arriving at the row hears the name and would hear this a second time as the
+ * row's description; the tooltip is for the pointer, which has no other way to
+ * read the parts the row truncated. So the two are composed separately, one
+ * clause per line here against one phrase per pause there, and the tooltip
+ * carries the project path that the name leaves to the group row above it.
+ *
+ * Lines with nothing behind them are left out rather than drawn empty.
+ */
+export function sessionRowTooltip(
+  row: Omit<SidebarSessionRow, 'accessibleName' | 'tooltip'>,
+  projectPath: string | undefined,
+): string {
+  const status = [row.statusWord, row.time]
+    .filter((part) => part !== undefined && part.trim() !== '')
+    .join(TOOLTIP_FACT_SEPARATOR);
+  const lines = [
+    row.title,
+    status,
+    row.branch === undefined ? undefined : `${BRANCH_NAME_PREFIX}${row.branch}`,
+    row.trailing.join(TOOLTIP_FACT_SEPARATOR),
+    row.activity?.text,
+    row.statusDetail === undefined ? undefined : `${ERROR_DETAIL_PREFIX}${row.statusDetail}`,
+    projectPath,
+  ];
+  return lines
+    .filter((line): line is string => line !== undefined && line.trim() !== '')
+    .join('\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -464,6 +510,8 @@ export interface SidebarTaskRow {
    * See `taskRowAccessibleName`.
    */
   accessibleName: string;
+  /** What the pointer is shown when it rests on the row. See `taskRowTooltip`. */
+  tooltip: string;
 }
 
 /**
@@ -506,11 +554,24 @@ function taskKindWord(kind: string): string {
  * out: it is the only thing on a live row that says a subagent apart from a
  * tool run, and unlike the glyphs elsewhere no words beside it repeat the fact.
  */
-export function taskRowAccessibleName(row: Omit<SidebarTaskRow, 'accessibleName'>): string {
+export function taskRowAccessibleName(row: Omit<SidebarTaskRow, 'accessibleName' | 'tooltip'>): string {
   const state = row.state === 'running' ? TASK_RUNNING_WORD : undefined;
   return [taskKindWord(row.taskKind), row.title, state, row.detail]
     .filter((part): part is string => part !== undefined && part.trim() !== '')
     .join(NAME_PART_SEPARATOR);
+}
+
+/**
+ * What resting the pointer on a task row says: what kind of work it is and
+ * what it is called, then how it is going. Both of the row's lines ellipsize
+ * at the sidebar's width, and a subagent's title is the prompt it was given,
+ * which is the line most likely to be cut.
+ */
+export function taskRowTooltip(row: Omit<SidebarTaskRow, 'accessibleName' | 'tooltip'>): string {
+  const state = row.state === 'running' ? TASK_RUNNING_WORD : undefined;
+  return [`${taskKindWord(row.taskKind)}${NAME_PART_SEPARATOR}${row.title}`, state, row.detail]
+    .filter((part): part is string => part !== undefined && part.trim() !== '')
+    .join('\n');
 }
 
 /** A group row: project header, standalone group, or hidden-project footer. */
@@ -904,7 +965,7 @@ export function sidebarRows(
 
   const pushTasks = (sessionRowId: string, session: Session): void => {
     for (const task of sessionTaskRows(session)) {
-      const row: Omit<SidebarTaskRow, 'accessibleName'> = {
+      const row: Omit<SidebarTaskRow, 'accessibleName' | 'tooltip'> = {
         kind: 'task',
         id: `${sessionRowId}/task:${task.taskId}`,
         sessionRowId,
@@ -919,7 +980,11 @@ export function sidebarRows(
         readOnly: task.origin === 'transcript' || session.liveness !== 'attached',
       };
       if (task.toolUseId !== undefined) row.toolUseId = task.toolUseId;
-      rows.push({ ...row, accessibleName: taskRowAccessibleName(row) });
+      rows.push({
+        ...row,
+        accessibleName: taskRowAccessibleName(row),
+        tooltip: taskRowTooltip(row),
+      });
     }
   };
 
@@ -930,7 +995,7 @@ export function sidebarRows(
       // while its rows were showing closes rather than leaving a chevron on a
       // row with nothing behind it.
       const expanded = hasTaskRows(session) && isSessionExpanded(session.sessionId, expansion);
-      const row: Omit<SidebarSessionRow, 'accessibleName'> = {
+      const row: Omit<SidebarSessionRow, 'accessibleName' | 'tooltip'> = {
         kind: 'session',
         id,
         groupId,
@@ -952,7 +1017,11 @@ export function sidebarRows(
       // name.
       const detail = session.statusDetail?.replace(WHITESPACE_RUN, ' ').trim();
       if (detail !== undefined && detail !== '') row.statusDetail = detail;
-      rows.push({ ...row, accessibleName: sessionRowAccessibleName(row) });
+      rows.push({
+        ...row,
+        accessibleName: sessionRowAccessibleName(row),
+        tooltip: sessionRowTooltip(row, session.project.rootPath),
+      });
       if (expanded) pushTasks(id, session);
     }
   };
