@@ -230,6 +230,12 @@
   --va-dot-failed: var(--va-accent-red); /* mock #f14c4c */
   --va-dot-ring-width: 1.5px; /* mock 1.5px */
   --va-radius-dot-square: 2px; /* mock 2px */
+  /* The running state is drawn as a turning circular-arrows mark rather than
+     as the mock's pulsing dot: an opacity pulse on an 8px dot is not legible
+     as "this one is working" across a list of rows. The glyph sits in the same
+     column as the dot, a few pixels larger so its arrowheads survive. */
+  --va-status-glyph-size: 11px;
+  --va-status-glyph-stroke: 1.6px;
 
   /* Branch chip, activity line, twisty gutter, folder glyph */
   --va-branch-text: color-mix(in srgb, var(--va-accent-blue) 35%, var(--va-text-muted)); /* mock #9fb4c8 */
@@ -324,4 +330,17 @@ body.vscode-dark {
 
 .va-pulse {
   animation: va-pulse 1.6s ease-in-out infinite;
+}
+
+/* The turn of the running mark. It is a rotation of a shape that reads as
+   "working" while it stands still, so a reader who asked for reduced motion
+   loses the turn and keeps the meaning. */
+@keyframes va-spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
 }

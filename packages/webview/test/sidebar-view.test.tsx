@@ -187,7 +187,7 @@ describe('Sidebar', () => {
 });
 
 describe('Sidebar row chrome', () => {
-  it('draws a running session as three lines with a pulsing dot', () => {
+  it('draws a running session as three lines with a turning mark', () => {
     render(<Sidebar />);
     push({
       type: 'sessions',
@@ -206,7 +206,10 @@ describe('Sidebar row chrome', () => {
     });
     const el = row('a');
     expect(el.dataset.state).toBe('running');
-    expect(el.querySelector('.sidebar-dot')?.getAttribute('data-state')).toBe('running');
+    // Running is the one state with no dot: a pulsing 8px dot was not legible
+    // as live work, so the column carries a turning circular-arrows mark.
+    expect(el.querySelector('.sidebar-dot')).toBeNull();
+    expect(el.querySelector('.sidebar-spinner')).not.toBeNull();
     expect(el.querySelector('.sidebar-status-word')?.textContent).toBe('running');
     expect(el.querySelector('.sidebar-branch')?.textContent).toContain('rpc-2');
     expect(el.querySelector('.sidebar-meta-trailing')?.textContent).toBe('worktree');
@@ -265,6 +268,41 @@ describe('Sidebar row chrome', () => {
     expect(el.querySelector('.sidebar-activity-text')?.textContent).toBe(
       'approve 3 file edits · waiting 4m',
     );
+  });
+
+  it('draws the running mark as a shape, so it survives the motion being taken away', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    const spinner = row('a').querySelector('.sidebar-spinner') as SVGElement;
+    expect(spinner).not.toBeNull();
+    // Decoration: the status word beside it and the row's own name both say
+    // "running", so the mark is not announced a third time.
+    expect(spinner.getAttribute('aria-hidden')).toBe('true');
+    // Two arcs and two arrowheads. The heads are what make the mark read as a
+    // cycle standing still, which is all a reduced-motion reader gets: the
+    // stylesheet's universal guard stops the rotation and leaves the shape.
+    expect(spinner.querySelectorAll('path')).toHaveLength(2);
+    expect(spinner.querySelectorAll('polygon')).toHaveLength(2);
+  });
+
+  it('gives every settled state a dot rather than the running mark', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', { status: 'done' }),
+        session('b', { status: 'idle' }),
+        session('c', { status: 'needs-input' }),
+      ],
+    });
+    for (const [id, state] of [
+      ['a', 'done'],
+      ['b', 'idle'],
+      ['c', 'needs-you'],
+    ] as const) {
+      expect(row(id).querySelector('.sidebar-spinner')).toBeNull();
+      expect(row(id).querySelector('.sidebar-dot')?.getAttribute('data-state')).toBe(state);
+    }
   });
 
   it('reserves the twisty gutter, marking rows with delegated work', () => {
@@ -527,6 +565,22 @@ function installStylesheet(): void {
 describe('sidebar stylesheet', () => {
   beforeEach(() => {
     installStylesheet();
+  });
+
+  // jsdom parses no animation shorthand, so these read the stylesheet source
+  // the way the reduced-motion suite does.
+  it('turns the running mark on a keyframe the token layer defines', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/sidebar/sidebar.css'), 'utf8');
+    const tokens = readFileSync(resolve(process.cwd(), 'src/tokens.css'), 'utf8');
+    const rule = /\.sidebar-spinner\s*\{[^}]*\}/.exec(css)?.[0] ?? '';
+    expect(rule, 'no .sidebar-spinner rule in the sidebar stylesheet').not.toBe('');
+    expect(/animation:\s*va-spin\s+[\d.]+m?s\s+linear\s+infinite/.test(rule)).toBe(true);
+    // The rotation turns about the middle of the glyph, not the origin of its
+    // box, which is where an SVG element's default would put it.
+    expect(/transform-origin:\s*50%\s+50%/.test(rule)).toBe(true);
+    expect(/@keyframes\s+va-spin\s*\{/.test(tokens)).toBe(true);
+    // The mark holds one column width whatever the row does around it.
+    expect(/flex:\s*none/.test(rule)).toBe(true);
   });
 
   it('truncates the running activity line head-first, so its tail survives', () => {
@@ -1698,10 +1752,10 @@ describe('Sidebar nested task rows', () => {
     push({ type: 'sessions', sessions: [busySession()] });
     fireEvent.click(twisty('a'));
 
-    expect(taskRow('t1').querySelector('.sidebar-task-pulse')).not.toBeNull();
+    expect(taskRow('t1').querySelector('.sidebar-spinner')).not.toBeNull();
     expect(taskRow('t1').querySelector('.sidebar-task-stop')).toBeNull();
     expect(taskRow('t2').querySelector('.sidebar-task-stop')).not.toBeNull();
-    expect(taskRow('t2').querySelector('.sidebar-task-pulse')).toBeNull();
+    expect(taskRow('t2').querySelector('.sidebar-spinner')).toBeNull();
   });
 
   it('offers a settled task neither affordance', () => {
@@ -1717,7 +1771,7 @@ describe('Sidebar nested task rows', () => {
     });
     fireEvent.click(twisty('a'));
     expect(taskRow('t1').querySelector('.sidebar-task-stop')).toBeNull();
-    expect(taskRow('t1').querySelector('.sidebar-task-pulse')).toBeNull();
+    expect(taskRow('t1').querySelector('.sidebar-spinner')).toBeNull();
     expect(taskRow('t1').querySelector('.sidebar-task-detail')?.textContent).toBe('done');
   });
 
@@ -1972,7 +2026,7 @@ describe('Sidebar nested task rows', () => {
 
     const cold = taskRow(COLD_AGENT_ID);
     expect(cold.querySelector('.sidebar-task-stop')).toBeNull();
-    expect(cold.querySelector('.sidebar-task-pulse')).toBeNull();
+    expect(cold.querySelector('.sidebar-spinner')).toBeNull();
     expect(cold.querySelector('.sidebar-task-detail')?.textContent).toBe('ended · Explore');
   });
 

@@ -1177,7 +1177,7 @@ function SessionRow({
           {TWISTY_LEAF}
         </span>
       )}
-      <span className="sidebar-dot" data-state={row.state} aria-hidden="true" />
+      <StatusMark state={row.state} />
       {/* Why the runner stopped, for a row whose failure the daemon still holds
           text for. The row has no line to draw it on, so the pointer gets it as
           a tooltip. It hangs on the body rather than on the row itself: a title
@@ -1347,9 +1347,11 @@ function TaskRow({
       </span>
       {row.affordance === 'pulse' ? (
         // A subagent is the assistant's own delegation: the row reports that it
-        // is running rather than offering to end it. The mark is decoration —
-        // the detail line beside it carries the same fact in words.
-        <span className="sidebar-task-pulse" aria-hidden="true" />
+        // is running rather than offering to end it. It reports it with the
+        // same turning mark the session row uses, so one glyph means "working"
+        // wherever it appears. The mark is decoration — the detail line beside
+        // it carries the same fact in words.
+        <RunningGlyph className="sidebar-spinner" />
       ) : null}
       {row.affordance === 'stop' ? (
         <button
@@ -1369,6 +1371,42 @@ function TaskRow({
         </button>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The mark in a row's status column.
+ *
+ * Four of the five states are the mock's 8px dot, which differs by fill,
+ * radius and colour. Running is not: the mock gave it the same dot with an
+ * opacity pulse on it, and across a list of rows that reads as a dot someone
+ * forgot to finish drawing rather than as work in progress. It gets the
+ * circular-arrows mark the native TreeView used instead, turning in the same
+ * column so nothing beside it moves.
+ *
+ * The mark is decoration in both forms: the status word on the meta line and
+ * the row's own accessible name both say which state this is.
+ */
+function StatusMark({ state }: { state: SidebarSessionRow['state'] }): JSX.Element {
+  if (state === 'running') return <RunningGlyph className="sidebar-spinner" />;
+  return <span className="sidebar-dot" data-state={state} aria-hidden="true" />;
+}
+
+/**
+ * Circular arrows, drawn as two 120-degree arcs with a filled head on the end
+ * of each. The heads are what make it a cycle rather than a broken ring, which
+ * is what has to survive when the rotation is taken away from a reader who
+ * asked for reduced motion — the stylesheet stills the turn and leaves the
+ * shape, so the state stays identifiable without motion.
+ */
+function RunningGlyph({ className }: { className: string }): JSX.Element {
+  return (
+    <svg className={className} viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M2.8 8A5.2 5.2 0 0 1 10.6 3.5" />
+      <polygon className="sidebar-spinner-head" points="12.5,4.6 9.8,4.89 11.4,2.11" />
+      <path d="M13.2 8A5.2 5.2 0 0 1 5.4 12.5" />
+      <polygon className="sidebar-spinner-head" points="3.5,11.4 6.2,11.11 4.6,13.89" />
+    </svg>
   );
 }
 
