@@ -15,7 +15,7 @@ import {
   isRecordLine,
   isTurnStart,
   listSidecars,
-  loadSidecarItems,
+  loadSidecarChain,
   loadSubagents,
   parseLine,
   summarizeChain,
@@ -1497,11 +1497,11 @@ export class DaemonServer {
     // with a system item saying so, which is what tells a client it is looking
     // at the end of a conversation rather than all of it.
     const maxBytes = envInt('VSAGENT_SIDECAR_MAX_BYTES') ?? DEFAULT_SIDECAR_MAX_BYTES;
-    const items = await loadSidecarItems(ref, { maxBytes });
+    const { items, startedAt } = await loadSidecarChain(ref, { maxBytes });
     const result: RpcRequestMap['sessions.subagentTranscript']['result'] = {
       agentId: ref.agentId,
       items,
-      summary: summarizeChain(items),
+      summary: summarizeChain(items, { startedAt }),
     };
     if (toolUseId !== undefined) result.toolUseId = toolUseId;
     if (ref.agentType !== undefined) result.agentType = ref.agentType;
