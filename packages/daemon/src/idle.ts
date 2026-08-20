@@ -2,7 +2,7 @@
 // its own when it is no longer worth keeping alive — without ever killing a
 // turn that is still in flight.
 
-import { envInt } from './feed.js';
+import { envInt } from './env.js';
 import type { RunnerStatus } from './runners/runner.js';
 
 /**

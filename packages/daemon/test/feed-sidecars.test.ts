@@ -20,7 +20,10 @@ import { join } from 'node:path';
 import type { ChatItem } from '@vsagent/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { SIDECAR_TRUNCATION_SUBTYPE } from '@vsagent/transcript';
+
 import { SessionFeed } from '../src/feed.js';
+import { SIDECAR_MAX_BYTES_ENV } from '../src/env.js';
 
 const SESSION_ID = 'bbbbbbbb-1111-2222-3333-444444444444';
 const AGENT_ID = 'a1b2c3d4e5f6';
@@ -474,5 +477,40 @@ describe('SessionFeed sidecar watcher', () => {
     expect(refresh.mock.calls.length).toBeLessThan(60);
 
     feed.dispose();
+  });
+
+  it('honors the sidecar byte-window env override, as the subagent RPC does', async () => {
+    const fx = makeFixture();
+    writeFileSync(fx.transcriptPath, userPrompt('u1', null, 'delegate please'));
+    appendFileSync(fx.transcriptPath, agentCall('a1', 'u1'));
+    appendFileSync(fx.transcriptPath, agentResult('u2', 'a1'));
+
+    // A sidecar comfortably larger than the forced window below, so a read
+    // that honors the override truncates and one that falls back to the 4 MB
+    // default does not.
+    const windowBytes = 4 * 1024;
+    mkdirSync(fx.subagentsDir, { recursive: true });
+    writeFileSync(fx.sidecarPath, sidecarTurn('s1', null, 'x'.repeat(windowBytes * 4)));
+    writeFileSync(
+      fx.metaPath,
+      JSON.stringify({ toolUseId: TOOL_USE_ID, agentId: AGENT_ID, agentType: 'Explore' }),
+    );
+
+    const previous = process.env[SIDECAR_MAX_BYTES_ENV];
+    process.env[SIDECAR_MAX_BYTES_ENV] = String(windowBytes);
+    try {
+      const feed = new SessionFeed(fx.transcriptPath);
+      const items = await feed.start();
+      const lane = items.find((i) => i.kind === 'subagent');
+      if (lane?.kind !== 'subagent') throw new Error('expected a subagent lane');
+      expect(lane.items[0]).toMatchObject({
+        kind: 'system',
+        subtype: SIDECAR_TRUNCATION_SUBTYPE,
+      });
+      feed.dispose();
+    } finally {
+      if (previous === undefined) delete process.env[SIDECAR_MAX_BYTES_ENV];
+      else process.env[SIDECAR_MAX_BYTES_ENV] = previous;
+    }
   });
 });

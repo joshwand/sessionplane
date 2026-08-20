@@ -24,6 +24,8 @@ import {
   type SubagentSource,
 } from '@vsagent/transcript';
 
+import { envInt, resolveSidecarMaxBytes } from './env.js';
+
 const FULL_LOAD_LIMIT_BYTES = 8 * 1024 * 1024;
 export const TAIL_SNAPSHOT_LINES = 500;
 
@@ -59,14 +61,6 @@ export const SIDECAR_REFRESH_MAX_WAIT_MS = SIDECAR_REFRESH_DEBOUNCE_MS * 3;
  */
 export const SIDECAR_POLL_INTERVAL_MS = 5000;
 
-/** Positive-integer env override, for tests that force windowed read paths. */
-export function envInt(name: string): number | undefined {
-  const raw = process.env[name];
-  if (raw === undefined) return undefined;
-  const value = Number(raw);
-  return Number.isInteger(value) && value > 0 ? value : undefined;
-}
-
 export interface SessionFeedOptions {
   /** Transcripts larger than this get a tail-window snapshot instead of a full load. */
   fullLoadLimitBytes?: number;
@@ -78,6 +72,8 @@ export interface SessionFeedOptions {
   sidecarMaxWaitMs?: number;
   /** Interval for the feed's own fingerprint-diff poll of sidecars, ms. */
   sidecarPollIntervalMs?: number;
+  /** Bytes of each sidecar to read, newest first. */
+  sidecarMaxBytes?: number;
 }
 
 export interface FeedEvents {
@@ -109,6 +105,7 @@ export class SessionFeed {
   private readonly sidecarDebounceMs: number;
   private readonly sidecarMaxWaitMs: number;
   private readonly sidecarPollIntervalMs: number;
+  private readonly sidecarMaxBytes: number;
   /** Reduced subagent conversations, cached for backward paging. */
   private subagents: Map<string, SubagentSource> | undefined;
   /** Byte offset where the tail-window snapshot begins; undefined when fully loaded. */
@@ -125,6 +122,7 @@ export class SessionFeed {
     this.sidecarDebounceMs = options.sidecarDebounceMs ?? SIDECAR_REFRESH_DEBOUNCE_MS;
     this.sidecarMaxWaitMs = options.sidecarMaxWaitMs ?? SIDECAR_REFRESH_MAX_WAIT_MS;
     this.sidecarPollIntervalMs = options.sidecarPollIntervalMs ?? SIDECAR_POLL_INTERVAL_MS;
+    this.sidecarMaxBytes = options.sidecarMaxBytes ?? resolveSidecarMaxBytes();
   }
 
   get listenerCount(): number {
@@ -339,7 +337,9 @@ export class SessionFeed {
       // tail-bounded the surviving window no longer holds the conversation's
       // first record, and the lane's duration would be measured from wherever
       // the window happens to open.
-      const { items, startedAt } = await loadSidecarChain(ref);
+      const { items, startedAt } = await loadSidecarChain(ref, {
+        maxBytes: this.sidecarMaxBytes,
+      });
       if (this.disposed) return;
 
       const previous = subagents.get(ref.toolUseId);
