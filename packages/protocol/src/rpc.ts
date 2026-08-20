@@ -7,6 +7,7 @@ import type {
   ChainSummary,
   ChatItem,
   DaemonStatus,
+  FileSuggestion,
   PermissionResponse,
   ProjectRef,
   Session,
@@ -272,6 +273,29 @@ export interface RpcRequestMap {
   'commands.list': {
     params: { projectPath?: string };
     result: { name: string; description?: string; source: string }[];
+  };
+  /**
+   * Files under a session's working directory matching a mention query, for
+   * the composer's @-picker.
+   *
+   * The daemon answers because it is the side that can read the session's own
+   * cwd: a worktree session, a session in a repo the client never opened, and
+   * later a session on a remote host all have a workdir the client's editor
+   * cannot see. `relative` paths are relative to that cwd, which is what an
+   * inserted mention has to be for the agent to resolve it.
+   *
+   * `query` is sent raw, as the picker's token: a leading '@' and backslashes
+   * are normalized daemon-side so a client cannot normalize differently.
+   * `truncated` means matches were dropped — either more than `limit` matched
+   * or the walk hit its own ceiling — so a picker can say the list is partial.
+   *
+   * Directories git and package managers own (.git, node_modules and the like)
+   * are skipped; .gitignore is not read, so an ignored build directory can
+   * still appear.
+   */
+  'files.search': {
+    params: { sessionId: string; query: string; limit?: number };
+    result: { files: FileSuggestion[]; truncated: boolean; limit: number };
   };
 }
 

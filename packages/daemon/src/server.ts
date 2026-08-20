@@ -52,6 +52,7 @@ import { CodexFeed } from './codex-feed.js';
 import type { CodexCatalog } from './codex-catalog.js';
 import { listCommands } from './commands.js';
 import { listFileHistoryVersions, readFileHistoryVersion } from './file-history.js';
+import { FILE_SEARCH_LIMIT, FileIndex } from './file-search.js';
 import {
   createWorktree,
   gitRepoRoot,
@@ -306,6 +307,9 @@ export class DaemonServer {
 
   /** Disk-derived task rows for sessions no runner is reporting on. */
   private readonly coldTasks: ColdTaskCache;
+
+  /** Briefly-cached file listings per session cwd, behind files.search. */
+  private readonly files = new FileIndex();
 
   constructor(
     readonly env: DaemonEnv,
@@ -1137,6 +1141,10 @@ export class DaemonServer {
         const p = params as RpcRequestMap['commands.list']['params'];
         return listCommands(this.env.claudeDir, p.projectPath);
       }
+      case 'files.search': {
+        const p = params as RpcRequestMap['files.search']['params'];
+        return this.searchFiles(p);
+      }
       default:
         throw new RpcError(RpcErrorCodes.MethodNotFound, `unknown method ${method}`);
     }
@@ -1715,6 +1723,44 @@ export class DaemonServer {
     if (state?.model !== undefined) overrides.model = state.model;
     if (state?.permissionMode !== undefined) overrides.permissionMode = state.permissionMode;
     return { cwd, entries, overrides };
+  }
+
+  /**
+   * Files under a session's working directory matching a mention query.
+   *
+   * The directory walked is `project.rootPath`, which is the session's own
+   * working directory — the transcript's recorded cwd for a cold session, the
+   * cwd it was created with for a live one, and for a worktree session the
+   * directory inside the worktree rather than the repo root. It is never the
+   * client's open folder, which is the whole point of answering here: the
+   * path the picker inserts has to be one the agent can resolve from where it
+   * runs.
+   *
+   * `worktreePath` is deliberately not used: it truncates to the worktree
+   * root, so a session started in a subdirectory of a worktree would be
+   * searched from the wrong place and its mentions would not resolve.
+   *
+   * A session whose project directory was never recorded has nothing to walk
+   * and answers with no matches rather than an error; the picker shows an
+   * empty list, which is the truth for it.
+   */
+  private async searchFiles(
+    params: RpcRequestMap['files.search']['params'],
+  ): Promise<RpcRequestMap['files.search']['result']> {
+    const limit = params.limit ?? FILE_SEARCH_LIMIT;
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw new RpcError(
+        RpcErrorCodes.InvalidParams,
+        `limit must be a positive integer, got ${JSON.stringify(params.limit)}`,
+      );
+    }
+    const session = await this.findSessionAnywhere(params.sessionId);
+    if (session === undefined) {
+      throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${params.sessionId} not found`);
+    }
+    const cwd = session.project.rootPath;
+    if (cwd === UNKNOWN_PROJECT_ROOT) return { files: [], truncated: false, limit };
+    return this.files.search(cwd, params.query, { limit });
   }
 
   private async fork(

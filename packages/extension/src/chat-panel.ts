@@ -7,7 +7,7 @@ import { basename, join } from 'node:path';
 import * as vscode from 'vscode';
 
 import type { Attachment, ChainSummary, ChatItem, Session } from '@vsagent/protocol';
-import { RpcErrorCodes } from '@vsagent/protocol';
+import { FILE_SEARCH_LIMIT, RpcErrorCodes } from '@vsagent/protocol';
 
 import { DaemonRpcError, type DaemonClient } from './daemon-client.js';
 import {
@@ -18,14 +18,6 @@ import {
   type SelectionCapture,
 } from './editor-selection.js';
 import { openFileHistoryDiff } from './file-history-diff.js';
-import {
-  FILE_SEARCH_CANDIDATE_LIMIT,
-  FILE_SEARCH_LIMIT,
-  excludeGlob,
-  fileSearchGlob,
-  rankFileMatches,
-  type FileCandidate,
-} from './file-search.js';
 import { presentPermissionNotification } from './permission-notification.js';
 import {
   sendFailureMessage,
@@ -43,15 +35,12 @@ function errorMessage(error: unknown): string {
 const OUTDATED_DAEMON_SETTINGS_MESSAGE =
   'This daemon does not support reading settings yet. Restart the daemon to pick up the update.';
 
-/** Shown when the @-mention picker asks for files with no folder open. */
-const NO_WORKSPACE_MESSAGE =
-  'No folder is open in this window, so there are no workspace files to mention.';
+/** Shown when the daemon predates files.search and answers MethodNotFound. */
+const OUTDATED_DAEMON_FILE_SEARCH_MESSAGE =
+  'This daemon does not support file mentions yet. Restart the daemon to pick up the update.';
 
 /** Shown when the attach-selection command runs with no chat panel to attach to. */
 const NO_CHAT_PANEL_MESSAGE = 'Open an agent chat first, then attach the selection to it.';
-
-/** Settings sections whose exclude globs the file picker honors. */
-const EXCLUDE_SETTING_SECTIONS = ['files', 'search'] as const;
 
 type ViewMessage =
   | { type: 'ready' }
@@ -349,7 +338,7 @@ export class ChatPanels {
         break;
       }
       case 'queryFiles':
-        await this.queryFiles(panel, message.query);
+        await this.queryFiles(sessionId, panel, message.query);
         break;
       case 'captureSelection':
         this.postSelection(panel);
@@ -618,55 +607,19 @@ export class ChatPanels {
   /**
    * Answer the @-mention picker's file query.
    *
-   * The glob can only narrow on the file name, so a generous candidate set is
-   * fetched and ranked here against the whole relative path; the answer says
-   * both how many it kept and whether it dropped any. In a multi-root
-   * workspace the relative path is prefixed with its folder's name, since the
-   * same relative path can exist under more than one root.
+   * The daemon searches, not the workspace: matches have to come from the
+   * session's own working directory — a worktree, another repo, later a
+   * remote host — and the VS Code file-search API can only see the folder
+   * this window has open. Paths come back relative to that cwd, which is the
+   * form the inserted mention has to take for the agent to resolve it.
    */
-  private async queryFiles(panel: vscode.WebviewPanel, query: string): Promise<void> {
-    const folders = vscode.workspace.workspaceFolders ?? [];
-    if (folders.length === 0) {
-      void panel.webview.postMessage({
-        type: 'fileSuggestions',
-        query,
-        files: [],
-        truncated: false,
-        limit: FILE_SEARCH_LIMIT,
-        notice: NO_WORKSPACE_MESSAGE,
-      });
-      return;
-    }
-    const include = fileSearchGlob(query);
-    if (include === undefined) {
-      // Nothing in the query can narrow a glob, and ranking matches literally,
-      // so a search would walk the workspace to return an empty list.
-      void panel.webview.postMessage({
-        type: 'fileSuggestions',
-        query,
-        files: [],
-        truncated: false,
-        limit: FILE_SEARCH_LIMIT,
-      });
-      return;
-    }
+  private async queryFiles(
+    sessionId: string,
+    panel: vscode.WebviewPanel,
+    query: string,
+  ): Promise<void> {
     try {
-      const exclude = excludeGlob(
-        ...EXCLUDE_SETTING_SECTIONS.map(
-          (section) =>
-            vscode.workspace.getConfiguration(section).get<Record<string, unknown>>('exclude') ?? {},
-        ),
-      );
-      const uris = await vscode.workspace.findFiles(include, exclude, FILE_SEARCH_CANDIDATE_LIMIT);
-      const multiRoot = folders.length > 1;
-      const candidates: FileCandidate[] = uris.map((uri) => ({
-        path: uri.fsPath,
-        relative: vscode.workspace.asRelativePath(uri, multiRoot),
-      }));
-      const result = rankFileMatches(candidates, query, {
-        limit: FILE_SEARCH_LIMIT,
-        candidatesTruncated: uris.length >= FILE_SEARCH_CANDIDATE_LIMIT,
-      });
+      const result = await this.client.call('files.search', { sessionId, query });
       void panel.webview.postMessage({
         type: 'fileSuggestions',
         query,
@@ -675,14 +628,18 @@ export class ChatPanels {
         limit: result.limit,
       });
     } catch (error) {
-      this.log(`file query failed: ${String(error)}`);
+      const notice =
+        error instanceof DaemonRpcError && error.code === RpcErrorCodes.MethodNotFound
+          ? OUTDATED_DAEMON_FILE_SEARCH_MESSAGE
+          : `Could not search the session's files: ${errorMessage(error)}`;
+      this.log(`file query failed for ${sessionId}: ${String(error)}`);
       void panel.webview.postMessage({
         type: 'fileSuggestions',
         query,
         files: [],
         truncated: false,
         limit: FILE_SEARCH_LIMIT,
-        notice: `Could not search the workspace: ${errorMessage(error)}`,
+        notice,
       });
     }
   }

@@ -15,9 +15,14 @@ export interface CommandInfo {
 }
 
 export interface FileSuggestion {
-  /** Absolute path, for opening the file and for building a mention. */
+  /** Absolute path, for opening the file. */
   path: string;
-  /** Path relative to its workspace folder, folder-prefixed in a multi-root workspace. */
+  /**
+   * Path relative to the session's own working directory, which is where the
+   * daemon searched. A session running in a worktree or another repo offers
+   * paths from there rather than from the folder this window has open, so an
+   * inserted mention is one the agent can resolve.
+   */
   relative: string;
   /** Final path segment, so the picker can show the name apart from its directory. */
   name: string;

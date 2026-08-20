@@ -613,3 +613,26 @@ export interface PermissionResponse {
   updatedInput?: unknown;
   message?: string;
 }
+
+/**
+ * One file offered to the composer's @-mention picker.
+ *
+ * Paths are resolved against the session's own working directory, not the
+ * client's open workspace: a session running in a worktree or another repo
+ * mentions files the agent can actually read from where it runs.
+ */
+export interface FileSuggestion {
+  /** Absolute path, for opening the file. */
+  path: string;
+  /** Path relative to the session's working directory, with forward slashes. */
+  relative: string;
+  /** Final path segment, so a picker can show the name apart from its directory. */
+  name: string;
+}
+
+/**
+ * Matches `files.search` returns when the caller names no limit. Clients read
+ * the limit off the result too, so this is only their default for the answer
+ * they build when they never reach the daemon.
+ */
+export const FILE_SEARCH_LIMIT = 50;
