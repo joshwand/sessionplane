@@ -970,6 +970,59 @@ describe('nested task rows', () => {
   });
 });
 
+// A session started in a worktree has the worktree as its own project root —
+// that is where it works — and the daemon names the repo behind it. The
+// sidebar groups on the repo, so the two land in one group instead of the
+// worktree standing up a project of its own beside the repo it came from.
+// Nothing in the worktree's path says what it belongs to, which is exactly the
+// case for a worktree made outside vsagent.
+describe('a worktree session listed beside its repo', () => {
+  it('sits in the repo’s group, under the repo’s name and path', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          session('in-worktree', {
+            project: { rootPath: '/elsewhere/feature-work', name: 'feature-work' },
+            repoRootPath: '/repos/alpha',
+            worktreePath: '/elsewhere/feature-work',
+          }),
+          session('in-repo', { project: { rootPath: '/repos/alpha', name: 'alpha' } }),
+        ],
+      }),
+      NOW,
+    );
+    const projectRows = groups(rows).filter((row) => row.variant === 'project');
+    expect(projectRows).toHaveLength(1);
+    expect(projectRows[0]).toMatchObject({
+      label: 'alpha',
+      subtext: '/repos/alpha',
+      count: 2,
+      projectPath: '/repos/alpha',
+    });
+    expect(sessions(rows).map((row) => row.sessionId)).toEqual(['in-worktree', 'in-repo']);
+    // Both rows hang off that one group, so collapsing it takes both away.
+    expect(new Set(sessions(rows).map((row) => row.groupId)).size).toBe(1);
+  });
+
+  it('still says which of the two is the worktree', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          session('in-worktree', {
+            project: { rootPath: '/elsewhere/feature-work', name: 'feature-work' },
+            repoRootPath: '/repos/alpha',
+            worktreePath: '/elsewhere/feature-work',
+          }),
+        ],
+      }),
+      NOW,
+    );
+    const row = sessions(rows)[0] as SidebarSessionRow;
+    expect(row.isWorktree).toBe(true);
+    expect(row.trailing).toContain('worktree feature-work');
+  });
+});
+
 describe('row facts the native context menu reads', () => {
   it('marks a worktree session and names a project row’s repo', () => {
     const rows = sidebarRows(

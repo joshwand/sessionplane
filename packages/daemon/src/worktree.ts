@@ -4,9 +4,9 @@
 
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { join, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -23,6 +23,36 @@ export const WORKTREE_BRANCH_PREFIX = 'worktree-';
  * everything before it. Pure string marker so cold-session code needs no git.
  */
 export const WORKTREES_PATH_MARKER = `${sep}${WORKTREES_SUBDIR}${sep}`;
+
+/** The one entry at the top of a checkout that says which repo it belongs to. */
+const GIT_ENTRY = '.git';
+
+/**
+ * How a linked checkout names its git directory: `.git` is a file holding this
+ * line rather than a directory. Both linked worktrees and submodules are
+ * written this way, which is why the path it points at is what tells them
+ * apart.
+ */
+const GITDIR_LINE_PREFIX = 'gitdir:';
+
+/**
+ * The fragment a linked worktree's git directory carries: git keeps per-
+ * worktree state under `<repo>/.git/worktrees/<name>`. A submodule points at
+ * `<repo>/.git/modules/<name>` instead and is a repository of its own, not a
+ * second checkout of the parent, so it must not group under it.
+ */
+const GITDIR_WORKTREES_MARKER = `${sep}${GIT_ENTRY}${sep}worktrees${sep}`;
+
+/**
+ * Directories the search for a `.git` entry climbs through before giving up.
+ * A session's cwd is normally the checkout root or a directory or two inside
+ * it; the bound is what stops a path outside any repository from walking to
+ * the filesystem root on every lookup.
+ */
+const GIT_SEARCH_MAX_DEPTH = 24;
+
+/** Distinct cwds whose worktree lookup is remembered. */
+const WORKTREE_CACHE_MAX = 500;
 
 export interface WorktreeInfo {
   name: string;
@@ -60,6 +90,130 @@ export class MergeConflictError extends Error {
   ) {
     super(`merge of ${branch} conflicts in: ${files.join(', ')}`);
   }
+}
+
+/** Where a session's cwd sits: the checkout it is in, and the repo behind it. */
+export interface WorktreeLocation {
+  /** Root of the linked checkout, which is the directory holding its `.git`. */
+  worktreePath: string;
+  /** Root of the repository that checkout belongs to. */
+  repoRootPath: string;
+}
+
+/**
+ * Remembered lookups, keyed by cwd; null records a cwd that is not in a linked
+ * worktree, which is the common answer and the one worth not paying for twice.
+ *
+ * A directory does not stop being a worktree of the repo it was cut from while
+ * a session that ran there still exists, so nothing invalidates this. The one
+ * thing it cannot see is a checkout created after a session's cwd was first
+ * looked at, which means a directory that was a plain repo when the daemon
+ * first saw it and was later replaced by a worktree of another repo — the
+ * daemon restarts far more often than that happens.
+ */
+const worktreeCache = new Map<string, WorktreeLocation | null>();
+
+function rememberWorktree(cwd: string, location: WorktreeLocation | null): WorktreeLocation | undefined {
+  worktreeCache.set(cwd, location);
+  if (worktreeCache.size > WORKTREE_CACHE_MAX) {
+    const oldest = worktreeCache.keys().next();
+    if (oldest.done !== true) worktreeCache.delete(oldest.value);
+  }
+  return location ?? undefined;
+}
+
+/** Test seam: drop the remembered lookups so a fixture can be rebuilt in place. */
+export function clearWorktreeCache(): void {
+  worktreeCache.clear();
+}
+
+/**
+ * The repo the checkout at `path` belongs to, when `path` is a linked worktree
+ * of one — read from its `.git`, which git writes as a file naming the git
+ * directory rather than as the directory itself.
+ *
+ * Undefined for a main checkout (`.git` is a directory), for a submodule (the
+ * git directory it names is under `modules/`, not `worktrees/`), for a linked
+ * worktree whose git directory sits somewhere this cannot read a repo root out
+ * of — `--separate-git-dir` puts it outside any `.git` — and for anything
+ * unreadable.
+ */
+function repoRootOfLinkedCheckout(path: string): string | undefined {
+  const gitEntry = join(path, GIT_ENTRY);
+  let info;
+  try {
+    info = statSync(gitEntry);
+  } catch {
+    return undefined;
+  }
+  if (!info.isFile()) return undefined;
+  let contents: string;
+  try {
+    contents = readFileSync(gitEntry, 'utf8');
+  } catch {
+    return undefined;
+  }
+  const line = contents.split('\n')[0]?.trim() ?? '';
+  if (!line.startsWith(GITDIR_LINE_PREFIX)) return undefined;
+  const named = line.slice(GITDIR_LINE_PREFIX.length).trim();
+  if (named === '') return undefined;
+  // git writes this path relative to the checkout when the two are close
+  // enough on disk for that to be shorter, so it only means anything read
+  // against the directory the file is in.
+  const gitDir = isAbsolute(named) ? resolve(named) : resolve(path, named);
+  const markerIndex = gitDir.indexOf(GITDIR_WORKTREES_MARKER);
+  if (markerIndex <= 0) return undefined;
+  return gitDir.slice(0, markerIndex);
+}
+
+/**
+ * The worktree a session's cwd is in, or undefined when it is not in one.
+ *
+ * Two kinds of worktree answer here. One vsagent made itself lives at
+ * `<repo>/.claude/worktrees/<name>`, and that is settled by the path alone —
+ * no filesystem call, and the answer survives the directory being removed
+ * afterwards. One made outside vsagent — `git worktree add` in a terminal, a
+ * sibling directory with no naming convention to it — has nothing in its path
+ * to recognise, so it is settled by reading the `.git` its checkout root
+ * carries. Without the second kind such a session registers under its own cwd
+ * and the sidebar lists it as a project of its own, next to the repo it is a
+ * checkout of.
+ *
+ * Cached per cwd, because sessions.list runs this over every session on disk.
+ * The reads are one stat per directory climbed and one small file read at the
+ * end, and only for a cwd that has never been asked about.
+ */
+export function locateWorktree(cwd: string): WorktreeLocation | undefined {
+  if (cwd === '') return undefined;
+  const cached = worktreeCache.get(cwd);
+  if (cached !== undefined) return cached ?? undefined;
+  // A managed worktree identifies itself by path, with no git calls in this
+  // hot path. worktreePath is the worktree root itself, so a cwd deeper inside
+  // the worktree truncates to <repo>/.claude/worktrees/<name>.
+  const markerIndex = cwd.indexOf(WORKTREES_PATH_MARKER);
+  if (markerIndex > 0) {
+    const afterMarker = markerIndex + WORKTREES_PATH_MARKER.length;
+    const worktreeName = cwd.slice(afterMarker).split(sep)[0] ?? '';
+    return rememberWorktree(cwd, {
+      repoRootPath: cwd.slice(0, markerIndex),
+      worktreePath: cwd.slice(0, afterMarker) + worktreeName,
+    });
+  }
+  let current = cwd;
+  for (let depth = 0; depth < GIT_SEARCH_MAX_DEPTH; depth += 1) {
+    const repoRootPath = repoRootOfLinkedCheckout(current);
+    if (repoRootPath !== undefined) {
+      return rememberWorktree(cwd, { worktreePath: current, repoRootPath });
+    }
+    // A `.git` directory is a main checkout, and the climb stops there: a
+    // repository inside a worktree is its own repository, not part of the
+    // outer one.
+    if (existsSync(join(current, GIT_ENTRY))) break;
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return rememberWorktree(cwd, null);
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {

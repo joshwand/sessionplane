@@ -57,6 +57,7 @@ import {
   createWorktree,
   gitRepoRoot,
   listWorktrees,
+  locateWorktree,
   mergeWorktree,
   removeWorktree,
   BranchNotMergedError,
@@ -1624,6 +1625,8 @@ export class DaemonServer {
         session.worktreePath = worktree.path;
         session.gitBranch = worktree.branch;
         session.repoRootPath = worktree.repoRoot;
+      } else {
+        applyExistingWorktree(session, cwd);
       }
       if (params.model !== undefined) session.model = params.model;
       this.created.set(sessionId, session);
@@ -1643,13 +1646,15 @@ export class DaemonServer {
       lastActivityAt: new Date().toISOString(),
       transcriptPath: transcriptPathFor(this.env.claudeDir, cwd, sessionId),
     };
-    // repoRootPath only for worktree sessions: cold sessions derive it solely
-    // from the worktree path marker, so setting it for plain-repo creates
-    // would group them differently before and after the transcript appears.
+    // repoRootPath only for worktree sessions: cold sessions derive it from
+    // the same lookup, so setting it for a plain repo would group the session
+    // differently before and after the transcript appears.
     if (worktree !== undefined) {
       session.worktreePath = worktree.path;
       session.gitBranch = worktree.branch;
       session.repoRootPath = worktree.repoRoot;
+    } else {
+      applyExistingWorktree(session, cwd);
     }
     if (params.model !== undefined) session.model = params.model;
     this.created.set(sessionId, session);
@@ -2073,6 +2078,27 @@ export class DaemonServer {
       this.http.close(() => resolve());
     });
   }
+}
+
+/**
+ * Mark a session being created in a worktree that already existed, so it
+ * groups under the repo the worktree belongs to rather than standing up a
+ * project of its own at the worktree's path.
+ *
+ * It reads the same lookup the cold derivation does, which is what keeps the
+ * record consistent across the moment the transcript appears: a new session
+ * has no transcript yet, so the row a client sees now is built here and the
+ * row it sees on the next list refresh is built from disk, and the two have to
+ * agree about which project the session belongs to.
+ *
+ * The branch is left to that refresh. Reading it means a git call, and the
+ * transcript carries it as soon as the session has written anything.
+ */
+function applyExistingWorktree(session: Session, cwd: string): void {
+  const existing = locateWorktree(cwd);
+  if (existing === undefined) return;
+  session.worktreePath = existing.worktreePath;
+  session.repoRootPath = existing.repoRootPath;
 }
 
 /** Record kinds the SDK's fork slices over; sidechain records are excluded. */
