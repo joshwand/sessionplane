@@ -32,6 +32,13 @@ export interface SubagentSource {
   model?: string;
   /** The subagent's own chain, already reduced. */
   items: ChatItem[];
+  /**
+   * ISO time of the sidecar's first record, from the loader that read it. A
+   * tail-bounded read drops the beginning of the conversation, so the items
+   * alone would date the subagent's start to whenever the surviving window
+   * happens to open; this is the real one.
+   */
+  startedAt?: string;
 }
 
 export interface ReduceOptions {
@@ -228,7 +235,7 @@ export class ChainReducer {
     const existing = this.subagentItems.get(toolUseId);
     if (existing) {
       existing.items = source.items;
-      existing.summary = summarizeChain(source.items);
+      existing.summary = summarizeChain(source.items, { startedAt: source.startedAt });
       if (source.agentId !== undefined) existing.agentId = source.agentId;
       if (source.model !== undefined) existing.model = source.model;
       if (source.agentType.length > 0) existing.agentType = source.agentType;
@@ -250,7 +257,7 @@ export class ChainReducer {
         description: source.description,
         status: tool.status,
         items: source.items,
-        summary: summarizeChain(source.items),
+        summary: summarizeChain(source.items, { startedAt: source.startedAt }),
       };
       if (source.agentId !== undefined) item.agentId = source.agentId;
       if (source.model !== undefined) item.model = source.model;
@@ -352,7 +359,7 @@ function reduceAssistant(
             description: subagent.description,
             status: 'pending',
             items: subagent.items,
-            summary: summarizeChain(subagent.items),
+            summary: summarizeChain(subagent.items, { startedAt: subagent.startedAt }),
           };
           if (subagent.agentId !== undefined) item.agentId = subagent.agentId;
           if (subagent.model !== undefined) item.model = subagent.model;
