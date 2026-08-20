@@ -187,7 +187,7 @@ describe('Sidebar', () => {
 });
 
 describe('Sidebar row chrome', () => {
-  it('draws a running session as three lines with a pulsing dot', () => {
+  it('draws a running session as three lines with a turning mark', () => {
     render(<Sidebar />);
     push({
       type: 'sessions',
@@ -206,10 +206,16 @@ describe('Sidebar row chrome', () => {
     });
     const el = row('a');
     expect(el.dataset.state).toBe('running');
-    expect(el.querySelector('.sidebar-dot')?.getAttribute('data-state')).toBe('running');
+    // Running is the one state with no dot: a pulsing 8px dot was not legible
+    // as live work, so the column carries a turning circular-arrows mark.
+    expect(el.querySelector('.sidebar-dot')).toBeNull();
+    expect(el.querySelector('.sidebar-spinner')).not.toBeNull();
     expect(el.querySelector('.sidebar-status-word')?.textContent).toBe('running');
     expect(el.querySelector('.sidebar-branch')?.textContent).toContain('rpc-2');
-    expect(el.querySelector('.sidebar-meta-trailing')?.textContent).toBe('worktree');
+    // The worktree is branch-named, so the row draws that name once and says
+    // which checkout it is with the chip's glyph.
+    expect(el.querySelector('.sidebar-meta-trailing')).toBeNull();
+    expect(el.querySelector('.sidebar-branch')?.getAttribute('title')).toBe('worktree rpc-2');
     expect(el.querySelector('.sidebar-session-time')?.textContent).toBe('2m');
     expect(el.querySelector('.sidebar-activity-text')?.textContent).toBe(
       'editing packages/protocol/src/decode.ts',
@@ -265,6 +271,118 @@ describe('Sidebar row chrome', () => {
     expect(el.querySelector('.sidebar-activity-text')?.textContent).toBe(
       'approve 3 file edits · waiting 4m',
     );
+  });
+
+  it('tells a worktree from a main checkout by the chip glyph, not by a word', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('wt', {
+          gitBranch: 'rpc-2',
+          worktreePath: '/repos/wt/rpc-2',
+          repoRootPath: '/repos/alpha',
+        }),
+        session('main', { gitBranch: 'main' }),
+      ],
+    });
+    const worktreeChip = row('wt').querySelector('.sidebar-branch') as HTMLElement;
+    const mainChip = row('main').querySelector('.sidebar-branch') as HTMLElement;
+    // The two glyphs differ by the checked-out box on the end of the fork; the
+    // word "worktree" is on neither row.
+    expect(worktreeChip.querySelector('rect')).not.toBeNull();
+    expect(mainChip.querySelector('rect')).toBeNull();
+    expect(row('wt').textContent).not.toContain('worktree');
+    expect(worktreeChip.getAttribute('title')).toBe('worktree rpc-2');
+    expect(mainChip.getAttribute('title')).toBe('branch main');
+    // The glyph is decoration, so the word has to survive in the row's name.
+    expect(row('wt').getAttribute('aria-label')).toContain('worktree');
+    expect(row('main').getAttribute('aria-label')).not.toContain('worktree');
+  });
+
+  it('draws the worktree’s own name only when it is not the branch name again', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('same', {
+          gitBranch: 'rpc-2',
+          worktreePath: '/repos/wt/rpc-2',
+          repoRootPath: '/repos/alpha',
+        }),
+        session('differs', {
+          gitBranch: 'rpc-2',
+          worktreePath: '/repos/wt/scratch',
+          repoRootPath: '/repos/alpha',
+        }),
+      ],
+    });
+    expect(row('same').querySelector('.sidebar-meta-trailing')).toBeNull();
+    expect(row('differs').querySelector('.sidebar-meta-trailing')?.textContent).toBe('scratch');
+    expect(row('differs').getAttribute('aria-label')).toContain('worktree scratch');
+    // Said once in the name, not once as a phrase and again as a bare name.
+    expect(row('differs').getAttribute('aria-label')?.match(/scratch/g)).toHaveLength(1);
+  });
+
+  it('still marks a worktree whose branch the daemon has no name for', () => {
+    // A detached HEAD, or a branch not read yet. Removing the word "worktree"
+    // from the row must not leave such a session looking like an ordinary
+    // checkout: the chip is drawn anyway, carrying the worktree's own name.
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('detached', {
+          worktreePath: '/repos/wt/scratch',
+          repoRootPath: '/repos/alpha',
+        }),
+        session('plain', { repoRootPath: '/repos/alpha' }),
+      ],
+    });
+    const chip = row('detached').querySelector('.sidebar-branch') as HTMLElement;
+    expect(chip.querySelector('rect')).not.toBeNull();
+    expect(chip.textContent).toBe('scratch');
+    expect(chip.getAttribute('title')).toBe('worktree scratch');
+    // Once on the row, not once on the chip and again in the trailing segments.
+    expect(row('detached').querySelector('.sidebar-meta-trailing')).toBeNull();
+    expect(row('detached').getAttribute('aria-label')).toContain('worktree scratch');
+    // A session that is neither a worktree nor on a branch draws no chip.
+    expect(row('plain').querySelector('.sidebar-branch')).toBeNull();
+  });
+
+  it('draws the running mark as a shape, so it survives the motion being taken away', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    const spinner = row('a').querySelector('.sidebar-spinner') as SVGElement;
+    expect(spinner).not.toBeNull();
+    // Decoration: the status word beside it and the row's own name both say
+    // "running", so the mark is not announced a third time.
+    expect(spinner.getAttribute('aria-hidden')).toBe('true');
+    // Two arcs and two arrowheads. The heads are what make the mark read as a
+    // cycle standing still, which is all a reduced-motion reader gets: the
+    // stylesheet's universal guard stops the rotation and leaves the shape.
+    expect(spinner.querySelectorAll('path')).toHaveLength(2);
+    expect(spinner.querySelectorAll('polygon')).toHaveLength(2);
+  });
+
+  it('gives every settled state a dot rather than the running mark', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', { status: 'done' }),
+        session('b', { status: 'idle' }),
+        session('c', { status: 'needs-input' }),
+      ],
+    });
+    for (const [id, state] of [
+      ['a', 'done'],
+      ['b', 'idle'],
+      ['c', 'needs-you'],
+    ] as const) {
+      expect(row(id).querySelector('.sidebar-spinner')).toBeNull();
+      expect(row(id).querySelector('.sidebar-dot')?.getAttribute('data-state')).toBe(state);
+    }
   });
 
   it('reserves the twisty gutter, marking rows with delegated work', () => {
@@ -529,6 +647,22 @@ describe('sidebar stylesheet', () => {
     installStylesheet();
   });
 
+  // jsdom parses no animation shorthand, so these read the stylesheet source
+  // the way the reduced-motion suite does.
+  it('turns the running mark on a keyframe the token layer defines', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/sidebar/sidebar.css'), 'utf8');
+    const tokens = readFileSync(resolve(process.cwd(), 'src/tokens.css'), 'utf8');
+    const rule = /\.sidebar-spinner\s*\{[^}]*\}/.exec(css)?.[0] ?? '';
+    expect(rule, 'no .sidebar-spinner rule in the sidebar stylesheet').not.toBe('');
+    expect(/animation:\s*va-spin\s+[\d.]+m?s\s+linear\s+infinite/.test(rule)).toBe(true);
+    // The rotation turns about the middle of the glyph, not the origin of its
+    // box, which is where an SVG element's default would put it.
+    expect(/transform-origin:\s*50%\s+50%/.test(rule)).toBe(true);
+    expect(/@keyframes\s+va-spin\s*\{/.test(tokens)).toBe(true);
+    // The mark holds one column width whatever the row does around it.
+    expect(/flex:\s*none/.test(rule)).toBe(true);
+  });
+
   it('truncates the running activity line head-first, so its tail survives', () => {
     render(<Sidebar />);
     push({
@@ -754,6 +888,72 @@ describe('Sidebar tree semantics', () => {
     );
   });
 
+  it('puts the whole of a row’s status in its tooltip, a fact per line', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          title: 'Refactor auth',
+          gitBranch: 'rpc-2',
+          lastActivityAt: new Date(Date.now() - (2 * MINUTE_MS + 5_000)).toISOString(),
+          diffStat: { added: 312, removed: 44, files: 7 },
+          activity: { summary: 'editing packages/protocol/src/decode.ts', kind: 'running' },
+        }),
+      ],
+    });
+
+    // The three drawn lines all ellipsize, and the project path is not drawn on
+    // the row at all — it is on the group header the row sits under, which is
+    // off screen once the list is scrolled.
+    expect(tooltip('a')?.split('\n')).toEqual([
+      'Refactor auth',
+      'running · 2m',
+      'branch rpc-2',
+      '+312 −44',
+      'editing packages/protocol/src/decode.ts',
+      '/repos/alpha',
+    ]);
+  });
+
+  it('keeps the tooltip and the accessible name as two separate strings', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a', { title: 'Refactor auth' })] });
+    // The pointer reads lines; a reader hears clauses, and hears them from the
+    // row's own name. Neither is built from the other, and the tooltip stays
+    // off the row so it never becomes the row's accessible description.
+    expect(tooltip('a')).toContain('\n');
+    expect(row('a').getAttribute('aria-label')).not.toContain('\n');
+    expect(row('a').hasAttribute('title')).toBe(false);
+  });
+
+  it('tells a task row’s tooltip what kind of work it is and how it is going', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          tasks: [
+            {
+              taskId: 't1',
+              kind: 'subagent',
+              state: 'running',
+              label: 'Map every v1 call site in the daemon and report back',
+              startedAt: new Date(Date.now() - MINUTE_MS).toISOString(),
+            },
+          ],
+        }),
+      ],
+    });
+    fireEvent.click(row('a').querySelector('.sidebar-twisty') as HTMLElement);
+    const body = taskRow('t1').querySelector('.sidebar-task-body');
+    const lines = body?.getAttribute('title')?.split('\n') ?? [];
+    expect(lines[0]).toBe('subagent, Map every v1 call site in the daemon and report back');
+    expect(lines).toContain('running');
+    // Same rule as the session row: the tooltip hangs on the body, not the row.
+    expect(taskRow('t1').hasAttribute('title')).toBe(false);
+  });
+
   it('gives a failed row the runner’s own words, in the tooltip and in the name', () => {
     // The daemon holds the runner's error text on the session while the failure
     // stands, and the chat panel opens on it as a banner. A row in the list has
@@ -772,7 +972,7 @@ describe('Sidebar tree semantics', () => {
       ],
     });
 
-    expect(tooltip('a')).toBe('spawn claude ENOENT');
+    expect(tooltip('a')?.split('\n')).toContain('error: spawn claude ENOENT');
     expect(row('a').getAttribute('aria-label')).toBe(
       'Refactor auth, failed, 2m, error: spawn claude ENOENT',
     );
@@ -782,7 +982,7 @@ describe('Sidebar tree semantics', () => {
     expect(row('a').hasAttribute('title')).toBe(false);
   });
 
-  it('leaves the tooltip off a row the daemon has no failure text for', () => {
+  it('leaves the error line out of the tooltip when the daemon has no failure text', () => {
     render(<Sidebar />);
     push({
       type: 'sessions',
@@ -795,7 +995,10 @@ describe('Sidebar tree semantics', () => {
       ],
     });
 
-    expect(tooltip('a')).toBeNull();
+    // The row still has a tooltip — it carries the whole of the row's status —
+    // but nothing in it opens with "error:".
+    expect(tooltip('a')?.split('\n')).toEqual(['Refactor auth', 'failed · 2m', '/repos/alpha']);
+    expect(tooltip('a')).not.toContain('error:');
     expect(row('a').getAttribute('aria-label')).toBe('Refactor auth, failed, 2m');
   });
 
@@ -809,12 +1012,12 @@ describe('Sidebar tree semantics', () => {
       type: 'sessions',
       sessions: [session('a', { status: 'error', lastActivityAt, statusDetail: 'spawn claude ENOENT' })],
     });
-    expect(tooltip('a')).toBe('spawn claude ENOENT');
+    expect(tooltip('a')).toContain('error: spawn claude ENOENT');
 
     // The push that follows carries no statusDetail at all, which is how the
     // daemon reports a session it has cleared the failure from.
     push({ type: 'sessionUpsert', session: session('a', { status: 'running', lastActivityAt }) });
-    expect(tooltip('a')).toBeNull();
+    expect(tooltip('a')).not.toContain('ENOENT');
     expect(row('a').getAttribute('aria-label')).not.toContain('ENOENT');
   });
 
@@ -1698,10 +1901,10 @@ describe('Sidebar nested task rows', () => {
     push({ type: 'sessions', sessions: [busySession()] });
     fireEvent.click(twisty('a'));
 
-    expect(taskRow('t1').querySelector('.sidebar-task-pulse')).not.toBeNull();
+    expect(taskRow('t1').querySelector('.sidebar-spinner')).not.toBeNull();
     expect(taskRow('t1').querySelector('.sidebar-task-stop')).toBeNull();
     expect(taskRow('t2').querySelector('.sidebar-task-stop')).not.toBeNull();
-    expect(taskRow('t2').querySelector('.sidebar-task-pulse')).toBeNull();
+    expect(taskRow('t2').querySelector('.sidebar-spinner')).toBeNull();
   });
 
   it('offers a settled task neither affordance', () => {
@@ -1717,7 +1920,7 @@ describe('Sidebar nested task rows', () => {
     });
     fireEvent.click(twisty('a'));
     expect(taskRow('t1').querySelector('.sidebar-task-stop')).toBeNull();
-    expect(taskRow('t1').querySelector('.sidebar-task-pulse')).toBeNull();
+    expect(taskRow('t1').querySelector('.sidebar-spinner')).toBeNull();
     expect(taskRow('t1').querySelector('.sidebar-task-detail')?.textContent).toBe('done');
   });
 
@@ -1972,7 +2175,7 @@ describe('Sidebar nested task rows', () => {
 
     const cold = taskRow(COLD_AGENT_ID);
     expect(cold.querySelector('.sidebar-task-stop')).toBeNull();
-    expect(cold.querySelector('.sidebar-task-pulse')).toBeNull();
+    expect(cold.querySelector('.sidebar-spinner')).toBeNull();
     expect(cold.querySelector('.sidebar-task-detail')?.textContent).toBe('ended · Explore');
   });
 

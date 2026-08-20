@@ -370,13 +370,13 @@ button.sidebar-twisty:hover {
   height: var(--va-dot-lg);
   margin-top: 5px;
   border-radius: 50%;
-  background: var(--va-dot-running);
+  /* Every state that draws a dot names its own fill below; this is only what a
+     state the view has no rule for falls back to. */
+  background: var(--va-text-muted);
 }
 
-.sidebar-dot[data-state='running'] {
-  background: var(--va-dot-running);
-  animation: va-pulse 1.6s ease-in-out infinite;
-}
+/* Running is the one state drawn as a glyph rather than a dot, so the .sidebar-dot
+   rules never see it — see .sidebar-spinner below. */
 
 .sidebar-dot[data-state='done'] {
   background: var(--va-dot-done);
@@ -397,6 +397,30 @@ button.sidebar-twisty:hover {
 .sidebar-dot[data-state='unknown'] {
   border: var(--va-dot-ring-width) solid var(--va-dot-idle-border);
   background: none;
+}
+
+/* The running mark: circular arrows that turn, in the same column the dot
+   occupies on every other row so the titles stay aligned. The shape is what
+   carries the meaning — with motion off it still reads as a cycle, which a
+   dot with its pulse taken away does not. */
+.sidebar-spinner {
+  flex: none;
+  width: var(--va-status-glyph-size);
+  height: var(--va-status-glyph-size);
+  margin-top: 3px;
+  fill: none;
+  stroke: var(--va-dot-running);
+  stroke-width: var(--va-status-glyph-stroke);
+  stroke-linecap: round;
+  transform-origin: 50% 50%;
+  animation: va-spin 1.4s linear infinite;
+}
+
+/* The arrowheads are filled, so they keep their point at this size instead of
+   thinning into the stroke around them. */
+.sidebar-spinner-head {
+  fill: var(--va-dot-running);
+  stroke: none;
 }
 
 .sidebar-session-body {
@@ -721,14 +745,17 @@ button.sidebar-twisty:hover {
   color: var(--va-text-muted);
 }
 
-.sidebar-task-pulse {
-  flex: none;
+/* A running subagent gets the same turning mark the session row above it does,
+   for the same reason: a 6px dot changing opacity is not legible as live work.
+   It centres on the two-line row rather than hanging from its top. */
+.sidebar-task .sidebar-spinner {
   align-self: center;
-  width: var(--va-dot-md); /* mock 6px */
-  height: var(--va-dot-md);
-  border-radius: 50%;
-  background: var(--va-task-pulse);
-  animation: va-pulse 1.6s ease-in-out infinite;
+  margin-top: 0;
+  stroke: var(--va-task-pulse);
+}
+
+.sidebar-task .sidebar-spinner-head {
+  fill: var(--va-task-pulse);
 }
 
 /* The stop control on a running tool run. Held out of the tab order like the

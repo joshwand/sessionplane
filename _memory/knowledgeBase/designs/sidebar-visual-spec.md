@@ -61,6 +61,10 @@ Outer: flex, `gap:8px; padding:8px 12px 9px 10px`, hover `background:#232323`.
     ui-monospace`, `#6f6f6f` — pencil `✎` (`#5f7f9f`) + file path with
     `direction:rtl; text-align:left` so truncation eats the left side of the path.
 
+(Amendment 2026-08-19 below supersedes two of these: B32 replaces the running-state
+dot with a spinner glyph in the same column, and B34 replaces the literal `worktree`
+trailing label with a glyph on the branch chip.)
+
 Example rows in the mock:
 
 | State | Row chrome | Dot | Meta | Third line | Time |
@@ -114,6 +118,10 @@ solid #2b333b`; chips `background:#232c34; border:1px solid #2f3a44; border-radi
 | Folder icons | vsagent fill `#3d556b` stroke `#6b87a3`; project-b `#4a4258`/`#7d739a`; archived `#2e2e2e`/`#565656` |
 | Pulse keyframes | `@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}` |
 
+(Amendment 2026-08-19 below supersedes the running dot + pulse entry (B32) and the
+`done` status-word and dot colours (B35); the table above stays as the record of what
+mock 4a said.)
+
 ## State-text taxonomy across the sidebar mocks
 
 `running`, `done`, `idle · no tasks`, `idle · no activity since last reply`,
@@ -131,3 +139,104 @@ closing note says 4b's strip wrongly mixed delegated and detached work and that
 detached jobs must not nest under sessions — they belong in the 5c dock (M3). So the
 sidebar nests only turn-scoped tasks (SUB/RUN today); detached rows never appear
 under a session.
+
+## Amendment 2026-08-19 — legibility pass (B32-B35)
+
+Four decisions from the legibility pass. Context for B35: the underlying complaint was
+that a finished session looks "new"; the real fix is B36 (vsagent-owned read/unread
+state), which remains unbuilt. Nothing in this pass claims to model read/unread — B35
+only stops the done colour from suggesting it.
+
+### B32 — running indicator is a spinner, not a pulsing dot
+
+For the `running` state only, the 8px pulsing dot (`--va-dot-running` + the `va-pulse`
+opacity animation) is replaced by a rotating circular-arrows glyph — the shape the old
+native TreeView used, a codicon-sync-like inline SVG. It is drawn in the running blue
+`--va-running`, sized by a new token `--va-status-glyph-size: 11px`, and animated by a
+new keyframe `va-spin 1.4s linear infinite`. It occupies the same column as the dot,
+so titles stay aligned. The other four states keep their dot exactly as specced above:
+done filled circle, failed filled circle, needs-you rounded square, idle hollow ring.
+The nested task row's running mark (`.sidebar-task-pulse`, a 6px pulsing dot) becomes
+the same spinner at the same size.
+
+Reduced motion: the stylesheet's existing universal guard (the last block in the file,
+`@media (prefers-reduced-motion: reduce)` with `animation: none !important`) stops the
+rotation; the glyph stays drawn and reads as a static circular-arrows mark. That is why
+a shape was chosen over a motion-only cue. Rule: the running indicator must never rely
+on motion alone to be identifiable.
+
+### B33 — row tooltips carry the full session status
+
+Before this pass only a failed row had a tooltip, carrying `statusDetail` alone. It was
+hung on `.sidebar-session-body`, not the row, so it does not become the accessible
+description of a row that already has an `aria-label`; it stays hung there. It now
+carries the full status of the session, composed by a new `sessionRowTooltip()` in the
+sidebar model. Content is one fact per line, omitting any line with nothing behind it:
+the session title; the status word with the relative time ("running · 2m"); the
+branch, plus the worktree name when there is one; the diff stat; the activity phrase;
+the runner's failure text prefixed "error: "; the project path last.
+
+The accessible name (`sessionRowAccessibleName`) is unchanged by this. The tooltip is
+for the pointer, the aria-label for the reader, and the two are deliberately not the
+same string. Task rows get the same treatment: title, state, detail line.
+
+### B34 — worktree becomes an icon on the branch chip
+
+Mock 4a put the literal word "worktree" in the meta line's trailing segments. It
+becomes an icon instead: the branch chip's glyph is the existing branch glyph for a
+session in the repo's main checkout, and a distinct worktree glyph (a branch mark with
+a small box on it) for a session in a managed worktree. The word "worktree" leaves the
+visible row.
+
+The duplication question from B34 is answered: the worktree directory basename and the
+git branch name are usually the same string (vsagent's own worktrees are created
+branch-named), so the row shows one name — the branch — and only appends the worktree
+basename as a trailing segment when it actually differs from the branch. Trailing
+segments are therefore the diff stat plus that rare differing worktree name. The icon
+is `aria-hidden`, so the accessible name keeps the word "worktree" (and the worktree
+basename when it differs) in text; the chip also carries a `title` naming which glyph
+it is.
+
+A worktree session with no branch to name — a detached HEAD, or one the daemon has not
+read a branch for yet — still gets a chip, carrying the worktree's own directory name
+(or the bare word "worktree" when there is not even one of those). Without it the row
+would say nothing at all about running outside the repo the group header names, which
+is the fact the removed word used to carry. The meta line then drops the basename,
+since the chip is already showing it.
+
+### B35 — "done" recedes to neutral
+
+Green read as "unread"/new rather than as finished, so done recedes to neutral:
+`--va-status-done-text` and `--va-dot-done` both become `--va-text-muted` (VS Code
+`descriptionForeground`). Green stays reserved for diff additions (`--va-add`), where
+it means added lines and not session state. Done stays distinguishable from idle by
+two things that are not hue: it sits one text tier above idle (`--va-text-muted` vs
+`--va-text-faint`) and its dot is filled where idle's is a hollow ring.
+
+Measured contrast against the VS Code default themes' sidebar background (Dark Modern
+`sideBar.background` #181818, Light Modern #F8F8F8), WCAG 2.x relative-luminance
+formula:
+
+- New done text/dot, `--va-text-muted` = `descriptionForeground`: Dark Modern #9D9D9D
+  on #181818 = 6.55:1; Light Modern #3B3B3B on #F8F8F8 = 10.55:1. Both clear AA for
+  normal text (4.5:1) and the 3:1 non-text floor for the dot.
+- The colour it replaces, `color-mix(in srgb, charts.green 55%, foreground)`: Dark
+  Modern #A7CFA5 on #181818 = 10.24:1; Light Modern #396637 on #F8F8F8 = 6.32:1. It
+  also passed AA. The defect was semantic (green reads as new), not a contrast
+  failure — this was not a contrast fix.
+
+Known issue found while measuring, not fixed in this pass: on dark themes
+`--va-text-faint` resolves to `color-mix(in srgb, descriptionForeground 65%,
+transparent)` = #6E6E6E over #181818 = 3.48:1, below the 4.5:1 AA floor for the small
+text it carries (the idle status word, the running activity line). The comment in
+`tokens.css` claiming that mix clears AA on dark is wrong. Open for Alex.
+
+### Superseded tokens
+
+| Token | Old value | New value |
+| --- | --- | --- |
+| running indicator | 8px dot `--va-dot-running` + `va-pulse` opacity animation | circular-arrows SVG in `--va-running`, `--va-status-glyph-size: 11px`, `va-spin 1.4s linear infinite` |
+| task running mark | `.sidebar-task-pulse` 6px pulsing dot | same spinner at the same size |
+| `--va-status-done-text` | green mix `color-mix(in srgb, charts.green 55%, foreground)` | `--va-text-muted` (`descriptionForeground`) |
+| `--va-dot-done` | `var(--va-accent-green)` (`charts.green`, neat) | `--va-text-muted` |
+| meta trailing `worktree` label | literal word in text | worktree glyph on the branch chip; basename shown in text only when it differs from the branch |

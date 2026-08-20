@@ -25,6 +25,8 @@ import {
   ancestorRowIds,
   anyRowExpanded,
   applySidebarMessage,
+  branchChipName,
+  branchChipTitle,
   initialSidebarState,
   expansionKey,
   isTreeRow,
@@ -1177,14 +1179,14 @@ function SessionRow({
           {TWISTY_LEAF}
         </span>
       )}
-      <span className="sidebar-dot" data-state={row.state} aria-hidden="true" />
-      {/* Why the runner stopped, for a row whose failure the daemon still holds
-          text for. The row has no line to draw it on, so the pointer gets it as
-          a tooltip. It hangs on the body rather than on the row itself: a title
-          beside an aria-label becomes the row's accessible description, and the
-          same text is already at the end of that label, so the row would be
-          read out with its error text twice. */}
-      <span className="sidebar-session-body" title={row.statusDetail}>
+      <StatusMark state={row.state} />
+      {/* The whole of what the row knows, for the pointer. Three ellipsizing
+          lines is what the sidebar has room to draw; the project path and the
+          runner's failure text are not on the row at all. It hangs on the body
+          rather than on the row itself: a title beside an aria-label becomes
+          the row's accessible description, and a reader who already heard the
+          name would then hear most of it again. */}
+      <span className="sidebar-session-body" title={row.tooltip}>
         <span className="sidebar-session-line">
           <span className="sidebar-session-title">{row.title}</span>
           <span className="sidebar-session-time">{row.time}</span>
@@ -1194,14 +1196,7 @@ function SessionRow({
           {row.statusWord === '' ? null : (
             <span className="sidebar-status-word">{row.statusWord}</span>
           )}
-          {row.branch === undefined ? null : (
-            <span className="sidebar-branch">
-              <BranchGlyph />
-              {/* The name carries the truncation, not the chip: a flex box has
-                  no text of its own for an ellipsis to replace. */}
-              <span className="sidebar-branch-name">{row.branch}</span>
-            </span>
-          )}
+          <BranchChip row={row} />
           {row.trailing.map((part) => (
             <span className="sidebar-meta-trailing" key={part}>
               {part}
@@ -1337,7 +1332,11 @@ function TaskRow({
       <span className="sidebar-task-badge" data-kind={row.badge}>
         {row.badge}
       </span>
-      <span className="sidebar-task-body">
+      {/* Same reasoning as the session row above: the tooltip hangs on the body
+          so it stays out of the accessible description of a row that already
+          names itself. Both of a task row's lines ellipsize, and a subagent's
+          title is the prompt it was handed. */}
+      <span className="sidebar-task-body" title={row.tooltip}>
         <span className="sidebar-task-title">{row.title}</span>
         {/* Drawn whether or not there is anything to say yet. Mock 3a's task
             row is two lines, and a row that grows its second line when the
@@ -1347,9 +1346,11 @@ function TaskRow({
       </span>
       {row.affordance === 'pulse' ? (
         // A subagent is the assistant's own delegation: the row reports that it
-        // is running rather than offering to end it. The mark is decoration —
-        // the detail line beside it carries the same fact in words.
-        <span className="sidebar-task-pulse" aria-hidden="true" />
+        // is running rather than offering to end it. It reports it with the
+        // same turning mark the session row uses, so one glyph means "working"
+        // wherever it appears. The mark is decoration — the detail line beside
+        // it carries the same fact in words.
+        <RunningGlyph className="sidebar-spinner" />
       ) : null}
       {row.affordance === 'stop' ? (
         <button
@@ -1372,6 +1373,68 @@ function TaskRow({
   );
 }
 
+/**
+ * The mark in a row's status column.
+ *
+ * Four of the five states are the mock's 8px dot, which differs by fill,
+ * radius and colour. Running is not: the mock gave it the same dot with an
+ * opacity pulse on it, and across a list of rows that reads as a dot someone
+ * forgot to finish drawing rather than as work in progress. It gets the
+ * circular-arrows mark the native TreeView used instead, turning in the same
+ * column so nothing beside it moves.
+ *
+ * The mark is decoration in both forms: the status word on the meta line and
+ * the row's own accessible name both say which state this is.
+ */
+function StatusMark({ state }: { state: SidebarSessionRow['state'] }): JSX.Element {
+  if (state === 'running') return <RunningGlyph className="sidebar-spinner" />;
+  return <span className="sidebar-dot" data-state={state} aria-hidden="true" />;
+}
+
+/**
+ * Circular arrows, drawn as two 120-degree arcs with a filled head on the end
+ * of each. The heads are what make it a cycle rather than a broken ring, which
+ * is what has to survive when the rotation is taken away from a reader who
+ * asked for reduced motion — the stylesheet stills the turn and leaves the
+ * shape, so the state stays identifiable without motion.
+ */
+function RunningGlyph({ className }: { className: string }): JSX.Element {
+  return (
+    <svg className={className} viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M2.8 8A5.2 5.2 0 0 1 10.6 3.5" />
+      <polygon className="sidebar-spinner-head" points="12.5,4.6 9.8,4.89 11.4,2.11" />
+      <path d="M13.2 8A5.2 5.2 0 0 1 5.4 12.5" />
+      <polygon className="sidebar-spinner-head" points="3.5,11.4 6.2,11.11 4.6,13.89" />
+    </svg>
+  );
+}
+
+/**
+ * Which checkout the session runs in, as a glyph and one name.
+ *
+ * Mock 4a spent a trailing segment of the meta line on the literal word
+ * "worktree", beside a name that was usually the branch name over again. The
+ * glyph says it instead, and the name it labels is drawn once. A worktree with
+ * no branch to name still gets a chip: without one there would be nothing on
+ * the row saying the session's files are somewhere other than the repo the
+ * group header names, which is the fact the word used to carry.
+ *
+ * The glyph is decoration — the chip's own title says which one it is for the
+ * pointer, and the row's accessible name says it in words for a reader.
+ */
+function BranchChip({ row }: { row: SidebarSessionRow }): JSX.Element | null {
+  const name = branchChipName(row);
+  if (name === undefined) return null;
+  return (
+    <span className="sidebar-branch" title={branchChipTitle(name, row.isWorktree)}>
+      {row.isWorktree ? <WorktreeGlyph /> : <BranchGlyph />}
+      {/* The name carries the truncation, not the chip: a flex box has no text
+          of its own for an ellipsis to replace. */}
+      <span className="sidebar-branch-name">{name}</span>
+    </span>
+  );
+}
+
 function BranchGlyph(): JSX.Element {
   return (
     <svg className="sidebar-branch-glyph" viewBox="0 0 16 16" aria-hidden="true">
@@ -1379,6 +1442,27 @@ function BranchGlyph(): JSX.Element {
       <circle cx="4" cy="12.5" r="1.8" />
       <circle cx="12" cy="3.5" r="1.8" />
       <path d="M4 5.3v5.4M12 5.3c0 3-3 3.2-8 3.2" />
+    </svg>
+  );
+}
+
+/**
+ * The branch mark for a session that runs in a managed worktree: the same
+ * trunk and fork, with the fork ending in a checked-out box rather than in
+ * another commit. It is the one thing that says the session's files are
+ * somewhere other than the repo the group row above it names.
+ */
+function WorktreeGlyph(): JSX.Element {
+  return (
+    <svg className="sidebar-branch-glyph" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="4" cy="3.5" r="1.8" />
+      <circle cx="4" cy="12.5" r="1.8" />
+      {/* The fork stops at the left edge of the box rather than running under
+          it: the box is drawn hollow like the commit circles beside it, so a
+          line carried inside would cross its edge and dead-end in the middle
+          of it. */}
+      <path d="M4 5.3v5.4M4 8.5c3.2 0 5-1 5-4.1" />
+      <rect x="9" y="1.4" width="5.8" height="5.8" rx="1" />
     </svg>
   );
 }
