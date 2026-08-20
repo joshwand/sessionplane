@@ -4,11 +4,10 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { MAX_ATTACHMENT_BYTES, RpcErrorCodes } from '@vsagent/protocol';
+import { FILE_SEARCH_LIMIT, MAX_ATTACHMENT_BYTES, RpcErrorCodes } from '@vsagent/protocol';
 
 import { ChatPanels } from '../src/chat-panel.js';
 import { DaemonRpcError } from '../src/daemon-client.js';
-import { FILE_SEARCH_LIMIT } from '../src/file-search.js';
 // Resolved through the same alias the extension's `vscode` import uses, so
 // this is the module the code under test reads its host state from.
 import { window, workspace } from './vscode-stub.js';
@@ -64,9 +63,9 @@ function send(
 function queryFiles(panels: ChatPanels, panel: unknown, query: string): Promise<void> {
   return (
     panels as unknown as {
-      queryFiles: (panel: unknown, query: string) => Promise<void>;
+      queryFiles: (sessionId: string, panel: unknown, query: string) => Promise<void>;
     }
-  ).queryFiles(panel, query);
+  ).queryFiles('s1', panel, query);
 }
 
 const IMAGE_ATTACHMENT = { kind: 'image', mediaType: 'image/png', data: 'AAAA', name: 'shot.png' };
@@ -159,80 +158,108 @@ describe('sending a turn with attachments', () => {
 });
 
 describe('answering the mention picker', () => {
-  it('says there is nothing to search when no folder is open', async () => {
-    workspace.workspaceFolders = undefined;
-    const { panels, posted, panel } = harness();
+  // The session runs somewhere the editor has no idea about — B48's whole
+  // point — so the workspace is pointed at an unrelated folder throughout.
+  const SESSION_CWD = '/repos/other/.claude/worktrees/wt-feature';
+
+  function searchHarness(
+    result: unknown,
+  ): Harness & { queries: { sessionId: string; query: string }[] } {
+    const queries: { sessionId: string; query: string }[] = [];
+    const base = harness((method, params) => {
+      if (method !== 'files.search') return { ok: true };
+      queries.push(params as { sessionId: string; query: string });
+      if (result instanceof Error) throw result;
+      return result;
+    });
+    return { ...base, queries };
+  }
+
+  it('asks the daemon for the session\'s own files rather than searching the workspace', async () => {
+    workspace.workspaceFolders = [{ uri: { fsPath: '/somewhere/else' } }];
+    let searched = false;
+    workspace.findFiles = () => {
+      searched = true;
+      return Promise.resolve([]);
+    };
+    const { panels, panel, queries } = searchHarness({
+      files: [],
+      truncated: false,
+      limit: FILE_SEARCH_LIMIT,
+    });
+    await queryFiles(panels, panel, 'chat');
+    expect(queries).toEqual([{ sessionId: 's1', query: 'chat' }]);
+    expect(searched).toBe(false);
+  });
+
+  it('posts the paths the daemon resolved against the session cwd', async () => {
+    workspace.workspaceFolders = [{ uri: { fsPath: '/somewhere/else' } }];
+    const { panels, posted, panel } = searchHarness({
+      files: [
+        {
+          path: `${SESSION_CWD}/src/chat-panel.ts`,
+          relative: 'src/chat-panel.ts',
+          name: 'chat-panel.ts',
+        },
+      ],
+      truncated: false,
+      limit: FILE_SEARCH_LIMIT,
+    });
     await queryFiles(panels, panel, 'chat');
     expect(posted).toEqual([
       {
         type: 'fileSuggestions',
         query: 'chat',
-        files: [],
+        files: [
+          {
+            path: `${SESSION_CWD}/src/chat-panel.ts`,
+            relative: 'src/chat-panel.ts',
+            name: 'chat-panel.ts',
+          },
+        ],
         truncated: false,
         limit: FILE_SEARCH_LIMIT,
-        notice: 'No folder is open in this window, so there are no workspace files to mention.',
       },
     ]);
+    // The mention the composer inserts is this `relative`, so it has to be
+    // relative to the session cwd and carry nothing of the open folder.
+    const [answer] = posted as { files: { relative: string }[] }[];
+    expect(answer?.files[0]?.relative).toBe('src/chat-panel.ts');
   });
 
-  it('bounds the answer and marks it truncated', async () => {
-    workspace.workspaceFolders = [{ uri: { fsPath: '/work' } }];
-    workspace.findFiles = () =>
-      Promise.resolve(
-        Array.from({ length: FILE_SEARCH_LIMIT + 10 }, (_unused, index) => ({
-          fsPath: `/work/src/chat-${String(index).padStart(3, '0')}.ts`,
-        })),
-      );
-    workspace.asRelativePath = (target: unknown) =>
-      String((target as { fsPath: string }).fsPath).replace('/work/', '');
-    const { panels, posted, panel } = harness();
-    await queryFiles(panels, panel, 'chat');
-    const answer = posted[0] as { files: unknown[]; truncated: boolean; limit: number };
-    expect(answer.files).toHaveLength(FILE_SEARCH_LIMIT);
-    expect(answer.truncated).toBe(true);
-    expect(answer.limit).toBe(FILE_SEARCH_LIMIT);
-  });
-
-  it('searches with the folder name in the path when the workspace has several roots', async () => {
-    workspace.workspaceFolders = [{ uri: { fsPath: '/a' } }, { uri: { fsPath: '/b' } }];
-    let multiRoot: boolean | undefined;
-    workspace.findFiles = () => Promise.resolve([{ fsPath: '/a/src/chat.ts' }]);
-    workspace.asRelativePath = (target: unknown, includeWorkspaceFolder?: boolean) => {
-      multiRoot = includeWorkspaceFolder;
-      return `a/src/${String((target as { fsPath: string }).fsPath).split('/').pop()}`;
-    };
-    const { panels, posted, panel } = harness();
-    await queryFiles(panels, panel, 'chat');
-    expect(multiRoot).toBe(true);
-    expect((posted[0] as { files: { relative: string }[] }).files[0]?.relative).toBe(
-      'a/src/chat.ts',
-    );
-  });
-
-  it('folds the workbench exclude settings into the search', async () => {
-    workspace.workspaceFolders = [{ uri: { fsPath: '/work' } }];
-    workspace.getConfiguration = (section: string) => ({
-      get: () => (section === 'files' ? { '**/node_modules': true } : { '**/dist': true }),
+  it('passes on the daemon\'s truncation and limit unchanged', async () => {
+    const { panels, posted, panel } = searchHarness({
+      files: [{ path: `${SESSION_CWD}/a.ts`, relative: 'a.ts', name: 'a.ts' }],
+      truncated: true,
+      limit: 1,
     });
-    let excludeUsed: unknown;
-    workspace.findFiles = (_include: unknown, exclude?: unknown) => {
-      excludeUsed = exclude;
-      return Promise.resolve([]);
-    };
-    const { panels, panel } = harness();
+    await queryFiles(panels, panel, 'a');
+    expect(posted[0]).toMatchObject({ truncated: true, limit: 1 });
+  });
+
+  it('says so when the daemon is too old to answer', async () => {
+    const { panels, posted, panel } = searchHarness(
+      new DaemonRpcError(RpcErrorCodes.MethodNotFound, 'unknown method files.search'),
+    );
     await queryFiles(panels, panel, 'chat');
-    expect(excludeUsed).toBe('{**/node_modules,**/dist}');
+    expect(posted[0]).toEqual({
+      type: 'fileSuggestions',
+      query: 'chat',
+      files: [],
+      truncated: false,
+      limit: FILE_SEARCH_LIMIT,
+      notice:
+        'This daemon does not support file mentions yet. Restart the daemon to pick up the update.',
+    });
   });
 
   it('answers with the reason when the search itself fails', async () => {
-    workspace.workspaceFolders = [{ uri: { fsPath: '/work' } }];
-    workspace.findFiles = () => Promise.reject(new Error('search is unavailable'));
-    const { panels, posted, panel } = harness();
+    const { panels, posted, panel } = searchHarness(new Error('search is unavailable'));
     await queryFiles(panels, panel, 'chat');
     expect(posted[0]).toMatchObject({
       type: 'fileSuggestions',
       files: [],
-      notice: 'Could not search the workspace: search is unavailable',
+      notice: "Could not search the session's files: search is unavailable",
     });
   });
 });

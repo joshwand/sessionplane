@@ -149,7 +149,8 @@ export function Composer(props: ComposerProps): JSX.Element {
       label: f.name,
       detail: f.relative,
       // The daemon expands nothing, so the accepted mention has to be text a
-      // model can act on: the workspace-relative path, marked with '@'.
+      // model can act on: the path relative to the session's own working
+      // directory, marked with '@'.
       insert: `${mentionToken(f.relative)} `,
     }));
   })();
