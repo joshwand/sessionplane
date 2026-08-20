@@ -101,7 +101,7 @@ Brief C — visual legibility (amend `sidebar-visual-spec.md` first, then code):
 
 - B36. enh: per-session read/unread status owned by vsagent — the real fix behind B35's complaint. Kept separate from B37/B38 per Alex 2026-08-17 rather than scoped as one per-session-state feature.
 - B37. :enh: archive sessions
-- B38. :enh: :ux: hide older sessions ("today" pill; and/or a slider?)
+- B38. DONE 2026-08-19 (b7b6665, merge c5e5892; adversarially reviewed by Sonnet at Alex's request, no blockers): "Today" added as a fourth mutually exclusive scope chip (Active, Today, This workspace, All) in the webview sidebar — `matchesScope`/`scopeChips` take an injected `now`, the filter is same-local-calendar-day over `Session.lastActivityAt`, and it rides the existing scope persistence/QuickPick/empty-state paths; no protocol or daemon changes. Malformed and future-day timestamps are excluded, with tests. Known bounded staleness: the set rolls over within the existing 60s clock tick after midnight, chips and list together. Live check owed: eyeball the fourth chip in the EDH. The slider idea from the original entry was not built. Original entry: :enh: :ux: hide older sessions ("today" pill; and/or a slider?)
 - B39. :enh: :ux: up arrow to get to earlier prompts (need local state saved immediately, before dispatchiung to agent, in case of agent send failure - we lose the prompt when that happens). Composer item, not sidebar.
 - B40. enh: edit queued message. Composer item.
 - B41. need to be able to explicitly send messages to subagents to be inserted before next turn (this is an enhancement, not core)
