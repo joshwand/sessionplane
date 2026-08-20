@@ -324,6 +324,32 @@ describe('Sidebar row chrome', () => {
     expect(row('differs').getAttribute('aria-label')?.match(/scratch/g)).toHaveLength(1);
   });
 
+  it('still marks a worktree whose branch the daemon has no name for', () => {
+    // A detached HEAD, or a branch not read yet. Removing the word "worktree"
+    // from the row must not leave such a session looking like an ordinary
+    // checkout: the chip is drawn anyway, carrying the worktree's own name.
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('detached', {
+          worktreePath: '/repos/wt/scratch',
+          repoRootPath: '/repos/alpha',
+        }),
+        session('plain', { repoRootPath: '/repos/alpha' }),
+      ],
+    });
+    const chip = row('detached').querySelector('.sidebar-branch') as HTMLElement;
+    expect(chip.querySelector('rect')).not.toBeNull();
+    expect(chip.textContent).toBe('scratch');
+    expect(chip.getAttribute('title')).toBe('worktree scratch');
+    // Once on the row, not once on the chip and again in the trailing segments.
+    expect(row('detached').querySelector('.sidebar-meta-trailing')).toBeNull();
+    expect(row('detached').getAttribute('aria-label')).toContain('worktree scratch');
+    // A session that is neither a worktree nor on a branch draws no chip.
+    expect(row('plain').querySelector('.sidebar-branch')).toBeNull();
+  });
+
   it('draws the running mark as a shape, so it survives the motion being taken away', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [session('a')] });
@@ -971,6 +997,7 @@ describe('Sidebar tree semantics', () => {
 
     // The row still has a tooltip — it carries the whole of the row's status —
     // but nothing in it opens with "error:".
+    expect(tooltip('a')?.split('\n')).toEqual(['Refactor auth', 'failed · 2m', '/repos/alpha']);
     expect(tooltip('a')).not.toContain('error:');
     expect(row('a').getAttribute('aria-label')).toBe('Refactor auth, failed, 2m');
   });

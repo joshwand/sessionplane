@@ -197,6 +197,13 @@ is `aria-hidden`, so the accessible name keeps the word "worktree" (and the work
 basename when it differs) in text; the chip also carries a `title` naming which glyph
 it is.
 
+A worktree session with no branch to name — a detached HEAD, or one the daemon has not
+read a branch for yet — still gets a chip, carrying the worktree's own directory name
+(or the bare word "worktree" when there is not even one of those). Without it the row
+would say nothing at all about running outside the repo the group header names, which
+is the fact the removed word used to carry. The meta line then drops the basename,
+since the chip is already showing it.
+
 ### B35 — "done" recedes to neutral
 
 Green read as "unread"/new rather than as finished, so done recedes to neutral:

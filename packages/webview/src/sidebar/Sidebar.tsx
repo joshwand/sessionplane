@@ -25,6 +25,7 @@ import {
   ancestorRowIds,
   anyRowExpanded,
   applySidebarMessage,
+  branchChipName,
   branchChipTitle,
   initialSidebarState,
   expansionKey,
@@ -1195,23 +1196,7 @@ function SessionRow({
           {row.statusWord === '' ? null : (
             <span className="sidebar-status-word">{row.statusWord}</span>
           )}
-          {row.branch === undefined ? null : (
-            /* Which checkout the session runs in is a glyph rather than the
-               mock's literal word "worktree": the word cost a whole trailing
-               segment to say something an icon says at a glance, and the name
-               it sat next to was usually the branch name over again. The chip
-               says which glyph it is drawing when the pointer rests on it, and
-               the row's own name says it in words. */
-            <span
-              className="sidebar-branch"
-              title={branchChipTitle(row.branch, row.isWorktree)}
-            >
-              {row.isWorktree ? <WorktreeGlyph /> : <BranchGlyph />}
-              {/* The name carries the truncation, not the chip: a flex box has
-                  no text of its own for an ellipsis to replace. */}
-              <span className="sidebar-branch-name">{row.branch}</span>
-            </span>
-          )}
+          <BranchChip row={row} />
           {row.trailing.map((part) => (
             <span className="sidebar-meta-trailing" key={part}>
               {part}
@@ -1424,6 +1409,32 @@ function RunningGlyph({ className }: { className: string }): JSX.Element {
   );
 }
 
+/**
+ * Which checkout the session runs in, as a glyph and one name.
+ *
+ * Mock 4a spent a trailing segment of the meta line on the literal word
+ * "worktree", beside a name that was usually the branch name over again. The
+ * glyph says it instead, and the name it labels is drawn once. A worktree with
+ * no branch to name still gets a chip: without one there would be nothing on
+ * the row saying the session's files are somewhere other than the repo the
+ * group header names, which is the fact the word used to carry.
+ *
+ * The glyph is decoration — the chip's own title says which one it is for the
+ * pointer, and the row's accessible name says it in words for a reader.
+ */
+function BranchChip({ row }: { row: SidebarSessionRow }): JSX.Element | null {
+  const name = branchChipName(row);
+  if (name === undefined) return null;
+  return (
+    <span className="sidebar-branch" title={branchChipTitle(name, row.isWorktree)}>
+      {row.isWorktree ? <WorktreeGlyph /> : <BranchGlyph />}
+      {/* The name carries the truncation, not the chip: a flex box has no text
+          of its own for an ellipsis to replace. */}
+      <span className="sidebar-branch-name">{name}</span>
+    </span>
+  );
+}
+
 function BranchGlyph(): JSX.Element {
   return (
     <svg className="sidebar-branch-glyph" viewBox="0 0 16 16" aria-hidden="true">
@@ -1446,8 +1457,12 @@ function WorktreeGlyph(): JSX.Element {
     <svg className="sidebar-branch-glyph" viewBox="0 0 16 16" aria-hidden="true">
       <circle cx="4" cy="3.5" r="1.8" />
       <circle cx="4" cy="12.5" r="1.8" />
-      <path d="M4 5.3v5.4M4 8.5c5 0 8-.2 8-3.2" />
-      <rect x="9" y="1.4" width="6" height="6" rx="1" />
+      {/* The fork stops at the left edge of the box rather than running under
+          it: the box is drawn hollow like the commit circles beside it, so a
+          line carried inside would cross its edge and dead-end in the middle
+          of it. */}
+      <path d="M4 5.3v5.4M4 8.5c3.2 0 5-1 5-4.1" />
+      <rect x="9" y="1.4" width="5.8" height="5.8" rx="1" />
     </svg>
   );
 }

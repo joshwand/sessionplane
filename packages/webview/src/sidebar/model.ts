@@ -226,6 +226,11 @@ export function sessionActivityLine(session: Session): SessionActivityLine | und
  * instead; this is only the leftover name, and undefined whenever the chip
  * already shows it.
  */
+/** The branch the row names, or undefined for a session on a detached HEAD. */
+export function sessionBranchName(session: Session): string | undefined {
+  return session.gitBranch === undefined || session.gitBranch === '' ? undefined : session.gitBranch;
+}
+
 export function sessionWorktreeLabel(session: Session): string | undefined {
   if (!isWorktreeSession(session)) return undefined;
   const label = pathBasename(session.worktreePath ?? '');
@@ -241,7 +246,10 @@ export function sessionWorktreeLabel(session: Session): string | undefined {
 export function sessionMetaTrailing(session: Session): string[] {
   const parts: string[] = [];
   const worktree = sessionWorktreeLabel(session);
-  if (worktree !== undefined) parts.push(worktree);
+  // A session on a detached HEAD, or one whose branch the daemon has not read
+  // yet, has no branch chip for the glyph to sit on — so the chip carries the
+  // worktree's own name instead and the meta line must not carry it twice.
+  if (worktree !== undefined && sessionBranchName(session) !== undefined) parts.push(worktree);
   const diff = formatDiffStat(session.diffStat);
   if (diff !== undefined) parts.push(diff);
   return parts;
@@ -317,9 +325,31 @@ const BRANCH_NAME_PREFIX = 'branch ';
  */
 const WORKTREE_WORD = 'worktree';
 
+/**
+ * What the branch chip shows, or undefined for a row with no chip at all.
+ *
+ * Usually the branch. A worktree session with no branch to name — a detached
+ * HEAD, or one the daemon has not read a branch for yet — still gets a chip,
+ * because the glyph on it is the only thing that says the session's files are
+ * not in the repo the group row above it names. That chip falls back to the
+ * worktree's own directory name, and to the bare word when there is not even
+ * one of those.
+ */
+export function branchChipName(row: {
+  branch: string | undefined;
+  isWorktree: boolean;
+  worktreeLabel?: string;
+}): string | undefined {
+  if (row.branch !== undefined) return row.branch;
+  if (!row.isWorktree) return undefined;
+  return row.worktreeLabel ?? WORKTREE_WORD;
+}
+
 /** What the branch chip says about itself when the pointer rests on it. */
-export function branchChipTitle(branch: string, isWorktree: boolean): string {
-  return isWorktree ? `${WORKTREE_WORD} ${branch}` : `${BRANCH_NAME_PREFIX}${branch}`;
+export function branchChipTitle(name: string, isWorktree: boolean): string {
+  if (!isWorktree) return `${BRANCH_NAME_PREFIX}${name}`;
+  // The chip that fell all the way back to the bare word says it once.
+  return name === WORKTREE_WORD ? WORKTREE_WORD : `${WORKTREE_WORD} ${name}`;
 }
 
 /**
@@ -1059,7 +1089,7 @@ export function sidebarRows(
         state: sessionRowState(session),
         statusWord: sessionStatusWord(session),
         time: relativeTime(session.lastActivityAt, now),
-        branch: session.gitBranch === '' ? undefined : session.gitBranch,
+        branch: sessionBranchName(session),
         trailing: sessionMetaTrailing(session),
         activity: sessionActivityLine(session),
         pinned: pinned.has(session.sessionId),

@@ -333,11 +333,21 @@ describe('sessionActivityLine', () => {
 
 describe('sessionMetaTrailing', () => {
   it('names the worktree only where the branch chip does not already show it', () => {
-    // Nothing on the branch chip to compare against, so the directory name is
-    // the only name the row has.
+    // No branch, so the chip itself falls back to the worktree's own name and
+    // the meta line has nothing left to add.
     expect(
       sessionMetaTrailing(
         session('a', { worktreePath: '/repos/wt/rpc-2', repoRootPath: '/repos/alpha' }),
+      ),
+    ).toEqual([]);
+    // A worktree whose branch was renamed: two different names, both drawn.
+    expect(
+      sessionMetaTrailing(
+        session('a', {
+          worktreePath: '/repos/wt/rpc-2',
+          repoRootPath: '/repos/alpha',
+          gitBranch: 'rpc-3',
+        }),
       ),
     ).toEqual(['rpc-2']);
     // The usual case: the worktree was made branch-named, so the chip beside it

@@ -26,11 +26,18 @@ interface Theme {
   /** What the sidebar draws on, which is what its text has to clear. */
   background: string;
   vars: Record<string, string>;
+  /**
+   * The body class VS Code stamps for this theme family. The token layer
+   * redefines some tokens under `body.vscode-dark`, and a resolver that read
+   * only `:root` would measure the value the dark themes never use.
+   */
+  bodyClass: string;
 }
 
 const DARK_MODERN: Theme = {
   name: 'Dark Modern',
   background: '#181818',
+  bodyClass: 'body.vscode-dark',
   vars: {
     '--vscode-foreground': '#CCCCCC',
     '--vscode-editor-foreground': '#CCCCCC',
@@ -42,6 +49,7 @@ const DARK_MODERN: Theme = {
 const LIGHT_MODERN: Theme = {
   name: 'Light Modern',
   background: '#F8F8F8',
+  bodyClass: 'body.vscode-light',
   vars: {
     '--vscode-foreground': '#3B3B3B',
     '--vscode-editor-foreground': '#3B3B3B',
@@ -54,20 +62,34 @@ const LIGHT_MODERN: Theme = {
 const AA_TEXT = 4.5;
 const AA_NON_TEXT = 3;
 
-/** The --va-* declarations of the token layer's :root block. */
-function rootTokens(): Map<string, string> {
-  const withoutComments = TOKENS.replace(/\/\*[\s\S]*?\*\//g, '');
-  const open = withoutComments.indexOf(':root {');
-  expect(open, 'no :root block in tokens.css').toBeGreaterThan(-1);
-  const body = withoutComments.slice(open, withoutComments.indexOf('\n}', open));
+const SOURCE = TOKENS.replace(/\/\*[\s\S]*?\*\//g, '');
+
+/** The --va-* declarations of one block of the token layer, by its selector. */
+function declarations(selector: string, required: boolean): Map<string, string> {
+  const open = SOURCE.indexOf(`${selector} {`);
   const map = new Map<string, string>();
+  if (open === -1) {
+    expect(required, `no ${selector} block in tokens.css`).toBe(false);
+    return map;
+  }
+  const body = SOURCE.slice(open, SOURCE.indexOf('\n}', open));
   for (const [, name, value] of body.matchAll(/(--[\w-]+):\s*([^;]+);/g)) {
     map.set(name, value.trim());
   }
   return map;
 }
 
-const TOKEN_VALUES = rootTokens();
+const ROOT_TOKENS = declarations(':root', true);
+
+/**
+ * The token values in force for a theme: the :root defaults, with whatever the
+ * theme's own body-class block redefines laid over them. A light theme has no
+ * such block today, which the resolver treats as an empty overlay rather than
+ * as a missing one.
+ */
+function tokenValues(theme: Theme): Map<string, string> {
+  return new Map([...ROOT_TOKENS, ...declarations(theme.bodyClass, false)]);
+}
 
 /**
  * The hex a token resolves to under a theme.
@@ -80,7 +102,7 @@ const TOKEN_VALUES = rootTokens();
 function resolveToken(name: string, theme: Theme, seen = new Set<string>()): string {
   expect(seen.has(name), `token cycle at ${name}`).toBe(false);
   seen.add(name);
-  const value = TOKEN_VALUES.get(name);
+  const value = tokenValues(theme).get(name);
   expect(value, `${name} is not declared in tokens.css`).toBeDefined();
   const raw = value as string;
   if (/^#[0-9a-f]{6}$/i.test(raw)) return raw;
@@ -135,6 +157,19 @@ describe('status colours against the default themes', () => {
     }
   }
 
+  it('measures a dark theme through its body-class overrides, not the :root defaults', () => {
+    // Proof the overlay is live rather than dead code: tokens.css redefines
+    // --va-text-faint under body.vscode-dark, and a resolver reading only
+    // :root would report the light default for a dark theme.
+    const overridden = tokenValues(DARK_MODERN).get('--va-text-faint');
+    expect(overridden).toBeDefined();
+    expect(overridden).not.toBe(ROOT_TOKENS.get('--va-text-faint'));
+    // A light theme has no block of its own, so it keeps the defaults.
+    expect(tokenValues(LIGHT_MODERN).get('--va-text-faint')).toBe(
+      ROOT_TOKENS.get('--va-text-faint'),
+    );
+  });
+
   it('measures the ratios B35 was decided on', () => {
     // The numbers in the spec amendment, pinned so the amendment and the code
     // cannot drift apart without this failing.
@@ -159,9 +194,9 @@ describe('status colours against the default themes', () => {
         );
       }
     }
-    expect(TOKEN_VALUES.get('--va-status-done-text')).not.toContain('green');
-    expect(TOKEN_VALUES.get('--va-dot-done')).not.toContain('green');
+    expect(ROOT_TOKENS.get('--va-status-done-text')).not.toContain('green');
+    expect(ROOT_TOKENS.get('--va-dot-done')).not.toContain('green');
     // The diff colours keep it: that is where green still means something.
-    expect(TOKEN_VALUES.get('--va-add')).toContain('gitDecoration-addedResourceForeground');
+    expect(ROOT_TOKENS.get('--va-add')).toContain('gitDecoration-addedResourceForeground');
   });
 });
