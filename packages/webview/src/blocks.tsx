@@ -18,6 +18,7 @@ import { vscodeApi } from './bridge.js';
 import {
   delegationStats,
   findTask,
+  formatTokenCount,
   findTranscript,
   transcriptRef,
   useDelegation,
@@ -317,7 +318,15 @@ function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.
       <summary>
         <span className={`glyph status-${item.status}`}>{statusGlyph(item.status)}</span>
         <span className="tool-name">{item.name}</span>
-        {arg.length > 0 && <span className="tool-arg">{truncateMiddle(arg, SUMMARY_ARG_MAX)}</span>}
+        {/* The row shows a bounded middle-elided argument, so a pathological
+            50 KB command cannot become a 50 KB row. Past that bound the full
+            text is only reachable on hover, which is the one place a row
+            longer than the cap can still be read in full. */}
+        {arg.length > 0 && (
+          <span className="tool-arg" title={arg}>
+            {truncateMiddle(arg, SUMMARY_ARG_MAX)}
+          </span>
+        )}
         {hasDiff && <span className="summary-badge diff-stat">{diffStatText(diffTotals(patch))}</span>}
         {testOutcome !== undefined && (
           // The badge exists so the fold's verdict is legible closed, so it
@@ -399,6 +408,14 @@ function renderInput(item: Extract<ChatItem, { kind: 'tool' }>): JSX.Element | n
 /** Explains where a stat strip's numbers came from, on every stat in it. */
 const LIVE_STATS_TITLE = 'Reported by the running task, and still growing.';
 const COLD_STATS_TITLE = 'Counted from the subagent transcript.';
+/**
+ * The token chip says what it counts. It is the same arithmetic a running task
+ * reports — the context of the newest response plus everything the subagent
+ * generated — so the figure means the same thing before and after the run
+ * settles, but that is worth stating rather than leaving to be inferred.
+ */
+const COLD_TOKENS_TITLE =
+  'Context of this subagent\u2019s newest response plus everything it generated, counted from its transcript \u2014 the same figure a running task reports.';
 
 /**
  * There is deliberately no "blocks the reply" tag here.
@@ -552,7 +569,11 @@ function StatStrip({ stats }: { stats: DelegationStats }): JSX.Element | null {
   }
   if (stats.tokens !== undefined) {
     cells.push(
-      <span className="stat" key="tokens" title={title}>
+      <span
+        className="stat"
+        key="tokens"
+        title={stats.source === 'live' ? LIVE_STATS_TITLE : COLD_TOKENS_TITLE}
+      >
         {stats.tokens.toLocaleString()} tokens
       </span>,
     );
@@ -680,9 +701,25 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
       <summary>
         <span className={`glyph status-${item.status}`}>{statusGlyph(item.status)}</span>
         <span className="subagent-badge">{SUB_BADGE}</span>
-        <span className="tool-name">{truncateMiddle(lead, SUMMARY_ARG_MAX)}</span>
+        {/* The lane's own collapsed row sits outside the panel's scroller and
+            still ellipsizes, so its full description lives on the title. */}
+        <span className="tool-name" title={lead}>
+          {truncateMiddle(lead, SUMMARY_ARG_MAX)}
+        </span>
         {running && <span className="subagent-dot va-pulse" aria-hidden="true" />}
         {metrics.length > 0 && <span className="chain-metrics">{metrics}</span>}
+        {/* What the subagent cost, on the collapsed row rather than only in
+            the panel below it (B46). Delegated work is where a session's
+            tokens actually go, and a reader deciding which lane to open should
+            not have to open every one of them to find out. */}
+        {stats.tokens !== undefined && (
+          <span
+            className="chain-tokens"
+            title={stats.source === 'live' ? LIVE_STATS_TITLE : COLD_TOKENS_TITLE}
+          >
+            {formatTokenCount(stats.tokens)}
+          </span>
+        )}
         <span className="agent-type">{item.agentType}</span>
         {item.model !== undefined && <span className="model-tag">{item.model}</span>}
       </summary>
@@ -792,7 +829,9 @@ export function ToolChainView({ items }: { items: ToolItem[] }): JSX.Element {
     >
       <summary>
         <span className={`glyph status-${status}`}>{statusGlyph(status)}</span>
-        <span className="tool-name">{truncateMiddle(lead, SUMMARY_ARG_MAX)}</span>
+        <span className="tool-name" title={lead}>
+          {truncateMiddle(lead, SUMMARY_ARG_MAX)}
+        </span>
         <span className="chain-metrics">{formatChainSummary(summary)}</span>
       </summary>
       <div className="tool-chain-body">

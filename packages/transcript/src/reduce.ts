@@ -9,13 +9,14 @@ import {
   type ChatAttachmentElision,
   type ChatItem,
   type DiffHunk,
+  type ItemUsage,
   type TodoEntry,
   type TodoStatus,
   type ToolFileView,
   type ToolResultView,
 } from '@vsagent/protocol';
 
-import type { RawContentBlock, RawToolUseResult } from './raw.js';
+import type { RawAssistantLine, RawContentBlock, RawToolUseResult } from './raw.js';
 import { summarizeChain } from './summary.js';
 import type { RecordLine } from './tree.js';
 
@@ -262,6 +263,11 @@ export class ChainReducer {
       if (source.agentId !== undefined) item.agentId = source.agentId;
       if (source.model !== undefined) item.model = source.model;
       if (tool.timestamp !== undefined) item.timestamp = tool.timestamp;
+      // The row being replaced was reduced from an assistant response, and the
+      // parent chain's token count is taken off these items. Dropping the cost
+      // here would make a turn get cheaper the moment its subagent's sidecar
+      // arrived and the tool row became a lane.
+      if (tool.usage !== undefined) item.usage = tool.usage;
       this.built[index] = item;
       this.toolItems.delete(toolUseId);
       this.subagentItems.set(toolUseId, item);
@@ -291,6 +297,10 @@ function reduceAssistant(
   const timestamp = line.timestamp;
   const model = line.message?.model;
   const content = line.message?.content;
+  // One cost for the whole record, carried by every item reduced from it. The
+  // response id rides along so the several records of a single response are
+  // counted once between them rather than once each.
+  const usage = usageOf(line);
 
   if (line.isApiErrorMessage === true) {
     const text = typeof content === 'string' ? content : blocksText(content);
@@ -320,7 +330,9 @@ function reduceAssistant(
     switch (block.type) {
       case 'thinking': {
         const text = typeof block.thinking === 'string' ? block.thinking : '';
-        if (text.length > 0) items.push(withTimestamp({ kind: 'thinking', id, text }, timestamp));
+        if (text.length > 0) {
+          items.push(withUsage(withTimestamp({ kind: 'thinking', id, text }, timestamp), usage));
+        }
         break;
       }
       case 'text': {
@@ -328,7 +340,7 @@ function reduceAssistant(
         if (text.length > 0) {
           const item: Extract<ChatItem, { kind: 'assistant-text' }> = { kind: 'assistant-text', id, text };
           if (typeof model === 'string') item.model = model;
-          items.push(withTimestamp(item, timestamp));
+          items.push(withUsage(withTimestamp(item, timestamp), usage));
         }
         break;
       }
@@ -346,7 +358,9 @@ function reduceAssistant(
             // chain, so the view would go on presenting a list the substrate
             // has thrown away as the current plan. The card draws a cleared
             // list as one line rather than as an empty box.
-            items.push(withTimestamp({ kind: 'todo', id: toolUseId, entries }, timestamp));
+            items.push(
+              withUsage(withTimestamp({ kind: 'todo', id: toolUseId, entries }, timestamp), usage),
+            );
             break;
           }
         }
@@ -363,7 +377,7 @@ function reduceAssistant(
           };
           if (subagent.agentId !== undefined) item.agentId = subagent.agentId;
           if (subagent.model !== undefined) item.model = subagent.model;
-          items.push(withTimestamp(item, timestamp));
+          items.push(withUsage(withTimestamp(item, timestamp), usage));
           subagentItems.set(toolUseId, item);
         } else {
           const item: Extract<ChatItem, { kind: 'tool' }> = {
@@ -373,7 +387,7 @@ function reduceAssistant(
             input: block.input,
             status: 'pending',
           };
-          items.push(withTimestamp(item, timestamp));
+          items.push(withUsage(withTimestamp(item, timestamp), usage));
           toolItems.set(toolUseId, item);
         }
         break;
@@ -666,5 +680,42 @@ function idFor(uuid: string | undefined, items: ChatItem[], namespace?: string):
 
 function withTimestamp<T extends ChatItem>(item: T, timestamp: string | undefined): T {
   if (timestamp !== undefined) (item as { timestamp?: string }).timestamp = timestamp;
+  return item;
+}
+
+/**
+ * What the API response behind an assistant record cost, for the items reduced
+ * from it (B46).
+ *
+ * Every record of one response repeats the same usage figures, so the response
+ * id rides along and `chainTokens` counts each response once. Records the
+ * substrate did not bill for carry no usage worth reporting: an API error is
+ * not a response, and a `<synthetic>` message is one the CLI wrote itself.
+ */
+function usageOf(line: RawAssistantLine): ItemUsage | undefined {
+  if (line.isApiErrorMessage === true) return undefined;
+  const message = line.message;
+  if (message?.model === '<synthetic>') return undefined;
+  const usage = message?.usage;
+  if (usage === undefined) return undefined;
+  // Kept apart because chainTokens combines them differently: the context is a
+  // level each response restates, the output is a quantity each response adds.
+  const contextTokens =
+    (usage.input_tokens ?? 0) +
+    (usage.cache_read_input_tokens ?? 0) +
+    (usage.cache_creation_input_tokens ?? 0);
+  const outputTokens = usage.output_tokens ?? 0;
+  if (contextTokens + outputTokens <= 0) return undefined;
+  // The message id is the response. A record without one is its own response
+  // as far as this can tell, so its uuid stands in and it counts once.
+  const responseId =
+    typeof message?.id === 'string' && message.id.length > 0 ? message.id : line.uuid;
+  if (typeof responseId !== 'string' || responseId.length === 0) return undefined;
+  return { responseId, contextTokens, outputTokens };
+}
+
+/** Attaches the response's cost to an item reduced from it. */
+function withUsage<T extends ChatItem>(item: T, usage: ItemUsage | undefined): T {
+  if (usage !== undefined) (item as { usage?: ItemUsage }).usage = usage;
   return item;
 }

@@ -100,6 +100,33 @@ export function findTask(
   );
 }
 
+/** Below this a count is shown whole; above it, in thousands or millions. */
+const TOKENS_PER_K = 1000;
+const TOKENS_PER_M = 1_000_000;
+/** Under this many units the scaled figure keeps one decimal ("1.2k", "24k"). */
+const SCALED_DECIMAL_BELOW = 10;
+
+function scaled(value: number): string {
+  return value < SCALED_DECIMAL_BELOW ? value.toFixed(1) : String(Math.round(value));
+}
+
+/**
+ * A subagent's token figure, short enough to sit in a collapsed row beside the
+ * step count (B46). A long run reaches six or seven figures, and "1,216,341
+ * tokens" spelled out crowds a row whose whole job is to be scanned; the strip
+ * inside the expanded panel still writes the exact number out.
+ */
+export function formatTokenCount(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens < 0) return '';
+  if (tokens < TOKENS_PER_K) return `${Math.round(tokens)} tokens`;
+  // The threshold is tested against the rounded figure, not the raw one, so
+  // 999,700 reads as "1.0M" rather than as "1000k".
+  if (Math.round(tokens / TOKENS_PER_K) < TOKENS_PER_K) {
+    return `${scaled(tokens / TOKENS_PER_K)}k tokens`;
+  }
+  return `${scaled(tokens / TOKENS_PER_M)}M tokens`;
+}
+
 /** Where a stat strip's numbers came from, which decides how they are explained. */
 export type StatsSource = 'live' | 'cold';
 
@@ -145,10 +172,19 @@ export function delegationStats(
 ): DelegationStats {
   const cold = item.summary;
   const filesTouched = fetched?.filesTouched ?? cold?.filesTouched;
+  // The chain's own token figure, for a live row the substrate has not given
+  // one to yet. The two are interchangeable only because they are the same
+  // arithmetic: chainTokens reproduces the substrate's own total_tokens —
+  // newest context plus cumulative output — from the records. Were it a sum
+  // over responses instead, this fallback would show a figure an order of
+  // magnitude larger and then drop to the runner's when the first usage event
+  // landed, under the same label.
+  const summaryTokens = fetched?.tokens ?? cold?.tokens;
   if (task !== undefined && hasLiveMetrics(task)) {
     const stats: DelegationStats = { source: 'live' };
     if (task.stepCount !== undefined) stats.steps = task.stepCount;
-    if (task.tokens !== undefined) stats.tokens = task.tokens;
+    const tokens = task.tokens ?? summaryTokens;
+    if (tokens !== undefined) stats.tokens = tokens;
     if (task.elapsedMs !== undefined) stats.elapsedMs = task.elapsedMs;
     if (filesTouched !== undefined) stats.filesTouched = filesTouched;
     return stats;
@@ -158,6 +194,11 @@ export function delegationStats(
   if (summary !== undefined) {
     stats.steps = summary.stepCount;
     if (summary.elapsedMs !== undefined) stats.elapsedMs = summary.elapsedMs;
+    // Counted from the subagent's own records (B46). Before this the cold
+    // path had no token figure at all, so a finished subagent — which is most
+    // of what a transcript holds — reported everything about itself except
+    // what it cost.
+    if (summary.tokens !== undefined) stats.tokens = summary.tokens;
   }
   if (filesTouched !== undefined) stats.filesTouched = filesTouched;
   return stats;

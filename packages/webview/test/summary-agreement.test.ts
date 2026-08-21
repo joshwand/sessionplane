@@ -93,6 +93,34 @@ const CHAINS: Record<string, ChatItem[]> = {
     tool('t2', { name: 'Edit', timestamp: at(2), file: { filePath: '/b.ts' }, status: 'error' }),
     tool('t3', { timestamp: at(3), status: 'pending' }),
   ],
+  // B46: token cost is rolled up by both, so the two must count it the same
+  // way — one response spread over several items, and a growing reading
+  // within that response.
+  'a run carrying token usage': [
+    {
+      kind: 'assistant-text',
+      id: 'a:0',
+      text: 'looking',
+      timestamp: at(0),
+      usage: { responseId: 'msg_1', contextTokens: 10_400, outputTokens: 13 },
+    },
+    tool('t1', { timestamp: at(1), completedAt: at(2), usage: { responseId: 'msg_1', contextTokens: 10_400, outputTokens: 13 } }),
+    tool('t2', { timestamp: at(3), completedAt: at(4), usage: { responseId: 'msg_1', contextTokens: 10_400, outputTokens: 284 } }),
+    tool('t3', { timestamp: at(5), completedAt: at(6), usage: { responseId: 'msg_2', contextTokens: 15_000, outputTokens: 109 } }),
+  ],
+  'a nested subagent whose own tokens stay its own': [
+    tool('t1', { timestamp: at(0), completedAt: at(1), usage: { responseId: 'msg_1', contextTokens: 900, outputTokens: 40 } }),
+    {
+      kind: 'subagent',
+      id: 'toolu_a',
+      agentType: 'Explore',
+      description: 'inner',
+      status: 'ok',
+      timestamp: at(2),
+      usage: { responseId: 'msg_2', contextTokens: 1_100, outputTokens: 60 },
+      items: [tool('n1', { timestamp: at(3), completedAt: at(4), usage: { responseId: 'msg_inner', contextTokens: 500_000, outputTokens: 2_000 } })],
+    },
+  ],
   'nothing timed at all': [tool('t1'), tool('t2')],
   'a single record, so no span': [tool('t1', { timestamp: at(0) })],
   empty: [],
@@ -111,6 +139,19 @@ describe('summarizeItems agrees with the daemon', () => {
     // subagent then did.
     const chain = CHAINS['a run ending in a nested subagent that kept working'] ?? [];
     expect(summarizeItems(chain).elapsedMs).toBe(120_000);
+  });
+
+  // toEqual above would be satisfied by both rollups reporting nothing, which
+  // is precisely the agreement that would hide a broken counter (B46).
+  it('actually reports a token figure on the chains that carry usage', () => {
+    // Newest context (msg_2's 15,000) plus both responses' output.
+    const carrying = CHAINS['a run carrying token usage'] ?? [];
+    expect(summarizeItems(carrying).tokens).toBe(15_000 + 284 + 109);
+
+    const nested = CHAINS['a nested subagent whose own tokens stay its own'] ?? [];
+    // The nested subagent's own half-million is not the parent's to report;
+    // only the spawn's own response counts here.
+    expect(summarizeItems(nested).tokens).toBe(1_100 + 40 + 60);
   });
 });
 

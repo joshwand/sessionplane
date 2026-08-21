@@ -3,7 +3,7 @@
 // already owns the chain, so this runs where the records are rather than
 // making every client re-walk the items it was just sent.
 
-import { TODO_WRITE_TOOL, type ChainSummary, type ChatItem } from '@vsagent/protocol';
+import { TODO_WRITE_TOOL, chainTokens, type ChainSummary, type ChatItem } from '@vsagent/protocol';
 
 /**
  * Summarize a chain of reduced items — a subagent's conversation, or a run of
@@ -126,5 +126,10 @@ export function summarizeChain(
     summary.elapsedMs = latest - earliest;
   }
   if (files.size > 0) summary.filesTouched = files.size;
+  // What the chain's own responses cost (B46), deduplicated by response id.
+  // Absent when no record in hand carried usage, which is a weaker statement
+  // than a chain that cost nothing.
+  const tokens = chainTokens(items);
+  if (tokens !== undefined) summary.tokens = tokens;
   return summary;
 }

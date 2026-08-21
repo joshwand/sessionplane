@@ -1478,6 +1478,19 @@ pre.stderr { color: var(--va-error); }
   flex: none;
 }
 
+/* What the subagent cost, on the collapsed lane row (B46). It carries the
+   lane's own blue rather than the muted grey of the metrics beside it, so the
+   figure reads as the row's headline number instead of as more tail text. */
+.chain-tokens {
+  flex: none;
+  font: var(--va-font-mono-small);
+  font-weight: 600;
+  color: var(--va-delegated-label);
+  background: var(--va-delegated-badge-bg);
+  border-radius: var(--va-radius-badge);
+  padding: 3px 5px;
+}
+
 /* The delegated lane (D7/D9): a blue wash over the base surface. The wash is
    drawn on the fold's own header and panel rather than on the item, because the
    item carries the gap the virtualizer measures below a turn and a background
@@ -1615,10 +1628,44 @@ pre.stderr { color: var(--va-error); }
 }
 
 /* The panel scrolls on its own, so a long subagent run does not push the rest
-   of the turn out of reach. */
+   of the turn out of reach. Sideways too (B24): the lane is capped at 76ch,
+   narrower than the transcript column around it, so a row that fits outside
+   the lane still runs off its edge inside one. */
 .subagent-scroll {
   max-height: var(--va-subagent-scroll-max);
-  overflow-y: auto;
+  overflow: auto;
+}
+
+/* What made the lane unreadable was not a missing scrollbar but the rows.
+   `details.item > summary` ellipsizes its own single line, so an overlong row
+   ended inside the row's own box and the scroller had nothing to scroll to.
+   Here the row takes the width of its content instead and overflows the lane,
+   which is what gives the scroller something to reach.
+
+   Rows stay on one line rather than wrapping. The lane's model is a scannable
+   column of one-line steps whose glyph, tool name and argument line up down
+   the left edge; wrapping a long command over three lines breaks that
+   alignment for every row below it. Prose bodies keep wrapping as they did —
+   only these nowrap summary rows change. */
+.subagent-scroll details.item > summary {
+  width: max-content;
+  min-width: 100%;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* The argument is the part that used to be elided away. In a lane that scrolls
+   it is shown whole, so it must not shrink below its own content. */
+.subagent-scroll .tool-arg {
+  flex: none;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* A subagent nested inside a lane carries the same 76ch cap, which would clip
+   it again one level down. The scroller is the width limit now. */
+.subagent-scroll .item.subagent {
+  max-width: none;
 }
 
 /* Inside the lane the body is the lane's own column, so it drops the rule and
