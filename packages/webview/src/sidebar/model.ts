@@ -518,8 +518,45 @@ export function formatTaskTokens(tokens: number): string {
 }
 
 /**
+ * What a task has spent, for the slot of its own at the end of the title line
+ * (B46).
+ *
+ * Delegated work is where a session's tokens go, and until this the figure sat
+ * mid-way along the detail line — "done · 41 steps · 38k tok · 1m 20s" — which
+ * a sidebar narrow enough to hold a title ellipsizes before it ever reaches the
+ * third segment. So it moves out of that line into a fixed slot the ellipsis
+ * cannot eat, and leaves the detail line rather than appearing twice.
+ *
+ * The figure is the substrate's own count, carried on the task row. A row
+ * derived from a sidecar carries no metrics at all, so it has no figure and
+ * gets no slot — an empty one rather than a zero, because a subagent that ran
+ * did not cost nothing; the number is simply not in hand here.
+ *
+ * Zero is treated the same way as absent for the same reason the detail line
+ * treats it that way: the first progress event of a run reports 0, which is
+ * the substrate saying it has not started rather than a fact about the task.
+ */
+export function taskTokensLabel(task: TaskSummary): string | undefined {
+  if (task.tokens === undefined || task.tokens <= 0) return undefined;
+  return formatTaskTokens(task.tokens);
+}
+
+/**
+ * The same figure written out, for the tooltip and the accessible name.
+ *
+ * The slot on the row abbreviates because it has a slot's width; neither of
+ * those two channels does, and "thirty-eight k tok" is not what a reader wants
+ * to hear. Grouped with the locale's own separator, as a number a person reads.
+ */
+export function taskTokensSpoken(task: TaskSummary): string | undefined {
+  if (task.tokens === undefined || task.tokens <= 0) return undefined;
+  return `${Math.round(task.tokens).toLocaleString('en-US')} tokens`;
+}
+
+/**
  * The monospace second line of a task row: "41 steps · 38k tok · 1m 20s" in the
- * mock, and here whatever of that the substrate has actually reported. Every
+ * mock, and here whatever of that the substrate has actually reported, less the
+ * token figure, which B46 gave a slot of its own on the line above. Every
  * metric is optional and grows as the task runs, so a task that has just
  * started renders an empty line rather than zeroes it cannot vouch for.
  *
@@ -552,7 +589,9 @@ export function taskDetailLine(task: TaskSummary): string {
   if (task.stepCount !== undefined && task.stepCount > 0) {
     parts.push(plural(task.stepCount, 'step'));
   }
-  if (task.tokens !== undefined && task.tokens > 0) parts.push(formatTaskTokens(task.tokens));
+  // Tokens are deliberately not here: B46 moved them to a slot of their own on
+  // the title line, where the detail line's ellipsis cannot reach them. See
+  // `taskTokensLabel`.
   if (task.elapsedMs !== undefined && task.elapsedMs > 0) {
     const elapsed = formatTaskElapsed(task.elapsedMs);
     if (elapsed !== '') parts.push(elapsed);
@@ -581,6 +620,20 @@ export interface SidebarTaskRow {
   badge: string;
   title: string;
   detail: string;
+  /**
+   * What the task has spent, already formatted ("38k tok"), for the slot at the
+   * end of the title line (B46). Undefined when the source reports no figure,
+   * which is every row derived from a sidecar; the slot is then not drawn at
+   * all rather than drawn empty or with a placeholder in it.
+   */
+  tokensLabel?: string;
+  /**
+   * The same figure unabbreviated, for the channels that are read rather than
+   * scanned. "38k tok" is a glance-width abbreviation; a screen reader saying
+   * it aloud, and a tooltip with room for the whole word, both want "38,142
+   * tokens". Undefined exactly when `tokensLabel` is.
+   */
+  tokensSpoken?: string;
   state: TaskState;
   affordance: TaskAffordance;
   /**
@@ -641,7 +694,9 @@ function taskKindWord(kind: string): string {
  */
 export function taskRowAccessibleName(row: Omit<SidebarTaskRow, 'accessibleName' | 'tooltip'>): string {
   const state = row.state === 'running' ? TASK_RUNNING_WORD : undefined;
-  return [taskKindWord(row.taskKind), row.title, state, row.detail]
+  // The token figure left the detail line for a slot of its own (B46), so the
+  // name has to pick it up there or a reader would stop hearing it.
+  return [taskKindWord(row.taskKind), row.title, state, row.detail, row.tokensSpoken]
     .filter((part): part is string => part !== undefined && part.trim() !== '')
     .join(NAME_PART_SEPARATOR);
 }
@@ -650,11 +705,18 @@ export function taskRowAccessibleName(row: Omit<SidebarTaskRow, 'accessibleName'
  * What resting the pointer on a task row says: what kind of work it is and
  * what it is called, then how it is going. Both of the row's lines ellipsize
  * at the sidebar's width, and a subagent's title is the prompt it was given,
- * which is the line most likely to be cut.
+ * which is the line most likely to be cut. The token figure is written out here
+ * rather than abbreviated: the slot on the row has a slot's width, a tooltip
+ * line does not.
  */
 export function taskRowTooltip(row: Omit<SidebarTaskRow, 'accessibleName' | 'tooltip'>): string {
   const state = row.state === 'running' ? TASK_RUNNING_WORD : undefined;
-  return [`${taskKindWord(row.taskKind)}${NAME_PART_SEPARATOR}${row.title}`, state, row.detail]
+  return [
+    `${taskKindWord(row.taskKind)}${NAME_PART_SEPARATOR}${row.title}`,
+    state,
+    row.detail,
+    row.tokensSpoken,
+  ]
     .filter((part): part is string => part !== undefined && part.trim() !== '')
     .join('\n');
 }
@@ -1065,6 +1127,15 @@ export function sidebarRows(
         readOnly: task.origin === 'transcript' || session.liveness !== 'attached',
       };
       if (task.toolUseId !== undefined) row.toolUseId = task.toolUseId;
+      // Both forms of the figure, or neither: they answer the same question in
+      // two channels and a row that had one without the other would say a
+      // different thing to the eye than to the reader.
+      const tokensLabel = taskTokensLabel(task);
+      const tokensSpoken = taskTokensSpoken(task);
+      if (tokensLabel !== undefined && tokensSpoken !== undefined) {
+        row.tokensLabel = tokensLabel;
+        row.tokensSpoken = tokensSpoken;
+      }
       rows.push({
         ...row,
         accessibleName: taskRowAccessibleName(row),

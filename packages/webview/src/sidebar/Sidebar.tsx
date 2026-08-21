@@ -1337,7 +1337,19 @@ function TaskRow({
           names itself. Both of a task row's lines ellipsize, and a subagent's
           title is the prompt it was handed. */}
       <span className="sidebar-task-body" title={row.tooltip}>
-        <span className="sidebar-task-title">{row.title}</span>
+        {/* Line 1 is the title plus, at its end, what the task has spent (B46).
+            The figure sits in a slot the title's ellipsis cannot reach, which
+            is the whole reason it left the metrics line below: delegated work
+            is where a session's tokens go, and in a sidebar narrow enough to
+            need an ellipsis at all the line below was cut long before it got
+            to the number. The title gives up the width instead. Absent on a row
+            whose source reports no figure — nothing drawn, no placeholder. */}
+        <span className="sidebar-task-headline">
+          <span className="sidebar-task-title">{row.title}</span>
+          {row.tokensLabel !== undefined ? (
+            <span className="sidebar-task-tokens">{row.tokensLabel}</span>
+          ) : null}
+        </span>
         {/* Drawn whether or not there is anything to say yet. Mock 3a's task
             row is two lines, and a row that grows its second line when the
             first metric lands would shove every row under it down the list

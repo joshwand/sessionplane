@@ -22,6 +22,8 @@ import {
   sidebarRows,
   taskAffordance,
   taskDetailLine,
+  taskTokensLabel,
+  taskTokensSpoken,
   treeRowMeta,
   type SidebarGroupRow,
   type SidebarSessionRow,
@@ -894,7 +896,12 @@ describe('nested task rows', () => {
     expect(row).toMatchObject({
       badge: 'SUB',
       title: 'map v1 call sites',
-      detail: '41 steps · 38k tok · 1m',
+      detail: '41 steps · 1m',
+      // B46: the figure has a slot of its own on the title line, so the
+      // detail line no longer carries it and the row carries it twice —
+      // once abbreviated for the slot, once written out for the reader.
+      tokensLabel: '38k tok',
+      tokensSpoken: '38,400 tokens',
       state: 'running',
       affordance: 'pulse',
       sessionId: 'a',
@@ -1004,8 +1011,57 @@ describe('nested task rows', () => {
   });
 
   it('reads exact token counts in thousands, and small ones as they are', () => {
-    expect(taskDetailLine(task({ taskId: 't1', tokens: 38_400 }))).toBe('38k tok');
-    expect(taskDetailLine(task({ taskId: 't2', tokens: 412 }))).toBe('412 tok');
+    expect(taskTokensLabel(task({ taskId: 't1', tokens: 38_400 }))).toBe('38k tok');
+    expect(taskTokensLabel(task({ taskId: 't2', tokens: 412 }))).toBe('412 tok');
+    // The detail line stopped carrying it when B46 gave it a slot of its own:
+    // one row, one place the number appears.
+    expect(taskDetailLine(task({ taskId: 't3', tokens: 38_400 }))).toBe('');
+  });
+
+  it('writes the token figure out for the channels that are read, not scanned', () => {
+    // "38k tok" is a slot-width abbreviation. A tooltip line and a screen
+    // reader both have room for the real number, and neither wants to be
+    // handed "thirty-eight k tok".
+    expect(taskTokensSpoken(task({ taskId: 't1', tokens: 38_400 }))).toBe('38,400 tokens');
+    expect(taskTokensSpoken(task({ taskId: 't2', tokens: 412 }))).toBe('412 tokens');
+    expect(taskTokensSpoken(task({ taskId: 't3', tokens: 1_216_341 }))).toBe('1,216,341 tokens');
+  });
+
+  it('shows nothing rather than a placeholder when no figure was reported', () => {
+    // A row derived from a sidecar carries no metrics at all, and the first
+    // progress event of a live run reports zero. Neither is a subagent that
+    // cost nothing, so neither gets a number — and neither gets a dash, a
+    // zero, or an em-dash standing in for one.
+    expect(taskTokensLabel(task({ taskId: 't1' }))).toBeUndefined();
+    expect(taskTokensLabel(task({ taskId: 't2', tokens: 0 }))).toBeUndefined();
+    expect(taskTokensSpoken(cold({ taskId: 'a1' }))).toBeUndefined();
+  });
+
+  it('leaves the token slot off a row whose source reported no figure', () => {
+    const list = [session('a', { liveness: 'cold', tasks: [cold({ taskId: 'a1' })] })];
+    const row = tasks(sidebarRows(state({ sessions: list }), NOW, opened(sessionRowId(list))))[0];
+    expect(row.tokensLabel).toBeUndefined();
+    expect(row.tokensSpoken).toBeUndefined();
+    expect(row.accessibleName).not.toContain('token');
+    expect(row.tooltip).not.toContain('token');
+  });
+
+  it('keeps the token figure in the words of the name and the tooltip', () => {
+    // It left the visible detail line, so the two text-only channels have to
+    // pick it up in its new slot or a reader stops hearing it entirely.
+    const list = [
+      session('a', {
+        liveness: 'attached',
+        tasks: [task({ taskId: 't1', label: 'map v1 call sites', tokens: 38_400 })],
+      }),
+    ];
+    const row = tasks(sidebarRows(state({ sessions: list }), NOW, opened(sessionRowId(list))))[0];
+    expect(row.accessibleName).toContain('38,400 tokens');
+    expect(row.tooltip).toContain('38,400 tokens');
+    // Composed separately, as B33 established: the tooltip is one fact per
+    // line, the name is one phrase.
+    expect(row.tooltip.split('\n')).toContain('38,400 tokens');
+    expect(row.accessibleName).not.toContain('\n');
   });
 
   it('tells an attached runner with no tasks apart from a session with no runner', () => {
