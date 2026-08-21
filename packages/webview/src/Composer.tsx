@@ -6,7 +6,7 @@
 // can push one in unprompted (the attach-selection command) with no composer
 // interaction to hang it off.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 import type { TurnTokenEstimate } from '@vsagent/protocol';
 
@@ -20,6 +20,104 @@ const QUEUE_LABEL = 'Queue';
 
 /** Rows of the suggestion popover shown at once. */
 const SUGGESTION_ROWS = 8;
+
+/**
+ * Where sent prompts are kept so up-arrow can walk back through them (B39).
+ *
+ * One list for every session and every panel, not one per session: sessions
+ * here are many and short-lived, and the prompt worth recalling is as often
+ * from the session next door as from this one.
+ *
+ * localStorage rather than the webview's own getState, because getState dies
+ * with the panel and this has to outlive a panel close — and it is written
+ * before the message is dispatched, so a prompt survives a send that fails
+ * outright. Every access is guarded: a webview that refuses storage falls back
+ * to a list that lives as long as the page, rather than losing the feature.
+ */
+const HISTORY_STORAGE_KEY = 'vsagent.promptHistory';
+/** How far back the walk goes. Older prompts fall off the end. */
+const HISTORY_LIMIT = 100;
+/** Index meaning "not walking history": the composer holds the live draft. */
+const NO_HISTORY_INDEX = -1;
+
+/** Fallback store for a webview whose localStorage is unavailable. */
+let memoryHistory: string[] = [];
+/**
+ * Whether storage has stopped taking writes. A full quota throws on setItem
+ * while getItem keeps answering, so without this the reader would go on
+ * returning the stale stored list and the prompts written since — exactly the
+ * ones at risk — would be missing from the walk.
+ */
+let storageRefused = false;
+
+/** Sent prompts, newest first. Anything unreadable is treated as no history. */
+export function readPromptHistory(): string[] {
+  if (storageRefused) return memoryHistory;
+  let raw: string | null;
+  try {
+    raw = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+  } catch {
+    // The store itself will not answer, which the fallback exists for.
+    storageRefused = true;
+    return memoryHistory;
+  }
+  if (raw === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((entry): entry is string => typeof entry === 'string');
+  } catch {
+    // Something else wrote nonsense under this key. The store is fine and the
+    // next prompt will overwrite it; this walk just has nothing to show.
+    return [];
+  }
+}
+
+function writePromptHistory(entries: string[]): void {
+  memoryHistory = entries;
+  if (storageRefused) return;
+  try {
+    window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // Quota, a disabled store, anything: from here the in-memory copy is the
+    // history, since storage is no longer keeping up with it.
+    storageRefused = true;
+  }
+}
+
+/**
+ * Forget every recorded prompt, in storage and in the fallback alike. The
+ * tests use it to start from a known state; nothing in the UI calls it yet.
+ */
+export function clearPromptHistory(): void {
+  memoryHistory = [];
+  storageRefused = false;
+  try {
+    window.localStorage.removeItem(HISTORY_STORAGE_KEY);
+  } catch {
+    // Nothing to clear if the store will not answer.
+  }
+}
+
+/**
+ * History with this prompt at its front. Earlier copies of the same prompt are
+ * dropped rather than kept, so a prompt sent twenty times does not bury the
+ * rest of the walk.
+ */
+export function withPrompt(history: readonly string[], prompt: string): string[] {
+  const trimmed = prompt.trim();
+  if (trimmed.length === 0) return [...history];
+  return [trimmed, ...history.filter((entry) => entry !== trimmed)].slice(0, HISTORY_LIMIT);
+}
+
+/**
+ * Record a prompt. Called before the message is handed to the host, so the
+ * text is already saved when the send is refused, times out, or the panel goes
+ * away with the message still in flight.
+ */
+export function recordPrompt(prompt: string): void {
+  writePromptHistory(withPrompt(readPromptHistory(), prompt));
+}
 
 /** Controls for adding an attachment. */
 const ATTACH_FILE_GLYPH = '+';
@@ -114,12 +212,39 @@ interface Popover {
   anchor: number; // index in text where the trigger starts
 }
 
-export function Composer(props: ComposerProps): JSX.Element {
+/**
+ * What the owner can ask the composer to do to its draft from outside. Only
+ * the failed-send path uses this: the text left the textarea when the send was
+ * dispatched, and when the host reports that nothing was sent it has to come
+ * back to where the user typed it.
+ */
+export interface ComposerHandle {
+  /**
+   * Put a dispatched message back in the composer. Refused, with false, when
+   * the user has already typed something else — their new draft is never
+   * overwritten, and the caller keeps the message wherever it currently lives.
+   */
+  restoreDraft: (text: string) => boolean;
+}
+
+export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
+  props,
+  ref,
+): JSX.Element {
   const [text, setText] = useState('');
   const [popover, setPopover] = useState<Popover | undefined>();
   const [selected, setSelected] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** How far back the history walk has gone; NO_HISTORY_INDEX while not walking. */
+  const [historyIndex, setHistoryIndex] = useState(NO_HISTORY_INDEX);
+  /** The history the current walk is over, read once when the walk starts. */
+  const historyRef = useRef<string[]>([]);
+  /**
+   * What was in the composer when the walk started. Nothing else holds it, so
+   * arrowing back down to the front of the list is what gives it back.
+   */
+  const draftRef = useRef('');
 
   // A reply for a query the user has already typed past would repopulate the
   // list with matches for a token that is no longer under the cursor.
@@ -201,6 +326,9 @@ export function Composer(props: ComposerProps): JSX.Element {
       const next = text.slice(0, popover.anchor) + option.insert + text.slice(cursor);
       setText(next);
       setPopover(undefined);
+      // Composing on top of a recalled prompt makes it the user's text; the
+      // arrows go back to the caret rather than replacing what was built.
+      setHistoryIndex(NO_HISTORY_INDEX);
       requestAnimationFrame(() => {
         const el = textareaRef.current;
         if (el !== null) {
@@ -217,12 +345,78 @@ export function Composer(props: ComposerProps): JSX.Element {
   // asks the obvious question about it.
   const empty = text.trim().length === 0 && props.attachments.length === 0;
 
+  /** Focus the textarea and put the caret at one index, after React paints. */
+  const focusAt = useCallback((position: number) => {
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el !== null) {
+        el.focus();
+        el.setSelectionRange(position, position);
+      }
+    });
+  }, []);
+
   const send = useCallback(() => {
     if (empty || props.disabled) return;
+    // Saved first: from here on the message is the host's problem, and the
+    // whole point of the history is that it survives whatever the host does
+    // with it.
+    recordPrompt(text.trim());
     props.onSend(text.trim());
     setText('');
     setPopover(undefined);
+    setHistoryIndex(NO_HISTORY_INDEX);
+    draftRef.current = '';
   }, [empty, text, props]);
+
+  /**
+   * Step through history. `delta` is +1 for older and -1 for newer; stepping
+   * newer past the front of the list puts back the draft that was in the
+   * composer when the walk started, which is the only copy of it there is.
+   */
+  const walkHistory = useCallback(
+    (delta: 1 | -1) => {
+      if (historyIndex === NO_HISTORY_INDEX) {
+        // Read at the start of a walk rather than on every keystroke, so a
+        // prompt sent in another panel a moment ago is already there.
+        historyRef.current = readPromptHistory();
+        // Only when there is nothing stashed. Editing a recalled prompt ends
+        // the walk, and a second walk from there must not overwrite the draft
+        // the first one set aside — that draft exists nowhere else.
+        if (draftRef.current === '') draftRef.current = text;
+      }
+      const entries = historyRef.current;
+      const next = historyIndex + delta;
+      if (next >= entries.length || next < NO_HISTORY_INDEX) return;
+      const recalled = next === NO_HISTORY_INDEX ? draftRef.current : (entries[next] ?? '');
+      // Back at the front, the draft is in the composer again and the stash
+      // has nothing left to protect.
+      if (next === NO_HISTORY_INDEX) draftRef.current = '';
+      setHistoryIndex(next);
+      setText(recalled);
+      setPopover(undefined);
+      focusAt(recalled.length);
+    },
+    [historyIndex, text, focusAt],
+  );
+
+  const restoreDraft = useCallback(
+    (restored: string): boolean => {
+      // Whatever the user has started typing since the send outranks the
+      // message coming back: refusing here leaves the failed message with its
+      // current owner rather than trading one draft for another.
+      if (text.trim().length > 0) return false;
+      setText(restored);
+      setPopover(undefined);
+      // The composer holds a message again, not a point in the history walk.
+      setHistoryIndex(NO_HISTORY_INDEX);
+      focusAt(restored.length);
+      return true;
+    },
+    [text, focusAt],
+  );
+
+  useImperativeHandle(ref, () => ({ restoreDraft }), [restoreDraft]);
 
   // The footer's / and @ buttons type the trigger for a reader who is not
   // reaching for the keyboard; from there the popover is the same one typing
@@ -232,6 +426,8 @@ export function Composer(props: ComposerProps): JSX.Element {
       const next = appendTrigger(text, trigger);
       setText(next);
       updatePopover(next, next.length);
+      // Same as typing the character: the walk is over.
+      setHistoryIndex(NO_HISTORY_INDEX);
       requestAnimationFrame(() => {
         const el = textareaRef.current;
         if (el !== null) {
@@ -265,6 +461,22 @@ export function Composer(props: ComposerProps): JSX.Element {
         setPopover(undefined);
         return;
       }
+    }
+    // Recall of earlier prompts. Entering the walk takes a caret at the very
+    // start of the text, so up-arrow still moves between the lines of a
+    // multi-line draft; once the walk is on, the arrows belong to it until the
+    // user types, sends, or arrows back down to their own draft.
+    const el = event.currentTarget;
+    const atStart = el.selectionStart === 0 && el.selectionEnd === 0;
+    if (event.key === 'ArrowUp' && (historyIndex !== NO_HISTORY_INDEX || atStart)) {
+      event.preventDefault();
+      walkHistory(1);
+      return;
+    }
+    if (event.key === 'ArrowDown' && historyIndex !== NO_HISTORY_INDEX) {
+      event.preventDefault();
+      walkHistory(-1);
+      return;
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
@@ -326,6 +538,9 @@ export function Composer(props: ComposerProps): JSX.Element {
         onChange={(e) => {
           setText(e.target.value);
           updatePopover(e.target.value, e.target.selectionStart);
+          // Typing ends the walk: what is in the composer is the user's text
+          // again, and the arrows go back to moving the caret through it.
+          setHistoryIndex(NO_HISTORY_INDEX);
         }}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
@@ -416,4 +631,4 @@ export function Composer(props: ComposerProps): JSX.Element {
       </div>
     </div>
   );
-}
+});
