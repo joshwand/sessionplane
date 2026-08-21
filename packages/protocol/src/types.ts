@@ -753,3 +753,36 @@ export interface FileSuggestion {
  * they build when they never reach the daemon.
  */
 export const FILE_SEARCH_LIMIT = 50;
+
+/**
+ * One matched transcript record, as `sessions.search` returns it.
+ *
+ * The snippet is a verbatim slice of the transcript, never a summary, and
+ * `ranges` are offsets into that slice — so highlighting them highlights the
+ * text the person actually wrote. `cursor` is the byte offset just past the
+ * matched record's line, which is what `sessions.loadEarlier` pages against,
+ * so a client can navigate to the hit without a second lookup.
+ */
+export interface SearchHit {
+  sessionId: string;
+  /** The session's real working directory, or '' when no record recorded one. */
+  projectPath: string;
+  sessionTitle: string;
+  /**
+   * The matched record's uuid, or '' for a title marker — those carry no uuid,
+   * so a title hit opens the session rather than scrolling to a record.
+   */
+  uuid: string;
+  timestamp?: string;
+  field: SearchField;
+  /** Verbatim transcript text around the match. */
+  snippet: string;
+  /** Match offsets within `snippet`, as `[start, length]` pairs. */
+  ranges: [start: number, length: number][];
+  /** Byte offset past the matched line, as a string. Feeds sessions.loadEarlier. */
+  cursor: string;
+  score: number;
+}
+
+/** Where a search hit's text came from. Mirrors @vsagent/transcript's SearchField. */
+export type SearchField = 'title' | 'user' | 'assistant' | 'thinking' | 'tool_input' | 'tool_output';

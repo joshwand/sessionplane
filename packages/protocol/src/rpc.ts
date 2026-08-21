@@ -10,6 +10,7 @@ import type {
   FileSuggestion,
   PermissionResponse,
   ProjectRef,
+  SearchHit,
   Session,
 } from './types.js';
 
@@ -297,6 +298,40 @@ export interface RpcRequestMap {
     params: { sessionId: string; query: string; limit?: number };
     result: { files: FileSuggestion[]; truncated: boolean; limit: number };
   };
+  /**
+   * Full-text search across transcripts in the store. Request/response rather
+   * than a stream: a warm scan measures well under a second, so caps plus an
+   * internal time budget beat a notification protocol.
+   *
+   * `stats` is measured, never estimated. A caller can say "247 hits, first 200
+   * shown, 793 of 793 files scanned" and have every number in that sentence be
+   * true, which is the whole reason the field exists.
+   *
+   * A newer search on the same connection supersedes an in-flight one: the
+   * older request rejects with SearchSuperseded rather than returning results
+   * for a query the user has already moved past.
+   */
+  'sessions.search': {
+    params: {
+      query: string;
+      scope?: { projectPath?: string; sessionIds?: string[]; since?: string };
+      fields?: {
+        toolOutputs?: boolean;
+        thinking?: boolean;
+        toolInputs?: boolean;
+        subagents?: boolean;
+      };
+      /** Total hits returned. Default SEARCH_MAX_HITS. */
+      maxHits?: number;
+      /** Hits kept per session. Default SEARCH_MAX_HITS_PER_SESSION. */
+      maxHitsPerSession?: number;
+    };
+    result: {
+      /** Sorted by score, highest first. */
+      hits: SearchHit[];
+      stats: { filesScanned: number; filesTotal: number; elapsedMs: number; truncated: boolean };
+    };
+  };
 }
 
 export type RpcMethod = keyof RpcRequestMap;
@@ -345,4 +380,5 @@ export const RpcErrorCodes = {
   BranchNotMerged: -32007, // branch delete (-d) refused; the branch has unmerged commits
   DaemonBusy: -32008, // shutdown refused; a runner is mid-turn. Pass force or whenIdle
   TaskNotFound: -32009, // no live task under that id, or no sidecar transcript for it
+  SearchSuperseded: -32010, // a newer sessions.search on this connection replaced this one
 } as const;
