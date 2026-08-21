@@ -37,4 +37,4 @@
   be asserted and need a live check.
 - The CLI reports hitting the "monthly spend limit" even when the binding constraint is
   the 5-hour or weekly window. The settings link it offers is usually not the right
-  action; waiting for the window to roll over is.
+  action; waiting for the window to roll over is. When this happens, use bash tool to sleep until the window rolls over, then resume work.
