@@ -56,12 +56,13 @@
   --va-text-strong: var(--vscode-foreground); /* mock #e8e8e8 / #dedede */
   --va-text: var(--vscode-editor-foreground, var(--vscode-foreground)); /* mock #cccccc / #d4d4d4 */
   --va-text-muted: var(--vscode-descriptionForeground); /* mock #9d9d9d / #8f8f8f */
-  /* The mock-faithful mix only clears AA contrast on dark themes (descriptionForeground
-     sits far enough from the background there). On light and high-contrast themes
-     descriptionForeground already sits near the contrast floor, so mixing it toward
-     transparent drops below 4.5:1; default to the full muted tier and only take the
-     faint mix under body.vscode-dark (see body-class overrides below). */
-  --va-text-faint: var(--va-text-muted); /* mock #6f6f6f on dark; falls back to muted elsewhere */
+  /* How far the faint tier is allowed to fade depends on how much room the theme's
+     descriptionForeground leaves above the 4.5:1 AA floor, which is not the same on
+     the two theme families, so each takes its own mix in the body-class blocks below.
+     A high-contrast theme, or a host that stamps no class at all, is not measured
+     here and keeps the full muted tier rather than a mix that might land under the
+     floor: no separate faint tier, but nothing illegible either. */
+  --va-text-faint: var(--va-text-muted); /* mock #6f6f6f on dark; falls back to muted on HC */
   --va-text-disabled: var(--vscode-disabledForeground);
 
   /* Delegated / subagent lane (blue-grey) */
@@ -293,10 +294,11 @@
   --va-task-detail: var(--va-text-faint); /* mock #7a7a7a */
   /* What a task has spent, in its own slot on the title line (B46). One tier
      above the detail line under it, which is what makes the number read as a
-     headline fact rather than as one more metric — and what keeps it off
-     --va-text-faint, which measures 3.48:1 on dark themes and so is below the
-     AA floor for text (B49). --va-text-muted is descriptionForeground:
-     6.55:1 on Dark Modern, 10.55:1 on Light Modern. */
+     headline fact rather than as one more metric. --va-text-muted is
+     descriptionForeground: 6.55:1 on Dark Modern, 10.55:1 on Light Modern.
+     B49 has since brought --va-text-faint back over the AA floor too, so this
+     is a hierarchy choice now rather than a contrast one, but it is still the
+     tier the figure wants. */
   --va-task-tokens: var(--va-text-muted); /* mock #8a8a8a */
   /* The live dot on a subagent's row, and the stop glyph on a run's. */
   --va-task-pulse: var(--va-dot-running); /* mock #6f9fd8 */
@@ -326,13 +328,35 @@
   --va-branch-glyph-size: 10px; /* mock 10px */
 }
 
-/* VS Code marks the host with one of these classes on body. Only dark themes
-   sit far enough from descriptionForeground's own contrast floor for the
-   mock's faint mix to stay AA-legible; light and high-contrast (and any
-   unclassed host) keep the safe --va-text-muted default set in :root. */
+/* VS Code marks the host with one of these classes on body. The faint tier is
+   the muted tier faded toward whatever is behind it, and how far it can fade
+   before it stops being readable is a per-family question, so each family sets
+   its own percentage. High-contrast themes (and any unclassed host) get no
+   block and keep the :root fallback.
+
+   B49: the mock's 65% fade measured 3.48:1 on Dark Modern's #181818 side bar
+   and 3.38:1 on its #1F1F1F editor, both under the 4.5:1 AA floor for the
+   small text the tier carries — the idle status word and the running activity
+   line. The comment this replaces claimed that fade cleared AA on dark, which
+   was simply wrong. 85% is what clears the floor on both of the dark
+   backgrounds the tier is drawn on: #898989 over #181818 = 5.08:1, #8A8A8A
+   over #1F1F1F = 4.77:1.
+
+   Dark Modern's descriptionForeground is only 6.55:1 to begin with, so the
+   whole band between the AA floor and the muted tier is about two ratio points
+   wide and the faint tier has to live inside it. The step from muted is real
+   but shallow there (#9D9D9D to #898989, about six L* points). Light Modern
+   has far more room — descriptionForeground is 10.55:1 — so it takes a deeper
+   75% fade and gets the step the mock intended. Before this, light had no
+   faint tier at all: it fell through to --va-text-muted, so the spec's three
+   tiers rendered as two. */
 body.vscode-dark {
-  --va-text-faint: color-mix(in srgb, var(--va-text-muted) 65%, transparent); /* mock #6f6f6f */
+  --va-text-faint: color-mix(in srgb, var(--va-text-muted) 85%, transparent); /* mock #6f6f6f */
   --va-blocking-label-text: var(--va-accent-yellow); /* mock #c9a95e */
+}
+
+body.vscode-light {
+  --va-text-faint: color-mix(in srgb, var(--va-text-muted) 75%, transparent);
 }
 
 /* One animation, used wherever something is live. */
