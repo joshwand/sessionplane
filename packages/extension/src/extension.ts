@@ -18,9 +18,12 @@ import {
   rowFolderPath,
 } from './sidebar-view.js';
 import { stopTaskFailureMessage } from './task-errors.js';
-
-/** globalState key: map of absolute repo root path -> worktree preference. */
-const WORKTREE_PREF_KEY = 'vsagent.worktreePreferences';
+import {
+  SHORT_HEAD_LENGTH,
+  WORKTREE_PREF_KEY,
+  pickSessionLocation,
+  type WorktreePrefs,
+} from './worktree-picker.js';
 
 /** globalState key: session ids the user pinned to the top of the tree. */
 const PINNED_SESSIONS_KEY = 'vsagent.pinnedSessions';
@@ -33,11 +36,6 @@ const PINNED_SESSIONS_KEY = 'vsagent.pinnedSessions';
  */
 const REVEAL_IN_OS_COMMAND = 'revealFileInOS';
 const OPEN_FOLDER_COMMAND = 'vscode.openFolder';
-
-type WorktreePreference = 'always' | 'never';
-type WorktreePrefs = Record<string, WorktreePreference>;
-
-const SHORT_HEAD_LENGTH = 8;
 
 /** Session states that a daemon restart would interrupt. */
 const MID_TURN_STATUSES: ReadonlySet<Session['status']> = new Set<Session['status']>([
@@ -310,18 +308,24 @@ export function activate(context: vscode.ExtensionContext): void {
       void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
       return;
     }
+    const rpc = client;
     const provider = await pickAgentProvider();
     if (provider === undefined) return;
-    const cwd = projectPath ?? (await pickSessionCwd(client));
+    const cwd = projectPath ?? (await pickSessionCwd(rpc));
     if (cwd === undefined) return;
-    const worktree = await pickWorktreeChoice(context, cwd);
-    if (worktree === null) return;
+    const location = await pickSessionLocation({
+      cwd,
+      prefs: context.globalState,
+      listWorktrees: async (repoPath) =>
+        (await rpc.call('worktrees.list', { repoPath })).worktrees,
+    });
+    if (location === null) return;
     try {
       const params: { cwd: string; provider: AgentProvider; worktree?: boolean } = {
-        cwd,
+        cwd: location.cwd,
         provider,
       };
-      if (worktree) params.worktree = true;
+      if (location.worktree) params.worktree = true;
       const { session } = await client.call('sessions.create', params);
       sessionsView.upsert(session);
       await panels?.open(session.sessionId);
@@ -641,50 +645,6 @@ async function pickSessionCwd(client: DaemonClient): Promise<string | undefined>
     openLabel: 'Use as session cwd',
   });
   return picked?.[0]?.fsPath;
-}
-
-/**
- * Main checkout or a new worktree; skipped (main checkout) for non-git folders.
- * A stored per-project always/never preference answers without prompting;
- * "Always/Never for this project" items persist one. Returns null on cancel.
- */
-async function pickWorktreeChoice(
-  context: vscode.ExtensionContext,
-  cwd: string,
-): Promise<boolean | null> {
-  if (!existsSync(join(cwd, '.git'))) return false;
-  const prefs = context.globalState.get<WorktreePrefs>(WORKTREE_PREF_KEY, {});
-  const stored = prefs[cwd];
-  if (stored !== undefined) return stored === 'always';
-  const choice = await vscode.window.showQuickPick(
-    [
-      { label: '$(repo) Main checkout', description: cwd, worktree: false },
-      {
-        label: '$(git-branch) New worktree',
-        description: 'isolated checkout under .claude/worktrees',
-        worktree: true,
-      },
-      {
-        label: '$(pin) Always for this project',
-        description: 'always use a new worktree; remembered for this project',
-        worktree: true,
-        remember: 'always' as const,
-      },
-      {
-        label: '$(pinned) Never for this project',
-        description: 'always use the main checkout; remembered for this project',
-        worktree: false,
-        remember: 'never' as const,
-      },
-    ],
-    { placeHolder: 'Where should this session work?' },
-  );
-  if (choice === undefined) return null;
-  const remember = (choice as { remember?: WorktreePreference }).remember;
-  if (remember !== undefined) {
-    await context.globalState.update(WORKTREE_PREF_KEY, { ...prefs, [cwd]: remember });
-  }
-  return choice.worktree;
 }
 
 interface RemoveWorktreeArgs {
