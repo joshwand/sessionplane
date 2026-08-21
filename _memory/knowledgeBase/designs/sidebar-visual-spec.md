@@ -240,3 +240,23 @@ text it carries (the idle status word, the running activity line). The comment i
 | `--va-status-done-text` | green mix `color-mix(in srgb, charts.green 55%, foreground)` | `--va-text-muted` (`descriptionForeground`) |
 | `--va-dot-done` | `var(--va-accent-green)` (`charts.green`, neat) | `--va-text-muted` |
 | meta trailing `worktree` label | literal word in text | worktree glyph on the branch chip; basename shown in text only when it differs from the branch |
+
+## Amendment: task-row token figure (B46 sidebar half, 2026-08-21)
+
+The subagent/task row's token count sits in a fixed, right-aligned slot at the end of the
+TITLE line, not on the monospace detail line. Rationale: the detail line
+(`done - 41 steps - 38k tok - 1m 20s`) clips before its third segment at any sidebar width
+narrow enough to ellipsize, so the one fact the row exists to report was the first thing lost.
+The title takes the width hit and ellipsizes sooner, which is the correct trade - a subagent's
+title is the prompt it was handed and survives truncation; a truncated number does not.
+
+`.sidebar-task-title` is `flex: 1; min-width: 0`; the token slot is `flex: none`, so the number
+never shrinks. The row stays two lines.
+
+Colour tier is `--va-task-tokens: var(--va-text-muted)` (6.55:1 dark, 10.55:1 light). NOT
+`--va-text-faint`, which the adjacent detail line uses and which B49 measures at 3.48:1 on dark,
+below the AA floor. `packages/webview/test/token-contrast.test.ts` pins this mapping.
+
+The unit is written beside the figure, so meaning never rides on colour or position alone. Per
+B33 the tooltip and the aria-label are composed separately and each spell the count out in full
+rather than abbreviating, since neither is width-constrained.
