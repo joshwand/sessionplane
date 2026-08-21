@@ -53,6 +53,7 @@ import type { CodexCatalog } from './codex-catalog.js';
 import { listCommands } from './commands.js';
 import { listFileHistoryVersions, readFileHistoryVersion } from './file-history.js';
 import { FILE_SEARCH_LIMIT, FileIndex } from './file-search.js';
+import { SearchAbortedError, SearchParamsError, SearchService } from './search.js';
 import {
   createWorktree,
   gitRepoRoot,
@@ -94,6 +95,12 @@ interface Connection {
   seq: number;
   /** sessionId -> unsubscribe fn */
   subscriptions: Map<string, () => void>;
+  /**
+   * Aborts this connection's in-flight transcript search. A client that types
+   * and searches again wants the newer answer, and the older scan is pure cost
+   * once its query is stale, so the newer request cancels it.
+   */
+  search: AbortController | undefined;
 }
 
 export interface RunnerFactory {
@@ -317,6 +324,9 @@ export class DaemonServer {
   /** Briefly-cached file listings per session cwd, behind files.search. */
   private readonly files = new FileIndex();
 
+  /** Transcript search plus its extract cache, behind sessions.search. */
+  private readonly search: SearchService;
+
   constructor(
     readonly env: DaemonEnv,
     token?: string,
@@ -328,6 +338,7 @@ export class DaemonServer {
       onSessionsRemoved: (sessionIds) => this.publishRemoved(sessionIds),
       ...(options.codexCatalog === undefined ? {} : { codexCatalog: options.codexCatalog }),
     });
+    this.search = new SearchService(this.sessions.store);
     this.token = token ?? randomBytes(32).toString('hex');
     this.observer = new Observer(
       env,
@@ -812,12 +823,20 @@ export class DaemonServer {
   }
 
   private onConnection(socket: WebSocket): void {
-    const connection: Connection = { socket, seq: 0, subscriptions: new Map() };
+    const connection: Connection = {
+      socket,
+      seq: 0,
+      subscriptions: new Map(),
+      search: undefined,
+    };
     this.connections.add(connection);
     socket.on('message', (data) => void this.onMessage(connection, data));
     socket.on('close', () => {
       for (const unsubscribe of connection.subscriptions.values()) unsubscribe();
       connection.subscriptions.clear();
+      // Nobody is left to receive the answer; stop scanning for it.
+      connection.search?.abort();
+      connection.search = undefined;
       this.connections.delete(connection);
       this.reapFeeds();
     });
@@ -1156,6 +1175,10 @@ export class DaemonServer {
       case 'files.search': {
         const p = params as RpcRequestMap['files.search']['params'];
         return this.searchFiles(p);
+      }
+      case 'sessions.search': {
+        const p = params as RpcRequestMap['sessions.search']['params'];
+        return this.searchTranscripts(connection, p);
       }
       default:
         throw new RpcError(RpcErrorCodes.MethodNotFound, `unknown method ${method}`);
@@ -1823,6 +1846,34 @@ export class DaemonServer {
     const cwd = session.project.rootPath;
     if (cwd === UNKNOWN_PROJECT_ROOT) return { files: [], truncated: false, limit };
     return this.files.search(cwd, params.query, { limit });
+  }
+
+  /**
+   * Full-text search across the store, superseding whatever this connection
+   * had in flight. The reply carries measured stats, so a client can state
+   * exactly how much of the store the answer covers instead of implying it
+   * covered all of it.
+   */
+  private async searchTranscripts(
+    connection: Connection,
+    params: RpcRequestMap['sessions.search']['params'],
+  ): Promise<RpcRequestMap['sessions.search']['result']> {
+    connection.search?.abort();
+    const controller = new AbortController();
+    connection.search = controller;
+    try {
+      return await this.search.search(params, controller.signal);
+    } catch (error) {
+      if (error instanceof SearchAbortedError) {
+        throw new RpcError(RpcErrorCodes.SearchSuperseded, error.message);
+      }
+      if (error instanceof SearchParamsError) {
+        throw new RpcError(RpcErrorCodes.InvalidParams, error.message);
+      }
+      throw error;
+    } finally {
+      if (connection.search === controller) connection.search = undefined;
+    }
   }
 
   private async fork(
