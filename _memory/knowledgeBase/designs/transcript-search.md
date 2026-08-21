@@ -202,3 +202,52 @@ want Alex's confirmation; the rest are recorded so nobody re-litigates them.
    discriminator, so keeping it would make every tool result match "text".
 7. `buildSnippet` inserts no ellipsis, since that would shift every offset. It returns
    `truncatedStart`/`truncatedEnd` for the UI to render one.
+
+## Increment 2 built 2026-08-21 (2e70456, merged)
+
+`packages/daemon/src/search.ts` (SearchService), the `sessions.search` dispatch in `server.ts`,
+and the protocol types. 39 tests across `search.test.ts` and `search-rpc.test.ts`, both building
+their `.claude` under `mkdtemp` roots so nothing reads the real store.
+
+### The pre-filter can only ever produce false POSITIVES
+
+This is the load-bearing property of the whole no-index design: a raw `Buffer.indexOf` pre-filter
+that skips a file whose text genuinely matches silently loses real hits, and a search that
+silently loses hits is worse than no search. Four distinct false-negative paths were found and
+closed, three of them only after the first fix looked complete:
+
+1. A term whose bytes JSON escapes - quote, backslash, control character, non-ASCII - is never
+   filtered on at all.
+2. A failed byte search is not believed in a file containing a `\u` escape or `\/`, because the
+   stored form may have written the term out of the raw bytes.
+3. U+212A KELVIN SIGN is the only non-ASCII code point whose length-preserving lowercase is
+   ASCII, so its presence disables rejection for any term bearing a `k`.
+4. A term that could be `String()`'s rendering of a number is never filtered on, because the
+   extractor re-renders numbers (`1e3` becomes the text `1000`).
+
+Measured on the real store, which is what made the conservative guard affordable: 794 files /
+779 MB, of which 135 contain a `\u` escape, 27 contain `\/`, and none contain Kelvin or long s.
+So 17% of files fall back to parsing rather than the pre-filter being weakened. Read plus four
+byte-scan passes over the whole store: 738 ms warm.
+
+Fixture measurement, 200 sessions / 108 MB: a rare term scans all 200 files in 0.52-0.89 s, of
+which 0.14-0.35 s is `listAllSessions`. A common term hits the 200-hit cap after 40 files in
+0.49-0.85 s with `truncated: true` and 42 MB resident extract.
+
+### Known gaps, deliberately left
+
+1. Enumeration cost per search. `SearchService` defaults to `store.listAllSessions()`, which
+   re-reads up to 512 KB of head and tail per file every search. `SessionService` already holds a
+   TTL-cached listing that fits the existing `listSessions` injection point, but `allSessions()`
+   is private. A visibility change plus one line in `server.ts`. Worth doing BEFORE increment 3.
+2. Wrapper-splice false negative. The extractor joins text across a stripped wrapper tag, so a
+   term straddling that seam is filtered out. Measured rather than guessed: 428 of 795 real files
+   hold a wrapper tag with a term character against it, so guarding on it sends the majority of
+   the store to the parser. Kept as a measured exception - it needs a query for a string that
+   appears verbatim in no transcript. Alex's call whether to close it anyway.
+3. Abort granularity is per session, not mid-file, so a supersede during the pathological 251 MB
+   transcript waits for that file.
+4. `subagents: true` is refused loudly; sidecars are increment 5.
+
+`maxHits`/`maxHitsPerSession` above `SEARCH_MAX_HITS_LIMIT` (2000) are REFUSED, not silently
+clamped. A non-string query is `InvalidParams`, not an internal error.
