@@ -24,7 +24,17 @@ export const window = {
   onDidChangeActiveTextEditor: (_listener: (editor: unknown) => void) => ({
     dispose: () => undefined,
   }),
+  /**
+   * Quick pick. The default dismisses, as a real one does when nothing is
+   * chosen; a test that drives a pick replaces this with a fake that records
+   * the items it was offered and returns one of them.
+   */
+  showQuickPick: (_items: unknown, _options?: unknown): Promise<unknown> =>
+    Promise.resolve(undefined),
 };
+
+/** vscode.QuickPickItemKind, whose Separator member the pickers mark rows with. */
+export const QuickPickItemKind = { Separator: -1, Default: 0 } as const;
 
 /**
  * Command execution, which the sidebar uses to reveal its own view. A test
