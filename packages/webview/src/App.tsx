@@ -39,14 +39,21 @@ import {
   type StatusLineEvent,
   type StatusLineState,
 } from './turnStatus.js';
-import { Composer } from './Composer.js';
+import { Composer, type ComposerHandle } from './Composer.js';
 import { ComposerPickers, ComposerReadouts } from './ComposerToolbar.js';
 import { Markdown } from './markdown.js';
 import { MessageQueue } from './MessageQueue.js';
 import { SessionHeader, editedPaths } from './SessionHeader.js';
 import { SettingsPanel } from './SettingsPanel.js';
 import { type PermissionRequestState } from './permissions.js';
-import { EMPTY_QUEUE, canRelease, queueReduce, type QueueEvent, type QueueState } from './queue.js';
+import {
+  EMPTY_QUEUE,
+  canRelease,
+  queueReduce,
+  type QueueEvent,
+  type QueueResult,
+  type QueueState,
+} from './queue.js';
 
 /** Within this distance of the bottom, the view stays pinned as content grows. */
 const STICK_TO_BOTTOM_THRESHOLD_PX = 60;
@@ -108,6 +115,15 @@ export function App(): JSX.Element {
   const [pageSeams, setPageSeams] = useState<ReadonlySet<string>>(() => new Set());
   /** Composer submissions waiting for the current turn to yield. */
   const [queue, setQueue] = useState<QueueState>(EMPTY_QUEUE);
+  /** Reaches the composer's draft, for putting a refused message back in it. */
+  const composerRef = useRef<ComposerHandle>(null);
+  /**
+   * Id of the message the composer dispatched straight out, while it was the
+   * user's only copy. A message released from the queue instead has a row of
+   * its own to go back to, so the two are told apart by this rather than by
+   * the queue state, which does not record where a message came from.
+   */
+  const composerSendRef = useRef<string | undefined>(undefined);
   /** What the live status line at the transcript tail says (D13). */
   const [statusLine, setStatusLine] = useState<StatusLineState>(IDLE_STATUS_LINE);
   /** Sidecar transcripts fetched for expanded subagent panels, by agentId. */
@@ -193,8 +209,13 @@ export function App(): JSX.Element {
     [applyStatusLineEvent],
   );
 
-  /** Runs one queue reduction and performs the send it releases, if any. */
-  const applyQueueEvent = useCallback((event: QueueEvent) => {
+  /**
+   * Runs one queue reduction and performs the send it releases, if any. The
+   * reduction is returned so a caller can tell which message went out — the
+   * failed-send path needs to know whether the message the host refused was
+   * the one still owed to the composer.
+   */
+  const applyQueueEvent = useCallback((event: QueueEvent): QueueResult => {
     const result = queueReduce(queueRef.current, event);
     queueRef.current = result.state;
     setQueue(result.state);
@@ -209,6 +230,7 @@ export function App(): JSX.Element {
           : { type: 'send', text: released.text };
       vscodeApi().postMessage(message);
     }
+    return result;
   }, []);
 
   /** Applies one change to the attachment list, keeping the mirror current. */
@@ -507,16 +529,39 @@ export function App(): JSX.Element {
         case 'settingsError':
           setSettingsError(message.message);
           break;
-        case 'sendFailed':
+        case 'sendFailed': {
+          // The message the host refused, before the reduction takes it out of
+          // the in-flight slot. Only a message the composer itself dispatched
+          // is owed back to the composer; one the queue released belongs to
+          // the queue, and goes back at its head.
+          const refused = queueRef.current.inFlight;
+          const owedToComposer =
+            refused !== undefined && refused.id === composerSendRef.current;
+          // The claim is spent either way. Left standing after a restore this
+          // refuses, it would still match when the queue releases the same
+          // message later and pull a queued message into the composer.
+          composerSendRef.current = undefined;
           // The rest of the queue would fire into the same broken session;
           // hold it so the user decides.
           applyQueueEvent({ type: 'sendFailed' });
+          if (
+            owedToComposer &&
+            refused !== undefined &&
+            attachmentsRef.current.length === 0 &&
+            composerRef.current?.restoreDraft(refused.text) === true
+          ) {
+            // The composer has the text again, so the queue row for it would
+            // be a second copy of the same message.
+            applyQueueEvent({ type: 'remove', id: refused.id });
+            updateAttachments(() => refused.attachments);
+          }
           // The readout under the composer belongs to a turn that landed. Left
           // standing under a failure banner it reads as the cost of the turn
           // that just failed, which attached nothing at all.
           setSentTokens(undefined);
           setError(message.message);
           break;
+        }
         case 'error':
           setError(message.message);
           break;
@@ -790,6 +835,7 @@ export function App(): JSX.Element {
           onResume={() => applyQueueEvent({ type: 'resume', status: statusRef.current })}
         />
         <Composer
+          ref={composerRef}
           pickers={
             <ComposerPickers
               session={session}
@@ -845,7 +891,18 @@ export function App(): JSX.Element {
             // composer is empty afterwards either way, and the queue row is
             // where they live until the message goes out.
             setSentTokens(undefined);
-            applyQueueEvent({ type: 'submit', text, status: statusRef.current, attachments });
+            const result = applyQueueEvent({
+              type: 'submit',
+              text,
+              status: statusRef.current,
+              attachments,
+            });
+            // Sent rather than queued: until the host acknowledges it, this
+            // message exists nowhere the user can see, so a refusal has to
+            // put it back in the composer they typed it in. A submission that
+            // queued instead leaves this alone — it has a row of its own, and
+            // an earlier send may still be out there owed to the composer.
+            if (result.send !== undefined) composerSendRef.current = result.send.id;
             updateAttachments(() => []);
           }}
           onInterrupt={() => {

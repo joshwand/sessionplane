@@ -6,7 +6,7 @@
 // can push one in unprompted (the attach-selection command) with no composer
 // interaction to hang it off.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 import type { TurnTokenEstimate } from '@vsagent/protocol';
 
@@ -114,7 +114,25 @@ interface Popover {
   anchor: number; // index in text where the trigger starts
 }
 
-export function Composer(props: ComposerProps): JSX.Element {
+/**
+ * What the owner can ask the composer to do to its draft from outside. Only
+ * the failed-send path uses this: the text left the textarea when the send was
+ * dispatched, and when the host reports that nothing was sent it has to come
+ * back to where the user typed it.
+ */
+export interface ComposerHandle {
+  /**
+   * Put a dispatched message back in the composer. Refused, with false, when
+   * the user has already typed something else — their new draft is never
+   * overwritten, and the caller keeps the message wherever it currently lives.
+   */
+  restoreDraft: (text: string) => boolean;
+}
+
+export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
+  props,
+  ref,
+): JSX.Element {
   const [text, setText] = useState('');
   const [popover, setPopover] = useState<Popover | undefined>();
   const [selected, setSelected] = useState(0);
@@ -222,6 +240,33 @@ export function Composer(props: ComposerProps): JSX.Element {
     setText('');
     setPopover(undefined);
   }, [empty, text, props]);
+
+  /** Focus the textarea and put the caret at one index, after React paints. */
+  const focusAt = useCallback((position: number) => {
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el !== null) {
+        el.focus();
+        el.setSelectionRange(position, position);
+      }
+    });
+  }, []);
+
+  const restoreDraft = useCallback(
+    (restored: string): boolean => {
+      // Whatever the user has started typing since the send outranks the
+      // message coming back: refusing here leaves the failed message with its
+      // current owner rather than trading one draft for another.
+      if (text.trim().length > 0) return false;
+      setText(restored);
+      setPopover(undefined);
+      focusAt(restored.length);
+      return true;
+    },
+    [text, focusAt],
+  );
+
+  useImperativeHandle(ref, () => ({ restoreDraft }), [restoreDraft]);
 
   // The footer's / and @ buttons type the trigger for a reader who is not
   // reaching for the keyboard; from there the popover is the same one typing
@@ -415,4 +460,4 @@ export function Composer(props: ComposerProps): JSX.Element {
       </div>
     </div>
   );
-}
+});

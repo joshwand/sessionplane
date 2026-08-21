@@ -449,7 +449,7 @@ describe('attachments through the queue', () => {
     expect(rows[1]).not.toContain('attachment');
   });
 
-  it('restores the message and its attachments when the daemon rejects one', () => {
+  it('restores the message and its attachments to the composer when the daemon rejects one', () => {
     const container = start('idle');
     dispatch(selectionMessage(false));
     type(container, 'have a look');
@@ -460,14 +460,11 @@ describe('attachments through the queue', () => {
       message: 'That message was not sent. attachment 1: declared image/png but the payload is image/jpeg',
     });
     expect(container.querySelector('.error-banner')?.textContent).toContain('attachment 1');
-    const row = container.querySelector('.message-queue-item')?.textContent ?? '';
-    expect(row).toContain('have a look');
-    expect(row).toContain('1 attachment');
-    // Nothing was sent, so the queue holds rather than firing the same
-    // rejected attachment into the session again.
-    expect(container.querySelector('.message-queue-held')?.textContent).toBe(
-      'held after a failed send',
-    );
+    // The composer dispatched this one straight out, so it goes back where it
+    // was typed: editable, with its chip, and not duplicated into the queue.
+    expect(textarea(container).value).toBe('have a look');
+    expect(chips(container).length).toBe(1);
+    expect(container.querySelector('.message-queue')).toBeNull();
   });
 
   it('resends the restored message, attachments and all', () => {
@@ -476,12 +473,36 @@ describe('attachments through the queue', () => {
     type(container, 'have a look');
     submit(container);
     dispatch({ type: 'sendFailed', message: 'That message was not sent.' });
-    act(() => {
-      fireEvent.click(container.querySelector('.message-queue-resume') as Element);
-    });
+    submit(container);
     const sent = sends();
     expect(sent.length).toBe(2);
+    expect(sent[1]?.text).toBe('have a look');
     expect(sent[1]?.attachments?.length).toBe(1);
+  });
+
+  it('leaves a refused message in the queue when the composer has picked up a new attachment', () => {
+    const container = start('idle');
+    type(container, 'first thing');
+    submit(container);
+    // A chip arrived after the send — from the editor, unprompted. Restoring
+    // over it would attach it to the wrong turn.
+    dispatch(selectionMessage(false));
+    dispatch({ type: 'sendFailed', message: 'That message was not sent.' });
+    expect(textarea(container).value).toBe('');
+    expect(chips(container).length).toBe(1);
+    expect(container.querySelector('.message-queue-item')?.textContent).toContain('first thing');
+  });
+
+  it('leaves a refused message in the queue when the user has typed something new', () => {
+    const container = start('idle');
+    type(container, 'first thing');
+    submit(container);
+    type(container, 'second thing');
+    dispatch({ type: 'sendFailed', message: 'That message was not sent.' });
+    // Overwriting the new draft would trade one lost prompt for another, so
+    // the refused message stays in the queue where it is still visible.
+    expect(textarea(container).value).toBe('second thing');
+    expect(container.querySelector('.message-queue-item')?.textContent).toContain('first thing');
   });
 });
 
