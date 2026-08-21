@@ -954,6 +954,71 @@ describe('Sidebar tree semantics', () => {
     expect(taskRow('t1').hasAttribute('title')).toBe(false);
   });
 
+  it('draws what a subagent has spent in a slot of its own on the title line', () => {
+    // B46: delegated work is where a session's tokens go, so the figure is on
+    // the row rather than buried in the metrics line, where a sidebar narrow
+    // enough to need an ellipsis cut it off long before it was reached.
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          tasks: [
+            {
+              taskId: 't1',
+              kind: 'subagent',
+              state: 'running',
+              label: 'Map every v1 call site in the daemon and report back',
+              stepCount: 41,
+              tokens: 38_400,
+            },
+          ],
+        }),
+      ],
+    });
+    fireEvent.click(row('a').querySelector('.sidebar-twisty') as HTMLElement);
+    const task = taskRow('t1');
+    expect(task.querySelector('.sidebar-task-tokens')?.textContent).toBe('38k tok');
+    // It sits on the title line, beside the title, not on the metrics line.
+    const headline = task.querySelector('.sidebar-task-headline');
+    expect(headline?.querySelector('.sidebar-task-tokens')).not.toBeNull();
+    expect(task.querySelector('.sidebar-task-detail')?.textContent).toBe('41 steps');
+    // Not in colour or position alone: the unit is written beside the number,
+    // and the whole figure is in the row's name and its tooltip in words.
+    expect(task.getAttribute('aria-label')).toContain('38,400 tokens');
+    expect(
+      task.querySelector('.sidebar-task-body')?.getAttribute('title'),
+    ).toContain('38,400 tokens');
+  });
+
+  it('draws no token slot at all for a row whose source reported no figure', () => {
+    // A row recovered from a sidecar carries no metrics. The row says nothing
+    // about tokens rather than showing a dash or a zero, either of which would
+    // claim the subagent cost nothing.
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', {
+          tasks: [
+            {
+              taskId: 'a1',
+              kind: 'subagent',
+              state: 'closed',
+              origin: 'transcript',
+              label: 'Map every v1 call site',
+            },
+          ],
+        }),
+      ],
+    });
+    fireEvent.click(row('a').querySelector('.sidebar-twisty') as HTMLElement);
+    const task = taskRow('a1');
+    expect(task.querySelector('.sidebar-task-tokens')).toBeNull();
+    expect(task.textContent).not.toContain('tok');
+    expect(task.getAttribute('aria-label')).not.toContain('token');
+  });
+
   it('gives a failed row the runner’s own words, in the tooltip and in the name', () => {
     // The daemon holds the runner's error text on the session while the failure
     // stands, and the chat panel opens on it as a banner. A row in the list has
@@ -1892,7 +1957,11 @@ describe('Sidebar nested task rows', () => {
     const sub = taskRow('t1');
     expect(sub.querySelector('.sidebar-task-badge')?.textContent).toBe('SUB');
     expect(sub.querySelector('.sidebar-task-title')?.textContent).toBe('map v1 call sites');
-    expect(sub.querySelector('.sidebar-task-detail')?.textContent).toBe('41 steps · 38k tok · 1m');
+    expect(sub.querySelector('.sidebar-task-detail')?.textContent).toBe('41 steps · 1m');
+    // The row stays two lines: B46's token figure went into the first one
+    // beside the title rather than adding a third.
+    expect(sub.querySelector('.sidebar-task-tokens')?.textContent).toBe('38k tok');
+    expect(sub.querySelectorAll('.sidebar-task-body > span')).toHaveLength(2);
     expect(taskRow('t2').querySelector('.sidebar-task-badge')?.textContent).toBe('RUN');
   });
 
@@ -2098,7 +2167,9 @@ describe('Sidebar nested task rows', () => {
     // The badge chip is the only thing that tells a subagent from a tool run,
     // and an aria-label answers for the whole row, so it says so in words.
     expect(taskRow('t1').getAttribute('aria-label')).toBe(
-      'subagent, map v1 call sites, running, 41 steps · 38k tok · 1m',
+      // The token figure left the detail line for a slot of its own (B46) and
+      // is written out here, where it is read rather than scanned.
+      'subagent, map v1 call sites, running, 41 steps · 1m, 38,400 tokens',
     );
 
     // A settled row's detail line already says how it ended, so the name does

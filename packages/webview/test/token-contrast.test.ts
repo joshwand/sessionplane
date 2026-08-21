@@ -144,6 +144,10 @@ describe('status colours against the default themes', () => {
     { token: '--va-dot-done', floor: AA_NON_TEXT },
     { token: '--va-text', floor: AA_TEXT },
     { token: '--va-text-muted', floor: AA_TEXT },
+    // B46's token figure on a task row. It is small text, so it answers to the
+    // text floor; B49 is why it is not on --va-text-faint like the detail line
+    // beside it.
+    { token: '--va-task-tokens', floor: AA_TEXT },
   ] as const;
 
   for (const theme of [DARK_MODERN, LIGHT_MODERN]) {
@@ -181,6 +185,21 @@ describe('status colours against the default themes', () => {
       10.55,
       2,
     );
+  });
+
+  it('keeps B46 token counts off the tier B49 says fails AA', () => {
+    // The point of the tier choice, pinned so a later tidy cannot "simplify"
+    // the token figure onto the same faint tier as the detail line beside it.
+    // B49: --va-text-faint measures 3.48:1 on dark themes, under the AA floor,
+    // and the detail line the figure used to sit inside is on it.
+    expect(ROOT_TOKENS.get('--va-task-tokens')).toBe('var(--va-text-muted)');
+    expect(ROOT_TOKENS.get('--va-task-tokens')).not.toContain('faint');
+    expect(ROOT_TOKENS.get('--va-task-detail')).toBe('var(--va-text-faint)');
+    // On the dark themes that faint tier is a color-mix the resolver rightly
+    // refuses to approximate; what this pins is that the token the number is
+    // on is not the one it mixes down to.
+    expect(tokenValues(DARK_MODERN).get('--va-text-faint')).toContain('color-mix');
+    expect(tokenValues(DARK_MODERN).get('--va-task-tokens')).toBe('var(--va-text-muted)');
   });
 
   it('keeps done out of green, which is what read as unread', () => {

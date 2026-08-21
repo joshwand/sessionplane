@@ -291,6 +291,13 @@
   --va-task-badge-bg: var(--va-surface-raised); /* mock #2c2c2c */
   --va-task-title: var(--va-text); /* mock #cccccc */
   --va-task-detail: var(--va-text-faint); /* mock #7a7a7a */
+  /* What a task has spent, in its own slot on the title line (B46). One tier
+     above the detail line under it, which is what makes the number read as a
+     headline fact rather than as one more metric — and what keeps it off
+     --va-text-faint, which measures 3.48:1 on dark themes and so is below the
+     AA floor for text (B49). --va-text-muted is descriptionForeground:
+     6.55:1 on Dark Modern, 10.55:1 on Light Modern. */
+  --va-task-tokens: var(--va-text-muted); /* mock #8a8a8a */
   /* The live dot on a subagent's row, and the stop glyph on a run's. */
   --va-task-pulse: var(--va-dot-running); /* mock #6f9fd8 */
   --va-task-stop: var(--va-text-muted); /* mock #8a8a8a */

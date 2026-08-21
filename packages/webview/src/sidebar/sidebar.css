@@ -719,12 +719,36 @@ button.sidebar-twisty:hover {
   gap: 3px; /* mock 3px */
 }
 
+/* The title line, which now carries a second thing at its far end. The title
+   takes whatever is left after the token figure, which is fixed-width and
+   never shrinks: a prompt reads fine cut short, a number does not. */
+.sidebar-task-headline {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
 .sidebar-task-title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   font: var(--va-font-task-title);
   color: var(--va-task-title);
+}
+
+/* What the task has spent (B46). It takes the metrics line's monospace face —
+   it is a number and lines up as one — but sits a text tier above it, which is
+   what separates it from the detail below rather than from the title beside it.
+   That tier is also what clears AA: the faint tier the detail line uses does
+   not, on dark themes (B49). */
+.sidebar-task-tokens {
+  flex: none;
+  font: var(--va-font-task-detail);
+  color: var(--va-task-tokens);
+  font-variant-numeric: tabular-nums;
 }
 
 /* The live metrics. There is no character budget behind this line: it is a
