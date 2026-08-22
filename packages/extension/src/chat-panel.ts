@@ -42,6 +42,37 @@ const OUTDATED_DAEMON_FILE_SEARCH_MESSAGE =
 /** Shown when the attach-selection command runs with no chat panel to attach to. */
 const NO_CHAT_PANEL_MESSAGE = 'Open an agent chat first, then attach the selection to it.';
 
+/** Tab label for a session that has no title of its own yet. */
+const DEFAULT_PANEL_TITLE = 'Agent Chat';
+
+/**
+ * Longest tab label the panel will set. A session title is a whole sentence
+ * about the work, far wider than a tab; VS Code would drop the middle of it
+ * and the hover tooltip would carry the rest, so the label is cut here to a
+ * length that reads as one phrase.
+ */
+const MAX_PANEL_TITLE_LENGTH = 40;
+
+/** Marks a label that was cut, and costs one of the characters the label may use. */
+const TITLE_ELLIPSIS = '…';
+
+/**
+ * Tab label for a session. Titles come from the transcript, so they arrive
+ * empty while a session is still unnamed, can contain newlines when the first
+ * prompt was multi-line, and can run to any length.
+ *
+ * The cut counts characters rather than UTF-16 units, so an emoji straddling
+ * the limit is dropped whole instead of leaving half a surrogate pair behind.
+ */
+export function panelTitle(title: string | undefined): string {
+  const collapsed = (title ?? '').replace(/\s+/g, ' ').trim();
+  if (collapsed === '') return DEFAULT_PANEL_TITLE;
+  const characters = [...collapsed];
+  if (characters.length <= MAX_PANEL_TITLE_LENGTH) return collapsed;
+  const kept = characters.slice(0, MAX_PANEL_TITLE_LENGTH - 1).join('').trimEnd();
+  return `${kept}${TITLE_ELLIPSIS}`;
+}
+
 type ViewMessage =
   | { type: 'ready' }
   | { type: 'send'; text: string; attachments?: Attachment[] }
@@ -181,12 +212,33 @@ export class ChatPanels {
     const panel = this.panels.get(session.sessionId);
     if (panel === undefined) return;
     void panel.webview.postMessage({ type: 'session', session });
+    // The tab was labelled from the title the session had when the panel
+    // subscribed, which for a new session is a placeholder. Every later update
+    // carries the current title, so the tab follows a rename however many
+    // times the session is renamed.
+    this.setPanelTitle(panel, session.title);
     // A fresh daemon has no model list until a runner attaches; once this
     // session reports attached, retry the fetch that came back empty.
     if (session.liveness === 'attached' && this.emptyModelLists.has(session.sessionId)) {
       this.emptyModelLists.delete(session.sessionId);
       void this.postModels(session.sessionId, panel);
     }
+  }
+
+  /**
+   * Point a panel's tab at the session's current title. A hidden panel takes
+   * the write like any other: the tab label does not depend on the webview
+   * being visible.
+   *
+   * The extension host throws on every member of a disposed panel, this one
+   * included, and there is no guard here because a disposed panel cannot reach
+   * it. Closing a tab fires onDidDispose synchronously, and that handler drops
+   * the panel from `panels`, so anything reading a panel out of the map holds
+   * a live one. Anything holding a panel across an await asks `stillOpen`
+   * first, which is the case the map cannot speak for.
+   */
+  private setPanelTitle(panel: vscode.WebviewPanel, title: string | undefined): void {
+    panel.title = panelTitle(title);
   }
 
   /** Fetch and post the model list; best-effort, tracks empty results for retry. */
@@ -246,7 +298,7 @@ export class ChatPanels {
 
     const panel = vscode.window.createWebviewPanel(
       'vsagent.chat',
-      'Agent Chat',
+      DEFAULT_PANEL_TITLE,
       vscode.ViewColumn.Active,
       {
         enableScripts: true,
@@ -401,10 +453,21 @@ export class ChatPanels {
     this.resumed.add(sessionId);
   }
 
+  /**
+   * True while this panel is still the one open for the session. Every member
+   * of a disposed panel throws, so a code path holding a panel across an await
+   * asks this before touching it again: the tab can be closed while a daemon
+   * round trip is in flight, and onDidDispose drops it from the map.
+   */
+  private stillOpen(sessionId: string, panel: vscode.WebviewPanel): boolean {
+    return this.panels.get(sessionId) === panel;
+  }
+
   private async subscribe(sessionId: string, panel: vscode.WebviewPanel): Promise<void> {
     try {
       const snapshot = await this.client.call('sessions.subscribe', { sessionId });
-      panel.title = snapshot.session.title.slice(0, 40) || 'Agent Chat';
+      if (!this.stillOpen(sessionId, panel)) return;
+      this.setPanelTitle(panel, snapshot.session.title);
       const snapshotMessage: {
         type: 'snapshot';
         session: Session;
@@ -421,6 +484,7 @@ export class ChatPanels {
       await this.postModels(sessionId, panel);
     } catch (error) {
       this.log(`subscribe failed for ${sessionId}: ${String(error)}`);
+      if (!this.stillOpen(sessionId, panel)) return;
       void panel.webview.postMessage({
         type: 'error',
         message: `Could not load session: ${String(error)}`,
