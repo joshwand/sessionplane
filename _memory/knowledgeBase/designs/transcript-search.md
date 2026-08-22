@@ -251,3 +251,23 @@ which 0.14-0.35 s is `listAllSessions`. A common term hits the 200-hit cap after
 
 `maxHits`/`maxHitsPerSession` above `SEARCH_MAX_HITS_LIMIT` (2000) are REFUSED, not silently
 clamped. A non-string query is `InvalidParams`, not an internal error.
+
+## Gap 1 closed 2026-08-21 (93bf54f, merged): per-search enumeration
+
+`SearchService` no longer calls `store.listAllSessions()` per search. New
+`SessionService.listSessionsForSearch()` serves the TTL-cached listing, then closes the
+freshness hole the cache would otherwise open with a readdir of the projects tree plus one
+`stat` per transcript: an unseen transcript is read fresh, a known one carries the mtime the
+stat just observed rather than the cached one, and one no longer on disk is dropped.
+
+Measured on the real store (204 project dirs, 801 transcripts): the sweep costs 8-12 ms
+against the ~130 ms rescan it replaces.
+
+Why this does not weaken the no-stale-result guarantee: `title`, `model`, and the rest of a
+known session's metadata can still be up to `LIST_CACHE_TTL_MS` stale, and none of it is
+searched. Record text comes from the transcript, which `SearchService` stat-validates per file.
+`mtimeMs` is the only cached field a search makes a decision on, and it is exactly the field the
+per-transcript stat refreshes - it orders the scan and answers `scope.since`.
+
+Gaps 2 (wrapper-splice false negative), 3 (per-session abort granularity), and 4 (sidecars) from
+the increment-2 section remain open.
