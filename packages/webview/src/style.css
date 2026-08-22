@@ -809,20 +809,37 @@ pre.stderr { color: var(--va-error); }
   color: var(--va-badge-fg);
 }
 
-.settings-source-user { background: var(--va-accent-blue); }
-.settings-source-project { background: var(--va-accent-green); }
-.settings-source-local { background: var(--va-accent-purple); }
-.settings-source-flag { background: var(--va-accent-orange); }
-.settings-source-managed { background: var(--va-accent-red); }
-.settings-source-override { background: var(--va-accent-yellow); }
+/* Accent text on a tint of the same accent, the shape the SUB badge uses. The
+   saturated fill these replaced could not carry 10px text at AA on a light
+   theme (B9); the colours are decided in tokens.css. */
+.settings-source-user {
+  color: var(--va-source-user-fg);
+  background: var(--va-source-user-bg);
+}
 
-.settings-source-user,
-.settings-source-project,
-.settings-source-local,
-.settings-source-flag,
-.settings-source-managed,
+.settings-source-project {
+  color: var(--va-source-project-fg);
+  background: var(--va-source-project-bg);
+}
+
+.settings-source-local {
+  color: var(--va-source-local-fg);
+  background: var(--va-source-local-bg);
+}
+
+.settings-source-flag {
+  color: var(--va-source-flag-fg);
+  background: var(--va-source-flag-bg);
+}
+
+.settings-source-managed {
+  color: var(--va-source-managed-fg);
+  background: var(--va-source-managed-bg);
+}
+
 .settings-source-override {
-  color: var(--va-surface-base);
+  color: var(--va-source-override-fg);
+  background: var(--va-source-override-bg);
 }
 
 .settings-empty,

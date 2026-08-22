@@ -432,3 +432,123 @@ describe('B49: the faint text tier clears AA on both default themes', () => {
     expect(ROOT_TOKENS.get('--va-text-faint')).toBe('var(--va-text-muted)');
   });
 });
+
+// ---------------------------------------------------------------------------
+// B9 — the settings panel's source badges
+// ---------------------------------------------------------------------------
+
+const STYLE = readFileSync(resolve(process.cwd(), 'src/style.css'), 'utf8');
+
+/*
+ * OPEN, and wider than B9 was written to cover: these badges clear the floor on
+ * the two Modern themes measured below, and do NOT clear it on Dark+ or Light+,
+ * which VS Code also bundles. Both fall short for the same reason — the pair is
+ * anchored on two theme colours those themes leave at the registry default:
+ *
+ *   Dark+ / Dark VS   input.background #3C3C3C (Dark Modern overrides it to
+ *                     #313131), so the tinted badge sits on a lighter panel:
+ *                     red 4.06, orange 4.14, purple 4.44.
+ *   Light+ / Light VS foreground #616161 (Light Modern overrides it to #3B3B3B),
+ *                     so --va-text-strong is a mid grey and the badge label
+ *                     mixes toward it: yellow 4.04, orange 4.35. Note those
+ *                     themes put editor.foreground at #000000, so the strong
+ *                     anchor exists, just not under the name this token uses.
+ *
+ * It is still a large improvement on all four — Light+ yellow goes 3.12 -> 4.04
+ * — so this is an unfinished fix, not a regression.
+ *
+ * The obvious lever is cheaper than it looks and is left for Alex rather than
+ * taken here, because it moves the whole palette: 30% accent / 8% tint clears
+ * all six hues on all six bundled themes, worst case 4.64:1. It costs hue
+ * separation but does not destroy it — the closest pair of label colours goes
+ * from dE76 18.7 (Dark Modern blue/purple at 45%) to 12.9, still above the ~10
+ * where two colours stop reading as different. The reason to ask rather than
+ * apply is that 45% was picked to sit near the SUB badge's 55% house shape, so
+ * this is a design call. Do not re-tune these percentages to make a number move.
+ */
+describe('B9: settings source badges', () => {
+  /** The six sources, in the order the settings panel lists them. */
+  const SOURCES = ['user', 'project', 'local', 'flag', 'managed', 'override'] as const;
+
+  for (const theme of [DARK_MODERN, LIGHT_MODERN]) {
+    for (const source of SOURCES) {
+      it(`the ${source} badge clears ${AA_TEXT}:1 on ${theme.name}`, () => {
+        // The badge paints its own background over the settings panel, and its
+        // label sits on that, so the panel surface is where the stack bottoms
+        // out rather than the theme's editor background.
+        const panel = resolveToken('--va-surface-inset', theme);
+        const background = resolveToken(`--va-source-${source}-bg`, theme, panel);
+        const foreground = resolveToken(`--va-source-${source}-fg`, theme, background);
+        const ratio = contrast(foreground, background);
+        expect(
+          ratio,
+          `${source} badge on ${theme.name}: ${foreground} on ${background} = ${ratio.toFixed(2)}:1`,
+        ).toBeGreaterThanOrEqual(AA_TEXT);
+      });
+    }
+  }
+
+  it('measures the ratios B9 was fixed to', () => {
+    // Recorded so a palette change cannot move one of these without saying so.
+    //
+    // The old scheme, for comparison, was --va-surface-base text on the accent
+    // at full strength. Re-measured against VS Code 1.134.0 by putting each old
+    // value back one at a time:
+    //   Light Modern  yellow 3.12  green 4.33  orange 1.51  blue 5.64  red 4.74  purple 9.01
+    //   Dark Modern   yellow 7.14  green 9.04  orange 1.89  blue 6.36  red 4.61  purple 5.45
+    // Only yellow, green and orange were ever under the floor; blue, red and
+    // purple are folded in for one shape across the six rather than to fix a
+    // failure.
+    //
+    // Two of those disagree with the figures B9 recorded on 2026-08-15 (orange
+    // 2.94:1, blue 3.07:1). They are not arithmetic slips: 2.94:1 is white on
+    // #D18616 and 3.07:1 is white on #3794FF, the chart-palette literals VS Code
+    // has since retired. charts.orange now aliases a find-match wash and blue is
+    // #0063d3 on light. Trust the numbers above over the backlog's.
+    const measured = (theme: Theme, source: string): number => {
+      const panel = resolveToken('--va-surface-inset', theme);
+      const bg = resolveToken(`--va-source-${source}-bg`, theme, panel);
+      return contrast(resolveToken(`--va-source-${source}-fg`, theme, bg), bg);
+    };
+    expect(measured(DARK_MODERN, 'user')).toBeCloseTo(5.31, 2);
+    expect(measured(DARK_MODERN, 'project')).toBeCloseTo(5.87, 2);
+    expect(measured(DARK_MODERN, 'local')).toBeCloseTo(5.19, 2);
+    expect(measured(DARK_MODERN, 'flag')).toBeCloseTo(4.83, 2);
+    expect(measured(DARK_MODERN, 'managed')).toBeCloseTo(4.74, 2);
+    expect(measured(DARK_MODERN, 'override')).toBeCloseTo(5.48, 2);
+    expect(measured(LIGHT_MODERN, 'user')).toBeCloseTo(7.22, 2);
+    expect(measured(LIGHT_MODERN, 'project')).toBeCloseTo(6.31, 2);
+    expect(measured(LIGHT_MODERN, 'local')).toBeCloseTo(8.58, 2);
+    expect(measured(LIGHT_MODERN, 'flag')).toBeCloseTo(5.87, 2);
+    expect(measured(LIGHT_MODERN, 'managed')).toBeCloseTo(7.21, 2);
+    expect(measured(LIGHT_MODERN, 'override')).toBeCloseTo(5.49, 2);
+  });
+
+  it('draws each badge from its own token pair rather than a raw accent', () => {
+    // The tokens are only a fix if the rules use them, so this reads the
+    // stylesheet the panel actually ships.
+    const rules = STYLE.replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const source of SOURCES) {
+      const open = rules.indexOf(`.settings-source-${source} {`);
+      expect(open, `no .settings-source-${source} rule in style.css`).toBeGreaterThan(-1);
+      const body = rules.slice(open, rules.indexOf('\n}', open));
+      expect(body).toContain(`color: var(--va-source-${source}-fg);`);
+      expect(body).toContain(`background: var(--va-source-${source}-bg);`);
+      // The old shape, which is the defect: surface-coloured text on a fill.
+      expect(body).not.toContain('--va-surface-base');
+    }
+  });
+
+  it('keeps the orange accent opaque', () => {
+    // charts.orange aliases editor.findMatchHighlightBackground, which carries
+    // a 0x55 alpha. Left as given, the flag badge is a third of an orange over
+    // whatever is behind it and measures 1.51:1 on Light Modern.
+    expect(ROOT_TOKENS.get('--va-accent-orange')).toBe(
+      'rgb(from var(--vscode-charts-orange) r g b)',
+    );
+    for (const theme of [DARK_MODERN, LIGHT_MODERN]) {
+      expect(theme.vars['--vscode-charts-orange']).toHaveLength(9);
+      expect(resolveColor('--va-accent-orange', theme).a).toBe(1);
+    }
+  });
+});

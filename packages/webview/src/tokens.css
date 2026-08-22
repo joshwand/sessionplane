@@ -27,7 +27,13 @@
   --va-accent-yellow: var(--vscode-charts-yellow);
   --va-accent-red: var(--vscode-charts-red);
   --va-accent-purple: var(--vscode-charts-purple);
-  --va-accent-orange: var(--vscode-charts-orange);
+  /* charts.orange is the one hue VS Code does not register as a solid colour:
+     it aliases minimap.findMatchHighlight, which aliases
+     editor.findMatchHighlightBackground = #EA5C0055 — a wash meant to be laid
+     over text, not to be text. Used as given it is a third of an orange over
+     whatever is behind it, which is why B9's flag badge measured 1.51:1 on
+     Light Modern. Strip the alpha and keep the hue the theme chose. */
+  --va-accent-orange: rgb(from var(--vscode-charts-orange) r g b);
 
   /* Surfaces */
   --va-surface-base: var(--vscode-editor-background); /* mock #1f1f1f */
@@ -131,6 +137,39 @@
   --va-dropdown-fg: var(--vscode-dropdown-foreground);
   --va-badge-bg: var(--vscode-badge-background);
   --va-badge-fg: var(--vscode-badge-foreground);
+
+  /* Settings panel source badges (B9). Six accents identify where a setting
+     came from. They used to be drawn as --va-surface-base text on the accent
+     at full strength, which asks each accent to carry 10px text on its own:
+     against Light Modern that measured yellow 3.12:1, green 4.33:1 and orange
+     1.51:1, all under the 4.5:1 floor. They take the shape the delegated
+     lane's SUB badge already uses instead — accent text on a tint of the same
+     accent — which puts the accent in the part of the badge that has contrast
+     to spare and leaves the legibility to the foreground.
+
+     45% rather than the SUB badge's 55% is what the weakest pair needs:
+     charts.red on Dark Modern, which lands at 4.74:1 there and is the floor of
+     the set. The tint is 12% over --va-surface-inset because that is the
+     settings panel's own background, which is what the badge actually sits on.
+
+     Scope, so nobody reads more into these numbers than they carry: worst case
+     4.74:1 covers Dark Modern and Light Modern. Dark+ and Light+ are also
+     bundled and do NOT clear 4.5:1 here — they leave input.background and
+     foreground at the registry defaults, which is what starves the pair. The
+     measurements and the reason are in token-contrast.test.ts above the B9
+     block; it is an open decision, not something to re-tune in passing. */
+  --va-source-user-fg: color-mix(in srgb, var(--va-accent-blue) 45%, var(--va-text-strong));
+  --va-source-user-bg: color-mix(in srgb, var(--va-accent-blue) 12%, var(--va-surface-inset));
+  --va-source-project-fg: color-mix(in srgb, var(--va-accent-green) 45%, var(--va-text-strong));
+  --va-source-project-bg: color-mix(in srgb, var(--va-accent-green) 12%, var(--va-surface-inset));
+  --va-source-local-fg: color-mix(in srgb, var(--va-accent-purple) 45%, var(--va-text-strong));
+  --va-source-local-bg: color-mix(in srgb, var(--va-accent-purple) 12%, var(--va-surface-inset));
+  --va-source-flag-fg: color-mix(in srgb, var(--va-accent-orange) 45%, var(--va-text-strong));
+  --va-source-flag-bg: color-mix(in srgb, var(--va-accent-orange) 12%, var(--va-surface-inset));
+  --va-source-managed-fg: color-mix(in srgb, var(--va-accent-red) 45%, var(--va-text-strong));
+  --va-source-managed-bg: color-mix(in srgb, var(--va-accent-red) 12%, var(--va-surface-inset));
+  --va-source-override-fg: color-mix(in srgb, var(--va-accent-yellow) 45%, var(--va-text-strong));
+  --va-source-override-bg: color-mix(in srgb, var(--va-accent-yellow) 12%, var(--va-surface-inset));
   --va-list-hover-bg: var(--vscode-list-hoverBackground);
   --va-selection-bg: var(--vscode-list-activeSelectionBackground);
   --va-selection-fg: var(--vscode-list-activeSelectionForeground);
