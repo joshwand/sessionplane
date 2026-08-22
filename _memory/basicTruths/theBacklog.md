@@ -25,7 +25,7 @@ New raw items land here per the recording rule above; sequencing them moves them
   (2) Symlinked files and directories are neither offered nor followed, which is what makes a link loop safe, but a checkout whose source sits behind a symlink now offers nothing from it where `findFiles` would have.
   (3) A session whose cwd no longer exists gets a silent empty list rather than a notice; distinguishing it needs an additive field on the RPC result.
 
-  Loose end: `packages/webview/src/attachments.ts` still has a doc comment calling a mention "the workspace-relative path"; it is now cwd-relative.
+  Loose end CLOSED 2026-08-21 (fd2916c): the `attachments.ts` doc comment now says cwd-relative.
 
 Folded into existing entries during the 2026-08-19 tidy, not renumbered: "start new session in existing worktree" is B14's remaining picker half (see Brief B); "composer must retain the prompt when a send fails" is the bug half of B39 (see Later).
 
@@ -174,7 +174,13 @@ These predate the 2026-08-17 sequencing round and were left out of it, except th
 
 - B6. A task row in the tree is visible but dead-ends (Alex, dogfooding 2026-08-14: "I do see it in the tree, but clicking it doesn't let me follow its progress"). Observed against a live subagent of a terminal Claude Code session, i.e. a session vsagent is observing rather than running. D9 specified Follow output / Open as session on the subagent detail view; whatever clicking a tree task row does today, it does not get the user to that. Worth checking whether the gap is the tree row having no command bound, the detail view not being reachable for an observed (non-daemon-owned) session, or both — the second would also explain B4.
 
-- B7. The chat panel's VS Code tab title does not follow a session rename (Alex, dogfooding 2026-08-14). A new session's tab keeps reading "New session" after the session acquires its real title, so the tab and the tree disagree. Presumably the WebviewPanel's title is set once at creation and never updated when a later `session.updated` carries the new title.
+- B7. FIXED 2026-08-21 (4394d51, merged). The presumption in the original entry was close but wrong in a way worth keeping: the title was set TWICE and never again - the 'Agent Chat' constant at `createWebviewPanel`, then `panel.title = snapshot.session.title` in `subscribe()`. For a new session the snapshot carries the daemon's 'New session' placeholder, so that SECOND write is what stuck. `session.updated` did carry the fresh title and did reach `ChatPanels.routeSessionUpdate`, which posted it to the webview and ignored the tab. Reconnect, reopen, and sidebar-open all funnel through `subscribe`, so routing the update was the only gap. Covered: never-titled and whitespace-only titles (the old `|| 'Agent Chat'` missed whitespace), repeated renames, rename while hidden, rename after dispose, long titles at the 40/41 boundary, an emoji straddling the cut (the old `.slice(0,40)` could halve a surrogate pair), and newlines from a multi-line first prompt.
+
+  Found and fixed in the same path, a genuine PRE-EXISTING defect beyond the title: a test asserting a falsehood. "Still delivers the snapshot when the panel dies mid-subscribe" passed only because the fake's `webview` was a plain object. The real `webview` getter calls `assertNotDisposed()`, so in the host the snapshot post throws, the catch posts the error to the same dead webview, and that second throw escapes as an unhandled rejection behind a `void`. The fake now asserts on `webview` too, and `subscribe` checks a new `stillOpen()` after each await point that matters.
+
+  Also removed: a `try/catch` around the title write whose stated rationale was fiction (`dispose()` fires `onDidDispose` synchronously and that handler unregisters the panel, so a disposed panel is never reachable from a routed update). Guarding only the title would have been false comfort anyway, since `routeSessionUpdate` posts to `panel.webview` a line earlier, unguarded like every other route method.
+
+  Still open, pre-existing and deliberately untouched: `postModels`/`postSettings` await and then post with no `stillOpen` check. They swallow the throw, so no crash, but a closed tab produces a misleading "models list failed: Webview is disposed" log line.
 
 - B8. A session started in a worktree keeps its generic worktree name after the session gets a proper name (Alex, dogfooding 2026-08-15). When the session acquires its real title, the worktree directory and its branch should be renamed to match. Needs a call on what happens when the rename would collide, when the branch is already pushed, and when an editor or terminal has the old path open.
 
