@@ -338,7 +338,12 @@ export class DaemonServer {
       onSessionsRemoved: (sessionIds) => this.publishRemoved(sessionIds),
       ...(options.codexCatalog === undefined ? {} : { codexCatalog: options.codexCatalog }),
     });
-    this.search = new SearchService(this.sessions.store);
+    this.search = new SearchService(this.sessions.store, {
+      // Reuse the listing the sidebar already keeps warm rather than rescanning
+      // the whole store per keystroke; see listSessionsForSearch for why that
+      // costs the search nothing in freshness.
+      listSessions: () => this.sessions.listSessionsForSearch(),
+    });
     this.token = token ?? randomBytes(32).toString('hex');
     this.observer = new Observer(
       env,

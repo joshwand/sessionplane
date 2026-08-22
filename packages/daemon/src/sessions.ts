@@ -2,7 +2,7 @@
 // SessionMeta to protocol Sessions. Live-process status merging layers on in
 // the Observer; until then sessions surface with cold-derived statuses.
 
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
 import type { ProjectRef, Session, SessionStatus } from '@vsagent/protocol';
@@ -133,6 +133,60 @@ export class SessionService {
 
   invalidate(): void {
     this.cache = undefined;
+  }
+
+  /**
+   * The session listing search enumerates over.
+   *
+   * A full store scan re-reads up to 512 KB of head and tail per transcript,
+   * which measured 0.14-0.35 s of a sub-second search and is pure waste when
+   * the sidebar has already paid for the same listing seconds earlier. So the
+   * TTL-cached listing answers here — but on its own it would let a search
+   * miss a session created in the last few seconds, and search is not allowed
+   * to lose hits.
+   *
+   * A readdir of the projects tree plus one stat per transcript closes that:
+   * a transcript the cached listing has never seen is read fresh, one it knows
+   * carries the mtime the stat just observed rather than the cached one, and
+   * one that is no longer on disk is dropped. Measured against the real store
+   * (204 project dirs, 801 transcripts) that sweep costs 8-12 ms, against the
+   * ~130 ms the rescan it replaces would cost.
+   *
+   * `title`, `model` and the rest of a known session's metadata can still be
+   * up to `LIST_CACHE_TTL_MS` stale, and that is deliberate: nothing here is
+   * searched. Record text comes from the transcript, which SearchService
+   * stat-validates per file, and `mtimeMs` is the only cached field a search
+   * makes a decision on — it orders the scan and answers `scope.since`.
+   */
+  async listSessionsForSearch(): Promise<SessionMeta[]> {
+    const cached = await this.allSessions();
+    const byPath = new Map(cached.map((meta) => [meta.transcriptPath, meta]));
+
+    const paths: string[] = [];
+    for (const dir of await this.store.listProjectDirs()) {
+      paths.push(...(await this.store.listTranscripts(dir)));
+    }
+
+    const metas = await Promise.all(
+      paths.map(async (path): Promise<SessionMeta | undefined> => {
+        const known = byPath.get(path);
+        if (known === undefined) return this.store.sessionMeta(path);
+        try {
+          const fileStat = await stat(path);
+          if (fileStat.mtimeMs === known.mtimeMs && fileStat.size === known.sizeBytes) return known;
+          return { ...known, mtimeMs: fileStat.mtimeMs, sizeBytes: fileStat.size };
+        } catch {
+          // The transcript went away between the readdir and the stat. It is
+          // not there to search, and its absence is diffed as a removal by the
+          // next full scan, not here.
+          return undefined;
+        }
+      }),
+    );
+
+    return metas
+      .filter((meta): meta is SessionMeta => meta !== undefined)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
   }
 
   async listProjects(): Promise<ProjectRef[]> {
