@@ -278,10 +278,11 @@ const MENTION_QUOTE_PATTERN = /\s/;
  * What an accepted mention contributes to the message text.
  *
  * The daemon expands nothing: whatever this returns is literally what the
- * model reads. So a mention is the workspace-relative path, marked with the
- * '@' the user typed — the form Claude Code's own prompts use for "this file",
- * and one the model can hand straight to a read tool. A path containing
- * whitespace is quoted so it still reads as a single path.
+ * model reads. So a mention is the path relative to the session's own working
+ * directory, marked with the '@' the user typed — the form Claude Code's own
+ * prompts use for "this file", and one the model can hand straight to a read
+ * tool. A path containing whitespace is quoted so it still reads as a single
+ * path.
  */
 export function mentionToken(relative: string): string {
   return MENTION_QUOTE_PATTERN.test(relative) ? `@"${relative}"` : `@${relative}`;
