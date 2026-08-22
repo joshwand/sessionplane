@@ -27,7 +27,13 @@
   --va-accent-yellow: var(--vscode-charts-yellow);
   --va-accent-red: var(--vscode-charts-red);
   --va-accent-purple: var(--vscode-charts-purple);
-  --va-accent-orange: var(--vscode-charts-orange);
+  /* charts.orange is the one hue VS Code does not register as a solid colour:
+     it aliases minimap.findMatchHighlight, which aliases
+     editor.findMatchHighlightBackground = #EA5C0055 — a wash meant to be laid
+     over text, not to be text. Used as given it is a third of an orange over
+     whatever is behind it, which is why B9's flag badge measured 1.51:1 on
+     Light Modern. Strip the alpha and keep the hue the theme chose. */
+  --va-accent-orange: rgb(from var(--vscode-charts-orange) r g b);
 
   /* Surfaces */
   --va-surface-base: var(--vscode-editor-background); /* mock #1f1f1f */
@@ -56,12 +62,13 @@
   --va-text-strong: var(--vscode-foreground); /* mock #e8e8e8 / #dedede */
   --va-text: var(--vscode-editor-foreground, var(--vscode-foreground)); /* mock #cccccc / #d4d4d4 */
   --va-text-muted: var(--vscode-descriptionForeground); /* mock #9d9d9d / #8f8f8f */
-  /* The mock-faithful mix only clears AA contrast on dark themes (descriptionForeground
-     sits far enough from the background there). On light and high-contrast themes
-     descriptionForeground already sits near the contrast floor, so mixing it toward
-     transparent drops below 4.5:1; default to the full muted tier and only take the
-     faint mix under body.vscode-dark (see body-class overrides below). */
-  --va-text-faint: var(--va-text-muted); /* mock #6f6f6f on dark; falls back to muted elsewhere */
+  /* How far the faint tier is allowed to fade depends on how much room the theme's
+     descriptionForeground leaves above the 4.5:1 AA floor, which is not the same on
+     the two theme families, so each takes its own mix in the body-class blocks below.
+     A high-contrast theme, or a host that stamps no class at all, is not measured
+     here and keeps the full muted tier rather than a mix that might land under the
+     floor: no separate faint tier, but nothing illegible either. */
+  --va-text-faint: var(--va-text-muted); /* mock #6f6f6f on dark; falls back to muted on HC */
   --va-text-disabled: var(--vscode-disabledForeground);
 
   /* Delegated / subagent lane (blue-grey) */
@@ -130,6 +137,39 @@
   --va-dropdown-fg: var(--vscode-dropdown-foreground);
   --va-badge-bg: var(--vscode-badge-background);
   --va-badge-fg: var(--vscode-badge-foreground);
+
+  /* Settings panel source badges (B9). Six accents identify where a setting
+     came from. They used to be drawn as --va-surface-base text on the accent
+     at full strength, which asks each accent to carry 10px text on its own:
+     against Light Modern that measured yellow 3.12:1, green 4.33:1 and orange
+     1.51:1, all under the 4.5:1 floor. They take the shape the delegated
+     lane's SUB badge already uses instead — accent text on a tint of the same
+     accent — which puts the accent in the part of the badge that has contrast
+     to spare and leaves the legibility to the foreground.
+
+     45% rather than the SUB badge's 55% is what the weakest pair needs:
+     charts.red on Dark Modern, which lands at 4.74:1 there and is the floor of
+     the set. The tint is 12% over --va-surface-inset because that is the
+     settings panel's own background, which is what the badge actually sits on.
+
+     Scope, so nobody reads more into these numbers than they carry: worst case
+     4.74:1 covers Dark Modern and Light Modern. Dark+ and Light+ are also
+     bundled and do NOT clear 4.5:1 here — they leave input.background and
+     foreground at the registry defaults, which is what starves the pair. The
+     measurements and the reason are in token-contrast.test.ts above the B9
+     block; it is an open decision, not something to re-tune in passing. */
+  --va-source-user-fg: color-mix(in srgb, var(--va-accent-blue) 45%, var(--va-text-strong));
+  --va-source-user-bg: color-mix(in srgb, var(--va-accent-blue) 12%, var(--va-surface-inset));
+  --va-source-project-fg: color-mix(in srgb, var(--va-accent-green) 45%, var(--va-text-strong));
+  --va-source-project-bg: color-mix(in srgb, var(--va-accent-green) 12%, var(--va-surface-inset));
+  --va-source-local-fg: color-mix(in srgb, var(--va-accent-purple) 45%, var(--va-text-strong));
+  --va-source-local-bg: color-mix(in srgb, var(--va-accent-purple) 12%, var(--va-surface-inset));
+  --va-source-flag-fg: color-mix(in srgb, var(--va-accent-orange) 45%, var(--va-text-strong));
+  --va-source-flag-bg: color-mix(in srgb, var(--va-accent-orange) 12%, var(--va-surface-inset));
+  --va-source-managed-fg: color-mix(in srgb, var(--va-accent-red) 45%, var(--va-text-strong));
+  --va-source-managed-bg: color-mix(in srgb, var(--va-accent-red) 12%, var(--va-surface-inset));
+  --va-source-override-fg: color-mix(in srgb, var(--va-accent-yellow) 45%, var(--va-text-strong));
+  --va-source-override-bg: color-mix(in srgb, var(--va-accent-yellow) 12%, var(--va-surface-inset));
   --va-list-hover-bg: var(--vscode-list-hoverBackground);
   --va-selection-bg: var(--vscode-list-activeSelectionBackground);
   --va-selection-fg: var(--vscode-list-activeSelectionForeground);
@@ -293,10 +333,11 @@
   --va-task-detail: var(--va-text-faint); /* mock #7a7a7a */
   /* What a task has spent, in its own slot on the title line (B46). One tier
      above the detail line under it, which is what makes the number read as a
-     headline fact rather than as one more metric — and what keeps it off
-     --va-text-faint, which measures 3.48:1 on dark themes and so is below the
-     AA floor for text (B49). --va-text-muted is descriptionForeground:
-     6.55:1 on Dark Modern, 10.55:1 on Light Modern. */
+     headline fact rather than as one more metric. --va-text-muted is
+     descriptionForeground: 6.55:1 on Dark Modern, 10.55:1 on Light Modern.
+     B49 has since brought --va-text-faint back over the AA floor too, so this
+     is a hierarchy choice now rather than a contrast one, but it is still the
+     tier the figure wants. */
   --va-task-tokens: var(--va-text-muted); /* mock #8a8a8a */
   /* The live dot on a subagent's row, and the stop glyph on a run's. */
   --va-task-pulse: var(--va-dot-running); /* mock #6f9fd8 */
@@ -326,13 +367,35 @@
   --va-branch-glyph-size: 10px; /* mock 10px */
 }
 
-/* VS Code marks the host with one of these classes on body. Only dark themes
-   sit far enough from descriptionForeground's own contrast floor for the
-   mock's faint mix to stay AA-legible; light and high-contrast (and any
-   unclassed host) keep the safe --va-text-muted default set in :root. */
+/* VS Code marks the host with one of these classes on body. The faint tier is
+   the muted tier faded toward whatever is behind it, and how far it can fade
+   before it stops being readable is a per-family question, so each family sets
+   its own percentage. High-contrast themes (and any unclassed host) get no
+   block and keep the :root fallback.
+
+   B49: the mock's 65% fade measured 3.48:1 on Dark Modern's #181818 side bar
+   and 3.38:1 on its #1F1F1F editor, both under the 4.5:1 AA floor for the
+   small text the tier carries — the idle status word and the running activity
+   line. The comment this replaces claimed that fade cleared AA on dark, which
+   was simply wrong. 85% is what clears the floor on both of the dark
+   backgrounds the tier is drawn on: #898989 over #181818 = 5.08:1, #8A8A8A
+   over #1F1F1F = 4.77:1.
+
+   Dark Modern's descriptionForeground is only 6.55:1 to begin with, so the
+   whole band between the AA floor and the muted tier is about two ratio points
+   wide and the faint tier has to live inside it. The step from muted is real
+   but shallow there (#9D9D9D to #898989, about six L* points). Light Modern
+   has far more room — descriptionForeground is 10.55:1 — so it takes a deeper
+   75% fade and gets the step the mock intended. Before this, light had no
+   faint tier at all: it fell through to --va-text-muted, so the spec's three
+   tiers rendered as two. */
 body.vscode-dark {
-  --va-text-faint: color-mix(in srgb, var(--va-text-muted) 65%, transparent); /* mock #6f6f6f */
+  --va-text-faint: color-mix(in srgb, var(--va-text-muted) 85%, transparent); /* mock #6f6f6f */
   --va-blocking-label-text: var(--va-accent-yellow); /* mock #c9a95e */
+}
+
+body.vscode-light {
+  --va-text-faint: color-mix(in srgb, var(--va-text-muted) 75%, transparent);
 }
 
 /* One animation, used wherever something is live. */
