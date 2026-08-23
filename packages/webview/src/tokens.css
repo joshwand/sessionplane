@@ -318,6 +318,17 @@
   --va-pin-glyph-size: 11px;
   --va-pin-target-size: 16px;
 
+  /* Archive toggle on a session row, and the bulk archive control on a
+     project group row — both drawn in the same furniture colours as the pin
+     beside them, quiet as an offer and readable once acted on, so the two
+     controls read as one family rather than as two different affordances. */
+  --va-archive: var(--va-text-muted); /* mock #7a7a7a, matches --va-pin */
+  --va-archive-hover: var(--va-text-strong); /* mock #e8e8e8 */
+  --va-archive-active: color-mix(in srgb, var(--va-accent-blue) 55%, var(--va-text-strong)); /* mock #8fb4d8 */
+  --va-archive-hover-bg: var(--va-pill-bg); /* mock #2a2a2a */
+  --va-archive-glyph-size: 11px;
+  --va-archive-target-size: 16px;
+
   /* Nested task rows (mock 3a). The band a session's delegated work sits in
      steps back from the sidebar surface, so an open session reads as one block
      rather than as more rows in the list. */

@@ -160,6 +160,31 @@ const PIN_LABEL = 'Pin session';
 const UNPIN_LABEL = 'Unpin session';
 
 /**
+ * The archive toggle a session row draws next to its pin, and the names it
+ * answers to.
+ *
+ * It follows the pin's own reasoning exactly: no menu contribution reaches a
+ * webview row, so the row draws the affordance itself, named for the action
+ * a press performs rather than for the row's current state. Unlike the pin
+ * it has no keyboard shortcut of its own — Alt+P has no archive analogue,
+ * and inventing one risks colliding with a shortcut VS Code or the OS
+ * already owns — so the button is the only route to it besides the native
+ * context menu.
+ */
+const ARCHIVE_PATH = 'M2 3h12v2.4H2zM3.2 6.4h9.6v6.6H3.2z';
+const ARCHIVE_LABEL = 'Archive session';
+const UNARCHIVE_LABEL = 'Unarchive session';
+
+/**
+ * The bulk-archive control a project group header draws, next to its count
+ * pill. It shares the session row's archive glyph — one shape means one
+ * action across the sidebar — and always reads as "archive", since there is
+ * no bulk unarchive to name the opposite of. The host confirms before doing
+ * anything, so the label states only what the press asks for.
+ */
+const ARCHIVE_GROUP_LABEL = 'Archive all sessions';
+
+/**
  * The stop control on a running tool-run's row, and the shortcut that reaches
  * it from the keyboard.
  *
@@ -241,17 +266,31 @@ function sessionMenuContext(row: SidebarSessionRow): string {
     preventDefaultContextMenuItems: true,
     sessionId: row.sessionId,
     vsagentPinned: row.pinned,
+    vsagentArchived: row.archived,
     vsagentWorktree: row.isWorktree,
   });
 }
 
-/** Context object for a project row's native menu, or none for other groups. */
+/**
+ * Context object for a project row's native menu, or none for other groups.
+ *
+ * `vsagentArchivable` is what the bulk-archive command's when-clause gates
+ * on: the section is `vsagentProject` on both a project header and the
+ * hidden-project footer beneath a collapsed scope, and only the header has
+ * sessions actually listed under it for the command to act on. `sessionIds`
+ * and `projectName` ride along as the command's own arguments — the ids to
+ * archive and the name its confirmation names — the same way a session row
+ * hands its sessionId to the pin and archive commands.
+ */
 function groupMenuContext(row: SidebarGroupRow): string | undefined {
   if (row.projectPath === undefined) return undefined;
   return JSON.stringify({
     webviewSection: PROJECT_MENU_SECTION,
     preventDefaultContextMenuItems: true,
     projectPath: row.projectPath,
+    projectName: row.label,
+    sessionIds: row.sessionIds,
+    vsagentArchivable: row.variant === 'project' && row.sessionIds.length > 0,
   });
 }
 
@@ -568,6 +607,33 @@ export function Sidebar(): JSX.Element {
       type: 'setPinned',
       sessionId: row.sessionId,
       pinned: !row.pinned,
+    });
+  }, []);
+
+  /**
+   * Ask the host for the opposite of the archive state the row is showing,
+   * mirroring togglePin exactly: the host owns the archive lists, so nothing
+   * changes here until it answers with a fresh `archived` push.
+   */
+  const toggleArchive = useCallback((row: SidebarSessionRow): void => {
+    sidebarVscodeApi().postMessage({
+      type: 'setArchived',
+      sessionId: row.sessionId,
+      archived: !row.archived,
+    });
+  }, []);
+
+  /**
+   * Ask the host to archive every session listed under one project group.
+   * The host confirms before touching anything — this only ever posts the
+   * ask, never applies a change itself — so a dismissal here costs nothing
+   * more than the round trip.
+   */
+  const archiveGroup = useCallback((row: SidebarGroupRow): void => {
+    sidebarVscodeApi().postMessage({
+      type: 'archiveGroup',
+      projectName: row.label,
+      sessionIds: [...row.sessionIds],
     });
   }, []);
 
@@ -1042,6 +1108,7 @@ export function Sidebar(): JSX.Element {
                           onOpen={open}
                           onToggle={toggle}
                           onTogglePin={togglePin}
+                          onToggleArchive={toggleArchive}
                           onRef={registerRow}
                           onFocusRow={onRowFocus}
                           onBlurRow={onRowBlur}
@@ -1073,6 +1140,7 @@ export function Sidebar(): JSX.Element {
                   meta={meta.get(item.row.id)}
                   focused={item.row.id === focusedRowId}
                   onToggle={toggle}
+                  onArchiveGroup={archiveGroup}
                   onRef={registerRow}
                   onFocusRow={onRowFocus}
                   onBlurRow={onRowBlur}
@@ -1351,12 +1419,14 @@ function GroupRow({
   meta,
   focused,
   onToggle,
+  onArchiveGroup,
   onRef,
   onFocusRow,
   onBlurRow,
 }: {
   row: SidebarGroupRow;
   onToggle: (row: SidebarTreeRow) => void;
+  onArchiveGroup: (row: SidebarGroupRow) => void;
 } & TreeItemProps): JSX.Element {
   const twisty = row.collapsed ? TWISTY_CLOSED : TWISTY_OPEN;
   return (
@@ -1395,8 +1465,51 @@ function GroupRow({
           {row.subtext}
         </span>
       )}
+      {row.variant === 'project' && row.sessionIds.length > 0 ? (
+        <ArchiveGroupToggle row={row} onArchiveGroup={onArchiveGroup} />
+      ) : null}
       <span className="sidebar-count-pill">{row.count}</span>
     </div>
+  );
+}
+
+/**
+ * The bulk archive control at the end of a project group's title line, box
+ * reserved whether or not it is showing so revealing it on hover does not
+ * move the count pill beside it — the same box-is-always-there rule the
+ * session row's pin and archive controls follow.
+ *
+ * It is deliberately not a tab stop, for the same reason the pin is not: the
+ * row is a `treeitem` with a roving tabindex, and a tab stop inside one
+ * breaks Tab-once-arrow-keys-the-rest. The group row has no keyboard
+ * shortcut of its own to reach this by, so the native context menu is the
+ * only other way in — which is exactly why the menu entry exists alongside
+ * this button rather than instead of it.
+ */
+function ArchiveGroupToggle({
+  row,
+  onArchiveGroup,
+}: {
+  row: SidebarGroupRow;
+  onArchiveGroup: (row: SidebarGroupRow) => void;
+}): JSX.Element {
+  return (
+    <button
+      type="button"
+      className="sidebar-archive-group"
+      tabIndex={-1}
+      aria-label={ARCHIVE_GROUP_LABEL}
+      title={ARCHIVE_GROUP_LABEL}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => {
+        event.stopPropagation();
+        onArchiveGroup(row);
+      }}
+    >
+      <svg className="sidebar-archive-group-glyph" viewBox="0 0 16 16" aria-hidden="true">
+        <path d={ARCHIVE_PATH} />
+      </svg>
+    </button>
   );
 }
 
@@ -1420,6 +1533,7 @@ function SessionRow({
   onOpen,
   onToggle,
   onTogglePin,
+  onToggleArchive,
   onRef,
   onFocusRow,
   onBlurRow,
@@ -1429,10 +1543,12 @@ function SessionRow({
   onOpen: (sessionId: string) => void;
   onToggle: (row: SidebarTreeRow) => void;
   onTogglePin: (row: SidebarSessionRow) => void;
+  onToggleArchive: (row: SidebarSessionRow) => void;
 } & TreeItemProps): JSX.Element {
   const classes = ['sidebar-session', `is-${row.state}`];
   if (selected) classes.push('is-selected');
   if (row.pinned) classes.push('is-pinned');
+  if (row.archived) classes.push('is-archived');
   return (
     <div
       ref={(element) => onRef(row.id, element)}
@@ -1493,6 +1609,7 @@ function SessionRow({
           <span className="sidebar-session-title">{row.title}</span>
           <span className="sidebar-session-time">{row.time}</span>
           <PinToggle row={row} onTogglePin={onTogglePin} />
+          <ArchiveToggle row={row} onToggleArchive={onToggleArchive} />
         </span>
         <span className="sidebar-session-meta">
           {row.statusWord === '' ? null : (
@@ -1732,6 +1849,48 @@ function PinToggle({
     >
       <svg className="sidebar-pin-glyph" viewBox="0 0 16 16" aria-hidden="true">
         <path d={PIN_PATH} />
+      </svg>
+    </button>
+  );
+}
+
+/**
+ * The archive toggle beside the pin at the end of a session row's title
+ * line. Same reasoning as PinToggle in every particular but one: it has no
+ * keyboard shortcut of its own to stay in step with, since Alt+P has no
+ * archive analogue and inventing one risks colliding with something VS Code
+ * or the OS already owns. The button and the native context menu's Archive
+ * / Unarchive entries are the only two ways to reach it.
+ *
+ * Which action it offers — archive or unarchive — comes from row.archived,
+ * which the tree already computes as "is this session in the merged
+ * Archived bucket", so the control always agrees with the group the row is
+ * actually sitting in.
+ */
+function ArchiveToggle({
+  row,
+  onToggleArchive,
+}: {
+  row: SidebarSessionRow;
+  onToggleArchive: (row: SidebarSessionRow) => void;
+}): JSX.Element {
+  const label = row.archived ? UNARCHIVE_LABEL : ARCHIVE_LABEL;
+  return (
+    <button
+      type="button"
+      className={`sidebar-archive${row.archived ? ' is-archived' : ''}`}
+      tabIndex={-1}
+      aria-label={label}
+      aria-pressed={row.archived}
+      title={label}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggleArchive(row);
+      }}
+    >
+      <svg className="sidebar-archive-glyph" viewBox="0 0 16 16" aria-hidden="true">
+        <path d={ARCHIVE_PATH} />
       </svg>
     </button>
   );

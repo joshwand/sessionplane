@@ -21,6 +21,7 @@ import {
   SIDEBAR_FOCUS_COMMAND,
   SidebarViewProvider,
   createVisibilityCatchUp,
+  groupCommandTarget,
   resolveRowSession,
   rowCommandTarget,
   rowFolderPath,
@@ -130,6 +131,8 @@ describe('SidebarViewProvider', () => {
   /** Every openSession call in full, jump target included, for B43 increment 4. */
   let openedCalls: { sessionId: string; jump?: { uuid: string; cursor: string } }[];
   let pinCalls: { sessionId: string; pinned: boolean }[];
+  let archiveCalls: { sessionId: string; archived: boolean }[];
+  let archiveGroupCalls: { projectName: string; sessionIds: string[] }[];
   let stopCalls: { sessionId: string; taskId: string }[];
   let subagentCalls: { sessionId: string; ref: SubagentRef }[];
   let searchCalls: {
@@ -150,6 +153,8 @@ describe('SidebarViewProvider', () => {
     opened = [];
     openedCalls = [];
     pinCalls = [];
+    archiveCalls = [];
+    archiveGroupCalls = [];
     stopCalls = [];
     subagentCalls = [];
     searchCalls = [];
@@ -171,6 +176,8 @@ describe('SidebarViewProvider', () => {
         openedCalls.push(jump === undefined ? { sessionId } : { sessionId, jump });
       },
       setPinned: (sessionId, pinned) => pinCalls.push({ sessionId, pinned }),
+      setArchived: (sessionId, archived) => archiveCalls.push({ sessionId, archived }),
+      archiveGroup: (projectName, sessionIds) => archiveGroupCalls.push({ projectName, sessionIds }),
       stopTask: (sessionId, taskId) => stopCalls.push({ sessionId, taskId }),
       openSubagent: (sessionId, ref) => subagentCalls.push({ sessionId, ref }),
       searchTranscripts: (params) => {
@@ -198,12 +205,16 @@ describe('SidebarViewProvider', () => {
 
     // What matters is that nothing is left out, and that the list comes last —
     // it stands in the same slot as the status push, so the view has the roots,
-    // pins and scope it needs to shape the list before the list arrives. The
-    // order of the other three is the implementation's business.
+    // pins, archive state and scope it needs to shape the list before the list
+    // arrives. The order of the others is the implementation's business.
     const types = fake.posted.map((m) => m.type);
-    expect(new Set(types)).toEqual(new Set(['workspaceRoots', 'pinned', 'scope', 'sessions']));
+    expect(new Set(types)).toEqual(
+      new Set(['workspaceRoots', 'pinned', 'archived', 'scope', 'sessions']),
+    );
     expect(types.at(-1)).toBe('sessions');
     expect(fake.typesOf('pinned')[0].sessionIds).toEqual(['a']);
+    expect(fake.typesOf('archived')[0].archivedSessionIds).toEqual([]);
+    expect(fake.typesOf('archived')[0].unarchivedSessionIds).toEqual([]);
     expect(fake.typesOf('scope')[0].scope).toBe('workspace');
     expect((fake.typesOf('sessions')[0].sessions as Session[]).map((s) => s.sessionId)).toEqual([
       'a',
@@ -359,6 +370,28 @@ describe('SidebarViewProvider', () => {
       { sessionId: 'a', pinned: true },
       { sessionId: 'a', pinned: false },
     ]);
+  });
+
+  it('hands an archive the view asked for to the host', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'setArchived', sessionId: 'a', archived: true });
+    fake.send({ type: 'setArchived', sessionId: 'a', archived: false });
+
+    expect(archiveCalls).toEqual([
+      { sessionId: 'a', archived: true },
+      { sessionId: 'a', archived: false },
+    ]);
+  });
+
+  it('hands a bulk archiveGroup the view asked for to the host, ids and project name both', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'archiveGroup', projectName: 'alpha', sessionIds: ['a', 'b'] });
+
+    expect(archiveGroupCalls).toEqual([{ projectName: 'alpha', sessionIds: ['a', 'b'] }]);
   });
 
   it('hands a stop from a nested task row to the host, session and task both', () => {
@@ -592,6 +625,20 @@ describe('SidebarViewProvider', () => {
     expect(p.isPinned('a')).toBe(true);
     expect(p.isPinned('b')).toBe(false);
     expect(fake.typesOf('pinned').at(-1)?.sessionIds).toEqual(['a']);
+  });
+
+  it('tracks archived sessions and pushes both lists', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    p.setArchivedSessionIds(['a'], ['c']);
+
+    expect(p.isArchived('a')).toBe(true);
+    expect(p.isArchived('b')).toBe(false);
+    expect(p.isArchived('c')).toBe(false);
+    const pushed = fake.typesOf('archived').at(-1);
+    expect(pushed?.archivedSessionIds).toEqual(['a']);
+    expect(pushed?.unarchivedSessionIds).toEqual(['c']);
   });
 
   it('opens the chat for a session the view clicked', () => {
@@ -942,6 +989,30 @@ describe('rowCommandTarget', () => {
   });
 });
 
+describe('groupCommandTarget', () => {
+  it('reads the project name and session ids a group row’s native menu hands the command', () => {
+    expect(
+      groupCommandTarget({
+        webviewSection: 'vsagentProject',
+        projectName: 'alpha',
+        sessionIds: ['a', 'b'],
+      }),
+    ).toEqual({ projectName: 'alpha', sessionIds: ['a', 'b'] });
+  });
+
+  it('drops anything in sessionIds that is not a string, rather than passing it through', () => {
+    expect(
+      groupCommandTarget({ projectName: 'alpha', sessionIds: ['a', 7, null, 'b'] }),
+    ).toEqual({ projectName: 'alpha', sessionIds: ['a', 'b'] });
+  });
+
+  it('names nothing for an argument that names nothing', () => {
+    for (const argument of [undefined, null, 42, {}, { sessionIds: 'not-an-array' }]) {
+      expect(groupCommandTarget(argument)).toEqual({ projectName: undefined, sessionIds: [] });
+    }
+  });
+});
+
 describe('resolveRowSession', () => {
   beforeEach(() => {
     window.warnings.length = 0;
@@ -1069,6 +1140,28 @@ describe('the webview/context menu contributions', () => {
       menu.find((item) => item.command === command)?.when ?? '';
     expect(whenOf('vsagent.pinSession')).toContain('!vsagentPinned');
     expect(whenOf('vsagent.unpinSession')).toContain('&& vsagentPinned');
+  });
+
+  it('offers archive and unarchive on opposite sides of the same fact', () => {
+    const whenOf = (command: string): string =>
+      menu.find((item) => item.command === command)?.when ?? '';
+    expect(whenOf('vsagent.archiveSession')).toContain('!vsagentArchived');
+    expect(whenOf('vsagent.unarchiveSession')).toContain('&& vsagentArchived');
+  });
+
+  it('offers the bulk archive command only on an archivable group row', () => {
+    const whenOf = (command: string): string =>
+      menu.find((item) => item.command === command)?.when ?? '';
+    const when = whenOf('vsagent.archiveProjectSessions');
+    expect(when).toContain("webviewSection == 'vsagentProject'");
+    expect(when).toContain('vsagentArchivable');
+  });
+
+  it('keeps the bulk archive command out of the command palette', () => {
+    const palette = manifest.contributes.menus.commandPalette;
+    expect(palette.find((item) => item.command === 'vsagent.archiveProjectSessions')?.when).toBe(
+      'false',
+    );
   });
 
   it('offers the worktree commands only where there is a worktree', () => {

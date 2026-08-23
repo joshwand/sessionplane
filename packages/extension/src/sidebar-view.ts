@@ -88,6 +88,17 @@ export interface SidebarHandlers {
   /** Pin or unpin, which the host records in globalState and pushes back. */
   setPinned: (sessionId: string, pinned: boolean) => void;
   /**
+   * Archive or unarchive, which the host records in globalState and pushes
+   * back — mirrors setPinned.
+   */
+  setArchived: (sessionId: string, archived: boolean) => void;
+  /**
+   * Archive every session in one project group at once, from the group row's
+   * own control or its native context menu. The host confirms before doing
+   * anything — the view only asks, it never applies the change itself.
+   */
+  archiveGroup: (projectName: string, sessionIds: string[]) => void;
+  /**
    * Stop one delegated task, from the stop control on its nested row. The
    * daemon's `sessions.stopTask` is what answers it; the view is told nothing
    * on success, because the session update carrying the task's stopped state
@@ -139,6 +150,8 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   private sessions: Session[] = [];
   private status: string | undefined = CONNECTING_STATUS;
   private pinnedSessionIds: string[] = [];
+  private archivedSessionIds: string[] = [];
+  private unarchivedSessionIds: string[] = [];
   private scope: SessionScope;
   /** Folders open in the window, re-read whenever the workspace changes. */
   private roots: string[] = workspaceRoots();
@@ -185,6 +198,10 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
           void this.setScope(message.scope);
         } else if (message.type === 'setPinned') {
           this.handlers.setPinned(message.sessionId, message.pinned);
+        } else if (message.type === 'setArchived') {
+          this.handlers.setArchived(message.sessionId, message.archived);
+        } else if (message.type === 'archiveGroup') {
+          this.handlers.archiveGroup(message.projectName, message.sessionIds);
         } else if (message.type === 'stopTask') {
           this.handlers.stopTask(message.sessionId, message.taskId);
         } else if (message.type === 'openSubagent') {
@@ -323,6 +340,20 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     return this.pinnedSessionIds.includes(sessionId);
   }
 
+  setArchivedSessionIds(archivedIds: readonly string[], unarchivedIds: readonly string[]): void {
+    this.archivedSessionIds = [...archivedIds];
+    this.unarchivedSessionIds = [...unarchivedIds];
+    this.post({
+      type: 'archived',
+      archivedSessionIds: this.archivedSessionIds,
+      unarchivedSessionIds: this.unarchivedSessionIds,
+    });
+  }
+
+  isArchived(sessionId: string): boolean {
+    return this.archivedSessionIds.includes(sessionId);
+  }
+
   /**
    * Change the scope and remember it. The chips in the view are the label now
    * — the view.description the native tree used is gone — and the choice
@@ -389,6 +420,11 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   private postAll(): void {
     this.post({ type: 'workspaceRoots', roots: this.roots });
     this.post({ type: 'pinned', sessionIds: this.pinnedSessionIds });
+    this.post({
+      type: 'archived',
+      archivedSessionIds: this.archivedSessionIds,
+      unarchivedSessionIds: this.unarchivedSessionIds,
+    });
     this.post({ type: 'scope', scope: this.scope });
     if (this.status !== undefined) this.post({ type: 'status', text: this.status });
     else this.post({ type: 'sessions', sessions: this.sessions });
@@ -438,6 +474,35 @@ export function rowCommandTarget(argument: unknown): RowCommandTarget {
   return {
     sessionId: typeof sessionId === 'string' ? sessionId : undefined,
     projectPath: typeof projectPath === 'string' ? projectPath : undefined,
+  };
+}
+
+/**
+ * What a project group's bulk-archive command was invoked on: the sessions
+ * currently listed under that group and the project's display name, both
+ * carried on the row's `data-vscode-context` the way a session row carries
+ * its sessionId. There is no bare-string form here — unlike a session or
+ * project row, a group command is never invoked from the view's own
+ * messages, only from its native context menu.
+ */
+export interface GroupCommandTarget {
+  projectName: string | undefined;
+  sessionIds: string[];
+}
+
+export function groupCommandTarget(argument: unknown): GroupCommandTarget {
+  if (typeof argument !== 'object' || argument === null) {
+    return { projectName: undefined, sessionIds: [] };
+  }
+  const { projectName, sessionIds } = argument as {
+    projectName?: unknown;
+    sessionIds?: unknown;
+  };
+  return {
+    projectName: typeof projectName === 'string' ? projectName : undefined,
+    sessionIds: Array.isArray(sessionIds)
+      ? sessionIds.filter((id): id is string => typeof id === 'string')
+      : [],
   };
 }
 

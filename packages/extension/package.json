@@ -97,6 +97,20 @@
         "icon": "$(pinned)"
       },
       {
+        "command": "vsagent.archiveSession",
+        "title": "Archive Session",
+        "icon": "$(archive)"
+      },
+      {
+        "command": "vsagent.unarchiveSession",
+        "title": "Unarchive Session"
+      },
+      {
+        "command": "vsagent.archiveProjectSessions",
+        "title": "Archive All Sessions",
+        "icon": "$(archive)"
+      },
+      {
         "command": "vsagent.newSessionInProject",
         "title": "New Session Here"
       },
@@ -156,6 +170,16 @@
           "group": "1_pin"
         },
         {
+          "command": "vsagent.archiveSession",
+          "when": "webviewSection == 'vsagentSession' && !vsagentArchived",
+          "group": "1_archive"
+        },
+        {
+          "command": "vsagent.unarchiveSession",
+          "when": "webviewSection == 'vsagentSession' && vsagentArchived",
+          "group": "1_archive"
+        },
+        {
           "command": "vsagent.revealTranscript",
           "when": "webviewSection == 'vsagentSession'",
           "group": "2_session"
@@ -191,6 +215,11 @@
           "group": "1_new"
         },
         {
+          "command": "vsagent.archiveProjectSessions",
+          "when": "webviewSection == 'vsagentProject' && vsagentArchivable",
+          "group": "1_archive"
+        },
+        {
           "command": "vsagent.worktrees",
           "when": "webviewSection == 'vsagentProject'",
           "group": "3_worktree"
@@ -213,6 +242,18 @@
         },
         {
           "command": "vsagent.unpinSession",
+          "when": "false"
+        },
+        {
+          "command": "vsagent.archiveSession",
+          "when": "false"
+        },
+        {
+          "command": "vsagent.unarchiveSession",
+          "when": "false"
+        },
+        {
+          "command": "vsagent.archiveProjectSessions",
           "when": "false"
         },
         {

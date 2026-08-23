@@ -45,6 +45,10 @@ import type { SidebarHostMessage } from './bridge.js';
 export interface SidebarState {
   sessions: Session[];
   pinnedSessionIds: string[];
+  /** Sessions the user manually archived, overriding the auto-archive heuristic. */
+  archivedSessionIds: string[];
+  /** Sessions the user manually exempted from auto-archive. */
+  unarchivedSessionIds: string[];
   scope: SessionScope;
   workspaceRoots: string[];
   /** Stands in for the list while set: connection states and the missing bundle. */
@@ -66,6 +70,8 @@ export interface SidebarState {
 export const initialSidebarState: SidebarState = {
   sessions: [],
   pinnedSessionIds: [],
+  archivedSessionIds: [],
+  unarchivedSessionIds: [],
   scope: DEFAULT_SCOPE,
   workspaceRoots: [],
   status: 'Connecting to daemon…',
@@ -114,6 +120,12 @@ export function applySidebarMessage(
       return state;
     case 'pinned':
       return { ...state, pinnedSessionIds: [...message.sessionIds] };
+    case 'archived':
+      return {
+        ...state,
+        archivedSessionIds: [...message.archivedSessionIds],
+        unarchivedSessionIds: [...message.unarchivedSessionIds],
+      };
     case 'scope':
       return { ...state, scope: message.scope };
     case 'workspaceRoots':
@@ -291,6 +303,12 @@ export interface SidebarSessionRow {
   trailing: string[];
   activity: SessionActivityLine | undefined;
   pinned: boolean;
+  /**
+   * True when the session is in the merged Archived group — manually
+   * archived, or auto-archived and not exempted. Carried on the row the same
+   * way `pinned` is, for the native context menu's when-clause.
+   */
+  archived: boolean;
   /** True when the session has delegated work the twisty stands for. */
   hasChildren: boolean;
   /** True when that work is on screen: the task rows follow this row. */
@@ -766,6 +784,15 @@ export interface SidebarGroupRow {
    * the native context menu. Undefined on the rows that are not a project.
    */
   projectPath: string | undefined;
+  /**
+   * The sessions currently listed under this group — the ones its own rows
+   * were just pushed for, in the same order — for the bulk-archive control a
+   * project header offers. Empty on every other variant: the Pinned and
+   * Archived buckets and the hidden-project footer have no bulk archive of
+   * their own, and a footer's sessions are the ones the scope filter is
+   * holding back rather than ones actually on screen under it.
+   */
+  sessionIds: readonly string[];
 }
 
 /**
@@ -1022,11 +1049,16 @@ const ALL_HIDDEN_TEXT = 'No sessions match the current filter.';
 const ALL_HIDDEN_HINT = 'Widen it with "vsagent: Filter Sessions".';
 
 /**
- * The archived bucket's label. The grouping rule calls the same group
- * "Auto-archived", naming the rule; mock 4a calls it "Archived", naming the
- * place, and the sidebar is the mock's.
+ * The archived bucket's label. buildSessionTree's own node for this group
+ * already carries this same label, so the override below (`archived ?
+ * ARCHIVED_LABEL : node.label`) is currently redundant with node.label. The
+ * constant stays as the named source of truth for the string, in case the
+ * two are ever allowed to diverge again.
  */
 const ARCHIVED_LABEL = 'Archived';
+
+/** The archived group's row id, as sidebarRows builds it: `group:<ARCHIVED_GROUP_ID>`. */
+const ARCHIVED_GROUP_ROW_ID = `group:${ARCHIVED_GROUP_ID}`;
 
 /** Groups the view starts with open. The archive stays shut until asked for. */
 function defaultExpanded(groupId: string): boolean {
@@ -1603,6 +1635,8 @@ export function sidebarRows(
   const nodes = buildSessionTree({
     sessions: matching,
     pinnedSessionIds: state.pinnedSessionIds,
+    archivedSessionIds: state.archivedSessionIds,
+    unarchivedSessionIds: state.unarchivedSessionIds,
     scope: state.scope,
     workspaceRoots: state.workspaceRoots,
     now,
@@ -1673,7 +1707,18 @@ export function sidebarRows(
         branch: sessionBranchName(session),
         trailing: sessionMetaTrailing(session),
         activity: sessionActivityLine(session),
-        pinned: pinned.has(session.sessionId),
+        // A session pulled into the Archived bucket is never rendered as
+        // pinned, even if its id is still in pinnedSessionIds: the tree
+        // itself gives archiving precedence over pinning (a pinned session
+        // that gets archived is filed in Archived, not Pinned), and a row
+        // claiming both would offer Unpin next to Unarchive on a row that
+        // isn't in the Pinned group.
+        pinned: groupId !== ARCHIVED_GROUP_ROW_ID && pinned.has(session.sessionId),
+        // The row's group id says whether buildSessionTree filed the session
+        // in the merged Archived bucket — the single source of truth for
+        // "archived" here, since it already folds the auto-archive heuristic
+        // together with the manual override.
+        archived: groupId === ARCHIVED_GROUP_ROW_ID,
         hasChildren: hasTaskRows(session),
         expanded,
         isWorktree: isWorktreeSession(session),
@@ -1708,6 +1753,7 @@ export function sidebarRows(
           count: node.sessions.length,
           collapsible: true,
           projectPath: undefined,
+          sessionIds: [],
         });
         if (open) pushSessions(id, node.sessions);
         break;
@@ -1727,6 +1773,7 @@ export function sidebarRows(
           count: node.sessions.length,
           collapsible: true,
           projectPath: node.project.rootPath,
+          sessionIds: node.sessions.map((s) => s.sessionId),
         });
         if (open) pushSessions(id, node.sessions);
         break;
@@ -1744,6 +1791,7 @@ export function sidebarRows(
           count: node.hiddenCount,
           collapsible: false,
           projectPath: node.project.rootPath,
+          sessionIds: [],
         });
         break;
       case 'message':

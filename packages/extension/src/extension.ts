@@ -13,6 +13,7 @@ import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-
 import {
   SIDEBAR_VIEW_ID,
   SidebarViewProvider,
+  groupCommandTarget,
   resolveRowSession,
   rowCommandTarget,
   rowFolderPath,
@@ -27,6 +28,16 @@ import {
 
 /** globalState key: session ids the user pinned to the top of the tree. */
 const PINNED_SESSIONS_KEY = 'vsagent.pinnedSessions';
+
+/** globalState key: session ids the user manually archived. */
+const ARCHIVED_SESSIONS_KEY = 'vsagent.archivedSessions';
+
+/**
+ * globalState key: session ids the user manually exempted from auto-archive.
+ * Filed separately from a plain "not archived" so the auto-archive heuristic
+ * does not re-archive a session the user deliberately pulled back out.
+ */
+const UNARCHIVED_SESSIONS_KEY = 'vsagent.unarchivedSessions';
 
 /**
  * VS Code's own commands for the two things a row's folder can be handed to.
@@ -69,6 +80,208 @@ function isBranchNotMerged(error: unknown): boolean {
 
 let client: DaemonClient | undefined;
 let panels: ChatPanels | undefined;
+
+/** The push side of the state controller: what it needs from the sidebar view. */
+type SessionStateView = Pick<SidebarViewProvider, 'setPinnedSessionIds' | 'setArchivedSessionIds'>;
+
+/**
+ * True when two id lists name different sets of ids. These lists are never
+ * read in a particular order and nothing in this file relies on their
+ * order, so a set comparison — same size, same members — is the right
+ * notion of "changed" here; a plain length check would miss a case where an
+ * id was swapped for a different one without changing the count (possible
+ * once an id can land on more than one list, which nothing here prevents).
+ */
+function idSetsDiffer(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return true;
+  const bSet = new Set(b);
+  return a.some((id) => !bSet.has(id));
+}
+
+/**
+ * The pin/archive globalState controller: reads and writes the three id
+ * lists (pinned, archived, unarchived) and pushes the result to the view.
+ * Factored out of `activate` so its state transitions — pinning, archiving
+ * and unarchiving (including the unpin an archive causes), and the dead-id
+ * pruning both pin and archive run against the session list — can be driven
+ * directly in tests, without a daemon connection.
+ *
+ * `getView` is a getter rather than the view itself because the view's own
+ * constructor needs these callbacks before the view object exists; the
+ * getter is only called once a command has actually fired, by which point
+ * the caller has finished constructing it.
+ */
+export function createSessionStateController(
+  context: vscode.ExtensionContext,
+  getView: () => SessionStateView,
+) {
+  const setPinnedSessions = async (ids: string[]): Promise<void> => {
+    await context.globalState.update(PINNED_SESSIONS_KEY, ids);
+    getView().setPinnedSessionIds(ids);
+  };
+  /** Add or drop one pin, leaving the rest of the list as it was. */
+  const setPinned = async (sessionId: string, pinned: boolean): Promise<void> => {
+    const current = context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []);
+    if (pinned === current.includes(sessionId)) return;
+    await setPinnedSessions(
+      pinned ? [...current, sessionId] : current.filter((id) => id !== sessionId),
+    );
+  };
+  /** Persist both archive lists and push them to the view, mirroring setPinnedSessions. */
+  const setArchivedSessions = async (archivedIds: string[], unarchivedIds: string[]): Promise<void> => {
+    await context.globalState.update(ARCHIVED_SESSIONS_KEY, archivedIds);
+    await context.globalState.update(UNARCHIVED_SESSIONS_KEY, unarchivedIds);
+    getView().setArchivedSessionIds(archivedIds, unarchivedIds);
+  };
+  /**
+   * Add or drop one archive mark. Archiving moves the id onto the archived
+   * list and off the unarchived one (and vice versa for unarchiving), and
+   * archiving a pinned session also unpins it — through the existing pinned
+   * setter, so the view is pushed for that change too.
+   */
+  const setArchived = async (sessionId: string, archived: boolean): Promise<void> => {
+    const currentArchived = context.globalState.get<string[]>(ARCHIVED_SESSIONS_KEY, []);
+    const currentUnarchived = context.globalState.get<string[]>(UNARCHIVED_SESSIONS_KEY, []);
+    // Idempotence has to check both lists, not just membership in the one
+    // named by `archived`: a session can read as archived in the merged tree
+    // (via the auto-archive heuristic) while absent from ARCHIVED_SESSIONS_KEY,
+    // so unarchiving it must still write the exemption even though it was
+    // never on the manual archived list.
+    const isNoOp = archived
+      ? currentArchived.includes(sessionId) && !currentUnarchived.includes(sessionId)
+      : !currentArchived.includes(sessionId) && currentUnarchived.includes(sessionId);
+    if (isNoOp) return;
+    // Nothing stops a session id from ending up on both lists (the isNoOp
+    // check above only guards against a session already fully settled on
+    // its target list), so add via a set rather than a bare spread to avoid
+    // pushing a duplicate onto whichever list gains the id.
+    const nextArchived = archived
+      ? [...new Set([...currentArchived, sessionId])]
+      : currentArchived.filter((id) => id !== sessionId);
+    const nextUnarchived = archived
+      ? currentUnarchived.filter((id) => id !== sessionId)
+      : [...new Set([...currentUnarchived, sessionId])];
+    await setArchivedSessions(nextArchived, nextUnarchived);
+    if (archived) await setPinned(sessionId, false);
+  };
+  /**
+   * Archive every id in `sessionIds` in one pass: one read of each of the
+   * three lists, one write to each list that actually changes, and one view
+   * push per list that changes — rather than the single-session `setArchived`
+   * looped once per id, which would read and write globalState, and push the
+   * view, N times over and could each read a state the previous iteration's
+   * write had not settled into view yet. Semantics match the single-session
+   * path: every id lands on the archived list and off the unarchived one
+   * (clearing any exemption), and any of them that were pinned are unpinned
+   * through the existing bulk pin setter.
+   */
+  const archiveMany = async (sessionIds: readonly string[]): Promise<void> => {
+    if (sessionIds.length === 0) return;
+    const idSet = new Set(sessionIds);
+    const currentArchived = context.globalState.get<string[]>(ARCHIVED_SESSIONS_KEY, []);
+    const currentUnarchived = context.globalState.get<string[]>(UNARCHIVED_SESSIONS_KEY, []);
+    const currentPinned = context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []);
+    const nextArchived = [...new Set([...currentArchived, ...sessionIds])];
+    const nextUnarchived = currentUnarchived.filter((id) => !idSet.has(id));
+    const nextPinned = currentPinned.filter((id) => !idSet.has(id));
+    const archiveListsChanged =
+      idSetsDiffer(nextArchived, currentArchived) || idSetsDiffer(nextUnarchived, currentUnarchived);
+    if (archiveListsChanged) await setArchivedSessions(nextArchived, nextUnarchived);
+    if (nextPinned.length !== currentPinned.length) await setPinnedSessions(nextPinned);
+  };
+  /**
+   * Drop a session's archive-related ids on removal, without moving it onto
+   * the other list the way setArchived would — the session is gone, so
+   * neither list should still name it.
+   */
+  const dropArchived = async (sessionId: string): Promise<void> => {
+    const archived = context.globalState.get<string[]>(ARCHIVED_SESSIONS_KEY, []);
+    const unarchived = context.globalState.get<string[]>(UNARCHIVED_SESSIONS_KEY, []);
+    const nextArchived = archived.filter((id) => id !== sessionId);
+    const nextUnarchived = unarchived.filter((id) => id !== sessionId);
+    if (nextArchived.length === archived.length && nextUnarchived.length === unarchived.length) return;
+    await setArchivedSessions(nextArchived, nextUnarchived);
+  };
+  /**
+   * Push the initial state — whatever globalState already holds — to a
+   * freshly resolved view.
+   */
+  const pushInitial = (): void => {
+    getView().setPinnedSessionIds(context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []));
+    getView().setArchivedSessionIds(
+      context.globalState.get<string[]>(ARCHIVED_SESSIONS_KEY, []),
+      context.globalState.get<string[]>(UNARCHIVED_SESSIONS_KEY, []),
+    );
+  };
+  /**
+   * Drop ids from all three lists that no longer name a session in `sessions`.
+   * `sessions.list` is the existence check: a pin or archive mark for a
+   * session that is gone (transcript removed) would otherwise sit in
+   * globalState forever.
+   */
+  const pruneAgainst = async (sessions: { sessionId: string }[]): Promise<void> => {
+    const pinned = context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []);
+    const livePinned = pinned.filter((id) => sessions.some((s) => s.sessionId === id));
+    if (livePinned.length !== pinned.length) await setPinnedSessions(livePinned);
+
+    const archived = context.globalState.get<string[]>(ARCHIVED_SESSIONS_KEY, []);
+    const unarchived = context.globalState.get<string[]>(UNARCHIVED_SESSIONS_KEY, []);
+    const liveArchived = archived.filter((id) => sessions.some((s) => s.sessionId === id));
+    const liveUnarchived = unarchived.filter((id) => sessions.some((s) => s.sessionId === id));
+    if (liveArchived.length !== archived.length || liveUnarchived.length !== unarchived.length) {
+      await setArchivedSessions(liveArchived, liveUnarchived);
+    }
+  };
+  return {
+    setPinned,
+    setPinnedSessions,
+    setArchived,
+    setArchivedSessions,
+    archiveMany,
+    dropArchived,
+    pushInitial,
+    pruneAgainst,
+  };
+}
+
+/**
+ * Confirms with the user, then archives a whole project group's worth of
+ * sessions through the bulk method. The confirmation is injected rather than
+ * read from `vscode.window` directly, so the gate — and the no-op a
+ * dismissal leaves behind — can be driven in a test without an extension
+ * host. Always confirms: this is a bulk action with no undo, and the
+ * simplest correct behaviour is to ask every time rather than pick a count
+ * below which it does not.
+ */
+export async function archiveGroupWithConfirm(
+  sessionState: Pick<ReturnType<typeof createSessionStateController>, 'archiveMany'>,
+  confirm: (projectName: string, count: number) => Promise<boolean>,
+  projectName: string,
+  sessionIds: readonly string[],
+): Promise<void> {
+  if (sessionIds.length === 0) return;
+  const proceed = await confirm(projectName, sessionIds.length);
+  if (!proceed) return;
+  await sessionState.archiveMany(sessionIds);
+}
+
+/** The button an archive-group confirmation offers, and what a press of it answers with. */
+const ARCHIVE_GROUP_CONFIRM_LABEL = 'Archive';
+
+/**
+ * The modal `archiveGroupWithConfirm` asks through in the real extension
+ * host: a warning naming the project and the exact session count, answered
+ * only by the one button or by dismissal.
+ */
+async function confirmArchiveGroup(projectName: string, count: number): Promise<boolean> {
+  const noun = count === 1 ? 'session' : 'sessions';
+  const choice = await vscode.window.showWarningMessage(
+    `Archive ${count} ${noun} in ${projectName}?`,
+    { modal: true },
+    ARCHIVE_GROUP_CONFIRM_LABEL,
+  );
+  return choice === ARCHIVE_GROUP_CONFIRM_LABEL;
+}
 
 /**
  * Offers to restart a daemon left over from an earlier build. Restarting kills
@@ -147,19 +360,9 @@ function findDaemonScript(context: vscode.ExtensionContext): string | undefined 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('vsagent');
   // Declared before the view so its handlers can call it; the view only calls
-  // them once the user has clicked something, long after this runs.
-  const setPinnedSessions = async (ids: string[]): Promise<void> => {
-    await context.globalState.update(PINNED_SESSIONS_KEY, ids);
-    sessionsView.setPinnedSessionIds(ids);
-  };
-  /** Add or drop one pin, leaving the rest of the list as it was. */
-  const setPinned = async (sessionId: string, pinned: boolean): Promise<void> => {
-    const current = context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []);
-    if (pinned === current.includes(sessionId)) return;
-    await setPinnedSessions(
-      pinned ? [...current, sessionId] : current.filter((id) => id !== sessionId),
-    );
-  };
+  // them once the user has clicked something, long after this runs. The
+  // getter is resolved lazily, once sessionsView below has been assigned.
+  const sessionState = createSessionStateController(context, () => sessionsView);
   const sessionsView = new SidebarViewProvider(context, {
     openSession: (sessionId, jump) => {
       // A jump target has nowhere to ride on the palette-visible openChat
@@ -173,7 +376,13 @@ export function activate(context: vscode.ExtensionContext): void {
       void vscode.commands.executeCommand('vsagent.openChat', sessionId);
     },
     setPinned: (sessionId, pinned) => {
-      void setPinned(sessionId, pinned);
+      void sessionState.setPinned(sessionId, pinned);
+    },
+    setArchived: (sessionId, archived) => {
+      void sessionState.setArchived(sessionId, archived);
+    },
+    archiveGroup: (projectName, sessionIds) => {
+      void archiveGroupWithConfirm(sessionState, confirmArchiveGroup, projectName, sessionIds);
     },
     stopTask: (sessionId, taskId) => {
       void stopSessionTask(
@@ -193,7 +402,7 @@ export function activate(context: vscode.ExtensionContext): void {
       return client.call('sessions.search', params);
     },
   });
-  sessionsView.setPinnedSessionIds(context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []));
+  sessionState.pushInitial();
   // retainContextWhenHidden belongs to the registration for a view, not to the
   // webview options: without it the view is disposed and re-resolved every
   // time the activity bar moves away from it.
@@ -241,11 +450,7 @@ export function activate(context: vscode.ExtensionContext): void {
         client.call('daemon.status', {}),
       ]);
       sessionsView.setSessions(sessions);
-      // sessions.list is the existence check: a pin for a session that is gone
-      // (transcript removed) would otherwise sit in globalState forever.
-      const pinned = context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []);
-      const live = pinned.filter((id) => sessions.some((s) => s.sessionId === id));
-      if (live.length !== pinned.length) await setPinnedSessions(live);
+      await sessionState.pruneAgainst(sessions);
       applyDaemonStatus(status);
     } catch (error) {
       output.appendLine(`refresh failed: ${String(error)}`);
@@ -280,7 +485,11 @@ export function activate(context: vscode.ExtensionContext): void {
         // prunes dead pins against sessions.list, but that only runs when the
         // daemon connection comes up, and the daemon has just said this one is
         // gone.
-        void setPinned(sessionId, false);
+        void sessionState.setPinned(sessionId, false);
+        // Same reasoning for the archive lists: a session removed while
+        // mid-turn would otherwise leave a stale id behind until the next
+        // reconnect refresh.
+        void sessionState.dropArchived(sessionId);
       } else if (method === 'daemon.status') {
         applyDaemonStatus((params as { status: { authRequired?: boolean } }).status);
       } else if (method === 'chat.append' || method === 'chat.replace') {
@@ -437,12 +646,27 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('vsagent.pinSession', async (argument: unknown) => {
       const { sessionId } = rowCommandTarget(argument);
       if (sessionId === undefined) return;
-      await setPinned(sessionId, true);
+      await sessionState.setPinned(sessionId, true);
     }),
     vscode.commands.registerCommand('vsagent.unpinSession', async (argument: unknown) => {
       const { sessionId } = rowCommandTarget(argument);
       if (sessionId === undefined) return;
-      await setPinned(sessionId, false);
+      await sessionState.setPinned(sessionId, false);
+    }),
+    vscode.commands.registerCommand('vsagent.archiveSession', async (argument: unknown) => {
+      const { sessionId } = rowCommandTarget(argument);
+      if (sessionId === undefined) return;
+      await sessionState.setArchived(sessionId, true);
+    }),
+    vscode.commands.registerCommand('vsagent.unarchiveSession', async (argument: unknown) => {
+      const { sessionId } = rowCommandTarget(argument);
+      if (sessionId === undefined) return;
+      await sessionState.setArchived(sessionId, false);
+    }),
+    vscode.commands.registerCommand('vsagent.archiveProjectSessions', async (argument: unknown) => {
+      const { projectName, sessionIds } = groupCommandTarget(argument);
+      if (projectName === undefined || sessionIds.length === 0) return;
+      await archiveGroupWithConfirm(sessionState, confirmArchiveGroup, projectName, sessionIds);
     }),
     vscode.commands.registerCommand('vsagent.filterSessions', async (preset: unknown) => {
       const direct =
