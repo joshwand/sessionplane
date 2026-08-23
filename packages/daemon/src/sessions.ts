@@ -37,6 +37,24 @@ export class SessionService {
   readonly diffStats: DiffStatIndex;
   private cache: { at: number; sessions: SessionMeta[] } | undefined;
   /**
+   * A store scan already in flight. Every caller that misses the TTL cache
+   * while one is running awaits this instead of starting its own: B25 found
+   * one 70-second daemon lifetime, driven by a single session's single turn,
+   * launch 20 full scans concurrently, each paying the same 15-30s store-walk
+   * cost. Cleared once the scan settles, success or failure, so the next
+   * caller after that starts a fresh one rather than replaying a stale error.
+   */
+  private scanInFlight: { generation: number; promise: Promise<SessionMeta[]> } | undefined;
+  /**
+   * Bumped by invalidate(). A scan started before the bump answers callers
+   * that were already waiting on it, but a caller arriving after invalidate()
+   * needs to see whatever invalidate() was reacting to (a store write of its
+   * own, typically) and must not be handed that stale scan's answer just
+   * because it happened to still be in flight — so it starts a fresh scan
+   * instead of coalescing into one that cannot reflect the reason it invalidated.
+   */
+  private scanGeneration = 0;
+  /**
    * Last tool call per session, kept from the store scan so the server can
    * rebuild an activity line synchronously while decorating a session.
    */
@@ -81,6 +99,26 @@ export class SessionService {
     if (this.cache !== undefined && now - this.cache.at < LIST_CACHE_TTL_MS) {
       return this.cache.sessions;
     }
+    // A scan already running answers every caller that arrives while it is in
+    // flight, rather than each starting its own store walk. Without this, N
+    // callers racing a cold or expired cache produce N full scans of the same
+    // store for the same instant, which is the stampede B25 measured. The
+    // generation check excludes a scan that predates an invalidate() call
+    // made since it started — see scanGeneration's doc comment.
+    if (this.scanInFlight !== undefined && this.scanInFlight.generation === this.scanGeneration) {
+      return this.scanInFlight.promise;
+    }
+    const generation = this.scanGeneration;
+    const promise = this.performScan();
+    this.scanInFlight = { generation, promise };
+    try {
+      return await promise;
+    } finally {
+      if (this.scanInFlight?.promise === promise) this.scanInFlight = undefined;
+    }
+  }
+
+  private async performScan(): Promise<SessionMeta[]> {
     const scan = await this.store.scanAllSessions();
     if (!scan.complete) return this.serveIncompleteScan(scan.sessions);
     const sessions = scan.sessions;
@@ -97,7 +135,12 @@ export class SessionService {
     const gone = [...this.knownSessionIds].filter((sessionId) => !alive.has(sessionId));
     this.knownSessionIds = alive;
     this.lastGoodSessions = sessions;
-    this.cache = { at: now, sessions };
+    // Stamped now, at completion, not at the call that started the scan: a
+    // scan that itself runs longer than the TTL (B25 measured 14.6-16.8s
+    // against a 5s TTL) would otherwise be stale the instant it lands, and
+    // the very next reader would trigger a second scan to fetch the answer
+    // it was just handed.
+    this.cache = { at: Date.now(), sessions };
     if (gone.length > 0) {
       // publishRemoved reports back the ids whose announcement it suppressed.
       // Those stay known so a later scan can diff them again; forgetting them
@@ -133,6 +176,7 @@ export class SessionService {
 
   invalidate(): void {
     this.cache = undefined;
+    this.scanGeneration++;
   }
 
   /**
