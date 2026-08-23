@@ -38,3 +38,27 @@
 - The CLI reports hitting the "monthly spend limit" even when the binding constraint is
   the 5-hour or weekly window. The settings link it offers is usually not the right
   action; waiting for the window to roll over is. When this happens, use bash tool to sleep until the window rolls over, then resume work.
+
+**Defect shapes (each one produced a green signal while being wrong — look for these by name):**
+
+- **`decorate()`/`remember()` straddling an await.** `decorate()` calls `remember()`
+  unconditionally, so any caller that captures `lastPublished`, awaits something, and
+  then decorates the pre-await snapshot will silently overwrite whatever a concurrent
+  path published during the await. Nothing looks wrong on the wire until a later
+  broadcast happens to differ, so it surfaces as a rare failure under parallel load and
+  never in isolation. Cost: B52, found only because a single unexplained test failure
+  was chased instead of being written off as a flake. Re-read the map entry after the
+  await. `decoratedSession` has a narrower look-alike left unfixed on purpose — feeding
+  it `lastPublished` would break sidecar demotion.
+- **Two `useImperativeHandle` calls after a merge.** When two branches each add a method
+  to the same component's handle, git merges both calls in without a conflict and only
+  the second registers. Both features then appear present in the source and each
+  branch's own tests still pass, while each silently disables the other. Cost: nearly
+  shipped when B40 met B39 on Composer. Merge them into one call; whenever two branches
+  touch the same handle, check for a duplicate call before trusting a clean merge.
+- **Assertions inside an async generator that the caller wraps in try/catch.**
+  `consume()` swallows throws as a runner `'error'` status, so `expect()` failures
+  written inside it vanish and the test passes no matter what the code does. Cost: B30's
+  failing-first test passed spuriously on the first attempt. Snapshot inside the
+  generator, assert outside it. More generally: a failing-first test that passes on the
+  first try has not proved anything yet — find out why before moving on.
