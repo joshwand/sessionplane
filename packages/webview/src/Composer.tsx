@@ -213,12 +213,15 @@ interface Popover {
 }
 
 /**
- * What the owner can ask the composer to do to its draft from outside. Only
- * the failed-send path uses this: the text left the textarea when the send was
- * dispatched, and when the host reports that nothing was sent it has to come
- * back to where the user typed it.
+ * Imperative surface for content that arrives from outside the usual typing
+ * flow. The text lives in local state precisely so a re-render never fights
+ * the user's cursor; a caller like App reaching in to replace the draft
+ * (a failed send coming back, or editing a queued message pulling it back
+ * here) has to go through this instead of a prop, for the same reason.
  */
 export interface ComposerHandle {
+  /** Replaces whatever is currently drafted with the given text and focuses it. */
+  loadDraft: (text: string) => void;
   /**
    * Put a dispatched message back in the composer. Refused, with false, when
    * the user has already typed something else — their new draft is never
@@ -341,6 +344,22 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     [options, popover, text],
   );
 
+  const loadDraft = useCallback((draftText: string) => {
+    setText(draftText);
+    setPopover(undefined);
+    // A loaded draft is not a point in the history walk, and it must not be
+    // mistaken for the stash a walk in progress is protecting.
+    setHistoryIndex(NO_HISTORY_INDEX);
+    draftRef.current = '';
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el !== null) {
+        el.focus();
+        el.setSelectionRange(draftText.length, draftText.length);
+      }
+    });
+  }, []);
+
   // An attachment on its own is a turn worth sending: an image with no prose
   // asks the obvious question about it.
   const empty = text.trim().length === 0 && props.attachments.length === 0;
@@ -416,7 +435,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     [text, focusAt],
   );
 
-  useImperativeHandle(ref, () => ({ restoreDraft }), [restoreDraft]);
+  useImperativeHandle(ref, () => ({ loadDraft, restoreDraft }), [loadDraft, restoreDraft]);
 
   // The footer's / and @ buttons type the trigger for a reader who is not
   // reaching for the keyboard; from there the popover is the same one typing

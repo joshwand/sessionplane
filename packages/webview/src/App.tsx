@@ -52,6 +52,7 @@ import {
   queueReduce,
   type QueueEvent,
   type QueueResult,
+  type QueuedMessage,
   type QueueState,
 } from './queue.js';
 
@@ -115,8 +116,6 @@ export function App(): JSX.Element {
   const [pageSeams, setPageSeams] = useState<ReadonlySet<string>>(() => new Set());
   /** Composer submissions waiting for the current turn to yield. */
   const [queue, setQueue] = useState<QueueState>(EMPTY_QUEUE);
-  /** Reaches the composer's draft, for putting a refused message back in it. */
-  const composerRef = useRef<ComposerHandle>(null);
   /**
    * Id of the message the composer dispatched straight out, while it was the
    * user's only copy. A message released from the queue instead has a row of
@@ -180,6 +179,11 @@ export function App(): JSX.Element {
   // handlers, both of which close over stale state; mirrors keep the reductions
   // reading current values.
   const queueRef = useRef<QueueState>(EMPTY_QUEUE);
+  /**
+   * Imperative handle onto the composer's draft: puts a refused message back
+   * in it, and loads one back in when the user edits a queued message.
+   */
+  const composerRef = useRef<ComposerHandle>(null);
   /** Monotonic source of attachment ids, for list keys and per-chip removal. */
   const nextAttachmentId = useRef(1);
   /**
@@ -241,6 +245,29 @@ export function App(): JSX.Element {
       setAttachments(next);
     },
     [],
+  );
+
+  /**
+   * Pulls a queued message back into the composer, replacing whatever draft
+   * is there, and takes it out of the queue.
+   *
+   * The item comes from the row the user just clicked, rendered from
+   * `queue.items` a moment before — the "queued, not yet released" set. The
+   * `remove` reduction re-checks that same set against the live queue rather
+   * than trusting the click was still current: it is a no-op for an id it no
+   * longer holds, so it can never claw back a message the queue has since
+   * released to the host. Nothing here can turn into a duplicate or a loss,
+   * because a released message stops being reachable from this list at all
+   * (see MessageQueue's `sending` guard, which hides Edit on that row).
+   */
+  const editQueuedMessage = useCallback(
+    (item: QueuedMessage) => {
+      applyQueueEvent({ type: 'remove', id: item.id });
+      updateAttachments(() => item.attachments);
+      setSentTokens(undefined);
+      composerRef.current?.loadDraft(item.text);
+    },
+    [applyQueueEvent, updateAttachments],
   );
 
   /**
@@ -829,6 +856,7 @@ export function App(): JSX.Element {
           // listener, whose closure is registered once and would go stale.
           canSend={canRelease(queue, session?.status)}
           onRemove={(id) => applyQueueEvent({ type: 'remove', id })}
+          onEdit={editQueuedMessage}
           onClear={() => applyQueueEvent({ type: 'clear' })}
           // Status comes from the ref, the same value the host-message handler
           // reduces against; the render closure's copy can be a beat behind.

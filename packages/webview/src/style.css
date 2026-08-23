@@ -1049,6 +1049,7 @@ pre.stderr { color: var(--va-error); }
 
 .message-queue-resume,
 .message-queue-clear,
+.message-queue-edit,
 .message-queue-remove {
   background: none;
   border: none;
@@ -1061,6 +1062,7 @@ pre.stderr { color: var(--va-error); }
 
 .message-queue-resume:hover,
 .message-queue-clear:hover,
+.message-queue-edit:hover,
 .message-queue-remove:hover {
   color: var(--va-text-strong);
 }

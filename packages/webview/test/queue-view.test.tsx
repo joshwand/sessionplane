@@ -70,7 +70,7 @@ function queueRows(container: HTMLElement): string[] {
 /** Queue rows still waiting to be sent, i.e. everything but the in-flight one. */
 function pendingRows(container: HTMLElement): string[] {
   return [...container.querySelectorAll('.message-queue-item:not(.sending)')].map((r) =>
-    (r.textContent ?? '').replace('✕', ''),
+    (r.textContent ?? '').replace('✎', '').replace('✕', ''),
   );
 }
 
@@ -184,6 +184,54 @@ describe('composer queueing', () => {
     const rows = container.querySelectorAll('.message-queue-item');
     expect(rows.length).toBe(1);
     expect(rows[0]?.textContent).toContain('keep me');
+  });
+
+  it('edits a queued message: pulls it into the composer and drops it from the queue', () => {
+    const container = startRunning();
+    type(container, 'first queued');
+    type(container, 'second queued');
+    const editButtons = container.querySelectorAll('.message-queue-edit');
+    expect(editButtons.length).toBe(2);
+    fireEvent.click(editButtons[0]!); // the row for 'first queued'
+    expect(pendingRows(container)).toEqual(['second queued']);
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+    expect(textarea.value).toBe('first queued');
+    // The edited text is the user's draft now, not still-queued text: sending
+    // it goes out fresh, behind the message that was already waiting.
+    fireEvent.change(textarea, { target: { value: 'first queued, edited' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(pendingRows(container)).toEqual(['second queued', 'first queued, edited']);
+  });
+
+  it('offers no edit control on the row already released to the host', () => {
+    const container = startRunning();
+    type(container, 'first queued');
+    type(container, 'second queued');
+    setStatus('idle');
+    // 'first queued' is now the sending row: visible, but the host already
+    // has it. Only 'second queued' — still actually queued — offers Edit.
+    expect(queueRows(container)[0]).toContain('sending…');
+    expect(container.querySelectorAll('.message-queue-edit').length).toBe(1);
+  });
+
+  it('fails safe when a release beats a queued edit click: the stale control is inert', () => {
+    const container = startRunning();
+    type(container, 'first queued');
+    type(container, 'second queued');
+    // Grab the edit control for the head row while both are still queued...
+    const staleEdit = container.querySelectorAll('.message-queue-edit')[0]!;
+    // ...then let the turn yield, which releases that same message to the
+    // host before the click is ever fired.
+    setStatus('idle');
+    expect(sends()).toEqual(['first queued']);
+    // The stale reference is no longer part of the rendered tree (the row is
+    // now the sending header, which renders no edit control), so firing the
+    // click on it cannot reach the handler.
+    fireEvent.click(staleEdit);
+    expect(sends()).toEqual(['first queued']); // no duplicate send
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+    expect(textarea.value).toBe(''); // composer draft untouched
+    expect(pendingRows(container)).toEqual(['second queued']); // queue intact
   });
 
   it('clears the whole queue', () => {

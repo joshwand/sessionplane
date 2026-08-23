@@ -25,6 +25,14 @@ export interface MessageQueueProps {
   /** Whether the session can take a message right now. */
   canSend: boolean;
   onRemove: (id: string) => void;
+  /**
+   * Pulls a still-queued message back into the composer for editing, and
+   * takes it out of the queue. Offered only for rows that have not been
+   * released yet — see the guard on `sending` below: a row already sent to
+   * the host is the composer's business no longer, and reopening it here
+   * would risk a second copy going out once it lands.
+   */
+  onEdit: (item: QueuedMessage) => void;
   onClear: () => void;
   onResume: () => void;
 }
@@ -92,6 +100,16 @@ export function MessageQueue(props: MessageQueueProps): JSX.Element | null {
                 <span className="message-queue-attachments">{attachments}</span>
               )}
               {sending && <span className="message-queue-sending">sending…</span>}
+              {!sending && (
+                <button
+                  type="button"
+                  className="message-queue-edit"
+                  aria-label={`Edit queued message: ${queuePreview(item.text)}`}
+                  onClick={() => props.onEdit(item)}
+                >
+                  ✎
+                </button>
+              )}
               <button
                 type="button"
                 className="message-queue-remove"
