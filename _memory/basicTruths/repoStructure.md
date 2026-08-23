@@ -10,4 +10,4 @@ pnpm workspace with five packages under `packages/`, TypeScript project referenc
 
 Build artifacts the extension ships: the daemon bundles to `packages/extension/dist/daemon.mjs` and the webview to `dist/webview/main.js`; `packages/extension/esbuild.mjs` does the copying, so extension builds must run after daemon and webview builds (`pnpm -r` ordering handles this via devDependencies).
 
-`handoff.md` at the root is a stale session-continuation briefing, superseded by this memory bank.
+The root carries no session-continuation briefing. A handoff written for an agent chain is a working note for that chain, not repo documentation: it goes stale the moment the work merges, and a reader who trusts it is reading a plan rather than the code. Durable context belongs in this memory bank, so a `HANDOFF-*.md` that reaches the root is removed once its work lands.
