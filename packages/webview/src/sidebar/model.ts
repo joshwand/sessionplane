@@ -926,11 +926,18 @@ export function treeRowMeta(rows: readonly SidebarRow[]): Map<string, TreeRowMet
   // is treated the same way rather than thrown on — a row can only reach here
   // through `rows`, so its ancestors did too.
   const levelCache = new Map<string, number>();
-  function levelOf(rowId: string): number {
+  // Walks the parent chain the same way ancestorRowIds does, tracking the
+  // ids already visited on this walk so a cycle in parentOf (which should
+  // never arise from real row construction, but would otherwise recurse
+  // forever) terminates instead of overflowing the stack.
+  function levelOf(rowId: string, seen: ReadonlySet<string> = new Set()): number {
     const cached = levelCache.get(rowId);
     if (cached !== undefined) return cached;
     const parentId = parentOf.get(rowId);
-    const level = parentId === undefined ? 1 : levelOf(parentId) + 1;
+    const level =
+      parentId === undefined || seen.has(rowId)
+        ? 1
+        : levelOf(parentId, new Set(seen).add(rowId)) + 1;
     levelCache.set(rowId, level);
     return level;
   }
