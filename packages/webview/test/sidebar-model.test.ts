@@ -8,8 +8,10 @@ import { describe, expect, it } from 'vitest';
 
 import type { SearchHit, Session, TaskSummary } from '@vsagent/protocol';
 import type { SidebarHostMessage } from '@vsagent/session-view';
+import { sessionTimeBucket, TIME_BUCKET_LABELS } from '@vsagent/session-view';
 
 import {
+  allExpanded,
   applySearchMessage,
   applySidebarMessage,
   canSearch,
@@ -401,7 +403,10 @@ describe('sessionMetaTrailing', () => {
 
 describe('sidebarRows', () => {
   it('renders a project group over its sessions, with a path and a count pill', () => {
-    const rows = sidebarRows(state({ sessions: [older('a'), older('b')] }), NOW);
+    // Workspace scope, not All: this is about the group/session nesting
+    // itself, not the All-scope time subgroups a project's sessions also
+    // split into (B-sidebar-time-subgroups), which is its own describe block.
+    const rows = sidebarRows(state({ scope: 'workspace', sessions: [older('a'), older('b')] }), NOW);
     expect(rows.map((r) => r.kind)).toEqual(['group', 'session', 'session']);
     expect(rows[0]).toMatchObject({
       id: 'project:/repos/alpha',
@@ -553,8 +558,10 @@ describe('sidebarRows', () => {
   });
 
   it('gives rows of the same session under two groups ids of their own', () => {
+    // Workspace scope keeps session b directly under its project row, so its
+    // id is the one this asserts rather than a time-subgroup-nested one.
     const rows = sidebarRows(
-      state({ sessions: [session('a'), session('b')], pinnedSessionIds: ['a'] }),
+      state({ scope: 'workspace', sessions: [session('a'), session('b')], pinnedSessionIds: ['a'] }),
       NOW,
     );
     const ids = rows.map((r) => r.id);
@@ -576,6 +583,7 @@ describe('sidebarRows', () => {
   it('groups by project, most recently active project first', () => {
     const rows = sidebarRows(
       state({
+        scope: 'workspace',
         sessions: [
           older('a', { project: { rootPath: '/repos/alpha', name: 'alpha' } }),
           older('b', {
@@ -592,9 +600,12 @@ describe('sidebarRows', () => {
   it('lists a session once, under its project, with no Today group above it', () => {
     // Mock 4a groups by project alone. Today used to list the same session a
     // second time, and the project order already carries the recency it was
-    // there for, so the sidebar drops it: one session, one row.
+    // there for, so the sidebar drops it: one session, one row. Workspace
+    // scope, so this legacy "Today" group is not confused with the unrelated
+    // Today time subgroup the All scope nests under a project header
+    // (B-sidebar-time-subgroups).
     const rows = sidebarRows(
-      state({ sessions: [session('a', { lastActivityAt: iso(MINUTE_MS) })] }),
+      state({ scope: 'workspace', sessions: [session('a', { lastActivityAt: iso(MINUTE_MS) })] }),
       NOW,
     );
     expect(groups(rows).map((r) => r.label)).toEqual(['alpha']);
@@ -602,7 +613,10 @@ describe('sidebarRows', () => {
   });
 
   it('closes the list with the Archived bucket, shut until it is asked for', () => {
-    const rows = sidebarRows(state({ sessions: [older('a'), archivable('stale')] }), NOW);
+    const rows = sidebarRows(
+      state({ scope: 'workspace', sessions: [older('a'), archivable('stale')] }),
+      NOW,
+    );
     const archive = groups(rows).find((r) => r.id === 'group:archived');
     expect(archive).toMatchObject({
       label: 'Archived',
@@ -616,7 +630,7 @@ describe('sidebarRows', () => {
 
   it('reveals the archived sessions once the bucket is opened', () => {
     const rows = sidebarRows(
-      state({ sessions: [older('a'), archivable('stale')] }),
+      state({ scope: 'workspace', sessions: [older('a'), archivable('stale')] }),
       NOW,
       new Map([['group:archived', true]]),
     );
@@ -731,6 +745,133 @@ describe('sidebarRows', () => {
     );
     expect(nothing[0].kind === 'message' && nothing[0].hint).toContain('New Session');
     expect(hidden[0].kind === 'message' && hidden[0].text).toContain('hidden by the Active filter');
+  });
+});
+
+describe('time subgroups (B-sidebar-time-subgroups)', () => {
+  // NOW is a Wednesday, so a session 3 days old falls before that week's
+  // Monday and lands in This month rather than This week — bucketOf below
+  // reads the bucket off the same rule the row builder uses, rather than
+  // hand-computing the boundary again here.
+  const recent = 'a';
+  const old = 'b';
+
+  function twoBuckets(overrides: Partial<SidebarState> = {}): SidebarState {
+    return state({
+      sessions: [session(recent), older(old)],
+      ...overrides,
+    });
+  }
+
+  function bucketOf(s: Session): string {
+    return TIME_BUCKET_LABELS[sessionTimeBucket(s, NOW)];
+  }
+
+  it('splits a project’s sessions into time subgroups only under the All scope', () => {
+    const all = sidebarRows(twoBuckets({ scope: 'all' }), NOW);
+    const allLabels = groups(all)
+      .filter((g) => g.variant === 'time')
+      .map((g) => g.label);
+    expect(allLabels).toEqual([bucketOf(session(recent)), bucketOf(older(old))]);
+
+    for (const scope of ['active', 'today', 'workspace'] as const) {
+      const rows = sidebarRows(twoBuckets({ scope }), NOW);
+      expect(groups(rows).some((g) => g.variant === 'time')).toBe(false);
+    }
+  });
+
+  it('opens the Today subgroup by default and leaves the rest collapsed', () => {
+    const rows = sidebarRows(twoBuckets(), NOW);
+    const today = groups(rows).find((g) => g.variant === 'time' && g.label === 'Today');
+    const other = groups(rows).find(
+      (g) => g.variant === 'time' && g.label === bucketOf(older(old)),
+    );
+    expect(today).toMatchObject({ collapsed: false });
+    expect(other).toMatchObject({ collapsed: true });
+    // The collapsed bucket's own session is not on screen until it opens.
+    expect(sessions(rows).map((r) => r.sessionId)).toEqual([recent]);
+  });
+
+  it('emits no row at all for a bucket with nothing in it', () => {
+    const rows = sidebarRows(state({ sessions: [session(recent)] }), NOW);
+    const timeGroups = groups(rows).filter((g) => g.variant === 'time');
+    expect(timeGroups).toHaveLength(1);
+    expect(timeGroups[0].label).toBe('Today');
+  });
+
+  it('gives a session a unique row id per bucket, even across two sessions of the same age', () => {
+    const rows = sidebarRows(
+      state({ sessions: [session('a'), session('b'), older('c'), older('d')] }),
+      NOW,
+    );
+    const ids = sessions(rows).map((r) => r.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('lets a user toggle override the Today-open, rest-closed default', () => {
+    const todayRowId = 'project:/repos/alpha/time:today';
+    const monthRowId = 'project:/repos/alpha/time:this-month';
+    // Today closed by the user, the older bucket opened by the user: both the
+    // opposite of what defaultExpanded alone would give.
+    const rows = sidebarRows(
+      twoBuckets(),
+      NOW,
+      new Map([
+        [todayRowId, false],
+        [monthRowId, true],
+      ]),
+    );
+    const today = groups(rows).find((g) => g.id === todayRowId);
+    const month = groups(rows).find((g) => g.id === monthRowId);
+    expect(today).toMatchObject({ collapsed: true });
+    expect(month).toMatchObject({ collapsed: false });
+    expect(sessions(rows).map((r) => r.sessionId)).toEqual([old]);
+  });
+
+  it('expand-all opens a bucket even inside a project the user left collapsed', () => {
+    const collapsedProject = new Map([['project:/repos/alpha', false]]);
+    const before = sidebarRows(twoBuckets(), NOW, collapsedProject);
+    // Nothing from alpha is on screen to expand-all from: the project itself
+    // is shut, so its buckets have no rows in `before` either.
+    expect(groups(before).filter((g) => g.variant === 'time')).toEqual([]);
+
+    const expansion = allExpanded(before, twoBuckets().sessions, true, NOW);
+    const after = sidebarRows(twoBuckets(), NOW, expansion);
+    expect(groups(after).find((g) => g.id === 'project:/repos/alpha')).toMatchObject({
+      collapsed: false,
+    });
+    const monthRowId = 'project:/repos/alpha/time:this-month';
+    expect(groups(after).find((g) => g.id === monthRowId)).toMatchObject({ collapsed: false });
+    expect(sessions(after).map((r) => r.sessionId).sort()).toEqual([old, recent].sort());
+  });
+
+  it('opens only Today by default even when the project root itself contains the bucket infix', () => {
+    // A directory literally named `time:machine` is legal on POSIX, and its
+    // project row id (`project:/Users/dev/time:machine`) contains the same
+    // `/time:` infix a time subgroup's own row id uses. Parsing a row id back
+    // apart to find its bucket used to mis-slice a case like this — see
+    // TIME_GROUP_ID_INFIX's comment — and default every bucket open instead
+    // of just Today. The bucket is now threaded through explicitly rather
+    // than recovered from the id, so this project sees the same Today-open,
+    // rest-closed default as any other.
+    const trickyPath = '/Users/dev/time:machine';
+    const trickyProject = { rootPath: trickyPath, name: 'time:machine' };
+    const rows = sidebarRows(
+      state({
+        scope: 'all',
+        sessions: [
+          session(recent, { project: trickyProject }),
+          older(old, { project: trickyProject }),
+        ],
+      }),
+      NOW,
+    );
+    const timeGroups = groups(rows).filter((g) => g.variant === 'time');
+    expect(timeGroups.map((g) => ({ label: g.label, collapsed: g.collapsed }))).toEqual([
+      { label: 'Today', collapsed: false },
+      { label: bucketOf(older(old)), collapsed: true },
+    ]);
+    expect(sessions(rows).map((r) => r.sessionId)).toEqual([recent]);
   });
 });
 
@@ -1081,8 +1222,12 @@ describe('scope chips', () => {
 
 describe('tree structure', () => {
   it('gives every row its depth and its place among its siblings', () => {
+    // Workspace scope: this is the general parent/level bookkeeping, kept
+    // clear of the extra level the All-scope time subgroups add (their own
+    // depth is covered separately, in the time subgroups describe block).
     const rows = sidebarRows(
       state({
+        scope: 'workspace',
         sessions: [
           session('a'),
           session('b'),
@@ -1132,9 +1277,12 @@ describe('nested task rows', () => {
   });
 
   it('nests the session own tasks under it once it is open, running work first', () => {
+    // Workspace scope, so the session sits directly under its project group
+    // rather than inside the All-scope Today time subgroup, keeping this
+    // test's row-kind sequence to what it is actually about.
     const list = [busy()];
     const rows = sidebarRows(
-      state({ sessions: list }),
+      state({ scope: 'workspace', sessions: list }),
       NOW,
       opened(sessionRowId(list)),
     );
@@ -1362,7 +1510,7 @@ describe('nested task rows', () => {
 
   it('places a task row a level below its session, counted within it', () => {
     const list = [busy(), session('b')];
-    const rows = sidebarRows(state({ sessions: list }), NOW, opened('session:a'));
+    const rows = sidebarRows(state({ scope: 'workspace', sessions: list }), NOW, opened('session:a'));
     const meta = treeRowMeta(rows);
     const parent = sessions(rows).find((row) => row.sessionId === 'a') as SidebarSessionRow;
     expect(meta.get(parent.id)).toMatchObject({ level: 2, posinset: 1, setsize: 2 });

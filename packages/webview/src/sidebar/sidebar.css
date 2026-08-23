@@ -226,6 +226,12 @@ body {
   background: var(--va-list-hover-bg);
 }
 
+/* A time subgroup nests one level under the project header it splits, so it
+   steps in past the other group variants, which all sit at the top level. */
+.sidebar-group.is-time {
+  padding-left: calc(12px + var(--va-time-group-indent-step));
+}
+
 .sidebar-group:focus-visible {
   outline: 1px solid var(--va-border-focus);
   outline-offset: -1px;
@@ -347,6 +353,20 @@ button.sidebar-twisty:hover {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+/* A session nested inside a time subgroup sits one aria-level deeper than one
+   listed directly under a project header (3 rather than 2), and steps in to
+   match — the same nesting the twisty and aria-level already describe, made
+   visible. This selector is correct only because level 3 is, today,
+   exclusively a session under a time subgroup — it is keyed to the absolute
+   level rather than to a class naming that nesting. A future group type that
+   adds another level of its own would land sessions at level 3 too and
+   silently pick up this indent whether or not that is wanted; re-derive the
+   selector from what the level is used for at that point rather than
+   assuming this one still applies. */
+.sidebar-session[aria-level='3'] {
+  padding-left: calc(10px + var(--va-time-group-indent-step));
 }
 
 .sidebar-session:hover {
@@ -796,6 +816,18 @@ button.sidebar-twisty:hover {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+/* A task under a session nested inside a time subgroup sits one aria-level
+   deeper than one under a session listed directly under a project header (4
+   rather than 3), and steps in to match. Like the level-3 session selector
+   above, this is keyed to the absolute aria-level rather than to a class
+   naming the nesting, and is correct only because level 4 is, today,
+   exclusively a task under such a session. A future group type that adds
+   another level would silently inherit this indent too; re-derive the
+   selector rather than assuming this one still applies. */
+.sidebar-task[aria-level='4'] {
+  padding-left: calc(var(--va-task-indent) + var(--va-time-group-indent-step));
 }
 
 .sidebar-task:hover {
