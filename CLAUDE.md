@@ -6,10 +6,10 @@ Durable project context lives in `_memory/` — read `_memory/basicTruths/` befo
 
 When delegating to subagents, pick the model by role:
 
-- Planning: Fable
-- Implementation: Opus
-- Adversarial review: Fable
-- Mechanical edits / applying fixes: Sonnet
+- Planning: Opus
+- Implementation: Sonnet
+- Adversarial review: Sonnet
+- Mechanical edits / applying fixes: Haiku
 
 ## Delegating work
 
@@ -26,6 +26,9 @@ When delegating to subagents, pick the model by role:
   "collect results" will check, find them unfinished, and return empty.
 - Run the build and test suite yourself rather than relaying a subagent's claim, and
   audit a falling test count rather than accepting the explanation for it.
+- Be frugal with tokens.
+- Keep an eye on the 5-hour quota, wrap up work before hitting it
+
 
 ## Memory
 
