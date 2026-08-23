@@ -16,8 +16,14 @@ import {
   isWorktreeSession,
   otherProjectDescription,
   sessionTaskRows,
+  sessionTimeBucket,
   shouldAutoArchive,
   taskKindBadge,
+  TIME_BUCKET_MONTH,
+  TIME_BUCKET_OLDER,
+  TIME_BUCKET_TODAY,
+  TIME_BUCKET_WEEK,
+  TIME_BUCKET_YESTERDAY,
   type BuildTreeOptions,
   type SessionScope,
   type TreeNode,
@@ -591,6 +597,79 @@ describe('buildSessionTree scopes', () => {
     const message = nodes.find((n) => n.kind === 'message');
     expect(message?.kind === 'message' && message.text).toContain('Active');
     expect(nodes.some((n) => n.kind === 'other-project')).toBe(true);
+  });
+});
+
+describe('sessionTimeBucket', () => {
+  // A fixed local Wednesday, chosen (rather than reusing the module NOW) so
+  // the week and month edges below land on known, hand-checkable days: 2024
+  // is a leap year, which also gives a February 29 to use as a month
+  // boundary. Built with the local Date constructor, not Date.parse on a UTC
+  // string, so "today" means the same local calendar day the function itself
+  // reads with `new Date(now)`.
+  const WED_NOW = new Date(2024, 2, 13, 12, 0, 0).getTime(); // Wed 13 Mar 2024, noon
+
+  function at(year: number, month: number, day: number, hours = 12, minutes = 0): string {
+    return new Date(year, month, day, hours, minutes).toISOString();
+  }
+
+  function bucketOf(iso: string, now: number = WED_NOW): string {
+    return sessionTimeBucket(session({ sessionId: 'x', lastActivityAt: iso }), now);
+  }
+
+  it('buckets same local calendar day as Today, including exactly at midnight', () => {
+    expect(bucketOf(at(2024, 2, 13, 23, 59))).toBe(TIME_BUCKET_TODAY);
+    expect(bucketOf(at(2024, 2, 13, 0, 0))).toBe(TIME_BUCKET_TODAY);
+  });
+
+  it('buckets a future local day as Today rather than inventing a bucket for it', () => {
+    expect(bucketOf(at(2024, 2, 14, 0, 1))).toBe(TIME_BUCKET_TODAY);
+  });
+
+  it('buckets the previous local calendar day as Yesterday', () => {
+    expect(bucketOf(at(2024, 2, 12, 23, 59))).toBe(TIME_BUCKET_YESTERDAY);
+    expect(bucketOf(at(2024, 2, 12, 0, 0))).toBe(TIME_BUCKET_YESTERDAY);
+  });
+
+  it('buckets Monday of the current week as This week, Monday-start', () => {
+    // Today is Wednesday 13 Mar; Monday of that week is 11 Mar, and it is
+    // older than yesterday (12 Mar), so it lands in This week rather than
+    // Yesterday.
+    expect(bucketOf(at(2024, 2, 11, 9, 0))).toBe(TIME_BUCKET_WEEK);
+  });
+
+  it('buckets the Sunday before this week as This month, not This week', () => {
+    // 10 Mar 2024 is the Sunday before the Monday-start week containing 13
+    // Mar: it is one calendar week further back, so it must not read as
+    // "this week" even though it is only three days before Monday.
+    expect(bucketOf(at(2024, 2, 10, 9, 0))).toBe(TIME_BUCKET_MONTH);
+  });
+
+  it('keeps Yesterday as its own bucket even when it falls in the previous ISO week', () => {
+    // Today is Monday: yesterday is Sunday, which belongs to last week by the
+    // Monday-start rule. Yesterday still wins over This week.
+    const mondayNow = new Date(2024, 2, 11, 9, 0, 0).getTime();
+    expect(sessionTimeBucket(session({ sessionId: 'x', lastActivityAt: at(2024, 2, 10, 9, 0) }), mondayNow)).toBe(
+      TIME_BUCKET_YESTERDAY,
+    );
+  });
+
+  it('buckets the first of the current month as This month', () => {
+    expect(bucketOf(at(2024, 2, 1, 9, 0))).toBe(TIME_BUCKET_MONTH);
+  });
+
+  it('buckets the last day of the previous month as Older', () => {
+    // 29 Feb 2024 (a leap day) is one day before 1 Mar: same distance as the
+    // This month case above, but the wrong month.
+    expect(bucketOf(at(2024, 1, 29, 9, 0))).toBe(TIME_BUCKET_OLDER);
+  });
+
+  it('buckets a session from last year as Older', () => {
+    expect(bucketOf(at(2023, 2, 13, 12, 0))).toBe(TIME_BUCKET_OLDER);
+  });
+
+  it('buckets an unparseable lastActivityAt as Older rather than throwing', () => {
+    expect(bucketOf('not-a-date')).toBe(TIME_BUCKET_OLDER);
   });
 });
 

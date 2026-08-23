@@ -160,6 +160,40 @@ export const PINNED_GROUP_ID = 'pinned';
 export const TODAY_GROUP_ID = 'today';
 export const ARCHIVED_GROUP_ID = 'archived';
 
+// ---------------------------------------------------------------------------
+// Time subgroups (B-sidebar-time-subgroups): under the All scope, a project
+// group's sessions are further split by how long ago they were last active,
+// newest bucket first. This only ever applies inside a project group — the
+// standalone Pinned and Auto-archived groups, and every scope other than All,
+// keep sessions listed directly under their group header.
+// ---------------------------------------------------------------------------
+
+/** Stable ids for the time buckets, used for row ids and default expansion. */
+export const TIME_BUCKET_TODAY = 'today';
+export const TIME_BUCKET_YESTERDAY = 'yesterday';
+export const TIME_BUCKET_WEEK = 'this-week';
+export const TIME_BUCKET_MONTH = 'this-month';
+export const TIME_BUCKET_OLDER = 'older';
+
+/** Every bucket, newest first — the order both the id list and the rows follow. */
+export const TIME_BUCKET_IDS = [
+  TIME_BUCKET_TODAY,
+  TIME_BUCKET_YESTERDAY,
+  TIME_BUCKET_WEEK,
+  TIME_BUCKET_MONTH,
+  TIME_BUCKET_OLDER,
+] as const;
+
+export type TimeBucketId = (typeof TIME_BUCKET_IDS)[number];
+
+export const TIME_BUCKET_LABELS: Record<TimeBucketId, string> = {
+  [TIME_BUCKET_TODAY]: 'Today',
+  [TIME_BUCKET_YESTERDAY]: 'Yesterday',
+  [TIME_BUCKET_WEEK]: 'This week',
+  [TIME_BUCKET_MONTH]: 'This month',
+  [TIME_BUCKET_OLDER]: 'Older',
+};
+
 export type StandaloneGroupId =
   | typeof PINNED_GROUP_ID
   | typeof TODAY_GROUP_ID
@@ -393,6 +427,69 @@ function isSameDay(iso: string, now: number): boolean {
     a.getMonth() === b.getMonth() &&
     a.getDate() === b.getDate()
   );
+}
+
+/** Local midnight of the day `ms` falls in, as a Date rather than a timestamp. */
+function startOfLocalDay(ms: number): Date {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+/**
+ * Whole local calendar days between two local-midnight Dates, `a` minus `b`.
+ * Divided from the millisecond difference rather than compared field by
+ * field, but rounded rather than floored: a spring-forward or fall-back
+ * transition between the two midnights makes the raw difference 23 or 25
+ * hours, and a day that is not exactly 24h must still count as one day.
+ */
+function daysBetween(a: Date, b: Date): number {
+  return Math.round((a.getTime() - b.getTime()) / DAY_MS);
+}
+
+/**
+ * The week a time bucket treats as "this week": Monday through Sunday, the
+ * ISO 8601 convention, rather than the Sunday-start week some US calendar
+ * widgets use. Chosen because it has no other basis to prefer one over the
+ * other, and ISO 8601 is the one already in play elsewhere in this file
+ * (timestamps are parsed and emitted in it).
+ */
+function startOfLocalWeek(localMidnight: Date): Date {
+  // getDay(): 0 = Sunday .. 6 = Saturday. Days since the most recent Monday,
+  // treating Sunday as 6 days after it rather than as day 0 of a new week.
+  const daysSinceMonday = (localMidnight.getDay() + 6) % 7;
+  const start = new Date(localMidnight);
+  start.setDate(start.getDate() - daysSinceMonday);
+  return start;
+}
+
+/**
+ * Which time bucket a session's last activity falls into, keyed off local
+ * calendar boundaries — the same notion of "day" `isTodaySession` uses, so a
+ * session that scope's Today chip counts is also the one this buckets as
+ * Today.
+ *
+ * A session with no parseable `lastActivityAt`, or one timestamped in the
+ * future (clock skew between the machine that wrote it and the one reading
+ * it), falls back to Older: there is nothing to place it more precisely by,
+ * and Older is the bucket that already means "no stronger claim than this".
+ */
+export function sessionTimeBucket(session: Session, now: number): TimeBucketId {
+  const then = Date.parse(session.lastActivityAt);
+  if (Number.isNaN(then)) return TIME_BUCKET_OLDER;
+  const today = startOfLocalDay(now);
+  const activityDay = startOfLocalDay(then);
+  if (activityDay.getTime() >= today.getTime()) return TIME_BUCKET_TODAY;
+  const age = daysBetween(today, activityDay);
+  if (age === 1) return TIME_BUCKET_YESTERDAY;
+  const weekStart = startOfLocalWeek(today);
+  if (activityDay.getTime() >= weekStart.getTime()) return TIME_BUCKET_WEEK;
+  if (
+    activityDay.getFullYear() === today.getFullYear() &&
+    activityDay.getMonth() === today.getMonth()
+  ) {
+    return TIME_BUCKET_MONTH;
+  }
+  return TIME_BUCKET_OLDER;
 }
 
 function lastActivity(sessions: readonly Session[]): number {
