@@ -1,8 +1,71 @@
 # Handoff: time-range subgroups in the All-scope sidebar
 
-Status: complete and verified. All ten items from the original "what is not done"
-list are done, `pnpm -r build`, `pnpm typecheck` and `pnpm -r test` all pass. This
-section replaces the earlier draft state below, kept for the design rationale.
+Status: complete and verified, including a subsequent adversarial review and its
+fixes (see below). `pnpm -r build`, `pnpm typecheck` and `pnpm -r test` all pass.
+This section replaces the earlier draft state below, kept for the design rationale.
+
+## Adversarial review and fixes (2026-08-23)
+
+An adversarial review of this branch found four issues, all fixed and committed
+separately in this worktree:
+
+1. **`sessionTimeBucket`'s JSDoc contradicted its own code and test**
+   (`packages/session-view/src/session-view.ts`). The comment claimed a
+   future-timestamped session falls back to Older; the code and the test
+   `'buckets a future local day as Today rather than inventing a bucket for it'`
+   both placed it in Today. The behavior was correct and is kept — a future
+   timestamp is still the most recently active thing in the list, and Older would
+   hide it. Only the comment was rewritten, to state the real rule and to note the
+   deliberate divergence from `isTodaySession`/`isSameDay`, which answer "did this
+   happen today" and exclude a future day from the Today scope chip, unlike the
+   bucket, which has to place every session somewhere.
+
+2. **Real bug: bucket row id parsing could mis-parse**
+   (`packages/webview/src/sidebar/model.ts`). `timeGroupBucket` recovered a row's
+   bucket from its id by locating the first `/time:` substring. A project whose
+   root path itself contains `/time:` (legal on POSIX, e.g. a directory named
+   `time:machine`) produced a project row id containing that same substring, which
+   `timeGroupBucket` mis-sliced; `defaultExpanded`'s `bucket === undefined` fallback
+   then treated the mis-parsed row as "not a time subgroup," defaulting every
+   bucket under that project open instead of just Today.
+
+   Fixed with the review's preferred approach (a): stop parsing row ids for the
+   bucket at all. The bucket is now threaded through explicitly from
+   `pushTimeGroups`, which already knows it, through `pushGroup` and
+   `isGroupCollapsed` (both gained an optional `timeBucket` parameter) to
+   `defaultExpanded`. `timeGroupBucket` and its use of `TIME_BUCKET_IDS` for
+   validation are removed entirely, along with the possibility of the mis-parse.
+   `timeGroupRowId` (id construction, not parsing) is unchanged. Added a
+   regression test in `packages/webview/test/sidebar-model.test.ts` — a project
+   root path containing the infix, asserting only Today is open by default under
+   that project.
+
+3. **No cycle guard in `treeRowMeta`'s `levelOf`**
+   (`packages/webview/src/sidebar/model.ts`). The memoised recursive `levelOf`
+   walked `parentOf` with no visited set, unlike the neighboring `ancestorRowIds`,
+   which explicitly guards with `!chain.includes(current)`. Not reachable with
+   today's row construction, but asymmetric and a latent trap for a future change
+   to how `parentOf` is built. Added a guard consistent with `ancestorRowIds`'s,
+   with a comment on why it is there.
+
+4. **CSS indent selectors keyed to absolute `aria-level`**
+   (`packages/webview/src/sidebar/sidebar.css`). `[aria-level='3']` (session under
+   a time subgroup) and `[aria-level='4']` (task under such a session) are correct
+   only because those levels are, today, exclusively occupied by rows nested inside
+   a time subgroup. Added comments recording that dependency so a future group type
+   that introduces another absolute level does not silently inherit this indent.
+   The selectors themselves are unchanged — a class-based rewrite was judged not a
+   small, clearly safe change, per the review's own instruction.
+
+The review's third minor note — `allExpanded` computing bucket ids for pinned and
+archived sessions, which are never rendered as time subgroups — was left as is: it
+is harmless (the computed ids are simply never read) and not worth the churn.
+
+Commits, in order: the doc-comment fix, the id-mis-parse fix (with its regression
+test), the cycle guard, and the CSS comments. Verification after all four: `pnpm -r
+build`, `pnpm typecheck`, and `pnpm -r test` (protocol 24, session-view 73,
+transcript 211, webview 777, daemon 429 passed / 2 skipped, extension 241 — all
+green) all passed.
 
 ## Where the work is
 
