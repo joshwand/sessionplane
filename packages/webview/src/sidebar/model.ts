@@ -1849,6 +1849,10 @@ export function sidebarRows(
         count: bucketSessions.length,
         collapsible: true,
         projectPath: undefined,
+        // A time subgroup has no bulk-archive control of its own — that lives
+        // on the project header, which already carries every one of these
+        // sessions in its own sessionIds.
+        sessionIds: [],
         parentId: projectRowId,
       });
       if (open) pushSessions(id, bucketSessions);

@@ -364,6 +364,12 @@
   --va-font-task-detail: 11px/1.3 var(--va-font-mono); /* mock 11px/1.3 */
   /* How far a task row is indented past the session title above it. */
   --va-task-indent: 14px; /* mock 14px */
+  /* How far a time subgroup, and the sessions and tasks nested inside it,
+     step in past the level they would sit at directly under a project
+     header. Only the All-scope time subgroups use this; every other group
+     stays at its usual indent. No mock covers this row, so the value tracks
+     --va-task-indent rather than a design source. */
+  --va-time-group-indent-step: 14px;
 
   /* Sidebar type. Titles track state through weight alone, so the row keeps
      one size and only its emphasis moves. */
