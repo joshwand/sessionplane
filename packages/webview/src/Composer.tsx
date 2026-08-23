@@ -220,8 +220,13 @@ interface Popover {
  * here) has to go through this instead of a prop, for the same reason.
  */
 export interface ComposerHandle {
-  /** Replaces whatever is currently drafted with the given text and focuses it. */
-  loadDraft: (text: string) => void;
+  /**
+   * Replaces whatever is currently drafted with the given text and focuses
+   * it, returning what was displaced. The caller (App, for editing a queued
+   * message) is the one who knows whether a displaced draft has anywhere
+   * else to go, so this hands it back rather than discarding it here.
+   */
+  swapDraft: (text: string) => string;
   /**
    * Put a dispatched message back in the composer. Refused, with false, when
    * the user has already typed something else — their new draft is never
@@ -234,7 +239,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   props,
   ref,
 ): JSX.Element {
-  const [text, setText] = useState('');
+  const [text, setTextState] = useState('');
   const [popover, setPopover] = useState<Popover | undefined>();
   const [selected, setSelected] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -248,6 +253,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
    * arrowing back down to the front of the list is what gives it back.
    */
   const draftRef = useRef('');
+  // Mirrors `text` for swapDraft, which needs the value that was current
+  // *before* its own write, synchronously — a render-cycle read of `text`
+  // would not yet reflect a write from earlier in the same handler.
+  const textRef = useRef('');
+  const setText = useCallback((next: string) => {
+    textRef.current = next;
+    setTextState(next);
+  }, []);
 
   // A reply for a query the user has already typed past would repopulate the
   // list with matches for a token that is no longer under the cursor.
@@ -344,21 +357,26 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     [options, popover, text],
   );
 
-  const loadDraft = useCallback((draftText: string) => {
-    setText(draftText);
-    setPopover(undefined);
-    // A loaded draft is not a point in the history walk, and it must not be
-    // mistaken for the stash a walk in progress is protecting.
-    setHistoryIndex(NO_HISTORY_INDEX);
-    draftRef.current = '';
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el !== null) {
-        el.focus();
-        el.setSelectionRange(draftText.length, draftText.length);
-      }
-    });
-  }, []);
+  const swapDraft = useCallback(
+    (draftText: string): string => {
+      const displaced = textRef.current;
+      setText(draftText);
+      setPopover(undefined);
+      // A loaded draft is not a point in the history walk, and it must not be
+      // mistaken for the stash a walk in progress is protecting.
+      setHistoryIndex(NO_HISTORY_INDEX);
+      draftRef.current = '';
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el !== null) {
+          el.focus();
+          el.setSelectionRange(draftText.length, draftText.length);
+        }
+      });
+      return displaced;
+    },
+    [setText],
+  );
 
   // An attachment on its own is a turn worth sending: an image with no prose
   // asks the obvious question about it.
@@ -435,7 +453,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     [text, focusAt],
   );
 
-  useImperativeHandle(ref, () => ({ loadDraft, restoreDraft }), [loadDraft, restoreDraft]);
+  useImperativeHandle(ref, () => ({ swapDraft, restoreDraft }), [swapDraft, restoreDraft]);
 
   // The footer's / and @ buttons type the trigger for a reader who is not
   // reaching for the keyboard; from there the popover is the same one typing

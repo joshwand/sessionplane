@@ -203,6 +203,21 @@ describe('composer queueing', () => {
     expect(pendingRows(container)).toEqual(['second queued', 'first queued, edited']);
   });
 
+  it('re-queues a draft already in the composer rather than losing it to an edit', () => {
+    const container = startRunning();
+    type(container, 'already queued');
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+    // The user has started a new message, unsent, when they click Edit on
+    // the older one.
+    fireEvent.change(textarea, { target: { value: 'unsent draft' } });
+    fireEvent.click(container.querySelector('.message-queue-edit')!);
+    // The edited message is now the draft...
+    expect(textarea.value).toBe('already queued');
+    // ...and the draft that was displaced went to the back of the queue
+    // instead of vanishing.
+    expect(pendingRows(container)).toEqual(['unsent draft']);
+  });
+
   it('offers no edit control on the row already released to the host', () => {
     const container = startRunning();
     type(container, 'first queued');

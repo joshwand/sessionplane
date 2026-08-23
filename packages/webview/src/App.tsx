@@ -248,24 +248,37 @@ export function App(): JSX.Element {
   );
 
   /**
-   * Pulls a queued message back into the composer, replacing whatever draft
-   * is there, and takes it out of the queue.
+   * Pulls a queued message back into the composer, and takes it out of the
+   * queue.
    *
    * The item comes from the row the user just clicked, rendered from
-   * `queue.items` a moment before — the "queued, not yet released" set. The
-   * `remove` reduction re-checks that same set against the live queue rather
-   * than trusting the click was still current: it is a no-op for an id it no
-   * longer holds, so it can never claw back a message the queue has since
-   * released to the host. Nothing here can turn into a duplicate or a loss,
-   * because a released message stops being reachable from this list at all
-   * (see MessageQueue's `sending` guard, which hides Edit on that row).
+   * `queue.items` a moment before — the "queued, not yet released" set.
+   * Nothing here can turn into a duplicate of an already-sent message: a
+   * message stops being reachable from this list the instant it releases
+   * (MessageQueue's `sending` guard hides Edit on that row, and it does so
+   * by unmounting the button — a click that lost the race has nothing left
+   * to land on). `remove` is still asked for the same id defensively, in
+   * case that ever changes; it does nothing unless the id is still queued.
+   *
+   * A draft already sitting in the composer is not the click's business to
+   * discard: this hands it back to `swapDraft` and, if it was non-empty,
+   * re-queues it behind whatever is already waiting, rather than losing it.
    */
   const editQueuedMessage = useCallback(
     (item: QueuedMessage) => {
+      const displacedAttachments = attachmentsRef.current;
+      const displacedText = composerRef.current?.swapDraft(item.text) ?? '';
       applyQueueEvent({ type: 'remove', id: item.id });
       updateAttachments(() => item.attachments);
       setSentTokens(undefined);
-      composerRef.current?.loadDraft(item.text);
+      if (displacedText.trim().length > 0 || displacedAttachments.length > 0) {
+        applyQueueEvent({
+          type: 'submit',
+          text: displacedText,
+          status: statusRef.current,
+          attachments: displacedAttachments,
+        });
+      }
     },
     [applyQueueEvent, updateAttachments],
   );
