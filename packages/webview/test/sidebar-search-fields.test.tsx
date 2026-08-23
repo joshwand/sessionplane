@@ -106,14 +106,14 @@ describe('search field toggles (B43 increment 5)', () => {
     expect(toggleButton('Tool output').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('a press with no search open only moves the control, and posts nothing', () => {
+  it('has no toggle to press before the first search, so typing alone posts nothing', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [] });
-    // Open the field and query it enough to reach the toggle without ever
-    // running a search — this cannot happen through the header alone, since
-    // the toggles only render in results mode; the case is exercised the
-    // other way instead: the initial search itself carries the toggles the
-    // user set on the header before ever pressing Enter.
+    // The toggles only render in results mode, so there is no control here to
+    // press at all — confirmed by asserting the group stays absent through
+    // opening the field and typing. What the toggles default to before they
+    // are ever touched is covered by the next test instead: the first search
+    // that could run carries whatever the header's toggles are already set to.
     fireEvent.click(document.querySelector('.sidebar-search-open') as HTMLElement);
     const input = document.querySelector('.sidebar-search-input') as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'answer' } });
@@ -121,7 +121,16 @@ describe('search field toggles (B43 increment 5)', () => {
     expect(searchTranscriptsMessages()).toHaveLength(0);
   });
 
-  it('a toggle set before the first search rides along on that search', () => {
+  it('the first search, before any toggle is touched, carries the default fields', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [] });
+    search('answer');
+
+    const last = searchTranscriptsMessages().at(-1);
+    expect(last?.fields).toEqual({ toolOutputs: false, thinking: true });
+  });
+
+  it('a toggle set during one search survives leaving and re-entering results mode', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [] });
     search('answer');

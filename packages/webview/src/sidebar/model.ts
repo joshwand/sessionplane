@@ -1165,11 +1165,13 @@ export interface SidebarSearch {
   /** Which chip the search ran under, so a chip change is a new search. */
   scope: SessionScope;
   /**
-   * The field toggles the request carried (B43 increment 5). A toggle press
-   * while results are on screen re-runs the search the same way a chip press
-   * does, so this is what the results header's controls read to draw their
-   * own pressed state — the toggles answer for what a shown answer was
-   * actually searched with, not for whatever the controls have moved to since.
+   * The field toggles the request carried (B43 increment 5), for parity with
+   * `scope` above and so tests and future callers can ask what a shown answer
+   * was actually searched with. The results header itself does not read this:
+   * a toggle press re-runs the search before this field updates, so drawing
+   * the controls' own pressed state from live view state (`Sidebar.tsx`'s own
+   * `searchFields`) rather than from here is what keeps a mid-flight search
+   * from making a just-pressed toggle flicker back to its old state.
    */
   fields: SidebarSearchFields;
   /** The per-session cap the request carried. See SEARCH_MAX_HITS_PER_SESSION. */
