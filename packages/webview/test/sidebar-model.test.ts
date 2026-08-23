@@ -8,8 +8,10 @@ import { describe, expect, it } from 'vitest';
 
 import type { SearchHit, Session, TaskSummary } from '@vsagent/protocol';
 import type { SidebarHostMessage } from '@vsagent/session-view';
+import { sessionTimeBucket, TIME_BUCKET_LABELS } from '@vsagent/session-view';
 
 import {
+  allExpanded,
   applySearchMessage,
   applySidebarMessage,
   canSearch,
@@ -743,6 +745,104 @@ describe('sidebarRows', () => {
     );
     expect(nothing[0].kind === 'message' && nothing[0].hint).toContain('New Session');
     expect(hidden[0].kind === 'message' && hidden[0].text).toContain('hidden by the Active filter');
+  });
+});
+
+describe('time subgroups (B-sidebar-time-subgroups)', () => {
+  // NOW is a Wednesday, so a session 3 days old falls before that week's
+  // Monday and lands in This month rather than This week — bucketOf below
+  // reads the bucket off the same rule the row builder uses, rather than
+  // hand-computing the boundary again here.
+  const recent = 'a';
+  const old = 'b';
+
+  function twoBuckets(overrides: Partial<SidebarState> = {}): SidebarState {
+    return state({
+      sessions: [session(recent), older(old)],
+      ...overrides,
+    });
+  }
+
+  function bucketOf(s: Session): string {
+    return TIME_BUCKET_LABELS[sessionTimeBucket(s, NOW)];
+  }
+
+  it('splits a project’s sessions into time subgroups only under the All scope', () => {
+    const all = sidebarRows(twoBuckets({ scope: 'all' }), NOW);
+    const allLabels = groups(all)
+      .filter((g) => g.variant === 'time')
+      .map((g) => g.label);
+    expect(allLabels).toEqual([bucketOf(session(recent)), bucketOf(older(old))]);
+
+    for (const scope of ['active', 'today', 'workspace'] as const) {
+      const rows = sidebarRows(twoBuckets({ scope }), NOW);
+      expect(groups(rows).some((g) => g.variant === 'time')).toBe(false);
+    }
+  });
+
+  it('opens the Today subgroup by default and leaves the rest collapsed', () => {
+    const rows = sidebarRows(twoBuckets(), NOW);
+    const today = groups(rows).find((g) => g.variant === 'time' && g.label === 'Today');
+    const other = groups(rows).find(
+      (g) => g.variant === 'time' && g.label === bucketOf(older(old)),
+    );
+    expect(today).toMatchObject({ collapsed: false });
+    expect(other).toMatchObject({ collapsed: true });
+    // The collapsed bucket's own session is not on screen until it opens.
+    expect(sessions(rows).map((r) => r.sessionId)).toEqual([recent]);
+  });
+
+  it('emits no row at all for a bucket with nothing in it', () => {
+    const rows = sidebarRows(state({ sessions: [session(recent)] }), NOW);
+    const timeGroups = groups(rows).filter((g) => g.variant === 'time');
+    expect(timeGroups).toHaveLength(1);
+    expect(timeGroups[0].label).toBe('Today');
+  });
+
+  it('gives a session a unique row id per bucket, even across two sessions of the same age', () => {
+    const rows = sidebarRows(
+      state({ sessions: [session('a'), session('b'), older('c'), older('d')] }),
+      NOW,
+    );
+    const ids = sessions(rows).map((r) => r.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('lets a user toggle override the Today-open, rest-closed default', () => {
+    const todayRowId = 'project:/repos/alpha/time:today';
+    const monthRowId = 'project:/repos/alpha/time:this-month';
+    // Today closed by the user, the older bucket opened by the user: both the
+    // opposite of what defaultExpanded alone would give.
+    const rows = sidebarRows(
+      twoBuckets(),
+      NOW,
+      new Map([
+        [todayRowId, false],
+        [monthRowId, true],
+      ]),
+    );
+    const today = groups(rows).find((g) => g.id === todayRowId);
+    const month = groups(rows).find((g) => g.id === monthRowId);
+    expect(today).toMatchObject({ collapsed: true });
+    expect(month).toMatchObject({ collapsed: false });
+    expect(sessions(rows).map((r) => r.sessionId)).toEqual([old]);
+  });
+
+  it('expand-all opens a bucket even inside a project the user left collapsed', () => {
+    const collapsedProject = new Map([['project:/repos/alpha', false]]);
+    const before = sidebarRows(twoBuckets(), NOW, collapsedProject);
+    // Nothing from alpha is on screen to expand-all from: the project itself
+    // is shut, so its buckets have no rows in `before` either.
+    expect(groups(before).filter((g) => g.variant === 'time')).toEqual([]);
+
+    const expansion = allExpanded(before, twoBuckets().sessions, true, NOW);
+    const after = sidebarRows(twoBuckets(), NOW, expansion);
+    expect(groups(after).find((g) => g.id === 'project:/repos/alpha')).toMatchObject({
+      collapsed: false,
+    });
+    const monthRowId = 'project:/repos/alpha/time:this-month';
+    expect(groups(after).find((g) => g.id === monthRowId)).toMatchObject({ collapsed: false });
+    expect(sessions(after).map((r) => r.sessionId).sort()).toEqual([old, recent].sort());
   });
 });
 
