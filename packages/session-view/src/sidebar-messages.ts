@@ -103,7 +103,14 @@ export type SidebarViewMessage =
    * full state rather than assuming the view saw the pushes.
    */
   | { type: 'ready' }
-  | { type: 'openSession'; sessionId: string }
+  /**
+   * Open a session's chat, optionally jumping to one transcript record inside
+   * it (B43 increment 4). `jump` rides along from a search hit's own uuid and
+   * cursor — see SearchHit in @vsagent/protocol — and is absent for every
+   * other way a session gets opened (a session row, a task row, ...), which
+   * name no particular record.
+   */
+  | { type: 'openSession'; sessionId: string; jump?: { uuid: string; cursor: string } }
   /**
    * A scope chip was chosen. The host owns the scope — it persists it in
    * workspaceState — so the view asks rather than deciding, and re-renders on

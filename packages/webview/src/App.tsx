@@ -32,6 +32,7 @@ import {
   type TranscriptRef,
 } from './delegation.js';
 import { groupRows, openTodoIds } from './folds.js';
+import { findJumpRowIndex, pageBytesSpent, shouldKeepPaging } from './jump.js';
 import { StatusLine } from './StatusLine.js';
 import {
   IDLE_STATUS_LINE,
@@ -70,6 +71,13 @@ const LIST_BOTTOM_GAP_PX = 8;
  */
 const SUBAGENT_FOLLOW_POLL_MS = 3_000;
 
+/**
+ * How long a jumped-to row stays marked. Long enough to find on a page that
+ * just moved under a backward-paging scroll, short enough that it reads as a
+ * pointer at where you landed rather than a permanent state of that row.
+ */
+const JUMP_HIGHLIGHT_MS = 2_500;
+
 interface LiveText {
   text: string;
   thinking: string;
@@ -105,6 +113,17 @@ export function App(): JSX.Element {
   /** Byte-offset cursor for the next backward page; undefined hides the button. */
   const [earlierCursor, setEarlierCursor] = useState<string | undefined>();
   const [loadingEarlier, setLoadingEarlier] = useState(false);
+  /**
+   * A search hit's record being chased down (B43 increment 4), while it is
+   * not yet among the loaded rows. `bytesSpent` is the running cost of the
+   * backward pages already fetched hunting for it, checked against
+   * JUMP_BYTE_BUDGET so a hit in a pathologically large session gives up
+   * rather than reading the whole transcript. Undefined once the record is
+   * found (or the hunt has given up).
+   */
+  const [jumpTarget, setJumpTarget] = useState<{ uuid: string; bytesSpent: number } | undefined>();
+  /** The row a jump landed on, transiently marked; see JUMP_HIGHLIGHT_MS. */
+  const [jumpHighlightRowId, setJumpHighlightRowId] = useState<string | undefined>();
   /** Bumped per prepend; keys the scroll-anchoring layout effect. */
   const [prependCount, setPrependCount] = useState(0);
   /**
@@ -194,6 +213,17 @@ export function App(): JSX.Element {
   const stickToBottom = useRef(true);
   /** Scroll metrics captured just before a prepend, consumed by the layout effect. */
   const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number } | undefined>(undefined);
+  /**
+   * Mirror of earlierCursor, read from the host-message listener (registered
+   * once, so its own closure over the state is permanently stale — the
+   * established pattern in this file, see transcriptsRef/queueRef/statusRef).
+   * The 'earlier' handler needs the cursor a page was requested with, to
+   * charge that page's byte cost against a jump in progress.
+   */
+  const earlierCursorRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    earlierCursorRef.current = earlierCursor;
+  }, [earlierCursor]);
 
   /** Feeds one event to the status line's machine. */
   const applyStatusLineEvent = useCallback((event: StatusLineEvent) => {
@@ -358,6 +388,9 @@ export function App(): JSX.Element {
           setEarlierCursor(message.earlier?.cursor);
           setLoadingEarlier(false);
           setError(undefined);
+          // A fresh snapshot is a different window than whatever a jump in
+          // flight was chasing through the old one.
+          setJumpTarget(undefined);
           break;
         case 'earlier': {
           // The user is reading history at the top; growth must not re-pin.
@@ -385,10 +418,27 @@ export function App(): JSX.Element {
             // leftover anchor would skew the next real prepend's scroll fix-up.
             prependAnchor.current = undefined;
           }
+          // Charge this page's byte cost against a jump in progress, if any —
+          // the effect below re-checks after the state settles and decides
+          // whether to page again or give up. earlierCursorRef holds the
+          // cursor this very page was requested with (see its own comment).
+          setJumpTarget((prev) =>
+            prev === undefined
+              ? prev
+              : {
+                  ...prev,
+                  bytesSpent:
+                    prev.bytesSpent +
+                    pageBytesSpent(earlierCursorRef.current ?? '0', message.earlier?.cursor),
+                },
+          );
           setEarlierCursor(message.earlier?.cursor);
           setLoadingEarlier(false);
           break;
         }
+        case 'jumpTo':
+          if (message.uuid !== '') setJumpTarget({ uuid: message.uuid, bytesSpent: 0 });
+          break;
         case 'append':
           setItems((prev) => [...prev, message.item]);
           applyStatusLineEvent({ type: 'append', item: message.item });
@@ -677,6 +727,43 @@ export function App(): JSX.Element {
     vscodeApi().postMessage({ type: 'loadEarlier', cursor: earlierCursor });
   }, [earlierCursor]);
 
+  // Drives a jump in progress (B43 increment 4): once `rows` is up to date —
+  // on the jump's own arrival and after every backward page that follows —
+  // look for the record among what is loaded. Found: scroll to it and mark
+  // it, the "Changes N" jump above is the precedent for scrollToIndex. Not
+  // found: fire the same backward page the "Load earlier messages" button
+  // does, automated, as long as there is a cursor left to page to and the
+  // hunt has not spent its byte budget; otherwise give up quietly; a search
+  // hit that was actually wrong about a session's contents is not something a
+  // banner can usefully explain, and the session update loop keeps going
+  // either way.
+  useEffect(() => {
+    if (jumpTarget === undefined) return;
+    const index = findJumpRowIndex(rows, jumpTarget.uuid);
+    if (index >= 0) {
+      const rowId = rows[index]?.id;
+      stickToBottom.current = false;
+      virtualizer.scrollToIndex(index, { align: 'center' });
+      setJumpTarget(undefined);
+      if (rowId !== undefined) setJumpHighlightRowId(rowId);
+      return;
+    }
+    if (loadingEarlier) return;
+    if (!shouldKeepPaging(earlierCursor, jumpTarget.bytesSpent)) {
+      setJumpTarget(undefined);
+      return;
+    }
+    onLoadEarlier();
+  }, [rows, jumpTarget, earlierCursor, loadingEarlier, onLoadEarlier, virtualizer]);
+
+  // The highlight a jump leaves on the row it landed on is transient — see
+  // JUMP_HIGHLIGHT_MS.
+  useEffect(() => {
+    if (jumpHighlightRowId === undefined) return undefined;
+    const timer = setTimeout(() => setJumpHighlightRowId(undefined), JUMP_HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [jumpHighlightRowId]);
+
   // The dock below the list (permission cards, toolbar, composer) grows and
   // shrinks; when it grows the scroll viewport shrinks and would push the last
   // lines out of view, so re-pin whenever its size changes.
@@ -789,7 +876,11 @@ export function App(): JSX.Element {
                     key={virtualRow.key}
                     data-index={virtualRow.index}
                     ref={virtualizer.measureElement}
-                    className="virtual-row"
+                    className={
+                      row !== undefined && row.id === jumpHighlightRowId
+                        ? 'virtual-row jump-highlight'
+                        : 'virtual-row'
+                    }
                     style={{ transform: `translateY(${virtualRow.start - listScrollMargin}px)` }}
                   >
                     {isLive ? (

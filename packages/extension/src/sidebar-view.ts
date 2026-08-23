@@ -78,7 +78,12 @@ export function createVisibilityCatchUp<E>(
 
 /** What the view asks the host to do on its behalf. */
 export interface SidebarHandlers {
-  openSession: (sessionId: string) => void;
+  /**
+   * Open a session's chat, optionally jumping to one transcript record inside
+   * it — a search hit's own uuid/cursor (B43 increment 4). Absent for every
+   * other way a session gets opened.
+   */
+  openSession: (sessionId: string, jump?: { uuid: string; cursor: string }) => void;
   /** Pin or unpin, which the host records in globalState and pushes back. */
   setPinned: (sessionId: string, pinned: boolean) => void;
   /**
@@ -173,7 +178,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
           // so the handshake is answered with the whole state.
           this.postAll();
         } else if (message.type === 'openSession') {
-          this.handlers.openSession(message.sessionId);
+          this.handlers.openSession(message.sessionId, message.jump);
         } else if (message.type === 'setScope') {
           void this.setScope(message.scope);
         } else if (message.type === 'setPinned') {

@@ -498,6 +498,19 @@ export function Sidebar(): JSX.Element {
   }, []);
 
   /**
+   * A search hit leads to its session's chat, scrolled to the record it
+   * matched (B43 increment 4). A title match carries no uuid — there is no
+   * record to scroll to, title text belongs to the session as a whole — so
+   * that falls back to a plain open, same as every other row.
+   */
+  const openHit = useCallback((row: SidebarHitRow): void => {
+    setSelectedSessionId(row.sessionId);
+    const message: SidebarViewMessage = { type: 'openSession', sessionId: row.sessionId };
+    if (row.uuid !== '') message.jump = { uuid: row.uuid, cursor: row.cursor };
+    sidebarVscodeApi().postMessage(message);
+  }, []);
+
+  /**
    * What a task row leads to. A live task is followed, cancelled and read in
    * its session's chat, which is where the native tree's task rows also led.
    * A read-only subagent row has no live handle to offer any of that, so it
@@ -668,9 +681,10 @@ export function Sidebar(): JSX.Element {
     (row: SidebarTreeRow): void => {
       if (row.kind === 'group') toggle(row);
       else if (row.kind === 'task') openTask(row);
+      else if (row.kind === 'hit') openHit(row);
       else open(row.sessionId);
     },
-    [open, openTask, toggle],
+    [open, openHit, openTask, toggle],
   );
 
   const focusRow = useCallback((rowId: string | undefined): void => {
@@ -975,7 +989,7 @@ export function Sidebar(): JSX.Element {
                           row={row}
                           meta={meta.get(row.id)}
                           focused={row.id === focusedRowId}
-                          onOpen={open}
+                          onOpen={openHit}
                           onRef={registerRow}
                           onFocusRow={onRowFocus}
                           onBlurRow={onRowBlur}
@@ -1533,9 +1547,9 @@ function HitSessionRow({
  * controls to be misnamed by, and an aria-label would flatten the `mark`
  * elements out of the accessible name along with everything else they carry.
  *
- * The row leads to its session's chat. Scrolling to the record itself is
- * increment 4; the row carries the uuid and the cursor that will address it,
- * and asserts nothing about them in the meantime.
+ * The row leads to its session's chat, scrolled to the record it matched
+ * (B43 increment 4) — the uuid and cursor it carries are what the host's
+ * `openSession` jump target is built from.
  */
 function HitRow({
   row,
@@ -1547,7 +1561,7 @@ function HitRow({
   onBlurRow,
 }: {
   row: SidebarHitRow;
-  onOpen: (sessionId: string) => void;
+  onOpen: (row: SidebarHitRow) => void;
 } & TreeItemProps): JSX.Element {
   return (
     <div
@@ -1562,7 +1576,7 @@ function HitRow({
       title={row.tooltip}
       onFocus={(event) => onFocusRow(row.id, event.currentTarget)}
       onBlur={(event) => onBlurRow(row.id, event.currentTarget)}
-      onClick={() => onOpen(row.sessionId)}
+      onClick={() => onOpen(row)}
     >
       <span className="sidebar-hit-head">
         {/* Which field matched, in words rather than as a colour: the snippet

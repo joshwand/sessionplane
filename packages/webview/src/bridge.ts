@@ -156,6 +156,16 @@ export type HostMessage =
    * rather than leaving a disabled button that will never settle.
    */
   | { type: 'taskStopFailed'; taskId: string; message: string }
+  /**
+   * Scroll to and mark one transcript record, from a search hit's uuid/cursor
+   * (B43 increment 4). The panel resolves it against whatever is already
+   * loaded and pages backward with the existing loadEarlier round trip when
+   * it is not — the same mechanism the "Load earlier messages" button drives,
+   * just automated. `cursor` is the record's own byte offset, carried along
+   * for a future precise-jump upgrade; the current search does not need it,
+   * since it walks the loaded window's own cursor chain instead.
+   */
+  | { type: 'jumpTo'; uuid: string; cursor: string }
   | { type: 'error'; message: string };
 
 /** Webview -> host. */
