@@ -10,7 +10,7 @@ When an item is fixed or done, move it to Done and reduce it to its outcome, dat
 
 New raw items land here; sequencing moves them into Next up.
 
-- B47. bug: running subagents do not appear in the sidebar until ended. Expected fixed by B17/B30; close after Alex verifies it live.
+- B47. bug: running subagents do not appear in the sidebar until ended. B17 (sidecar rows) and B30 (the session's own status word) are both fixed now, and B30 turned out to be a real distinct bug rather than the same one — so the remaining question is only whether the live behaviour is right. Close after Alex verifies it live.
 - B50. bug: sidecar-derived task rows lack token figures, the common case. `TaskSummary.tokens` is only produced by a live runner; cold rows omit it. `ChainSummary.tokens` recovered exact values for 342 of 419 real sidecars. Likely daemon work in `ColdTaskCache`; decision needed because it adds a JSONL read per subagent to the cache’s current one-stat-per-session budget.
 - B51. bug: an interactive terminal `claude` session writes no `~/.claude/sessions/<pid>.json`, only a transient key. Verified 2026-08-21 through a real TUI turn; `claude -p` writes a record with no status. Therefore an observed terminal session can never show `running`; this is absence, not B25 latency. Relevant to B47 and the observer lane.
 
@@ -40,7 +40,7 @@ for; parity comes first.
 - B53. `item/plan/delta` and `turn/diff/updated`: stream plan updates and turn diffs onto
   the existing plan-card and diff-card UI. `turn/diff/updated` is also the eventual
   replacement for the Claude-only file-history diff viewer on the Codex side.
-- B54. `thread/archive`, `thread/delete`, `thread/name/set`: overlaps B37 (archive
+- B54. `thread/archive`, `thread/delete`, `thread/name/set`: overlaps B37, now done (archive
   sessions) and would arrive for Codex before Claude.
 - B55. Codex skills as the slash-command analogue (`skills/list`), and `~/.codex/history.jsonl`
   as the prompt-history analogue.
@@ -49,7 +49,7 @@ for; parity comes first.
 
 ## Next up (sequenced with Alex 2026-08-17)
 
-No decided cross-lane order: B25, B22, B26/DP2, B36–B37, and the M3 substrate. B5, B6, B8, B30, and B40–B42 remain unscheduled investigations or enhancements.
+No decided cross-lane order: B22, B26/DP2, B36, the Codex parity epic, and the M3 substrate. B5, B6, B8, B41, and B42 remain unscheduled investigations or enhancements.
 
 - B22. Acceptance test: live-tail/view subagents from the session and tree view.
 - DP2 / B26. Editor lifetime vs agent lifetime: design with Alex before implementation. First deliverable: allow force-backgrounding an agent session so an EDH can detach.
@@ -57,7 +57,6 @@ No decided cross-lane order: B25, B22, B26/DP2, B36–B37, and the M3 substrate.
 ## Later (unscheduled)
 
 - B36. enh: per-session read/unread status owned by vsagent. Kept separate from archive and filtering.
-- B37. enh: archive sessions.
 - B41. enh: explicitly send a message to a subagent before its next turn.
 - B42. enh: edit a plan in VS Code.
 - M2 follow-ups: honor `worktree.baseRef`; key worktree preferences by repo rather than exact cwd; verify pagination beyond the 8 MB gate before changing it; persist the message queue; and carry file history into forked sessions.
@@ -82,11 +81,32 @@ Landing `worktree-sidebar-webview` first gives the web client browse plus chat. 
 
 ### Detached lane
 
-- B27. bug: a live, real-time composer eyebrow for running agents, shells, backgrounds, and detached work. Scope it with the substrate.
+- B27. enh: a live, real-time composer eyebrow for running agents, shells, backgrounds, and detached work. Scope it with the substrate.
 - Detached-job substrate: daemon-owned shells/watchers that survive turns; spawn/list/stop, buffered output and unread watermark, agent sampling, and user-process adoption. Requires an RPC design review with Alex.
 - Detached dock: collapsed status chips and unread badge; expanded live tail, sampling state, feed-to-agent, stop/open-terminal, and provenance.
 
 ## Open questions
+
+**Awaiting Alex, from the 2026-08-22/23 batch.** Nothing is blocked on these; each is a
+choice already made one way that he may reverse.
+
+- B43 search, five: (1) the “This workspace” chip resolves to `sessionIds`, not the design
+  doc's `projectPath`, because exact-match `projectPath` excludes worktree sessions and
+  cannot express multiple open folders — the deviation wants sign-off and a design-doc
+  line; (2) increment 4 walks the paging chain back from the tail, so a distant hit can
+  spend the whole 16 MB budget and fail with a banner where a direct seek on the hit's own
+  cursor would land in one page; (3) the ready-before-subscribe race that can drop a jump,
+  shared with `openSubagent` — one shared fix or an accepted rare window; (4)
+  `SidebarSearch.fields` is write-only outside tests, kept for parity with `scope`; (5) a
+  session with exactly `maxHitsPerSession` hits shows a cap note that may not be true
+  truncation.
+- B40 queued-message edit, three: editing REPLACES the composer draft and requeues the
+  displaced one behind the rest (rather than merging or refusing); no edit affordance on
+  the in-flight row, which is what makes the race argument hold; and the pencil glyph
+  itself, a first pass.
+- B30: elevation covers only `idle`, never `error`/`exited`. A crashed driver with a
+  sidecar still being written stays reported as dead.
+- B50 needs a cost decision before it can start — see its Triage entry.
 
 - Quota display: no official API. Show real token totals unless Alex approves use of the third-party, stale `~/.claude/.search-index/usage.db`.
 - 1d attention-ordered multi-agent board needs another design pass.
@@ -108,11 +128,12 @@ Completed entries are compact by design; implementation history is in git.
 - B48 — 2026-08-20, 719b840: cwd-relative mention search through daemon `files.search`.
 - B49 — 2026-08-21, 4934b96: restored faint-text AA contrast.
 - B17/B16 — 2026-08-18/19, f70a276 and 772a435: live sidecar promotion/follow and accurate live duration. Live verification remains under B47/B22.
-- B43 — 2026-08-19/23, complete: search all session transcripts. Increment 1 matching in `packages/transcript/src/search.ts`, increment 2 daemon `SearchService` + `sessions.search`, increment 3 sidebar results mode (26f8b64), increment 4 jump-to-hit (17bfa72), increment 5 tool-output and thinking toggles (merge f143282). Design: `../knowledgeBase/designs/transcript-search.md`. No persistent index; a stat-validated in-memory extract cache in the daemon. Store facts: 793 transcripts / 779 MB, warm pure-Node scan 0.9 s; `~/.claude/.search-index/` is not a usable source. The pre-filter is field-agnostic by construction (`couldMatch` takes only terms, never fields), so a field toggle cannot desync it from the matcher — verified by source reading and by increment 2's own round-trip tests. Toggle state is deliberately not persisted, unlike the scope chip. Open for Alex: (1) the “This workspace” chip resolves to `sessionIds` rather than the doc's `projectPath`, because exact-match `projectPath` excludes worktree sessions and cannot express multiple folders; (2) whether increment 4's tail-walk is acceptable for distant hits or wants a direct seek on the hit's cursor; (3) the ready-before-subscribe race shared with `openSubagent`; (4) `SidebarSearch.fields` is write-only outside tests, kept for parity with `scope`; (5) a session with exactly `maxHitsPerSession` hits shows a cap note that may not be true truncation.
-- B52 — 2026-08-23, merge d585c84: the once-seen `waiting-clock` failure was a REAL bug, not a flake. In `refreshWaitingSessions()`'s fast path (server.ts), the tick captured `lastPublished`, awaited `coldTasks.revalidate()` (real disk I/O), then decorated the PRE-await snapshot; `decorate()` calls `remember()` unconditionally, so a concurrent `sessions.list` publishing fresher data mid-await was silently overwritten. Invisible on the wire until a later tick's text changed enough to publish, which is why it surfaced once under parallel load and never in isolation. Fix re-reads `lastPublished` after the await. Reproduced ~65 loaded iterations at 5–12% before the fix; the new regression test holds `revalidate` open on a controlled promise and fails deterministically against the reverted fix. A reviewer mutation-tested the fix four ways. Orchestrator re-ran the file 15x under six-way CPU oversubscription after merge: 15/15 clean. `decoratedSession` has a narrower look-alike left unfixed on purpose — feeding it `lastPublished` would break sidecar demotion. Lesson: a `decorate()`/`remember()` pair straddling an await is the bug shape to look for here.
-- B30 — 2026-08-23, merge 58be47e: a hosted runner no longer reports `idle` while its async subagents still run. `TaskTracker.hasRunningTasks()` plus a `status` getter that elevates idle→running; deliberately never elevates from `error`/`exited`, so a dead driver cannot look alive (comment at the getter says so). Elevation reaches `Session.status` as an explicit `statusOverride`, which bypasses B25's `lastPublished` path — traced by two agents, not separately tested. The failing-first test initially passed spuriously because `consume()`'s try/catch swallowed in-generator `expect()` throws as a runner error; the harness now snapshots inside and asserts outside, a trap worth remembering for any test driving that generator. Two known nitpicks left alone: `interrupt()` does not settle the tracker, so status can read `running` transiently for a just-killed subagent until the next result sweeps it; and `runnerStatusSince` dates “running since” from the real idle transition, not the elevation.
-- B40 — 2026-08-23, 735747a: a pencil on a still-queued row pulls its text and attachments back into the composer and drops it from the queue. The queue is webview-only (the daemon never sees a message until release), so no RPC was added; Composer gained a `swapDraft` imperative handle. Race safety rests solely on the edit button unmounting when a row promotes to in-flight. Alex may veto three choices: edit REPLACES the composer draft and requeues the displaced one behind the rest; no edit affordance on the sending row; the pencil glyph itself. Note for future merges: rebasing this onto B39 produced two silently auto-merged `useImperativeHandle` calls, where only the second registers — check for that whenever two branches add handle methods.
-- B25 — 2026-08-22, merge c813b7b: status broadcasts reuse `lastPublished` while a runner is attached (detach still forces a disk read); store scans coalesce, stamp the cache at completion, and a `scanGeneration` guard keeps a pre-invalidate scan from stomping the cache. Reviewed twice (converging); stomp/stampede/completion-stamp regressions verified failing-first. Accepted trade-off: an attached session’s cold fields (title, branch, diffStat baseline) can lag while only status flaps arrive, until any store-reading path runs. Flag for Alex: `onObserverChange` still does one cache lookup per observed session per change (coalesced, no defect). Whether Alex’s original report was a hosted session was never confirmed; a terminal session is B51.
+- B43 — 2026-08-19/23, complete: search all session transcripts, five increments — matching, daemon `SearchService` + `sessions.search`, sidebar results mode (26f8b64), jump-to-hit (17bfa72), tool-output/thinking toggles (f143282). Design: `../knowledgeBase/designs/transcript-search.md`. No persistent index; a stat-validated in-memory extract cache. Measured: 793 transcripts / 779 MB, warm pure-Node scan 0.9 s; `~/.claude/.search-index/` is not a usable source. The pre-filter is field-agnostic by construction, so a field toggle cannot desync it from the matcher. Five decisions await Alex, listed under Open questions.
+- B37 — 2026-08-23, merge 2273b66: manual archive of sessions, layered on the existing auto-archive heuristic, with archive/unarchive commands and an archive-all-in-project action. Built and merged by a peer session, not this one; suite verified on the merged tree at 1738 passed / 2 skipped. Nothing in it has run in an Extension Host yet — the live check is owed, alongside B47/B22.
+- B57 — 2026-08-23, merge d585c84: a waiting tick no longer stomps a fresher record published mid-await. One unexplained `waiting-clock` test failure turned out to be a real bug, not a flake: the tick captured `lastPublished`, awaited `coldTasks.revalidate()`, then decorated the pre-await snapshot, and `decorate()` calls `remember()` unconditionally. Reproduced at 5–12% over ~65 loaded iterations before the fix; regression test fails deterministically against the reverted fix; orchestrator re-ran it 15x under CPU oversubscription after merge, 15/15 clean. The bug shape is recorded in theTechContext.md. `decoratedSession` has a narrower look-alike left unfixed on purpose — feeding it `lastPublished` would break sidecar demotion.
+- B30 — 2026-08-23, merge 58be47e: a hosted runner no longer reports `idle` while its async subagents still run. `TaskTracker.hasRunningTasks()` plus a `status` getter elevating idle→running, deliberately never from `error`/`exited` so a dead driver cannot look alive. Confirmed a distinct bug from B51, with a repro; async subagents outliving their parent turn are the common case (corpus: 317 async vs 140 sync, gap p90 11.7 s). Two known nitpicks left alone: `interrupt()` does not settle the tracker, so status can read `running` transiently for a just-killed subagent; and `runnerStatusSince` dates “running since” from the real idle transition, not the elevation.
+- B40 — 2026-08-23, 735747a: a pencil on a still-queued row pulls its text and attachments back into the composer and drops it from the queue. The queue is webview-only — the daemon never sees a message until release — so no RPC was added; Composer gained a `swapDraft` imperative handle. Race safety rests solely on the edit button unmounting when a row promotes to in-flight. Three UX choices await Alex's veto, listed under Open questions.
+- B25 — 2026-08-22, merge c813b7b: status broadcasts reuse `lastPublished` while a runner is attached (detach still forces a disk read); store scans coalesce, stamp the cache at completion, and a `scanGeneration` guard keeps a pre-invalidate scan from stomping it. Accepted trade-off: an attached session's cold fields (title, branch, diffStat baseline) can lag while only status flaps arrive, until any store-reading path runs. `onObserverChange` still does one cache lookup per observed session per change — coalesced, no defect. Whether Alex's original report was a hosted session was never confirmed; a terminal session is B51 instead.
 - B12/B13 — 2026-08-18/20, 55c079a and cf7b78d: runner errors are surfaced/logged; daemon refuses a live background driver safely.
 - Brief A: B19–B21, B28–B29 — 2026-08-18, 2c3ad26: sidebar accessibility, failed-stop feedback, focus recovery, context actions, and expand/collapse.
 - B31/B14 — 2026-08-19/21, 7f6e218 and 226e61a: linked-worktree grouping and existing-worktree picker.
