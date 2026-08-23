@@ -806,8 +806,19 @@ describe('transcript search (B43 increment 3)', () => {
       requestId: 'r1',
       phase: 'pending',
       scope: 'all',
+      fields: {},
       maxHitsPerSession: 5,
     });
+  });
+
+  it('startSearch (B43 increment 5) carries the field toggles the request was sent with', () => {
+    const search = startSearch({
+      query: 'rpc',
+      requestId: 'r1',
+      scope: 'all',
+      fields: { toolOutputs: true, thinking: false },
+    });
+    expect(search.fields).toEqual({ toolOutputs: true, thinking: false });
   });
 
   it('applySearchMessage drops an answer for a request no longer being waited on', () => {

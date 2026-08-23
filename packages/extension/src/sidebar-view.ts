@@ -12,6 +12,7 @@ import {
   SESSION_SCOPES,
   type SessionScope,
   type SidebarHostMessage,
+  type SidebarSearchFields,
   type SidebarSearchScope,
   type SidebarSearchStats,
   type SidebarViewMessage,
@@ -111,6 +112,7 @@ export interface SidebarHandlers {
   searchTranscripts: (params: {
     query: string;
     scope?: SidebarSearchScope;
+    fields?: SidebarSearchFields;
     maxHits: number;
     maxHitsPerSession: number;
   }) => Promise<{ hits: SearchHit[]; stats: SidebarSearchStats }>;
@@ -348,6 +350,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     requestId: string;
     query: string;
     scope?: SidebarSearchScope;
+    fields?: SidebarSearchFields;
     maxHits: number;
     maxHitsPerSession: number;
   }): Promise<void> {
@@ -356,10 +359,12 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
       const params: {
         query: string;
         scope?: SidebarSearchScope;
+        fields?: SidebarSearchFields;
         maxHits: number;
         maxHitsPerSession: number;
       } = { query, maxHits: message.maxHits, maxHitsPerSession: message.maxHitsPerSession };
       if (message.scope !== undefined) params.scope = message.scope;
+      if (message.fields !== undefined) params.fields = message.fields;
       const { hits, stats } = await this.handlers.searchTranscripts(params);
       this.post({ type: 'searchResults', requestId, query, hits, stats });
     } catch (error) {

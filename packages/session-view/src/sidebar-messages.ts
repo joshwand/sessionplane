@@ -20,6 +20,24 @@ export interface SidebarSearchScope {
 }
 
 /**
+ * Which fields a transcript search widens beyond the defaults, as the results
+ * header's toggles set them (B43 increment 5). Mirrors `sessions.search`'s own
+ * `fields` param one-for-one — a key left out means the daemon's own default
+ * for it (tool output off, thinking on) — which is the whole of what this type
+ * is for: the view has nothing of its own to add to the RPC's shape.
+ *
+ * `toolInputs` and `subagents` are on the RPC but not here: tool inputs stay
+ * on with no control offered, and subagents are refused by the daemon (see
+ * `SearchParamsError` in `packages/daemon/src/search.ts`), so a toggle for
+ * either would be a control with nothing to change or nothing but an error
+ * behind it.
+ */
+export interface SidebarSearchFields {
+  toolOutputs?: boolean;
+  thinking?: boolean;
+}
+
+/**
  * What the daemon says about how much of the store an answer covers. Copied
  * from the RPC's result rather than re-derived, and carried across the bridge
  * unrounded: the footer the view draws from it is the only place a user learns
@@ -171,6 +189,7 @@ export type SidebarViewMessage =
       requestId: string;
       query: string;
       scope?: SidebarSearchScope;
+      fields?: SidebarSearchFields;
       maxHits: number;
       maxHitsPerSession: number;
     };

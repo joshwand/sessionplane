@@ -135,6 +135,7 @@ describe('SidebarViewProvider', () => {
   let searchCalls: {
     query: string;
     scope?: { projectPath?: string; sessionIds?: string[]; since?: string };
+    fields?: { toolOutputs?: boolean; thinking?: boolean };
     maxHits: number;
     maxHitsPerSession: number;
   }[];
@@ -746,6 +747,39 @@ describe('SidebarViewProvider', () => {
       await flush();
 
       expect(searchCalls[0]).not.toHaveProperty('scope');
+    });
+
+    it('forwards the field toggles (B43 increment 5) to the handler unchanged', async () => {
+      const p = provider();
+      const fake = fakeView();
+      p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+      fake.send({
+        type: 'searchTranscripts',
+        requestId: 'r1',
+        query: 'rpc',
+        fields: { toolOutputs: true, thinking: false },
+        maxHits: 200,
+        maxHitsPerSession: 5,
+      });
+      await flush();
+
+      expect(searchCalls[0]).toMatchObject({ fields: { toolOutputs: true, thinking: false } });
+    });
+
+    it('sends no fields key at all when the request carried none', async () => {
+      const p = provider();
+      const fake = fakeView();
+      p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+      fake.send({
+        type: 'searchTranscripts',
+        requestId: 'r1',
+        query: 'rpc',
+        maxHits: 200,
+        maxHitsPerSession: 5,
+      });
+      await flush();
+
+      expect(searchCalls[0]).not.toHaveProperty('fields');
     });
 
     it('posts searchFailed, not a thrown error, when the handler rejects', async () => {
