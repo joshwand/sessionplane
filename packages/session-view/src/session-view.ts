@@ -464,14 +464,22 @@ function startOfLocalWeek(localMidnight: Date): Date {
 
 /**
  * Which time bucket a session's last activity falls into, keyed off local
- * calendar boundaries — the same notion of "day" `isTodaySession` uses, so a
- * session that scope's Today chip counts is also the one this buckets as
- * Today.
+ * calendar boundaries — the same notion of "day" `isTodaySession` uses for
+ * sessions whose activity day is not later than today.
  *
- * A session with no parseable `lastActivityAt`, or one timestamped in the
- * future (clock skew between the machine that wrote it and the one reading
- * it), falls back to Older: there is nothing to place it more precisely by,
- * and Older is the bucket that already means "no stronger claim than this".
+ * A session with no parseable `lastActivityAt` falls back to Older: there is
+ * nothing to place it more precisely by, and Older is the bucket that
+ * already means "no stronger claim than this".
+ *
+ * A session timestamped in the future (clock skew between the machine that
+ * wrote it and the one reading it) is placed in Today rather than Older.
+ * Every session has to land in some bucket, and a future timestamp is still
+ * the most recently active thing in the list, so burying it in Older would
+ * hide it below sessions that are actually less recent. This is a deliberate
+ * divergence from `isTodaySession` / `isSameDay`, which answer a narrower
+ * question — "did this happen today" — and exclude a future day from that
+ * scope; the bucket instead has to place every session somewhere and puts
+ * the future alongside the newest.
  */
 export function sessionTimeBucket(session: Session, now: number): TimeBucketId {
   const then = Date.parse(session.lastActivityAt);
