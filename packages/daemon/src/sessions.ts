@@ -109,7 +109,7 @@ export class SessionService {
       return this.scanInFlight.promise;
     }
     const generation = this.scanGeneration;
-    const promise = this.performScan();
+    const promise = this.performScan(generation);
     this.scanInFlight = { generation, promise };
     try {
       return await promise;
@@ -118,10 +118,23 @@ export class SessionService {
     }
   }
 
-  private async performScan(): Promise<SessionMeta[]> {
+  private async performScan(generation: number): Promise<SessionMeta[]> {
     const scan = await this.store.scanAllSessions();
     if (!scan.complete) return this.serveIncompleteScan(scan.sessions);
     const sessions = scan.sessions;
+    // Adversarial review (B25): the generation check above only stops a NEW
+    // caller from coalescing into a scan invalidate() has since moved past —
+    // it does not stop that scan's own completion from landing. Without this
+    // guard a scan started before an invalidate() (the daemon issues one on
+    // every runner status event) would still stamp this.cache, knownSessionIds
+    // and lastGoodSessions with its pre-invalidate answer once it finishes,
+    // handing every reader for the next TTL exactly the stale data invalidate()
+    // existed to flush — and in the reverse landing order, stomping a fresher
+    // scan's results, which can resurrect a session that scan had already
+    // diffed as removed. The sessions this (superseded) scan found are still
+    // a correct answer for whoever is awaiting this promise, so only the
+    // shared, cross-caller state is skipped.
+    if (generation !== this.scanGeneration) return sessions;
     // A full scan is also the only moment we know which sessions still exist,
     // so it is where the last-tool map sheds sessions whose transcript is
     // gone. toSession repopulates every survivor on the way out.

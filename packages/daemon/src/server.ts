@@ -634,6 +634,17 @@ export class DaemonServer {
     // requests; the observer's reason describes sessions driven elsewhere.
     if (!attached && external?.needs !== undefined) {
       decorated = { ...decorated, needs: external.needs };
+    } else if (attached && decorated.needs !== undefined) {
+      // Adversarial review (B25): knownSession() can now hand this function a
+      // previously-published record instead of a fresh disk read, and a disk
+      // read never carries `needs` — only an external observation does. A
+      // record published while externally observed can therefore arrive here
+      // still carrying that `needs`, and without this clause a runner
+      // reattaching to the same session would keep re-broadcasting someone
+      // else's stale blocked-on reason through every status flap, including
+      // 'running'.
+      decorated = { ...decorated };
+      delete decorated.needs;
     }
     const result = this.overlay(decorated);
     this.remember(result);

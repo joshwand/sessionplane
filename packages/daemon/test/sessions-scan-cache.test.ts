@@ -14,7 +14,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionService } from '../src/sessions.js';
 import type { DaemonEnv } from '../src/env.js';
-import type { StoreScan } from '@vsagent/transcript';
+import type { SessionMeta, StoreScan } from '@vsagent/transcript';
 
 const root = mkdtempSync(join(tmpdir(), 'vsagent-scan-cache-'));
 const claudeDir = join(root, '.claude');
@@ -30,6 +30,18 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 afterEach(() => vi.restoreAllMocks());
 
 const EMPTY_SCAN: StoreScan = { sessions: [], complete: true };
+
+function fakeMeta(sessionId: string): SessionMeta {
+  return {
+    sessionId,
+    transcriptPath: `/fake/${sessionId}.jsonl`,
+    cwd: '/fake',
+    title: sessionId,
+    sizeBytes: 1,
+    mtimeMs: 1,
+    endedWithAssistant: true,
+  };
+}
 
 describe('SessionService store-scan cache', () => {
   it('coalesces concurrent readers into a single store scan', async () => {
@@ -97,8 +109,11 @@ describe('SessionService store-scan cache', () => {
         await new Promise<void>((resolve) => {
           releaseFirstScan = resolve;
         });
+        // Distinguishable from the post-invalidate scan below, so a later
+        // read can prove which one it actually answered from.
+        return { sessions: [fakeMeta('stale')], complete: true };
       }
-      return EMPTY_SCAN;
+      return { sessions: [fakeMeta('fresh')], complete: true };
     });
 
     // Reader A starts a scan and stalls mid-flight, as if it had raced ahead
@@ -112,10 +127,28 @@ describe('SessionService store-scan cache', () => {
     // reader A's already-running, now-stale scan.
     const readerB = service.listSessions();
 
+    // Reader B's own (post-invalidate) scan lands first; reader A's stale
+    // scan is released and lands second. This is the ordering that stomped
+    // the shared cache in review: a completion-side write with no generation
+    // check would let the stale scan overwrite what reader B just found.
+    const resultB = await readerB;
     releaseFirstScan?.();
-    await Promise.all([readerA, readerB]);
+    const resultA = await readerA;
 
     expect(calls).toBe(2);
+    // Reader A still gets its own (stale) scan's honest answer — the guard
+    // only stops that scan's answer from being written back for everyone
+    // else, not from being a correct answer to the caller who asked for it.
+    expect(resultA.map((s) => s.sessionId)).toEqual(['stale']);
+    expect(resultB.map((s) => s.sessionId)).toEqual(['fresh']);
+
+    // The late-landing stale scan must not have overwritten the cache with
+    // pre-invalidate data: a third reader arriving well within the TTL has
+    // to see the fresh answer, not get the stale one served back to it.
+    const resultC = await service.listSessions();
+    expect(calls).toBe(2);
+    expect(resultC.map((s) => s.sessionId)).toEqual(['fresh']);
+
     service.diffStats.dispose();
   });
 });
