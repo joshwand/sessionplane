@@ -634,6 +634,17 @@ export class DaemonServer {
     // requests; the observer's reason describes sessions driven elsewhere.
     if (!attached && external?.needs !== undefined) {
       decorated = { ...decorated, needs: external.needs };
+    } else if (attached && decorated.needs !== undefined) {
+      // Adversarial review (B25): knownSession() can now hand this function a
+      // previously-published record instead of a fresh disk read, and a disk
+      // read never carries `needs` — only an external observation does. A
+      // record published while externally observed can therefore arrive here
+      // still carrying that `needs`, and without this clause a runner
+      // reattaching to the same session would keep re-broadcasting someone
+      // else's stale blocked-on reason through every status flap, including
+      // 'running'.
+      decorated = { ...decorated };
+      delete decorated.needs;
     }
     const result = this.overlay(decorated);
     this.remember(result);
@@ -734,6 +745,12 @@ export class DaemonServer {
   }
 
   private async decoratedSession(sessionId: string): Promise<Session | undefined> {
+    // Deliberately findSessionAnywhere, not knownSession: this path re-derives
+    // status from the disk-recorded cold state (done/unknown) and the sidecar
+    // promotion decorate() layers on top of it, which is exactly what has to
+    // demote a sidecar-promoted 'running' back down once the subagent goes
+    // quiet. Answering from lastPublished here would feed the previous
+    // 'running' back in forever, since nothing else ever revisits it.
     const session = await this.findSessionAnywhere(sessionId);
     if (session === undefined) return undefined;
     await this.coldTasks.revalidate(session.sessionId, session.transcriptPath);
@@ -2030,6 +2047,41 @@ export class DaemonServer {
     return this.created.get(sessionId);
   }
 
+  /**
+   * The base record a driver-reported status broadcast decorates. B25's fix:
+   * while a runner is attached, its status flaps (starting/running/idle/
+   * needs-input, ...) are the hot repeated path — the one `sessions.send` to
+   * 'running' latency was measured against — and every one of them replaces
+   * `decorated.status` outright via decorate()'s statusOverride, so the base
+   * record's own status is never consulted; only its cold fields (title,
+   * diffStat, ...) ride along, and those are fine to answer from the last
+   * published record instead of a fresh store enumeration.
+   *
+   * The moment the runner detaches (status 'exited' or 'error', which delete
+   * it from `this.runners` before this runs) is different: decorate() falls
+   * back to the base record's own `liveness` field when nothing live is
+   * attached, and the last published record's liveness was 'attached' while
+   * the runner was live. Answering that from lastPublished would broadcast a
+   * detached session still marked 'attached' forever, since nothing else
+   * revisits it — so detachment always takes the fresh disk read, which
+   * toSession() always stamps 'cold'. This is a one-time cost per session
+   * lifecycle, not a repeated one, so it does not reintroduce the stampede.
+   *
+   * Either branch falls through to findSessionAnywhere for a session this
+   * daemon has never published (including a genuinely new one), so
+   * first-visibility latency is unaffected.
+   *
+   * The trade-off: a known, still-attached session's cold fields (title,
+   * diffStat baseline, gitBranch, turn counts, ...) can go stale for as long
+   * as status flaps alone keep arriving, until something else re-reads the
+   * store for it — a client's sessions.list, a reconnect, or the session's
+   * own diffStat callback.
+   */
+  private async knownSession(sessionId: string): Promise<Session | undefined> {
+    if (!this.runners.has(sessionId)) return this.findSessionAnywhere(sessionId);
+    return this.lastPublished.get(sessionId) ?? (await this.findSessionAnywhere(sessionId));
+  }
+
   private async attach(
     sessionId: string,
     start: RunnerStartOptions,
@@ -2201,10 +2253,13 @@ export class DaemonServer {
   }
 
   private async broadcastSessionStatus(sessionId: string, status: SessionStatus): Promise<void> {
-    // findSessionAnywhere, not findSession: a session created here has no
+    // knownSession, not findSession: a session created here has no
     // transcript until its first turn lands, and a status broadcast that
     // silently dropped it would leave the row frozen at its create-time text.
-    const base = await this.findSessionAnywhere(sessionId);
+    // knownSession answers from the last published record when there is one,
+    // which is the common case for a runner status flap (B25) — see its doc
+    // comment for the freshness trade-off.
+    const base = await this.knownSession(sessionId);
     if (base === undefined) return;
     this.publish(this.decorate(base, status));
   }
