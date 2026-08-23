@@ -35,6 +35,7 @@ import {
   sessionTaskRows,
   taskKindBadge,
   type SessionScope,
+  type SidebarSearchFields,
   type SidebarSearchScope,
   type SidebarSearchStats,
 } from '@vsagent/session-view';
@@ -1137,6 +1138,15 @@ export const SEARCH_MAX_HITS = 200;
 export const SEARCH_MAX_HITS_PER_SESSION = 5;
 
 /**
+ * What the two results-header toggles start on, matching the daemon's own
+ * defaults (`DEFAULT_SEARCH_FIELDS` in `@vsagent/transcript`): tool output is
+ * most of the store's bytes and its noise, so it starts off; thinking is a
+ * cheap field that is often the thing half-remembered, so it starts on.
+ */
+export const DEFAULT_SEARCH_TOOL_OUTPUTS = false;
+export const DEFAULT_SEARCH_THINKING = true;
+
+/**
  * The transcript search the list is standing in for.
  *
  * A search is one request at a time. Asking again — a new query, or the same
@@ -1154,6 +1164,14 @@ export interface SidebarSearch {
   phase: 'pending' | 'results' | 'error';
   /** Which chip the search ran under, so a chip change is a new search. */
   scope: SessionScope;
+  /**
+   * The field toggles the request carried (B43 increment 5). A toggle press
+   * while results are on screen re-runs the search the same way a chip press
+   * does, so this is what the results header's controls read to draw their
+   * own pressed state — the toggles answer for what a shown answer was
+   * actually searched with, not for whatever the controls have moved to since.
+   */
+  fields: SidebarSearchFields;
   /** The per-session cap the request carried. See SEARCH_MAX_HITS_PER_SESSION. */
   maxHitsPerSession: number;
   /** Present exactly in the 'results' phase. */
@@ -1173,6 +1191,7 @@ export function startSearch(options: {
   query: string;
   requestId: string;
   scope: SessionScope;
+  fields?: SidebarSearchFields;
   maxHitsPerSession?: number;
 }): SidebarSearch {
   return {
@@ -1180,6 +1199,7 @@ export function startSearch(options: {
     requestId: options.requestId,
     phase: 'pending',
     scope: options.scope,
+    fields: options.fields ?? {},
     maxHitsPerSession: options.maxHitsPerSession ?? SEARCH_MAX_HITS_PER_SESSION,
   };
 }

@@ -19,8 +19,12 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 
+import type { SidebarSearchFields } from '@vsagent/session-view';
+
 import { onSidebarHostMessage, sidebarVscodeApi, type SidebarViewMessage } from './bridge.js';
 import {
+  DEFAULT_SEARCH_THINKING,
+  DEFAULT_SEARCH_TOOL_OUTPUTS,
   SEARCH_MAX_HITS,
   SEARCH_MAX_HITS_PER_SESSION,
   allExpanded,
@@ -265,6 +269,18 @@ export function Sidebar(): JSX.Element {
    * what the host pushes.
    */
   const [search, setSearch] = useState<SidebarSearch | undefined>(undefined);
+  /**
+   * The results header's own toggles (B43 increment 5): whether tool output
+   * and thinking blocks are searched. View-only state, like `query` above —
+   * nothing here rides in workspaceState, because a toggle is a property of
+   * one search, not of the workspace, and the query text next to it is not
+   * persisted either. Defaults match the daemon's own — see
+   * `DEFAULT_SEARCH_TOOL_OUTPUTS`/`DEFAULT_SEARCH_THINKING`.
+   */
+  const [searchFields, setSearchFields] = useState<Required<SidebarSearchFields>>({
+    toolOutputs: DEFAULT_SEARCH_TOOL_OUTPUTS,
+    thinking: DEFAULT_SEARCH_THINKING,
+  });
   /**
    * Numbers each search request. The answer carries the id back, and an answer
    * that is not the one being waited on is dropped: a slow search for a query
@@ -635,17 +651,18 @@ export function Sidebar(): JSX.Element {
    * id, and the older answer is dropped when it arrives.
    */
   const runSearch = useCallback(
-    (text: string, scope: ScopeChip['scope']): void => {
+    (text: string, scope: ScopeChip['scope'], fields: SidebarSearchFields): void => {
       if (!canSearch(text)) return;
       searchSeq.current += 1;
       const requestId = `search-${searchSeq.current}`;
-      const next = startSearch({ query: text, requestId, scope });
+      const next = startSearch({ query: text, requestId, scope, fields });
       setSearch(next);
       const resolved = searchScope(state, scope, Date.now());
       const message: SidebarViewMessage = {
         type: 'searchTranscripts',
         requestId,
         query: next.query,
+        fields,
         maxHits: SEARCH_MAX_HITS,
         maxHitsPerSession: SEARCH_MAX_HITS_PER_SESSION,
       };
@@ -667,9 +684,24 @@ export function Sidebar(): JSX.Element {
       sidebarVscodeApi().postMessage({ type: 'setScope', scope });
       // In results mode the chips mean "where to search", so a press is a new
       // search rather than a filter over the answer already on screen.
-      if (search !== undefined) runSearch(search.query, scope);
+      if (search !== undefined) runSearch(search.query, scope, searchFields);
     },
-    [runSearch, search],
+    [runSearch, search, searchFields],
+  );
+
+  /**
+   * Flip one results-header toggle. Live state moves at once so the control
+   * never lags the press; a search already on screen is re-run the same way a
+   * scope-chip press re-runs it, under the scope that search was already
+   * using — the toggle changes what is searched, not where.
+   */
+  const toggleSearchField = useCallback(
+    (field: keyof SidebarSearchFields): void => {
+      const next = { ...searchFields, [field]: !searchFields[field] };
+      setSearchFields(next);
+      if (search !== undefined) runSearch(search.query, search.scope, next);
+    },
+    [runSearch, search, searchFields],
   );
 
   /**
@@ -924,13 +956,20 @@ export function Sidebar(): JSX.Element {
         inputRef={searchInput}
         onQueryChange={changeQuery}
         onEscape={escape}
-        onRunSearch={() => runSearch(query, state.scope)}
+        onRunSearch={() => runSearch(query, state.scope, searchFields)}
         onOpenSearch={openSearch}
         onChooseScope={chooseScope}
         expanded={expandedSomewhere}
         canToggleAll={treeRows.length > 0}
         onToggleAll={toggleAll}
       />
+      {/* The results header's own toggles (B43 increment 5): what a
+          transcript search widens beyond title, prompt, assistant text and
+          tool inputs. Shown only in results mode — a toggle over a request
+          that has not been made yet has nothing to widen. */}
+      {search === undefined ? null : (
+        <SearchFieldToggles fields={searchFields} onToggle={toggleSearchField} />
+      )}
       {/* The empty state and the "nothing matched" note sit outside the tree.
           They are not rows — a tree item they are not, and a role="none" list
           item inside a role="tree" is content an assistive technology may drop
@@ -1052,7 +1091,7 @@ export function Sidebar(): JSX.Element {
         <button
           type="button"
           className="sidebar-search-run"
-          onClick={() => runSearch(query, state.scope)}
+          onClick={() => runSearch(query, state.scope, searchFields)}
         >
           <span className="sidebar-search-glyph" aria-hidden="true">
             {SEARCH_GLYPH}
@@ -1202,6 +1241,51 @@ function SidebarHeader({
           </button>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/** One toggle's key and its label. Defaults live with the initial state above. */
+const SEARCH_FIELD_TOGGLES: readonly { field: keyof SidebarSearchFields; label: string }[] = [
+  { field: 'thinking', label: 'Thinking' },
+  { field: 'toolOutputs', label: 'Tool output' },
+];
+
+const SEARCH_FIELDS_GROUP_LABEL = 'Search fields';
+
+/**
+ * The results header's field toggles (B43 increment 5): whether tool output
+ * and thinking blocks are widened into the search alongside the defaults
+ * (title, prompt text, assistant text, tool inputs). A press re-runs the
+ * search in place through `onToggle`, the same way a scope-chip press does.
+ *
+ * Drawn as pressed buttons rather than checkboxes, matching the scope chips
+ * right above them — the two rows are both "what this search covers" and
+ * read as one vocabulary rather than two.
+ */
+function SearchFieldToggles({
+  fields,
+  onToggle,
+}: {
+  fields: Required<SidebarSearchFields>;
+  onToggle: (field: keyof SidebarSearchFields) => void;
+}): JSX.Element {
+  return (
+    <div className="sidebar-search-fields" role="group" aria-label={SEARCH_FIELDS_GROUP_LABEL}>
+      {SEARCH_FIELD_TOGGLES.map(({ field, label }) => {
+        const on = fields[field];
+        return (
+          <button
+            key={field}
+            type="button"
+            className={`sidebar-chip sidebar-search-field${on ? ' is-selected' : ''}`}
+            aria-pressed={on}
+            onClick={() => onToggle(field)}
+          >
+            {label}
+          </button>
+        );
+      })}
     </div>
   );
 }
