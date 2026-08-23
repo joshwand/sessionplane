@@ -69,7 +69,7 @@ No decided cross-lane order: B25, B22, B26/DP2, B36–B37, and the M3 substrate.
 - B4/B6. Historical subagent rows and navigation were built by DP1-c; Alex’s observed-live-subagent acceptance check remains. A settled sidecar is necessarily read-only.
 - B5. bug: noticeable lag from Enter to the composer message appearing in the transcript. No local echo; measure the round trip before choosing a fix. Do not simply lower the machine-wide watcher polling default; an optimistic echo must coexist with the queue state machine and virtualized height measurement.
 - B8. enh: when a worktree session gains its real title, consider renaming its directory and branch. Needs decisions for collisions, pushed branches, and open editor/terminal paths.
-- B30. bug: sidebar status when a session has running subagents. Expected addressed by the live-sidecar promotion; validate with B47 before further work.
+- B30. bug: sidebar status when a session has running subagents. It was NOT addressed by the live-sidecar promotion.
 
 ## M3
 
