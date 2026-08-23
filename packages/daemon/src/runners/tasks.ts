@@ -440,6 +440,14 @@ export class TaskTracker {
     return this.tasks.get(taskId)?.state === 'running';
   }
 
+  /** True when any tracked task is still running, regardless of id. */
+  hasRunningTasks(): boolean {
+    for (const task of this.tasks.values()) {
+      if (task.state === 'running') return true;
+    }
+    return false;
+  }
+
   has(taskId: string): boolean {
     return this.tasks.has(taskId);
   }
