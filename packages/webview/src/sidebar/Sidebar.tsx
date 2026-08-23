@@ -21,26 +21,37 @@ import {
 
 import { onSidebarHostMessage, sidebarVscodeApi, type SidebarViewMessage } from './bridge.js';
 import {
+  SEARCH_MAX_HITS,
+  SEARCH_MAX_HITS_PER_SESSION,
   allExpanded,
   ancestorRowIds,
   anyRowExpanded,
+  applySearchMessage,
   applySidebarMessage,
   branchChipName,
   branchChipTitle,
+  canSearch,
   initialSidebarState,
   expansionKey,
+  isSearchFooterRow,
   isTreeRow,
   rowExpanded,
   rowIdentity,
   scopeChips,
+  searchPromptLabel,
+  searchScope,
   sidebarRows,
+  startSearch,
   treeRowMeta,
   type GroupExpansion,
   type ScopeChip,
   type SessionActivityLine,
   type SidebarGroupRow,
+  type SidebarHitRow,
+  type SidebarHitSessionRow,
   type SidebarMessageRow,
   type SidebarRow,
+  type SidebarSearch,
   type SidebarSessionRow,
   type SidebarTaskRow,
   type SidebarTreeRow,
@@ -187,6 +198,20 @@ export const STOP_ERROR_TTL_MS = 10_000;
 const SHOW_TASKS_LABEL = 'Show tasks';
 const HIDE_TASKS_LABEL = 'Hide tasks';
 
+/** Names for the results-group twisty, which hides one session's snippets. */
+const SHOW_MATCHES_LABEL = 'Show matches';
+const HIDE_MATCHES_LABEL = 'Hide matches';
+
+/**
+ * The mark in front of the footer's truncation note.
+ *
+ * The note has to be legible as a warning without relying on the colour it is
+ * drawn in, for the same reason the running spinner is a shape rather than a
+ * pulse. It is aria-hidden: the sentence beside it says the same thing in
+ * words, which is what a reader gets.
+ */
+const TRUNCATED_GLYPH = '⚠';
+
 /**
  * How long a queued focus restore stays armed.
  *
@@ -233,6 +258,20 @@ export function Sidebar(): JSX.Element {
   const [now, setNow] = useState(() => Date.now());
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  /**
+   * The transcript search the list is standing in for, or undefined for the
+   * normal list. It lives here rather than in the reducer for the same reason
+   * the query does: it is the view's own state, and the reducer answers for
+   * what the host pushes.
+   */
+  const [search, setSearch] = useState<SidebarSearch | undefined>(undefined);
+  /**
+   * Numbers each search request. The answer carries the id back, and an answer
+   * that is not the one being waited on is dropped: a slow search for a query
+   * the user has moved past would otherwise land on top of a fast one and be
+   * indistinguishable from the right answer.
+   */
+  const searchSeq = useRef(0);
   /** Which row holds the tree's single tab stop (the roving tabindex). */
   const [activeRowId, setActiveRowId] = useState<string | undefined>(undefined);
   /**
@@ -288,7 +327,13 @@ export function Sidebar(): JSX.Element {
     pendingFocus.current = undefined;
     searchReturn.current = focusedRow.current;
     setSearchOpen(true);
-    if (seed !== undefined) setQuery(seed);
+    if (seed !== undefined) {
+      setQuery(seed);
+      // Typing is the local title filter, always. Results on screen belong to
+      // whatever was searched for before this keystroke, so they go rather than
+      // standing under a box that no longer says what they answer.
+      setSearch(undefined);
+    }
     // The field is mounted by the render this schedules, so the focus waits
     // for it rather than reaching for an element that is not there yet.
     queueMicrotask(() => {
@@ -309,6 +354,11 @@ export function Sidebar(): JSX.Element {
       // was hidden.
       setNow(Date.now());
       dispatch(message);
+      // An answer to a transcript search folds into the search state, which is
+      // where the requestId a stale answer is dropped on is held.
+      if (message.type === 'searchResults' || message.type === 'searchFailed') {
+        setSearch((current) => applySearchMessage(current, message));
+      }
       if (message.type === 'focusSearch') openSearch();
       else if (message.type === 'taskStopFailed') {
         // The ask has been answered, so the control goes back to the user now
@@ -348,11 +398,12 @@ export function Sidebar(): JSX.Element {
   }, []);
 
   const rows = useMemo(
-    () => sidebarRows({ ...state, query }, now, expansion),
-    [state, query, now, expansion],
+    () => sidebarRows({ ...state, query, search }, now, expansion),
+    [state, query, search, now, expansion],
   );
   const treeRows = useMemo(() => rows.filter(isTreeRow), [rows]);
   const messages = useMemo(() => rows.filter(isMessageRow), [rows]);
+  const footer = useMemo(() => rows.find(isSearchFooterRow), [rows]);
   const meta = useMemo(() => treeRowMeta(rows), [rows]);
   const chips = useMemo(() => scopeChips(state, now), [state, now]);
 
@@ -552,16 +603,61 @@ export function Sidebar(): JSX.Element {
     // Merged over what is held for the same reason: a group outside the current
     // scope has no row anywhere, and a press that cannot see it must not reset
     // it either.
-    const everyRow = sidebarRows({ ...state, query: '' }, now, expansion);
+    const everyRow = sidebarRows({ ...state, query: '', search }, now, expansion);
     const written = allExpanded(everyRow, state.sessions, !expandedSomewhere);
     setExpansion((current) => new Map([...current, ...written]));
-  }, [expandedSomewhere, expansion, now, state]);
+  }, [expandedSomewhere, expansion, now, search, state]);
 
-  const chooseScope = useCallback((scope: ScopeChip['scope']): void => {
-    // The host owns the scope: it persists it and pushes it back, and the
-    // state only changes when it does.
-    sidebarVscodeApi().postMessage({ type: 'setScope', scope });
+  /**
+   * Run one transcript search, through the host, which is the only side that
+   * can speak `sessions.search`.
+   *
+   * The scope is resolved here rather than sent as a chip name: the chip is a
+   * rule about the session list this view is holding, and the RPC takes the
+   * sessions that rule selects. The chosen scope is passed in rather than read
+   * off the state, because a chip press re-runs the search before the host has
+   * echoed the new scope back.
+   *
+   * Whatever was in flight is superseded: the state moves to the new request's
+   * id, and the older answer is dropped when it arrives.
+   */
+  const runSearch = useCallback(
+    (text: string, scope: ScopeChip['scope']): void => {
+      if (!canSearch(text)) return;
+      searchSeq.current += 1;
+      const requestId = `search-${searchSeq.current}`;
+      const next = startSearch({ query: text, requestId, scope });
+      setSearch(next);
+      const resolved = searchScope(state, scope, Date.now());
+      const message: SidebarViewMessage = {
+        type: 'searchTranscripts',
+        requestId,
+        query: next.query,
+        maxHits: SEARCH_MAX_HITS,
+        maxHitsPerSession: SEARCH_MAX_HITS_PER_SESSION,
+      };
+      if (resolved !== undefined) message.scope = resolved;
+      sidebarVscodeApi().postMessage(message);
+    },
+    [state],
+  );
+
+  /** Leave results mode for the list, keeping the box's text and its filter. */
+  const clearSearch = useCallback((): void => {
+    setSearch(undefined);
   }, []);
+
+  const chooseScope = useCallback(
+    (scope: ScopeChip['scope']): void => {
+      // The host owns the scope: it persists it and pushes it back, and the
+      // state only changes when it does.
+      sidebarVscodeApi().postMessage({ type: 'setScope', scope });
+      // In results mode the chips mean "where to search", so a press is a new
+      // search rather than a filter over the answer already on screen.
+      if (search !== undefined) runSearch(search.query, scope);
+    },
+    [runSearch, search],
+  );
 
   /**
    * What Enter does on a row. A group row opens or closes, a session row opens
@@ -664,7 +760,36 @@ export function Sidebar(): JSX.Element {
     pendingFocus.current = { rowId: target, armedAt: Date.now() };
     setSearchOpen(false);
     setQuery('');
+    // The field going away takes the results with it: they answer a query the
+    // box no longer holds, and leaving them up would put a transcript search
+    // under a list that has gone back to showing everything.
+    setSearch(undefined);
   }, [focusedElementRow]);
+
+  /**
+   * What Escape does, from the field or from the rows: results mode goes back
+   * to the list first, and only then does a second press dismiss the search
+   * itself. The two are different retreats — one drops the transcript search,
+   * the other drops the box and its filter — and collapsing them into one
+   * press would take the query away from a user who only wanted the list back.
+   */
+  const escape = useCallback((): void => {
+    if (search !== undefined) {
+      clearSearch();
+      return;
+    }
+    closeSearch();
+  }, [clearSearch, closeSearch, search]);
+
+  /**
+   * The box's text changed. Typing is the instant local title filter and
+   * nothing else, so any results on screen — which answer an earlier query —
+   * step aside for it.
+   */
+  const changeQuery = useCallback((text: string): void => {
+    setQuery(text);
+    setSearch(undefined);
+  }, []);
 
   const onTreeKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLElement>): void => {
@@ -737,9 +862,9 @@ export function Sidebar(): JSX.Element {
           activate(row);
           return;
         case 'Escape':
-          if (searchOpen) {
+          if (searchOpen || search !== undefined) {
             event.preventDefault();
-            closeSearch();
+            escape();
           }
           return;
         default:
@@ -755,13 +880,14 @@ export function Sidebar(): JSX.Element {
     },
     [
       activate,
-      closeSearch,
+      escape,
       focusRow,
       focusedElementRow,
       focusedRowId,
       meta,
       openSearch,
       query,
+      search,
       searchOpen,
       setRowExpanded,
       stopTask,
@@ -782,8 +908,9 @@ export function Sidebar(): JSX.Element {
         query={query}
         searchOpen={searchOpen}
         inputRef={searchInput}
-        onQueryChange={setQuery}
-        onCloseSearch={closeSearch}
+        onQueryChange={changeQuery}
+        onEscape={escape}
+        onRunSearch={() => runSearch(query, state.scope)}
         onOpenSearch={openSearch}
         onChooseScope={chooseScope}
         expanded={expandedSomewhere}
@@ -812,7 +939,10 @@ export function Sidebar(): JSX.Element {
           </div>
         )}
         {messages.map((message) => (
-          <div className="sidebar-message" key={message.id}>
+          <div
+            className={`sidebar-message${message.isError === true ? ' is-error' : ''}`}
+            key={message.id}
+          >
             <span className="sidebar-message-text">{message.text}</span>
             {message.hint === undefined ? null : (
               <span className="sidebar-message-hint">{message.hint}</span>
@@ -822,7 +952,7 @@ export function Sidebar(): JSX.Element {
       </div>
       <ul className="sidebar-rows" role="tree" aria-label={TREE_LABEL} onKeyDown={onTreeKeyDown}>
         {renderItems(treeRows).map((item) => {
-          if (item.kind === 'sessions') {
+          if (item.kind === 'body') {
             return (
               <li className="sidebar-session-block" key={item.id} role="none">
                 <ul className="sidebar-rows" role="none">
@@ -836,6 +966,16 @@ export function Sidebar(): JSX.Element {
                           stopping={stopPending.has(row.taskId)}
                           onOpen={openTask}
                           onStop={stopTask}
+                          onRef={registerRow}
+                          onFocusRow={onRowFocus}
+                          onBlurRow={onRowBlur}
+                        />
+                      ) : row.kind === 'hit' ? (
+                        <HitRow
+                          row={row}
+                          meta={meta.get(row.id)}
+                          focused={row.id === focusedRowId}
+                          onOpen={open}
                           onRef={registerRow}
                           onFocusRow={onRowFocus}
                           onBlurRow={onRowBlur}
@@ -862,19 +1002,67 @@ export function Sidebar(): JSX.Element {
           }
           return (
             <li key={item.row.id} role="none">
-              <GroupRow
-                row={item.row}
-                meta={meta.get(item.row.id)}
-                focused={item.row.id === focusedRowId}
-                onToggle={toggle}
-                onRef={registerRow}
-                onFocusRow={onRowFocus}
-                onBlurRow={onRowBlur}
-              />
+              {item.row.kind === 'hit-session' ? (
+                <HitSessionRow
+                  row={item.row}
+                  meta={meta.get(item.row.id)}
+                  selected={item.row.sessionId === selectedSessionId}
+                  focused={item.row.id === focusedRowId}
+                  onOpen={open}
+                  onToggle={toggle}
+                  onRef={registerRow}
+                  onFocusRow={onRowFocus}
+                  onBlurRow={onRowBlur}
+                />
+              ) : (
+                <GroupRow
+                  row={item.row}
+                  meta={meta.get(item.row.id)}
+                  focused={item.row.id === focusedRowId}
+                  onToggle={toggle}
+                  onRef={registerRow}
+                  onFocusRow={onRowFocus}
+                  onBlurRow={onRowBlur}
+                />
+              )}
             </li>
           );
         })}
       </ul>
+      {/* The offer to go past the title filter and into the transcripts, under
+          the list it would replace — the design's "Search transcripts" row. It
+          is a button rather than a tree item: it is an action, not something in
+          the list, and putting it in the tree would give the arrow keys a row
+          that is not a session. Enter in the search field does the same thing. */}
+      {search === undefined && canSearch(query) ? (
+        <button
+          type="button"
+          className="sidebar-search-run"
+          onClick={() => runSearch(query, state.scope)}
+        >
+          <span className="sidebar-search-glyph" aria-hidden="true">
+            {SEARCH_GLYPH}
+          </span>
+          <span className="sidebar-search-run-text">{searchPromptLabel(query)}</span>
+        </button>
+      ) : null}
+      {/* The daemon's own stats, verbatim. Its own status region because it is
+          the answer to "did this search see everything", and a user who asked
+          again under a different scope has to hear the new numbers rather than
+          be left with the old ones on screen. */}
+      {footer === undefined ? null : (
+        <div className="sidebar-search-footer" role="status">
+          <span className="sidebar-search-stats">{footer.text}</span>
+          {footer.note === undefined ? null : (
+            <span className="sidebar-search-truncated">
+              <span className="sidebar-search-truncated-glyph" aria-hidden="true">
+                {TRUNCATED_GLYPH}
+              </span>
+              {footer.note}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -896,7 +1084,8 @@ function SidebarHeader({
   searchOpen,
   inputRef,
   onQueryChange,
-  onCloseSearch,
+  onEscape,
+  onRunSearch,
   onOpenSearch,
   onChooseScope,
   expanded,
@@ -908,7 +1097,10 @@ function SidebarHeader({
   searchOpen: boolean;
   inputRef: React.MutableRefObject<HTMLInputElement | null>;
   onQueryChange: (query: string) => void;
-  onCloseSearch: () => void;
+  /** Escape: results mode first, then the field itself. */
+  onEscape: () => void;
+  /** Enter: past the title filter and into the transcripts. */
+  onRunSearch: () => void;
   onOpenSearch: () => void;
   onChooseScope: (scope: ScopeChip['scope']) => void;
   /** True while anything in the list is open, which is which way the toggle goes. */
@@ -933,9 +1125,18 @@ function SidebarHeader({
             placeholder={SEARCH_PLACEHOLDER}
             onChange={(event) => onQueryChange(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== 'Escape') return;
-              event.preventDefault();
-              onCloseSearch();
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                onEscape();
+                return;
+              }
+              // Enter is what takes the query past the titles and into the
+              // transcripts. Typing alone never does: the local filter is
+              // free, and a scan of the store is not.
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                onRunSearch();
+              }
             }}
           />
         </div>
@@ -1000,19 +1201,22 @@ function SidebarHeader({
  * sessions sit in a padded band between the header above them and whatever
  * follows — and a flat list of rows has nothing for those rules to hang on.
  */
+type SidebarHeaderRow = SidebarGroupRow | SidebarHitSessionRow;
+type SidebarBodyRow = SidebarSessionRow | SidebarTaskRow | SidebarHitRow;
+
 type SidebarRenderItem =
-  | { kind: 'sessions'; id: string; rows: (SidebarSessionRow | SidebarTaskRow)[] }
-  | { kind: 'row'; row: SidebarGroupRow };
+  | { kind: 'body'; id: string; rows: SidebarBodyRow[] }
+  | { kind: 'row'; row: SidebarHeaderRow };
 
 function renderItems(rows: readonly SidebarTreeRow[]): SidebarRenderItem[] {
   const items: SidebarRenderItem[] = [];
   for (const row of rows) {
-    if (row.kind === 'group') {
+    if (row.kind === 'group' || row.kind === 'hit-session') {
       items.push({ kind: 'row', row });
       continue;
     }
     const last = items[items.length - 1];
-    if (last?.kind === 'sessions') last.rows.push(row);
+    if (last?.kind === 'body') last.rows.push(row);
     // A block is identified by the group whose sessions it holds, not by
     // whichever session happens to be at its head. A run breaks only at a group
     // row, so one group contributes one block and the id is unique; and an
@@ -1023,7 +1227,7 @@ function renderItems(rows: readonly SidebarTreeRow[]): SidebarRenderItem[] {
     // its own parent stands in should the rows ever arrive out of order.
     else {
       const blockId = row.kind === 'session' ? row.groupId : row.sessionRowId;
-      items.push({ kind: 'sessions', id: `block:${blockId}`, rows: [row] });
+      items.push({ kind: 'body', id: `block:${blockId}`, rows: [row] });
     }
   }
   return items;
@@ -1224,6 +1428,163 @@ function SessionRow({
               <bdi className="sidebar-activity-prose">{row.activity.text}</bdi>
             </span>
           </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * The head of one results group: a session that matched, over the records
+ * inside it that did.
+ *
+ * It is a `treeitem` at the root of results mode, and the snippet rows under it
+ * are its children — the same two-level shape the list has, which is why the
+ * arrow keys, the roving tabindex and type-to-search all keep working without
+ * knowing which mode they are in.
+ *
+ * It names itself from its own contents rather than carrying an aria-label. The
+ * only control inside it is the twisty, whose label already tracks the state
+ * beside it, so there is no name for it to hijack — and the cap note, which is
+ * the one thing on the row that says the group stops at a limit, is content
+ * that a spelled-out name could quietly drop.
+ */
+function HitSessionRow({
+  row,
+  meta,
+  selected,
+  focused,
+  onOpen,
+  onToggle,
+  onRef,
+  onFocusRow,
+  onBlurRow,
+}: {
+  row: SidebarHitSessionRow;
+  selected: boolean;
+  onOpen: (sessionId: string) => void;
+  onToggle: (row: SidebarTreeRow) => void;
+} & TreeItemProps): JSX.Element {
+  const twistyLabel = row.collapsed ? SHOW_MATCHES_LABEL : HIDE_MATCHES_LABEL;
+  return (
+    <div
+      ref={(element) => onRef(row.id, element)}
+      className={`sidebar-hit-session${selected ? ' is-selected' : ''}`}
+      data-session-id={row.sessionId}
+      role="treeitem"
+      tabIndex={focused ? 0 : -1}
+      aria-level={meta?.level}
+      aria-posinset={meta?.posinset}
+      aria-setsize={meta?.setsize}
+      aria-selected={selected}
+      aria-expanded={!row.collapsed}
+      title={row.tooltip}
+      onFocus={(event) => onFocusRow(row.id, event.currentTarget)}
+      onBlur={(event) => onBlurRow(row.id, event.currentTarget)}
+      onClick={() => onOpen(row.sessionId)}
+    >
+      <button
+        type="button"
+        className="sidebar-twisty"
+        tabIndex={-1}
+        aria-label={twistyLabel}
+        title={twistyLabel}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggle(row);
+        }}
+      >
+        {row.collapsed ? TWISTY_CLOSED : TWISTY_OPEN}
+      </button>
+      <span className="sidebar-hit-session-body">
+        <span className="sidebar-hit-session-line">
+          <span className="sidebar-hit-session-title">{row.title}</span>
+          {/* Counted from the rows drawn, so the number and the list under it
+              can never disagree. */}
+          <span className="sidebar-count-pill">{row.hitCount}</span>
+        </span>
+        {row.projectPath === '' ? null : (
+          <span className="sidebar-hit-session-path">{row.projectPath}</span>
+        )}
+        {/* Why the group stops where it does, when it stops at the request's
+            per-session limit rather than at the session's last match. It says
+            the limit and no more: the RPC caps without counting what it
+            dropped, so there is no honest number of hidden matches to give. */}
+        {row.capNote === undefined ? null : (
+          <span className="sidebar-hit-session-cap">{row.capNote}</span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * One matched record: which field it came from, how long ago, and the verbatim
+ * transcript text around the match with the match marked in it.
+ *
+ * Inside the tree, deliberately. The rows are navigable content in a two-level
+ * hierarchy, which is what a tree is; and the keyboard model this surface
+ * already has — the roving tabindex, the arrow keys, type-to-search — is built
+ * over `treeRows`, so a snippet row outside the tree would be a row the
+ * keyboard could not reach.
+ *
+ * Also named from its contents rather than by an aria-label. It holds no
+ * controls to be misnamed by, and an aria-label would flatten the `mark`
+ * elements out of the accessible name along with everything else they carry.
+ *
+ * The row leads to its session's chat. Scrolling to the record itself is
+ * increment 4; the row carries the uuid and the cursor that will address it,
+ * and asserts nothing about them in the meantime.
+ */
+function HitRow({
+  row,
+  meta,
+  focused,
+  onOpen,
+  onRef,
+  onFocusRow,
+  onBlurRow,
+}: {
+  row: SidebarHitRow;
+  onOpen: (sessionId: string) => void;
+} & TreeItemProps): JSX.Element {
+  return (
+    <div
+      ref={(element) => onRef(row.id, element)}
+      className="sidebar-hit"
+      data-field={row.field}
+      role="treeitem"
+      tabIndex={focused ? 0 : -1}
+      aria-level={meta?.level}
+      aria-posinset={meta?.posinset}
+      aria-setsize={meta?.setsize}
+      title={row.tooltip}
+      onFocus={(event) => onFocusRow(row.id, event.currentTarget)}
+      onBlur={(event) => onBlurRow(row.id, event.currentTarget)}
+      onClick={() => onOpen(row.sessionId)}
+    >
+      <span className="sidebar-hit-head">
+        {/* Which field matched, in words rather than as a colour: the snippet
+            below reads very differently depending on whether it is something
+            the user typed or something a tool printed. */}
+        <span className="sidebar-hit-field">{row.fieldLabel}</span>
+        {/* Absent rather than guessed at when the record carried no timestamp. */}
+        {row.time === '' ? null : <span className="sidebar-hit-time">{row.time}</span>}
+      </span>
+      {/* Verbatim transcript text. The matched runs are `mark` elements, which
+          carry the fact in the markup as well as in the paint — the stylesheet
+          adds weight and an underline on top, so the highlight survives a
+          reader who cannot see the colour and a display that cannot show it. */}
+      <span className="sidebar-hit-snippet">
+        {row.segments.map((segment, index) =>
+          segment.match ? (
+            <mark className="sidebar-hit-match" key={index}>
+              {segment.text}
+            </mark>
+          ) : (
+            <span key={index}>{segment.text}</span>
+          ),
         )}
       </span>
     </div>

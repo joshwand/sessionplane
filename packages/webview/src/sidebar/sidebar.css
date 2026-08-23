@@ -842,6 +842,220 @@ button.sidebar-twisty:hover {
   color: var(--va-text-faint);
 }
 
+/* --------------------------------------------------------------------------
+ * Transcript search results (B43 increment 3): the "Search transcripts" row
+ * under the filtered list, and the results mode it opens — one group per
+ * session that matched, its snippet rows nested under it, and the daemon's
+ * own stats in a footer under the tree.
+ * ----------------------------------------------------------------------- */
+
+/* Same shape as a group row: a full-width button standing in for a row that
+   is not a session, styled like the search field it sits under rather than
+   like a list item, since pressing it is an action and not a selection. */
+.sidebar-search-run {
+  display: flex;
+  align-items: center;
+  gap: 7px; /* matches .sidebar-search's own gap */
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-top: 1px solid var(--va-sidebar-divider);
+  background: none;
+  color: var(--va-text-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-search-run:hover {
+  background: var(--va-list-hover-bg);
+  color: var(--va-text-strong);
+}
+
+.sidebar-search-run:focus-visible {
+  outline: 1px solid var(--va-border-focus);
+  outline-offset: -1px;
+}
+
+.sidebar-search-run-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A results group: the same row shape .sidebar-group takes — the twisty
+   gutter, the hover and selected states a session row carries — since it is
+   the root of its own two-level tree. */
+.sidebar-hit-session {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  border-left: var(--va-sidebar-accent-width) solid transparent;
+  background: var(--va-sidebar-group-bg);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-hit-session:hover {
+  background: var(--va-list-hover-bg);
+}
+
+.sidebar-hit-session:focus-visible {
+  outline: 1px solid var(--va-border-focus);
+  outline-offset: -1px;
+}
+
+.sidebar-hit-session.is-selected {
+  border-left-color: var(--va-sidebar-selected-accent);
+  background: var(--va-sidebar-selected-bg);
+}
+
+.sidebar-hit-session .sidebar-twisty {
+  margin-top: 2px;
+}
+
+.sidebar-hit-session-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sidebar-hit-session-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.sidebar-hit-session-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--va-font-group-name);
+  color: var(--va-text-strong);
+}
+
+.sidebar-hit-session-path {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--va-font-mono-meta);
+  color: var(--va-text-muted);
+}
+
+/* The one line that says a session's group stopped at the per-session limit
+   rather than at its last match — the same voice a task row's detail line
+   takes. */
+.sidebar-hit-session-cap {
+  font: var(--va-font-task-detail);
+  color: var(--va-task-detail);
+}
+
+/* A matched record: indented the same amount a task row is, past the group's
+   own twisty, since it nests the same way. */
+.sidebar-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 6px 12px 6px var(--va-task-indent);
+  border: none;
+  background: var(--va-task-row-bg);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-hit:hover {
+  background: var(--va-list-hover-bg);
+}
+
+.sidebar-hit:focus-visible {
+  outline: 1px solid var(--va-border-focus);
+  outline-offset: -1px;
+}
+
+.sidebar-hit-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font: var(--va-font-task-detail);
+  color: var(--va-task-detail);
+}
+
+.sidebar-hit-field {
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.sidebar-hit-time {
+  flex: none;
+  margin-left: auto;
+}
+
+.sidebar-hit-snippet {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  color: var(--va-text-muted);
+}
+
+/* The matched term inside a snippet. The amber the blocking lane already uses
+   for its fill is what carries this, at the same low mix, so a match reads as
+   a highlight rather than a status of its own — no new colour family, and no
+   new contrast question to answer. The mark keeps the row's own text colour
+   rather than taking one of its own, which is what keeps it AA-safe: nothing
+   here narrows the contrast the row text already clears. */
+.sidebar-hit-match {
+  background: var(--va-blocking-bg);
+  color: inherit;
+  font-weight: var(--va-font-row-title-weight-live);
+  /* The colour cue's backup: weight and an underline together mean the match
+     still reads for a colour-blind viewer and survives a display, or a print,
+     that drops the background fill entirely. */
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.sidebar-search-footer {
+  padding: 6px 12px 8px;
+  border-top: 1px solid var(--va-sidebar-divider);
+  font: var(--va-font-mono-small);
+  color: var(--va-text-faint);
+}
+
+.sidebar-search-stats {
+  display: block;
+}
+
+/* The line that says a search stopped before covering the store. Same voice
+   as a refused command: the theme's error colour, since this is the one fact
+   in results mode a user has to notice rather than skim past. */
+.sidebar-search-truncated {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  color: var(--va-error);
+}
+
+.sidebar-search-truncated-glyph {
+  flex: none;
+}
+
 /* Motion off for a reader who asked for it. A media query carries no cascade
    weight of its own, so at equal specificity the later rule wins: this block
    sits last in the file and matches every element, and the !important keeps it

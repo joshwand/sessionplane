@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import type { Session } from '@vsagent/protocol';
+import type { SearchHit, Session } from '@vsagent/protocol';
 
 import { commands, window, workspace } from '../test/vscode-stub.js';
 
@@ -130,12 +130,30 @@ describe('SidebarViewProvider', () => {
   let pinCalls: { sessionId: string; pinned: boolean }[];
   let stopCalls: { sessionId: string; taskId: string }[];
   let subagentCalls: { sessionId: string; ref: SubagentRef }[];
+  let searchCalls: {
+    query: string;
+    scope?: { projectPath?: string; sessionIds?: string[]; since?: string };
+    maxHits: number;
+    maxHitsPerSession: number;
+  }[];
+  /**
+   * What `searchTranscripts` resolves or rejects with next. A function rather
+   * than a fixed value because a supersede test needs the first call to
+   * resolve after the second one has already been posted.
+   */
+  let searchAnswer: () => Promise<{ hits: SearchHit[]; stats: { filesScanned: number; filesTotal: number; elapsedMs: number; truncated: boolean } }>;
 
   beforeEach(() => {
     opened = [];
     pinCalls = [];
     stopCalls = [];
     subagentCalls = [];
+    searchCalls = [];
+    searchAnswer = () =>
+      Promise.resolve({
+        hits: [],
+        stats: { filesScanned: 0, filesTotal: 0, elapsedMs: 0, truncated: false },
+      });
     commands.executed.length = 0;
     window.warnings.length = 0;
   });
@@ -148,7 +166,16 @@ describe('SidebarViewProvider', () => {
       setPinned: (sessionId, pinned) => pinCalls.push({ sessionId, pinned }),
       stopTask: (sessionId, taskId) => stopCalls.push({ sessionId, taskId }),
       openSubagent: (sessionId, ref) => subagentCalls.push({ sessionId, ref }),
+      searchTranscripts: (params) => {
+        searchCalls.push(params);
+        return searchAnswer();
+      },
     });
+  }
+
+  /** Flushes the microtask queue, which is where `runSearch`'s post lands. */
+  async function flush(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
   it('answers the ready handshake with the whole state, so a late view misses nothing', () => {
@@ -629,6 +656,137 @@ describe('SidebarViewProvider', () => {
     p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
     expect(fake.view.webview.options.enableScripts).toBe(true);
     expect(fake.view.webview.html).toContain('/ext/dist/webview/sidebar.js');
+  });
+
+  describe('transcript search (B43 increment 3)', () => {
+    it('runs sessions.search through the handler and posts the answer back on the requestId', async () => {
+      const hit: SearchHit = {
+        sessionId: 'a',
+        projectPath: '/repos/alpha',
+        sessionTitle: 'session a',
+        uuid: 'u1',
+        field: 'assistant',
+        snippet: 'the answer is here',
+        ranges: [[4, 6]],
+        cursor: '10',
+        score: 1,
+      };
+      searchAnswer = () =>
+        Promise.resolve({
+          hits: [hit],
+          stats: { filesScanned: 3, filesTotal: 3, elapsedMs: 12, truncated: false },
+        });
+      const p = provider();
+      const fake = fakeView();
+      p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+      fake.posted.length = 0;
+      fake.send({
+        type: 'searchTranscripts',
+        requestId: 'r1',
+        query: 'rpc',
+        scope: { sessionIds: ['a'] },
+        maxHits: 200,
+        maxHitsPerSession: 5,
+      });
+      await flush();
+
+      expect(searchCalls).toEqual([
+        { query: 'rpc', scope: { sessionIds: ['a'] }, maxHits: 200, maxHitsPerSession: 5 },
+      ]);
+      const results = fake.typesOf('searchResults');
+      expect(results).toHaveLength(1);
+      expect(results[0].requestId).toBe('r1');
+      expect(results[0].query).toBe('rpc');
+      expect(results[0].hits).toEqual([hit]);
+      expect(results[0].stats).toEqual({
+        filesScanned: 3,
+        filesTotal: 3,
+        elapsedMs: 12,
+        truncated: false,
+      });
+    });
+
+    it('sends no scope key at all when the request carried none', async () => {
+      const p = provider();
+      const fake = fakeView();
+      p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+      fake.send({
+        type: 'searchTranscripts',
+        requestId: 'r1',
+        query: 'rpc',
+        maxHits: 200,
+        maxHitsPerSession: 5,
+      });
+      await flush();
+
+      expect(searchCalls[0]).not.toHaveProperty('scope');
+    });
+
+    it('posts searchFailed, not a thrown error, when the handler rejects', async () => {
+      searchAnswer = () => Promise.reject(new Error('not connected to the vsagent daemon'));
+      const p = provider();
+      const fake = fakeView();
+      p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+      fake.posted.length = 0;
+      fake.send({
+        type: 'searchTranscripts',
+        requestId: 'r1',
+        query: 'rpc',
+        maxHits: 200,
+        maxHitsPerSession: 5,
+      });
+      await flush();
+
+      const failures = fake.typesOf('searchFailed');
+      expect(failures).toHaveLength(1);
+      expect(failures[0]).toMatchObject({
+        requestId: 'r1',
+        query: 'rpc',
+        message: 'not connected to the vsagent daemon',
+      });
+      expect(fake.typesOf('searchResults')).toHaveLength(0);
+    });
+
+    it('answers each request on its own requestId, in whatever order the handler settles them', async () => {
+      let resolveFirst: (() => void) | undefined;
+      let firstCall = true;
+      const p = provider();
+      p.dispose();
+      const own = new SidebarViewProvider(context, {
+        openSession: () => {},
+        setPinned: () => {},
+        stopTask: () => {},
+        openSubagent: () => {},
+        searchTranscripts: (params) => {
+          searchCalls.push(params);
+          if (firstCall) {
+            firstCall = false;
+            return new Promise((resolve) => {
+              resolveFirst = () =>
+                resolve({
+                  hits: [],
+                  stats: { filesScanned: 1, filesTotal: 1, elapsedMs: 1, truncated: false },
+                });
+            });
+          }
+          return Promise.resolve({
+            hits: [],
+            stats: { filesScanned: 2, filesTotal: 2, elapsedMs: 2, truncated: false },
+          });
+        },
+      });
+      const fake = fakeView();
+      own.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+      fake.posted.length = 0;
+      fake.send({ type: 'searchTranscripts', requestId: 'r1', query: 'a', maxHits: 1, maxHitsPerSession: 1 });
+      fake.send({ type: 'searchTranscripts', requestId: 'r2', query: 'b', maxHits: 1, maxHitsPerSession: 1 });
+      await flush();
+      // The second (newer) request settled first, since the first is still held open.
+      expect(fake.typesOf('searchResults').map((m) => m.requestId)).toEqual(['r2']);
+      resolveFirst?.();
+      await flush();
+      expect(fake.typesOf('searchResults').map((m) => m.requestId)).toEqual(['r2', 'r1']);
+    });
   });
 });
 

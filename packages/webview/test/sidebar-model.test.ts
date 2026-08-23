@@ -6,26 +6,36 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { Session, TaskSummary } from '@vsagent/protocol';
+import type { SearchHit, Session, TaskSummary } from '@vsagent/protocol';
 import type { SidebarHostMessage } from '@vsagent/session-view';
 
 import {
+  applySearchMessage,
   applySidebarMessage,
+  canSearch,
   expansionKey,
   filterSessions,
   initialSidebarState,
   scopeChips,
+  searchFooterRow,
+  searchRows,
+  searchScope,
   sessionActivityLine,
   sessionMetaTrailing,
   sessionRowState,
   sessionStatusWord,
   sidebarRows,
+  snippetSegments,
+  startSearch,
   taskAffordance,
   taskDetailLine,
   taskTokensLabel,
   taskTokensSpoken,
   treeRowMeta,
   type SidebarGroupRow,
+  type SidebarHitRow,
+  type SidebarHitSessionRow,
+  type SidebarSearch,
   type SidebarSessionRow,
   type SidebarTaskRow,
   type SidebarState,
@@ -763,6 +773,228 @@ describe('search', () => {
   it('says the search is what emptied the list, not the scope', () => {
     const rows = sidebarRows(state({ query: 'nothing matches this', sessions: [session('a')] }), NOW);
     expect(rows[0].kind === 'message' && rows[0].text).toBe('No sessions match that search.');
+  });
+});
+
+function hit(overrides: Partial<SearchHit> = {}): SearchHit {
+  return {
+    sessionId: 'a',
+    projectPath: '/repos/alpha',
+    sessionTitle: 'session a',
+    uuid: 'uuid-1',
+    timestamp: iso(5 * MINUTE_MS),
+    field: 'assistant',
+    snippet: 'the answer is over there',
+    ranges: [[4, 6]],
+    cursor: '1024',
+    score: 1,
+    ...overrides,
+  };
+}
+
+describe('transcript search (B43 increment 3)', () => {
+  it('canSearch rejects a blank or whitespace-only query', () => {
+    expect(canSearch('')).toBe(false);
+    expect(canSearch('   ')).toBe(false);
+    expect(canSearch('rpc')).toBe(true);
+  });
+
+  it('startSearch begins in the pending phase, trimmed and capped', () => {
+    const search = startSearch({ query: '  rpc  ', requestId: 'r1', scope: 'all' });
+    expect(search).toMatchObject({
+      query: 'rpc',
+      requestId: 'r1',
+      phase: 'pending',
+      scope: 'all',
+      maxHitsPerSession: 5,
+    });
+  });
+
+  it('applySearchMessage drops an answer for a request no longer being waited on', () => {
+    const search = startSearch({ query: 'rpc', requestId: 'r1', scope: 'all' });
+    const stale: SidebarHostMessage = {
+      type: 'searchResults',
+      requestId: 'r0',
+      query: 'rpc',
+      hits: [hit()],
+      stats: { filesScanned: 1, filesTotal: 1, elapsedMs: 5, truncated: false },
+    };
+    expect(applySearchMessage(search, stale)).toBe(search);
+    // Also dropped when no search is open at all — Escape already closed it.
+    expect(applySearchMessage(undefined, stale)).toBeUndefined();
+  });
+
+  it('applySearchMessage folds a matching result into the results phase', () => {
+    const search = startSearch({ query: 'rpc', requestId: 'r1', scope: 'all' });
+    const message: SidebarHostMessage = {
+      type: 'searchResults',
+      requestId: 'r1',
+      query: 'rpc',
+      hits: [hit()],
+      stats: { filesScanned: 2, filesTotal: 2, elapsedMs: 10, truncated: false },
+    };
+    const next = applySearchMessage(search, message);
+    expect(next?.phase).toBe('results');
+    expect(next?.hits).toEqual([hit()]);
+    expect(next?.stats).toEqual(message.stats);
+  });
+
+  it('applySearchMessage folds a matching failure into the error phase', () => {
+    const search = startSearch({ query: 'rpc', requestId: 'r1', scope: 'all' });
+    const message: SidebarHostMessage = {
+      type: 'searchFailed',
+      requestId: 'r1',
+      query: 'rpc',
+      message: 'not connected to the vsagent daemon',
+    };
+    const next = applySearchMessage(search, message);
+    expect(next).toMatchObject({ phase: 'error', message: 'not connected to the vsagent daemon' });
+  });
+
+  it('searchScope resolves Active and This workspace to session ids, and Today to a local midnight', () => {
+    const s = state({
+      sessions: [
+        session('a', { status: 'running', liveness: 'live' }),
+        session('b', { status: 'done', liveness: 'live' }),
+      ],
+      workspaceRoots: ['/repos/alpha'],
+    });
+    expect(searchScope(s, 'active', NOW)).toEqual({ sessionIds: ['a'] });
+    expect(searchScope(s, 'workspace', NOW)).toEqual({ sessionIds: ['a', 'b'] });
+    expect(searchScope(s, 'all', NOW)).toBeUndefined();
+    const today = searchScope(s, 'today', NOW);
+    expect(today?.since).toBeDefined();
+    expect(new Date(today?.since as string).getHours()).toBe(0);
+  });
+
+  it('searchScope sends no scope for This workspace when no folder is open', () => {
+    const s = state({ sessions: [session('a')], workspaceRoots: [] });
+    expect(searchScope(s, 'workspace', NOW)).toBeUndefined();
+  });
+
+  it('snippetSegments splits verbatim text into matched and unmatched runs that rejoin exactly', () => {
+    const snippet = 'the answer is over there';
+    const segments = snippetSegments(snippet, [[4, 6]]);
+    expect(segments.map((s) => s.text).join('')).toBe(snippet);
+    expect(segments.filter((s) => s.match).map((s) => s.text)).toEqual(['answer']);
+  });
+
+  it('snippetSegments clamps out-of-range offsets and merges overlapping ranges', () => {
+    const snippet = 'abcdef';
+    const segments = snippetSegments(snippet, [
+      [-3, 5],
+      [2, 3],
+      [4, 100],
+    ]);
+    expect(segments.map((s) => s.text).join('')).toBe(snippet);
+    // Everything from 0 collides into one run since the ranges overlap end to end.
+    expect(segments.every((s) => s.match)).toBe(true);
+  });
+
+  it('searchRows says a search is running while pending', () => {
+    const search = startSearch({ query: 'rpc', requestId: 'r1', scope: 'all' });
+    const rows = searchRows(search, NOW);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].kind).toBe('message');
+    expect(rows[0].kind === 'message' && rows[0].text).toContain('rpc');
+  });
+
+  it('searchRows reports the daemon-supplied failure message with isError set', () => {
+    const search: SidebarSearch = {
+      ...startSearch({ query: 'rpc', requestId: 'r1', scope: 'all' }),
+      phase: 'error',
+      message: 'not connected to the vsagent daemon',
+    };
+    const rows = searchRows(search, NOW);
+    expect(rows[0].kind === 'message' && rows[0].isError).toBe(true);
+    expect(rows[0].kind === 'message' && rows[0].hint).toBe('not connected to the vsagent daemon');
+  });
+
+  it('searchRows groups hits by session, ordered by first appearance (the score order the daemon sent)', () => {
+    const search: SidebarSearch = {
+      ...startSearch({ query: 'rpc', requestId: 'r1', scope: 'all' }),
+      phase: 'results',
+      hits: [
+        hit({ sessionId: 'b', sessionTitle: 'session b', uuid: 'u1' }),
+        hit({ sessionId: 'a', sessionTitle: 'session a', uuid: 'u2' }),
+        hit({ sessionId: 'b', sessionTitle: 'session b', uuid: 'u3' }),
+      ],
+      stats: { filesScanned: 2, filesTotal: 2, elapsedMs: 10, truncated: false },
+    };
+    const rows = searchRows(search, NOW);
+    const hitSessions = rows.filter((r): r is SidebarHitSessionRow => r.kind === 'hit-session');
+    expect(hitSessions.map((r) => r.sessionId)).toEqual(['b', 'a']);
+    expect(hitSessions[0].hitCount).toBe(2);
+    const hitRows = rows.filter((r): r is SidebarHitRow => r.kind === 'hit');
+    expect(hitRows).toHaveLength(3);
+  });
+
+  it('searchRows notes the per-session cap without inventing a hidden count', () => {
+    const search: SidebarSearch = {
+      ...startSearch({ query: 'rpc', requestId: 'r1', scope: 'all', maxHitsPerSession: 2 }),
+      phase: 'results',
+      hits: [
+        hit({ sessionId: 'a', uuid: 'u1' }),
+        hit({ sessionId: 'a', uuid: 'u2' }),
+      ],
+      stats: { filesScanned: 1, filesTotal: 1, elapsedMs: 5, truncated: false },
+    };
+    const rows = searchRows(search, NOW);
+    const group = rows.find((r): r is SidebarHitSessionRow => r.kind === 'hit-session');
+    expect(group?.capNote).toBe("First 2 shown — this session's 2-match limit");
+  });
+
+  it('searchRows shows an empty-results message with an Escape hint when nothing matched', () => {
+    const search: SidebarSearch = {
+      ...startSearch({ query: 'rpc', requestId: 'r1', scope: 'all' }),
+      phase: 'results',
+      hits: [],
+      stats: { filesScanned: 3, filesTotal: 3, elapsedMs: 5, truncated: false },
+    };
+    const rows = searchRows(search, NOW);
+    expect(rows[0].kind === 'message' && rows[0].text).toContain('No transcript matches');
+    expect(rows[0].kind === 'message' && rows[0].hint).toContain('Escape');
+  });
+
+  it('searchFooterRow reports the daemon-supplied counts verbatim and flags truncation', () => {
+    const search: SidebarSearch = {
+      ...startSearch({ query: 'rpc', requestId: 'r1', scope: 'all' }),
+      phase: 'results',
+      hits: [hit({ sessionId: 'a' }), hit({ sessionId: 'b' })],
+      stats: { filesScanned: 40, filesTotal: 200, elapsedMs: 123, truncated: true },
+    };
+    const footer = searchFooterRow(search);
+    expect(footer?.text).toContain('2 hits');
+    expect(footer?.text).toContain('2 sessions');
+    expect(footer?.text).toContain('40/200 transcripts searched');
+    expect(footer?.text).toContain('123 ms');
+    expect(footer?.note).toBeDefined();
+  });
+
+  it('sidebarRows switches into results mode when state.search is set, ahead of the normal list', () => {
+    const search: SidebarSearch = {
+      ...startSearch({ query: 'rpc', requestId: 'r1', scope: 'all' }),
+      phase: 'results',
+      hits: [hit({ sessionId: 'a' })],
+      stats: { filesScanned: 1, filesTotal: 1, elapsedMs: 1, truncated: false },
+    };
+    const rows = sidebarRows(state({ sessions: [session('a')], search }), NOW);
+    expect(rows.some((r) => r.kind === 'hit-session')).toBe(true);
+    expect(rows.some((r) => r.kind === 'session')).toBe(false);
+  });
+
+  it('a status still outranks results mode: a dropped connection leaves neither list on screen', () => {
+    const search: SidebarSearch = {
+      ...startSearch({ query: 'rpc', requestId: 'r1', scope: 'all' }),
+      phase: 'results',
+      hits: [hit()],
+      stats: { filesScanned: 1, filesTotal: 1, elapsedMs: 1, truncated: false },
+    };
+    const rows = sidebarRows(
+      state({ status: 'Reconnecting…', search, sessions: [session('a')] }),
+      NOW,
+    );
+    expect(rows).toEqual([{ kind: 'message', id: 'status', text: 'Reconnecting…' }]);
   });
 });
 

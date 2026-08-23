@@ -5,8 +5,32 @@
 // This lives with the other wire contracts rather than in either endpoint,
 // which is what keeps the two ends from drifting apart silently.
 
-import type { Session } from '@vsagent/protocol';
+import type { SearchHit, Session } from '@vsagent/protocol';
 import type { SessionScope } from './session-view.js';
+
+/**
+ * Where a transcript search looks, as `sessions.search` takes it. The view
+ * builds this from the scope chip rather than sending the chip's name, because
+ * the chip is a rule about sessions and the RPC wants the sessions themselves.
+ */
+export interface SidebarSearchScope {
+  projectPath?: string;
+  sessionIds?: string[];
+  since?: string;
+}
+
+/**
+ * What the daemon says about how much of the store an answer covers. Copied
+ * from the RPC's result rather than re-derived, and carried across the bridge
+ * unrounded: the footer the view draws from it is the only place a user learns
+ * a search was cut short.
+ */
+export interface SidebarSearchStats {
+  filesScanned: number;
+  filesTotal: number;
+  elapsedMs: number;
+  truncated: boolean;
+}
 
 /** Host -> sidebar view. */
 export type SidebarHostMessage =
@@ -47,7 +71,29 @@ export type SidebarHostMessage =
    * that was missing: it hands the control back at once and gives the view
    * something to say about why.
    */
-  | { type: 'taskStopFailed'; sessionId: string; taskId: string; message: string };
+  | { type: 'taskStopFailed'; sessionId: string; taskId: string; message: string }
+  /**
+   * What `sessions.search` answered. The requestId is the one the view sent, so
+   * an answer to a search the user has already moved past is dropped rather
+   * than drawn: a stale result is indistinguishable from a fresh one once it is
+   * on screen, and the query it belongs to is the only thing that tells them
+   * apart. The stats ride along verbatim — the view has no other way to know
+   * whether the answer covers the whole store.
+   */
+  | {
+      type: 'searchResults';
+      requestId: string;
+      query: string;
+      hits: SearchHit[];
+      stats: SidebarSearchStats;
+    }
+  /**
+   * The search could not be answered: the daemon refused the params, the
+   * connection is down, or the RPC failed. It is reported rather than left to
+   * arrive as an empty hit list, which on screen is the same picture as a
+   * search that ran and found nothing.
+   */
+  | { type: 'searchFailed'; requestId: string; query: string; message: string };
 
 /** Sidebar view -> host. */
 export type SidebarViewMessage =
@@ -99,4 +145,25 @@ export type SidebarViewMessage =
       label: string;
       agentId?: string;
       toolUseId?: string;
+    }
+  /**
+   * Search the transcripts themselves, through `sessions.search`. The view
+   * cannot speak JSON-RPC, so the host makes the call and posts the answer
+   * back against the same requestId.
+   *
+   * The scope is resolved here rather than in the host: the chip is a rule
+   * about the session list the view is holding, and the RPC takes the sessions
+   * that rule selects. Absent means the whole store.
+   *
+   * The caps are sent explicitly rather than left to the daemon's defaults,
+   * because the view has to know what `maxHitsPerSession` was to say truthfully
+   * that a session's hits stop at a limit rather than at its last match.
+   */
+  | {
+      type: 'searchTranscripts';
+      requestId: string;
+      query: string;
+      scope?: SidebarSearchScope;
+      maxHits: number;
+      maxHitsPerSession: number;
     };

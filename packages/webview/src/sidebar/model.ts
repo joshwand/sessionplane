@@ -5,6 +5,8 @@
 // of up to three lines, each of which nests its delegated work as task rows.
 
 import {
+  type SearchField,
+  type SearchHit,
   type Session,
   type SessionActivity,
   type SessionStatus,
@@ -23,6 +25,7 @@ import {
   hasTaskRows,
   isActiveSession,
   isTodaySession,
+  isUnderRoot,
   isWorktreeSession,
   needsYouRollup,
   otherProjectDescription,
@@ -32,6 +35,8 @@ import {
   sessionTaskRows,
   taskKindBadge,
   type SessionScope,
+  type SidebarSearchScope,
+  type SidebarSearchStats,
 } from '@vsagent/session-view';
 
 import type { SidebarHostMessage } from './bridge.js';
@@ -49,6 +54,12 @@ export interface SidebarState {
    * the row builder reads one state rather than two.
    */
   query: string;
+  /**
+   * The transcript search the list is standing in for, or undefined for the
+   * normal list. Like `query` it is the view's own state rather than the
+   * host's; it is folded in here so one row builder answers for both modes.
+   */
+  search: SidebarSearch | undefined;
 }
 
 export const initialSidebarState: SidebarState = {
@@ -58,6 +69,7 @@ export const initialSidebarState: SidebarState = {
   workspaceRoots: [],
   status: 'Connecting to daemon…',
   query: '',
+  search: undefined,
 };
 
 /** Folds one host message into the view state. Never mutates the state given. */
@@ -91,6 +103,13 @@ export function applySidebarMessage(
       // A refused stop is about a control the component owns — the pending ask
       // it has to let go of, and the note it puts up — not about the sessions
       // this state holds.
+      return state;
+    case 'searchResults':
+    case 'searchFailed':
+      // The answer to a transcript search says nothing about the session list.
+      // It folds into `state.search` instead, through `applySearchMessage`,
+      // which is where the requestId a stale answer has to be checked against
+      // is held.
       return state;
     case 'pinned':
       return { ...state, pinnedSessionIds: [...message.sessionIds] };
@@ -758,19 +777,33 @@ export interface SidebarMessageRow {
   id: string;
   text: string;
   hint?: string;
+  /**
+   * True when the message reports a failure rather than a state of the list.
+   * A search the daemon refused is not the same thing as a search that found
+   * nothing, and the two must not be drawn alike.
+   */
+  isError?: boolean;
 }
 
 export type SidebarRow =
   | SidebarGroupRow
   | SidebarSessionRow
   | SidebarTaskRow
-  | SidebarMessageRow;
+  | SidebarHitSessionRow
+  | SidebarHitRow
+  | SidebarMessageRow
+  | SidebarSearchFooterRow;
 
 /** A row that takes part in the tree: everything except the message rows. */
-export type SidebarTreeRow = SidebarGroupRow | SidebarSessionRow | SidebarTaskRow;
+export type SidebarTreeRow =
+  | SidebarGroupRow
+  | SidebarSessionRow
+  | SidebarTaskRow
+  | SidebarHitSessionRow
+  | SidebarHitRow;
 
 export function isTreeRow(row: SidebarRow): row is SidebarTreeRow {
-  return row.kind !== 'message';
+  return row.kind !== 'message' && row.kind !== 'search-footer';
 }
 
 /** Depth of each kind of row: groups at the root, sessions under them, tasks under those. */
@@ -778,16 +811,24 @@ const ROW_LEVELS: Record<SidebarTreeRow['kind'], number> = {
   group: 1,
   session: 2,
   task: 3,
+  // Results mode replaces the list rather than nesting inside it, so its own
+  // two levels start again at the root: a session that matched, and the
+  // records inside it that did.
+  'hit-session': 1,
+  hit: 2,
 };
 
 /** The row a given row is nested under, or undefined at the top level. */
 function rowParentId(row: SidebarTreeRow): string | undefined {
   switch (row.kind) {
     case 'group':
+    case 'hit-session':
       return undefined;
     case 'session':
       return row.groupId;
     case 'task':
+      return row.sessionRowId;
+    case 'hit':
       return row.sessionRowId;
   }
 }
@@ -799,6 +840,7 @@ function rowParentId(row: SidebarTreeRow): string | undefined {
 export function rowExpanded(row: SidebarTreeRow): boolean | undefined {
   if (row.kind === 'group') return row.collapsible ? !row.collapsed : undefined;
   if (row.kind === 'session') return row.hasChildren ? row.expanded : undefined;
+  if (row.kind === 'hit-session') return !row.collapsed;
   return undefined;
 }
 
@@ -860,7 +902,8 @@ export function treeRowMeta(rows: readonly SidebarRow[]): Map<string, TreeRowMet
 export function rowIdentity(row: SidebarTreeRow): string {
   if (row.kind === 'session') return `${SESSION_IDENTITY_PREFIX}${row.sessionId}`;
   if (row.kind === 'task') return `${TASK_IDENTITY_PREFIX}${row.sessionId}/${row.taskId}`;
-  // A group row's id does not move: it is built from what the group is.
+  // A group row's id does not move: it is built from what the group is, and a
+  // results row's id is built from the hit it draws.
   return row.id;
 }
 
@@ -1030,6 +1073,9 @@ export function isSessionExpanded(sessionId: string, expansion: GroupExpansion):
 export function expansionKey(row: SidebarTreeRow): string | undefined {
   if (row.kind === 'group') return row.collapsible ? row.id : undefined;
   if (row.kind === 'session') return `${SESSION_EXPANSION_PREFIX}${row.sessionId}`;
+  // A results group answers to its own row id, which is built from the session
+  // it stands for and so is stable across re-searches of the same query.
+  if (row.kind === 'hit-session') return row.id;
   return undefined;
 }
 
@@ -1073,6 +1119,444 @@ export function allExpanded(
   return next;
 }
 
+// ---------------------------------------------------------------------------
+// Transcript search (B43 increment 3): the results mode the list switches into.
+// ---------------------------------------------------------------------------
+
+/**
+ * How many hits the view asks for, in total and per session.
+ *
+ * Both are sent rather than left to the daemon's own defaults, because the
+ * numbers are facts the footer and the group rows report. A session showing
+ * five hits stops at five because the request said five, and the row can only
+ * say that truthfully if this side chose the number.
+ *
+ * The totals are the design's: 200 across the answer, 5 within one session.
+ */
+export const SEARCH_MAX_HITS = 200;
+export const SEARCH_MAX_HITS_PER_SESSION = 5;
+
+/**
+ * The transcript search the list is standing in for.
+ *
+ * A search is one request at a time. Asking again — a new query, or the same
+ * query under a different scope chip — replaces this outright, and the answer
+ * to whatever was in flight is dropped on the requestId when it lands. That is
+ * what stops a slow search for an old query from overwriting a fast one for
+ * the current query, which on screen would be indistinguishable from a correct
+ * answer.
+ */
+export interface SidebarSearch {
+  /** What was searched for. Not the box's text, which moves on without it. */
+  query: string;
+  /** The request the state is waiting on, or the one the results came from. */
+  requestId: string;
+  phase: 'pending' | 'results' | 'error';
+  /** Which chip the search ran under, so a chip change is a new search. */
+  scope: SessionScope;
+  /** The per-session cap the request carried. See SEARCH_MAX_HITS_PER_SESSION. */
+  maxHitsPerSession: number;
+  /** Present exactly in the 'results' phase. */
+  hits?: SearchHit[];
+  stats?: SidebarSearchStats;
+  /** Present exactly in the 'error' phase: what the host said went wrong. */
+  message?: string;
+}
+
+/** True when there is something to search for. A blank box matches nothing. */
+export function canSearch(query: string): boolean {
+  return query.trim() !== '';
+}
+
+/** The state a search starts in, waiting on the request just posted. */
+export function startSearch(options: {
+  query: string;
+  requestId: string;
+  scope: SessionScope;
+  maxHitsPerSession?: number;
+}): SidebarSearch {
+  return {
+    query: options.query.trim(),
+    requestId: options.requestId,
+    phase: 'pending',
+    scope: options.scope,
+    maxHitsPerSession: options.maxHitsPerSession ?? SEARCH_MAX_HITS_PER_SESSION,
+  };
+}
+
+/**
+ * Folds a search answer into the search state. Never mutates what it is given.
+ *
+ * An answer that does not name the request being waited on is dropped: it
+ * belongs to a search the user has already moved past, and drawing it would
+ * put results for one query under another. An answer arriving when no search
+ * is open is dropped for the same reason — Escape closed results mode, and a
+ * late reply must not reopen it.
+ */
+export function applySearchMessage(
+  search: SidebarSearch | undefined,
+  message: SidebarHostMessage,
+): SidebarSearch | undefined {
+  if (message.type !== 'searchResults' && message.type !== 'searchFailed') return search;
+  if (search === undefined || message.requestId !== search.requestId) return search;
+  if (message.type === 'searchFailed') {
+    return { ...search, phase: 'error', message: message.message };
+  }
+  return {
+    ...search,
+    phase: 'results',
+    hits: [...message.hits],
+    stats: { ...message.stats },
+  };
+}
+
+/**
+ * Where a search looks, from the scope chip the user has selected.
+ *
+ * The chips mean the same narrowing in both modes, which is why they stay live
+ * here rather than a second scoping vocabulary being invented for results. What
+ * changes is that the RPC takes sessions and timestamps rather than a rule, so
+ * the rule is applied against the list the view is holding and the answer is
+ * what comes across.
+ *
+ * Active and This workspace both resolve to session ids. `scope.projectPath`
+ * is an exact match on a session's own working directory in the daemon, not a
+ * prefix, so a workspace root would silently exclude every session running in
+ * a managed worktree beneath it — and it names one folder where a window can
+ * have several open. The ids are what the chip already means in list mode.
+ *
+ * Today is a timestamp: midnight of the local calendar day `now` falls in,
+ * which is the same boundary `isTodaySession` asks about.
+ *
+ * All, and a workspace with no folder open, send no scope at all. The second
+ * follows the list's own rule — with nothing to scope to, showing everything
+ * beats showing nothing.
+ */
+export function searchScope(
+  state: Pick<SidebarState, 'sessions' | 'workspaceRoots'>,
+  scope: SessionScope,
+  now: number = Date.now(),
+): SidebarSearchScope | undefined {
+  switch (scope) {
+    case 'active':
+      return { sessionIds: state.sessions.filter(isActiveSession).map((s) => s.sessionId) };
+    case 'today': {
+      const day = new Date(now);
+      const midnight = new Date(day.getFullYear(), day.getMonth(), day.getDate());
+      return { since: midnight.toISOString() };
+    }
+    case 'workspace': {
+      if (state.workspaceRoots.length === 0) return undefined;
+      return {
+        sessionIds: state.sessions
+          .filter((session) => isInWorkspace(session, state.workspaceRoots))
+          .map((s) => s.sessionId),
+      };
+    }
+    case 'all':
+      return undefined;
+  }
+}
+
+/**
+ * The same question the workspace chip asks of the list: is any of the paths
+ * this session works in beneath a folder the window has open. Kept in step
+ * with @vsagent/session-view's own rule, which is not exported.
+ */
+function isInWorkspace(session: Session, roots: readonly string[]): boolean {
+  const paths = [session.project.rootPath, session.repoRootPath, session.worktreePath].filter(
+    (path): path is string => path !== undefined && path !== '',
+  );
+  return roots.some((root) => paths.some((path) => isUnderRoot(path, root)));
+}
+
+/** One run of a snippet: matched text, or the verbatim text between matches. */
+export interface SnippetSegment {
+  text: string;
+  match: boolean;
+}
+
+/**
+ * A snippet cut into matched and unmatched runs, ready to draw.
+ *
+ * The offsets are the daemon's, into text it copied verbatim out of the
+ * transcript, so nothing here rewrites the text: joining every segment back
+ * together returns the snippet exactly, which is the property the tests assert
+ * and the one that keeps a highlight from drifting off the words it marks.
+ *
+ * Ranges are clamped to the snippet and merged where they overlap. The daemon
+ * sorts them, but a merge is cheap and an overlapping pair would otherwise
+ * emit the overlap twice — which would change the text on screen.
+ */
+export function snippetSegments(
+  snippet: string,
+  ranges: readonly (readonly [number, number])[],
+): SnippetSegment[] {
+  const spans = ranges
+    .map(([start, length]) => ({
+      start: Math.max(0, Math.min(snippet.length, start)),
+      end: Math.max(0, Math.min(snippet.length, start + length)),
+    }))
+    .filter((span) => span.end > span.start)
+    .sort((a, b) => a.start - b.start);
+  const merged: { start: number; end: number }[] = [];
+  for (const span of spans) {
+    const last = merged[merged.length - 1];
+    if (last !== undefined && span.start <= last.end) last.end = Math.max(last.end, span.end);
+    else merged.push({ ...span });
+  }
+  const segments: SnippetSegment[] = [];
+  let cursor = 0;
+  for (const { start, end } of merged) {
+    if (start > cursor) segments.push({ text: snippet.slice(cursor, start), match: false });
+    segments.push({ text: snippet.slice(start, end), match: true });
+    cursor = end;
+  }
+  if (cursor < snippet.length) segments.push({ text: snippet.slice(cursor), match: false });
+  return segments;
+}
+
+/**
+ * What each searchable field is called on a hit row.
+ *
+ * 'you' rather than 'user' because the row is read by the person who wrote the
+ * prompt. A field a newer daemon knows about that this build does not falls
+ * back to the daemon's own word rather than rendering blank.
+ */
+const SEARCH_FIELD_LABELS: Record<SearchField, string> = {
+  title: 'title',
+  user: 'you',
+  assistant: 'assistant',
+  thinking: 'thinking',
+  tool_input: 'tool input',
+  tool_output: 'tool output',
+};
+
+export function searchFieldLabel(field: SearchField): string {
+  return SEARCH_FIELD_LABELS[field] ?? String(field).replace(/_/g, ' ');
+}
+
+/** A session that matched: the head of one results group. */
+export interface SidebarHitSessionRow {
+  kind: 'hit-session';
+  id: string;
+  sessionId: string;
+  title: string;
+  /** The session's own working directory, or '' when the daemon recorded none. */
+  projectPath: string;
+  /** How many hit rows this group is showing. Counted, never estimated. */
+  hitCount: number;
+  /**
+   * The line under the title when the group stops at the per-session cap
+   * rather than at the session's last match. Undefined otherwise.
+   *
+   * It says how many are shown and that a limit is why, and claims nothing
+   * about how many are hidden: `sessions.search` caps per session without
+   * counting what it dropped, so there is no honest N to put in a "+N more".
+   * Reporting the limit is the whole of what this side knows.
+   */
+  capNote?: string;
+  collapsed: boolean;
+  tooltip: string;
+}
+
+/** One matched record, as a row under the session it was found in. */
+export interface SidebarHitRow {
+  kind: 'hit';
+  id: string;
+  /** The results group this row sits in — its parent in the tree. */
+  sessionRowId: string;
+  sessionId: string;
+  /** The matched record, or '' for a title marker, which carries none. */
+  uuid: string;
+  /** Byte offset past the matched line. Increment 4's jump target reads it. */
+  cursor: string;
+  field: SearchField;
+  fieldLabel: string;
+  /** The snippet already cut into matched and unmatched runs. */
+  segments: SnippetSegment[];
+  /** Relative time of the matched record, or '' when it carried no timestamp. */
+  time: string;
+  tooltip: string;
+}
+
+/** The stats line under the results. */
+export interface SidebarSearchFooterRow {
+  kind: 'search-footer';
+  id: string;
+  /** The daemon's own counts, unrounded. */
+  text: string;
+  /** Present exactly when the answer is known to be partial. */
+  note?: string;
+}
+
+export function isSearchFooterRow(row: SidebarRow): row is SidebarSearchFooterRow {
+  return row.kind === 'search-footer';
+}
+
+/** Between the facts on the footer line and on a hit row's tooltip. */
+const SEARCH_FACT_SEPARATOR = ' · ';
+
+/** What the "Search transcripts" affordance under the filtered list says. */
+export function searchPromptLabel(query: string): string {
+  return `Search transcripts for “${query.trim()}”`;
+}
+
+/** Said while the daemon is scanning. */
+export function searchPendingText(query: string): string {
+  return `Searching transcripts for “${query}”…`;
+}
+
+const NO_HITS_HINT = 'Press Escape to go back to the session list.';
+const SEARCH_FAILED_TEXT = 'Transcript search failed.';
+
+/**
+ * Said when a search stopped before it had covered the store: the hit cap, the
+ * time budget, or a session with more matches than the per-session cap kept.
+ * The user has to be able to tell a partial answer from a complete one, and
+ * `truncated` is the only thing that says so.
+ */
+const SEARCH_TRUNCATED_NOTE =
+  'Stopped at a limit — these are some of the matches, not all of them.';
+
+/** The footer's stats line, from the daemon's own numbers and nothing else. */
+export function searchFooterRow(search: SidebarSearch): SidebarSearchFooterRow | undefined {
+  const { hits, stats } = search;
+  if (hits === undefined || stats === undefined) return undefined;
+  const sessionCount = new Set(hits.map((hit) => hit.sessionId)).size;
+  const row: SidebarSearchFooterRow = {
+    kind: 'search-footer',
+    id: 'search-footer',
+    text: [
+      // "hit", not "match": plural() only ever appends "s", and "matchs" is
+      // not a word. "hit" pluralizes safely and is the design doc's own term
+      // ("247 hits in 61 sessions").
+      `${plural(hits.length, 'hit')} in ${plural(sessionCount, 'session')}`,
+      // Written as the fraction the daemon counted rather than as a percentage
+      // or a "most of": a scan that stopped early is exactly the case this
+      // line exists to report.
+      `${stats.filesScanned}/${stats.filesTotal} transcripts searched`,
+      // Milliseconds as reported. Rounding to "0.4s" would be a number the
+      // daemon never said.
+      `${stats.elapsedMs} ms`,
+    ].join(SEARCH_FACT_SEPARATOR),
+  };
+  if (stats.truncated) row.note = SEARCH_TRUNCATED_NOTE;
+  return row;
+}
+
+/** What resting the pointer on a hit row says: the whole snippet, untruncated. */
+export function hitRowTooltip(hit: SearchHit, time: string): string {
+  const head = [searchFieldLabel(hit.field), time]
+    .filter((part) => part.trim() !== '')
+    .join(SEARCH_FACT_SEPARATOR);
+  return [head, hit.snippet].filter((part) => part.trim() !== '').join('\n');
+}
+
+/** What resting the pointer on a results group says. */
+export function hitSessionTooltip(row: Omit<SidebarHitSessionRow, 'tooltip'>): string {
+  return [
+    row.title,
+    plural(row.hitCount, 'hit'),
+    row.capNote,
+    row.projectPath === '' ? undefined : row.projectPath,
+  ]
+    .filter((line): line is string => line !== undefined && line.trim() !== '')
+    .join('\n');
+}
+
+/** How a capped group says so, with the limit named and no count invented. */
+function capNoteText(shown: number, cap: number): string {
+  return `First ${shown} shown — this session's ${cap}-match limit`;
+}
+
+/**
+ * The rows results mode draws: one group per session that matched, ordered by
+ * its best hit, then the hits inside it, then the stats footer.
+ *
+ * The hits arrive sorted by score, so grouping them by first appearance is
+ * what puts the sessions in score order without re-ranking anything here.
+ */
+export function searchRows(
+  search: SidebarSearch,
+  now: number = Date.now(),
+  expansion: GroupExpansion = NO_EXPANSION,
+): SidebarRow[] {
+  if (search.phase === 'pending') {
+    return [{ kind: 'message', id: 'search-pending', text: searchPendingText(search.query) }];
+  }
+  if (search.phase === 'error') {
+    const row: SidebarMessageRow = {
+      kind: 'message',
+      id: 'search-error',
+      text: SEARCH_FAILED_TEXT,
+      isError: true,
+    };
+    // The daemon's own words, kept rather than replaced by a generic line: a
+    // refused parameter and a dropped connection want different answers from
+    // the user.
+    if (search.message !== undefined && search.message.trim() !== '') row.hint = search.message;
+    return [row];
+  }
+  const hits = search.hits ?? [];
+  const rows: SidebarRow[] = [];
+  const grouped = new Map<string, SearchHit[]>();
+  for (const hit of hits) {
+    const bucket = grouped.get(hit.sessionId);
+    if (bucket === undefined) grouped.set(hit.sessionId, [hit]);
+    else bucket.push(hit);
+  }
+  for (const [sessionId, sessionHits] of grouped) {
+    const id = `${HIT_GROUP_PREFIX}${sessionId}`;
+    const first = sessionHits[0] as SearchHit;
+    const group: Omit<SidebarHitSessionRow, 'tooltip'> = {
+      kind: 'hit-session',
+      id,
+      sessionId,
+      title: first.sessionTitle,
+      projectPath: first.projectPath,
+      hitCount: sessionHits.length,
+      collapsed: isGroupCollapsed(id, expansion),
+    };
+    if (sessionHits.length >= search.maxHitsPerSession) {
+      group.capNote = capNoteText(sessionHits.length, search.maxHitsPerSession);
+    }
+    rows.push({ ...group, tooltip: hitSessionTooltip(group) });
+    if (group.collapsed) continue;
+    sessionHits.forEach((hit, index) => {
+      // A title marker carries no uuid and two records can share a timestamp,
+      // so the position within the group is what keeps the row ids apart.
+      const time = hit.timestamp === undefined ? '' : relativeTime(hit.timestamp, now);
+      rows.push({
+        kind: 'hit',
+        id: `${id}/hit:${index}`,
+        sessionRowId: id,
+        sessionId,
+        uuid: hit.uuid,
+        cursor: hit.cursor,
+        field: hit.field,
+        fieldLabel: searchFieldLabel(hit.field),
+        segments: snippetSegments(hit.snippet, hit.ranges),
+        time,
+        tooltip: hitRowTooltip(hit, time),
+      });
+    });
+  }
+  if (rows.length === 0) {
+    rows.push({
+      kind: 'message',
+      id: 'search-empty',
+      text: `No transcript matches “${search.query}”.`,
+      hint: NO_HITS_HINT,
+    });
+  }
+  const footer = searchFooterRow(search);
+  if (footer !== undefined) rows.push(footer);
+  return rows;
+}
+
+const HIT_GROUP_PREFIX = 'hits:';
+
 const NO_EXPANSION: GroupExpansion = new Map();
 
 /**
@@ -1087,6 +1571,10 @@ export function sidebarRows(
   if (state.status !== undefined) {
     return [{ kind: 'message', id: 'status', text: state.status }];
   }
+  // Results mode replaces the list rather than sitting beside it: the two are
+  // answers to different questions, and the status above still outranks both —
+  // a dropped connection makes results as stale as the list.
+  if (state.search !== undefined) return searchRows(state.search, now, expansion);
   // The search runs before the grouping, so the counts, rollups and footers a
   // group row carries describe the list actually on screen.
   const matching = filterSessions(state.sessions, state.query);

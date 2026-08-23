@@ -6,12 +6,14 @@
 
 import * as vscode from 'vscode';
 
-import { type Session } from '@vsagent/protocol';
+import { type SearchHit, type Session } from '@vsagent/protocol';
 import {
   DEFAULT_SCOPE,
   SESSION_SCOPES,
   type SessionScope,
   type SidebarHostMessage,
+  type SidebarSearchScope,
+  type SidebarSearchStats,
   type SidebarViewMessage,
 } from '@vsagent/session-view';
 
@@ -93,6 +95,20 @@ export interface SidebarHandlers {
    * transcript inside it rather than opening a session of its own.
    */
   openSubagent: (sessionId: string, ref: SubagentRef) => void;
+  /**
+   * Run one transcript search through `sessions.search`. The view cannot speak
+   * JSON-RPC itself, so it hands the host the params it already resolved (the
+   * scope chip turned into session ids or a timestamp) and the host makes the
+   * call. Rejects on any failure — a refused param, a dropped connection, an
+   * RPC error — which is what tells `searchTranscripts` below to post
+   * `searchFailed` rather than a result with nothing in it.
+   */
+  searchTranscripts: (params: {
+    query: string;
+    scope?: SidebarSearchScope;
+    maxHits: number;
+    maxHitsPerSession: number;
+  }) => Promise<{ hits: SearchHit[]; stats: SidebarSearchStats }>;
 }
 
 /** How a task row addresses the sidecar behind it. Either id resolves it. */
@@ -169,6 +185,8 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
           if (message.agentId !== undefined) ref.agentId = message.agentId;
           if (message.toolUseId !== undefined) ref.toolUseId = message.toolUseId;
           this.handlers.openSubagent(message.sessionId, ref);
+        } else if (message.type === 'searchTranscripts') {
+          void this.runSearch(message);
         }
       }),
       // A hidden webview's timers are throttled or suspended, so the view's own
@@ -311,6 +329,38 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
 
   getScope(): SessionScope {
     return this.scope;
+  }
+
+  /**
+   * Run one `sessions.search` and post the answer back on the requestId the
+   * view sent. The view is the one that drops a stale answer — it compares the
+   * requestId against whatever search it is still waiting on — so this always
+   * posts what it got rather than trying to guess whether the view still
+   * wants it; a search superseded on the view's side is simply discarded
+   * there.
+   */
+  private async runSearch(message: {
+    requestId: string;
+    query: string;
+    scope?: SidebarSearchScope;
+    maxHits: number;
+    maxHitsPerSession: number;
+  }): Promise<void> {
+    const { requestId, query } = message;
+    try {
+      const params: {
+        query: string;
+        scope?: SidebarSearchScope;
+        maxHits: number;
+        maxHitsPerSession: number;
+      } = { query, maxHits: message.maxHits, maxHitsPerSession: message.maxHitsPerSession };
+      if (message.scope !== undefined) params.scope = message.scope;
+      const { hits, stats } = await this.handlers.searchTranscripts(params);
+      this.post({ type: 'searchResults', requestId, query, hits, stats });
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      this.post({ type: 'searchFailed', requestId, query, message: text });
+    }
   }
 
   /**
