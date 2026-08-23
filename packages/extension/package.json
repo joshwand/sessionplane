@@ -2,7 +2,7 @@
   "name": "vsagent",
   "displayName": "vsagent",
   "description": "Manage coding-agent sessions (Claude Code and friends) from VS Code",
-  "version": "0.0.1",
+  "version": "0.1.7",
   "publisher": "joshwand",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {

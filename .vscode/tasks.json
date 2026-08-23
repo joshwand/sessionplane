@@ -7,6 +7,14 @@
       "command": "asdf exec pnpm build",
       "group": "build",
       "problemMatcher": ["$tsc"]
+    },
+    {
+      "label": "package vsix",
+      "type": "shell",
+      "command": "asdf exec pnpm --filter vsagent package",
+      "dependsOn": ["build"],
+      "group": "build",
+      "problemMatcher": []
     }
   ]
 }
