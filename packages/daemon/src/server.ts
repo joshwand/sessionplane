@@ -466,10 +466,20 @@ export class DaemonServer {
         // The tick is one of the paths that already decorate a session, so it
         // is also where a session's disk-derived rows revalidate.
         const tasksChanged = await this.coldTasks.revalidate(sessionId, previous.transcriptPath);
-        const refreshed = this.decorate(previous);
+        // Re-read rather than reuse `previous`: revalidate() is a store await
+        // this loop does not hold refreshingWaiting exclusively against — a
+        // concurrent sessions.list or other decorate()-calling RPC can publish
+        // a fresher record for this session while it was in flight. Rendering
+        // from the pre-await snapshot here would then remember and broadcast
+        // that older record right back over the newer one, which is the exact
+        // regression this tick exists to prevent, just reached by a second
+        // path: not two ticks racing (the reentrancy guard above already
+        // covers that) but a tick racing a same-tick sibling call.
+        const base = this.lastPublished.get(sessionId) ?? previous;
+        const refreshed = this.decorate(base);
         // Below a minute the clause reads in seconds and below an hour in
         // minutes, so most ticks would re-send the identical sentence.
-        if (!tasksChanged && refreshed.activity?.summary === previous.activity?.summary) continue;
+        if (!tasksChanged && refreshed.activity?.summary === base.activity?.summary) continue;
         this.publish(refreshed);
       }
     } finally {
