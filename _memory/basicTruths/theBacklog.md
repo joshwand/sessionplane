@@ -17,7 +17,6 @@ New raw items land here; sequencing moves them into Next up.
 - BXX. need to be able to expand RUNNING bash commands to see what's executing
 - XX. :enh: :session: run bash cmd through tiny model to summarize what it's doing in the available space 
 - XX. missing-- extension/workspace preferences! default model/permissions, etc.
-- XX. :enh: pnpm jobs to bump version, tag, and push tag to github
 
 
 
