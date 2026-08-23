@@ -401,7 +401,10 @@ describe('sessionMetaTrailing', () => {
 
 describe('sidebarRows', () => {
   it('renders a project group over its sessions, with a path and a count pill', () => {
-    const rows = sidebarRows(state({ sessions: [older('a'), older('b')] }), NOW);
+    // Workspace scope, not All: this is about the group/session nesting
+    // itself, not the All-scope time subgroups a project's sessions also
+    // split into (B-sidebar-time-subgroups), which is its own describe block.
+    const rows = sidebarRows(state({ scope: 'workspace', sessions: [older('a'), older('b')] }), NOW);
     expect(rows.map((r) => r.kind)).toEqual(['group', 'session', 'session']);
     expect(rows[0]).toMatchObject({
       id: 'project:/repos/alpha',
@@ -553,8 +556,10 @@ describe('sidebarRows', () => {
   });
 
   it('gives rows of the same session under two groups ids of their own', () => {
+    // Workspace scope keeps session b directly under its project row, so its
+    // id is the one this asserts rather than a time-subgroup-nested one.
     const rows = sidebarRows(
-      state({ sessions: [session('a'), session('b')], pinnedSessionIds: ['a'] }),
+      state({ scope: 'workspace', sessions: [session('a'), session('b')], pinnedSessionIds: ['a'] }),
       NOW,
     );
     const ids = rows.map((r) => r.id);
@@ -576,6 +581,7 @@ describe('sidebarRows', () => {
   it('groups by project, most recently active project first', () => {
     const rows = sidebarRows(
       state({
+        scope: 'workspace',
         sessions: [
           older('a', { project: { rootPath: '/repos/alpha', name: 'alpha' } }),
           older('b', {
@@ -592,9 +598,12 @@ describe('sidebarRows', () => {
   it('lists a session once, under its project, with no Today group above it', () => {
     // Mock 4a groups by project alone. Today used to list the same session a
     // second time, and the project order already carries the recency it was
-    // there for, so the sidebar drops it: one session, one row.
+    // there for, so the sidebar drops it: one session, one row. Workspace
+    // scope, so this legacy "Today" group is not confused with the unrelated
+    // Today time subgroup the All scope nests under a project header
+    // (B-sidebar-time-subgroups).
     const rows = sidebarRows(
-      state({ sessions: [session('a', { lastActivityAt: iso(MINUTE_MS) })] }),
+      state({ scope: 'workspace', sessions: [session('a', { lastActivityAt: iso(MINUTE_MS) })] }),
       NOW,
     );
     expect(groups(rows).map((r) => r.label)).toEqual(['alpha']);
@@ -602,7 +611,10 @@ describe('sidebarRows', () => {
   });
 
   it('closes the list with the Archived bucket, shut until it is asked for', () => {
-    const rows = sidebarRows(state({ sessions: [older('a'), archivable('stale')] }), NOW);
+    const rows = sidebarRows(
+      state({ scope: 'workspace', sessions: [older('a'), archivable('stale')] }),
+      NOW,
+    );
     const archive = groups(rows).find((r) => r.id === 'group:archived');
     expect(archive).toMatchObject({
       label: 'Archived',
@@ -616,7 +628,7 @@ describe('sidebarRows', () => {
 
   it('reveals the archived sessions once the bucket is opened', () => {
     const rows = sidebarRows(
-      state({ sessions: [older('a'), archivable('stale')] }),
+      state({ scope: 'workspace', sessions: [older('a'), archivable('stale')] }),
       NOW,
       new Map([['group:archived', true]]),
     );
@@ -1081,8 +1093,12 @@ describe('scope chips', () => {
 
 describe('tree structure', () => {
   it('gives every row its depth and its place among its siblings', () => {
+    // Workspace scope: this is the general parent/level bookkeeping, kept
+    // clear of the extra level the All-scope time subgroups add (their own
+    // depth is covered separately, in the time subgroups describe block).
     const rows = sidebarRows(
       state({
+        scope: 'workspace',
         sessions: [
           session('a'),
           session('b'),
@@ -1132,9 +1148,12 @@ describe('nested task rows', () => {
   });
 
   it('nests the session own tasks under it once it is open, running work first', () => {
+    // Workspace scope, so the session sits directly under its project group
+    // rather than inside the All-scope Today time subgroup, keeping this
+    // test's row-kind sequence to what it is actually about.
     const list = [busy()];
     const rows = sidebarRows(
-      state({ sessions: list }),
+      state({ scope: 'workspace', sessions: list }),
       NOW,
       opened(sessionRowId(list)),
     );
@@ -1362,7 +1381,7 @@ describe('nested task rows', () => {
 
   it('places a task row a level below its session, counted within it', () => {
     const list = [busy(), session('b')];
-    const rows = sidebarRows(state({ sessions: list }), NOW, opened('session:a'));
+    const rows = sidebarRows(state({ scope: 'workspace', sessions: list }), NOW, opened('session:a'));
     const meta = treeRowMeta(rows);
     const parent = sessions(rows).find((row) => row.sessionId === 'a') as SidebarSessionRow;
     expect(meta.get(parent.id)).toMatchObject({ level: 2, posinset: 1, setsize: 2 });

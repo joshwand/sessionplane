@@ -53,7 +53,11 @@ function session(sessionId: string, overrides: Partial<Session> = {}): Session {
     title: `session ${sessionId}`,
     status: 'running',
     liveness: 'live',
-    lastActivityAt: new Date(FIXTURE_NOW - 3 * DAY_MS).toISOString(),
+    // Recent enough to fall in the Today time subgroup, which is open by
+    // default under the All scope (B-sidebar-time-subgroups) — most of this
+    // file's fixtures predate that grouping and are not about it, so they
+    // need their sessions to land somewhere already expanded.
+    lastActivityAt: new Date(FIXTURE_NOW - 3 * MINUTE_MS).toISOString(),
     transcriptPath: `/transcripts/${sessionId}.jsonl`,
     ...overrides,
   };
@@ -148,18 +152,20 @@ describe('Sidebar', () => {
     expect(screen.getByText('renamed')).toBeDefined();
   });
 
-  it('lists a session active today once, under its project', () => {
+  it('lists a session active today under its project, inside an open Today subgroup', () => {
     render(<Sidebar />);
     push({
       type: 'sessions',
       sessions: [session('a', { lastActivityAt: new Date(Date.now() - MINUTE_MS).toISOString() })],
     });
-    // "Today" also names a scope chip, so what has to be absent is a Today row
-    // in the tree, not the word anywhere on the panel.
+    // "Today" also names a scope chip, so this counts only the occurrence in
+    // the tree: the time subgroup a project's sessions split into under the
+    // All scope (B-sidebar-time-subgroups), open by default so the session
+    // underneath it is visible without a click.
     const inTree = screen
       .queryAllByText('Today')
       .filter((element) => element.closest('.sidebar-chips') === null);
-    expect(inTree).toEqual([]);
+    expect(inTree).toHaveLength(1);
     expect(screen.getAllByText('session a')).toHaveLength(1);
   });
 
@@ -1092,11 +1098,15 @@ describe('Sidebar tree semantics', () => {
 
     expect(tree().getAttribute('aria-label')).toBe('Agent sessions');
     const items = treeItems();
-    expect(items).toHaveLength(3);
-    const [group, first, second] = items;
+    // The project header, the Today subgroup both sessions fall into under the
+    // All scope, then the two sessions themselves.
+    expect(items).toHaveLength(4);
+    const [group, today, first, second] = items;
     expect(group.getAttribute('aria-level')).toBe('1');
     expect(group.getAttribute('aria-expanded')).toBe('true');
-    expect(first.getAttribute('aria-level')).toBe('2');
+    expect(today.getAttribute('aria-level')).toBe('2');
+    expect(today.getAttribute('aria-expanded')).toBe('true');
+    expect(first.getAttribute('aria-level')).toBe('3');
     expect(first.getAttribute('aria-posinset')).toBe('1');
     expect(first.getAttribute('aria-setsize')).toBe('2');
     expect(second.getAttribute('aria-posinset')).toBe('2');
@@ -1130,6 +1140,10 @@ describe('Sidebar tree semantics', () => {
     expect(tabbable()[0]).toBe(treeItems()[0]);
 
     treeItems()[0].focus();
+    // Alpha's Today subgroup, then the row itself — the two sessions in
+    // `ordered()` fall in the same open bucket, one level deeper than before
+    // B-sidebar-time-subgroups.
+    press('ArrowDown');
     press('ArrowDown');
     expect(tabbable()).toHaveLength(1);
     expect(tabbable()[0]).toBe(row('a'));
@@ -1145,6 +1159,8 @@ describe('Sidebar keyboard navigation', () => {
 
   it('walks the rows with the arrow keys and jumps with Home and End', () => {
     renderTwoProjects();
+    // Alpha's Today subgroup comes first, one level under the project header.
+    press('ArrowDown');
     press('ArrowDown');
     expect(document.activeElement).toBe(row('a'));
     press('ArrowDown');
@@ -1162,24 +1178,31 @@ describe('Sidebar keyboard navigation', () => {
 
   it('collapses with left, expands with right, and steps in and out of a group', () => {
     renderTwoProjects();
-    const alpha = groupRow('alpha');
     press('ArrowLeft');
     expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByText('session a')).toBeNull();
 
     press('ArrowRight');
     expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('true');
-    // A second right steps into the group rather than opening it again.
+    // A second right steps into the group, onto the Today time subgroup it
+    // opens with by default rather than straight onto a session.
+    press('ArrowRight');
+    const today = groupRow('Today');
+    expect(document.activeElement).toBe(today);
+    // A third steps into that subgroup, which is open by default too.
     press('ArrowRight');
     expect(document.activeElement).toBe(row('a'));
-    // Left from a child goes back up to the row it sits under.
+    // Left from a child goes back up to the row it sits under — the time
+    // subgroup, not the project header two levels up.
     press('ArrowLeft');
-    expect(document.activeElement).toBe(alpha);
+    expect(document.activeElement).toBe(today);
   });
 
   it('opens a session with Enter and toggles a group with Space', () => {
     renderTwoProjects();
     posted.length = 0;
+    // Alpha's Today subgroup comes first, one level under the project header.
+    press('ArrowDown');
     press('ArrowDown');
     press('Enter');
     expect(posted).toEqual([{ type: 'openSession', sessionId: 'a' }]);
@@ -1193,6 +1216,8 @@ describe('Sidebar keyboard navigation', () => {
   it('toggles a pin from the focused row, which no context menu is needed for', () => {
     renderTwoProjects();
     posted.length = 0;
+    // Alpha's Today subgroup comes first, one level under the project header.
+    press('ArrowDown');
     press('ArrowDown');
     pressPin();
     expect(posted).toEqual([{ type: 'setPinned', sessionId: 'a', pinned: true }]);
@@ -1288,6 +1313,8 @@ describe('Sidebar search', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: ordered() });
     treeItems()[0].focus();
+    // Alpha's Today subgroup comes first, one level under the project header.
+    press('ArrowDown');
     press('ArrowDown');
     press('x');
     const input = document.querySelector('.sidebar-search-input') as HTMLInputElement;
@@ -1304,6 +1331,8 @@ describe('Sidebar search', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: ordered() });
     treeItems()[0].focus();
+    // Alpha's Today subgroup comes first, one level under the project header.
+    press('ArrowDown');
     press('ArrowDown');
     expect(document.activeElement).toBe(row('a'));
 
@@ -1335,6 +1364,8 @@ describe('Sidebar focus recovery', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: ordered() });
     treeItems()[0].focus();
+    // Alpha's Today subgroup comes first, one level under the project header.
+    press('ArrowDown');
     press('ArrowDown');
     expect(document.activeElement).toBe(row('a'));
 
@@ -1462,18 +1493,20 @@ describe('Sidebar focus recovery', () => {
     expect(document.activeElement).toBe(taskRow('t1'));
   });
 
-  it('still falls back to the group when the focused session is removed outright', () => {
+  it('falls back to the nearest surviving ancestor when the focused session is removed outright', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [session('a'), session('b')] });
     act(() => {
       row('a').focus();
     });
 
-    // Nothing to follow: the row is not somewhere else, it is gone.
+    // Nothing to follow: the row is not somewhere else, it is gone. Session b
+    // is still in the alpha project's Today subgroup, so that subgroup is the
+    // nearest surviving ancestor — not the project header two levels up.
     push({ type: 'sessionRemoved', sessionId: 'a' });
-    const alpha = groupRow('alpha');
-    expect(document.activeElement).toBe(alpha);
-    expect(alpha.tabIndex).toBe(0);
+    const today = groupRow('Today');
+    expect(document.activeElement).toBe(today);
+    expect(today.tabIndex).toBe(0);
   });
 
   it('gives up a queued restore once the user has put focus somewhere themselves', () => {
@@ -2510,8 +2543,16 @@ describe('Sidebar nested task rows', () => {
     fireEvent.click(twisty('a'));
 
     const items = treeItems();
-    // Group, session a, its two tasks, then session b.
-    expect(items.map((el) => el.getAttribute('aria-level'))).toEqual(['1', '2', '3', '3', '2']);
+    // Group, the Today subgroup both sessions fall into, session a, its two
+    // tasks, then session b.
+    expect(items.map((el) => el.getAttribute('aria-level'))).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+      '4',
+      '3',
+    ]);
     expect(taskRow('t1').getAttribute('role')).toBe('treeitem');
     expect(taskRow('t1').getAttribute('aria-posinset')).toBe('1');
     expect(taskRow('t1').getAttribute('aria-setsize')).toBe('2');
