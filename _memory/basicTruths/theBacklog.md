@@ -53,7 +53,6 @@ for; parity comes first.
 No decided cross-lane order: B25, B22, B26/DP2, B36–B37, and the M3 substrate. B5, B6, B8, B30, and B40–B42 remain unscheduled investigations or enhancements.
 
 - B22. Acceptance test: live-tail/view subagents from the session and tree view.
-- B25. bug: hosted-session status updates are slow. Characterized 2026-08-21; do not re-derive. Real 800-session / 1 GB store: `sessions.send` to `running` update took 14.6–16.8 s and twice exceeded 30 s; one-session store took 779 ms. Each status read enumerates the store; concurrent scans stampede, and the cache is timestamped before the scan so a scan exceeding its 5 s TTL is stale on arrival. Recommended order: use `lastPublished` for common status reads, timestamp and dedupe scans at completion, then coalesce fan-out. Confirm first whether Alex’s report was a hosted session; a terminal-driven session is B51 instead.
 - DP2 / B26. Editor lifetime vs agent lifetime: design with Alex before implementation. First deliverable: allow force-backgrounding an agent session so an EDH can detach.
 
 ## Later (unscheduled)
@@ -70,7 +69,7 @@ No decided cross-lane order: B25, B22, B26/DP2, B36–B37, and the M3 substrate.
 - B4/B6. Historical subagent rows and navigation were built by DP1-c; Alex’s observed-live-subagent acceptance check remains. A settled sidecar is necessarily read-only.
 - B5. bug: noticeable lag from Enter to the composer message appearing in the transcript. No local echo; measure the round trip before choosing a fix. Do not simply lower the machine-wide watcher polling default; an optimistic echo must coexist with the queue state machine and virtualized height measurement.
 - B8. enh: when a worktree session gains its real title, consider renaming its directory and branch. Needs decisions for collisions, pushed branches, and open editor/terminal paths.
-- B30. bug: sidebar status when a session has running subagents. Expected addressed by the live-sidecar promotion; validate with B47 before further work.
+- B30. bug: sidebar status when a session has running subagents. It was NOT addressed by the live-sidecar promotion.
 
 ## M3
 
@@ -112,6 +111,7 @@ Completed entries are compact by design; implementation history is in git.
 - B48 — 2026-08-20, 719b840: cwd-relative mention search through daemon `files.search`.
 - B49 — 2026-08-21, 4934b96: restored faint-text AA contrast.
 - B17/B16 — 2026-08-18/19, f70a276 and 772a435: live sidecar promotion/follow and accurate live duration. Live verification remains under B47/B22.
+- B25 — 2026-08-22, merge c813b7b: status broadcasts reuse `lastPublished` while a runner is attached (detach still forces a disk read); store scans coalesce, stamp the cache at completion, and a `scanGeneration` guard keeps a pre-invalidate scan from stomping the cache. Reviewed twice (converging); stomp/stampede/completion-stamp regressions verified failing-first. Accepted trade-off: an attached session’s cold fields (title, branch, diffStat baseline) can lag while only status flaps arrive, until any store-reading path runs. Flag for Alex: `onObserverChange` still does one cache lookup per observed session per change (coalesced, no defect). Whether Alex’s original report was a hosted session was never confirmed; a terminal session is B51.
 - B12/B13 — 2026-08-18/20, 55c079a and cf7b78d: runner errors are surfaced/logged; daemon refuses a live background driver safely.
 - Brief A: B19–B21, B28–B29 — 2026-08-18, 2c3ad26: sidebar accessibility, failed-stop feedback, focus recovery, context actions, and expand/collapse.
 - B31/B14 — 2026-08-19/21, 7f6e218 and 226e61a: linked-worktree grouping and existing-worktree picker.
