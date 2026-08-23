@@ -151,6 +151,12 @@ export class ClaudeSdkRunner implements Runner {
   constructor(private readonly events: RunnerEvents) {}
 
   get status(): RunnerStatus {
+    // An async subagent can still be running after the SDK's result message
+    // marked the runner idle; that leaves a task row pulsing 'running' under
+    // a session that reads 'idle'. Elevate only out of 'idle' — never out of
+    // 'error' or 'exited', where the driving process is already gone and a
+    // live sidecar task must not make the runner look alive again.
+    if (this.statusValue === 'idle' && this.taskTracker.hasRunningTasks()) return 'running';
     return this.statusValue;
   }
 
