@@ -529,6 +529,104 @@ button.sidebar-twisty:hover {
   fill: currentcolor;
 }
 
+/* The archive toggle sits right after the pin on the title line, and follows
+   its rules exactly: reserved box, hidden until the row is under the
+   pointer or holds the keyboard, lit whenever the state it offers to leave
+   is the one the row is in. */
+.sidebar-archive {
+  display: grid;
+  flex: none;
+  align-self: center;
+  place-items: center;
+  width: var(--va-archive-target-size);
+  height: var(--va-archive-target-size);
+  padding: 0;
+  border: none;
+  border-radius: var(--va-radius-chip);
+  background: none;
+  color: var(--va-archive);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.sidebar-session:hover .sidebar-archive,
+.sidebar-session:focus .sidebar-archive,
+.sidebar-session:focus-within .sidebar-archive {
+  opacity: 1;
+}
+
+/* A row already in the Archived bucket keeps its control lit, the same way a
+   pinned row's pin stays lit — otherwise the only way to see which rows are
+   about to offer "Unarchive" is to hover every one of them. */
+.sidebar-archive.is-archived {
+  color: var(--va-archive-active);
+  opacity: 1;
+}
+
+.sidebar-archive:hover {
+  background: var(--va-archive-hover-bg);
+  color: var(--va-archive-hover);
+  opacity: 1;
+}
+
+.sidebar-archive.is-archived:hover {
+  color: var(--va-archive-active);
+}
+
+.sidebar-archive-glyph {
+  width: var(--va-archive-glyph-size);
+  height: var(--va-archive-glyph-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.sidebar-archive.is-archived .sidebar-archive-glyph {
+  fill: currentcolor;
+}
+
+/* The bulk archive control on a project group row, at the end of its title
+   line before the count pill. Same reserved-box, hover-reveal rule as the
+   session row's own controls, drawn a touch larger to sit comfortably beside
+   the group row's bigger type. */
+.sidebar-archive-group {
+  display: grid;
+  flex: none;
+  align-self: center;
+  place-items: center;
+  width: var(--va-archive-target-size);
+  height: var(--va-archive-target-size);
+  padding: 0;
+  border: none;
+  border-radius: var(--va-radius-chip);
+  background: none;
+  color: var(--va-archive);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.sidebar-group.is-collapsible:hover .sidebar-archive-group,
+.sidebar-group.is-collapsible:focus .sidebar-archive-group,
+.sidebar-group.is-collapsible:focus-within .sidebar-archive-group {
+  opacity: 1;
+}
+
+.sidebar-archive-group:hover {
+  background: var(--va-archive-hover-bg);
+  color: var(--va-archive-hover);
+  opacity: 1;
+}
+
+.sidebar-archive-group-glyph {
+  width: var(--va-archive-glyph-size);
+  height: var(--va-archive-glyph-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
 /* The line clips as a last resort; each segment inside it ellipsizes on its
    own, since text-overflow does nothing on a flex container — it has no text
    of its own, only boxes. */

@@ -21,6 +21,13 @@ export type SidebarHostMessage =
    */
   | { type: 'sessionRemoved'; sessionId: string }
   | { type: 'pinned'; sessionIds: string[] }
+  /**
+   * The manual archive state: both the sessions manually archived and the
+   * sessions manually exempted from auto-archive, carried together the way
+   * `pinned` carries the one list it needs. Mirrors the pin push in shape
+   * and timing — sent on every change and on the view's handshake.
+   */
+  | { type: 'archived'; archivedSessionIds: string[]; unarchivedSessionIds: string[] }
   | { type: 'scope'; scope: SessionScope }
   /**
    * Absolute paths of the open workspace folders. A host-only fact the view
@@ -70,6 +77,23 @@ export type SidebarViewMessage =
    * keyboard without opening a menu.
    */
   | { type: 'setPinned'; sessionId: string; pinned: boolean }
+  /**
+   * Archive or unarchive a session, mirroring `setPinned`. `archived: true`
+   * files the session under the manually-archived list; `archived: false`
+   * files it under the manually-exempted list instead of merely clearing it,
+   * which is what keeps the heuristic from re-archiving it right back.
+   */
+  | { type: 'setArchived'; sessionId: string; archived: boolean }
+  /**
+   * Archive every session currently listed under one project group, from the
+   * group row's own control or its native context menu. There is no bulk
+   * unarchive to go with it — only archiving groups sessions this way — and
+   * the ids are the ones the view already rendered under that group, so the
+   * host's confirmation names the exact count the user was looking at rather
+   * than recomputing the group's membership itself. The project's display
+   * name rides along for that confirmation to name.
+   */
+  | { type: 'archiveGroup'; projectName: string; sessionIds: string[] }
   /**
    * Stop one delegated task from its nested row, through the existing
    * `sessions.stopTask` RPC. The task is named by the session it belongs to

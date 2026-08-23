@@ -402,8 +402,32 @@ describe('sidebarRows', () => {
       count: 2,
       collapsed: false,
       collapsible: true,
+      sessionIds: ['a', 'b'],
     });
     expect(rows[1]).toMatchObject({ sessionId: 'a', title: 'session a' });
+  });
+
+  it('carries no sessionIds on the Pinned, Archived or hidden-project groups', () => {
+    // The bulk-archive control only ever appears on a project header, so
+    // only that variant needs its group's session ids at hand.
+    const rows = sidebarRows(
+      state({
+        scope: 'workspace',
+        workspaceRoots: ['/repos/alpha'],
+        sessions: [
+          older('a'),
+          older('b', { project: { rootPath: '/repos/beta', name: 'beta' } }),
+          archivable('stale'),
+        ],
+        pinnedSessionIds: ['a'],
+      }),
+      NOW,
+    );
+    for (const g of groups(rows)) {
+      if (g.variant === 'project') continue;
+      expect(g.sessionIds).toEqual([]);
+    }
+    expect(groups(rows).some((g) => g.variant === 'other')).toBe(true);
   });
 
   it('shapes a session row into its three lines', () => {

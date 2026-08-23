@@ -268,6 +268,15 @@ describe('buildSessionTree grouping', () => {
     expect(sessionIdsIn(nodes, 'archived')).toEqual(['stale']);
   });
 
+  it('labels the archive group "Archived", covering manual and auto entries alike', () => {
+    const nodes = build({
+      sessions: [session({ sessionId: 'a', lastActivityAt: iso(HOUR_MS) })],
+      archivedSessionIds: ['a'],
+    });
+    const group = nodes.find((n) => n.kind === 'group' && n.id === 'archived');
+    expect(group?.kind === 'group' && group.label).toBe('Archived');
+  });
+
   it('leaves the archive group out when nothing qualifies', () => {
     const nodes = build({
       sessions: [session({ sessionId: 'a', lastActivityAt: iso(3 * DAY_MS) })],
@@ -290,21 +299,30 @@ describe('buildSessionTree pinning', () => {
     expect(sessionIdsIn(nodes, 'alpha')).toEqual(['a']);
   });
 
-  it('keeps a pinned session out of Today and out of the archive', () => {
+  it('keeps a pinned session out of Today when it is not also archived', () => {
+    const nodes = build({
+      sessions: [session({ sessionId: 'fresh', lastActivityAt: iso(HOUR_MS) })],
+      pinnedSessionIds: ['fresh'],
+    });
+    expect(groupIds(nodes)).toEqual(['pinned']);
+    expect(sessionIdsIn(nodes, 'pinned')).toEqual(['fresh']);
+  });
+
+  it('archive wins over pin: a pinned session that also qualifies as archived is archived, not pinned', () => {
     const nodes = build({
       sessions: [
-        session({ sessionId: 'fresh', lastActivityAt: iso(HOUR_MS) }),
         session({
           sessionId: 'stale',
           turnCount: 1,
+          assistantTurnCount: 1,
           diffStat: { added: 0, removed: 0, files: 0 },
           lastActivityAt: iso(4 * DAY_MS),
         }),
       ],
-      pinnedSessionIds: ['fresh', 'stale'],
+      pinnedSessionIds: ['stale'],
     });
-    expect(groupIds(nodes)).toEqual(['pinned']);
-    expect(sessionIdsIn(nodes, 'pinned')).toEqual(['fresh', 'stale']);
+    expect(groupIds(nodes)).toEqual(['archived']);
+    expect(sessionIdsIn(nodes, 'archived')).toEqual(['stale']);
   });
 
   it('ignores a pin for a session the daemon no longer reports', () => {
@@ -313,6 +331,56 @@ describe('buildSessionTree pinning', () => {
       pinnedSessionIds: ['gone'],
     });
     expect(groupIds(nodes)).toEqual(['project:alpha']);
+  });
+});
+
+describe('buildSessionTree manual archive', () => {
+  it('archives a session that would otherwise stay live', () => {
+    const nodes = build({
+      sessions: [session({ sessionId: 'a', lastActivityAt: iso(HOUR_MS) })],
+      archivedSessionIds: ['a'],
+    });
+    expect(groupIds(nodes)).toEqual(['archived']);
+    expect(sessionIdsIn(nodes, 'archived')).toEqual(['a']);
+  });
+
+  it('exempts an otherwise-archivable session, leaving it in its project group', () => {
+    const nodes = build({
+      sessions: [
+        session({
+          sessionId: 'stale',
+          turnCount: 1,
+          assistantTurnCount: 1,
+          diffStat: { added: 0, removed: 0, files: 0 },
+          lastActivityAt: iso(4 * DAY_MS),
+        }),
+      ],
+      unarchivedSessionIds: ['stale'],
+    });
+    expect(groupIds(nodes)).toEqual(['project:alpha']);
+    expect(sessionIdsIn(nodes, 'alpha')).toEqual(['stale']);
+  });
+
+  it('the exemption does not itself pin or otherwise relocate a live session', () => {
+    const nodes = build({
+      sessions: [
+        session({ sessionId: 'a', lastActivityAt: iso(3 * DAY_MS) }),
+        session({ sessionId: 'b', lastActivityAt: iso(4 * DAY_MS) }),
+      ],
+      unarchivedSessionIds: ['b'],
+    });
+    expect(groupIds(nodes)).toEqual(['project:alpha']);
+    expect(sessionIdsIn(nodes, 'alpha')).toEqual(['a', 'b']);
+  });
+
+  it('archive wins over pin: a manually archived session is pulled out of Pinned', () => {
+    const nodes = build({
+      sessions: [session({ sessionId: 'a', lastActivityAt: iso(HOUR_MS) })],
+      pinnedSessionIds: ['a'],
+      archivedSessionIds: ['a'],
+    });
+    expect(groupIds(nodes)).toEqual(['archived']);
+    expect(sessionIdsIn(nodes, 'archived')).toEqual(['a']);
   });
 });
 

@@ -204,7 +204,7 @@ export type TreeNode =
       needsYouCount: number;
       /**
        * True when the project already has rows on screen — under Pinned or
-       * Auto-archived — so the footer speaks only for the hidden remainder.
+       * Archived — so the footer speaks only for the hidden remainder.
        */
       partlyShown: boolean;
     }
@@ -448,6 +448,19 @@ export interface BuildTreeOptions {
   workspaceRoots: readonly string[];
   now?: number;
   /**
+   * Sessions the user manually archived, overriding the heuristic below
+   * regardless of what it would otherwise decide. Archiving wins over
+   * pinning: a manually archived session is pulled out of Pinned too.
+   */
+  archivedSessionIds?: readonly string[];
+  /**
+   * Sessions the user manually exempted from auto-archive. Unlike
+   * `archivedSessionIds`, this does not itself relocate a session — it only
+   * keeps `shouldAutoArchive` from doing so — so a session named here still
+   * appears in its normal project group.
+   */
+  unarchivedSessionIds?: readonly string[];
+  /**
    * Whether to emit the Today shortcut group above the project groups.
    *
    * The webview sidebar passes false. Mock 4a groups purely by project, and
@@ -466,16 +479,22 @@ export interface BuildTreeOptions {
 /**
  * Top-level rows of the sessions view.
  *
- * A session is listed once, except in Today: Pinned and Auto-archived take it
- * out of its project group (a pin is a deliberate relocation, an archive is a
+ * A session is listed once, except in Today: Pinned and Archived take it out
+ * of its project group (a pin is a deliberate relocation, an archive is a
  * hide), while Today is a cross-project shortcut that deliberately lists the
  * session again under its project. Pinned and archived sessions never appear
- * in Today.
+ * in Today. Archived here means either the user archived the session
+ * directly or the auto-archive heuristic did, without the user exempting it.
  */
 export function buildSessionTree(options: BuildTreeOptions): TreeNode[] {
   const now = options.now ?? Date.now();
   const { scope, workspaceRoots } = options;
   const pinnedIds = new Set(options.pinnedSessionIds);
+  const manuallyArchivedIds = new Set(options.archivedSessionIds ?? []);
+  const exemptIds = new Set(options.unarchivedSessionIds ?? []);
+  const isArchived = (s: Session): boolean =>
+    manuallyArchivedIds.has(s.sessionId) ||
+    (shouldAutoArchive(s, now) && !exemptIds.has(s.sessionId));
 
   const ordered = [...options.sessions].sort(
     (a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt),
@@ -483,10 +502,12 @@ export function buildSessionTree(options: BuildTreeOptions): TreeNode[] {
   const visible = ordered.filter((s) => matchesScope(s, scope, workspaceRoots, now));
   const hidden = ordered.filter((s) => !matchesScope(s, scope, workspaceRoots, now));
 
-  const pinned = visible.filter((s) => pinnedIds.has(s.sessionId));
-  const rest = visible.filter((s) => !pinnedIds.has(s.sessionId));
-  const archived = rest.filter((s) => shouldAutoArchive(s, now));
-  const live = rest.filter((s) => !shouldAutoArchive(s, now));
+  // Archive wins over pin: split it out first, so a manually archived pinned
+  // session is pulled out of Pinned rather than shown in both.
+  const archived = visible.filter((s) => isArchived(s));
+  const unarchived = visible.filter((s) => !isArchived(s));
+  const pinned = unarchived.filter((s) => pinnedIds.has(s.sessionId));
+  const live = unarchived.filter((s) => !pinnedIds.has(s.sessionId));
   const today =
     options.includeTodayGroup === false
       ? []
@@ -526,7 +547,7 @@ export function buildSessionTree(options: BuildTreeOptions): TreeNode[] {
     nodes.push({
       kind: 'group',
       id: ARCHIVED_GROUP_ID,
-      label: 'Auto-archived',
+      label: 'Archived',
       description: `${archived.length}`,
       sessions: archived,
       expanded: false,
@@ -534,13 +555,13 @@ export function buildSessionTree(options: BuildTreeOptions): TreeNode[] {
   }
   // Footers stand in for projects with no header row of their own. Only the
   // project groups carry a header, so the keys come from `live`: a project
-  // whose only visible sessions are pinned or auto-archived still needs a
+  // whose only visible sessions are pinned or archived still needs a
   // footer, or its hidden sessions go unaccounted for.
   const shownKeys = new Set(live.map(sessionGroupKey));
-  // A project can also be on screen through the Pinned or Auto-archived
-  // groups. That still leaves its hidden sessions unaccounted for, so the
-  // footer stays — but it says "more hidden", since the row above is about
-  // the remainder rather than the whole project.
+  // A project can also be on screen through the Pinned or Archived groups.
+  // That still leaves its hidden sessions unaccounted for, so the footer
+  // stays — but it says "more hidden", since the row above is about the
+  // remainder rather than the whole project.
   const elsewhereKeys = new Set([...pinned, ...archived].map(sessionGroupKey));
   for (const group of groupByProject(hidden)) {
     if (shownKeys.has(group.project.rootPath)) continue;

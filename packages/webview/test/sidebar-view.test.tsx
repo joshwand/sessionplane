@@ -1561,10 +1561,58 @@ describe('Sidebar native context menus', () => {
       preventDefaultContextMenuItems: true,
       sessionId: 'a',
       vsagentPinned: false,
+      vsagentArchived: false,
       vsagentWorktree: true,
     });
     expect(context('b').vsagentPinned).toBe(true);
     expect(context('b').vsagentWorktree).toBe(false);
+  });
+
+  it('marks a session in the Archived bucket as vsagentArchived', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a'),
+        session('stale', {
+          status: 'done',
+          turnCount: 1,
+          assistantTurnCount: 1,
+          diffStat: { added: 0, removed: 0, files: 0 },
+          lastActivityAt: new Date(FIXTURE_NOW - 4 * DAY_MS).toISOString(),
+        }),
+      ],
+    });
+    const context = (sessionId: string): Record<string, unknown> =>
+      JSON.parse(row(sessionId).dataset.vscodeContext ?? '{}') as Record<string, unknown>;
+    fireEvent.click(groupRow('Archived'));
+    expect(context('a').vsagentArchived).toBe(false);
+    expect(context('stale').vsagentArchived).toBe(true);
+  });
+
+  it('reports a pinned session pulled into Archived as not pinned', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('stale', {
+          status: 'done',
+          turnCount: 1,
+          assistantTurnCount: 1,
+          diffStat: { added: 0, removed: 0, files: 0 },
+          lastActivityAt: new Date(FIXTURE_NOW - 4 * DAY_MS).toISOString(),
+        }),
+      ],
+    });
+    // Pinned in globalState, but the auto-archive heuristic still files it
+    // in Archived — archive takes precedence over pin for both the group the
+    // row lands in and the pinned flag the row itself carries.
+    push({ type: 'pinned', sessionIds: ['stale'] });
+    const context = (sessionId: string): Record<string, unknown> =>
+      JSON.parse(row(sessionId).dataset.vscodeContext ?? '{}') as Record<string, unknown>;
+    fireEvent.click(groupRow('Archived'));
+    expect(context('stale').vsagentArchived).toBe(true);
+    expect(context('stale').vsagentPinned).toBe(false);
   });
 
   it('names the repo on a project row, and offers no menu on the buckets', () => {
@@ -1582,10 +1630,16 @@ describe('Sidebar native context menus', () => {
         }),
       ],
     });
+    // 'stale' auto-archives (it is 4 days old with nothing to show for
+    // itself), so the alpha project group lists only 'a' by the time this
+    // reads its sessionIds.
     expect(JSON.parse(groupRow('alpha').dataset.vscodeContext ?? '{}')).toEqual({
       webviewSection: 'vsagentProject',
       preventDefaultContextMenuItems: true,
       projectPath: '/repos/alpha',
+      projectName: 'alpha',
+      sessionIds: ['a'],
+      vsagentArchivable: true,
     });
     expect(groupRow('Archived').dataset.vscodeContext).toBeUndefined();
   });
@@ -1606,6 +1660,32 @@ function pin(sessionId: string): HTMLButtonElement {
   const found = row(sessionId).querySelector<HTMLButtonElement>('.sidebar-pin');
   expect(found, `no pin control on the row for session ${sessionId}`).not.toBeNull();
   return found as HTMLButtonElement;
+}
+
+/** The archive control on a session row. */
+function archiveToggle(sessionId: string): HTMLButtonElement {
+  const found = row(sessionId).querySelector<HTMLButtonElement>('.sidebar-archive');
+  expect(found, `no archive control on the row for session ${sessionId}`).not.toBeNull();
+  return found as HTMLButtonElement;
+}
+
+/** The bulk archive control on a project group row. */
+function archiveGroupControl(label: string): HTMLButtonElement {
+  const found = groupRow(label).querySelector<HTMLButtonElement>('.sidebar-archive-group');
+  expect(found, `no bulk archive control on the group row for ${label}`).not.toBeNull();
+  return found as HTMLButtonElement;
+}
+
+/** A session old and quiet enough for the auto-archive heuristic to file it under Archived. */
+function staleSession(sessionId: string, overrides: Partial<Session> = {}): Session {
+  return session(sessionId, {
+    status: 'done',
+    turnCount: 1,
+    assistantTurnCount: 1,
+    diffStat: { added: 0, removed: 0, files: 0 },
+    lastActivityAt: new Date(FIXTURE_NOW - 4 * DAY_MS).toISOString(),
+    ...overrides,
+  });
 }
 
 /** The one control over how much of the list is on screen. */
@@ -1768,6 +1848,163 @@ describe('Sidebar pin control', () => {
     for (const sessionId of ['a', 'b', 'c']) expect(pin(sessionId)).not.toBeNull();
     expect(pin('a').className).toContain('is-pinned');
     expect(pin('b').className).not.toContain('is-pinned');
+  });
+});
+
+describe('Sidebar archive control', () => {
+  it('archives a row not currently archived, and opens nothing while doing it', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    posted.length = 0;
+    fireEvent.click(archiveToggle('a'));
+    // Same reasoning as the pin: the press belongs to the control, not to
+    // the row it sits on.
+    expect(posted).toEqual([{ type: 'setArchived', sessionId: 'a', archived: true }]);
+    expect(row('a').className).not.toContain('is-selected');
+  });
+
+  it('unarchives a row the host says is archived', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [staleSession('stale')] });
+    fireEvent.click(groupRow('Archived'));
+    posted.length = 0;
+    fireEvent.click(archiveToggle('stale'));
+    expect(posted).toEqual([{ type: 'setArchived', sessionId: 'stale', archived: false }]);
+  });
+
+  it('names the action the press performs and states the archive state it is showing', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    expect(archiveToggle('a').getAttribute('aria-label')).toBe('Archive session');
+    expect(archiveToggle('a').getAttribute('aria-pressed')).toBe('false');
+
+    push({ type: 'sessions', sessions: [staleSession('a')] });
+    fireEvent.click(groupRow('Archived'));
+    expect(archiveToggle('a').getAttribute('aria-label')).toBe('Unarchive session');
+    expect(archiveToggle('a').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('keeps the archive control out of the tree’s tab order and the keyboard on the row', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    expect(archiveToggle('a').tabIndex).toBe(-1);
+    expect([...document.querySelectorAll('[tabindex="0"]')]).not.toContain(archiveToggle('a'));
+    expect(fireEvent.mouseDown(archiveToggle('a'))).toBe(false);
+  });
+
+  it('has no keyboard shortcut of its own: Alt+A does nothing to the row', () => {
+    // Unlike the pin's Alt+P, the archive toggle is reachable only by
+    // pointer or by the native context menu — inventing a shortcut risks
+    // colliding with one VS Code or the OS already owns.
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    row('a').focus();
+    posted.length = 0;
+    fireEvent.keyDown(row('a'), { key: 'a', code: 'KeyA', altKey: true });
+    expect(posted).toEqual([]);
+  });
+
+  it('gives every row the same archive box, archived or not', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), staleSession('stale')] });
+    fireEvent.click(groupRow('Archived'));
+    for (const sessionId of ['a', 'stale']) expect(archiveToggle(sessionId)).not.toBeNull();
+    expect(archiveToggle('stale').className).toContain('is-archived');
+    expect(archiveToggle('a').className).not.toContain('is-archived');
+  });
+});
+
+describe('sidebar stylesheet: the archive control', () => {
+  beforeEach(() => {
+    installStylesheet();
+  });
+
+  it('keeps an archived row’s control lit and holds an unarchived row’s back', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), staleSession('stale')] });
+    fireEvent.click(groupRow('Archived'));
+    expect(getComputedStyle(archiveToggle('stale')).opacity).toBe('1');
+    expect(getComputedStyle(archiveToggle('a')).opacity).toBe('0');
+  });
+
+  it('reveals an unarchived control on hover and on focus', () => {
+    const css = readFileSync(SIDEBAR_CSS_PATH, 'utf8');
+    const reveal = css
+      .split('}')
+      .find((block) => block.includes('.sidebar-archive') && block.includes('opacity: 1'));
+    expect(reveal, 'nothing reveals the archive control').toBeDefined();
+    expect(reveal).toContain('.sidebar-session:hover .sidebar-archive');
+    expect(reveal).toContain('.sidebar-session:focus .sidebar-archive');
+    expect(reveal).toContain('.sidebar-session:focus-within .sidebar-archive');
+  });
+});
+
+describe('Sidebar bulk archive on a project group', () => {
+  it('archives every session listed under the group, naming the project', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), session('b')] });
+    posted.length = 0;
+    fireEvent.click(archiveGroupControl('alpha'));
+    expect(posted).toEqual([
+      { type: 'archiveGroup', projectName: 'alpha', sessionIds: ['a', 'b'] },
+    ]);
+  });
+
+  it('does not also toggle the group open or closed', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(archiveGroupControl('alpha'));
+    expect(groupRow('alpha').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('keeps the control out of the tree’s tab order', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    expect(archiveGroupControl('alpha').tabIndex).toBe(-1);
+    expect(fireEvent.mouseDown(archiveGroupControl('alpha'))).toBe(false);
+  });
+
+  it('offers no bulk archive control on the Pinned or Archived buckets', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), staleSession('stale')] });
+    push({ type: 'pinned', sessionIds: ['a'] });
+    fireEvent.click(groupRow('Archived'));
+    expect(groupRow('Pinned').querySelector('.sidebar-archive-group')).toBeNull();
+    expect(groupRow('Archived').querySelector('.sidebar-archive-group')).toBeNull();
+  });
+
+  it('marks the group row’s native context menu archivable and carries its session ids', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a'), session('b')] });
+    const context = JSON.parse(
+      groupRow('alpha').dataset.vscodeContext ?? '{}',
+    ) as Record<string, unknown>;
+    expect(context.vsagentArchivable).toBe(true);
+    expect(context.sessionIds).toEqual(['a', 'b']);
+    expect(context.projectName).toBe('alpha');
+  });
+
+  it('offers no bulk archive control on the hidden-project footer, and marks it unarchivable', () => {
+    render(<Sidebar />);
+    push({ type: 'workspaceRoots', roots: ['/repos/alpha'] });
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a'),
+        session('b', { project: { rootPath: '/repos/beta', name: 'beta' } }),
+      ],
+    });
+    push({ type: 'scope', scope: 'workspace' });
+    // 'beta' is outside the workspace scope, so it renders as the
+    // hidden-project footer rather than an openable project group.
+    expect(groupRow('beta').querySelector('.sidebar-archive-group')).toBeNull();
+    const context = JSON.parse(
+      groupRow('beta').dataset.vscodeContext ?? '{}',
+    ) as Record<string, unknown>;
+    expect(context.webviewSection).toBe('vsagentProject');
+    expect(context.vsagentArchivable).toBe(false);
+    expect(context.sessionIds).toEqual([]);
   });
 });
 
