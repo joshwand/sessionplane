@@ -147,6 +147,27 @@ body {
   width: 100%;
 }
 
+/* Jump-to-hit (B43 increment 4): a transient pointer at the row a search hit
+   landed on. Script removes the class after JUMP_HIGHLIGHT_MS regardless of
+   whether the animation ran, so `background` is declared statically too — a
+   reduced-motion visitor (the global rule below kills the animation) still
+   sees a plain highlight for that span rather than nothing at all. Reuses
+   the yellow already meant for "look here" (the blocking bar) rather than
+   adding a colour family for one more kind of attention. */
+.jump-highlight {
+  background: color-mix(in srgb, var(--va-accent-yellow) 25%, transparent);
+  animation: jump-highlight-fade 2.5s ease-out;
+}
+
+@keyframes jump-highlight-fade {
+  from {
+    background: color-mix(in srgb, var(--va-accent-yellow) 25%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+
 .item {
   padding: 4px 0;
   overflow-wrap: anywhere;

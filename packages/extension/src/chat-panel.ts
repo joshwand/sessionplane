@@ -108,6 +108,15 @@ export interface SubagentView {
   toolUseId?: string;
 }
 
+/**
+ * One transcript record a chat panel is asked to scroll to and mark, from a
+ * search hit's own uuid/cursor (B43 increment 4).
+ */
+export interface JumpTarget {
+  uuid: string;
+  cursor: string;
+}
+
 export class ChatPanels {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   private readonly resumed = new Set<string>();
@@ -121,6 +130,14 @@ export class ChatPanels {
    * here and goes out on the view's own ready handshake.
    */
   private readonly pendingSubagents = new Map<string, SubagentView>();
+  /**
+   * Jump targets asked for against a panel whose webview is not listening
+   * yet — the same "fresh panel, ready handshake still in flight" gap
+   * pendingSubagents exists for. A second jump asked for before the first's
+   * ready arrives replaces it, since only the most recent one is still
+   * wanted.
+   */
+  private readonly pendingJumps = new Map<string, JumpTarget>();
   /**
    * Sessions whose panel has completed the webview's ready handshake. A
    * panel's existence in `panels` says nothing about whether its webview is
@@ -289,10 +306,18 @@ export class ChatPanels {
     }
   }
 
-  async open(sessionId: string): Promise<void> {
+  /**
+   * Open a session's chat, optionally jumping to one transcript record inside
+   * it once it loads — a search hit's own uuid/cursor (B43 increment 4). An
+   * already-open panel is only revealed, not rebuilt, so a jump against it
+   * has to be delivered here too rather than left to whatever the panel
+   * showed when it first opened.
+   */
+  async open(sessionId: string, jump?: JumpTarget): Promise<void> {
     const existing = this.panels.get(sessionId);
     if (existing !== undefined) {
       existing.reveal(vscode.ViewColumn.Active, false);
+      if (jump !== undefined) this.deliverJump(sessionId, existing, jump);
       return;
     }
 
@@ -315,6 +340,7 @@ export class ChatPanels {
       this.panels.delete(sessionId);
       this.emptyModelLists.delete(sessionId);
       this.pendingSubagents.delete(sessionId);
+      this.pendingJumps.delete(sessionId);
       this.readyPanels.delete(sessionId);
       if (this.lastFocusedSessionId === sessionId) this.lastFocusedSessionId = undefined;
       void this.client.call('sessions.unsubscribe', { sessionId }).catch(() => undefined);
@@ -324,7 +350,29 @@ export class ChatPanels {
       void this.onViewMessage(sessionId, panel, message);
     });
 
+    if (jump !== undefined) this.pendingJumps.set(sessionId, jump);
     panel.webview.html = this.html(panel.webview);
+  }
+
+  /**
+   * Post a jump to a panel's webview if it is listening, or queue it for the
+   * ready handshake if not — the panel can exist in `panels` well before its
+   * webview has finished booting, which openSubagent's own pendingSubagents
+   * queue exists for the same reason.
+   *
+   * `readyPanels` gets the session added to it before `subscribe`'s snapshot
+   * round trip finishes (see the 'ready' case below), so a jump asked for in
+   * that narrow window is posted ahead of the snapshot it needs. The webview
+   * sees no rows and no earlier cursor yet, so it drops the jump rather than
+   * mis-scrolling — the same race openSubagent already carries for
+   * showSubagent, not one this queue introduces.
+   */
+  private deliverJump(sessionId: string, panel: vscode.WebviewPanel, jump: JumpTarget): void {
+    if (!this.readyPanels.has(sessionId)) {
+      this.pendingJumps.set(sessionId, jump);
+      return;
+    }
+    void panel.webview.postMessage({ type: 'jumpTo', uuid: jump.uuid, cursor: jump.cursor });
   }
 
   /**
@@ -363,6 +411,15 @@ export class ChatPanels {
         if (pending !== undefined) {
           this.pendingSubagents.delete(sessionId);
           void panel.webview.postMessage({ type: 'showSubagent', ...pending });
+        }
+        const pendingJump = this.pendingJumps.get(sessionId);
+        if (pendingJump !== undefined) {
+          this.pendingJumps.delete(sessionId);
+          void panel.webview.postMessage({
+            type: 'jumpTo',
+            uuid: pendingJump.uuid,
+            cursor: pendingJump.cursor,
+          });
         }
         break;
       }

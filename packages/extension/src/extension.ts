@@ -161,7 +161,15 @@ export function activate(context: vscode.ExtensionContext): void {
     );
   };
   const sessionsView = new SidebarViewProvider(context, {
-    openSession: (sessionId) => {
+    openSession: (sessionId, jump) => {
+      // A jump target has nowhere to ride on the palette-visible openChat
+      // command's plain sessionId argument, so it goes straight to the panel
+      // manager — the same way openSubagent below already bypasses commands
+      // for addressing that a bare sessionId cannot carry.
+      if (jump !== undefined) {
+        void panels?.open(sessionId, jump);
+        return;
+      }
       void vscode.commands.executeCommand('vsagent.openChat', sessionId);
     },
     setPinned: (sessionId, pinned) => {

@@ -127,6 +127,8 @@ const context = fakeContext() as unknown as import('vscode').ExtensionContext;
 
 describe('SidebarViewProvider', () => {
   let opened: string[];
+  /** Every openSession call in full, jump target included, for B43 increment 4. */
+  let openedCalls: { sessionId: string; jump?: { uuid: string; cursor: string } }[];
   let pinCalls: { sessionId: string; pinned: boolean }[];
   let stopCalls: { sessionId: string; taskId: string }[];
   let subagentCalls: { sessionId: string; ref: SubagentRef }[];
@@ -145,6 +147,7 @@ describe('SidebarViewProvider', () => {
 
   beforeEach(() => {
     opened = [];
+    openedCalls = [];
     pinCalls = [];
     stopCalls = [];
     subagentCalls = [];
@@ -162,7 +165,10 @@ describe('SidebarViewProvider', () => {
     forContext: import('vscode').ExtensionContext = context,
   ): SidebarViewProvider {
     return new SidebarViewProvider(forContext, {
-      openSession: (sessionId) => opened.push(sessionId),
+      openSession: (sessionId, jump) => {
+        opened.push(sessionId);
+        openedCalls.push(jump === undefined ? { sessionId } : { sessionId, jump });
+      },
       setPinned: (sessionId, pinned) => pinCalls.push({ sessionId, pinned }),
       stopTask: (sessionId, taskId) => stopCalls.push({ sessionId, taskId }),
       openSubagent: (sessionId, ref) => subagentCalls.push({ sessionId, ref }),
@@ -593,6 +599,26 @@ describe('SidebarViewProvider', () => {
     p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
     fake.send({ type: 'openSession', sessionId: 'a' });
     expect(opened).toEqual(['a']);
+  });
+
+  it('forwards a search hit jump target to the host, the core jump path (B43 increment 4)', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({
+      type: 'openSession',
+      sessionId: 'a',
+      jump: { uuid: 'rec-1', cursor: '4096' },
+    });
+    expect(openedCalls).toEqual([{ sessionId: 'a', jump: { uuid: 'rec-1', cursor: '4096' } }]);
+  });
+
+  it('carries no jump target for a plain open', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'openSession', sessionId: 'a' });
+    expect(openedCalls).toEqual([{ sessionId: 'a' }]);
   });
 
   it('stops pushing to a disposed view', () => {
