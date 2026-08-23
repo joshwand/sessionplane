@@ -19,6 +19,9 @@ import {
   DEFAULT_SCOPE,
   SCOPE_LABELS,
   SESSION_SCOPES,
+  TIME_BUCKET_IDS,
+  TIME_BUCKET_LABELS,
+  TIME_BUCKET_TODAY,
   buildSessionTree,
   formatDiffStat,
   formatTaskElapsed,
@@ -32,12 +35,15 @@ import {
   pathBasename,
   plural,
   relativeTime,
+  sessionGroupKey,
   sessionTaskRows,
+  sessionTimeBucket,
   taskKindBadge,
   type SessionScope,
   type SidebarSearchFields,
   type SidebarSearchScope,
   type SidebarSearchStats,
+  type TimeBucketId,
 } from '@vsagent/session-view';
 
 import type { SidebarHostMessage } from './bridge.js';
@@ -766,10 +772,13 @@ export interface SidebarGroupRow {
   label: string;
   /**
    * Which chrome the row draws in: a project header carries a folder glyph and
-   * a path, the archived bucket is the same glyph drained of hue, and the
-   * pinned group and hidden-project footers carry neither.
+   * a path, the archived bucket is the same glyph drained of hue, the pinned
+   * group and hidden-project footers carry neither, and a time subgroup (a
+   * project's sessions split by how recently they were active, under the All
+   * scope) is the plainest of the five — a label and a count pill, nothing
+   * else.
    */
-  variant: 'project' | 'pinned' | 'archived' | 'other';
+  variant: 'project' | 'pinned' | 'archived' | 'other' | 'time';
   /** The monospace line beside the name: a project path or an attention rollup. */
   subtext: string | undefined;
   /** True when the subtext is an attention rollup rather than a path. */
@@ -793,6 +802,14 @@ export interface SidebarGroupRow {
    * holding back rather than ones actually on screen under it.
    */
   sessionIds: readonly string[];
+  /**
+   * The project group row this one nests under. Set only on a time subgroup —
+   * every other group row (a project header, Pinned, Auto-archived, or an
+   * other-project footer) sits at the top level, so it is undefined there.
+   * This is what `rowParentId` reads to place a time subgroup, and its
+   * sessions and tasks, one level deeper than the rows outside the All scope.
+   */
+  parentId?: string;
 }
 
 /**
@@ -834,22 +851,18 @@ export function isTreeRow(row: SidebarRow): row is SidebarTreeRow {
   return row.kind !== 'message' && row.kind !== 'search-footer';
 }
 
-/** Depth of each kind of row: groups at the root, sessions under them, tasks under those. */
-const ROW_LEVELS: Record<SidebarTreeRow['kind'], number> = {
-  group: 1,
-  session: 2,
-  task: 3,
-  // Results mode replaces the list rather than nesting inside it, so its own
-  // two levels start again at the root: a session that matched, and the
-  // records inside it that did.
-  'hit-session': 1,
-  hit: 2,
-};
-
-/** The row a given row is nested under, or undefined at the top level. */
+/**
+ * The row a given row is nested under, or undefined at the top level.
+ *
+ * A group row is at the top level except for a time subgroup, which nests
+ * under the project header it splits — `parentId` carries that, and is
+ * undefined on every other group row. Results mode replaces the list rather
+ * than nesting inside it, so a hit-session row is always top level too.
+ */
 function rowParentId(row: SidebarTreeRow): string | undefined {
   switch (row.kind) {
     case 'group':
+      return row.parentId;
     case 'hit-session':
       return undefined;
     case 'session':
@@ -896,18 +909,36 @@ export interface TreeRowMeta {
 
 export function treeRowMeta(rows: readonly SidebarRow[]): Map<string, TreeRowMeta> {
   const byParent = new Map<string | undefined, SidebarTreeRow[]>();
+  const parentOf = new Map<string, string | undefined>();
   for (const row of rows) {
     if (!isTreeRow(row)) continue;
     const parentId = rowParentId(row);
+    parentOf.set(row.id, parentId);
     const siblings = byParent.get(parentId) ?? [];
     siblings.push(row);
     byParent.set(parentId, siblings);
+  }
+  // Level is counted up the parent chain rather than read off a fixed table
+  // keyed by kind: a session sits one level below its group ordinarily, but
+  // one level deeper still when that group is a time subgroup, and a fixed
+  // per-kind table cannot tell those two cases apart. The chain terminates at
+  // a row with no parent (level 1) or at a parent this pass never saw, which
+  // is treated the same way rather than thrown on — a row can only reach here
+  // through `rows`, so its ancestors did too.
+  const levelCache = new Map<string, number>();
+  function levelOf(rowId: string): number {
+    const cached = levelCache.get(rowId);
+    if (cached !== undefined) return cached;
+    const parentId = parentOf.get(rowId);
+    const level = parentId === undefined ? 1 : levelOf(parentId) + 1;
+    levelCache.set(rowId, level);
+    return level;
   }
   const meta = new Map<string, TreeRowMeta>();
   for (const [parentId, siblings] of byParent) {
     siblings.forEach((row, index) => {
       meta.set(row.id, {
-        level: ROW_LEVELS[row.kind],
+        level: levelOf(row.id),
         posinset: index + 1,
         setsize: siblings.length,
         parentId,
@@ -1060,9 +1091,40 @@ const ARCHIVED_LABEL = 'Archived';
 /** The archived group's row id, as sidebarRows builds it: `group:<ARCHIVED_GROUP_ID>`. */
 const ARCHIVED_GROUP_ROW_ID = `group:${ARCHIVED_GROUP_ID}`;
 
-/** Groups the view starts with open. The archive stays shut until asked for. */
+/** Prefix on a project header's row id, ahead of the repo root it names. */
+const PROJECT_GROUP_ID_PREFIX = 'project:';
+
+/**
+ * Separates a time subgroup's own bucket id from the project row it nests
+ * under, in a row id built as `<project row id><infix><bucket id>` — the same
+ * embed-the-place-in-the-id convention `rowIdentity` uses for a session's row
+ * id. It is what lets `defaultExpanded` and `allExpanded` answer for a time
+ * subgroup from its id alone, the way they already do for every other group.
+ */
+const TIME_GROUP_ID_INFIX = '/time:';
+
+function timeGroupRowId(projectRowId: string, bucket: TimeBucketId): string {
+  return `${projectRowId}${TIME_GROUP_ID_INFIX}${bucket}`;
+}
+
+/** The bucket a time subgroup's row id names, or undefined for any other row id. */
+function timeGroupBucket(rowId: string): TimeBucketId | undefined {
+  const at = rowId.indexOf(TIME_GROUP_ID_INFIX);
+  if (at === -1) return undefined;
+  const bucket = rowId.slice(at + TIME_GROUP_ID_INFIX.length);
+  return (TIME_BUCKET_IDS as readonly string[]).includes(bucket) ? (bucket as TimeBucketId) : undefined;
+}
+
+/**
+ * Groups the view starts with open. The archive stays shut until asked for,
+ * and of the time subgroups only Today starts open — the rest are detail
+ * the user asks for, the same reasoning `isSessionExpanded` gives for a
+ * session's task rows.
+ */
 function defaultExpanded(groupId: string): boolean {
-  return groupId !== `group:${ARCHIVED_GROUP_ID}`;
+  if (groupId === `group:${ARCHIVED_GROUP_ID}`) return false;
+  const bucket = timeGroupBucket(groupId);
+  return bucket === undefined || bucket === TIME_BUCKET_TODAY;
 }
 
 /**
@@ -1134,11 +1196,20 @@ export function anyRowExpanded(rows: readonly SidebarRow[]): boolean {
  * named by. Merged over the expansion already held, such a group keeps the
  * state the user left it in rather than being reset to a default by a press
  * that could not see it.
+ *
+ * A time subgroup gets the same treatment as a session's task rows rather
+ * than as a group: it nests inside a project header, so a project the user
+ * left collapsed contributes no subgroup rows to `rows` for the first loop
+ * to find — the same gap a collapsed group leaves in its sessions. It is
+ * closed the same way, computed from every session rather than from whatever
+ * happens to be on screen, using the bucketing rule both this view and the
+ * row builder read off `now`.
  */
 export function allExpanded(
   rows: readonly SidebarRow[],
   sessions: readonly Session[],
   expanded: boolean,
+  now: number = Date.now(),
 ): GroupExpansion {
   const next = new Map<string, boolean>();
   for (const row of rows) {
@@ -1148,6 +1219,8 @@ export function allExpanded(
   }
   for (const session of sessions) {
     next.set(`${SESSION_EXPANSION_PREFIX}${session.sessionId}`, expanded);
+    const projectRowId = `${PROJECT_GROUP_ID_PREFIX}${sessionGroupKey(session)}`;
+    next.set(timeGroupRowId(projectRowId, sessionTimeBucket(session, now)), expanded);
   }
   return next;
 }
@@ -1739,6 +1812,49 @@ export function sidebarRows(
     }
   };
 
+  /**
+   * A project's sessions split by how long ago they were last active,
+   * newest bucket first, each an ordinary collapsible group row nested one
+   * level under the project header (B-sidebar-time-subgroups). Only called
+   * under the All scope — see the `state.scope === 'all'` branch below —
+   * because it is the one scope where a project group can hold enough
+   * sessions, spanning enough time, for the split to earn its keep; every
+   * other scope leaves a project's sessions listed directly under its
+   * header, as before.
+   *
+   * `sessions` arrives in the recency order `buildSessionTree` already sorted
+   * it into, and grouping by bucket here preserves that order within each
+   * bucket rather than re-sorting.
+   */
+  const pushTimeGroups = (projectRowId: string, sessions: readonly Session[]): void => {
+    const byBucket = new Map<TimeBucketId, Session[]>();
+    for (const session of sessions) {
+      const bucket = sessionTimeBucket(session, now);
+      const bucketSessions = byBucket.get(bucket);
+      if (bucketSessions === undefined) byBucket.set(bucket, [session]);
+      else bucketSessions.push(session);
+    }
+    for (const bucket of TIME_BUCKET_IDS) {
+      const bucketSessions = byBucket.get(bucket);
+      // An empty bucket emits no row at all, rather than a row with nothing
+      // behind it to open.
+      if (bucketSessions === undefined || bucketSessions.length === 0) continue;
+      const id = timeGroupRowId(projectRowId, bucket);
+      const open = pushGroup({
+        id,
+        label: TIME_BUCKET_LABELS[bucket],
+        variant: 'time',
+        subtext: undefined,
+        subtextIsRollup: false,
+        count: bucketSessions.length,
+        collapsible: true,
+        projectPath: undefined,
+        parentId: projectRowId,
+      });
+      if (open) pushSessions(id, bucketSessions);
+    }
+  };
+
   for (const node of nodes) {
     switch (node.kind) {
       case 'group': {
@@ -1759,7 +1875,7 @@ export function sidebarRows(
         break;
       }
       case 'project': {
-        const id = `project:${node.project.rootPath}`;
+        const id = `${PROJECT_GROUP_ID_PREFIX}${node.project.rootPath}`;
         const collapsed = isGroupCollapsed(id, expansion);
         // A collapsed group hides whatever is waiting behind it, so it trades
         // its path for the count of what wants the user.
@@ -1775,7 +1891,14 @@ export function sidebarRows(
           projectPath: node.project.rootPath,
           sessionIds: node.sessions.map((s) => s.sessionId),
         });
-        if (open) pushSessions(id, node.sessions);
+        if (open) {
+          // Time subgroups are an All-scope affordance: under Active, Today
+          // or This workspace the sessions a project shows are already
+          // narrowed by the chip, and splitting that narrower list again by
+          // recency would be a second filter fighting the first.
+          if (state.scope === 'all') pushTimeGroups(id, node.sessions);
+          else pushSessions(id, node.sessions);
+        }
         break;
       }
       case 'other-project':
