@@ -844,6 +844,35 @@ describe('time subgroups (B-sidebar-time-subgroups)', () => {
     expect(groups(after).find((g) => g.id === monthRowId)).toMatchObject({ collapsed: false });
     expect(sessions(after).map((r) => r.sessionId).sort()).toEqual([old, recent].sort());
   });
+
+  it('opens only Today by default even when the project root itself contains the bucket infix', () => {
+    // A directory literally named `time:machine` is legal on POSIX, and its
+    // project row id (`project:/Users/dev/time:machine`) contains the same
+    // `/time:` infix a time subgroup's own row id uses. Parsing a row id back
+    // apart to find its bucket used to mis-slice a case like this — see
+    // TIME_GROUP_ID_INFIX's comment — and default every bucket open instead
+    // of just Today. The bucket is now threaded through explicitly rather
+    // than recovered from the id, so this project sees the same Today-open,
+    // rest-closed default as any other.
+    const trickyPath = '/Users/dev/time:machine';
+    const trickyProject = { rootPath: trickyPath, name: 'time:machine' };
+    const rows = sidebarRows(
+      state({
+        scope: 'all',
+        sessions: [
+          session(recent, { project: trickyProject }),
+          older(old, { project: trickyProject }),
+        ],
+      }),
+      NOW,
+    );
+    const timeGroups = groups(rows).filter((g) => g.variant === 'time');
+    expect(timeGroups.map((g) => ({ label: g.label, collapsed: g.collapsed }))).toEqual([
+      { label: 'Today', collapsed: false },
+      { label: bucketOf(older(old)), collapsed: true },
+    ]);
+    expect(sessions(rows).map((r) => r.sessionId)).toEqual([recent]);
+  });
 });
 
 describe('search', () => {

@@ -1098,8 +1098,14 @@ const PROJECT_GROUP_ID_PREFIX = 'project:';
  * Separates a time subgroup's own bucket id from the project row it nests
  * under, in a row id built as `<project row id><infix><bucket id>` — the same
  * embed-the-place-in-the-id convention `rowIdentity` uses for a session's row
- * id. It is what lets `defaultExpanded` and `allExpanded` answer for a time
- * subgroup from its id alone, the way they already do for every other group.
+ * id. This only builds the id; nothing parses it back apart, because a
+ * project's own root path is free-form and could itself contain the infix
+ * (a directory literally named `time:something` is legal), which would make
+ * an id built from such a root indistinguishable from a time subgroup's id by
+ * string inspection alone. Callers that need to know a row's bucket — currently
+ * `defaultExpanded`, via `isGroupCollapsed` — are passed it directly by the
+ * caller that already knows which bucket it is building the row for, rather
+ * than recovering it from the id.
  */
 const TIME_GROUP_ID_INFIX = '/time:';
 
@@ -1107,24 +1113,16 @@ function timeGroupRowId(projectRowId: string, bucket: TimeBucketId): string {
   return `${projectRowId}${TIME_GROUP_ID_INFIX}${bucket}`;
 }
 
-/** The bucket a time subgroup's row id names, or undefined for any other row id. */
-function timeGroupBucket(rowId: string): TimeBucketId | undefined {
-  const at = rowId.indexOf(TIME_GROUP_ID_INFIX);
-  if (at === -1) return undefined;
-  const bucket = rowId.slice(at + TIME_GROUP_ID_INFIX.length);
-  return (TIME_BUCKET_IDS as readonly string[]).includes(bucket) ? (bucket as TimeBucketId) : undefined;
-}
-
 /**
  * Groups the view starts with open. The archive stays shut until asked for,
  * and of the time subgroups only Today starts open — the rest are detail
  * the user asks for, the same reasoning `isSessionExpanded` gives for a
- * session's task rows.
+ * session's task rows. `timeBucket` is undefined for every row that is not a
+ * time subgroup, which defaults open the same as before.
  */
-function defaultExpanded(groupId: string): boolean {
+function defaultExpanded(groupId: string, timeBucket: TimeBucketId | undefined): boolean {
   if (groupId === `group:${ARCHIVED_GROUP_ID}`) return false;
-  const bucket = timeGroupBucket(groupId);
-  return bucket === undefined || bucket === TIME_BUCKET_TODAY;
+  return timeBucket === undefined || timeBucket === TIME_BUCKET_TODAY;
 }
 
 /**
@@ -1134,8 +1132,18 @@ function defaultExpanded(groupId: string): boolean {
  */
 export type GroupExpansion = ReadonlyMap<string, boolean>;
 
-export function isGroupCollapsed(groupId: string, expansion: GroupExpansion): boolean {
-  return !(expansion.get(groupId) ?? defaultExpanded(groupId));
+/**
+ * `timeBucket` is passed by the caller building the row rather than inferred
+ * from `groupId`, so a project row id that happens to contain
+ * `TIME_GROUP_ID_INFIX` (see that constant's comment) cannot be mistaken for
+ * a time subgroup's.
+ */
+export function isGroupCollapsed(
+  groupId: string,
+  expansion: GroupExpansion,
+  timeBucket?: TimeBucketId,
+): boolean {
+  return !(expansion.get(groupId) ?? defaultExpanded(groupId, timeBucket));
 }
 
 /** Prefix on a session's expansion key, holding it clear of the group ids. */
@@ -1721,8 +1729,11 @@ export function sidebarRows(
   const pinned = new Set(state.pinnedSessionIds);
   const rows: SidebarRow[] = [];
 
-  const pushGroup = (group: Omit<SidebarGroupRow, 'kind' | 'collapsed'>): boolean => {
-    const collapsed = group.collapsible && isGroupCollapsed(group.id, expansion);
+  const pushGroup = (
+    group: Omit<SidebarGroupRow, 'kind' | 'collapsed'>,
+    timeBucket?: TimeBucketId,
+  ): boolean => {
+    const collapsed = group.collapsible && isGroupCollapsed(group.id, expansion, timeBucket);
     rows.push({ kind: 'group', collapsed, ...group });
     return !collapsed;
   };
@@ -1840,21 +1851,24 @@ export function sidebarRows(
       // behind it to open.
       if (bucketSessions === undefined || bucketSessions.length === 0) continue;
       const id = timeGroupRowId(projectRowId, bucket);
-      const open = pushGroup({
-        id,
-        label: TIME_BUCKET_LABELS[bucket],
-        variant: 'time',
-        subtext: undefined,
-        subtextIsRollup: false,
-        count: bucketSessions.length,
-        collapsible: true,
-        projectPath: undefined,
-        // A time subgroup has no bulk-archive control of its own — that lives
-        // on the project header, which already carries every one of these
-        // sessions in its own sessionIds.
-        sessionIds: [],
-        parentId: projectRowId,
-      });
+      const open = pushGroup(
+        {
+          id,
+          label: TIME_BUCKET_LABELS[bucket],
+          variant: 'time',
+          subtext: undefined,
+          subtextIsRollup: false,
+          count: bucketSessions.length,
+          collapsible: true,
+          projectPath: undefined,
+          // A time subgroup has no bulk-archive control of its own — that lives
+          // on the project header, which already carries every one of these
+          // sessions in its own sessionIds.
+          sessionIds: [],
+          parentId: projectRowId,
+        },
+        bucket,
+      );
       if (open) pushSessions(id, bucketSessions);
     }
   };
