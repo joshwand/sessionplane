@@ -212,6 +212,84 @@ describe('a session parked on a question', () => {
     client.close();
   });
 
+  it('does not let a tick outlast a concurrent sessions.list and stomp the fresher record', async () => {
+    // B52: the previous test caught a client-facing symptom (a title
+    // reverting) that only ever reproduced under real machine load, because
+    // it needs a specific interleaving: the tick's fast path reads
+    // lastPublished, then awaits coldTasks.revalidate — and while that await
+    // is outstanding, a concurrent sessions.list can publish a fresher
+    // record. The tick's own decorate() call resumes holding the *old*
+    // snapshot it read before the await, re-renders it, and remembers that
+    // over the fresher one. This test forces the interleaving deterministically
+    // instead of hoping a loaded CI box reproduces it.
+    const client = await connect();
+    const { session } = await client.call<{ session: Session }>('sessions.create', {
+      cwd: PROJECT_CWD,
+    });
+    const runner = ScriptedRunner.last;
+    runner?.requestPermission('req-6', 'Edit');
+    runner?.to('needs-input');
+    await new Promise((r) => setTimeout(r, 200));
+
+    const internals = server as unknown as {
+      coldTasks: {
+        revalidate: (sessionId: string, transcriptPath: string) => Promise<boolean>;
+      };
+    };
+    const originalRevalidate = internals.coldTasks.revalidate.bind(internals.coldTasks);
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let intercepted = false;
+    internals.coldTasks.revalidate = async (sessionId: string, transcriptPath: string) => {
+      if (sessionId === session.sessionId && !intercepted) {
+        intercepted = true;
+        await held;
+      }
+      return originalRevalidate(sessionId, transcriptPath);
+    };
+
+    try {
+      // Wait for a tick to read the pre-race snapshot and enter the held await.
+      while (!intercepted) {
+        await new Promise((r) => setTimeout(r, 5));
+      }
+
+      // While that tick is stuck, publish a fresher record through a
+      // different decorate()-calling path: exactly what a client's own
+      // sessions.list call does concurrently with the waiting tick.
+      const service = server.sessions;
+      const originalList = service.listSessions.bind(service);
+      const renamed = 'RENAMED DURING THE RACE';
+      service.listSessions = async (projectPath?: string) => {
+        const listed = await originalList(projectPath);
+        return [...listed, { ...session, title: renamed }];
+      };
+      try {
+        const rows = await client.call<Session[]>('sessions.list', {});
+        expect(rows.find((s) => s.sessionId === session.sessionId)?.title).toBe(renamed);
+      } finally {
+        service.listSessions = originalList;
+      }
+
+      const from = client.updates.length;
+      // Let the stuck tick resume; it should not be able to un-publish the
+      // rename that landed while it was held. decorate() remembers on every
+      // call whether or not the caller goes on to publish, so a corrupted
+      // remember is invisible on the wire until a later tick's activity text
+      // changes enough to publish it — long enough for the seconds in the
+      // waited clause to tick over, same as the test above.
+      release?.();
+      await new Promise((r) => setTimeout(r, 1600));
+      const after = client.updates.slice(from).filter((s) => s.sessionId === session.sessionId);
+      expect(after.every((s) => s.title === renamed)).toBe(true);
+    } finally {
+      internals.coldTasks.revalidate = originalRevalidate;
+      client.close();
+    }
+  });
+
   it('re-applies the runner overlay on every tick, not just the activity line', async () => {
     // The tick used to rebuild only the subtitle, so anything the runner
     // reported between pushes — model, context usage — was dropped from the
