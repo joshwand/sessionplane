@@ -13,42 +13,17 @@ New raw items land here; sequencing moves them into Next up.
 - B47. bug: running subagents do not appear in the sidebar until ended. B17 (sidecar rows) and B30 (the session's own status word) are both fixed now, and B30 turned out to be a real distinct bug rather than the same one — so the remaining question is only whether the live behaviour is right. Close after Alex verifies it live.
 - B50. bug: sidecar-derived task rows lack token figures, the common case. `TaskSummary.tokens` is only produced by a live runner; cold rows omit it. `ChainSummary.tokens` recovered exact values for 342 of 419 real sidecars. Likely daemon work in `ColdTaskCache`; decision needed because it adds a JSONL read per subagent to the cache’s current one-stat-per-session budget.
 - B51. bug: an interactive terminal `claude` session writes no `~/.claude/sessions/<pid>.json`, only a transient key. Verified 2026-08-21 through a real TUI turn; `claude -p` writes a record with no status. Therefore an observed terminal session can never show `running`; this is absence, not B25 latency. Relevant to B47 and the observer lane.
+- BXX. :bug: :sidebar: tool runs ("RUN") should not show in sidebar. only sessions and subagents should be shown in sidebar tree.
+- BXX. need to be able to expand RUNNING bash commands to see what's executing
+- XX. :enh: :session: run bash cmd through tiny model to summarize what it's doing in the available space 
+- XX. missing-- extension/workspace preferences! default model/permissions, etc.
+- XX. :enh: pnpm jobs to bump version, tag, and push tag to github
 
-## Codex parity (scoped with Alex 2026-08-22)
 
-Design: `../knowledgeBase/designs/codex-parity.md`. Target is core-loop parity with
-graceful absence, not feature-for-feature equivalence. Increments C0-C13 are sequenced in
-the design; each merges before the next starts. Five decisions await Alex (cost readout,
-fork, skew policy, search merge, not-installed presentation).
-
-- C0-C1 foundations: vendored `generate-ts` bindings plus version guard; one shared
-  long-lived app-server replacing the per-call child spawn; catalog distinguishes
-  not-installed from signed-out from empty.
-- C2-C4 turn loop: incremental feed, all 18 `ThreadItem` types, every server-request kind.
-- C5-C11 features: attachments, approval/sandbox mapping, token accounting, backward
-  paging, search, subagent lanes, removal events.
-- C12-C13: hide every Claude-only affordance for Codex sessions; live test against a real
-  `codex` binary plus Alex's EDH acceptance.
-
-### Codex-native, deferred out of the parity epic
-
-Filed 2026-08-22, none started. Codex exposes capabilities Claude Code has no equivalent
-for; parity comes first.
-
-- B52. `thread/fork` and `thread/rollback`: native fork and rewind. Fork is currently
-  hidden rather than built; promoting it into the parity epic is an open question.
-- B53. `item/plan/delta` and `turn/diff/updated`: stream plan updates and turn diffs onto
-  the existing plan-card and diff-card UI. `turn/diff/updated` is also the eventual
-  replacement for the Claude-only file-history diff viewer on the Codex side.
-- B54. `thread/archive`, `thread/delete`, `thread/name/set`: overlaps B37, now done (archive
-  sessions) and would arrive for Codex before Claude.
-- B55. Codex skills as the slash-command analogue (`skills/list`), and `~/.codex/history.jsonl`
-  as the prompt-history analogue.
-- B56. Realtime voice, guardian approvals, `codex cloud` tasks, `--output-schema`, OSS and
-  local-provider model routing. No Claude analogue; scope only if Alex wants them.
 
 ## Next up (sequenced with Alex 2026-08-17)
 
+FIXME: FruitFlyMemoryRule
 No decided cross-lane order: B22, B26/DP2, B36, the Codex parity epic, and the M3 substrate. B5, B6, B8, B41, and B42 remain unscheduled investigations or enhancements.
 
 - B22. Acceptance test: live-tail/view subagents from the session and tree view.
@@ -67,6 +42,8 @@ No decided cross-lane order: B22, B26/DP2, B36, the Codex parity epic, and the M
 - B5. bug: noticeable lag from Enter to the composer message appearing in the transcript. No local echo; measure the round trip before choosing a fix. Do not simply lower the machine-wide watcher polling default; an optimistic echo must coexist with the queue state machine and virtualized height measurement.
 - B8. enh: when a worktree session gains its real title, consider renaming its directory and branch. Needs decisions for collisions, pushed branches, and open editor/terminal paths.
 
+
+
 ## M3
 
 ### Web client + remote sessions
@@ -79,11 +56,28 @@ Design: `../knowledgeBase/designs/web-remote-mvp.md`.
 
 Landing `worktree-sidebar-webview` first gives the web client browse plus chat. Target: cloud box plus phone browser.
 
-### Detached lane
+### Detached agents/subs/jobs
 
 - B27. enh: a live, real-time composer eyebrow for running agents, shells, backgrounds, and detached work. Scope it with the substrate.
 - Detached-job substrate: daemon-owned shells/watchers that survive turns; spawn/list/stop, buffered output and unread watermark, agent sampling, and user-process adoption. Requires an RPC design review with Alex.
 - Detached dock: collapsed status chips and unread badge; expanded live tail, sampling state, feed-to-agent, stop/open-terminal, and provenance.
+
+
+## Codex parity (scoped with Alex 2026-08-22)
+
+Design: `../knowledgeBase/designs/codex-parity.md`. Target is core-loop parity with
+graceful absence, not feature-for-feature equivalence. Increments C0-C13 are sequenced in
+the design; each merges before the next starts. Five decisions await Alex (cost readout,
+fork, skew policy, search merge, not-installed presentation).
+
+- C0-C1 foundations: vendored `generate-ts` bindings plus version guard; one shared
+  long-lived app-server replacing the per-call child spawn; catalog distinguishes
+  not-installed from signed-out from empty.
+- C2-C4 turn loop: incremental feed, all 18 `ThreadItem` types, every server-request kind.
+- C5-C11 features: attachments, approval/sandbox mapping, token accounting, backward
+  paging, search, subagent lanes, removal events.
+- C12-C13: hide every Claude-only affordance for Codex sessions; live test against a real
+  `codex` binary plus Alex's EDH acceptance.
 
 ## Open questions
 
@@ -116,6 +110,26 @@ choice already made one way that he may reverse.
 - D-series scope cuts: diff-card Keep needs revert; mention search does not honor `.gitignore`; tool-result images and fetch-on-demand remain unsupported; restoring D7’s “blocks the reply” tag needs async/sync classification and turn boundaries.
 - Mention search deliberately ignores window `files.exclude`/`search.exclude`, does not follow symlinks, and returns no results when the session cwd is gone. These are current product behaviors, not regressions; change them only with an explicit UX decision.
 - Existing-worktree picker: “Main checkout” from a worktree means the repo root, avoiding nested worktrees. A stored always/never preference bypasses the picker; users need `vsagent.resetWorktreePreference` to rediscover it.
+
+
+### Codex-native, deferred out of the parity epic
+
+Filed 2026-08-22, none started. Codex exposes capabilities Claude Code has no equivalent
+for; parity comes first.
+
+- B52. `thread/fork` and `thread/rollback`: native fork and rewind. Fork is currently
+  hidden rather than built; promoting it into the parity epic is an open question.
+- B53. `item/plan/delta` and `turn/diff/updated`: stream plan updates and turn diffs onto
+  the existing plan-card and diff-card UI. `turn/diff/updated` is also the eventual
+  replacement for the Claude-only file-history diff viewer on the Codex side.
+- B54. `thread/archive`, `thread/delete`, `thread/name/set`: overlaps B37, now done (archive
+  sessions) and would arrive for Codex before Claude.
+- B55. Codex skills as the slash-command analogue (`skills/list`), and `~/.codex/history.jsonl`
+  as the prompt-history analogue.
+- B56. Realtime voice, guardian approvals, `codex cloud` tasks, `--output-schema`, OSS and
+  local-provider model routing. No Claude analogue; scope only if Alex wants them.
+
+
 
 ## Done and merged
 
