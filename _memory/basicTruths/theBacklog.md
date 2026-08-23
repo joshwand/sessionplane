@@ -59,7 +59,6 @@ No decided cross-lane order: B25, B22, B26/DP2, B36–B37, and the M3 substrate.
 
 - B36. enh: per-session read/unread status owned by vsagent. Kept separate from archive and filtering.
 - B37. enh: archive sessions.
-- B40. enh: edit queued message.
 - B41. enh: explicitly send a message to a subagent before its next turn.
 - B42. enh: edit a plan in VS Code.
 - M2 follow-ups: honor `worktree.baseRef`; key worktree preferences by repo rather than exact cwd; verify pagination beyond the 8 MB gate before changing it; persist the message queue; and carry file history into forked sessions.
@@ -111,6 +110,7 @@ Completed entries are compact by design; implementation history is in git.
 - B48 — 2026-08-20, 719b840: cwd-relative mention search through daemon `files.search`.
 - B49 — 2026-08-21, 4934b96: restored faint-text AA contrast.
 - B17/B16 — 2026-08-18/19, f70a276 and 772a435: live sidecar promotion/follow and accurate live duration. Live verification remains under B47/B22.
+- B40 — 2026-08-23, 735747a: a pencil on a still-queued row pulls its text and attachments back into the composer and drops it from the queue. The queue is webview-only (the daemon never sees a message until release), so no RPC was added; Composer gained a `swapDraft` imperative handle. Race safety rests solely on the edit button unmounting when a row promotes to in-flight. Alex may veto three choices: edit REPLACES the composer draft and requeues the displaced one behind the rest; no edit affordance on the sending row; the pencil glyph itself. Note for future merges: rebasing this onto B39 produced two silently auto-merged `useImperativeHandle` calls, where only the second registers — check for that whenever two branches add handle methods.
 - B25 — 2026-08-22, merge c813b7b: status broadcasts reuse `lastPublished` while a runner is attached (detach still forces a disk read); store scans coalesce, stamp the cache at completion, and a `scanGeneration` guard keeps a pre-invalidate scan from stomping the cache. Reviewed twice (converging); stomp/stampede/completion-stamp regressions verified failing-first. Accepted trade-off: an attached session’s cold fields (title, branch, diffStat baseline) can lag while only status flaps arrive, until any store-reading path runs. Flag for Alex: `onObserverChange` still does one cache lookup per observed session per change (coalesced, no defect). Whether Alex’s original report was a hosted session was never confirmed; a terminal session is B51.
 - B12/B13 — 2026-08-18/20, 55c079a and cf7b78d: runner errors are surfaced/logged; daemon refuses a live background driver safely.
 - Brief A: B19–B21, B28–B29 — 2026-08-18, 2c3ad26: sidebar accessibility, failed-stop feedback, focus recovery, context actions, and expand/collapse.
