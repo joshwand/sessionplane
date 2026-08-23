@@ -178,6 +178,12 @@ export function activate(context: vscode.ExtensionContext): void {
     openSubagent: (sessionId, ref) => {
       void panels?.openSubagent(sessionId, ref);
     },
+    searchTranscripts: async (params) => {
+      if (client === undefined || !client.connected) {
+        throw new Error('not connected to the vsagent daemon');
+      }
+      return client.call('sessions.search', params);
+    },
   });
   sessionsView.setPinnedSessionIds(context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []));
   // retainContextWhenHidden belongs to the registration for a view, not to the
