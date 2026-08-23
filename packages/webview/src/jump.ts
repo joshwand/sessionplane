@@ -61,15 +61,19 @@ export function shouldKeepPaging(cursor: string | undefined, bytesSpent: number)
  * Bytes a just-finished backward page cost, from the cursor sent (the window's
  * far edge before the read) to the cursor the response returned (the window's
  * far edge after it, or the start of the transcript when there is no further
- * page). Cursors are byte offsets read as decimal strings; a value that fails
- * to parse contributes nothing rather than corrupting the running total —
- * the budget is a heuristic guard, not a byte-exact accountant, and a NaN
- * spent forever would either stall a real jump or let a wild one run past its
- * budget.
+ * page). Cursors are byte offsets read as decimal strings.
+ *
+ * A cursor that fails to parse charges the whole budget rather than nothing:
+ * this is the guard the byte budget exists to enforce, so an accounting
+ * failure has to fail closed. A cursor this function cannot read is a byte
+ * offset from a daemon this build does not understand, and the safe reading
+ * of that is "assume the worst" — charging nothing would let a session whose
+ * cursors this build cannot parse page unboundedly, which is exactly the
+ * pathological-file case JUMP_BYTE_BUDGET exists to cap.
  */
 export function pageBytesSpent(sentCursor: string, nextCursor: string | undefined): number {
   const before = Number(sentCursor);
   const after = Number(nextCursor ?? '0');
-  if (!Number.isFinite(before) || !Number.isFinite(after)) return 0;
+  if (!Number.isFinite(before) || !Number.isFinite(after)) return JUMP_BYTE_BUDGET;
   return Math.max(0, before - after);
 }

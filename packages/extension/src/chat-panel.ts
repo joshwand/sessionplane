@@ -359,6 +359,13 @@ export class ChatPanels {
    * ready handshake if not — the panel can exist in `panels` well before its
    * webview has finished booting, which openSubagent's own pendingSubagents
    * queue exists for the same reason.
+   *
+   * `readyPanels` gets the session added to it before `subscribe`'s snapshot
+   * round trip finishes (see the 'ready' case below), so a jump asked for in
+   * that narrow window is posted ahead of the snapshot it needs. The webview
+   * sees no rows and no earlier cursor yet, so it drops the jump rather than
+   * mis-scrolling — the same race openSubagent already carries for
+   * showSubagent, not one this queue introduces.
    */
   private deliverJump(sessionId: string, panel: vscode.WebviewPanel, jump: JumpTarget): void {
     if (!this.readyPanels.has(sessionId)) {

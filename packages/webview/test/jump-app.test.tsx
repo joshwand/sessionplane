@@ -109,5 +109,50 @@ describe('jump to a search hit (B43 increment 4)', () => {
     expect(document.querySelector('.jump-highlight')).toBeNull();
     // Having given up, it does not ask for a page that does not exist.
     expect(posted.filter((m) => m.type === 'loadEarlier')).toHaveLength(1);
+    // A hit that turned out to be wrong about this session is not something a
+    // banner can usefully explain — contrast with the budget-exhaustion case
+    // below, which the design doc requires to say something.
+    expect(document.querySelector('.error-banner')).toBeNull();
+  });
+
+  it('gives up and says so once the byte budget is spent, across more than one page', () => {
+    const { container } = render(<App />);
+    dispatch({
+      type: 'snapshot',
+      session,
+      items: [{ kind: 'user', id: 'u-tail', text: 'tail' }],
+      // Comfortably past JUMP_BYTE_BUDGET (16 MiB) so two pages of 10,000,000
+      // bytes each cross it only on the second, exercising the accumulation
+      // across pages rather than a single oversized one.
+      earlier: { cursor: '20000000' },
+    });
+    dispatch({ type: 'jumpTo', uuid: 'ghost', cursor: '0' });
+    expect(posted).toContainEqual({ type: 'loadEarlier', cursor: '20000000' });
+
+    // First page: 10,000,000 bytes spent, still under budget — the chase
+    // pages again on its own.
+    dispatch({
+      type: 'earlier',
+      items: [{ kind: 'user', id: 'u-page1', text: 'page one' }],
+      earlier: { cursor: '10000000' },
+    });
+    expect(posted).toContainEqual({ type: 'loadEarlier', cursor: '10000000' });
+
+    // Second page: another 10,000,000 bytes, 20,000,000 total — over budget.
+    // The response still carries a cursor (there is more history left), so
+    // this is the "ran out of budget with more to look at" case, not the
+    // "reached the start of the transcript" one.
+    dispatch({
+      type: 'earlier',
+      items: [{ kind: 'user', id: 'u-page2', text: 'page two' }],
+      earlier: { cursor: '0' },
+    });
+
+    expect(document.querySelector('.jump-highlight')).toBeNull();
+    // No third page requested: the budget, not the record, ended the chase.
+    expect(posted.filter((m) => m.type === 'loadEarlier')).toHaveLength(2);
+    expect(container.querySelector('.error-banner')?.textContent).toContain(
+      "backward-paging budget",
+    );
   });
 });

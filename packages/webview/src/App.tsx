@@ -78,6 +78,18 @@ const SUBAGENT_FOLLOW_POLL_MS = 3_000;
  */
 const JUMP_HIGHLIGHT_MS = 2_500;
 
+/**
+ * Shown when a jump gives up because it spent its whole byte budget still
+ * paging backward — there is more history left, unlike the "reached the
+ * start of the transcript" case, which says nothing since a hit that turns
+ * out to be wrong about a session is not something a banner can usefully
+ * explain. The design doc requires this one to say so explicitly: a jump
+ * that silently narrowed to "the most recent 16 MB of history" would be a
+ * scope change, not a detail.
+ */
+const JUMP_BUDGET_EXCEEDED_MESSAGE =
+  "Couldn't find that match within the backward-paging budget for this session.";
+
 interface LiveText {
   text: string;
   thinking: string;
@@ -733,10 +745,15 @@ export function App(): JSX.Element {
   // it, the "Changes N" jump above is the precedent for scrollToIndex. Not
   // found: fire the same backward page the "Load earlier messages" button
   // does, automated, as long as there is a cursor left to page to and the
-  // hunt has not spent its byte budget; otherwise give up quietly; a search
-  // hit that was actually wrong about a session's contents is not something a
-  // banner can usefully explain, and the session update loop keeps going
-  // either way.
+  // hunt has not spent its byte budget.
+  //
+  // Giving up splits two ways. Running out of cursor means the loaded window
+  // now reaches the start of the transcript with no match — the hit was
+  // simply wrong about this session, which is not something a banner can
+  // usefully explain. Running out of budget with a cursor still left is
+  // different: there is more history the jump did not get to look at, and
+  // the design doc requires that to be said out loud rather than quietly
+  // narrowing the search to "the most recent 16 MB".
   useEffect(() => {
     if (jumpTarget === undefined) return;
     const index = findJumpRowIndex(rows, jumpTarget.uuid);
@@ -750,6 +767,7 @@ export function App(): JSX.Element {
     }
     if (loadingEarlier) return;
     if (!shouldKeepPaging(earlierCursor, jumpTarget.bytesSpent)) {
+      if (earlierCursor !== undefined) setError(JUMP_BUDGET_EXCEEDED_MESSAGE);
       setJumpTarget(undefined);
       return;
     }

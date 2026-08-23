@@ -89,7 +89,11 @@ describe('pageBytesSpent', () => {
     expect(pageBytesSpent('10000', undefined)).toBe(10000);
   });
 
-  it('contributes nothing for a cursor that fails to parse, rather than corrupting the total', () => {
-    expect(pageBytesSpent('not-a-number', '0')).toBe(0);
+  it('charges the whole budget for a cursor that fails to parse, failing closed', () => {
+    // An unparsable cursor is exactly the case JUMP_BYTE_BUDGET exists to
+    // cap: a byte offset this build cannot read is treated as the worst case
+    // rather than silently exempted from the budget.
+    expect(pageBytesSpent('not-a-number', '0')).toBe(JUMP_BYTE_BUDGET);
+    expect(pageBytesSpent('10000', 'also-not-a-number')).toBe(JUMP_BYTE_BUDGET);
   });
 });
