@@ -10,7 +10,7 @@ The authoritative plan is `../knowledgeBase/designs/vsagent-plan.md` (copied fro
 
 **In scope now (M2 remainder):** worktree create/list/prune/merge, fork-from-message, mid-session setModel, context meter, per-session config panel, pagination, recent-activity quick-pick.
 
-**Out of scope until Alex scopes them:** remote/substrate work, codex support, packaging/publishing the extension. Bring to Alex: anything that changes the daemon RPC surface incompatibly.
+**Out of scope until Alex scopes them:** remote/substrate work, packaging/publishing the extension. (Codex was on this list until the MVP shipped 2026-08-15/16 without a recorded scoping decision; Alex scoped it to core-loop parity on 2026-08-22, see `../knowledgeBase/designs/codex-parity.md`.) Bring to Alex: anything that changes the daemon RPC surface incompatibly.
 
 **Hard constraints:**
 

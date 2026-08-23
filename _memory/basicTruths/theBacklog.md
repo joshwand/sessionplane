@@ -15,6 +15,39 @@ New raw items land here; sequencing moves them into Next up.
 - B50. bug: sidecar-derived task rows lack token figures, the common case. `TaskSummary.tokens` is only produced by a live runner; cold rows omit it. `ChainSummary.tokens` recovered exact values for 342 of 419 real sidecars. Likely daemon work in `ColdTaskCache`; decision needed because it adds a JSONL read per subagent to the cache’s current one-stat-per-session budget.
 - B51. bug: an interactive terminal `claude` session writes no `~/.claude/sessions/<pid>.json`, only a transient key. Verified 2026-08-21 through a real TUI turn; `claude -p` writes a record with no status. Therefore an observed terminal session can never show `running`; this is absence, not B25 latency. Relevant to B47 and the observer lane.
 
+## Codex parity (scoped with Alex 2026-08-22)
+
+Design: `../knowledgeBase/designs/codex-parity.md`. Target is core-loop parity with
+graceful absence, not feature-for-feature equivalence. Increments C0-C13 are sequenced in
+the design; each merges before the next starts. Five decisions await Alex (cost readout,
+fork, skew policy, search merge, not-installed presentation).
+
+- C0-C1 foundations: vendored `generate-ts` bindings plus version guard; one shared
+  long-lived app-server replacing the per-call child spawn; catalog distinguishes
+  not-installed from signed-out from empty.
+- C2-C4 turn loop: incremental feed, all 18 `ThreadItem` types, every server-request kind.
+- C5-C11 features: attachments, approval/sandbox mapping, token accounting, backward
+  paging, search, subagent lanes, removal events.
+- C12-C13: hide every Claude-only affordance for Codex sessions; live test against a real
+  `codex` binary plus Alex's EDH acceptance.
+
+### Codex-native, deferred out of the parity epic
+
+Filed 2026-08-22, none started. Codex exposes capabilities Claude Code has no equivalent
+for; parity comes first.
+
+- B52. `thread/fork` and `thread/rollback`: native fork and rewind. Fork is currently
+  hidden rather than built; promoting it into the parity epic is an open question.
+- B53. `item/plan/delta` and `turn/diff/updated`: stream plan updates and turn diffs onto
+  the existing plan-card and diff-card UI. `turn/diff/updated` is also the eventual
+  replacement for the Claude-only file-history diff viewer on the Codex side.
+- B54. `thread/archive`, `thread/delete`, `thread/name/set`: overlaps B37 (archive
+  sessions) and would arrive for Codex before Claude.
+- B55. Codex skills as the slash-command analogue (`skills/list`), and `~/.codex/history.jsonl`
+  as the prompt-history analogue.
+- B56. Realtime voice, guardian approvals, `codex cloud` tasks, `--output-schema`, OSS and
+  local-provider model routing. No Claude analogue; scope only if Alex wants them.
+
 ## Next up (sequenced with Alex 2026-08-17)
 
 No decided cross-lane order: B25, B22, B26/DP2, B36–B37, and the M3 substrate. B5, B6, B8, B30, and B40–B42 remain unscheduled investigations or enhancements.
