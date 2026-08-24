@@ -13,17 +13,16 @@ New raw items land here; sequencing moves them into Next up.
 - B47. bug: running subagents do not appear in the sidebar until ended. B17 (sidecar rows) and B30 (the session's own status word) are both fixed now, and B30 turned out to be a real distinct bug rather than the same one — so the remaining question is only whether the live behaviour is right. Close after Alex verifies it live.
 - B50. bug: sidecar-derived task rows lack token figures, the common case. `TaskSummary.tokens` is only produced by a live runner; cold rows omit it. `ChainSummary.tokens` recovered exact values for 342 of 419 real sidecars. Likely daemon work in `ColdTaskCache`; decision needed because it adds a JSONL read per subagent to the cache’s current one-stat-per-session budget.
 - B51. bug: an interactive terminal `claude` session writes no `~/.claude/sessions/<pid>.json`, only a transient key. Verified 2026-08-21 through a real TUI turn; `claude -p` writes a record with no status. Therefore an observed terminal session can never show `running`; this is absence, not B25 latency. Relevant to B47 and the observer lane.
-- BXX. :bug: :sidebar: tool runs ("RUN") should not show in sidebar. only sessions and subagents should be shown in sidebar tree.
-- BXX. need to be able to expand RUNNING bash commands to see what's executing
-- XX. :enh: :session: run bash cmd through tiny model to summarize what it's doing in the available space 
-- XX. missing-- extension/workspace preferences! default model/permissions, etc.
+- B58. :bug: :sidebar: tool runs ("RUN") should not show in sidebar. only sessions and subagents should be shown in sidebar tree.
+- B59. need to be able to expand RUNNING bash commands to see what's executing
+- B60. :enh: :session: run bash cmd through tiny model to summarize what it's doing in the available space 
+- B61. missing-- extension/workspace preferences! default model/permissions, etc.
 
 
 
 ## Next up (sequenced with Alex 2026-08-17)
 
-FIXME: FruitFlyMemoryRule
-No decided cross-lane order: B22, B26/DP2, B36, the Codex parity epic, and the M3 substrate. B5, B6, B8, B41, and B42 remain unscheduled investigations or enhancements.
+No decided cross-lane order among B22 (acceptance test for live-tailing subagents), B26/DP2 (editor lifetime vs agent lifetime), B36 (per-session read/unread status), the Codex parity epic, and the M3 substrate (web client, remote sessions, detached agents). Still unscheduled: B5 (composer-to-transcript lag), B6 (Alex's observed-live-subagent acceptance check), B8 (rename a worktree session's directory and branch once it gains a real title), B41 (send a message to a subagent before its next turn), and B42 (edit a plan in VS Code).
 
 - B22. Acceptance test: live-tail/view subagents from the session and tree view.
 - DP2 / B26. Editor lifetime vs agent lifetime: design with Alex before implementation. First deliverable: allow force-backgrounding an agent session so an EDH can detach.
