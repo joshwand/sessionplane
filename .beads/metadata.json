@@ -1,7 +1,0 @@
-{
-  "database": "dolt",
-  "backend": "dolt",
-  "dolt_mode": "embedded",
-  "dolt_database": "vsagent",
-  "project_id": "6a13dc26-6f0a-4f0f-b0c5-3eef07b27140"
-}
