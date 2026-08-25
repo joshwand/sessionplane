@@ -11,6 +11,8 @@ import { ClaudeStore, type LastToolUse, type SessionMeta } from '@vsagent/transc
 import type { DaemonEnv } from './env.js';
 import { readAuthRequired } from './auth-status.js';
 import { CodexCatalog } from './codex-catalog.js';
+import { isCodexInstalled } from './runners/codex-executable.js';
+import { CODEX_NOT_INSTALLED_MESSAGE } from './runners/codex-app-server.js';
 import { DiffStatIndex } from './diff-stat.js';
 import { locateWorktree } from './worktree.js';
 
@@ -83,7 +85,9 @@ export class SessionService {
     this.codexCatalog = options.codexCatalog === null
       ? undefined
       : options.codexCatalog ??
-        (env.codexHome === undefined ? undefined : new CodexCatalog({ codexHome: env.codexHome }));
+        (env.codexHome === undefined || !isCodexInstalled()
+          ? undefined
+          : new CodexCatalog({ codexHome: env.codexHome }));
     const indexOptions: ConstructorParameters<typeof DiffStatIndex>[0] = {};
     if (options.onDiffStatUpdate !== undefined) indexOptions.onUpdate = options.onDiffStatUpdate;
     this.diffStats = new DiffStatIndex(indexOptions);
@@ -282,11 +286,21 @@ export class SessionService {
     const sessions = await this.allSessions();
     const meta = sessions.find((s) => s.sessionId === sessionId);
     if (meta !== undefined) return this.toSession(meta);
-    return this.codexCatalog?.findSession(sessionId);
+    try {
+      return await this.codexCatalog?.findSession(sessionId);
+    } catch (error) {
+      // Claude remains usable when Codex is not installed or not signed in.
+      if (process.env['VSAGENT_DEBUG_RUNNER'] === '1') {
+        console.error(`[codex-catalog] ${String(error)}`);
+      }
+      return undefined;
+    }
   }
 
   async createCodexSession(options: { cwd: string; model?: string }): Promise<Session> {
-    if (this.codexCatalog === undefined) throw new Error('Codex support is not configured');
+    if (this.codexCatalog === undefined) {
+      throw new Error(isCodexInstalled() ? 'Codex support is not configured' : CODEX_NOT_INSTALLED_MESSAGE);
+    }
     return this.codexCatalog.createSession(options);
   }
 

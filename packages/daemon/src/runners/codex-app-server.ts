@@ -1,5 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 
+import { findExecutable, resolveCodexExecutable } from './codex-executable.js';
+
 export type JsonRpcId = string | number;
 
 export interface CodexServerRequest {
@@ -38,6 +40,10 @@ interface PendingRequest {
   reject(error: Error): void;
 }
 
+/** Surfaced whenever a Codex operation is attempted without the CLI installed. */
+export const CODEX_NOT_INSTALLED_MESSAGE =
+  'The Codex CLI was not found on PATH. Install Codex, or set VSAGENT_CODEX_EXECUTABLE to its path.';
+
 /** Minimal JSON-RPC-over-JSONL client for `codex app-server`. */
 export class CodexAppServerTransport {
   private process: CodexProcess | undefined;
@@ -50,7 +56,10 @@ export class CodexAppServerTransport {
 
   async connect(): Promise<void> {
     if (this.process !== undefined) return;
-    const executable = this.options.executable ?? process.env['VSAGENT_CODEX_EXECUTABLE'] ?? 'codex';
+    const executable = this.options.executable ?? resolveCodexExecutable();
+    if (this.options.spawnProcess === undefined && findExecutable(executable) === undefined) {
+      throw new Error(CODEX_NOT_INSTALLED_MESSAGE);
+    }
     const child = this.options.spawnProcess?.() ??
       (spawn(executable, ['app-server'], {
         stdio: ['pipe', 'pipe', 'pipe'],
