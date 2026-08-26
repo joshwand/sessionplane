@@ -557,11 +557,20 @@ export function activate(context: vscode.ExtensionContext): void {
       };
       if (location.worktree) params.worktree = true;
 
-      // Settings are read against the session's own cwd, not the open
-      // workspace, so a session started in another repo picks up that repo's
-      // folder settings rather than the ones belonging to whatever is on
-      // screen. Anything left at its default is omitted, which leaves the
-      // daemon deferring to the provider exactly as it did before.
+      // Passing the session's cwd as the resource scope lets folder-level
+      // settings apply when that cwd falls inside one of the workspace
+      // folders already open in this window, which is the only case VS Code
+      // can resolve: getConfiguration finds a folder scope by matching the
+      // uri against workspace.workspaceFolders, not by reading arbitrary
+      // paths on disk. When the cwd sits outside every open folder, there is
+      // no folder to match and resolution falls back to workspace, then
+      // user, then the declared default. The target repo's own
+      // .vscode/settings.json is deliberately never read off disk on its
+      // own account; trusting settings from a repo that was merely cloned,
+      // rather than opened and reviewed, is exactly the risk the escalation
+      // clamp in resolvePermissionMode exists to contain. Anything left at
+      // its default is omitted, which leaves the daemon deferring to the
+      // provider exactly as it did before.
       const defaults = resolveSessionDefaults(
         vscode.workspace.getConfiguration(CONFIG_SECTION, vscode.Uri.file(location.cwd)),
         provider,
