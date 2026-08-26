@@ -10,6 +10,7 @@ import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from '@vsagent/sessio
 import { ChatPanels } from './chat-panel.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
 import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-diff.js';
+import { CONFIG_SECTION, resolveSessionDefaults } from './preferences.js';
 import {
   SIDEBAR_VIEW_ID,
   SidebarViewProvider,
@@ -544,11 +545,36 @@ export function activate(context: vscode.ExtensionContext): void {
     });
     if (location === null) return;
     try {
-      const params: { cwd: string; provider: AgentProvider; worktree?: boolean } = {
+      const params: {
+        cwd: string;
+        provider: AgentProvider;
+        worktree?: boolean;
+        model?: string;
+        permissionMode?: string;
+      } = {
         cwd: location.cwd,
         provider,
       };
       if (location.worktree) params.worktree = true;
+
+      // Settings are read against the session's own cwd, not the open
+      // workspace, so a session started in another repo picks up that repo's
+      // folder settings rather than the ones belonging to whatever is on
+      // screen. Anything left at its default is omitted, which leaves the
+      // daemon deferring to the provider exactly as it did before.
+      const defaults = resolveSessionDefaults(
+        vscode.workspace.getConfiguration(CONFIG_SECTION, vscode.Uri.file(location.cwd)),
+        provider,
+      );
+      if (defaults.model !== undefined) params.model = defaults.model;
+      if (defaults.permissionMode !== undefined) params.permissionMode = defaults.permissionMode;
+      if (defaults.clamp !== undefined) {
+        void vscode.window.showWarningMessage(
+          `vsagent: workspace settings asked for permission mode "${defaults.clamp.requested}", ` +
+            `which grants more than your user setting "${defaults.clamp.applied}". ` +
+            `Started in "${defaults.clamp.applied}" instead.`,
+        );
+      }
       const { session } = await client.call('sessions.create', params);
       sessionsView.upsert(session);
       await panels?.open(session.sessionId);
