@@ -1,15 +1,16 @@
 ---
 id: TASK-13
 title: B5 Reduce composer-to-transcript latency
+type: bug
 status: To Do
 assignee: []
 created_date: '2026-08-24 06:05'
+updated_date: '2026-08-26 05:22'
 labels:
   - unscheduled
   - composer
   - performance
 dependencies: []
-type: bug
 ordinal: 13000
 ---
 
@@ -17,6 +18,8 @@ ordinal: 13000
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
 There is noticeable lag from Enter until the composer message appears in the transcript. Measure the round trip before choosing a fix. Do not simply lower the machine-wide watcher polling default: any optimistic echo must coexist with the queue state machine and virtualized height measurement.
+
+Need to add the pending message to the transcript view optimistically / in memory.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

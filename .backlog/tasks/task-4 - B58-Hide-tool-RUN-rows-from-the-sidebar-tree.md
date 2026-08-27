@@ -1,14 +1,15 @@
 ---
 id: TASK-4
 title: B58 Hide tool RUN rows from the sidebar tree
-status: To Do
+type: bug
+status: Up Next
 assignee: []
 created_date: '2026-08-24 06:04'
+updated_date: '2026-08-26 05:20'
 labels:
   - triage
   - sidebar
 dependencies: []
-type: bug
 ordinal: 4000
 ---
 
