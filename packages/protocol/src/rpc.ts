@@ -2,6 +2,7 @@
 // Requests flow client -> daemon; notifications flow daemon -> client (see events.ts).
 
 import type { Attachment, TurnTokenEstimate } from './attachments.js';
+import type { ProviderProfile } from './providers.js';
 import type {
   AgentProvider,
   ChainSummary,
@@ -79,6 +80,20 @@ export interface RpcRequestMap {
        * anything outside the set with InvalidParams.
        */
       permissionMode?: string;
+      /**
+       * Provider profile to launch the session under: the endpoint, credential
+       * reference, and model catalog travel as one record, so the daemon needs
+       * no store of its own and a user-defined profile crosses the wire the
+       * same way a shipped preset does. Absent means today's behaviour: the
+       * session runs on whatever auth the local CLI already has.
+       */
+      profile?: ProviderProfile;
+      /**
+       * The profile's API key, read out of the client's SecretStorage. Never
+       * persisted or logged by the daemon; absent falls back to the ambient
+       * variable the profile names.
+       */
+      profileSecret?: string;
     };
     result: { session: Session };
   };

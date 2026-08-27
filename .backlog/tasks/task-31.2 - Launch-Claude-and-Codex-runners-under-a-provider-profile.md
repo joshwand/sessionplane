@@ -1,10 +1,11 @@
 ---
 id: TASK-31.2
 title: Launch Claude and Codex runners under a provider profile
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-08-26 18:50'
-updated_date: '2026-08-27 07:25'
+updated_date: '2026-08-27 19:36'
 labels: []
 dependencies:
   - TASK-31.1
@@ -33,3 +34,15 @@ Verification must include a real run against one non-subscription endpoint, not 
 - [ ] #5 A real end-to-end run against one non-subscription endpoint is demonstrated, not just asserted in a unit test
 - [ ] #6 A subagent spawned inside a session runs on the profile designated subagent model, verified in a real run rather than asserted from the assembled options
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Live probes before wiring (no guessed mechanisms): (a) confirm codex app-server honors -c config overrides (model_providers table + model_provider) by starting a thread against OpenRouter with OPENROUTER_API_KEY; (b) confirm how env reaches the claude binary through the Agent SDK (Options.env replaces, so launchEnv spread) and establish the working subagent-model mechanism (Options.agents[].model vs CLAUDE_CODE_SUBAGENT_MODEL) with a real run. Record both answers in notes.
+2. Plumb a profile into RunnerStartOptions as the resolved form: server.ts resolves {profile, secret} via resolveProfile and hands ResolvedProfile to the runner.
+3. Claude runner: set sdkOptions.env via launchEnv, model from resolved.primaryModel when no explicit model, subagent mechanism per probe 1b.
+4. Codex runner: pass resolved.env into CodexAppServerOptions.env and configOverrides as -c args on the app-server spawn (per probe 1a).
+5. Protocol: extend sessions.create params so a caller can supply a profile plus secret; absent profile leaves every code path unchanged.
+6. Tests per runner (env/args assembly, absent-profile passthrough, no credential in debug output), then a demonstrated real end-to-end run against OpenRouter.
+7. Full build + pnpm -r test at the end.
+<!-- SECTION:PLAN:END -->

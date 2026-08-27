@@ -28,6 +28,13 @@ export interface CodexAppServerOptions {
   executable?: string;
   /** Environment overrides for the child (for example a non-default CODEX_HOME). */
   env?: NodeJS.ProcessEnv;
+  /**
+   * `key=value` config overrides passed as `-c` flags after the app-server
+   * subcommand (both placements are accepted; this one is verified against
+   * codex 0.147.0). How a provider profile's model_providers table and
+   * model_provider selection reach the child.
+   */
+  configOverrides?: readonly string[];
   spawnProcess?: () => CodexProcess;
   onNotification?: (notification: CodexNotification) => void;
   onRequest?: (request: CodexServerRequest) => void;
@@ -43,6 +50,14 @@ interface PendingRequest {
 /** Surfaced whenever a Codex operation is attempted without the CLI installed. */
 export const CODEX_NOT_INSTALLED_MESSAGE =
   'The Codex CLI was not found on PATH. Install Codex, or set VSAGENT_CODEX_EXECUTABLE to its path.';
+
+/**
+ * Argument vector for the app-server child. Config overrides become `-c`
+ * flags after the subcommand, the placement verified against codex 0.147.0.
+ */
+export function appServerArgs(configOverrides?: readonly string[]): string[] {
+  return ['app-server', ...(configOverrides ?? []).flatMap((entry) => ['-c', entry])];
+}
 
 /** Minimal JSON-RPC-over-JSONL client for `codex app-server`. */
 export class CodexAppServerTransport {
@@ -61,7 +76,7 @@ export class CodexAppServerTransport {
       throw new Error(CODEX_NOT_INSTALLED_MESSAGE);
     }
     const child = this.options.spawnProcess?.() ??
-      (spawn(executable, ['app-server'], {
+      (spawn(executable, appServerArgs(this.options.configOverrides), {
         stdio: ['pipe', 'pipe', 'pipe'],
         env: { ...process.env, ...this.options.env },
       }) as ChildProcessWithoutNullStreams);

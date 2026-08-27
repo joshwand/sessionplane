@@ -22,6 +22,10 @@ type TransportFactory = (handlers: {
   onRequest(request: CodexServerRequest): void;
   onStderr(text: string): void;
   onExit(error: Error): void;
+  /** Credential overlay for the child process, from a provider profile. */
+  env?: NodeJS.ProcessEnv;
+  /** `-c key=value` config overrides for the child, from a provider profile. */
+  configOverrides?: readonly string[];
 }) => CodexAppServerTransport;
 
 interface PendingApproval {
@@ -83,6 +87,14 @@ export class CodexRunner implements Runner {
         if (process.env['VSAGENT_DEBUG_RUNNER'] === '1') console.error(`[codex] ${text.trimEnd()}`);
       },
       onExit: (error) => this.setStatus('error', error.message),
+      // A profile's credential rides in as an env overlay; the endpoint rides
+      // in as -c overrides declaring a model_providers table and selecting it.
+      ...(options.profile !== undefined && Object.keys(options.profile.env).length > 0
+        ? { env: options.profile.env }
+        : {}),
+      ...(options.profile !== undefined && options.profile.configOverrides.length > 0
+        ? { configOverrides: options.profile.configOverrides }
+        : {}),
     });
     try {
       await this.transport.connect();

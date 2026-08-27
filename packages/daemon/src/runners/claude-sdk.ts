@@ -22,6 +22,7 @@ import { describeError, log } from '../log.js';
 import { TaskTracker, isTaskEvent, type TaskEvent } from './tasks.js';
 
 import type { UserContentBlock } from '../attachments.js';
+import { launchEnv } from '../provider-profile.js';
 
 import type {
   ModelChoice,
@@ -194,6 +195,15 @@ export class ClaudeSdkRunner implements Runner {
       }
     }
     if (options.model !== undefined) this.noteModel(options.model);
+    // A profile's endpoint and credential reach the claude binary through the
+    // child environment. Options.env REPLACES that environment rather than
+    // merging, so launchEnv spreads the daemon's own on top of the overlay —
+    // and returns undefined for an empty overlay, which keeps an unprofiled
+    // session off this option entirely and on SDK-managed inheritance.
+    if (options.profile !== undefined) {
+      const env = launchEnv(options.profile);
+      if (env !== undefined) sdkOptions.env = env;
+    }
     const claudePath = findClaudeExecutable();
     if (claudePath !== undefined) sdkOptions.pathToClaudeCodeExecutable = claudePath;
 

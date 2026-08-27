@@ -9,6 +9,7 @@
 import type { TaskSummary } from '@vsagent/protocol';
 
 import type { UserContentBlock } from '../attachments.js';
+import type { ResolvedProfile } from '../provider-profile.js';
 
 export type RunnerStatus = 'starting' | 'idle' | 'running' | 'needs-input' | 'error' | 'exited';
 
@@ -66,6 +67,13 @@ export interface RunnerStartOptions {
   permissionMode?: string;
   /** True to start a new session with this id instead of resuming one. */
   fresh?: boolean;
+  /**
+   * Provider profile resolution to launch under, already reduced to concrete
+   * launch settings by resolveProfile. Absent leaves the substrate on
+   * whatever auth the local CLI already has — the exact code path an
+   * unprofiled session has always taken.
+   */
+  profile?: ResolvedProfile;
 }
 
 export interface PermissionDecision {

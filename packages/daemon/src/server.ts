@@ -39,11 +39,16 @@ import type {
   RpcMethod,
   RpcRequestMap,
 } from '@vsagent/protocol';
-import { isPermissionMode, PERMISSION_MODES, RpcErrorCodes } from '@vsagent/protocol';
+import { isPermissionMode, PERMISSION_MODES, RpcErrorCodes, validateProfile } from '@vsagent/protocol';
 
 import type { AgentProvider, Session, SessionStatus, TaskSummary } from '@vsagent/protocol';
 
 import { AttachmentError, validateAttachments, type ValidatedAttachments } from './attachments.js';
+import {
+  credentialSafeSummary,
+  resolveProfile,
+  type ResolvedProfile,
+} from './provider-profile.js';
 import { SessionService } from './sessions.js';
 import { buildActivity, type ActivityInput } from './activity.js';
 import { ColdTaskCache } from './cold-tasks.js';
@@ -1712,6 +1717,29 @@ export class DaemonServer {
     }
     // Before any worktree gets created, so a bad mode costs nothing.
     if (params.permissionMode !== undefined) assertSupportedPermissionMode(params.permissionMode);
+    // Resolve the profile up front for the same reason: a malformed profile
+    // costs nothing, and the secret is reduced to launch settings here and
+    // never stored. The summary logs variable names only, never values.
+    let resolvedProfile: ResolvedProfile | undefined;
+    if (params.profile !== undefined) {
+      const problems = validateProfile(params.profile);
+      if (!params.profile.harnesses.includes(provider)) {
+        problems.push(`Profile '${params.profile.id}' does not serve the '${provider}' harness.`);
+      }
+      if (problems.length > 0) {
+        throw new RpcError(RpcErrorCodes.InvalidParams, problems.join(' '));
+      }
+      resolvedProfile = resolveProfile({
+        harness: provider,
+        profile: params.profile,
+        ...(params.profileSecret !== undefined ? { secret: params.profileSecret } : {}),
+        ...(params.model !== undefined ? { primaryModel: params.model } : {}),
+      });
+      log(
+        'info',
+        `session profile '${params.profile.id}' for ${provider}: ${credentialSafeSummary(resolvedProfile)}`,
+      );
+    }
     let cwdIsDir = false;
     try {
       cwdIsDir = statSync(params.cwd).isDirectory();
@@ -1739,8 +1767,10 @@ export class DaemonServer {
       // "no rollout found" before the user had a chance to send anything.
       const temporaryId = randomUUID();
       const start: RunnerStartOptions = { sessionId: temporaryId, cwd, fresh: true };
-      if (params.model !== undefined) start.model = params.model;
+      const codexModel = params.model ?? resolvedProfile?.primaryModel;
+      if (codexModel !== undefined) start.model = codexModel;
       if (params.permissionMode !== undefined) start.permissionMode = params.permissionMode;
+      if (resolvedProfile !== undefined) start.profile = resolvedProfile;
       const sessionId = await this.attach(temporaryId, start, 'codex');
       const session: Session = {
         sessionId,
@@ -1760,7 +1790,7 @@ export class DaemonServer {
       } else {
         applyExistingWorktree(session, cwd);
       }
-      if (params.model !== undefined) session.model = params.model;
+      if (codexModel !== undefined) session.model = codexModel;
       this.created.set(sessionId, session);
       const decorated = this.decorate(session);
       this.publish(decorated);
@@ -1788,12 +1818,14 @@ export class DaemonServer {
     } else {
       applyExistingWorktree(session, cwd);
     }
-    if (params.model !== undefined) session.model = params.model;
+    const claudeModel = params.model ?? resolvedProfile?.primaryModel;
+    if (claudeModel !== undefined) session.model = claudeModel;
     this.created.set(sessionId, session);
 
     const start: RunnerStartOptions = { sessionId, cwd, fresh: true };
-    if (params.model !== undefined) start.model = params.model;
+    if (claudeModel !== undefined) start.model = claudeModel;
     if (params.permissionMode !== undefined) start.permissionMode = params.permissionMode;
+    if (resolvedProfile !== undefined) start.profile = resolvedProfile;
     try {
       await this.attach(sessionId, start, 'claude');
     } catch (error) {
