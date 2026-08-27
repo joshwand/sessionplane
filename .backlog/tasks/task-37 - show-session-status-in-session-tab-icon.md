@@ -1,12 +1,13 @@
 ---
 id: TASK-37
 title: show session status in session tab icon
-status: To Do
+status: Up Next
 assignee: []
 created_date: '2026-08-27 19:45'
-updated_date: '2026-08-27 19:45'
+updated_date: '2026-08-27 19:48'
 labels: []
 dependencies: []
+ordinal: 5000
 ---
 
 ## Description

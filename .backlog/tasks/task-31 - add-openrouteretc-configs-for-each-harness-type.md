@@ -1,10 +1,11 @@
 ---
 id: TASK-31
 title: add openrouter/etc configs for each harness type
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-08-26 05:14'
-updated_date: '2026-08-27 07:24'
+updated_date: '2026-08-27 19:48'
 labels: []
 dependencies: []
 ---
