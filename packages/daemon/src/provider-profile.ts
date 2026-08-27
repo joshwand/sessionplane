@@ -15,13 +15,15 @@
 //           naming it; the table's `env_key` names the variable holding the
 //           credential, which we set in the child's environment.
 //
-// The subagent designation is deliberately *not* rendered into an environment
-// variable here. The supported Claude mechanism is `Options.agents[…].model`,
-// an SDK option rather than an env var, and the Codex equivalent
-// (`default_subagent_model`) has a config path we have not confirmed. Guessing
-// at either would produce a resolution that looks right and silently runs
-// delegated work on the wrong model, so the resolution carries the designation
-// as data and leaves applying it to the runner (TASK-31.2).
+// The subagent designation renders differently per harness. For Claude,
+// CLAUDE_CODE_SUBAGENT_MODEL in the child environment was verified live
+// (TASK-31.2 probe): a real delegated run's sidechain transcript recorded
+// exactly the model the variable named, for a built-in agent type with no
+// Options.agents definition. For Codex, `default_subagent_model` exists in
+// the binary but its config table path is unconfirmed (binary strings suggest
+// multi_agent_v2, which is inference, not evidence), so the designation stays
+// data-only there rather than a guessed `-c` key that would silently run
+// delegated work on the wrong model.
 
 import {
   baseUrlFor,
@@ -124,6 +126,10 @@ export function resolveProfile(input: ResolveProfileInput): ResolvedProfile {
       // the working auth the shell already had and leave the session with none.
       if (credentialVar === 'ANTHROPIC_AUTH_TOKEN') env['ANTHROPIC_API_KEY'] = '';
     }
+    // Verified mechanism for delegated work: the CLI reads this variable for
+    // every subagent, built-in agent types included, which Options.agents
+    // (per-defined-agent only) cannot cover.
+    if (subagentModel !== undefined) env['CLAUDE_CODE_SUBAGENT_MODEL'] = subagentModel;
   } else {
     if (credential.value !== undefined) env[profile.credentialEnvVar] = credential.value;
     const table = `model_providers.${profile.id}`;

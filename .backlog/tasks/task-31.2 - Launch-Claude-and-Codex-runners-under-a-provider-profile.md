@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:50'
-updated_date: '2026-08-27 19:36'
+updated_date: '2026-08-27 19:44'
 labels: []
 dependencies:
   - TASK-31.1
@@ -46,3 +46,11 @@ Verification must include a real run against one non-subscription endpoint, not 
 6. Tests per runner (env/args assembly, absent-profile passthrough, no credential in debug output), then a demonstrated real end-to-end run against OpenRouter.
 7. Full build + pnpm -r test at the end.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Codex probe (live, codex 0.147.0, real OpenRouter turn): -c is accepted after the app-server subcommand identically to the top level. Full override set (model_providers.orprobe.name/base_url/env_key/wire_api=responses + model_provider=orprobe + model=z-ai/glm-4.6) produced thread/start reporting modelProvider=orprobe and a completed turn answering PROBE-OK; deleting OPENROUTER_API_KEY from the child env alone failed the turn with 'Missing environment variable: OPENROUTER_API_KEY', proving the provider table and env_key were honored. model composes per-thread via thread/start params with a custom model_provider active. default_subagent_model is accepted as a -c key without error; binary strings suggest (not confirm) its table is multi_agent_v2. Probe scripts left in /tmp/codex-probe.
+
+Wiring landed (f52fca1): sessions.create carries profile+profileSecret; server.ts validates, resolves once, logs credentialSafeSummary (names only); RunnerStartOptions.profile carries the ResolvedProfile; ClaudeSdkRunner sets Options.env via launchEnv (unset when unprofiled, preserving SDK env inheritance); CodexRunner passes env overlay + configOverrides to the transport, which renders them via appServerArgs. 5 new tests in test/runner-profile-wiring.test.ts; pnpm build clean.
+<!-- SECTION:NOTES:END -->

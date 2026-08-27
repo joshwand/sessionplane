@@ -82,6 +82,7 @@ describe('resolveProfile for the Claude harness', () => {
     expect(resolved.env).toEqual({
       ANTHROPIC_BASE_URL: 'https://api.anthropic.com',
       ANTHROPIC_API_KEY: SECRET,
+      CLAUDE_CODE_SUBAGENT_MODEL: 'claude-haiku-4-5',
     });
     expect(resolved.env['ANTHROPIC_AUTH_TOKEN']).toBeUndefined();
   });
@@ -144,6 +145,7 @@ describe('resolveProfile for the Claude harness', () => {
       PATH: '/usr/bin',
       ANTHROPIC_BASE_URL: 'https://api.anthropic.com',
       ANTHROPIC_API_KEY: SECRET,
+      CLAUDE_CODE_SUBAGENT_MODEL: 'claude-haiku-4-5',
     });
   });
 });
@@ -205,12 +207,21 @@ describe('model designations', () => {
     expect(resolved.subagentModel).toBe('anthropic/claude-haiku-4.5');
   });
 
-  it('keeps the subagent designation out of the environment', () => {
-    // The supported Claude mechanism is Options.agents[…].model, an SDK option
-    // rather than a variable; inventing one here would silently run delegated
-    // work on the wrong model. TASK-31.2 applies it.
+  it('renders the subagent designation as CLAUDE_CODE_SUBAGENT_MODEL for Claude', () => {
+    // Verified live (TASK-31.2 probe): a real delegated run's sidechain
+    // transcript recorded exactly the model this variable named, for a
+    // built-in agent type with no Options.agents definition.
     const resolved = resolveProfile({ harness: 'claude', profile: OPENROUTER_PRESET, ambient: {} });
+    expect(resolved.env['CLAUDE_CODE_SUBAGENT_MODEL']).toBe('anthropic/claude-haiku-4.5');
+  });
+
+  it('keeps the subagent designation out of the Codex environment', () => {
+    // default_subagent_model exists in the codex binary but its config table
+    // path is unconfirmed; a guessed key would silently run delegated work on
+    // the wrong model, so the designation stays data-only for Codex.
+    const resolved = resolveProfile({ harness: 'codex', profile: OPENROUTER_PRESET, ambient: {} });
     expect(Object.values(resolved.env)).not.toContain(resolved.subagentModel);
+    expect(resolved.configOverrides.join(' ')).not.toContain('subagent');
   });
 });
 
@@ -251,6 +262,7 @@ describe('a user-defined profile', () => {
       ANTHROPIC_BASE_URL: 'https://gateway.internal/anthropic',
       ANTHROPIC_AUTH_TOKEN: AMBIENT_KEY,
       ANTHROPIC_API_KEY: '',
+      CLAUDE_CODE_SUBAGENT_MODEL: 'gw-opus',
     });
     expect(resolved.credentialSource).toBe('environment');
   });
