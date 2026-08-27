@@ -1,0 +1,183 @@
+// Provider profiles: a named bundle of endpoint, credential reference, and the
+// catalog of models that endpoint serves.
+//
+// A session is otherwise locked to whatever auth the local CLI already has. A
+// profile is what lets a harness run against OpenRouter, the direct Anthropic
+// API, or any other endpoint, and what lets a run move to a second endpoint
+// when the first one is out of quota.
+//
+// Everything here is harness-neutral data. Turning a profile into the
+// environment a runner launches with is the daemon's job (see
+// `daemon/src/provider-profile.ts`), because the form each harness wants
+// differs and this package must stay free of Node.
+
+import type { AgentProvider } from './types.js';
+
+/**
+ * One model a profile can serve.
+ *
+ * The same underlying model carries a different id per provider, so an entry
+ * records both the id the endpoint expects and a stable `canonical` name that
+ * identifies the model across profiles. That canonical name is what makes a
+ * fallback able to run the equivalent model on the next endpoint instead of
+ * passing an id that endpoint would reject.
+ */
+export interface ModelCatalogEntry {
+  /** The id this profile's endpoint expects, e.g. `anthropic/claude-opus-4.1`. */
+  id: string;
+  /** Stable cross-provider name for the same model, e.g. `claude-opus-4.1`. */
+  canonical: string;
+  /** Human label for a picker. Falls back to `id` when absent. */
+  displayName?: string;
+}
+
+/**
+ * An endpoint, the credential to reach it with, and the models it serves.
+ *
+ * Presets are ordinary profile records, so a user-defined endpoint and a
+ * shipped one are indistinguishable at the type level.
+ */
+export interface ProviderProfile {
+  /** Stable key. Also the SecretStorage key under which the API key is kept. */
+  id: string;
+  displayName: string;
+  /** Endpoint used by every harness in `harnesses` unless overridden below. */
+  baseUrl: string;
+  /**
+   * Per-harness endpoint override, for a provider that speaks the Anthropic
+   * and OpenAI wire formats at different URLs.
+   */
+  harnessBaseUrl?: Partial<Record<AgentProvider, string>>;
+  /** Harnesses this profile can drive. A profile may serve one or both. */
+  harnesses: readonly AgentProvider[];
+  /**
+   * Name of the environment variable holding the credential. Used when no
+   * secret is stored for this profile, so an already-configured shell keeps
+   * working.
+   */
+  credentialEnvVar: string;
+  /** Every model this profile can serve. */
+  catalog: readonly ModelCatalogEntry[];
+  /** Provider-specific id, drawn from `catalog`, the primary agent runs on. */
+  primaryModel: string;
+  /**
+   * Provider-specific id, drawn from `catalog`, handed to delegated subagents.
+   * Independent of `primaryModel` and may name the same model: delegation is
+   * where token spend concentrates, so a cheap endpoint is often worth using
+   * for fan-out even when the main loop stays on the expensive one.
+   */
+  subagentModel: string;
+}
+
+/** The endpoint `harness` should use for `profile`. */
+export function baseUrlFor(profile: ProviderProfile, harness: AgentProvider): string {
+  return profile.harnessBaseUrl?.[harness] ?? profile.baseUrl;
+}
+
+/** The catalog entry for a provider-specific id, or undefined if not served. */
+export function entryForId(
+  profile: ProviderProfile,
+  modelId: string,
+): ModelCatalogEntry | undefined {
+  return profile.catalog.find((entry) => entry.id === modelId);
+}
+
+/** The canonical name a provider-specific id maps to, if this profile serves it. */
+export function canonicalFor(profile: ProviderProfile, modelId: string): string | undefined {
+  return entryForId(profile, modelId)?.canonical;
+}
+
+/**
+ * The provider-specific id this profile uses for a canonical model name.
+ * Undefined when the profile does not serve that model — which is how a
+ * fallback learns to skip a profile rather than send it an id it will reject.
+ */
+export function modelIdFor(profile: ProviderProfile, canonical: string): string | undefined {
+  return profile.catalog.find((entry) => entry.canonical === canonical)?.id;
+}
+
+/**
+ * Translate a provider-specific id from one profile to the equivalent id in
+ * another, by way of the canonical name both catalogs share. Undefined when
+ * either end cannot name the model.
+ */
+export function translateModelId(
+  from: ProviderProfile,
+  to: ProviderProfile,
+  modelId: string,
+): string | undefined {
+  const canonical = canonicalFor(from, modelId);
+  if (canonical === undefined) return undefined;
+  return modelIdFor(to, canonical);
+}
+
+/**
+ * Everything wrong with a profile, as user-facing sentences. Empty means the
+ * profile is usable. Both designations must name models the catalog actually
+ * carries, or a run would start with an id the endpoint rejects.
+ */
+export function validateProfile(profile: ProviderProfile): string[] {
+  const problems: string[] = [];
+  if (profile.id.trim() === '') problems.push('Profile id is empty.');
+  if (profile.baseUrl.trim() === '') problems.push(`Profile '${profile.id}' has no base URL.`);
+  if (profile.harnesses.length === 0) {
+    problems.push(`Profile '${profile.id}' names no harness.`);
+  }
+  if (profile.credentialEnvVar.trim() === '') {
+    problems.push(`Profile '${profile.id}' names no credential environment variable.`);
+  }
+  if (profile.catalog.length === 0) {
+    problems.push(`Profile '${profile.id}' has an empty model catalog.`);
+  }
+  const duplicateIds = duplicates(profile.catalog.map((entry) => entry.id));
+  for (const id of duplicateIds) {
+    problems.push(`Profile '${profile.id}' lists model id '${id}' more than once.`);
+  }
+  const duplicateCanonicals = duplicates(profile.catalog.map((entry) => entry.canonical));
+  for (const canonical of duplicateCanonicals) {
+    problems.push(
+      `Profile '${profile.id}' maps more than one model id to canonical name '${canonical}'.`,
+    );
+  }
+  if (entryForId(profile, profile.primaryModel) === undefined) {
+    problems.push(
+      `Profile '${profile.id}' designates primary model '${profile.primaryModel}', which is not in its catalog.`,
+    );
+  }
+  if (entryForId(profile, profile.subagentModel) === undefined) {
+    problems.push(
+      `Profile '${profile.id}' designates subagent model '${profile.subagentModel}', which is not in its catalog.`,
+    );
+  }
+  return problems;
+}
+
+function duplicates(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const value of values) {
+    if (seen.has(value)) repeated.add(value);
+    else seen.add(value);
+  }
+  return [...repeated];
+}
+
+/**
+ * Overlay user-supplied catalog entries onto a profile's own. An entry whose
+ * id matches an existing one replaces it; anything else is appended. Providers
+ * add models faster than this repo ships releases, so a user must be able to
+ * extend a shipped catalog without editing shipped code.
+ */
+export function withCatalogOverrides(
+  profile: ProviderProfile,
+  overrides: readonly ModelCatalogEntry[],
+): ProviderProfile {
+  if (overrides.length === 0) return profile;
+  const merged = [...profile.catalog];
+  for (const override of overrides) {
+    const at = merged.findIndex((entry) => entry.id === override.id);
+    if (at === -1) merged.push(override);
+    else merged[at] = override;
+  }
+  return { ...profile, catalog: merged };
+}

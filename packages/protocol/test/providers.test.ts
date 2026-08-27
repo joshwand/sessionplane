@@ -1,0 +1,220 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  baseUrlFor,
+  canonicalFor,
+  entryForId,
+  modelIdFor,
+  translateModelId,
+  validateProfile,
+  withCatalogOverrides,
+  type ProviderProfile,
+} from '../src/providers.js';
+import {
+  ANTHROPIC_PRESET,
+  OPENROUTER_PRESET,
+  PROVIDER_PRESETS,
+  presetById,
+  ZAI_PRESET,
+} from '../src/provider-presets.js';
+
+/** A two-model profile in the Anthropic wire format. */
+const alpha: ProviderProfile = {
+  id: 'alpha',
+  displayName: 'Alpha',
+  baseUrl: 'https://alpha.example/v1',
+  harnesses: ['claude'],
+  credentialEnvVar: 'ALPHA_API_KEY',
+  catalog: [
+    { id: 'alpha/big', canonical: 'big', displayName: 'Alpha Big' },
+    { id: 'alpha/small', canonical: 'small' },
+  ],
+  primaryModel: 'alpha/big',
+  subagentModel: 'alpha/small',
+};
+
+/** A second profile serving one of the same canonical models under a different id. */
+const beta: ProviderProfile = {
+  id: 'beta',
+  displayName: 'Beta',
+  baseUrl: 'https://beta.example',
+  harnessBaseUrl: { codex: 'https://beta.example/openai/v1' },
+  harnesses: ['claude', 'codex'],
+  credentialEnvVar: 'BETA_API_KEY',
+  catalog: [{ id: 'beta-big-1', canonical: 'big' }],
+  primaryModel: 'beta-big-1',
+  subagentModel: 'beta-big-1',
+};
+
+describe('provider profile lookups', () => {
+  it('maps a provider-specific id to its canonical name and back', () => {
+    expect(canonicalFor(alpha, 'alpha/big')).toBe('big');
+    expect(modelIdFor(alpha, 'big')).toBe('alpha/big');
+    expect(entryForId(alpha, 'alpha/big')?.displayName).toBe('Alpha Big');
+  });
+
+  it('reports absence rather than inventing an id the profile does not serve', () => {
+    expect(canonicalFor(alpha, 'alpha/nope')).toBeUndefined();
+    expect(modelIdFor(alpha, 'nope')).toBeUndefined();
+    expect(entryForId(alpha, 'alpha/nope')).toBeUndefined();
+  });
+
+  it('translates an id across profiles by canonical name', () => {
+    expect(translateModelId(alpha, beta, 'alpha/big')).toBe('beta-big-1');
+    expect(translateModelId(beta, alpha, 'beta-big-1')).toBe('alpha/big');
+  });
+
+  it('declines to translate a model the target profile does not serve', () => {
+    // Beta has no 'small', so a fallback onto beta must skip rather than guess.
+    expect(translateModelId(alpha, beta, 'alpha/small')).toBeUndefined();
+  });
+
+  it('translates both designations independently', () => {
+    expect(translateModelId(alpha, alpha, alpha.primaryModel)).toBe('alpha/big');
+    expect(translateModelId(alpha, alpha, alpha.subagentModel)).toBe('alpha/small');
+  });
+
+  it('uses the per-harness endpoint when the profile overrides one', () => {
+    expect(baseUrlFor(beta, 'claude')).toBe('https://beta.example');
+    expect(baseUrlFor(beta, 'codex')).toBe('https://beta.example/openai/v1');
+    expect(baseUrlFor(alpha, 'claude')).toBe('https://alpha.example/v1');
+  });
+});
+
+describe('validateProfile', () => {
+  it('accepts a well-formed profile', () => {
+    expect(validateProfile(alpha)).toEqual([]);
+  });
+
+  it('accepts a profile whose two designations name the same model', () => {
+    expect(validateProfile(beta)).toEqual([]);
+  });
+
+  it('rejects a designation that is not in the catalog', () => {
+    expect(validateProfile({ ...alpha, primaryModel: 'alpha/absent' })).toEqual([
+      "Profile 'alpha' designates primary model 'alpha/absent', which is not in its catalog.",
+    ]);
+    expect(validateProfile({ ...alpha, subagentModel: 'alpha/absent' })).toEqual([
+      "Profile 'alpha' designates subagent model 'alpha/absent', which is not in its catalog.",
+    ]);
+  });
+
+  it('rejects an empty catalog, a missing endpoint, and a missing credential name', () => {
+    const problems = validateProfile({
+      ...alpha,
+      baseUrl: '',
+      credentialEnvVar: '',
+      harnesses: [],
+      catalog: [],
+    });
+    expect(problems).toHaveLength(6);
+    expect(problems.join('\n')).toContain('has an empty model catalog');
+    expect(problems.join('\n')).toContain('names no harness');
+  });
+
+  it('rejects a catalog that repeats an id or a canonical name', () => {
+    const problems = validateProfile({
+      ...alpha,
+      catalog: [
+        { id: 'alpha/big', canonical: 'big' },
+        { id: 'alpha/big', canonical: 'huge' },
+        { id: 'alpha/small', canonical: 'small' },
+        { id: 'alpha/tiny', canonical: 'small' },
+      ],
+    });
+    expect(problems.join('\n')).toContain("lists model id 'alpha/big' more than once");
+    expect(problems.join('\n')).toContain("canonical name 'small'");
+  });
+});
+
+describe('withCatalogOverrides', () => {
+  it('returns the profile untouched when there is nothing to overlay', () => {
+    expect(withCatalogOverrides(alpha, [])).toBe(alpha);
+  });
+
+  it('appends an entry the shipped catalog does not carry', () => {
+    const extended = withCatalogOverrides(alpha, [{ id: 'alpha/new', canonical: 'new' }]);
+    expect(extended.catalog).toHaveLength(3);
+    expect(modelIdFor(extended, 'new')).toBe('alpha/new');
+    expect(alpha.catalog).toHaveLength(2);
+  });
+
+  it('replaces a shipped entry whose id the user reused', () => {
+    const corrected = withCatalogOverrides(alpha, [
+      { id: 'alpha/big', canonical: 'big', displayName: 'Renamed' },
+    ]);
+    expect(corrected.catalog).toHaveLength(2);
+    expect(entryForId(corrected, 'alpha/big')?.displayName).toBe('Renamed');
+  });
+});
+
+describe('shipped presets', () => {
+  it('ships one preset per documented provider', () => {
+    expect(PROVIDER_PRESETS.map((preset) => preset.id)).toEqual([
+      'anthropic',
+      'openrouter',
+      'zai',
+    ]);
+    for (const preset of PROVIDER_PRESETS) {
+      expect(presetById(preset.id)).toBe(preset);
+    }
+    expect(presetById('nope')).toBeUndefined();
+  });
+
+  it('validates every preset, so a shipped one is never dead on arrival', () => {
+    for (const preset of PROVIDER_PRESETS) {
+      expect({ id: preset.id, problems: validateProfile(preset) }).toEqual({
+        id: preset.id,
+        problems: [],
+      });
+    }
+  });
+
+  it('gives each preset an https endpoint and a credential variable', () => {
+    for (const preset of PROVIDER_PRESETS) {
+      expect(preset.baseUrl).toMatch(/^https:\/\//);
+      expect(preset.credentialEnvVar).toMatch(/^[A-Z][A-Z0-9_]*$/);
+      for (const harness of preset.harnesses) {
+        expect(baseUrlFor(preset, harness)).toMatch(/^https:\/\//);
+      }
+    }
+  });
+
+  it('serves the Anthropic wire format to Claude and the OpenAI one to Codex', () => {
+    expect(baseUrlFor(OPENROUTER_PRESET, 'claude')).toBe('https://openrouter.ai/api');
+    expect(baseUrlFor(OPENROUTER_PRESET, 'codex')).toBe('https://openrouter.ai/api/v1');
+    expect(ANTHROPIC_PRESET.harnesses).toEqual(['claude']);
+  });
+
+  it('maps the same Claude models across the Anthropic and OpenRouter catalogs', () => {
+    expect(translateModelId(ANTHROPIC_PRESET, OPENROUTER_PRESET, 'claude-opus-5')).toBe(
+      'anthropic/claude-opus-5',
+    );
+    expect(translateModelId(ANTHROPIC_PRESET, OPENROUTER_PRESET, 'claude-haiku-4-5')).toBe(
+      'anthropic/claude-haiku-4.5',
+    );
+    expect(translateModelId(OPENROUTER_PRESET, ANTHROPIC_PRESET, 'anthropic/claude-sonnet-5')).toBe(
+      'claude-sonnet-5',
+    );
+  });
+
+  it('finds no equivalent when falling back onto a profile that serves no Claude model', () => {
+    // Z.ai serves GLM only, so a Claude session must skip it rather than
+    // quietly run a different model under the same session.
+    expect(translateModelId(ANTHROPIC_PRESET, ZAI_PRESET, ANTHROPIC_PRESET.primaryModel)).toBeUndefined();
+    expect(
+      translateModelId(ANTHROPIC_PRESET, ZAI_PRESET, ANTHROPIC_PRESET.subagentModel),
+    ).toBeUndefined();
+    // But GLM-4.6 is reachable through OpenRouter as well as directly.
+    expect(translateModelId(ZAI_PRESET, OPENROUTER_PRESET, 'glm-4.6')).toBe('z-ai/glm-4.6');
+  });
+
+  it('lets a user add a model newer than the shipped catalog', () => {
+    const extended = withCatalogOverrides(OPENROUTER_PRESET, [
+      { id: 'anthropic/claude-future-9', canonical: 'claude-future-9' },
+    ]);
+    expect(modelIdFor(extended, 'claude-future-9')).toBe('anthropic/claude-future-9');
+    expect(validateProfile(extended)).toEqual([]);
+    expect(modelIdFor(OPENROUTER_PRESET, 'claude-future-9')).toBeUndefined();
+  });
+});
