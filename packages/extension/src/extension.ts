@@ -10,6 +10,7 @@ import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from '@vsagent/sessio
 import { ChatPanels } from './chat-panel.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
 import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-diff.js';
+import { CONFIG_SECTION, resolveSessionDefaults } from './preferences.js';
 import {
   SIDEBAR_VIEW_ID,
   SidebarViewProvider,
@@ -544,11 +545,45 @@ export function activate(context: vscode.ExtensionContext): void {
     });
     if (location === null) return;
     try {
-      const params: { cwd: string; provider: AgentProvider; worktree?: boolean } = {
+      const params: {
+        cwd: string;
+        provider: AgentProvider;
+        worktree?: boolean;
+        model?: string;
+        permissionMode?: string;
+      } = {
         cwd: location.cwd,
         provider,
       };
       if (location.worktree) params.worktree = true;
+
+      // Passing the session's cwd as the resource scope lets folder-level
+      // settings apply when that cwd falls inside one of the workspace
+      // folders already open in this window, which is the only case VS Code
+      // can resolve: getConfiguration finds a folder scope by matching the
+      // uri against workspace.workspaceFolders, not by reading arbitrary
+      // paths on disk. When the cwd sits outside every open folder, there is
+      // no folder to match and resolution falls back to workspace, then
+      // user, then the declared default. The target repo's own
+      // .vscode/settings.json is deliberately never read off disk on its
+      // own account; trusting settings from a repo that was merely cloned,
+      // rather than opened and reviewed, is exactly the risk the escalation
+      // clamp in resolvePermissionMode exists to contain. Anything left at
+      // its default is omitted, which leaves the daemon deferring to the
+      // provider exactly as it did before.
+      const defaults = resolveSessionDefaults(
+        vscode.workspace.getConfiguration(CONFIG_SECTION, vscode.Uri.file(location.cwd)),
+        provider,
+      );
+      if (defaults.model !== undefined) params.model = defaults.model;
+      if (defaults.permissionMode !== undefined) params.permissionMode = defaults.permissionMode;
+      if (defaults.clamp !== undefined) {
+        void vscode.window.showWarningMessage(
+          `vsagent: workspace settings asked for permission mode "${defaults.clamp.requested}", ` +
+            `which grants more than your user setting "${defaults.clamp.applied}". ` +
+            `Started in "${defaults.clamp.applied}" instead.`,
+        );
+      }
       const { session } = await client.call('sessions.create', params);
       sessionsView.upsert(session);
       await panels?.open(session.sessionId);

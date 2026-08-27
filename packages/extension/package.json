@@ -281,6 +281,45 @@
           "when": "false"
         }
       ]
+    },
+    "configuration": {
+      "title": "vsagent",
+      "properties": {
+        "vsagent.claude.defaultModel": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "Model a new Claude session starts on, for example `claude-sonnet-4-5`. Leave empty to use whatever the Claude Agent SDK picks by default. This only seeds a new session; the model picker in an existing session still overrides it.\n\nA workspace or folder value only applies when the session's working directory sits inside a folder open in this window. VS Code resolves a folder scope by matching against the folders currently open, and vsagent never reads a `.vscode/settings.json` off disk on its own account, so a session started in a repository that is not open falls back to your user setting."
+        },
+        "vsagent.codex.defaultModel": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "Model a new Codex session starts on, for example `gpt-5-codex`. Leave empty to use whatever the Codex CLI picks by default. This only seeds a new session; the model picker in an existing session still overrides it.\n\nA workspace or folder value only applies when the session's working directory sits inside a folder open in this window. VS Code resolves a folder scope by matching against the folders currently open, and vsagent never reads a `.vscode/settings.json` off disk on its own account, so a session started in a repository that is not open falls back to your user setting."
+        },
+        "vsagent.defaultPermissionMode": {
+          "type": "string",
+          "enum": [
+            "default",
+            "acceptEdits",
+            "plan",
+            "dontAsk",
+            "auto",
+            "bypassPermissions"
+          ],
+          "enumDescriptions": [
+            "Prompt for anything not already allowed.",
+            "Auto-accept file edits, prompt for everything else.",
+            "Plan only; no tools run.",
+            "Never prompt; deny anything not pre-approved.",
+            "A model classifier approves or denies each prompt.",
+            "Skip all permission checks."
+          ],
+          "default": "default",
+          "scope": "resource",
+          "markdownDescription": "Permission mode a new session starts in. This only seeds a new session; the permission picker in an existing session still overrides it.\n\nA workspace or folder setting may only lower this, never raise it, so a `.vscode/settings.json` that arrives with a cloned repository cannot widen what an agent may do without asking. Set the mode in your own user settings to raise it.\n\nA workspace or folder value only applies when the session's working directory sits inside a folder open in this window. VS Code resolves a folder scope by matching against the folders currently open, and vsagent never reads a `.vscode/settings.json` off disk on its own account, so a session started in a repository that is not open falls back to your user setting."
+        }
+      }
     }
   },
   "scripts": {
