@@ -1,0 +1,234 @@
+import {
+  ANTHROPIC_PRESET,
+  OPENROUTER_PRESET,
+  ZAI_PRESET,
+  type ProviderProfile,
+} from '@vsagent/protocol';
+import { describe, expect, it } from 'vitest';
+
+import {
+  credentialSafeSummary,
+  launchEnv,
+  resolveCredential,
+  resolveProfile,
+} from '../src/provider-profile.js';
+
+const SECRET = 'sk-stored-secret';
+const AMBIENT_KEY = 'sk-from-the-shell';
+
+describe('resolveProfile with no profile', () => {
+  it('changes nothing, so an unconfigured session runs as it does today', () => {
+    for (const harness of ['claude', 'codex'] as const) {
+      const resolved = resolveProfile({ harness });
+      expect(resolved.env).toEqual({});
+      expect(resolved.configOverrides).toEqual([]);
+      expect(resolved.primaryModel).toBeUndefined();
+      expect(resolved.subagentModel).toBeUndefined();
+    }
+  });
+
+  it('leaves the child environment untouched rather than replacing it with a copy', () => {
+    // The Agent SDK's Options.env replaces the child environment wholesale, so
+    // undefined (leave the option unset) is the only way to inherit PATH.
+    const base = { PATH: '/usr/bin', HOME: '/home/dev' };
+    expect(launchEnv(resolveProfile({ harness: 'claude' }), base)).toBeUndefined();
+    expect(credentialSafeSummary(resolveProfile({ harness: 'claude' }))).toBe('no profile');
+  });
+});
+
+describe('credential resolution', () => {
+  it('prefers a stored secret', () => {
+    expect(
+      resolveCredential(OPENROUTER_PRESET, SECRET, { OPENROUTER_API_KEY: AMBIENT_KEY }),
+    ).toEqual({ value: SECRET, source: 'secret' });
+  });
+
+  it('falls back to the variable the profile names', () => {
+    expect(resolveCredential(OPENROUTER_PRESET, undefined, { OPENROUTER_API_KEY: AMBIENT_KEY }))
+      .toEqual({ value: AMBIENT_KEY, source: 'environment' });
+  });
+
+  it('treats an empty secret or an empty variable as absent', () => {
+    expect(resolveCredential(OPENROUTER_PRESET, '', { OPENROUTER_API_KEY: '' })).toEqual({
+      value: undefined,
+      source: 'missing',
+    });
+  });
+});
+
+describe('resolveProfile for the Claude harness', () => {
+  it('points the harness at the profile endpoint with the stored secret', () => {
+    const resolved = resolveProfile({
+      harness: 'claude',
+      profile: OPENROUTER_PRESET,
+      secret: SECRET,
+      ambient: {},
+    });
+    expect(resolved.env['ANTHROPIC_BASE_URL']).toBe('https://openrouter.ai/api');
+    expect(resolved.env['ANTHROPIC_AUTH_TOKEN']).toBe(SECRET);
+    // A key exported for api.anthropic.com must not ride along to a bearer endpoint.
+    expect(resolved.env['ANTHROPIC_API_KEY']).toBe('');
+    expect(resolved.credentialSource).toBe('secret');
+    expect(resolved.configOverrides).toEqual([]);
+  });
+
+  it('sends the direct Anthropic API its key variable rather than a bearer token', () => {
+    const resolved = resolveProfile({
+      harness: 'claude',
+      profile: ANTHROPIC_PRESET,
+      secret: SECRET,
+      ambient: {},
+    });
+    expect(resolved.env).toEqual({
+      ANTHROPIC_BASE_URL: 'https://api.anthropic.com',
+      ANTHROPIC_API_KEY: SECRET,
+    });
+    expect(resolved.env['ANTHROPIC_AUTH_TOKEN']).toBeUndefined();
+  });
+
+  it('resolves from the ambient variable when nothing is stored, identically otherwise', () => {
+    const stored = resolveProfile({
+      harness: 'claude',
+      profile: ZAI_PRESET,
+      secret: AMBIENT_KEY,
+      ambient: {},
+    });
+    const ambient = resolveProfile({
+      harness: 'claude',
+      profile: ZAI_PRESET,
+      ambient: { ZAI_API_KEY: AMBIENT_KEY },
+    });
+    expect(ambient.env).toEqual(stored.env);
+    expect(ambient.credentialSource).toBe('environment');
+    expect(stored.credentialSource).toBe('secret');
+  });
+
+  it('still sets the endpoint when no credential can be found anywhere', () => {
+    const resolved = resolveProfile({ harness: 'claude', profile: ZAI_PRESET, ambient: {} });
+    expect(resolved.env['ANTHROPIC_BASE_URL']).toBe('https://api.z.ai/api/anthropic');
+    expect(resolved.env['ANTHROPIC_AUTH_TOKEN']).toBeUndefined();
+    expect(resolved.credentialSource).toBe('missing');
+  });
+
+  it('merges onto the inherited environment rather than discarding it', () => {
+    const resolved = resolveProfile({
+      harness: 'claude',
+      profile: ANTHROPIC_PRESET,
+      secret: SECRET,
+      ambient: {},
+    });
+    expect(launchEnv(resolved, { PATH: '/usr/bin' })).toEqual({
+      PATH: '/usr/bin',
+      ANTHROPIC_BASE_URL: 'https://api.anthropic.com',
+      ANTHROPIC_API_KEY: SECRET,
+    });
+  });
+});
+
+describe('resolveProfile for the Codex harness', () => {
+  it('declares the endpoint as a config override and selects it', () => {
+    const resolved = resolveProfile({
+      harness: 'codex',
+      profile: OPENROUTER_PRESET,
+      secret: SECRET,
+      ambient: {},
+    });
+    expect(resolved.configOverrides).toEqual([
+      'model_providers.openrouter.name=OpenRouter',
+      'model_providers.openrouter.base_url=https://openrouter.ai/api/v1',
+      'model_providers.openrouter.env_key=OPENROUTER_API_KEY',
+      'model_providers.openrouter.wire_api=responses',
+      'model_provider=openrouter',
+    ]);
+    // env_key names the variable, so the credential goes in under that name.
+    expect(resolved.env).toEqual({ OPENROUTER_API_KEY: SECRET });
+  });
+
+  it('uses the OpenAI-format endpoint, not the Anthropic one', () => {
+    const claude = resolveProfile({ harness: 'claude', profile: ZAI_PRESET, ambient: {} });
+    const codex = resolveProfile({ harness: 'codex', profile: ZAI_PRESET, ambient: {} });
+    expect(claude.env['ANTHROPIC_BASE_URL']).toBe('https://api.z.ai/api/anthropic');
+    expect(codex.configOverrides).toContain(
+      'model_providers.zai.base_url=https://api.z.ai/api/paas/v4',
+    );
+  });
+
+  it('sets no ANTHROPIC_ variable, which Codex would not read', () => {
+    const resolved = resolveProfile({
+      harness: 'codex',
+      profile: OPENROUTER_PRESET,
+      secret: SECRET,
+      ambient: {},
+    });
+    expect(Object.keys(resolved.env).filter((k) => k.startsWith('ANTHROPIC_'))).toEqual([]);
+  });
+});
+
+describe('model designations', () => {
+  it('carries both designations from the profile', () => {
+    const resolved = resolveProfile({ harness: 'claude', profile: OPENROUTER_PRESET, ambient: {} });
+    expect(resolved.primaryModel).toBe('anthropic/claude-opus-5');
+    expect(resolved.subagentModel).toBe('anthropic/claude-haiku-4.5');
+  });
+
+  it('lets a session override either designation independently', () => {
+    const resolved = resolveProfile({
+      harness: 'claude',
+      profile: OPENROUTER_PRESET,
+      ambient: {},
+      primaryModel: 'anthropic/claude-sonnet-5',
+    });
+    expect(resolved.primaryModel).toBe('anthropic/claude-sonnet-5');
+    expect(resolved.subagentModel).toBe('anthropic/claude-haiku-4.5');
+  });
+
+  it('keeps the subagent designation out of the environment', () => {
+    // The supported Claude mechanism is Options.agents[…].model, an SDK option
+    // rather than a variable; inventing one here would silently run delegated
+    // work on the wrong model. TASK-31.2 applies it.
+    const resolved = resolveProfile({ harness: 'claude', profile: OPENROUTER_PRESET, ambient: {} });
+    expect(Object.values(resolved.env)).not.toContain(resolved.subagentModel);
+  });
+});
+
+describe('credentialSafeSummary', () => {
+  it('names the variables it sets without ever printing a value', () => {
+    const resolved = resolveProfile({
+      harness: 'claude',
+      profile: OPENROUTER_PRESET,
+      secret: SECRET,
+      ambient: {},
+    });
+    const summary = credentialSafeSummary(resolved);
+    expect(summary).toContain('ANTHROPIC_AUTH_TOKEN');
+    expect(summary).toContain('credential from secret');
+    expect(summary).not.toContain(SECRET);
+  });
+});
+
+describe('a user-defined profile', () => {
+  const custom: ProviderProfile = {
+    id: 'inhouse',
+    displayName: 'In-house gateway',
+    baseUrl: 'https://gateway.internal/anthropic',
+    harnesses: ['claude'],
+    credentialEnvVar: 'GATEWAY_TOKEN',
+    catalog: [{ id: 'gw-opus', canonical: 'claude-opus-5' }],
+    primaryModel: 'gw-opus',
+    subagentModel: 'gw-opus',
+  };
+
+  it('resolves exactly like a shipped preset', () => {
+    const resolved = resolveProfile({
+      harness: 'claude',
+      profile: custom,
+      ambient: { GATEWAY_TOKEN: AMBIENT_KEY },
+    });
+    expect(resolved.env).toEqual({
+      ANTHROPIC_BASE_URL: 'https://gateway.internal/anthropic',
+      ANTHROPIC_AUTH_TOKEN: AMBIENT_KEY,
+      ANTHROPIC_API_KEY: '',
+    });
+    expect(resolved.credentialSource).toBe('environment');
+  });
+});

@@ -39,6 +39,7 @@ export const ANTHROPIC_PRESET: ProviderProfile = {
   baseUrl: 'https://api.anthropic.com',
   harnesses: ['claude'],
   credentialEnvVar: 'ANTHROPIC_API_KEY',
+  anthropicCredentialVar: 'ANTHROPIC_API_KEY',
   catalog: [
     { id: 'claude-opus-5', canonical: CANONICAL_MODELS.claudeOpus5, displayName: 'Claude Opus 5' },
     {
@@ -69,6 +70,7 @@ export const OPENROUTER_PRESET: ProviderProfile = {
   harnessBaseUrl: { codex: 'https://openrouter.ai/api/v1' },
   harnesses: ['claude', 'codex'],
   credentialEnvVar: 'OPENROUTER_API_KEY',
+  anthropicCredentialVar: 'ANTHROPIC_AUTH_TOKEN',
   catalog: [
     {
       id: 'anthropic/claude-opus-5',
@@ -113,6 +115,7 @@ export const ZAI_PRESET: ProviderProfile = {
   harnessBaseUrl: { codex: 'https://api.z.ai/api/paas/v4' },
   harnesses: ['claude', 'codex'],
   credentialEnvVar: 'ZAI_API_KEY',
+  anthropicCredentialVar: 'ANTHROPIC_AUTH_TOKEN',
   catalog: [
     { id: 'glm-4.6', canonical: CANONICAL_MODELS.glm46, displayName: 'GLM-4.6' },
     { id: 'glm-4.5-air', canonical: CANONICAL_MODELS.glm45Air, displayName: 'GLM-4.5-Air' },

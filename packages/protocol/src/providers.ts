@@ -56,6 +56,15 @@ export interface ProviderProfile {
    * working.
    */
   credentialEnvVar: string;
+  /**
+   * Which variable the Claude harness should receive the credential in.
+   * Anthropic's own API takes ANTHROPIC_API_KEY, which it sends as the
+   * X-Api-Key header; third-party endpoints that front the Messages API take
+   * ANTHROPIC_AUTH_TOKEN, which is sent as an Authorization bearer. Defaults
+   * to ANTHROPIC_AUTH_TOKEN, since a third-party endpoint is the case a
+   * profile exists for.
+   */
+  anthropicCredentialVar?: 'ANTHROPIC_API_KEY' | 'ANTHROPIC_AUTH_TOKEN';
   /** Every model this profile can serve. */
   catalog: readonly ModelCatalogEntry[];
   /** Provider-specific id, drawn from `catalog`, the primary agent runs on. */

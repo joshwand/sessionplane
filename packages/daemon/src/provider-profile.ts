@@ -1,0 +1,161 @@
+// Turning a provider profile into the launch settings a runner needs.
+//
+// The profile itself is harness-neutral data in @vsagent/protocol. This module
+// is where it becomes concrete, because the two harnesses take the same three
+// facts — endpoint, credential, model — through different doors:
+//
+//   Claude  reads ANTHROPIC_BASE_URL and one of ANTHROPIC_API_KEY /
+//           ANTHROPIC_AUTH_TOKEN from the environment the `claude` binary runs
+//           in. The Agent SDK exposes that as `Options.env`, which *replaces*
+//           the child environment rather than merging into it, which is why
+//           `launchEnv()` below exists.
+//   Codex   is configured through `~/.codex/config.toml`, whose keys can be
+//           overridden per invocation with `-c key=value`. A custom endpoint is
+//           a `model_providers.<id>` table plus a top-level `model_provider`
+//           naming it; the table's `env_key` names the variable holding the
+//           credential, which we set in the child's environment.
+//
+// The subagent designation is deliberately *not* rendered into an environment
+// variable here. The supported Claude mechanism is `Options.agents[…].model`,
+// an SDK option rather than an env var, and the Codex equivalent
+// (`default_subagent_model`) has a config path we have not confirmed. Guessing
+// at either would produce a resolution that looks right and silently runs
+// delegated work on the wrong model, so the resolution carries the designation
+// as data and leaves applying it to the runner (TASK-31.2).
+
+import {
+  baseUrlFor,
+  type AgentProvider,
+  type ProviderProfile,
+} from '@vsagent/protocol';
+
+/** Where a profile's credential came from, for display and for diagnosis. */
+export type CredentialSource = 'secret' | 'environment' | 'missing';
+
+/** Codex's wire format. Chat Completions support was removed, so this is it. */
+const CODEX_WIRE_API = 'responses';
+
+export interface ResolveProfileInput {
+  harness: AgentProvider;
+  /** Absent means "run as today", on whatever auth the local CLI already has. */
+  profile?: ProviderProfile;
+  /** The key read out of SecretStorage, if one is stored for this profile. */
+  secret?: string;
+  /** Ambient environment, for the fall back to the profile's named variable. */
+  ambient?: NodeJS.ProcessEnv;
+  /** Overrides the profile's own primary designation, if the session picked one. */
+  primaryModel?: string;
+  /** Overrides the profile's own subagent designation. */
+  subagentModel?: string;
+}
+
+export interface ResolvedProfile {
+  /**
+   * Environment to overlay on the child's inherited environment. Empty when
+   * there is no profile, which is what keeps an unconfigured session on its
+   * current behaviour.
+   */
+  env: Record<string, string>;
+  /**
+   * `key=value` pairs for Codex's `-c` flag. Always empty for the Claude
+   * harness, which has no equivalent.
+   */
+  configOverrides: string[];
+  /** The model the primary agent should run on, if the profile designates one. */
+  primaryModel: string | undefined;
+  /**
+   * The model delegated subagents should run on. Carried as data: see the file
+   * comment for why it is not an environment variable.
+   */
+  subagentModel: string | undefined;
+  credentialSource: CredentialSource;
+}
+
+/** A resolution that changes nothing, for a session with no profile. */
+const UNCONFIGURED: ResolvedProfile = {
+  env: {},
+  configOverrides: [],
+  primaryModel: undefined,
+  subagentModel: undefined,
+  credentialSource: 'missing',
+};
+
+/**
+ * The credential for a profile, preferring a stored secret and falling back to
+ * the ambient variable the profile names, so an already-configured shell keeps
+ * working with nothing entered.
+ */
+export function resolveCredential(
+  profile: ProviderProfile,
+  secret: string | undefined,
+  ambient: NodeJS.ProcessEnv = process.env,
+): { value: string | undefined; source: CredentialSource } {
+  if (secret !== undefined && secret !== '') return { value: secret, source: 'secret' };
+  const fromEnv = ambient[profile.credentialEnvVar];
+  if (fromEnv !== undefined && fromEnv !== '') return { value: fromEnv, source: 'environment' };
+  return { value: undefined, source: 'missing' };
+}
+
+/**
+ * A profile plus its secret, as the launch settings a runner should start with.
+ * With no profile the result changes nothing at all.
+ */
+export function resolveProfile(input: ResolveProfileInput): ResolvedProfile {
+  const { harness, profile } = input;
+  if (profile === undefined) return UNCONFIGURED;
+
+  const credential = resolveCredential(profile, input.secret, input.ambient ?? process.env);
+  const primaryModel = input.primaryModel ?? profile.primaryModel;
+  const subagentModel = input.subagentModel ?? profile.subagentModel;
+  const baseUrl = baseUrlFor(profile, harness);
+
+  const env: Record<string, string> = {};
+  const configOverrides: string[] = [];
+
+  if (harness === 'claude') {
+    env['ANTHROPIC_BASE_URL'] = baseUrl;
+    const credentialVar = profile.anthropicCredentialVar ?? 'ANTHROPIC_AUTH_TOKEN';
+    if (credential.value !== undefined) env[credentialVar] = credential.value;
+    // A bearer-token endpoint is reached past any ANTHROPIC_API_KEY the shell
+    // already exports; leaving that key set would send a credential for a
+    // different endpoint along with the request.
+    if (credentialVar === 'ANTHROPIC_AUTH_TOKEN') env['ANTHROPIC_API_KEY'] = '';
+  } else {
+    if (credential.value !== undefined) env[profile.credentialEnvVar] = credential.value;
+    const table = `model_providers.${profile.id}`;
+    configOverrides.push(
+      `${table}.name=${profile.displayName}`,
+      `${table}.base_url=${baseUrl}`,
+      `${table}.env_key=${profile.credentialEnvVar}`,
+      `${table}.wire_api=${CODEX_WIRE_API}`,
+      `model_provider=${profile.id}`,
+    );
+  }
+
+  return { env, configOverrides, primaryModel, subagentModel, credentialSource: credential.source };
+}
+
+/**
+ * The full environment a child should launch with, or undefined when the
+ * resolution changes nothing.
+ *
+ * Undefined is the meaningful case for the Claude harness: the Agent SDK's
+ * `Options.env` replaces the child environment wholesale, so leaving the option
+ * unset is the only way to inherit PATH, HOME, and the rest. Returning
+ * undefined rather than a copy of `base` keeps an unprofiled session on the
+ * exact code path it takes today.
+ */
+export function launchEnv(
+  resolved: ResolvedProfile,
+  base: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv | undefined {
+  if (Object.keys(resolved.env).length === 0) return undefined;
+  return { ...base, ...resolved.env };
+}
+
+/** Names of the variables a resolution sets, for logging without their values. */
+export function credentialSafeSummary(resolved: ResolvedProfile): string {
+  const names = Object.keys(resolved.env).sort();
+  if (names.length === 0) return 'no profile';
+  return `sets ${names.join(', ')} (credential from ${resolved.credentialSource})`;
+}
