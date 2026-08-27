@@ -115,11 +115,15 @@ export function resolveProfile(input: ResolveProfileInput): ResolvedProfile {
   if (harness === 'claude') {
     env['ANTHROPIC_BASE_URL'] = baseUrl;
     const credentialVar = profile.anthropicCredentialVar ?? 'ANTHROPIC_AUTH_TOKEN';
-    if (credential.value !== undefined) env[credentialVar] = credential.value;
-    // A bearer-token endpoint is reached past any ANTHROPIC_API_KEY the shell
-    // already exports; leaving that key set would send a credential for a
-    // different endpoint along with the request.
-    if (credentialVar === 'ANTHROPIC_AUTH_TOKEN') env['ANTHROPIC_API_KEY'] = '';
+    if (credential.value !== undefined) {
+      env[credentialVar] = credential.value;
+      // A bearer-token endpoint is reached past any ANTHROPIC_API_KEY the shell
+      // already exports; leaving that key set would send a credential for a
+      // different endpoint along with the request. Only clear it when we have a
+      // token to put in its place: blanking it with no replacement would strip
+      // the working auth the shell already had and leave the session with none.
+      if (credentialVar === 'ANTHROPIC_AUTH_TOKEN') env['ANTHROPIC_API_KEY'] = '';
+    }
   } else {
     if (credential.value !== undefined) env[profile.credentialEnvVar] = credential.value;
     const table = `model_providers.${profile.id}`;

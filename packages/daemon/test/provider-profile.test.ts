@@ -110,6 +110,29 @@ describe('resolveProfile for the Claude harness', () => {
     expect(resolved.credentialSource).toBe('missing');
   });
 
+  it('leaves an existing key alone when it has no token to replace it with', () => {
+    // Blanking ANTHROPIC_API_KEY with nothing to put in its place would strip
+    // the auth the user's shell already had and leave the session with none.
+    const resolved = resolveProfile({ harness: 'claude', profile: ZAI_PRESET, ambient: {} });
+    expect(resolved.env).not.toHaveProperty('ANTHROPIC_API_KEY');
+    expect(launchEnv(resolved, { ANTHROPIC_API_KEY: 'sk-users-own-key' })).toMatchObject({
+      ANTHROPIC_API_KEY: 'sk-users-own-key',
+    });
+  });
+
+  it('clears an inherited key once a bearer token supersedes it', () => {
+    const resolved = resolveProfile({
+      harness: 'claude',
+      profile: ZAI_PRESET,
+      secret: SECRET,
+      ambient: {},
+    });
+    expect(launchEnv(resolved, { ANTHROPIC_API_KEY: 'sk-users-own-key' })).toMatchObject({
+      ANTHROPIC_API_KEY: '',
+      ANTHROPIC_AUTH_TOKEN: SECRET,
+    });
+  });
+
   it('merges onto the inherited environment rather than discarding it', () => {
     const resolved = resolveProfile({
       harness: 'claude',
