@@ -1008,7 +1008,7 @@ export class DaemonServer {
       }
       case 'sessions.resume': {
         const p = params as RpcRequestMap['sessions.resume']['params'];
-        return this.resume(p.sessionId);
+        return this.resume(p.sessionId, p);
       }
       case 'sessions.create': {
         const p = params as RpcRequestMap['sessions.create']['params'];
@@ -1628,7 +1628,44 @@ export class DaemonServer {
     return undefined;
   }
 
-  private async resume(sessionId: string): Promise<{ ok: true }> {
+  /**
+   * Validate a requested profile against the harness it must serve and reduce
+   * it, with its secret, to launch settings. The secret exists only inside
+   * this call and the resolution it returns; the log line carries variable
+   * names, never values. Undefined in, undefined out — an unprofiled request
+   * resolves to nothing at all.
+   */
+  private resolveRequestedProfile(
+    provider: AgentProvider,
+    profile: RpcRequestMap['sessions.create']['params']['profile'],
+    profileSecret: string | undefined,
+    model?: string,
+  ): ResolvedProfile | undefined {
+    if (profile === undefined) return undefined;
+    const problems = validateProfile(profile);
+    if (!profile.harnesses.includes(provider)) {
+      problems.push(`Profile '${profile.id}' does not serve the '${provider}' harness.`);
+    }
+    if (problems.length > 0) {
+      throw new RpcError(RpcErrorCodes.InvalidParams, problems.join(' '));
+    }
+    const resolved = resolveProfile({
+      harness: provider,
+      profile,
+      ...(profileSecret !== undefined ? { secret: profileSecret } : {}),
+      ...(model !== undefined ? { primaryModel: model } : {}),
+    });
+    log(
+      'info',
+      `session profile '${profile.id}' for ${provider}: ${credentialSafeSummary(resolved)}`,
+    );
+    return resolved;
+  }
+
+  private async resume(
+    sessionId: string,
+    params?: Pick<RpcRequestMap['sessions.resume']['params'], 'profile' | 'profileSecret'>,
+  ): Promise<{ ok: true }> {
     if (this.runners.has(sessionId)) return { ok: true };
     const session = await this.findSessionAnywhere(sessionId);
     if (session === undefined) {
@@ -1656,11 +1693,21 @@ export class DaemonServer {
       throw new RpcError(RpcErrorCodes.InternalError, `session ${sessionId} has no known cwd`);
     }
 
+    const provider = session.provider ?? 'claude';
     const start: RunnerStartOptions = { sessionId, cwd: session.project.rootPath };
     // Carry the transcript-recorded permission mode into the runner so a cold
     // session resumes in the mode it was left in, not the substrate default.
     if (session.permissionMode !== undefined) start.permissionMode = session.permissionMode;
-    await this.attach(sessionId, start, session.provider ?? 'claude');
+    // A resumed session comes back under a profile only when the client sends
+    // it again — the daemon never keeps the secret. The model is not defaulted
+    // from the profile here: the session already has one on record.
+    const resolvedProfile = this.resolveRequestedProfile(
+      provider,
+      params?.profile,
+      params?.profileSecret,
+    );
+    if (resolvedProfile !== undefined) start.profile = resolvedProfile;
+    await this.attach(sessionId, start, provider);
     await this.broadcastSessionStatus(sessionId, 'idle');
     return { ok: true };
   }
@@ -1720,26 +1767,12 @@ export class DaemonServer {
     // Resolve the profile up front for the same reason: a malformed profile
     // costs nothing, and the secret is reduced to launch settings here and
     // never stored. The summary logs variable names only, never values.
-    let resolvedProfile: ResolvedProfile | undefined;
-    if (params.profile !== undefined) {
-      const problems = validateProfile(params.profile);
-      if (!params.profile.harnesses.includes(provider)) {
-        problems.push(`Profile '${params.profile.id}' does not serve the '${provider}' harness.`);
-      }
-      if (problems.length > 0) {
-        throw new RpcError(RpcErrorCodes.InvalidParams, problems.join(' '));
-      }
-      resolvedProfile = resolveProfile({
-        harness: provider,
-        profile: params.profile,
-        ...(params.profileSecret !== undefined ? { secret: params.profileSecret } : {}),
-        ...(params.model !== undefined ? { primaryModel: params.model } : {}),
-      });
-      log(
-        'info',
-        `session profile '${params.profile.id}' for ${provider}: ${credentialSafeSummary(resolvedProfile)}`,
-      );
-    }
+    const resolvedProfile = this.resolveRequestedProfile(
+      provider,
+      params.profile,
+      params.profileSecret,
+      params.model,
+    );
     let cwdIsDir = false;
     try {
       cwdIsDir = statSync(params.cwd).isDirectory();

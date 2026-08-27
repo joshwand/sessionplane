@@ -60,8 +60,20 @@ export interface RpcRequestMap {
     result: { items: ChatItem[]; earlier?: { cursor: string } };
   };
   'sessions.unsubscribe': { params: { sessionId: string }; result: { ok: true } };
-  /** Attach a runner to an existing session so it can accept messages. */
-  'sessions.resume': { params: { sessionId: string }; result: { ok: true } };
+  /**
+   * Attach a runner to an existing session so it can accept messages.
+   *
+   * The profile params mirror sessions.create, and for the same reason: the
+   * daemon never persists a credential, so a session that ran under a profile
+   * comes back under one only if the client supplies it again. Resuming
+   * without them runs on whatever auth the local CLI already has — for a
+   * previously profiled session that is a silent endpoint change, so a client
+   * that launched with a profile should resume with it too.
+   */
+  'sessions.resume': {
+    params: { sessionId: string; profile?: ProviderProfile; profileSecret?: string };
+    result: { ok: true };
+  };
   /**
    * Start a brand-new session: attaches a live runner immediately; the
    * transcript appears on disk after the first send.
