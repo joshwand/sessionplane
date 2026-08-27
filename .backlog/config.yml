@@ -1,6 +1,6 @@
 project_name: "vsagent"
 default_status: "To Do"
-statuses: ["To Do", "In Progress", "Done"]
+statuses: ["To Do", "Up Next", "In Progress", "Pending Review", "Done"]
 labels: []
 definition_of_done: []
 date_format: yyyy-mm-dd
