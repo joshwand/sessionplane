@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:50'
-updated_date: '2026-08-27 10:06'
+updated_date: '2026-08-27 19:53'
 labels: []
 dependencies: []
 parent_task_id: TASK-31
@@ -95,6 +95,8 @@ Resolution of the two open questions, taken on the recommended path after the qu
 2. AC #5 / model catalogs: keeping the small static catalogs plus the withCatalogOverrides path. Base URLs and credential variable names are from provider documentation and the four OpenRouter model ids were verified live against GET https://openrouter.ai/api/v1/models. Resolving catalogs live from each provider's /models endpoint remains a possible future task, not part of 31.1.
 
 AC #5 and #9 checked on that basis. Re-verified before finalizing: protocol test/providers.test.ts 21 passed, daemon test/provider-profile.test.ts 20 passed.
+
+Correction, added after finalizing: this task's final summary says the resolver carries the subagent designation as data only for TASK-31.2 to apply. That was true when written and was superseded minutes later by commit 9952245, which renders CLAUDE_CODE_SUBAGENT_MODEL for the Claude harness after a concurrent session probed the mechanism live. The Codex half of the statement still stands: default_subagent_model remains data-only there, its table path inferred (multi_agent_v2) but never observed. Note also that 31.1 was finalized while another session was concurrently editing packages/daemon/src/provider-profile.ts on the same branch, so the verification quoted in the final summary describes the tree at 63fe262, not the current tree. Current tree re-verified independently: pnpm build clean, pnpm -r test 1825 passed / 2 skipped / 0 failures.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

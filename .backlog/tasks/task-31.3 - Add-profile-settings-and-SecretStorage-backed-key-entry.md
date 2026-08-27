@@ -1,10 +1,11 @@
 ---
 id: TASK-31.3
 title: Add profile settings and SecretStorage-backed key entry
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-08-27 07:25'
+updated_date: '2026-08-27 19:54'
 labels: []
 dependencies:
   - TASK-31.1
@@ -33,3 +34,17 @@ API keys are entered through a command or settings affordance and written to VS 
 - [ ] #7 Both the primary and subagent model designations are configurable per profile from its catalog
 - [ ] #8 An existing vsagent.claude.defaultModel or vsagent.codex.defaultModel setting continues to take effect after the upgrade, or the user is told what replaced it
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Three deliverables, partitioned by file. A concurrent session owns packages/daemon and packages/protocol/src/rpc.ts for TASK-31.2, so 31.3 stays in packages/extension and packages/webview and treats protocol provider types as read-only.
+
+A. Profile settings resolution (ACs 1, 7, 8). New packages/extension/src/profile-preferences.ts reading through the existing ConfigurationReader seam: primary profile id and ordered fallback list per harness, per-profile model designations drawn from the catalog, user catalog overrides via withCatalogOverrides, and a documented answer for an existing vsagent.claude.defaultModel / vsagent.codex.defaultModel. Adds the contributes.configuration entries in packages/extension/package.json. Unit tested against plain objects, as preferences.ts already is.
+
+B. SecretStorage key entry (ACs 2, 3, 4, 5). New packages/extension/src/profile-secrets.ts over a narrow structural SecretStorage seam, plus commands to enter, replace, and clear a profile key, and a credential-source readout that names the source without displaying the value. Registered in extension.ts and package.json contributes.commands.
+
+C. Catalog-backed model picker (AC 6). The session model picker offers the active profile catalog rather than free text.
+
+Verification: unit tests per deliverable, then a real VS Code run proving a key round-trips through the OS keychain and is absent from settings.json - AC 3 cannot be closed from a unit test against a fake.
+<!-- SECTION:PLAN:END -->
