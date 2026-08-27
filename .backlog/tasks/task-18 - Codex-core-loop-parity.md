@@ -4,6 +4,7 @@ title: Codex core-loop parity
 status: To Do
 assignee: []
 created_date: '2026-08-24 06:05'
+updated_date: '2026-08-27 20:08'
 labels:
   - codex
   - parity
@@ -25,3 +26,13 @@ Reach core-loop parity for Codex with graceful absence rather than feature-for-f
 - [ ] #3 Claude-only affordances are hidden for Codex sessions
 - [ ] #4 A real Codex binary and Alex's Extension Host acceptance validate the completed loop
 <!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @codex
+created: 2026-08-27 20:08
+---
+Parity observation (Alex, 2026-08-27): Codex CLI exposes `/rename [name]`, but entering `/rename` in the vsagent composer is sent as ordinary chat text. Track the native rename surface in TASK-19.3; when evaluating parity, ensure vsagent does not misleadingly present unsupported Codex slash commands as model prompts.
+---
+<!-- COMMENTS:END -->
