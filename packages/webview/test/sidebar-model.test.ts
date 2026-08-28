@@ -482,7 +482,7 @@ describe('sidebarRows', () => {
       NOW,
     );
     expect(sessions(rows)[0].tooltip).toBe(
-      ['session a', 'idle · no tasks · 5m', '/repos/alpha'].join('\n'),
+      ['session a', 'idle · no tasks · 5m', '/repos/alpha', 'id a'].join('\n'),
     );
   });
 

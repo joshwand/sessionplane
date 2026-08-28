@@ -919,6 +919,7 @@ describe('Sidebar tree semantics', () => {
       '+312 −44',
       'editing packages/protocol/src/decode.ts',
       '/repos/alpha',
+      'id a',
     ]);
   });
 
@@ -1068,7 +1069,7 @@ describe('Sidebar tree semantics', () => {
 
     // The row still has a tooltip — it carries the whole of the row's status —
     // but nothing in it opens with "error:".
-    expect(tooltip('a')?.split('\n')).toEqual(['Refactor auth', 'failed · 2m', '/repos/alpha']);
+    expect(tooltip('a')?.split('\n')).toEqual(['Refactor auth', 'failed · 2m', '/repos/alpha', 'id a']);
     expect(tooltip('a')).not.toContain('error:');
     expect(row('a').getAttribute('aria-label')).toBe('Refactor auth, failed, 2m');
   });
