@@ -15,6 +15,17 @@ import type {
   Session,
 } from './types.js';
 
+/**
+ * One entry in an ordered provider-profile fallback list: the profile plus
+ * the secret to launch it with. Shaped exactly like sessions.create's own
+ * `profile`/`profileSecret` pair so a client builds a fallback entry the same
+ * way it builds the primary one.
+ */
+export interface ProfileFallbackParam {
+  profile: ProviderProfile;
+  profileSecret?: string;
+}
+
 export interface RpcRequestMap {
   'daemon.status': { params: Record<string, never>; result: DaemonStatus };
   /**
@@ -71,7 +82,19 @@ export interface RpcRequestMap {
    * that launched with a profile should resume with it too.
    */
   'sessions.resume': {
-    params: { sessionId: string; profile?: ProviderProfile; profileSecret?: string };
+    params: {
+      sessionId: string;
+      profile?: ProviderProfile;
+      profileSecret?: string;
+      /**
+       * Ordered profiles to fall back to, each with its own secret, when the
+       * primary `profile` fails on quota grounds. Mirrors sessions.create's
+       * field for the same reason: the daemon never persists a fallback
+       * secret, so a session resumed without them runs without a fallback
+       * chain, even if one drove it before this daemon restarted.
+       */
+      profileFallbacks?: ProfileFallbackParam[];
+    };
     result: { ok: true };
   };
   /**
@@ -106,6 +129,19 @@ export interface RpcRequestMap {
        * variable the profile names.
        */
       profileSecret?: string;
+      /**
+       * Ordered profiles to fall back to, each with its own secret, when the
+       * primary `profile` fails on quota grounds — an HTTP 429 or a
+       * substrate-reported rate/billing error, never a message-text match.
+       * Tried in order, one attempt per entry, no backoff: the daemon skips
+       * an entry whose catalog cannot serve an equivalent for both the
+       * primary and subagent model designations (by canonical name; see
+       * translateModelId), and gives up with one clear error once every
+       * entry has been tried. Every secret here lives in daemon memory for
+       * the life of the run only — never persisted, never echoed back in any
+       * RPC response or session record.
+       */
+      profileFallbacks?: ProfileFallbackParam[];
     };
     result: { session: Session };
   };

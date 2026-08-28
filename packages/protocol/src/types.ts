@@ -142,8 +142,38 @@ export interface Session {
    * the field off rather than claiming a watcher's empty list.
    */
   tasks?: TaskSummary[];
+  /**
+   * Which provider profile is currently driving this session, when the
+   * session was started with a fallback chain (see RpcRequestMap's
+   * `profileFallbacks`). Absent for a session with no fallback chain
+   * configured, including one running under a single `profile` with no
+   * fallbacks — that case has nothing to switch to, so nothing to report.
+   */
+  activeProfileId?: string;
+  /**
+   * Fallback switches this daemon has made for this session, oldest first.
+   * Kept on the session record rather than written into the substrate
+   * transcript: a switch is daemon-side routing around a quota failure, not
+   * an agent turn, and it must survive independently of whatever the
+   * substrate itself recorded (or failed to record) about the failure.
+   */
+  profileHistory?: ProfileSwitchRecord[];
   /** Path to the transcript file backing this session. */
   transcriptPath: string;
+}
+
+/**
+ * One fallback switch a session's daemon made, for `Session.profileHistory`.
+ * `statusDetail` is a legible sentence naming what triggered the switch (the
+ * profile switched away from and the classified reason), so someone reading
+ * the session later — not just the log — can tell a fallback happened.
+ */
+export interface ProfileSwitchRecord {
+  /** The profile now driving the session, after this switch. */
+  profileId: string;
+  statusDetail: string;
+  /** ISO timestamp of the switch. */
+  at: string;
 }
 
 /**

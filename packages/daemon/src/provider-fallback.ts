@@ -9,6 +9,8 @@
 // the substrate's own committed contract. See runner.ts's RunnerStatusError
 // for the payload shape and where each runner sources it.
 
+import { translateModelId, type ProviderProfile } from '@vsagent/protocol';
+
 import type { RunnerStatusError } from './runners/runner.js';
 
 /** HTTP status codes that, on their own, indicate a quota/rate exhaustion. */
@@ -48,4 +50,51 @@ export function classifyProviderError(
   if (error.errorCode !== undefined && QUOTA_ERROR_CODES.has(error.errorCode)) return 'quota';
   if (error.errorType !== undefined && QUOTA_ERROR_TYPES.has(error.errorType)) return 'quota';
   return 'other';
+}
+
+/** One profile in an ordered fallback chain, with the secret to launch it under. */
+export interface ProfileFallbackEntry {
+  profile: ProviderProfile;
+  secret?: string;
+}
+
+/** The chain entry a quota failure should move to, and the models it runs. */
+export interface FallbackSelection {
+  /** Position of the selected entry within the chain passed to nextFallbackEntry. */
+  index: number;
+  entry: ProfileFallbackEntry;
+  /** `primaryModel` translated into the selected entry's catalog. */
+  primaryModel: string;
+  /** `subagentModel` translated into the selected entry's catalog. */
+  subagentModel: string;
+}
+
+/**
+ * The next usable entry in `chain` after `fromIndex`, translating both model
+ * designations from `chain[fromIndex].profile`'s catalog into each
+ * candidate's by canonical name (see translateModelId). An entry whose
+ * catalog cannot name an equivalent for EITHER designation is skipped rather
+ * than sent an id it would reject — a free-text override with no canonical
+ * mapping is exactly this case, and there is no id to guess for it.
+ *
+ * Undefined when nothing after `fromIndex` can serve both models: the chain
+ * is exhausted, and the caller should stop rather than retry.
+ */
+export function nextFallbackEntry(
+  chain: readonly ProfileFallbackEntry[],
+  fromIndex: number,
+  primaryModel: string,
+  subagentModel: string,
+): FallbackSelection | undefined {
+  const from = chain[fromIndex];
+  if (from === undefined) return undefined;
+  for (let index = fromIndex + 1; index < chain.length; index++) {
+    const entry = chain[index];
+    if (entry === undefined) continue;
+    const translatedPrimary = translateModelId(from.profile, entry.profile, primaryModel);
+    const translatedSubagent = translateModelId(from.profile, entry.profile, subagentModel);
+    if (translatedPrimary === undefined || translatedSubagent === undefined) continue;
+    return { index, entry, primaryModel: translatedPrimary, subagentModel: translatedSubagent };
+  }
+  return undefined;
 }

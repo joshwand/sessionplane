@@ -41,14 +41,27 @@ import type {
 } from '@vsagent/protocol';
 import { isPermissionMode, PERMISSION_MODES, RpcErrorCodes, validateProfile } from '@vsagent/protocol';
 
-import type { AgentProvider, Session, SessionStatus, TaskSummary } from '@vsagent/protocol';
+import type {
+  AgentProvider,
+  ProfileFallbackParam,
+  ProfileSwitchRecord,
+  ProviderProfile,
+  Session,
+  SessionStatus,
+  TaskSummary,
+} from '@vsagent/protocol';
 
-import { AttachmentError, validateAttachments, type ValidatedAttachments } from './attachments.js';
+import { AttachmentError, validateAttachments, type UserContentBlock, type ValidatedAttachments } from './attachments.js';
 import {
   credentialSafeSummary,
   resolveProfile,
   type ResolvedProfile,
 } from './provider-profile.js';
+import {
+  classifyProviderError,
+  nextFallbackEntry,
+  type ProfileFallbackEntry,
+} from './provider-fallback.js';
 import { SessionService } from './sessions.js';
 import { buildActivity, type ActivityInput } from './activity.js';
 import { ColdTaskCache } from './cold-tasks.js';
@@ -86,6 +99,7 @@ import type {
   RunnerContextUsage,
   RunnerStartOptions,
   RunnerStatus,
+  RunnerStatusError,
 } from './runners/runner.js';
 import type { DaemonEnv } from './env.js';
 import { envInt, resolveSidecarMaxBytes } from './env.js';
@@ -280,6 +294,30 @@ export class DaemonServer {
    * only reasons this daemon has to withdraw on its own.
    */
   private readonly resumeRefusals = new Set<string>();
+  /**
+   * The ordered provider-profile fallback chain a session was started or
+   * resumed with, when one was configured: index 0 is the profile currently
+   * driving (or that most recently drove) the session, later indices are
+   * profiles to try when the earlier ones exhaust on quota grounds. Secrets
+   * inside these entries live only here, in daemon memory, for the life of
+   * this map entry — never persisted, never echoed back over RPC.
+   */
+  private readonly profileChains = new Map<string, ProfileFallbackEntry[]>();
+  /** Index into `profileChains.get(sessionId)` naming the entry currently driving. */
+  private readonly profileChainIndex = new Map<string, number>();
+  /** Fallback switches made for a session, oldest first; overlaid onto Session.profileHistory. */
+  private readonly profileHistoryEntries = new Map<string, ProfileSwitchRecord[]>();
+  /**
+   * The most recent user turn sent to an attached runner, kept only for a
+   * session with a fallback chain configured. A quota failure detaches the
+   * runner that was mid-turn, so nothing else remembers what the user asked;
+   * replaying this text (and attachments) on the next profile is what makes
+   * the fallback resume the interrupted turn rather than leave it dropped.
+   */
+  private readonly bufferedTurns = new Map<
+    string,
+    { text: string; attachments?: readonly UserContentBlock[] }
+  >();
   /** Undecided permission requests per attached session, keyed by request id. */
   private readonly pendingPermissions = new Map<string, Map<string, string>>();
   /** Most recent record any client received per session; insertion-ordered for eviction. */
@@ -716,6 +754,28 @@ export class DaemonServer {
       if (merged === session) merged = { ...session };
       delete merged.statusDetail;
     }
+    // Which profile is driving, and the switches that got it there — daemon
+    // memory only, same reasoning as statusDetail above: nothing on disk
+    // records a fallback switch, so a session with a chain configured reads
+    // it from here on every pass rather than carrying it on the record.
+    const chain = this.profileChains.get(session.sessionId);
+    const chainIndex = this.profileChainIndex.get(session.sessionId);
+    const activeEntry = chain !== undefined && chainIndex !== undefined ? chain[chainIndex] : undefined;
+    if (activeEntry !== undefined) {
+      if (merged === session) merged = { ...session };
+      merged.activeProfileId = activeEntry.profile.id;
+    } else if (merged.activeProfileId !== undefined) {
+      if (merged === session) merged = { ...session };
+      delete merged.activeProfileId;
+    }
+    const history = this.profileHistoryEntries.get(session.sessionId);
+    if (history !== undefined && history.length > 0) {
+      if (merged === session) merged = { ...session };
+      merged.profileHistory = history;
+    } else if (merged.profileHistory !== undefined) {
+      if (merged === session) merged = { ...session };
+      delete merged.profileHistory;
+    }
     // Spend is layered here rather than read from the store because no
     // transcript on disk carries it; see costFor.
     const costUsd = this.costFor(session.sessionId);
@@ -1049,6 +1109,16 @@ export class DaemonServer {
         const runner = this.runners.get(p.sessionId);
         if (runner === undefined) {
           throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner; resume first`);
+        }
+        // Remembered only for a session with a fallback chain: a quota
+        // failure mid-turn detaches the runner that was carrying it, and
+        // this is what handleQuotaFailure replays once the next profile is
+        // attached. A session with no chain configured pays nothing here.
+        if (this.profileChains.has(p.sessionId)) {
+          this.bufferedTurns.set(p.sessionId, {
+            text: p.text,
+            ...(validated !== undefined ? { attachments: validated.blocks } : {}),
+          });
         }
         runner.send(p.text, validated?.blocks);
         return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
@@ -1662,9 +1732,71 @@ export class DaemonServer {
     return resolved;
   }
 
+  /**
+   * Reduce `profile` plus `profileFallbacks` to the ordered chain the daemon
+   * keeps in memory for this session, or undefined when there is nothing to
+   * fall back to. Every entry (primary included) is validated the same way
+   * resolveRequestedProfile validates the primary alone, and for the same
+   * reason: a malformed profile is refused before any side effect (worktree
+   * creation, runner start) rather than discovered mid-run. Secrets are
+   * carried through unresolved — resolveProfile runs again per entry, at the
+   * moment that entry actually launches, in resume()/create()/on a fallback
+   * switch — so nothing here ever touches a credential beyond passing it
+   * along.
+   */
+  private validateFallbackChain(
+    provider: AgentProvider,
+    profile: ProviderProfile | undefined,
+    profileSecret: string | undefined,
+    profileFallbacks: ProfileFallbackParam[] | undefined,
+  ): ProfileFallbackEntry[] | undefined {
+    if (profile === undefined || profileFallbacks === undefined || profileFallbacks.length === 0) {
+      return undefined;
+    }
+    const entries: ProfileFallbackEntry[] = [
+      { profile, ...(profileSecret !== undefined ? { secret: profileSecret } : {}) },
+    ];
+    for (const fallback of profileFallbacks) {
+      const problems = validateProfile(fallback.profile);
+      if (!fallback.profile.harnesses.includes(provider)) {
+        problems.push(`Profile '${fallback.profile.id}' does not serve the '${provider}' harness.`);
+      }
+      if (problems.length > 0) {
+        throw new RpcError(RpcErrorCodes.InvalidParams, problems.join(' '));
+      }
+      entries.push({
+        profile: fallback.profile,
+        ...(fallback.profileSecret !== undefined ? { secret: fallback.profileSecret } : {}),
+      });
+    }
+    return entries;
+  }
+
+  /**
+   * Install (or clear) a session's fallback chain, always starting back at
+   * its primary entry. Called fresh on every create/resume, mirroring how
+   * `attach()` clears `statusDetail`/`resumeRefusals` on every attach: a
+   * client resupplies profileFallbacks (secrets included) on each call, since
+   * the daemon keeps none of it past this map.
+   */
+  private applyProfileChain(sessionId: string, chain: ProfileFallbackEntry[] | undefined): void {
+    this.profileHistoryEntries.delete(sessionId);
+    this.bufferedTurns.delete(sessionId);
+    if (chain === undefined) {
+      this.profileChains.delete(sessionId);
+      this.profileChainIndex.delete(sessionId);
+      return;
+    }
+    this.profileChains.set(sessionId, chain);
+    this.profileChainIndex.set(sessionId, 0);
+  }
+
   private async resume(
     sessionId: string,
-    params?: Pick<RpcRequestMap['sessions.resume']['params'], 'profile' | 'profileSecret'>,
+    params?: Pick<
+      RpcRequestMap['sessions.resume']['params'],
+      'profile' | 'profileSecret' | 'profileFallbacks'
+    >,
   ): Promise<{ ok: true }> {
     if (this.runners.has(sessionId)) return { ok: true };
     const session = await this.findSessionAnywhere(sessionId);
@@ -1707,6 +1839,16 @@ export class DaemonServer {
       params?.profileSecret,
     );
     if (resolvedProfile !== undefined) start.profile = resolvedProfile;
+    // Validated up front, alongside the primary profile, and installed before
+    // attach() so a quota failure on the very first turn has a chain to fall
+    // back through from the start.
+    const chain = this.validateFallbackChain(
+      provider,
+      params?.profile,
+      params?.profileSecret,
+      params?.profileFallbacks,
+    );
+    this.applyProfileChain(sessionId, chain);
     await this.attach(sessionId, start, provider);
     await this.broadcastSessionStatus(sessionId, 'idle');
     return { ok: true };
@@ -1773,6 +1915,12 @@ export class DaemonServer {
       params.profileSecret,
       params.model,
     );
+    const fallbackChain = this.validateFallbackChain(
+      provider,
+      params.profile,
+      params.profileSecret,
+      params.profileFallbacks,
+    );
     let cwdIsDir = false;
     try {
       cwdIsDir = statSync(params.cwd).isDirectory();
@@ -1804,6 +1952,7 @@ export class DaemonServer {
       if (codexModel !== undefined) start.model = codexModel;
       if (params.permissionMode !== undefined) start.permissionMode = params.permissionMode;
       if (resolvedProfile !== undefined) start.profile = resolvedProfile;
+      this.applyProfileChain(temporaryId, fallbackChain);
       const sessionId = await this.attach(temporaryId, start, 'codex');
       const session: Session = {
         sessionId,
@@ -1859,10 +2008,12 @@ export class DaemonServer {
     if (claudeModel !== undefined) start.model = claudeModel;
     if (params.permissionMode !== undefined) start.permissionMode = params.permissionMode;
     if (resolvedProfile !== undefined) start.profile = resolvedProfile;
+    this.applyProfileChain(sessionId, fallbackChain);
     try {
       await this.attach(sessionId, start, 'claude');
     } catch (error) {
       this.created.delete(sessionId);
+      this.applyProfileChain(sessionId, undefined);
       throw error;
     }
     // `created` holds the undecorated record; what goes out is decorated, so a
@@ -2171,7 +2322,22 @@ export class DaemonServer {
     let activeSessionId = sessionId;
     const factory = provider === 'codex' ? this.codexRunnerFactory : this.runnerFactory;
     const runner = factory({
-      onStatus: (status, detail) => {
+      onStatus: (status, detail, error) => {
+        // A quota-classified failure on a session with a fallback chain
+        // configured is handled entirely by handleQuotaFailure — including
+        // the detach/broadcast this closure would otherwise do below, either
+        // for the profile it switches to or for the terminal "chain
+        // exhausted" error — so it returns rather than falling through. A
+        // session with no chain, or a non-quota failure, takes the unchanged
+        // path: AC 5 (this task's own numbering) depends on that being a
+        // plain equality check with no other branch able to intercept it.
+        if (status === 'error' && classifyProviderError(error) === 'quota') {
+          const chain = this.profileChains.get(activeSessionId);
+          if (chain !== undefined) {
+            void this.handleQuotaFailure(activeSessionId, provider, detail);
+            return;
+          }
+        }
         // The detail is the only account of what went wrong that ever reaches
         // a user: it goes to the log for a post-mortem and onto the session
         // record for the chat panel to show. Any status other than 'error'
@@ -2264,6 +2430,22 @@ export class DaemonServer {
           this.statusDetail.delete(sessionId);
           this.statusDetail.set(providerSessionId, detail);
         }
+        // A fallback chain installed under the placeholder id (applyProfileChain
+        // runs before this call, since it must be in place for the very first
+        // turn) moves with the runner, same reasoning as the detail above.
+        const chain = this.profileChains.get(sessionId);
+        if (chain !== undefined) {
+          this.profileChains.delete(sessionId);
+          this.profileChains.set(providerSessionId, chain);
+          const index = this.profileChainIndex.get(sessionId);
+          this.profileChainIndex.delete(sessionId);
+          if (index !== undefined) this.profileChainIndex.set(providerSessionId, index);
+          const history = this.profileHistoryEntries.get(sessionId);
+          if (history !== undefined) {
+            this.profileHistoryEntries.delete(sessionId);
+            this.profileHistoryEntries.set(providerSessionId, history);
+          }
+        }
         activeSessionId = providerSessionId;
         this.runners.set(activeSessionId, runner);
       }
@@ -2274,6 +2456,120 @@ export class DaemonServer {
       throw new RpcError(RpcErrorCodes.InternalError, `runner start failed: ${String(error)}`);
     }
     return activeSessionId;
+  }
+
+  /**
+   * A quota-classified failure on a session whose fallback chain has more
+   * entries: reattach the same session id under the next entry capable of
+   * serving both model designations, replaying the turn that was in flight.
+   * Chain exhausted (nothing left that can serve both designations) ends in
+   * one terminal error, doing the same detach/broadcast the ordinary error
+   * path in attach()'s onStatus would have done for a session with no chain
+   * — this method is the only place that runs instead of that path, so it
+   * owns the same cleanup rather than leaving those maps stale.
+   *
+   * One attempt per profile, in order, no backoff: this is the whole of
+   * TASK-31.4's scope here. Timeout/retry policy belongs to TASK-32.
+   */
+  private async handleQuotaFailure(
+    sessionId: string,
+    provider: AgentProvider,
+    detail: string | undefined,
+  ): Promise<void> {
+    const chain = this.profileChains.get(sessionId);
+    const index = this.profileChainIndex.get(sessionId) ?? 0;
+    const current = chain?.[index];
+    if (chain === undefined || current === undefined) return;
+    const reason = detail === undefined || detail.trim() === '' ? 'no detail reported' : detail;
+    const state = this.runnerState.get(sessionId);
+    const primaryModel = state?.model ?? current.profile.primaryModel;
+    const subagentModel = current.profile.subagentModel;
+    const selection = nextFallbackEntry(chain, index, primaryModel, subagentModel);
+
+    if (selection === undefined) {
+      const exhausted =
+        `provider fallback exhausted after ${chain.length} profile(s) in the chain, last on ` +
+        `'${current.profile.id}': ${reason}`;
+      this.failFallback(sessionId, exhausted);
+      return;
+    }
+
+    const switchDetail =
+      `Switched from provider profile '${current.profile.id}' to ` +
+      `'${selection.entry.profile.id}' after quota exhaustion: ${reason}`;
+    log('info', switchDetail);
+    const history = this.profileHistoryEntries.get(sessionId) ?? [];
+    history.push({
+      profileId: selection.entry.profile.id,
+      statusDetail: switchDetail,
+      at: new Date().toISOString(),
+    });
+    this.profileHistoryEntries.set(sessionId, history);
+    this.profileChainIndex.set(sessionId, selection.index);
+
+    const session = await this.findSessionAnywhere(sessionId);
+    const cwd = session?.project.rootPath;
+    if (cwd === undefined || cwd === UNKNOWN_PROJECT_ROOT) {
+      this.failFallback(
+        sessionId,
+        `${switchDetail} (could not reattach: no known working directory)`,
+      );
+      return;
+    }
+
+    const permissionMode = state?.permissionMode;
+    this.runners.delete(sessionId);
+    this.runnerState.delete(sessionId);
+    this.runnerStatusSince.delete(sessionId);
+    this.dropPendingPermissions(sessionId);
+
+    const resolvedNext = resolveProfile({
+      harness: provider,
+      profile: selection.entry.profile,
+      ...(selection.entry.secret !== undefined ? { secret: selection.entry.secret } : {}),
+      primaryModel: selection.primaryModel,
+      subagentModel: selection.subagentModel,
+    });
+    const start: RunnerStartOptions = {
+      sessionId,
+      cwd,
+      profile: resolvedNext,
+      model: selection.primaryModel,
+    };
+    if (permissionMode !== undefined) start.permissionMode = permissionMode;
+
+    try {
+      await this.attach(sessionId, start, provider);
+    } catch (attachError) {
+      this.failFallback(sessionId, `${switchDetail} (reattach failed: ${describeError(attachError)})`);
+      return;
+    }
+
+    // Replay the turn that was in flight when the old profile ran out. The
+    // new runner is exactly the one attach() just registered under this
+    // session id; nothing else can have replaced it between the await above
+    // and here, since this whole method runs to completion before another
+    // onStatus for this session can fire.
+    const buffered = this.bufferedTurns.get(sessionId);
+    if (buffered !== undefined) this.runners.get(sessionId)?.send(buffered.text, buffered.attachments);
+  }
+
+  /**
+   * Terminal failure for a fallback attempt: the same detach bookkeeping and
+   * broadcast the ordinary 'error' path performs, with `reason` as the
+   * statusDetail instead of the substrate's own message. Used both when the
+   * chain is exhausted and when a switch itself could not be carried out.
+   */
+  private failFallback(sessionId: string, reason: string): void {
+    this.statusDetail.set(sessionId, reason);
+    log('error', `runner error on session ${sessionId}: ${reason}`);
+    this.runnerStatusSince.set(sessionId, { status: 'error', at: Date.now() });
+    this.runners.delete(sessionId);
+    this.runnerState.delete(sessionId);
+    this.runnerStatusSince.delete(sessionId);
+    this.dropPendingPermissions(sessionId);
+    void this.broadcastSessionStatus(sessionId, 'error');
+    this.sessions.invalidate();
   }
 
   /**
@@ -2369,6 +2665,10 @@ export class DaemonServer {
     this.statusDetail.clear();
     this.resumeRefusals.clear();
     this.runnerStatusSince.clear();
+    this.profileChains.clear();
+    this.profileChainIndex.clear();
+    this.profileHistoryEntries.clear();
+    this.bufferedTurns.clear();
     this.pendingPermissions.clear();
     this.lastPublished.clear();
     this.sessions.diffStats.dispose();
