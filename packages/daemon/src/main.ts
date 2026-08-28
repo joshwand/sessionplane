@@ -2,11 +2,12 @@
 // ~/.vsagent/daemon.json for clients to discover, then serves until idle.
 // Spawned detached by the extension so it survives editor quit.
 
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 
 import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
 import { daemonInfoPath, resolveEnv } from './env.js';
 import { IdleGovernor } from './idle.js';
+import { REGISTRATION_FILE_MODE, RegistrationWatchdog, removeRegistrationIfOwned } from './registration.js';
 import { configureLog, describeError, log } from './log.js';
 import { DaemonServer } from './server.js';
 
@@ -44,7 +45,7 @@ async function main(): Promise<void> {
     buildId: BUILD_ID,
     startedAt: server.startedAt,
   };
-  await writeFile(infoPath, JSON.stringify(info, null, 2), { mode: 0o600 });
+  await writeFile(infoPath, JSON.stringify(info, null, 2), { mode: REGISTRATION_FILE_MODE });
   const banner = `vsagent daemon listening on 127.0.0.1:${port} (pid ${process.pid}, build ${BUILD_ID})`;
   log('info', banner);
   console.error(banner);
@@ -53,12 +54,13 @@ async function main(): Promise<void> {
     log('info', `vsagent daemon shutting down: ${reason}`);
     console.error(`vsagent daemon shutting down: ${reason}`);
     idle.stop();
+    watchdog.stop();
     await server.close();
-    try {
-      await unlink(infoPath);
-    } catch {
-      // Already gone.
-    }
+    // Only a registration recording this pid is removed. Unlinking blindly
+    // here is what split editor windows across two daemons: an exiting orphan
+    // deleted the live daemon's registration, and the next reconnecting
+    // client found no file and spawned a third daemon.
+    await removeRegistrationIfOwned(infoPath, process.pid);
     process.exit(0);
   };
 
@@ -73,6 +75,22 @@ async function main(): Promise<void> {
     onExit: () => void shutdown('idle timeout'),
   });
   idle.start();
+
+  // Keeps daemon.json consistent with this daemon: rewrites it when it goes
+  // missing or stale, and shuts this daemon down (once no turn is running)
+  // when another live daemon owns it, so attached clients reconnect to the
+  // registered daemon instead of splitting across two.
+  const watchdog = new RegistrationWatchdog({
+    infoPath,
+    registration: info,
+    hasRunningWork: () => server.hasRunningWork,
+    onYield: (reason) => void shutdown(reason),
+    log: (message) => {
+      log('info', message);
+      console.error(message);
+    },
+  });
+  watchdog.start();
 
   server.onShutdownRequested = (reason) => void shutdown(reason);
   server.onRetireWhenIdle = () => idle.retireWhenIdle();
