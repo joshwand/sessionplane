@@ -318,6 +318,15 @@ export class DaemonServer {
    */
   private readonly runnerFresh = new Map<string, boolean>();
   /**
+   * Bumped by attach() every time it starts a runner for a session id, so a
+   * closure created by an earlier attach() call can tell it has been
+   * superseded by a later one even after `this.runners` has already
+   * forgotten it (an errored runner is removed from `runners` immediately
+   * but can still legitimately self-recover and report further status —
+   * only a genuinely new attach() should silence it).
+   */
+  private readonly runnerEpoch = new Map<string, number>();
+  /**
    * Session ids with a quota-failure switch currently in progress. Two
    * quota errors arriving close together for the same session must not both
    * read the same profileChainIndex and both attach a runner; the second
@@ -2340,17 +2349,21 @@ export class DaemonServer {
     this.resumeRefusals.delete(sessionId);
     this.runnerFresh.set(sessionId, start.fresh === true);
     let activeSessionId = sessionId;
-    // Bound to this attach() call's own runner once it exists below. A
-    // runner superseded by a later attach() for the same session id (the
-    // quota-switch path deletes the old entry and attaches a new one) keeps
-    // firing events from its own consume loop until its stop() completes;
-    // every callback below checks this first so a stale event can neither
-    // delete the live runner's bookkeeping nor apply its delta/cost/status to
-    // a session that has already moved on.
-    let runner: Runner;
-    const isLive = (): boolean => this.runners.get(activeSessionId) === runner;
+    // This attach() call's own generation. A runner superseded by a later
+    // attach() for the same session id (the quota-switch path deletes the
+    // old entry and attaches a new one) keeps firing events from its own
+    // consume loop until its stop() completes; every callback below checks
+    // this first so a stale event can neither delete the live runner's
+    // bookkeeping nor apply its delta/cost/status to a session that has
+    // already moved on. Deliberately not based on `this.runners` membership:
+    // an errored runner is removed from that map immediately but can still
+    // legitimately self-recover and report further status without going
+    // through attach() again, and that must keep working.
+    const epoch = (this.runnerEpoch.get(sessionId) ?? 0) + 1;
+    this.runnerEpoch.set(sessionId, epoch);
+    const isLive = (): boolean => this.runnerEpoch.get(activeSessionId) === epoch;
     const factory = provider === 'codex' ? this.codexRunnerFactory : this.runnerFactory;
-    runner = factory({
+    const runner = factory({
       onStatus: (status, detail, error) => {
         if (!isLive()) return;
         // A quota-classified failure on a session with a fallback chain
@@ -2506,6 +2519,11 @@ export class DaemonServer {
           this.runnerFresh.delete(sessionId);
           this.runnerFresh.set(providerSessionId, fresh);
         }
+        // This attach() call's own epoch, so isLive() keeps recognizing this
+        // runner as current once activeSessionId (read below) points at the
+        // provider's own id instead of the placeholder it started under.
+        this.runnerEpoch.delete(sessionId);
+        this.runnerEpoch.set(providerSessionId, epoch);
         activeSessionId = providerSessionId;
         this.runners.set(activeSessionId, runner);
       }
