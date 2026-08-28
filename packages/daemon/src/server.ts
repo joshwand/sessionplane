@@ -346,6 +346,33 @@ export class DaemonServer {
     string,
     { text: string; attachments?: readonly UserContentBlock[] }
   >();
+  /**
+   * The subagent model designation actually in effect for a session's live
+   * runner — what was last written to CLAUDE_CODE_SUBAGENT_MODEL — kept
+   * apart from `current.profile.subagentModel` because after one fallback
+   * switch the two can differ: the profile's declared default need not equal
+   * what a prior switch's `nextFallbackEntry` translation actually selected.
+   * handleQuotaFailure reads this (falling back to the profile's own default
+   * only when nothing has run yet) so a second hop translates from the
+   * designation genuinely in effect rather than redriving from the first
+   * profile's declared default every time.
+   */
+  private readonly liveSubagentModel = new Map<string, string>();
+  /**
+   * sessions.send calls that arrived while a quota-triggered switch was
+   * between detaching the old runner and delivering the replayed turn to the
+   * new one. A send here would otherwise either be rejected outright (the
+   * window between the old runner's removal and the new one's attach) or
+   * risk landing on the new runner ahead of the still-unsent replay (the
+   * window between attach() registering the new runner and handleQuotaFailure
+   * actually sending the replay) — both drop or reorder a turn the user sent
+   * in good faith. handleQuotaFailure flushes this, in order, immediately
+   * after the replay it owns, so nothing here can ever be sent ahead of it.
+   */
+  private readonly pendingSendsDuringSwitch = new Map<
+    string,
+    { text: string; attachments?: readonly UserContentBlock[] }[]
+  >();
   /** Undecided permission requests per attached session, keyed by request id. */
   private readonly pendingPermissions = new Map<string, Map<string, string>>();
   /** Most recent record any client received per session; insertion-ordered for eviction. */
@@ -603,6 +630,7 @@ export class DaemonServer {
       this.lastPublished.delete(sessionId);
       this.statusDetail.delete(sessionId);
       this.resumeRefusals.delete(sessionId);
+      this.clearFallbackChainState(sessionId);
       this.coldTasks.forget(sessionId);
       for (const connection of this.connections) {
         this.notify(connection, 'session.removed', { sessionId });
@@ -799,7 +827,12 @@ export class DaemonServer {
     const history = this.profileHistoryEntries.get(session.sessionId);
     if (history !== undefined && history.length > 0) {
       if (merged === session) merged = { ...session };
-      merged.profileHistory = history;
+      // Copied rather than assigned by reference: remember() below caches
+      // whatever `merged` ends up holding as lastPublished, and the next
+      // fallback switch's `history.push` (handleQuotaFailure) mutates the
+      // live array in place. Without the copy that push silently rewrites
+      // the array a previous notification already went out referencing.
+      merged.profileHistory = [...history];
     } else if (merged.profileHistory !== undefined) {
       if (merged === session) merged = { ...session };
       delete merged.profileHistory;
@@ -1134,6 +1167,25 @@ export class DaemonServer {
           // reports no estimate rather than an estimate of zero.
           if (validated.blocks.length === 0) validated = undefined;
         }
+        const entry = {
+          text: p.text,
+          ...(validated !== undefined ? { attachments: validated.blocks } : {}),
+        };
+        // A quota switch removes the old runner before the new one is ready
+        // to receive input, and for a window after that keeps handleQuotaFailure's
+        // own replay send unissued while the new runner is already reachable
+        // through `this.runners`. A send arriving in either window must be
+        // queued rather than rejected (it would otherwise be dropped outright
+        // by the runner === undefined check below) or sent straight through
+        // (it would otherwise land on the new runner ahead of the still-unsent
+        // replay, reordering it). Only sessions with a chain configured can
+        // ever be mid-switch, so a session with none pays nothing here.
+        if (this.quotaFailureInFlight.has(p.sessionId) && this.profileChains.has(p.sessionId)) {
+          const queue = this.pendingSendsDuringSwitch.get(p.sessionId) ?? [];
+          queue.push(entry);
+          this.pendingSendsDuringSwitch.set(p.sessionId, queue);
+          return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
+        }
         const runner = this.runners.get(p.sessionId);
         if (runner === undefined) {
           throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner; resume first`);
@@ -1143,10 +1195,7 @@ export class DaemonServer {
         // this is what handleQuotaFailure replays once the next profile is
         // attached. A session with no chain configured pays nothing here.
         if (this.profileChains.has(p.sessionId)) {
-          this.bufferedTurns.set(p.sessionId, {
-            text: p.text,
-            ...(validated !== undefined ? { attachments: validated.blocks } : {}),
-          });
+          this.bufferedTurns.set(p.sessionId, entry);
         }
         runner.send(p.text, validated?.blocks);
         return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
@@ -1819,6 +1868,29 @@ export class DaemonServer {
     this.profileChainIndex.set(sessionId, 0);
   }
 
+  /**
+   * Drop every piece of per-session fallback-chain bookkeeping, secrets
+   * included — called at each point a session genuinely goes away
+   * (publishRemoved, stopRunnersUnder), as opposed to applyProfileChain's
+   * partial clear on every create/resume, which deliberately leaves
+   * profileChains/profileChainIndex/runnerEpoch alone for a session still
+   * live. Left uncalled here, a chain's secrets (see profileChains' own doc
+   * comment on why they may never persist past this daemon's memory) and the
+   * rest of these maps would keep growing for as long as the daemon runs,
+   * well past the life of the session that put them there.
+   */
+  private clearFallbackChainState(sessionId: string): void {
+    this.profileChains.delete(sessionId);
+    this.profileChainIndex.delete(sessionId);
+    this.profileHistoryEntries.delete(sessionId);
+    this.bufferedTurns.delete(sessionId);
+    this.runnerFresh.delete(sessionId);
+    this.runnerEpoch.delete(sessionId);
+    this.liveSubagentModel.delete(sessionId);
+    this.pendingSendsDuringSwitch.delete(sessionId);
+    this.quotaFailureInFlight.delete(sessionId);
+  }
+
   private async resume(
     sessionId: string,
     params?: Pick<
@@ -2287,6 +2359,7 @@ export class DaemonServer {
       this.runnerState.delete(sessionId);
       this.runnerStatusSince.delete(sessionId);
       this.dropPendingPermissions(sessionId);
+      this.clearFallbackChainState(sessionId);
     }
   }
 
@@ -2348,6 +2421,15 @@ export class DaemonServer {
     this.statusDetail.delete(sessionId);
     this.resumeRefusals.delete(sessionId);
     this.runnerFresh.set(sessionId, start.fresh === true);
+    // The subagent designation this attach is actually launching under —
+    // read back by handleQuotaFailure on a later hop instead of always
+    // rederiving from the chain entry's declared default (see
+    // liveSubagentModel's own doc comment).
+    if (start.profile?.subagentModel !== undefined) {
+      this.liveSubagentModel.set(sessionId, start.profile.subagentModel);
+    } else {
+      this.liveSubagentModel.delete(sessionId);
+    }
     let activeSessionId = sessionId;
     // This attach() call's own generation. A runner superseded by a later
     // attach() for the same session id (the quota-switch path deletes the
@@ -2399,6 +2481,19 @@ export class DaemonServer {
         // loop threw); the runner is as gone as on 'exited', so detach it and
         // drop its overlay while still broadcasting the error status below.
         const previous = this.runnerStatusSince.get(activeSessionId);
+        // A turn that finished (running -> idle) has nothing left to replay:
+        // clearing the buffer here is what stops a LATER, unrelated quota
+        // error — one arriving with no fresh sessions.send behind it, e.g. on
+        // a reconnect — from re-executing an already-completed turn on the
+        // next profile. Gated on the transition (not just `status === 'idle'`
+        // on its own) because a runner also reports 'idle' the moment it
+        // starts, before anything — including a just-installed replay — has
+        // been sent to it; clearing unconditionally there would erase the
+        // very buffer handleQuotaFailure's own attach() is mid-way through
+        // restoring.
+        if (status === 'idle' && previous?.status === 'running') {
+          this.bufferedTurns.delete(activeSessionId);
+        }
         if (previous === undefined || previous.status !== status) {
           this.runnerStatusSince.set(activeSessionId, { status, at: Date.now() });
         }
@@ -2519,6 +2614,11 @@ export class DaemonServer {
           this.runnerFresh.delete(sessionId);
           this.runnerFresh.set(providerSessionId, fresh);
         }
+        const liveSubagent = this.liveSubagentModel.get(sessionId);
+        if (liveSubagent !== undefined) {
+          this.liveSubagentModel.delete(sessionId);
+          this.liveSubagentModel.set(providerSessionId, liveSubagent);
+        }
         // This attach() call's own epoch, so isLive() keeps recognizing this
         // runner as current once activeSessionId (read below) points at the
         // provider's own id instead of the placeholder it started under.
@@ -2530,6 +2630,7 @@ export class DaemonServer {
     } catch (error) {
       this.runners.delete(sessionId);
       this.runnerFresh.delete(sessionId);
+      this.liveSubagentModel.delete(sessionId);
       this.dropPendingPermissions(sessionId);
       log('error', `runner start failed on session ${sessionId}: ${describeError(error)}`);
       throw new RpcError(RpcErrorCodes.InternalError, `runner start failed: ${String(error)}`);
@@ -2572,7 +2673,12 @@ export class DaemonServer {
       const reason = detail === undefined || detail.trim() === '' ? 'no detail reported' : detail;
       const state = this.runnerState.get(sessionId);
       const primaryModel = state?.model ?? current.profile.primaryModel;
-      const subagentModel = current.profile.subagentModel;
+      // The designation genuinely in effect, not the current entry's declared
+      // default: after an earlier hop the two can differ (see
+      // liveSubagentModel's doc comment), and translating from the wrong one
+      // sends nextFallbackEntry looking for an equivalent of a model this
+      // session was never actually running the subagent under.
+      const subagentModel = this.liveSubagentModel.get(sessionId) ?? current.profile.subagentModel;
       const selection = nextFallbackEntry(chain, index, primaryModel, subagentModel);
 
       if (selection === undefined) {
@@ -2659,6 +2765,21 @@ export class DaemonServer {
       const buffered = this.bufferedTurns.get(attachedSessionId);
       if (buffered !== undefined) {
         this.runners.get(attachedSessionId)?.send(buffered.text, buffered.attachments);
+      }
+      // Anything sessions.send queued (under the pre-switch id — see the
+      // RPC handler) while this switch was between removing the old runner
+      // and this point goes out next, in arrival order, strictly after the
+      // replay above so neither drops nor overtakes it.
+      const queued = this.pendingSendsDuringSwitch.get(sessionId);
+      if (queued !== undefined) {
+        this.pendingSendsDuringSwitch.delete(sessionId);
+        const newRunner = this.runners.get(attachedSessionId);
+        let lastSent: { text: string; attachments?: readonly UserContentBlock[] } | undefined;
+        for (const entry of queued) {
+          newRunner?.send(entry.text, entry.attachments);
+          lastSent = entry;
+        }
+        if (lastSent !== undefined) this.bufferedTurns.set(attachedSessionId, lastSent);
       }
     } finally {
       this.quotaFailureInFlight.delete(sessionId);
@@ -2780,6 +2901,11 @@ export class DaemonServer {
     this.profileChainIndex.clear();
     this.profileHistoryEntries.clear();
     this.bufferedTurns.clear();
+    this.runnerFresh.clear();
+    this.runnerEpoch.clear();
+    this.liveSubagentModel.clear();
+    this.pendingSendsDuringSwitch.clear();
+    this.quotaFailureInFlight.clear();
     this.pendingPermissions.clear();
     this.lastPublished.clear();
     this.sessions.diffStats.dispose();

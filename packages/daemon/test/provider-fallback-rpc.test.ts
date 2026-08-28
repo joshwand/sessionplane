@@ -67,9 +67,12 @@ class CapturingRunner implements Runner {
   sent: { text: string; attachments?: readonly unknown[] }[] = [];
   stopped = false;
   remapSessionId: string | undefined;
+  /** Awaited before start() reports 'idle', so a test can hold a switch open mid-flight. */
+  gate: Promise<void> | undefined;
   constructor(readonly events: RunnerEvents) {}
 
   async start(options: RunnerStartOptions): Promise<string | void> {
+    if (this.gate !== undefined) await this.gate;
     this.startedWith = options;
     this.events.onStatus('idle');
     if (this.remapSessionId !== undefined) return this.remapSessionId;
@@ -159,23 +162,63 @@ async function connect() {
       if (response.error) throw new Error(response.error.message);
       return response.result as T;
     },
+    // Event-driven rather than poll-and-timeout: a fixed poll interval racing
+    // a fixed deadline is fine on an idle machine, but under the load of the
+    // full workspace suite running concurrently (six packages at once) the
+    // deadline can elapse before the event loop gets back around to a check,
+    // even though the matching notification arrived well within it. Resolving
+    // directly off the socket's own 'message' event removes that race; the
+    // timeout below is a safety net for a genuine hang, not part of the
+    // normal detection path.
     async waitForSessionUpdate(
       predicate: (session: Record<string, unknown>) => boolean,
-      timeoutMs = 2000,
+      timeoutMs = 10000,
     ): Promise<Record<string, unknown>> {
-      const deadline = Date.now() + timeoutMs;
-      for (;;) {
-        const hit = notifications.find(
-          (n) => n.method === 'session.updated' && predicate(n.params['session'] as Record<string, unknown>),
-        );
-        if (hit !== undefined) return hit.params['session'] as Record<string, unknown>;
-        if (Date.now() > deadline) {
-          throw new Error(`timed out waiting for session.updated matching predicate`);
-        }
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
+      const already = notifications.find(
+        (n) => n.method === 'session.updated' && predicate(n.params['session'] as Record<string, unknown>),
+      );
+      if (already !== undefined) return already.params['session'] as Record<string, unknown>;
+      return new Promise<Record<string, unknown>>((resolvePromise, reject) => {
+        const onMessage = (data: unknown): void => {
+          const m = JSON.parse(String(data));
+          if (m.id !== undefined || m.method !== 'session.updated') return;
+          const candidate = m.params['session'] as Record<string, unknown>;
+          if (!predicate(candidate)) return;
+          clearTimeout(timer);
+          socket.off('message', onMessage);
+          resolvePromise(candidate);
+        };
+        const timer = setTimeout(() => {
+          socket.off('message', onMessage);
+          reject(new Error('timed out waiting for session.updated matching predicate'));
+        }, timeoutMs);
+        socket.on('message', onMessage);
+      });
     },
   };
+}
+
+/**
+ * Poll `quotaFailureInFlight` (whitebox: the daemon's own in-flight guard for
+ * a quota switch — see server.ts) until it clears for `sessionId`, meaning
+ * handleQuotaFailure's try/finally has fully run, replay and any queued
+ * mid-switch sends included. Deliberately not a session.updated wait:
+ * broadcastSessionStatus decorates asynchronously, so a notification racing
+ * the switch can observe profileChainIndex already advanced while the
+ * runner/replay it names are still in flight — exactly the false-positive
+ * this helper exists to avoid. setImmediate rather than a fixed delay: each
+ * iteration lets one full round of pending microtasks (the switch's own
+ * synchronous continuations) drain before the next check.
+ */
+async function waitForSwitchToSettle(server: DaemonServer, sessionId: string): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const inFlight = (server as any).quotaFailureInFlight as Set<string>;
+  for (let i = 0; i < 1000 && inFlight.has(sessionId); i++) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  if (inFlight.has(sessionId)) {
+    throw new Error(`quota switch for ${sessionId} never settled`);
+  }
 }
 
 describe('provider fallback chain over RPC', () => {
@@ -396,6 +439,204 @@ describe('provider fallback chain over RPC', () => {
 
     expect(runners).toHaveLength(2);
     expect(runners[1]?.sent).toEqual([{ text: 'hello there' }]);
+
+    client.close();
+  });
+
+  it('does not replay an already-completed turn on a later, unrelated quota error', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'delete the temp branch' });
+    expect(runners[0]?.sent).toEqual([{ text: 'delete the temp branch' }]);
+    // The turn runs and finishes normally — no quota error yet.
+    runners[0]?.events.onStatus('running');
+    runners[0]?.events.onStatus('idle');
+
+    // A later quota-classified error with no fresh sessions.send behind it —
+    // e.g. a reconnect that fails 429 — must not replay the turn that
+    // already completed.
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+    await waitForSwitchToSettle(server, session.sessionId);
+
+    expect(runners).toHaveLength(2);
+    expect(runners[1]?.sent).toEqual([]);
+
+    client.close();
+  });
+
+  it('clears fallback-chain state, including the secret, once a session is torn down under stopRunnersUnder', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const internals = server as any;
+    expect(internals.profileChains.has(session.sessionId)).toBe(true);
+    expect(internals.bufferedTurns.has(session.sessionId)).toBe(true);
+
+    // Whitebox: exercises the same private teardown path worktrees.remove
+    // drives (stopRunnersUnder), without needing a real git worktree.
+    await internals.stopRunnersUnder(fixtureRoot);
+
+    expect(internals.profileChains.has(session.sessionId)).toBe(false);
+    expect(internals.profileChainIndex.has(session.sessionId)).toBe(false);
+    expect(internals.profileHistoryEntries.has(session.sessionId)).toBe(false);
+    expect(internals.bufferedTurns.has(session.sessionId)).toBe(false);
+    expect(internals.runnerFresh.has(session.sessionId)).toBe(false);
+    expect(internals.runnerEpoch.has(session.sessionId)).toBe(false);
+    expect(internals.liveSubagentModel.has(session.sessionId)).toBe(false);
+
+    client.close();
+  });
+
+  it('buffers a sessions.send that arrives mid-switch and delivers it strictly after the replay', async () => {
+    let releaseSecondStart: (() => void) | undefined;
+    let secondRunnerCreated: (() => void) | undefined;
+    const secondRunnerReady = new Promise<void>((resolve) => {
+      secondRunnerCreated = resolve;
+    });
+    server.runnerFactory = (events) => {
+      const runner = new CapturingRunner(events);
+      if (runners.length === 1) {
+        runner.gate = new Promise<void>((resolve) => {
+          releaseSecondStart = resolve;
+        });
+        secondRunnerCreated?.();
+      }
+      runners.push(runner);
+      return runner;
+    };
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+    // Starts handleQuotaFailure; quotaFailureInFlight is set synchronously
+    // before this call returns control here.
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+
+    // Arrives while the switch is gated open on the second runner's start().
+    const sendDuringSwitch = client.call('sessions.send', {
+      sessionId: session.sessionId,
+      text: 'still there?',
+    });
+    await secondRunnerReady;
+    await sendDuringSwitch; // must resolve (not throw NotAttached), even though nothing is attached yet
+    expect(runners[1]?.sent).toEqual([]); // not delivered yet — still gated behind the switch
+
+    releaseSecondStart?.();
+    await waitForSwitchToSettle(server, session.sessionId);
+    expect(runners[1]?.sent).toEqual([{ text: 'hello there' }, { text: 'still there?' }]);
+
+    client.close();
+  });
+
+  it("translates a second hop's subagent model from what is actually running, not the entry's declared default (AC7)", async () => {
+    const PRIMARY_D = profile({
+      id: 'primary-d',
+      catalog: [
+        { id: 'primary-d/opus', canonical: 'claude-opus-4.1' },
+        { id: 'primary-d/haiku', canonical: 'claude-haiku-4.5' },
+      ],
+      primaryModel: 'primary-d/opus',
+      subagentModel: 'primary-d/haiku',
+    });
+    const FALLBACK_D = profile({
+      id: 'fallback-d',
+      catalog: [
+        { id: 'fallback-d/opus', canonical: 'claude-opus-4.1' },
+        { id: 'fallback-d/haiku', canonical: 'claude-haiku-4.5' },
+        { id: 'fallback-d/mini', canonical: 'fallback-d-only-mini' },
+      ],
+      primaryModel: 'fallback-d/opus',
+      // Deliberately NOT 'fallback-d/haiku' — the designation nextFallbackEntry
+      // actually selects for this hop, translated from PRIMARY_D's own
+      // subagent model. A second hop that reads this declared default instead
+      // of what is genuinely running translates from the wrong model.
+      subagentModel: 'fallback-d/mini',
+    });
+    const SECOND_D = profile({
+      id: 'second-d',
+      catalog: [
+        { id: 'second-d/opus', canonical: 'claude-opus-4.1' },
+        { id: 'second-d/haiku', canonical: 'claude-haiku-4.5' },
+      ],
+      primaryModel: 'second-d/opus',
+      subagentModel: 'second-d/haiku',
+    });
+
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY_D,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [
+        { profile: FALLBACK_D, profileSecret: FALLBACK_SECRET },
+        { profile: SECOND_D, profileSecret: SECOND_FALLBACK_SECRET },
+      ],
+    });
+
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+    await waitForSwitchToSettle(server, session.sessionId);
+    expect(runners).toHaveLength(2);
+
+    runners[1]?.fail('rate limited', QUOTA_ERROR);
+    // 'fallback-d/mini' (the buggy source) has no counterpart in SECOND_D's
+    // catalog, so the pre-fix code exhausts the chain here (failFallback)
+    // instead of switching to it; waitForSwitchToSettle covers both outcomes
+    // since it only tracks the in-flight guard, not which way the switch
+    // resolved.
+    await waitForSwitchToSettle(server, session.sessionId);
+    const updated = await client.waitForSessionUpdate(
+      (s) => s['activeProfileId'] === 'second-d' || s['status'] === 'error',
+    );
+
+    expect(updated['activeProfileId']).toBe('second-d');
+    expect(runners).toHaveLength(3);
+    expect(runners[2]?.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(SECOND_FALLBACK_SECRET);
+
+    client.close();
+  });
+
+  it('publishes profileHistory as a copy, not the live array a later switch mutates in place', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+    await waitForSwitchToSettle(server, session.sessionId);
+    await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+
+    // Whitebox: decorate() merges profileHistoryEntries (the array
+    // history.push mutates on the next switch) onto the record remember()
+    // then caches as lastPublished. If decorate() assigned it by reference
+    // instead of copying, these two would be the same array object, and a
+    // later push would silently rewrite a record already handed to a client.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const internals = server as any;
+    const live = internals.profileHistoryEntries.get(session.sessionId);
+    const published = internals.lastPublished.get(session.sessionId).profileHistory;
+    expect(published).not.toBe(live);
+    expect(published).toEqual(live);
 
     client.close();
   });
