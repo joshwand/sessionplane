@@ -34,8 +34,16 @@ describe('classifyProviderError', () => {
     expect(classifyProviderError({ errorCode: 'billing_error' })).toBe('quota');
   });
 
+  it('classifies a 402 payment-required status as quota (OpenRouter insufficient credits)', () => {
+    expect(classifyProviderError({ httpStatus: 402 })).toBe('quota');
+  });
+
   it('classifies a 401 auth failure as other', () => {
     expect(classifyProviderError({ httpStatus: 401 })).toBe('other');
+  });
+
+  it('classifies a 403 permission failure as other', () => {
+    expect(classifyProviderError({ httpStatus: 403 })).toBe('other');
   });
 
   it('classifies the live-observed Codex auth-failure shape as other', () => {

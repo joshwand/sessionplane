@@ -13,23 +13,55 @@ import { translateModelId, type ProviderProfile } from '@vsagent/protocol';
 
 import type { RunnerStatusError } from './runners/runner.js';
 
-/** HTTP status codes that, on their own, indicate a quota/rate exhaustion. */
+/**
+ * HTTP status codes that, on their own, indicate a quota/rate/credit
+ * exhaustion — as opposed to auth (401), permission (403), or malformed
+ * requests, where switching provider profiles would not help.
+ *
+ * The Codex runner (see codex.ts) is what carries this field for
+ * OpenRouter- and Z.ai-backed profiles: it sources httpStatus off the raw
+ * HTTP response and does not populate errorCode for those substrates, so
+ * this set is where their quota/credit failures get recognized.
+ */
 const QUOTA_HTTP_STATUSES: ReadonlySet<number> = new Set([
-  429, // Too Many Requests
+  429, // Too Many Requests. Anthropic: rate_limit_error, also covers a
+  // usage-tier monthly spend cap or Claude Code workspace spend limit —
+  // https://platform.claude.com/docs/en/api/errors
+  // OpenRouter: "You are being rate limited" —
+  // https://openrouter.ai/docs/api-reference/errors
+  // Z.ai: balance/quota/usage-limit codes (1113, 1308-1321) are all also
+  // reported at HTTP 429 — https://docs.z.ai/api-reference/api-code
+  402, // Payment Required. OpenRouter: "Your account or API key has
+  // insufficient credits. Add more credits and retry" —
+  // https://openrouter.ai/docs/api-reference/errors
+  // Anthropic: billing_error, "issue with your billing or payment
+  // information" — https://platform.claude.com/docs/en/api/errors
+  // (also covered redundantly by QUOTA_ERROR_CODES below, since the Claude
+  // SDK runner surfaces this as errorCode rather than httpStatus)
 ]);
 
 /**
  * Anthropic SDK error codes (RunnerStatusError.errorCode, sourced from the
  * Claude Agent SDK's `SDKAssistantMessageError` union — see claude-sdk.ts)
  * that indicate quota/rate exhaustion rather than any other failure.
+ * 'rate_limit' and 'billing_error' both documented at
+ * https://platform.claude.com/docs/en/api/errors (429 rate_limit_error, 402
+ * billing_error respectively).
  */
 const QUOTA_ERROR_CODES: ReadonlySet<string> = new Set(['rate_limit', 'billing_error']);
 
 /**
  * Substrate-defined error type strings (RunnerStatusError.errorType) that
- * indicate quota/rate exhaustion. Populated as evidence accumulates; kept
- * separate from QUOTA_ERROR_CODES because a runner may only be able to
- * populate one of the two fields for a given failure.
+ * indicate quota/rate exhaustion. Left empty: the only errorType value
+ * observed live for a Codex-backed profile (OpenRouter/Z.ai, via
+ * codexErrorInfo) is "other", captured off a deliberately bad OpenRouter key
+ * — i.e. an auth failure, not a quota one (see provider-fallback.test.ts).
+ * No provider's documentation defines the codexErrorInfo string contract
+ * (it is Codex's own internal categorization, not a substrate error field),
+ * so nothing here can be sourced from docs. Populating this set needs a
+ * live capture of codexErrorInfo off a real 402/429 quota-exhaustion
+ * failure through the Codex runner, the same way the "other" auth shape was
+ * captured (see the TASK-31.4 probe referenced in the test file).
  */
 const QUOTA_ERROR_TYPES: ReadonlySet<string> = new Set([]);
 
