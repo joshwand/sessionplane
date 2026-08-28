@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-08-28 23:13'
+updated_date: '2026-08-28 23:15'
 labels: []
 dependencies:
   - TASK-31.2
@@ -26,13 +26,13 @@ The switch must be legible: the session records which profile it ran on and what
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Quota and usage-limit exhaustion is classified from a status code or structured error field, not by matching error message text
+- [x] #1 Quota and usage-limit exhaustion is classified from a status code or structured error field, not by matching error message text
 - [ ] #2 A run that exhausts its primary profile is retried on the next profile in the fallback list
 - [ ] #3 The session records which profile it ran on and what caused each switch
-- [ ] #4 Fallback terminates with a clear error once every profile in the list is exhausted, with no retry loop
-- [ ] #5 A non-quota failure does not trigger fallback and still surfaces as an error
-- [ ] #6 Tests cover exhaustion of the primary, exhaustion of every profile, and a non-quota error
-- [ ] #7 Falling back translates both the primary and subagent model designations into the next profile catalog by canonical name, and skips a profile that cannot serve an equivalent for either
+- [x] #4 Fallback terminates with a clear error once every profile in the list is exhausted, with no retry loop
+- [x] #5 A non-quota failure does not trigger fallback and still surfaces as an error
+- [x] #6 Tests cover exhaustion of the primary, exhaustion of every profile, and a non-quota error
+- [x] #7 Falling back translates both the primary and subagent model designations into the next profile catalog by canonical name, and skips a profile that cannot serve an equivalent for either
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -164,4 +164,26 @@ Merge commit 990cb06. main and task-31-provider-profiles had diverged at merge-b
 Two conflicts, both backlog-only and both in the same shape: task-17 and task-17.2 each had an updated_date bump and an added Implementation Notes block on main against a branch-side edit elsewhere in the file. Resolved by taking main's side of each conflicted hunk while keeping the branch's auto-merged content in the rest of the file; both files re-read cleanly through the backlog CLI afterwards. No product code conflicted.
 
 Post-merge verification: pnpm build clean across all 6 packages, full workspace suite 1907 passed / 2 skipped, identical to the pre-merge run.
+
+## AC verification pass (2026-08-28)
+
+Evidence run: `pnpm --filter @vsagent/daemon exec vitest run test/provider-fallback.test.ts test/provider-fallback-rpc.test.ts --reporter=verbose` — Test Files 2 passed (2), Tests 40 passed (40). 16 pure classifier/nextFallbackEntry tests, 24 end-to-end over a real websocket RPC connection against an in-memory fake Runner. Test bodies were read to confirm each asserts its criterion rather than merely being named for it.
+
+CHECKED:
+
+AC1 — classifyProviderError (provider-fallback.ts:77-85) reads only httpStatus, errorCode, errorType. No path in the 132-line file reads error.message; confirmed by reading the whole file, not inferred from grep. Tests provider-fallback.test.ts:25-70 cover 429 and 402 to quota, rate_limit and billing_error codes to quota, 401 and 403 to other, and empty/undefined payloads to other.
+
+AC4 — provider-fallback-rpc.test.ts:363-383 fails runner 0 then runner 1 and asserts runners stays at length 2 (no third attempt), status 'error', statusDetail matching /exhausted/. Backed by server.ts:2822-2827, where nextFallbackEntry returning undefined leads to failFallback with an 'exhausted after N profile(s)' message and a return.
+
+AC5 — provider-fallback-rpc.test.ts:385-401 fails runner 0 with httpStatus 401 and asserts runners stays at length 1 (no fallback attempt at all), status 'error', statusDetail unchanged at 'bad credentials', activeProfileId still 'primary'. Corroborated by the Brief-1 live probe: a real codex app-server run under a deliberately invalid OPENROUTER_API_KEY produced a genuine 401 that classified as 'other' and did not fall back.
+
+AC6 — the three required scenarios are three distinct top-level it() blocks, the same tests cited for AC2, AC4 and AC5.
+
+AC7 — proven at both layers. Pure layer, provider-fallback.test.ts:90-142: one test skips an entry serving neither designation, another skips an entry serving the primary but not the subagent, each asserting the landed entry has both designations translated to the new catalog's ids. RPC layer, provider-fallback-rpc.test.ts:403-423 (a profile with no canonical overlap never gets a runner started) and :661-726, which constructs a fallback profile whose declared subagentModel has no counterpart in the next hop's catalog, proving the second hop translates from liveSubagentModel (server.ts:2819) rather than the entry's declared default.
+
+LEFT UNCHECKED, with reasons:
+
+AC2 — met in code and proven at the RPC layer (provider-fallback-rpc.test.ts:330-361 asserts a second runner starts with the fallback profile's secret and model 'fallback/opus', and that the buffered turn is re-sent), but every quota scenario to date drives a CapturingRunner rather than a real provider. The only live probe that has ever run against this code is Brief 1's 401 auth failure, which exercises the non-fallback path. Deliberately left unchecked pending a run with a genuinely quota-exhausted key, per the standing decision in this task not to check AC2 on synthetic evidence alone.
+
+AC3 — partially met, unchanged from the round-2 verdict. What exists: Session.activeProfileId and Session.profileHistory (protocol/src/types.ts:152,160,171), the latter an array of {profileId, statusDetail, at}. Two gaps. First, storage is in-memory only — profileHistoryEntries is a Map at server.ts:326, overlaid onto the outward Session at server.ts:884-895 and cleared on teardown at :1947, :1982, :3115; no persistence call touches it or activeProfileId, so both vanish on daemon restart. Second, the switched-FROM profile is not a structured field: ProfileSwitchRecord carries only the destination profileId, and the origin appears solely inside the prose sentence built at server.ts:2830-2832. The RPC test asserts it by regex-matching that string for both profile names, there being no fromProfileId field to read. Needs Alex's call on whether that is acceptable as shipped.
 <!-- SECTION:NOTES:END -->
