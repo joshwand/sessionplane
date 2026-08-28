@@ -130,7 +130,11 @@ class CapturingRunner implements Runner {
       this.sendWaiters.push({ count, resolve });
     });
   }
-  async interrupt(): Promise<void> {}
+  /** Times interrupt() was called — regression coverage for F8. */
+  interruptCalls = 0;
+  async interrupt(): Promise<void> {
+    this.interruptCalls++;
+  }
   async setPermissionMode(_mode: string): Promise<void> {}
   respondPermission(_requestId: string, _decision: PermissionDecision): boolean {
     return false;
@@ -1076,6 +1080,101 @@ describe('provider fallback chain over RPC', () => {
       vi.useRealTimers();
     }
 
+    client.close();
+  });
+
+  it('F8: sessions.interrupt mid-switch abandons the switch instead of throwing NotAttached', async () => {
+    let releaseSecondStart: (() => void) | undefined;
+    let secondRunnerCreated: (() => void) | undefined;
+    const secondRunnerReady = new Promise<void>((resolve) => {
+      secondRunnerCreated = resolve;
+    });
+    server.runnerFactory = (events) => {
+      const runner = new CapturingRunner(events);
+      if (runners.length === 1) {
+        runner.gate = new Promise<void>((resolve) => {
+          releaseSecondStart = resolve;
+        });
+        secondRunnerCreated?.();
+      }
+      pushRunner(runner);
+      return runner;
+    };
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+    await secondRunnerReady;
+
+    // Nothing is attached yet (the fallback's start() is gated open). Must
+    // resolve {ok:true}, not throw NotAttached — cancelling is at least as
+    // available as sending, which already queues in this same window.
+    await expect(
+      client.call('sessions.interrupt', { sessionId: session.sessionId }),
+    ).resolves.toEqual({ ok: true });
+
+    releaseSecondStart?.();
+    // Not nextRunnerStarted(): the runner was already pushed before the
+    // interrupt call above (see pushRunner's own doc comment on why a
+    // resolver registered after the fact never fires), so read it directly.
+    const fallbackRunner = runners[1]!;
+    await fallbackRunner.started;
+    await waitForSwitchToSettle(server, session.sessionId);
+
+    // The abandoned turn is never replayed, but the runner itself stays
+    // attached and ready, same as interrupting any other session.
+    expect(fallbackRunner.sent).toEqual([]);
+    expect(fallbackRunner.interruptCalls).toBe(1);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const internals = server as any;
+    expect(internals.runners.has(session.sessionId)).toBe(true);
+    expect(internals.pendingSendsDuringSwitch.has(session.sessionId)).toBe(false);
+
+    client.close();
+  });
+
+  it('F8: sessions.stopTask mid-switch reports the task as not running rather than NotAttached', async () => {
+    let releaseSecondStart: (() => void) | undefined;
+    let secondRunnerCreated: (() => void) | undefined;
+    const secondRunnerReady = new Promise<void>((resolve) => {
+      secondRunnerCreated = resolve;
+    });
+    server.runnerFactory = (events) => {
+      const runner = new CapturingRunner(events);
+      if (runners.length === 1) {
+        runner.gate = new Promise<void>((resolve) => {
+          releaseSecondStart = resolve;
+        });
+        secondRunnerCreated?.();
+      }
+      pushRunner(runner);
+      return runner;
+    };
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+    await secondRunnerReady;
+
+    // Task ids belong to the runner that minted them and never carry across
+    // a switch (RunnerState.tasks); mid-switch there is genuinely no such
+    // task, so the accurate answer is TaskNotFound, not NotAttached.
+    await expect(
+      client.call('sessions.stopTask', { sessionId: session.sessionId, taskId: 'task-1' }),
+    ).rejects.toThrow(/has no running task task-1/);
+
+    releaseSecondStart?.();
+    await waitForSwitchToSettle(server, session.sessionId);
     client.close();
   });
 });

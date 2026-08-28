@@ -381,6 +381,18 @@ export class DaemonServer {
    */
   private readonly quotaSwitchWaiters = new Map<string, (() => void)[]>();
   /**
+   * Sessions whose in-flight quota switch (see `quotaFailureInFlight`) was
+   * abandoned by a sessions.interrupt that arrived while no runner was yet
+   * attached to replay or queue into. handleQuotaFailure consults this right
+   * after its own attach() succeeds: rather than replaying the buffered turn
+   * or any mid-switch queue into a runner the user already asked to cancel,
+   * it stops that runner immediately instead. Cleared here (once consumed)
+   * and by applyProfileChain/clearFallbackChainState, mirroring
+   * pendingSendsDuringSwitch so an abandon from one run can never bleed into
+   * a later one under the same session id.
+   */
+  private readonly abandonedSwitches = new Set<string>();
+  /**
    * The most recent user turn sent to an attached runner, kept only for a
    * session with a fallback chain configured. A quota failure detaches the
    * runner that was mid-turn, so nothing else remembers what the user asked;
@@ -1247,6 +1259,23 @@ export class DaemonServer {
       }
       case 'sessions.interrupt': {
         const p = params as RpcRequestMap['sessions.interrupt']['params'];
+        // Mid-switch, checked the same way and as early as sessions.send's
+        // own queue branch above (a runner can already be registered here
+        // but not yet started — gated behind attach()'s own await — so this
+        // must not wait for the runner-lookup below to come up empty).
+        // Cancelling must be at least as available as sending: erroring here
+        // would tell a user who just asked to stop that there is nothing to
+        // stop, when in fact a switch and a replay are about to happen
+        // without them. Chosen semantics: interrupting mid-switch abandons
+        // the switch's own replay/queue rather than letting it land — the
+        // replacement runner still gets attached (there is no way to stop
+        // that once under way) but is interrupted the instant it does,
+        // instead of resuming a turn the user just asked to cancel.
+        if (this.quotaFailureInFlight.has(p.sessionId) && this.profileChains.has(p.sessionId)) {
+          this.pendingSendsDuringSwitch.delete(p.sessionId);
+          this.abandonedSwitches.add(p.sessionId);
+          return { ok: true };
+        }
         const runner = this.runners.get(p.sessionId);
         if (runner === undefined) {
           throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner`);
@@ -1256,6 +1285,19 @@ export class DaemonServer {
       }
       case 'sessions.stopTask': {
         const p = params as RpcRequestMap['sessions.stopTask']['params'];
+        // Task ids belong to a specific runner (RunnerState.tasks: "when the
+        // runner goes, so does every id") and never carry across a switch
+        // even when it succeeds, so mid-switch the accurate answer is "that
+        // task is not running" rather than "nothing is attached" —
+        // TaskNotFound over NotAttached, with no further effect on the
+        // switch itself (unlike sessions.interrupt, this names one task, not
+        // a request to cancel the run).
+        if (this.quotaFailureInFlight.has(p.sessionId) && this.profileChains.has(p.sessionId)) {
+          throw new RpcError(
+            RpcErrorCodes.TaskNotFound,
+            `session ${p.sessionId} has no running task ${p.taskId}`,
+          );
+        }
         const runner = this.runners.get(p.sessionId);
         if (runner === undefined) {
           throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner`);
@@ -1910,6 +1952,10 @@ export class DaemonServer {
     // the previous failed run and install it as bufferedTurns — a ghost
     // turn from a dead run replayed on the next hop.
     this.pendingSendsDuringSwitch.delete(sessionId);
+    // Same reasoning as the queue above: an abandon from a switch that never
+    // finished (interrupt raced a terminal failure) must not silently apply
+    // to a later run's switch under the same session id.
+    this.abandonedSwitches.delete(sessionId);
     if (chain === undefined) {
       this.profileChains.delete(sessionId);
       this.profileChainIndex.delete(sessionId);
@@ -1940,6 +1986,7 @@ export class DaemonServer {
     this.liveSubagentModel.delete(sessionId);
     this.pendingSendsDuringSwitch.delete(sessionId);
     this.quotaFailureInFlight.delete(sessionId);
+    this.abandonedSwitches.delete(sessionId);
   }
 
   private async resume(
@@ -2865,6 +2912,20 @@ export class DaemonServer {
         return;
       }
 
+      if (this.abandonedSwitches.delete(sessionId)) {
+        // A sessions.interrupt arrived while this switch had no runner to
+        // interrupt yet (see that handler) and asked to abandon it. The
+        // replacement runner just attached with no way to have skipped that
+        // start, so it stays attached and ready for the next real turn —
+        // same as interrupting any other session — but the turn the user
+        // asked to cancel is never replayed into it, nor is anything else
+        // that queued behind it.
+        this.pendingSendsDuringSwitch.delete(sessionId);
+        this.bufferedTurns.delete(attachedSessionId);
+        await this.runners.get(attachedSessionId)?.interrupt();
+        return;
+      }
+
       // Replay the turn that was in flight when the old profile ran out,
       // through the session id attach() actually returned: a provider that
       // names its own session id (Codex) moves bufferedTurns to that id as
@@ -3058,6 +3119,7 @@ export class DaemonServer {
     this.liveSubagentModel.clear();
     this.pendingSendsDuringSwitch.clear();
     this.quotaFailureInFlight.clear();
+    this.abandonedSwitches.clear();
     this.pendingPermissions.clear();
     this.lastPublished.clear();
     this.sessions.diffStats.dispose();
