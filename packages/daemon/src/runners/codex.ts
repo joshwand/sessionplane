@@ -15,6 +15,7 @@ import type {
   RunnerEvents,
   RunnerStartOptions,
   RunnerStatus,
+  RunnerStatusError,
 } from './runner.js';
 
 type TransportFactory = (handlers: {
@@ -65,6 +66,16 @@ export class CodexRunner implements Runner {
   private contextUsage: RunnerContextUsage = { usedTokens: 0 };
   private interruptRequested = false;
   private readonly approvals = new Map<string, PendingApproval>();
+  /**
+   * HTTP status captured off a top-level `error` notification's
+   * `codexErrorInfo.responseStreamDisconnected.httpStatusCode`, verified live
+   * (TASK-31.4 probe) against a bad OpenRouter key: the app-server emits this
+   * shape on 401 responses while retrying, but by the time turn/completed
+   * lands the status has already collapsed to codexErrorInfo:"other" with no
+   * number left in it. Carried forward for that reason. Reset per turn in
+   * send() so a stale status cannot leak onto a later, unrelated turn.
+   */
+  private lastErrorHttpStatus: number | undefined;
 
   constructor(
     private readonly events: RunnerEvents,
@@ -135,6 +146,7 @@ export class CodexRunner implements Runner {
     if (this.cwd !== undefined) params['cwd'] = this.cwd;
     if (this.model !== undefined) params['model'] = this.model;
     params['approvalPolicy'] = approvalPolicy(this.permissionMode);
+    this.lastErrorHttpStatus = undefined;
     this.setStatus('running');
     void this.transport.request('turn/start', params).then(
       (result) => {
@@ -211,10 +223,10 @@ export class CodexRunner implements Runner {
     this.setStatus('exited');
   }
 
-  private setStatus(status: RunnerStatus, detail?: string): void {
+  private setStatus(status: RunnerStatus, detail?: string, error?: RunnerStatusError): void {
     if (status === this.statusValue) return;
     this.statusValue = status;
-    this.events.onStatus(status, detail);
+    this.events.onStatus(status, detail, error);
   }
 
   private onRequest(request: CodexServerRequest): void {
@@ -241,16 +253,34 @@ export class CodexRunner implements Runner {
         this.setStatus('running');
         if (this.interruptRequested) void this.interrupt();
         break;
-      case 'turn/completed':
+      case 'turn/completed': {
         const turnStatus = stringAt(params, 'turn', 'status');
         this.turnId = undefined;
         this.interruptRequested = false;
         if (turnStatus === 'failed') {
-          this.setStatus('error', stringAt(params, 'turn', 'error', 'message') ?? 'Codex turn failed');
+          // turn.error.codexErrorInfo is a Rust untagged enum: a bare string
+          // for named variants (observed live: "other"), an object for
+          // variants that carry data (observed live:
+          // { responseStreamDisconnected: { httpStatusCode } }). Only the
+          // string form survives to turn/completed for the case verified
+          // live; the object form's httpStatusCode is captured earlier, off
+          // the `error` notification, by onNotification's 'error' case.
+          const errorType = stringAt(params, 'turn', 'error', 'codexErrorInfo');
+          const structuredError: RunnerStatusError = {};
+          if (this.lastErrorHttpStatus !== undefined) {
+            structuredError.httpStatus = this.lastErrorHttpStatus;
+          }
+          if (errorType !== undefined) structuredError.errorType = errorType;
+          this.setStatus(
+            'error',
+            stringAt(params, 'turn', 'error', 'message') ?? 'Codex turn failed',
+            structuredError,
+          );
         } else {
           this.setStatus('idle');
         }
         break;
+      }
       case 'item/agentMessage/delta': {
         const delta = stringAt(params, 'delta');
         if (delta !== undefined) this.events.onDelta('text', delta);
@@ -260,6 +290,20 @@ export class CodexRunner implements Runner {
       case 'item/reasoning/summaryTextDelta': {
         const delta = stringAt(params, 'delta');
         if (delta !== undefined) this.events.onDelta('thinking', delta);
+        break;
+      }
+      case 'error': {
+        // Retry-in-progress notification (TASK-31.4 live probe, bad
+        // OpenRouter key): carries the HTTP status turn/completed's own
+        // error field will have already lost by the time it arrives.
+        const status = numberAt(
+          params,
+          'error',
+          'codexErrorInfo',
+          'responseStreamDisconnected',
+          'httpStatusCode',
+        );
+        if (status !== undefined) this.lastErrorHttpStatus = status;
         break;
       }
       case 'thread/tokenUsage/updated': {

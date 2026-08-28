@@ -32,6 +32,7 @@ import type {
   RunnerEvents,
   RunnerStartOptions,
   RunnerStatus,
+  RunnerStatusError,
 } from './runner.js';
 
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
@@ -64,6 +65,37 @@ export function costUsdOfResult(result: SDKResultMessage): number | undefined {
     }
   }
   return summed > 0 ? summed : undefined;
+}
+
+/**
+ * Structured detail for a failed result, from fields the SDK documents on the
+ * result message itself. `api_error_status` carries the HTTP status but only
+ * exists on the 'success' subtype's type — a failed API call still comes back
+ * as subtype 'success' with `is_error: true` and the status on that same
+ * field; only a harness-level failure (max turns, max budget, ...) uses one
+ * of the other subtypes, which carry no HTTP status of their own.
+ * `assistantError` is the substrate's own error code, read off whichever
+ * assistant message most recently reported one — the result message carries
+ * no code of its own. Returns undefined for a result that reports no
+ * failure.
+ */
+export function structuredErrorOfResult(
+  result: SDKResultMessage,
+  assistantError?: string,
+): RunnerStatusError | undefined {
+  const failed = result.subtype !== 'success' || result.is_error;
+  if (!failed) return undefined;
+  const error: RunnerStatusError = { errorType: result.subtype };
+  if (result.subtype === 'success' && typeof result.api_error_status === 'number') {
+    error.httpStatus = result.api_error_status;
+  }
+  if (assistantError !== undefined) error.errorCode = assistantError;
+  return error;
+}
+
+/** Human-readable detail for a failed result, for the status event's `detail` string. */
+function detailOfResult(result: SDKResultMessage): string | undefined {
+  return result.subtype === 'success' ? undefined : result.errors.join('; ');
 }
 
 /**
@@ -148,6 +180,14 @@ export class ClaudeSdkRunner implements Runner {
   private currentPermissionMode: string | undefined;
   private modelListCache: ModelChoice[] | undefined;
   private readonly taskTracker = new TaskTracker();
+  /**
+   * The most recent error code an assistant message carried this turn. The
+   * result message that ends the turn reports no code of its own, so this is
+   * carried forward to attach to the status event a failed result produces.
+   * Reset per turn in send() so a stale code from a prior failed turn cannot
+   * leak onto a later, unrelated one.
+   */
+  private lastAssistantError: string | undefined;
 
   constructor(private readonly events: RunnerEvents) {}
 
@@ -161,10 +201,10 @@ export class ClaudeSdkRunner implements Runner {
     return this.statusValue;
   }
 
-  private setStatus(status: RunnerStatus, detail?: string): void {
+  private setStatus(status: RunnerStatus, detail?: string, error?: RunnerStatusError): void {
     if (this.statusValue === status) return;
     this.statusValue = status;
-    this.events.onStatus(status, detail);
+    this.events.onStatus(status, detail, error);
   }
 
   async start(options: RunnerStartOptions): Promise<void> {
@@ -246,11 +286,17 @@ export class ClaudeSdkRunner implements Runner {
             break;
           }
           case 'assistant':
+            // Persisted to the transcript; SessionFeed delivers them. The
+            // error code, if any, is not: the result message that ends the
+            // turn carries no code of its own, so it is captured here for
+            // structuredErrorOfResult to attach to that result's status event.
+            if (message.error !== undefined) this.lastAssistantError = message.error;
+            break;
           case 'user':
             // Persisted to the transcript; SessionFeed delivers them.
             break;
-          case 'result':
-            this.setStatus('idle');
+          case 'result': {
+            const structuredError = structuredErrorOfResult(message, this.lastAssistantError);
             this.noteCost(message);
             // A turn cannot end with a foreground subagent still going, so
             // anything the tracker still calls running finished without a
@@ -263,7 +309,13 @@ export class ClaudeSdkRunner implements Runner {
             }
             // Fire-and-forget: a stale meter is better than blocking the loop.
             void this.refreshContextUsage(message);
+            if (structuredError !== undefined) {
+              this.setStatus('error', detailOfResult(message), structuredError);
+            } else {
+              this.setStatus('idle');
+            }
             break;
+          }
           case 'system':
             if (message.subtype === 'init') {
               this.setStatus('idle');
@@ -309,6 +361,7 @@ export class ClaudeSdkRunner implements Runner {
    * by Claude Code itself is the image block alone.
    */
   send(text: string, attachments?: readonly UserContentBlock[]): void {
+    this.lastAssistantError = undefined;
     this.setStatus('running');
     const prose = text.trim() === '' ? [] : [{ type: 'text' as const, text }];
     const content =

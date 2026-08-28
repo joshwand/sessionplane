@@ -13,6 +13,23 @@ import type { ResolvedProfile } from '../provider-profile.js';
 
 export type RunnerStatus = 'starting' | 'idle' | 'running' | 'needs-input' | 'error' | 'exited';
 
+/**
+ * Structured detail for a status transition into 'error', carrying whatever
+ * the substrate handed the runner about *why* — never free text, so a
+ * consumer (the provider-fallback classifier in particular) can match on
+ * codes rather than parsing prose. All fields are optional because not every
+ * substrate, and not every failure within one substrate, surfaces all three:
+ * a transport-level failure may carry none of them.
+ */
+export interface RunnerStatusError {
+  /** HTTP status code the substrate's API call returned, if any. */
+  httpStatus?: number;
+  /** A substrate-defined error code/reason string (not the message prose). */
+  errorCode?: string;
+  /** A substrate-defined error category, distinct from errorCode where the substrate reports both. */
+  errorType?: string;
+}
+
 export interface RunnerPermissionRequest {
   requestId: string;
   toolName: string;
@@ -33,7 +50,12 @@ export interface RunnerContextUsage {
 }
 
 export interface RunnerEvents {
-  onStatus(status: RunnerStatus, detail?: string): void;
+  /**
+   * `error` carries structured detail when the substrate handed the runner
+   * one; it is only ever populated alongside status 'error'. Optional so
+   * every existing onStatus call site keeps compiling unchanged.
+   */
+  onStatus(status: RunnerStatus, detail?: string, error?: RunnerStatusError): void;
   /** Streaming text growth for the in-flight assistant turn. */
   onDelta(channel: 'text' | 'thinking', textDelta: string): void;
   onPermissionRequest(request: RunnerPermissionRequest): void;
