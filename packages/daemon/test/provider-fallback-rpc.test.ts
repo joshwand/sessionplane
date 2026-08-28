@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { WebSocket } from 'ws';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProviderProfile } from '@vsagent/protocol';
 
@@ -66,6 +66,26 @@ class CapturingRunner implements Runner {
   startedWith: RunnerStartOptions | undefined;
   sent: { text: string; attachments?: readonly unknown[] }[] = [];
   stopped = false;
+  /**
+   * When true, stop() fires a stray running->idle transition before doing
+   * anything else — simulating ClaudeSdkRunner's consume loop (claude-sdk.ts
+   * :284,315,321) draining further and reporting more status while stop()'s
+   * own `await this.consumeLoop` is still in flight. Regression coverage for
+   * F1: the detach-window epoch-guard hole.
+   */
+  strayDuringStop = false;
+  /**
+   * When true, stop() never resolves — simulating a wedged subprocess whose
+   * consume loop will not terminate. Regression coverage for F2: a hung
+   * stop() must not be allowed to wedge the whole session.
+   */
+  hangOnStop = false;
+  /**
+   * When true, start() awaits `gate` (if set) and then throws instead of
+   * completing — simulating a reattach that genuinely fails, after a real
+   * async gap a racing RPC can land in. Regression coverage for F3/F4.
+   */
+  failStartAfterGate = false;
   remapSessionId: string | undefined;
   /** Awaited before start() reports 'idle', so a test can hold a switch open mid-flight. */
   gate: Promise<void> | undefined;
@@ -87,6 +107,7 @@ class CapturingRunner implements Runner {
 
   async start(options: RunnerStartOptions): Promise<string | void> {
     if (this.gate !== undefined) await this.gate;
+    if (this.failStartAfterGate) throw new Error('reattach exploded');
     this.startedWith = options;
     this.events.onStatus('idle');
     this.resolveStarted();
@@ -115,6 +136,14 @@ class CapturingRunner implements Runner {
     return false;
   }
   async stop(): Promise<void> {
+    if (this.strayDuringStop) {
+      this.events.onStatus('running');
+      this.events.onStatus('idle');
+    }
+    if (this.hangOnStop) {
+      // Deliberately never resolves and never emits 'exited'.
+      return new Promise<void>(() => undefined);
+    }
     this.stopped = true;
     this.events.onStatus('exited');
     this.resolveStopped();
@@ -124,6 +153,10 @@ class CapturingRunner implements Runner {
     this.events.onStatus('error', detail, error);
   }
 }
+
+// Mirrors server.ts's own QUOTA_SWITCH_STOP_TIMEOUT_MS (kept private there;
+// this is the value the F2 regression test advances fake time past).
+const QUOTA_SWITCH_STOP_TIMEOUT_MS_FOR_TEST = 5_000;
 
 const QUOTA_ERROR: RunnerStatusError = { httpStatus: 429 };
 const AUTH_ERROR: RunnerStatusError = { httpStatus: 401 };
@@ -712,6 +745,221 @@ describe('provider fallback chain over RPC', () => {
     const published = internals.lastPublished.get(session.sessionId).profileHistory;
     expect(published).not.toBe(live);
     expect(published).toEqual(live);
+
+    client.close();
+  });
+
+  it('F1: a stray running->idle from the old runner during the detach window does not lose the buffered turn', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+    expect(runners[0]?.sent).toEqual([{ text: 'hello there' }]);
+
+    // The old runner's own consume loop drains further (a further
+    // running->idle) while handleQuotaFailure awaits its stop(). Pre-fix,
+    // the epoch guard for this runner is not bumped until attach() runs
+    // further down, so this stray idle-after-running still passes isLive()
+    // and deletes bufferedTurns before the replay gets to use it.
+    runners[0]!.strayDuringStop = true;
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+
+    const fallbackRunner = await nextRunnerStarted();
+    await waitForSwitchToSettle(server, session.sessionId);
+    expect(runners).toHaveLength(2);
+    // Pre-fix this is [] — the buffered turn was wiped by the stray idle
+    // event before the replay reached it, and the switch completes with no
+    // error and the user's turn silently gone.
+    expect(fallbackRunner.sent).toEqual([{ text: 'hello there' }]);
+
+    client.close();
+  });
+
+  it('F2: a stop() that never resolves still completes the switch and does not wedge later sends', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+    // The old runner's process is wedged: stop() never resolves and never
+    // emits 'exited'. Pre-fix, `await oldRunner.stop().catch(...)` has
+    // nothing covering non-resolution, so handleQuotaFailure never reaches
+    // attach() and quotaFailureInFlight is never cleared.
+    runners[0]!.hangOnStop = true;
+
+    // Only setTimeout/clearTimeout are faked: leaving setImmediate and
+    // process.nextTick real keeps fs promises, the ws socket, and the
+    // daemon's own event-loop-driven bookkeeping running normally, so this
+    // only reaches into the one timer under test — the bounded stop() wait.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const runnerPromise = nextRunnerStarted();
+      runners[0]?.fail('rate limited', QUOTA_ERROR);
+      // The stop-timeout's setTimeout is not scheduled until after a real
+      // (unfaked) findSessionAnywhere await resolves, so a single advance
+      // can race ahead of it. Advance repeatedly, yielding to the real event
+      // loop between attempts, until the bounded wait has actually elapsed.
+      for (let i = 0; i < 10; i++) {
+        await vi.advanceTimersByTimeAsync(QUOTA_SWITCH_STOP_TIMEOUT_MS_FOR_TEST);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      const fallbackRunner = await runnerPromise;
+      await fallbackRunner.waitForSendCount(1);
+      await waitForSwitchToSettle(server, session.sessionId);
+      expect(runners).toHaveLength(2);
+      expect(fallbackRunner.sent).toEqual([{ text: 'hello there' }]);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // The session must accept and deliver further input, not queue it
+    // forever behind a quotaFailureInFlight flag that never cleared.
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'still there?' });
+    expect(runners[1]?.sent).toEqual([{ text: 'hello there' }, { text: 'still there?' }]);
+
+    client.close();
+  });
+
+  it('F3: a send queued mid-switch, followed by the switch itself failing outright, is surfaced not silently dropped', async () => {
+    let releaseSecondStart: (() => void) | undefined;
+    let secondRunnerCreated: (() => void) | undefined;
+    const secondRunnerReady = new Promise<void>((resolve) => {
+      secondRunnerCreated = resolve;
+    });
+    server.runnerFactory = (events) => {
+      const runner = new CapturingRunner(events);
+      if (runners.length === 1) {
+        // The fallback attempt's own start() hangs open (a real await, so a
+        // real RPC can race it), then throws once released — the switch
+        // itself fails after a send was genuinely queued mid-flight.
+        runner.failStartAfterGate = true;
+        runner.gate = new Promise<void>((resolve) => {
+          releaseSecondStart = resolve;
+        });
+        secondRunnerCreated?.();
+      }
+      pushRunner(runner);
+      return runner;
+    };
+
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+    // quotaFailureInFlight is set synchronously before this call returns.
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+
+    // Arrives while the switch is gated open on the fallback runner's
+    // start() — genuinely queued, not delivered yet.
+    const sendDuringSwitch = client.call('sessions.send', {
+      sessionId: session.sessionId,
+      text: 'still there?',
+    });
+    await secondRunnerReady;
+    await sendDuringSwitch; // must resolve {ok:true}, not throw NotAttached
+    expect(runners[1]?.sent).toEqual([]);
+
+    releaseSecondStart?.();
+    const failed = await client.waitForSessionUpdate((s) => s['status'] === 'error');
+
+    // Surfaced: the statusDetail must unambiguously say the queued turn was
+    // not delivered, not just that reattach failed.
+    expect(failed['statusDetail']).toMatch(/reattach failed/);
+    expect(failed['statusDetail']).toMatch(/1 queued turn.*not delivered/);
+
+    // Not leaked: nothing is left in pendingSendsDuringSwitch to re-fire on
+    // a later switch.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const internals = server as any;
+    expect(internals.pendingSendsDuringSwitch.has(session.sessionId)).toBe(false);
+
+    client.close();
+  });
+
+  it('F4: a leaked pendingSendsDuringSwitch queue does not survive into a later session run', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+
+    // End the run cleanly, then plant a leaked queue under the same session
+    // id — standing in for one an earlier failed switch left behind (F3),
+    // independent of how it got there.
+    runners[0]?.events.onStatus('exited');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const internals = server as any;
+    expect(internals.runners.has(session.sessionId)).toBe(false);
+    internals.pendingSendsDuringSwitch.set(session.sessionId, [{ text: 'ghost turn' }]);
+
+    // A later run resumes the same session id.
+    await client.call('sessions.resume', {
+      sessionId: session.sessionId,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+    // Pre-fix, applyProfileChain (called from resume()) leaves
+    // pendingSendsDuringSwitch alone.
+    expect(internals.pendingSendsDuringSwitch.has(session.sessionId)).toBe(false);
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'turn B' });
+    runners[1]?.fail('rate limited', QUOTA_ERROR);
+    const fallbackRunner = await nextRunnerStarted();
+    await fallbackRunner.waitForSendCount(1);
+
+    // Only the real turn is replayed — the ghost never re-fires.
+    expect(fallbackRunner.sent).toEqual([{ text: 'turn B' }]);
+
+    client.close();
+  });
+
+  it('F5: chain state, including the secret, is gone after an ordinary runner exit', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const internals = server as any;
+    expect(internals.profileChains.has(session.sessionId)).toBe(true);
+    const chain = internals.profileChains.get(session.sessionId);
+    expect(JSON.stringify(chain)).toContain(PRIMARY_SECRET);
+
+    // The runner simply ends — no quota error, no worktree teardown, just a
+    // clean exit. The transcript stays on disk; only the daemon-memory chain
+    // (secrets included) is at stake here.
+    runners[0]?.events.onStatus('exited');
+
+    expect(internals.profileChains.has(session.sessionId)).toBe(false);
+    expect(internals.profileChainIndex.has(session.sessionId)).toBe(false);
+    expect(internals.profileHistoryEntries.has(session.sessionId)).toBe(false);
+    expect(internals.bufferedTurns.has(session.sessionId)).toBe(false);
+
+    for (const raw of client.rawMessages) {
+      expect(raw).not.toContain(PRIMARY_SECRET);
+      expect(raw).not.toContain(FALLBACK_SECRET);
+    }
 
     client.close();
   });
