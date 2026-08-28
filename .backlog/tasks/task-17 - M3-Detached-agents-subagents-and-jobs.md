@@ -5,12 +5,16 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:05'
-updated_date: '2026-08-27 19:46'
+updated_date: '2026-08-27 20:03'
 labels:
   - m3
   - detached
   - lifecycle
 dependencies: []
+references:
+  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+documentation:
+  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
 type: feature
 ordinal: 17000
 ---
@@ -38,3 +42,9 @@ Design and deliver daemon-owned detached work that survives turns, with a usable
 4. Complete TASK-17.1: derive the composer eyebrow from the same live work projection so delegated tasks, shells, background tasks, and detached work remain distinguishable and stale/disconnected state is explicit.
 5. Run package and monorepo verification, then finalize each subtask and the parent against objective acceptance-criteria evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Produced the design-only M3 detached-work specification in doc-1. It covers lane terminology, sequencing, durable job/output/watermark records, a per-job supervisor for restart survival, observe-only adoption and PID reuse safety, sampling/feed semantics, additive RPC and events/errors, stale/version-skew behavior, dock/composer UX, terminal handoff, security/limits, testing, rollout, and ten explicit Alex approval decisions. No product code was changed.
+<!-- SECTION:NOTES:END -->
