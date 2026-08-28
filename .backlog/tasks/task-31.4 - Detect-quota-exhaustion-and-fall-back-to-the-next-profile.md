@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-08-28 02:21'
+updated_date: '2026-08-28 06:04'
 labels: []
 dependencies:
   - TASK-31.2
@@ -82,4 +82,48 @@ Medium/low findings also recorded: bufferedTurns never cleared after a successfu
 AC 1 met (no message-text path, directly or indirectly; errorCode comes from the SDK's closed SDKAssistantMessageError union). AC 4 met (profileChainIndex advances monotonically, recursion bounded by chain length). AC 5 met, with real RPC coverage and the live 401. AC 7 met apart from the second-hop drift. AC 2 met in the mocked path only - defects 1, 3, 4 make it unreliable against real runners. AC 3 partially met (records live in daemon memory only). AC 6 met as written, but the fake runner ignores fresh, never stops, and never remaps its session id, which is exactly why the tests pass while 1, 3 and 4 are live.
 
 All seven boxes left unchecked. Awaiting Alex's decision on fix scope; no fixes attempted.
+
+## Round 2: review findings fixed, then a second review found four more. Work stopped at a clean tree on session quota exhaustion (2026-08-27).
+
+Commits this round, all verified before the next: 13daf14 (HTTP 402 classified as quota), fcb51ee + 781a0b0 + b49967a (four real-runner defects), 6d0b8cf (six medium/low defects), 3338b15 (test race).
+
+State at stop: HEAD 3338b15, working tree clean. Full workspace suite green TWICE, run by the orchestrator not relayed: 1887 passed / 2 skipped. pnpm build clean across all 6 packages. Daemon package 492 passed / 2 skipped, re-verified after reverting a partial edit (see below).
+
+What round 2 fixed, with per-defect regression tests each confirmed FAILING against pre-fix code:
+- Superseded runner now disposed via stop(), plus a per-session runnerEpoch generation counter checked by isLive() in all 9 event closures in attach(). A first attempt using runners-map membership was discarded: it broke the legitimate case of an errored runner self-recovering without a re-attach (status-detail-rpc.test.ts).
+- runnerFresh map carries the original fresh:true into the fallback attach.
+- quotaFailureInFlight set guards handleQuotaFailure per session id, cleared in a finally.
+- bufferedTurns remapped on Codex id change; replay goes through the runner attach() returned; buffer cleared on a running->idle TRANSITION (not bare idle, which would wipe the in-progress replay since a runner reports idle the instant it starts).
+- clearFallbackChainState() called from publishRemoved, stopRunnersUnder, close().
+- pendingSendsDuringSwitch: sessions.send queues instead of throwing during a switch, flushed in order after the replay.
+- liveSubagentModel tracks the actually-running subagent designation, fixing second-hop translation drift.
+- decorate() publishes a copy of profileHistory rather than the live array.
+- HTTP 402 added to QUOTA_HTTP_STATUSES (OpenRouter insufficient-credits, Anthropic billing_error), sourced from provider docs with URLs in comments; 401/403 confirmed non-quota with negative tests.
+- Test race removed: CapturingRunner exposes started/stoppedPromise/waitForSendCount(n) and a FIFO nextRunnerStarted(); 7 tests rewritten to await runner state directly instead of a proxy session update. Proven under deliberate CPU load (12 `yes` processes on 12 cores), 5 consecutive green runs.
+
+### OPEN - four high-severity findings from the second adversarial review (Opus, against HEAD 3338b15). NOT FIXED. This is the next agent's work.
+
+F1 (high) The epoch guard has a hole in the detach window. runnerEpoch is bumped inside attach() (server.ts:2444-2446), but handleQuotaFailure calls attach() only at :2752, after `await findSessionAnywhere` (:2705) and `await oldRunner.stop()` (:2733). Through that window the superseded runner's closures still pass isLive(). A ClaudeSdkRunner whose result carried the 429 can emit a further running then idle from its consume loop while stop() drains (claude-sdk.ts:284,315,321). The idle-after-running branch at server.ts:2493-2496 deletes bufferedTurns; the replay at :2765 then finds nothing, sends nothing, and the switch completes silently with the user's turn gone and NO error. Fix: bump the epoch at the top of handleQuotaFailure, before any await.
+
+F2 (high) A hung stop() wedges the session permanently. server.ts:2733 is `await oldRunner.stop().catch(() => undefined)` - the .catch covers a throw, nothing covers non-resolution. ClaudeSdkRunner.stop() ends in `await this.consumeLoop?.catch(...)` (claude-sdk.ts:566), unbounded when the subprocess is wedged, which is a plausible neighbour of the quota failure that caused the switch. quotaFailureInFlight then stays set forever, so every subsequent sessions.send takes the queue branch (:1183-1189), returns {ok:true} to the caller, and appends to a map nothing will flush. The session accepts input indefinitely and does nothing with it. Fix: bound the wait with a named-constant timeout and proceed; the F1 epoch bump is what makes proceeding safe. A partial edit adding QUOTA_SWITCH_STOP_TIMEOUT_MS = 5_000 was reverted when the agent was killed - recreate it.
+
+F3 (high) Queued sends are silently leaked on every terminal path. handleQuotaFailure has three post-flag returns - chain exhausted (:2691), no known cwd (:2708), reattach failed (:2756) - all calling failFallback. The finally at :2785 clears only quotaFailureInFlight; pendingSendsDuringSwitch is never flushed, errored, or cleared, and failFallback (:2790-2806) does not touch it. The caller already received {ok:true}. Scenario: send "hello", 429 arrives, send "still there?" mid-switch, last profile exhausts - both the RPC caller and the session record say the second turn was accepted, and it is dropped with no diagnostic. Fix: account for queued turns on every terminal path; the error statusDetail must name the undelivered turns. Open question for the fixer: whether a queued send should reject at the RPC level instead of returning {ok:true}.
+
+F4 (high) The leaked queue re-fires on a later switch. applyProfileChain (server.ts:1858-1868) clears profileHistoryEntries and bufferedTurns on every create/resume but not pendingSendsDuringSwitch. After F3: user resumes, sends turn B, hits a quota error, switch succeeds, and the flush at :2773-2783 delivers the stale turn from the previous failed run, then installs it as bufferedTurns. Fix: clear it in applyProfileChain.
+
+### OPEN - lower severity, same review
+F5 (medium) Provider secrets outlive the run. profileChains holds plaintext secrets and is cleared only by publishRemoved, stopRunnersUnder, close(). A session that simply ends (runner exits, transcript stays) keeps its chain and secrets in daemon memory until the daemon dies, one entry per session, no eviction. Confirmed NOT persisted to disk and NOT echoed over RPC (decorate publishes only profile.id; the RPC test checks every response and notification). Needs a decision from Alex: clearing on ordinary runner exit means an exited-then-resumed session loses its chain until the client re-supplies it.
+F6 (low) Epoch ABA: clearFallbackChainState deletes runnerEpoch (:1888), so the next attach() computes 1 again and a still-live runner from a previous epoch-1 attach would be judged live. A process-global monotonic counter removes it.
+F7 (low) stopRunnersUnder (:2347) iterates [...this.runners]; during a switch the session has no entry there, so worktree removal skips it and attach() then starts a subprocess with cwd inside the directory being deleted.
+F8 (low) sessions.send queues mid-switch but sessions.interrupt (:1204) and sessions.stopTask (:1212) still throw NotAttached for the same window, so cancelling a switching session errors.
+F9 (low) Cosmetic status flap from F1's window: an `exited` broadcast mid-switch, immediately followed by the new runner's `starting`.
+
+### Test coverage honesty
+Would catch a regression: dropped fresh (rpc test :436 reads startedWith.fresh), old runner not stopped (:408 awaits stoppedPromise), id remap losing the buffered turn (:493), double-switch on racing errors (:456), second-hop subagent drift (:624, constructed so pre-fix code exhausts the chain), secret leakage (:388), mid-switch send ordering (:578, holds the switch open with a gate on start()).
+Would NOT catch: F1 (no test emits a stray status from the old runner in the detach window), F2 (CapturingRunner.stop() cannot hang or throw), F3/F4 (no test queues a send then exhausts the chain), F5, F6, F7. The uncovered set is exactly the terminal and slow paths.
+
+### AC verdict at stop - all seven still unchecked
+AC1 met. AC2 met in code with F1 as a live lost-turn risk, and still never exercised by a real quota run. AC3 partially met: activeProfileId and profileHistory exist and are published but live in daemon memory only and vanish on restart; the switched-FROM profile appears only in prose statusDetail, not as a structured field. AC4 met, marred by F3. AC5 met, with an RPC test and the live 401 probe. AC6 met as written; the fake runner now honours fresh, records stop(), and can remap its id, closing the gap that hid round 1's defects. AC7 met including the second-hop case.
+
+Still no live evidence for the quota path itself. The only live probe remains the 401 auth failure from Brief 1. Accepted gaps unchanged: no backoff (TASK-32), Codex QUOTA_ERROR_TYPES empty for want of an observed real quota shape, OpenRouter 429 treated as quota though documented as transient rate-limiting (worth revisiting with TASK-32).
 <!-- SECTION:NOTES:END -->
