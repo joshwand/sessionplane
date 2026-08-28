@@ -461,6 +461,9 @@ export function sessionRowAccessibleName(row: Omit<SidebarSessionRow, 'accessibl
 /** Between the status word and the time on the tooltip's second line. */
 const TOOLTIP_FACT_SEPARATOR = ' · ';
 
+/** Says that the tooltip's closing line is the Claude session id. */
+const SESSION_ID_LINE_PREFIX = 'id ';
+
 /**
  * What resting the pointer on a session row says.
  *
@@ -497,6 +500,9 @@ export function sessionRowTooltip(
     row.activity?.text,
     row.statusDetail === undefined ? undefined : `${ERROR_DETAIL_PREFIX}${row.statusDetail}`,
     projectPath,
+    // Two runners reporting into one window are told apart by nothing on the
+    // row itself, so the tooltip closes with the Claude session id.
+    `${SESSION_ID_LINE_PREFIX}${row.sessionId}`,
   ];
   return lines
     .filter((line): line is string => line !== undefined && line.trim() !== '')
