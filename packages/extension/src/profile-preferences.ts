@@ -256,7 +256,10 @@ function resolveProfiles(
       resolved.push(preset);
     } else {
       resolved.push(profile);
-      if (nonemptyString(override.primaryModel) !== undefined) {
+      if (
+        overrideRecord !== undefined &&
+        nonemptyString(overrideRecord.primaryModel) !== undefined
+      ) {
         overridePrimaryModel.add(preset.id);
       }
     }
