@@ -1015,4 +1015,67 @@ describe('provider fallback chain over RPC', () => {
 
     client.close();
   });
+
+  it('F7: worktree teardown waits out an in-flight quota switch before deciding what to stop', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+
+    // The old runner's stop() never resolves, holding handleQuotaFailure in
+    // the window between `this.runners.delete(sessionId)` (old runner gone)
+    // and the fallback's own `attach()` re-adding an entry — the exact gap
+    // stopRunnersUnder's plain `[...this.runners]` snapshot cannot see a
+    // session in. Fake timers advance past QUOTA_SWITCH_STOP_TIMEOUT_MS so
+    // the test does not really wait 5 seconds for the switch to proceed.
+    runners[0]!.hangOnStop = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const runnerPromise = nextRunnerStarted();
+      runners[0]?.fail('rate limited', QUOTA_ERROR);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const internals = server as any;
+      // Let the real (unfaked) findSessionAnywhere await settle so
+      // handleQuotaFailure actually reaches `this.runners.delete(sessionId)`
+      // before asserting the gap and starting teardown. Bounded polling
+      // rather than a single tick: findSessionAnywhere goes through a real
+      // (if fast) fs read on this fixture's transcript store.
+      for (let i = 0; i < 50 && internals.runners.has(session.sessionId); i++) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      expect(internals.runners.has(session.sessionId)).toBe(false);
+
+      // Whitebox: exercises the same private teardown path worktrees.remove
+      // drives, without needing a real git worktree (see the existing
+      // stopRunnersUnder test above for the same pattern). Started while the
+      // session is still in the gap.
+      const teardown = internals.stopRunnersUnder(fixtureRoot);
+
+      // Advance the bounded stop() wait so the switch proceeds and produces
+      // a replacement runner for teardown to find.
+      for (let i = 0; i < 10; i++) {
+        await vi.advanceTimersByTimeAsync(QUOTA_SWITCH_STOP_TIMEOUT_MS_FOR_TEST);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      await teardown;
+
+      // Pre-fix, stopRunnersUnder's single pass over `this.runners` ran and
+      // returned while the session was still in the gap, leaving the
+      // fallback runner it produced live afterwards, cwd pointing into a
+      // directory the caller (worktrees.remove) is about to delete. Post-fix,
+      // teardown waits the switch out and then stops what it produced.
+      const fallbackRunner = await runnerPromise;
+      await fallbackRunner.stoppedPromise;
+      expect(fallbackRunner.stopped).toBe(true);
+      expect(internals.runners.has(session.sessionId)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    client.close();
+  });
 });

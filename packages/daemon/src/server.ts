@@ -368,6 +368,19 @@ export class DaemonServer {
    */
   private readonly quotaFailureInFlight = new Set<string>();
   /**
+   * Resolvers waiting on a session's quota-failure switch (see
+   * `quotaFailureInFlight`) to finish, keyed by session id. A session mid-switch
+   * has no entry in `this.runners` at all — it was removed from that map
+   * before the replacement runner's attach() completes — so worktree
+   * teardown (`stopRunnersUnder`) cannot see it there and would otherwise
+   * skip it entirely, letting a pending attach() start a fresh subprocess
+   * with cwd inside a directory teardown is about to remove. Populated by
+   * `waitForQuotaSwitch` and drained by `handleQuotaFailure`'s own `finally`,
+   * so a waiter is woken the moment the switch this daemon is actually
+   * tracking (success or failure) is done, rather than polling.
+   */
+  private readonly quotaSwitchWaiters = new Map<string, (() => void)[]>();
+  /**
    * The most recent user turn sent to an attached runner, kept only for a
    * session with a fallback chain configured. A quota failure detaches the
    * runner that was mid-turn, so nothing else remembers what the user asked;
@@ -2383,6 +2396,25 @@ export class DaemonServer {
    */
   private async stopRunnersUnder(worktreePath: string): Promise<void> {
     const target = resolve(worktreePath);
+    // A session between handleQuotaFailure removing its old runner and the
+    // replacement one's attach() completing has no entry in `this.runners`
+    // at all, so the loop below would not see it even though its cwd may
+    // lie under `target` — the caller (worktrees.remove) removes the
+    // directory on disk right after this method returns, so missing it here
+    // means the pending attach() can start a fresh subprocess with cwd
+    // pointing into a directory that no longer exists. Wait each such
+    // switch out before deciding what needs stopping, so the loop below
+    // always sees its outcome: the replacement runner if it succeeded, or
+    // nothing if it failed (the session already ended in error, and there
+    // is nothing left under this cwd to stop).
+    for (const sessionId of [...this.quotaFailureInFlight]) {
+      if (this.runners.has(sessionId)) continue;
+      const switching = await this.findSessionAnywhere(sessionId);
+      if (switching === undefined) continue;
+      const switchingCwd = resolve(switching.project.rootPath);
+      if (switchingCwd !== target && !switchingCwd.startsWith(target + sep)) continue;
+      await this.waitForQuotaSwitch(sessionId);
+    }
     for (const [sessionId, runner] of [...this.runners]) {
       const session = await this.findSessionAnywhere(sessionId);
       if (session === undefined) continue;
@@ -2859,7 +2891,30 @@ export class DaemonServer {
       }
     } finally {
       this.quotaFailureInFlight.delete(sessionId);
+      const waiters = this.quotaSwitchWaiters.get(sessionId);
+      if (waiters !== undefined) {
+        this.quotaSwitchWaiters.delete(sessionId);
+        for (const resolve of waiters) resolve();
+      }
     }
+  }
+
+  /**
+   * Resolves once `sessionId`'s in-flight quota switch (if any) has finished,
+   * success or failure. Used by `stopRunnersUnder` so worktree teardown never
+   * acts on a session while it has no entry in `this.runners` to be found
+   * under (see `quotaSwitchWaiters`'s own doc comment) — it waits the switch
+   * out first, then the caller re-reads `this.runners`, which by then either
+   * holds the replacement runner (switch succeeded) or nothing (switch
+   * failed and the session ended in error, nothing left to stop).
+   */
+  private waitForQuotaSwitch(sessionId: string): Promise<void> {
+    if (!this.quotaFailureInFlight.has(sessionId)) return Promise.resolve();
+    return new Promise((resolve) => {
+      const waiters = this.quotaSwitchWaiters.get(sessionId) ?? [];
+      waiters.push(resolve);
+      this.quotaSwitchWaiters.set(sessionId, waiters);
+    });
   }
 
   /**
