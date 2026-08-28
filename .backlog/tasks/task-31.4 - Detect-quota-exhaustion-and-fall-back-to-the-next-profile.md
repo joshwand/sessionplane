@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-08-28 06:49'
+updated_date: '2026-08-28 23:13'
 labels: []
 dependencies:
   - TASK-31.2
@@ -142,4 +142,26 @@ Tests: one regression test per defect (F1-F5) added to provider-fallback-rpc.tes
 Daemon suite: 497 passed / 2 skipped (baseline 492/2 + 5 new tests), full workspace suite not run by this agent per its brief (orchestrator's job).
 
 NOT in this round's scope, still open from the prior review: F6 (epoch ABA via a process-global counter), F7 (stopRunnersUnder races a switch's cwd), F8 (interrupt/stopTask still throw NotAttached mid-switch), F9 (cosmetic exited/starting status flap). AC boxes left unchecked; no live quota-path evidence still exists (only the Brief-1 401 auth probe).
+
+## Round 4: F6-F9 fixed (2026-08-28)
+
+These four were committed but never written up; this note closes that gap. Commits 5f91977, 242d182, 990f9f6, ca5d1a1, each with regression coverage in packages/daemon/test/provider-fallback-rpc.test.ts.
+
+F6 (5f91977): runnerEpoch is now drawn from a single process-global monotonic counter instead of a per-session map entry that clearFallbackChainState could delete and let attach() recompute as 1. An epoch value is never reused for any session id regardless of when the map entry is cleared, so a still-live runner from a prior epoch-1 attach can no longer pass isLive() against a new attach.
+
+F7 (242d182): stopRunnersUnder iterated only [...this.runners], and a session between handleQuotaFailure removing its old runner and the replacement's attach() has no entry there, so worktree teardown skipped it and the pending attach() could start a subprocess with cwd inside the just-deleted directory. It now waits out any in-flight quota switch whose session cwd falls under the target, via a new waitForQuotaSwitch/quotaSwitchWaiters pair resolved from handleQuotaFailure's finally block. After the wait the session either has the replacement runner (stopped normally) or nothing (switch failed, session already ended in error).
+
+F8 (990f9f6): sessions.interrupt and sessions.stopTask threw NotAttached for the same mid-switch window sessions.send queues into. Semantics chosen: interrupt is a request to cancel the run, so mid-switch it abandons the switch — the replacement runner still attaches, since there is no way to stop that once under way, but is interrupted the instant it does, via a new abandonedSwitches set that handleQuotaFailure consults right after its own attach() succeeds, skipping the replay and queue flush entirely. stopTask names one task id and task ids never carry across a switch even when it succeeds (RunnerState.tasks), so mid-switch it now reports TaskNotFound rather than NotAttached: accurate rather than merely non-erroring, and with no effect on the switch.
+
+F9 (ca5d1a1): test only, no production change needed. 'F9: no terminal status flap reaches the client during a quota switch' asserts the client sees no exited-then-starting sequence mid-switch.
+
+Verification at this point: pnpm build clean across all 6 packages; full workspace suite 1907 passed / 2 skipped (protocol 45, session-view 73, transcript 211, webview 777, daemon 512 + 2 skipped, extension 289). Daemon's count grew from the 497/2 of round 3 as F6-F9's tests landed.
+
+## Merge of main into the branch (2026-08-28)
+
+Merge commit 990cb06. main and task-31-provider-profiles had diverged at merge-base 7ad72ef (v0.1.11): the branch was 39 commits ahead, main 4 ahead. Three of main's four (7ede594 TASK-43 daemon.json unlink, 37d87d0 webview tooltip close-on-id, 90c461a v0.1.12) already existed on the branch under the same messages with different SHAs (ac2bc82, 7bf9c95, f19d508) and merged without conflict. The fourth, 2fb305c 'docs(backlog): record detached design and follow-ups', was backlog-only and genuinely absent from the branch.
+
+Two conflicts, both backlog-only and both in the same shape: task-17 and task-17.2 each had an updated_date bump and an added Implementation Notes block on main against a branch-side edit elsewhere in the file. Resolved by taking main's side of each conflicted hunk while keeping the branch's auto-merged content in the rest of the file; both files re-read cleanly through the backlog CLI afterwards. No product code conflicted.
+
+Post-merge verification: pnpm build clean across all 6 packages, full workspace suite 1907 passed / 2 skipped, identical to the pre-merge run.
 <!-- SECTION:NOTES:END -->
