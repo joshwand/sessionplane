@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-08-27 23:40'
+updated_date: '2026-08-28 02:21'
 labels: []
 dependencies:
   - TASK-31.2
@@ -53,4 +53,33 @@ Verification: pure-classifier and chain unit tests; RPC-level tests that the fal
 
 <!-- SECTION:NOTES:BEGIN -->
 Coordination: TASK-32 (better quota timeout handling) is an empty stub with no ACs, so there is no classification to reuse; 31.4 implements its own minimal structured classification and flags backoff policy as TASK-32's to add. Claimed by @claude while @codex holds 31.3 in packages/extension; 31.4 stays in packages/daemon and packages/protocol.
+
+## Brief 1 + Brief 2 implemented; adversarial review found blocking defects. ACs deliberately left unchecked.
+
+Commits: 0bda106 (Brief 1: RunnerStatusError on onStatus, both runners, pure classifier in packages/daemon/src/provider-fallback.ts), df528cc + 9c9da84 + fbe7d94 (Brief 2: profileFallbacks on sessions.create/resume, turn buffering, quota interception, nextFallbackEntry, activeProfileId + profileHistory).
+
+Full workspace suite verified by the orchestrator, not relayed: 1876 passed / 2 skipped, zero failures (baseline before this work was 1857/2). pnpm build clean across all 6 packages. packages/extension untouched.
+
+Brief 1 live probe evidence (real, executed): codex app-server with a deliberately invalid OPENROUTER_API_KEY. The retry-time `error` notification carries codexErrorInfo {responseStreamDisconnected: {httpStatusCode: 401}}, but by turn/completed that has collapsed to the bare string "other" and the status code is gone. CodexRunner therefore captures httpStatus off the earlier notification and carries it forward. This 401 case is the AC 5 live evidence: an auth failure classifies as 'other' and does not trigger fallback.
+
+NOT DONE - no live evidence exists for the quota/fallback path itself. Every quota scenario is synthetic, driven through a CapturingRunner against the shape the 401 probe established. A real quota-exhausted key has never been through this chain.
+
+### Blocking defects found by adversarial review (Opus), high severity, several corroborated by direct reading of server.ts:2519-2554
+
+1. The exhausted runner is never stopped on switch (server.ts:2521). It is removed from the runners map but stop()/interrupt() is never called. A failed result does not end the ClaudeSdkRunner consume loop, so the old query and its child process stay alive holding a closure keyed to the same session id. When the orphan later emits 'exited', server.ts:2420 deletes the NEW runner: the session silently detaches mid-turn and the next sessions.send throws "has no runner; resume first". Also interleaves stale deltas and double-counted spend, can re-enter handleQuotaFailure to burn another chain entry, and leaks one claude subprocess per switch.
+
+2. handleQuotaFailure is not serialized against itself. Invoked as void from the status closure (server.ts:2337) and awaits twice (:2509, :2542). The comment at :2549-2552 asserting it cannot overlap is false. Two close-together quota errors both read the same profileChainIndex, both push history, both attach: two live runners on one session id, buffered turn sent twice. No in-flight guard exists.
+
+3. The re-attach drops `fresh` (start options built at :2536-2541). sessions.create starts with fresh: true, which makes the SDK use sessionId: rather than resume:. The fallback always takes the resume: branch, so the headline AC 2 case - a brand-new session whose first turn 429s - resumes a substrate session that may never have been written, and lands in failFallback. The RPC test cannot catch this: CapturingRunner.start ignores fresh entirely.
+
+4. Replay uses this.runners.get(sessionId) and discards attach()'s return value (:2553-2554). attach() remaps profileChains/profileChainIndex/profileHistoryEntries on a Codex id change but not bufferedTurns, so the user's turn is silently dropped with no error and history lands under the pre-remap id.
+
+5. Quota classification is narrower than the providers this feature targets. QUOTA_HTTP_STATUSES is {429} only. OpenRouter answers an out-of-credit key with 402, so a spent OpenRouter key classifies as 'other' and never falls back - the primary real-world case AC 2 describes. QUOTA_ERROR_TYPES is an empty set, making the errorType branch at provider-fallback.ts:51 dead code, and errorType is the only structured field CodexRunner reliably populates at turn/completed. Codex quota detection is therefore not wired at all.
+
+Medium/low findings also recorded: bufferedTurns never cleared after a successful replay (stale turn can re-execute); profileChains holding plaintext secrets is not cleared by publishRemoved or stopRunnersUnder, so secrets outlive the run and the maps grow unbounded (nothing is persisted to disk or echoed over RPC - decorate exposes only profile.id, verified); a sessions.send arriving mid-switch is rejected and lost, or delivered out of order; AC 7's subagent designation is read from the profile default rather than the live selection, so the second hop translates from the wrong id; profileHistory is published by reference into the lastPublished cache.
+
+### AC verdict as of this note
+AC 1 met (no message-text path, directly or indirectly; errorCode comes from the SDK's closed SDKAssistantMessageError union). AC 4 met (profileChainIndex advances monotonically, recursion bounded by chain length). AC 5 met, with real RPC coverage and the live 401. AC 7 met apart from the second-hop drift. AC 2 met in the mocked path only - defects 1, 3, 4 make it unreliable against real runners. AC 3 partially met (records live in daemon memory only). AC 6 met as written, but the fake runner ignores fresh, never stops, and never remaps its session id, which is exactly why the tests pass while 1, 3 and 4 are live.
+
+All seven boxes left unchecked. Awaiting Alex's decision on fix scope; no fixes attempted.
 <!-- SECTION:NOTES:END -->
