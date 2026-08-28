@@ -194,6 +194,23 @@ const HISTORY_DEFAULT_LIMIT = 50;
 const WAITING_REFRESH_MS = 15_000;
 
 /**
+ * How long handleQuotaFailure waits for the superseded runner's stop() to
+ * resolve before proceeding with the switch anyway. ClaudeSdkRunner.stop()
+ * ends in `await this.consumeLoop`, which has no bound of its own and will
+ * not return while the underlying subprocess is wedged — a plausible
+ * neighbour of the quota failure that triggered this switch in the first
+ * place. Waiting unconditionally would leave quotaFailureInFlight set
+ * forever, which is worse than proceeding: every later sessions.send would
+ * take the queue branch and return {ok:true} into a map nothing will ever
+ * flush, so the session would accept input indefinitely and do nothing with
+ * it. Proceeding while stop() keeps draining in the background is safe
+ * because handleQuotaFailure bumps this session's runnerEpoch before any
+ * await runs, which has already made the old runner's callbacks dead to this
+ * session by the time this timeout could fire.
+ */
+const QUOTA_SWITCH_STOP_TIMEOUT_MS = 5_000;
+
+/**
  * Sessions whose last published record is remembered, so the waiting tick can
  * re-render an elapsed clause without going back to the store. Bounded because
  * a long-lived daemon publishes for a lot of sessions over its life; the tick
@@ -1859,6 +1876,12 @@ export class DaemonServer {
   private applyProfileChain(sessionId: string, chain: ProfileFallbackEntry[] | undefined): void {
     this.profileHistoryEntries.delete(sessionId);
     this.bufferedTurns.delete(sessionId);
+    // A queue left behind by a switch that failed on every terminal path
+    // (see describeUndeliveredSends) must not survive into this run: left
+    // alone, a later quota switch's flush would deliver a stale turn from
+    // the previous failed run and install it as bufferedTurns — a ghost
+    // turn from a dead run replayed on the next hop.
+    this.pendingSendsDuringSwitch.delete(sessionId);
     if (chain === undefined) {
       this.profileChains.delete(sessionId);
       this.profileChainIndex.delete(sessionId);
@@ -2504,6 +2527,17 @@ export class DaemonServer {
           this.runnerStatusSince.delete(activeSessionId);
           this.runnerFresh.delete(activeSessionId);
           this.dropPendingPermissions(activeSessionId);
+          // Ordinary exit only, not 'error': an error's whole point is to
+          // tell the user which profile it happened on (AC 3), so
+          // activeProfileId/profileHistory must survive it. A clean exit has
+          // no such reader left. profileChains holds each entry's plaintext
+          // secret, otherwise cleared only by
+          // publishRemoved/stopRunnersUnder/close(); a session whose runner
+          // simply exits (transcript stays on disk) would keep its chain and
+          // every secret in daemon memory until the daemon dies. Safe to drop
+          // here: sessions.resume already carries profileFallbacks, so a
+          // client reopening the session re-supplies the chain.
+          if (status === 'exited') this.clearFallbackChainState(activeSessionId);
         }
         void this.broadcastSessionStatus(activeSessionId, mapRunnerStatus(status));
         if (status === 'idle') {
@@ -2670,6 +2704,16 @@ export class DaemonServer {
     if (this.quotaFailureInFlight.has(sessionId)) return;
     this.quotaFailureInFlight.add(sessionId);
     try {
+      // Bump the epoch here, before any await below, rather than waiting for
+      // attach()'s own bump partway through this method. findSessionAnywhere
+      // and oldRunner.stop() below both yield, and through that whole window
+      // the superseded runner's closures would otherwise still pass
+      // isLive(): a stray running->idle from its consume loop while stop()
+      // drains (ClaudeSdkRunner fires both from the same loop) would delete
+      // bufferedTurns before the replay further down gets to use it, and the
+      // switch would complete silently with the user's turn gone.
+      const epoch = (this.runnerEpoch.get(sessionId) ?? 0) + 1;
+      this.runnerEpoch.set(sessionId, epoch);
       const reason = detail === undefined || detail.trim() === '' ? 'no detail reported' : detail;
       const state = this.runnerState.get(sessionId);
       const primaryModel = state?.model ?? current.profile.primaryModel;
@@ -2685,7 +2729,7 @@ export class DaemonServer {
         const exhausted =
           `provider fallback exhausted after ${chain.length} profile(s) in the chain, last on ` +
           `'${current.profile.id}': ${reason}`;
-        this.failFallback(sessionId, exhausted);
+        this.failFallback(sessionId, exhausted + this.describeUndeliveredSends(sessionId));
         return;
       }
 
@@ -2707,7 +2751,8 @@ export class DaemonServer {
       if (cwd === undefined || cwd === UNKNOWN_PROJECT_ROOT) {
         this.failFallback(
           sessionId,
-          `${switchDetail} (could not reattach: no known working directory)`,
+          `${switchDetail} (could not reattach: no known working directory)` +
+            this.describeUndeliveredSends(sessionId),
         );
         return;
       }
@@ -2731,7 +2776,19 @@ export class DaemonServer {
       this.runnerStatusSince.delete(sessionId);
       this.runnerFresh.delete(sessionId);
       this.dropPendingPermissions(sessionId);
-      if (oldRunner !== undefined) await oldRunner.stop().catch(() => undefined);
+      if (oldRunner !== undefined) {
+        // Bounded by QUOTA_SWITCH_STOP_TIMEOUT_MS (see its doc comment): a
+        // wedged subprocess must not be allowed to hold up the switch
+        // indefinitely. Safe to proceed regardless of which side of the race
+        // wins, because the epoch bump at the top of this method has already
+        // made this runner's own event callbacks dead to this session.
+        await Promise.race([
+          oldRunner.stop().catch(() => undefined),
+          new Promise<void>((resolveTimeout) => {
+            setTimeout(resolveTimeout, QUOTA_SWITCH_STOP_TIMEOUT_MS);
+          }),
+        ]);
+      }
 
       const resolvedNext = resolveProfile({
         harness: provider,
@@ -2753,7 +2810,11 @@ export class DaemonServer {
       try {
         attachedSessionId = await this.attach(sessionId, start, provider);
       } catch (attachError) {
-        this.failFallback(sessionId, `${switchDetail} (reattach failed: ${describeError(attachError)})`);
+        this.failFallback(
+          sessionId,
+          `${switchDetail} (reattach failed: ${describeError(attachError)})` +
+            this.describeUndeliveredSends(sessionId),
+        );
         return;
       }
 
@@ -2784,6 +2845,27 @@ export class DaemonServer {
     } finally {
       this.quotaFailureInFlight.delete(sessionId);
     }
+  }
+
+  /**
+   * Called on every terminal path out of handleQuotaFailure before the
+   * failure reason is handed to failFallback. sessions.send queues turns
+   * under pendingSendsDuringSwitch while a switch is in flight (see the
+   * queue branch in the RPC handler) and the caller of that RPC already
+   * received {ok:true} for them. If the switch then fails outright — chain
+   * exhausted, no known cwd, or reattach itself failing — nothing else ever
+   * flushes that queue: left alone it would sit there silently until a
+   * later switch wrongly replayed it (see applyProfileChain's own clear).
+   * Draining it here and folding an unambiguous count into the statusDetail
+   * is what makes the drop visible instead of silent; the RPC-level {ok:true}
+   * stands, since the send genuinely was accepted at the time it arrived.
+   */
+  private describeUndeliveredSends(sessionId: string): string {
+    const queued = this.pendingSendsDuringSwitch.get(sessionId);
+    if (queued === undefined || queued.length === 0) return '';
+    this.pendingSendsDuringSwitch.delete(sessionId);
+    const plural = queued.length === 1 ? '' : 's';
+    return ` (${queued.length} queued turn${plural} not delivered: switch failed before it could be sent)`;
   }
 
   /**
