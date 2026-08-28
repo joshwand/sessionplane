@@ -1177,4 +1177,76 @@ describe('provider fallback chain over RPC', () => {
     await waitForSwitchToSettle(server, session.sessionId);
     client.close();
   });
+
+  it('F9: no terminal status flap reaches the client during a quota switch', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const internals = server as any;
+    // broadcastSessionStatus reads the session back off disk before
+    // publishing (a real fs operation), and two calls in flight at once —
+    // the old runner's stray 'exited' and the new runner's own 'idle' — race
+    // each other and are not guaranteed to publish in call order. Wrapping
+    // it captures every invocation's own promise, so the test can await the
+    // server side of everything the switch triggers (flap included, were the
+    // bug present) without depending on which of the two wins that race.
+    const broadcasts: Promise<void>[] = [];
+    const originalBroadcast = internals.broadcastSessionStatus.bind(internals);
+    internals.broadcastSessionStatus = (sessionId: string, status: string): Promise<void> => {
+      const result = originalBroadcast(sessionId, status);
+      broadcasts.push(result);
+      return result;
+    };
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+    const broadcastsBeforeSwitch = broadcasts.length;
+    const notificationsBeforeSwitch = client.notifications.filter(
+      (n) => n.method === 'session.updated',
+    ).length;
+
+    // The old runner's own stop() (called from handleQuotaFailure) emits its
+    // usual 'exited', which — absent the epoch bump at the top of
+    // handleQuotaFailure — would broadcast a terminal 'done' status for the
+    // session mid-switch, immediately followed by the new runner's
+    // 'starting'. The epoch bump makes isLive() false for that closure by
+    // the time stop() resolves, so onStatus's own `if (!isLive()) return;`
+    // guard should suppress it before it ever reaches broadcastSessionStatus.
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+    const fallbackRunner = await nextRunnerStarted();
+    await waitForSwitchToSettle(server, session.sessionId);
+    await fallbackRunner.waitForSendCount(1);
+    // Every broadcastSessionStatus call the switch triggered has now fully
+    // run server-side, flap included if the bug were present.
+    const switchBroadcasts = broadcasts.slice(broadcastsBeforeSwitch);
+    await Promise.all(switchBroadcasts);
+    const expectedNotifications = notificationsBeforeSwitch + switchBroadcasts.length;
+
+    // The server is done publishing; wait for the client's socket to have
+    // actually delivered all of it. This is a real signal — the message
+    // count a moment ago proven to be the target — polled with real timer
+    // ticks (not microtasks) since delivery goes through the underlying
+    // socket, not just a promise chain; bounded so a genuine regression
+    // fails instead of hanging.
+    for (
+      let i = 0;
+      i < 40 &&
+      client.notifications.filter((n) => n.method === 'session.updated').length <
+        expectedNotifications;
+      i++
+    ) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    }
+
+    const statuses = client.notifications
+      .filter((n) => n.method === 'session.updated')
+      .map((n) => (n.params['session'] as Record<string, unknown>)['status']);
+    expect(statuses).not.toContain('done');
+
+    client.close();
+  });
 });
