@@ -26,6 +26,7 @@ import type {
 
 const PRIMARY_SECRET = 'sk-primary-secret';
 const FALLBACK_SECRET = 'sk-fallback-secret';
+const SECOND_FALLBACK_SECRET = 'sk-second-fallback-secret';
 const UNUSABLE_SECRET = 'sk-unusable-secret';
 
 function profile(overrides: Partial<ProviderProfile> & { id: string }): ProviderProfile {
@@ -43,6 +44,7 @@ function profile(overrides: Partial<ProviderProfile> & { id: string }): Provider
 
 const PRIMARY = profile({ id: 'primary' });
 const FALLBACK = profile({ id: 'fallback' });
+const SECOND_FALLBACK = profile({ id: 'second-fallback' });
 // No canonical overlap with PRIMARY at all, so translateModelId always fails
 // for it: nextFallbackEntry must skip straight past it.
 const UNUSABLE = profile({
@@ -52,17 +54,25 @@ const UNUSABLE = profile({
   subagentModel: 'unusable/model',
 });
 
-/** Runner that records what it started with and what it was sent, and lets a test drive its status. */
+/**
+ * Runner that records what it started with and what it was sent, and lets a
+ * test drive its status. `remapSessionId` reproduces what Codex does: start()
+ * returns a different session id than it was asked to launch under, and
+ * attach() must remap its own bookkeeping (and the caller's) accordingly.
+ */
 class CapturingRunner implements Runner {
   readonly kind = 'capturing';
   status: RunnerStatus = 'idle';
   startedWith: RunnerStartOptions | undefined;
   sent: { text: string; attachments?: readonly unknown[] }[] = [];
+  stopped = false;
+  remapSessionId: string | undefined;
   constructor(readonly events: RunnerEvents) {}
 
-  async start(options: RunnerStartOptions): Promise<void> {
+  async start(options: RunnerStartOptions): Promise<string | void> {
     this.startedWith = options;
     this.events.onStatus('idle');
+    if (this.remapSessionId !== undefined) return this.remapSessionId;
   }
   send(text: string, attachments?: readonly unknown[]): void {
     this.sent.push(attachments === undefined ? { text } : { text, attachments });
@@ -73,6 +83,7 @@ class CapturingRunner implements Runner {
     return false;
   }
   async stop(): Promise<void> {
+    this.stopped = true;
     this.events.onStatus('exited');
   }
 
@@ -276,6 +287,115 @@ describe('provider fallback chain over RPC', () => {
       expect(raw).not.toContain(PRIMARY_SECRET);
       expect(raw).not.toContain(FALLBACK_SECRET);
     }
+
+    client.close();
+  });
+
+  it('stops the exhausted runner on switch, and a late exited from it does not detach the session', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+    await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+    expect(runners).toHaveLength(2);
+    expect(runners[0]?.stopped).toBe(true);
+
+    // Simulate the exhausted runner's own consume loop finishing on its own
+    // schedule, after the switch has already moved the session onto the
+    // fallback runner. A late event from a superseded runner must not be
+    // able to detach the session that has moved on.
+    runners[0]?.events.onStatus('exited');
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'still there?' });
+    expect(runners[1]?.sent).toEqual([{ text: 'hello there' }, { text: 'still there?' }]);
+
+    client.close();
+  });
+
+  it("a fresh session's first-turn quota error re-attaches with fresh preserved, not as a resume", async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+    expect(runners[0]?.startedWith?.fresh).toBe(true);
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+    await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+
+    expect(runners).toHaveLength(2);
+    expect(runners[1]?.startedWith?.fresh).toBe(true);
+
+    client.close();
+  });
+
+  it('two near-simultaneous quota errors produce exactly one switch and one replay', async () => {
+    // A three-entry chain: with only one fallback available, the second of
+    // two racing quota errors would see profileChainIndex already advanced
+    // past the last entry and take the (equally wrong, but differently
+    // shaped) exhausted path instead of a second attach — that would hide
+    // the missing guard rather than exercise it. A second fallback entry
+    // gives the unguarded race somewhere real to advance to.
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [
+        { profile: FALLBACK, profileSecret: FALLBACK_SECRET },
+        { profile: SECOND_FALLBACK, profileSecret: SECOND_FALLBACK_SECRET },
+      ],
+    });
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+    // Both fire from the same runner's status callback before either of the
+    // resulting handleQuotaFailure calls has a chance to progress past its
+    // in-flight guard.
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+
+    const updated = await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+    expect(runners).toHaveLength(2); // exactly one switch, not two
+
+    const history = updated['profileHistory'] as { profileId: string }[];
+    expect(history).toHaveLength(1);
+    expect(runners[1]?.sent).toEqual([{ text: 'hello there' }]); // replayed exactly once
+
+    client.close();
+  });
+
+  it('a switch across an id remap still delivers the buffered turn', async () => {
+    server.runnerFactory = (events) => {
+      const runner = new CapturingRunner(events);
+      // The runner created for the fallback attach (the second one) mints
+      // its own session id on start, the way Codex does.
+      if (runners.length === 1) runner.remapSessionId = 'fallback-thread-9';
+      runners.push(runner);
+      return runner;
+    };
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+    await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+
+    expect(runners).toHaveLength(2);
+    expect(runners[1]?.sent).toEqual([{ text: 'hello there' }]);
 
     client.close();
   });
