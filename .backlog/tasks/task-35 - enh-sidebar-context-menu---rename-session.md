@@ -4,8 +4,10 @@ title: 'enh: sidebar context menu - rename session'
 status: To Do
 assignee: []
 created_date: '2026-08-26 19:57'
-updated_date: '2026-08-26 19:57'
-labels: []
+updated_date: '2026-08-28 00:35'
+labels:
+  - sidebar
+  - ux
 dependencies: []
 ---
 
