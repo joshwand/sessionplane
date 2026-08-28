@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-08-28 06:04'
+updated_date: '2026-08-28 06:49'
 labels: []
 dependencies:
   - TASK-31.2
@@ -126,4 +126,20 @@ Would NOT catch: F1 (no test emits a stray status from the old runner in the det
 AC1 met. AC2 met in code with F1 as a live lost-turn risk, and still never exercised by a real quota run. AC3 partially met: activeProfileId and profileHistory exist and are published but live in daemon memory only and vanish on restart; the switched-FROM profile appears only in prose statusDetail, not as a structured field. AC4 met, marred by F3. AC5 met, with an RPC test and the live 401 probe. AC6 met as written; the fake runner now honours fresh, records stop(), and can remap its id, closing the gap that hid round 1's defects. AC7 met including the second-hop case.
 
 Still no live evidence for the quota path itself. The only live probe remains the 401 auth failure from Brief 1. Accepted gaps unchanged: no backoff (TASK-32), Codex QUOTA_ERROR_TYPES empty for want of an observed real quota shape, OpenRouter 429 treated as quota though documented as transient rate-limiting (worth revisiting with TASK-32).
+
+## Round 3: F1-F5 fixed and regression-tested (2026-08-27)
+
+Commits: 80d62d1 (fix, packages/daemon/src/server.ts), c7aa889 (test, packages/daemon/test/provider-fallback-rpc.test.ts).
+
+F1: runnerEpoch now bumped at the top of handleQuotaFailure, before any await, closing the detach-window hole.
+F2: oldRunner.stop() bounded by new QUOTA_SWITCH_STOP_TIMEOUT_MS (5s); switch proceeds regardless once F1's epoch bump makes a late stop() safe.
+F3: pendingSendsDuringSwitch drained on all three terminal paths (chain exhausted, no known cwd, reattach failed) via a new describeUndeliveredSends() helper; statusDetail gets an explicit "(N queued turn(s) not delivered: switch failed before it could be sent)" clause. RPC-level {ok:true} unchanged.
+F4: applyProfileChain now also clears pendingSendsDuringSwitch.
+F5 (Alex's decision, implemented as specified): clearFallbackChainState now runs on ordinary runner exit ('exited' status only, not 'error', so a non-quota error's statusDetail can still name the profile it happened on — this scoping was needed to keep the existing "does not fall back on a non-quota error" test passing).
+
+Tests: one regression test per defect (F1-F5) added to provider-fallback-rpc.test.ts, extending CapturingRunner with strayDuringStop, hangOnStop, and failStartAfterGate. All five confirmed FAILING against pre-fix code (HEAD 38b6e4c's server.ts swapped in temporarily) and passing after — F1 lost the buffered turn, F2 timed out at 5s, F3/F4 both read true where false expected, F5 read true where false expected. Full failure output captured during the session.
+
+Daemon suite: 497 passed / 2 skipped (baseline 492/2 + 5 new tests), full workspace suite not run by this agent per its brief (orchestrator's job).
+
+NOT in this round's scope, still open from the prior review: F6 (epoch ABA via a process-global counter), F7 (stopRunnersUnder races a switch's cwd), F8 (interrupt/stopTask still throw NotAttached mid-switch), F9 (cosmetic exited/starting status flap). AC boxes left unchecked; no live quota-path evidence still exists (only the Brief-1 401 auth probe).
 <!-- SECTION:NOTES:END -->
