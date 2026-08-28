@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 
 import * as vscode from 'vscode';
 
-import type { Attachment, ChainSummary, ChatItem, Session } from '@vsagent/protocol';
+import type { Attachment, ChainSummary, ChatItem, ProviderProfile, Session } from '@vsagent/protocol';
 import { FILE_SEARCH_LIMIT, RpcErrorCodes } from '@vsagent/protocol';
 
 import { DaemonRpcError, type DaemonClient } from './daemon-client.js';
@@ -19,11 +19,7 @@ import {
 } from './editor-selection.js';
 import { openFileHistoryDiff } from './file-history-diff.js';
 import { presentPermissionNotification } from './permission-notification.js';
-import {
-  sendFailureMessage,
-  stopTaskFailureMessage,
-  subagentTranscriptFailureMessage,
-} from './task-errors.js';
+import { sendFailureMessage, stopTaskFailureMessage, subagentTranscriptFailureMessage } from './task-errors.js';
 import { webviewHtml } from './webview-html.js';
 
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
@@ -69,7 +65,10 @@ export function panelTitle(title: string | undefined): string {
   if (collapsed === '') return DEFAULT_PANEL_TITLE;
   const characters = [...collapsed];
   if (characters.length <= MAX_PANEL_TITLE_LENGTH) return collapsed;
-  const kept = characters.slice(0, MAX_PANEL_TITLE_LENGTH - 1).join('').trimEnd();
+  const kept = characters
+    .slice(0, MAX_PANEL_TITLE_LENGTH - 1)
+    .join('')
+    .trimEnd();
   return `${kept}${TITLE_ELLIPSIS}`;
 }
 
@@ -117,6 +116,12 @@ export interface JumpTarget {
   cursor: string;
 }
 
+/** Profile launch context is client-owned because the daemon deliberately does not persist secrets. */
+export interface SessionProfileAccess {
+  resolve(sessionId: string): Promise<{ profile: ProviderProfile; profileSecret?: string } | undefined>;
+  copy?(sourceSessionId: string, targetSessionId: string): Promise<void> | void;
+}
+
 export class ChatPanels {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   private readonly resumed = new Set<string>();
@@ -151,20 +156,16 @@ export class ChatPanels {
    * composer's capture control is disabled when there is nothing to capture,
    * which only works if every panel hears about the change.
    */
-  private readonly editorStateSubscription = this.editors.onDidChange(() =>
-    this.broadcastEditorState(),
-  );
+  private readonly editorStateSubscription = this.editors.onDidChange(() => this.broadcastEditorState());
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly client: DaemonClient,
     private readonly log: (message: string) => void,
+    private readonly sessionProfiles?: SessionProfileAccess,
   ) {}
 
-  routeEvent(
-    method: 'chat.append' | 'chat.replace',
-    params: { sessionId: string; item: ChatItem },
-  ): void {
+  routeEvent(method: 'chat.append' | 'chat.replace', params: { sessionId: string; item: ChatItem }): void {
     const panel = this.panels.get(params.sessionId);
     if (panel === undefined) return;
     void panel.webview.postMessage({
@@ -183,12 +184,7 @@ export class ChatPanels {
     });
   }
 
-  routePermissionRequest(request: {
-    sessionId: string;
-    requestId: string;
-    toolName: string;
-    input: unknown;
-  }): void {
+  routePermissionRequest(request: { sessionId: string; requestId: string; toolName: string; input: unknown }): void {
     const panel = this.panels.get(request.sessionId);
     if (panel !== undefined) {
       void panel.webview.postMessage({
@@ -222,7 +218,10 @@ export class ChatPanels {
   routePermissionResolved(params: { sessionId: string; requestId: string }): void {
     const panel = this.panels.get(params.sessionId);
     if (panel === undefined) return;
-    void panel.webview.postMessage({ type: 'permissionResolved', requestId: params.requestId });
+    void panel.webview.postMessage({
+      type: 'permissionResolved',
+      requestId: params.requestId,
+    });
   }
 
   routeSessionUpdate(session: Session): void {
@@ -261,6 +260,17 @@ export class ChatPanels {
   /** Fetch and post the model list; best-effort, tracks empty results for retry. */
   private async postModels(sessionId: string, panel: vscode.WebviewPanel): Promise<void> {
     try {
+      const launch = await this.sessionProfiles?.resolve(sessionId);
+      if (launch !== undefined) {
+        const models = launch.profile.catalog.map((entry) => ({
+          value: entry.id,
+          displayName: entry.displayName ?? entry.id,
+          description: entry.canonical,
+        }));
+        void panel.webview.postMessage({ type: 'models', models });
+        this.emptyModelLists.delete(sessionId);
+        return;
+      }
       const { models } = await this.client.call('models.list', { sessionId });
       void panel.webview.postMessage({ type: 'models', models });
       if (models.length === 0) this.emptyModelLists.add(sessionId);
@@ -280,7 +290,12 @@ export class ChatPanels {
       const { cwd, entries, overrides } = await this.client.call('sessions.settings', {
         sessionId,
       });
-      void panel.webview.postMessage({ type: 'settings', cwd, entries, overrides });
+      void panel.webview.postMessage({
+        type: 'settings',
+        cwd,
+        entries,
+        overrides,
+      });
     } catch (error) {
       if (error instanceof DaemonRpcError && error.code === RpcErrorCodes.MethodNotFound) {
         this.log(`sessions.settings unsupported by this daemon (restart it to pick up new code)`);
@@ -321,16 +336,11 @@ export class ChatPanels {
       return;
     }
 
-    const panel = vscode.window.createWebviewPanel(
-      'vsagent.chat',
-      DEFAULT_PANEL_TITLE,
-      vscode.ViewColumn.Active,
-      {
-        enableScripts: true,
-        retainContextWhenHidden: true,
-        localResourceRoots: [vscode.Uri.file(this.context.asAbsolutePath('dist'))],
-      },
-    );
+    const panel = vscode.window.createWebviewPanel('vsagent.chat', DEFAULT_PANEL_TITLE, vscode.ViewColumn.Active, {
+      enableScripts: true,
+      retainContextWhenHidden: true,
+      localResourceRoots: [vscode.Uri.file(this.context.asAbsolutePath('dist'))],
+    });
     this.panels.set(sessionId, panel);
     this.lastFocusedSessionId = sessionId;
     panel.onDidChangeViewState(() => {
@@ -372,7 +382,11 @@ export class ChatPanels {
       this.pendingJumps.set(sessionId, jump);
       return;
     }
-    void panel.webview.postMessage({ type: 'jumpTo', uuid: jump.uuid, cursor: jump.cursor });
+    void panel.webview.postMessage({
+      type: 'jumpTo',
+      uuid: jump.uuid,
+      cursor: jump.cursor,
+    });
   }
 
   /**
@@ -397,11 +411,7 @@ export class ChatPanels {
     void panel.webview.postMessage({ type: 'showSubagent', ...view });
   }
 
-  private async onViewMessage(
-    sessionId: string,
-    panel: vscode.WebviewPanel,
-    message: ViewMessage,
-  ): Promise<void> {
+  private async onViewMessage(sessionId: string, panel: vscode.WebviewPanel, message: ViewMessage): Promise<void> {
     switch (message.type) {
       case 'ready': {
         this.readyPanels.add(sessionId);
@@ -438,7 +448,11 @@ export class ChatPanels {
           behavior: 'allow' | 'deny';
           updatedInput?: unknown;
           message?: string;
-        } = { sessionId, requestId: message.requestId, behavior: message.behavior };
+        } = {
+          sessionId,
+          requestId: message.requestId,
+          behavior: message.behavior,
+        };
         if (message.updatedInput !== undefined) params.updatedInput = message.updatedInput;
         if (message.message !== undefined) params.message = message.message;
         await this.client
@@ -476,8 +490,14 @@ export class ChatPanels {
       case 'setPermissionMode':
         try {
           await this.ensureResumed(sessionId);
-          await this.client.call('sessions.setPermissionMode', { sessionId, mode: message.mode });
-          void panel.webview.postMessage({ type: 'permissionMode', mode: message.mode });
+          await this.client.call('sessions.setPermissionMode', {
+            sessionId,
+            mode: message.mode,
+          });
+          void panel.webview.postMessage({
+            type: 'permissionMode',
+            mode: message.mode,
+          });
         } catch (error) {
           this.log(`set permission mode failed for ${sessionId}: ${String(error)}`);
           void panel.webview.postMessage({
@@ -492,7 +512,10 @@ export class ChatPanels {
       case 'setModel':
         try {
           await this.ensureResumed(sessionId);
-          await this.client.call('sessions.setModel', { sessionId, model: message.model });
+          await this.client.call('sessions.setModel', {
+            sessionId,
+            model: message.model,
+          });
         } catch (error) {
           this.log(`set model failed for ${sessionId}: ${String(error)}`);
           void panel.webview.postMessage({
@@ -506,7 +529,8 @@ export class ChatPanels {
 
   private async ensureResumed(sessionId: string): Promise<void> {
     if (this.resumed.has(sessionId)) return;
-    await this.client.call('sessions.resume', { sessionId });
+    const launch = await this.sessionProfiles?.resolve(sessionId);
+    await this.client.call('sessions.resume', { sessionId, ...launch });
     this.resumed.add(sessionId);
   }
 
@@ -522,7 +546,9 @@ export class ChatPanels {
 
   private async subscribe(sessionId: string, panel: vscode.WebviewPanel): Promise<void> {
     try {
-      const snapshot = await this.client.call('sessions.subscribe', { sessionId });
+      const snapshot = await this.client.call('sessions.subscribe', {
+        sessionId,
+      });
       if (!this.stillOpen(sessionId, panel)) return;
       this.setPanelTitle(panel, snapshot.session.title);
       const snapshotMessage: {
@@ -530,7 +556,11 @@ export class ChatPanels {
         session: Session;
         items: ChatItem[];
         earlier?: { cursor: string };
-      } = { type: 'snapshot', session: snapshot.session, items: snapshot.items };
+      } = {
+        type: 'snapshot',
+        session: snapshot.session,
+        items: snapshot.items,
+      };
       if (snapshot.earlier !== undefined) snapshotMessage.earlier = snapshot.earlier;
       void panel.webview.postMessage(snapshotMessage);
       const commands = await this.client.call('commands.list', {
@@ -555,13 +585,13 @@ export class ChatPanels {
    * that degrades to an empty page with no further cursor. Other failures
    * return the same cursor so the button stays usable for a retry.
    */
-  private async loadEarlier(
-    sessionId: string,
-    panel: vscode.WebviewPanel,
-    cursor: string,
-  ): Promise<void> {
+  private async loadEarlier(sessionId: string, panel: vscode.WebviewPanel, cursor: string): Promise<void> {
     const post = (items: ChatItem[], earlier?: { cursor: string }): void => {
-      const message: { type: 'earlier'; items: ChatItem[]; earlier?: { cursor: string } } = {
+      const message: {
+        type: 'earlier';
+        items: ChatItem[];
+        earlier?: { cursor: string };
+      } = {
         type: 'earlier',
         items,
       };
@@ -569,7 +599,10 @@ export class ChatPanels {
       void panel.webview.postMessage(message);
     };
     try {
-      const result = await this.client.call('sessions.loadEarlier', { sessionId, cursor });
+      const result = await this.client.call('sessions.loadEarlier', {
+        sessionId,
+        cursor,
+      });
       post(result.items, result.earlier);
     } catch (error) {
       if (error instanceof DaemonRpcError && error.code === RpcErrorCodes.MethodNotFound) {
@@ -645,11 +678,7 @@ export class ChatPanels {
    * refusal is posted back, because that is the case where the row would
    * otherwise sit on a disabled Cancel waiting for a change that never comes.
    */
-  private async stopTask(
-    sessionId: string,
-    panel: vscode.WebviewPanel,
-    taskId: string,
-  ): Promise<void> {
+  private async stopTask(sessionId: string, panel: vscode.WebviewPanel, taskId: string): Promise<void> {
     try {
       await this.client.call('sessions.stopTask', { sessionId, taskId });
     } catch (error) {
@@ -680,7 +709,11 @@ export class ChatPanels {
   ): Promise<void> {
     try {
       await this.ensureResumed(sessionId);
-      const params: { sessionId: string; text: string; attachments?: Attachment[] } = {
+      const params: {
+        sessionId: string;
+        text: string;
+        attachments?: Attachment[];
+      } = {
         sessionId,
         text,
       };
@@ -698,7 +731,10 @@ export class ChatPanels {
     } catch (error) {
       this.resumed.delete(sessionId);
       this.log(`send failed for ${sessionId}: ${String(error)}`);
-      void panel.webview.postMessage({ type: 'sendFailed', message: sendFailureMessage(error) });
+      void panel.webview.postMessage({
+        type: 'sendFailed',
+        message: sendFailureMessage(error),
+      });
     }
   }
 
@@ -708,13 +744,22 @@ export class ChatPanels {
    * tree; here the fork just opens in its own panel, leaving the source
    * session untouched.
    */
-  private async forkFrom(
-    sessionId: string,
-    panel: vscode.WebviewPanel,
-    atUuid: string,
-  ): Promise<void> {
+  private async forkFrom(sessionId: string, panel: vscode.WebviewPanel, atUuid: string): Promise<void> {
     try {
-      const { session } = await this.client.call('sessions.fork', { sessionId, atUuid });
+      const { session } = await this.client.call('sessions.fork', {
+        sessionId,
+        atUuid,
+      });
+      // A failed profile copy must not kill the fork itself; the new session
+      // stays usable, just launched from local CLI authentication.
+      try {
+        await this.sessionProfiles?.copy?.(sessionId, session.sessionId);
+      } catch (copyError) {
+        this.log(`profile copy failed for fork ${session.sessionId}: ${String(copyError)}`);
+        void vscode.window.showWarningMessage(
+          `vsagent: could not carry the provider profile onto the forked session. It will use local CLI authentication.`,
+        );
+      }
       await this.open(session.sessionId);
     } catch (error) {
       this.log(`fork failed for ${sessionId} at ${atUuid}: ${String(error)}`);
@@ -734,13 +779,12 @@ export class ChatPanels {
    * this window has open. Paths come back relative to that cwd, which is the
    * form the inserted mention has to take for the agent to resolve it.
    */
-  private async queryFiles(
-    sessionId: string,
-    panel: vscode.WebviewPanel,
-    query: string,
-  ): Promise<void> {
+  private async queryFiles(sessionId: string, panel: vscode.WebviewPanel, query: string): Promise<void> {
     try {
-      const result = await this.client.call('files.search', { sessionId, query });
+      const result = await this.client.call('files.search', {
+        sessionId,
+        query,
+      });
       void panel.webview.postMessage({
         type: 'fileSuggestions',
         query,
@@ -779,7 +823,10 @@ export class ChatPanels {
    */
   /** Tell one panel whether a capture would find an editor. */
   private postEditorState(panel: vscode.WebviewPanel): void {
-    void panel.webview.postMessage({ type: 'editorState', hasEditor: this.editors.hasEditor() });
+    void panel.webview.postMessage({
+      type: 'editorState',
+      hasEditor: this.editors.hasEditor(),
+    });
   }
 
   /** Same, for every open panel, when the active editor or a document changed. */
@@ -867,11 +914,7 @@ export class ChatPanels {
     });
   }
 
-  private async openDiff(
-    sessionId: string,
-    path: string,
-    timestamp: string | undefined,
-  ): Promise<void> {
+  private async openDiff(sessionId: string, path: string, timestamp: string | undefined): Promise<void> {
     try {
       const opened = await openFileHistoryDiff(this.client, sessionId, path, timestamp);
       if (!opened) {
@@ -888,7 +931,9 @@ export class ChatPanels {
   private async openFile(path: string, line?: number): Promise<void> {
     try {
       const doc = await vscode.workspace.openTextDocument(path);
-      const editor = await vscode.window.showTextDocument(doc, { preview: true });
+      const editor = await vscode.window.showTextDocument(doc, {
+        preview: true,
+      });
       if (line !== undefined) {
         const position = new vscode.Position(Math.max(0, line - 1), 0);
         editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);

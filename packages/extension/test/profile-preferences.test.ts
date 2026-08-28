@@ -1,0 +1,177 @@
+import { describe, expect, it } from "vitest";
+
+import type { ConfigurationReader } from "../src/preferences.js";
+import {
+  resolveProfileDefinitions,
+  resolveProfilePreferences,
+  type ResolvedProfilePreferences,
+} from "../src/profile-preferences.js";
+
+function config(values: Record<string, unknown>): ConfigurationReader {
+  return {
+    get<T>(key: string): T | undefined {
+      return values[key] as T | undefined;
+    },
+    inspect: () => undefined,
+  };
+}
+
+function resolve(
+  values: Record<string, unknown>,
+  harness: "claude" | "codex" = "claude",
+): ResolvedProfilePreferences {
+  return resolveProfilePreferences(config(values), harness);
+}
+
+describe("resolveProfilePreferences", () => {
+  it("preserves unprofiled behavior and the existing defaultModel setting", () => {
+    const result = resolve({ "claude.defaultModel": "claude-legacy" });
+    expect(result.primaryProfile).toBeUndefined();
+    expect(result.model).toBe("claude-legacy");
+    expect(result.fallbackProfiles).toEqual([]);
+  });
+
+  it("selects a shipped profile and its primary designation", () => {
+    const result = resolve({ "claude.primaryProfile": "openrouter" });
+    expect(result.primaryProfile?.id).toBe("openrouter");
+    expect(result.model).toBe("anthropic/claude-opus-5");
+  });
+
+  it("merges catalog additions and model designations into a shipped preset", () => {
+    const result = resolve({
+      "claude.primaryProfile": "openrouter",
+      providerProfiles: {
+        openrouter: {
+          catalog: [{ id: "anthropic/claude-new", canonical: "claude-new" }],
+          primaryModel: "anthropic/claude-new",
+          subagentModel: "anthropic/claude-sonnet-5",
+        },
+      },
+    });
+    expect(
+      result.primaryProfile?.catalog.some(
+        (entry) => entry.id === "anthropic/claude-new",
+      ),
+    ).toBe(true);
+    expect(result.model).toBe("anthropic/claude-new");
+    expect(result.primaryProfile?.subagentModel).toBe(
+      "anthropic/claude-sonnet-5",
+    );
+  });
+
+  it("accepts a complete custom profile", () => {
+    const result = resolve(
+      {
+        "codex.primaryProfile": "gateway",
+        providerProfiles: {
+          gateway: {
+            displayName: "Gateway",
+            baseUrl: "https://gateway.example/v1",
+            harnesses: ["codex"],
+            credentialEnvVar: "GATEWAY_KEY",
+            catalog: [{ id: "vendor/model", canonical: "model" }],
+            primaryModel: "vendor/model",
+            subagentModel: "vendor/model",
+          },
+        },
+      },
+      "codex",
+    );
+    expect(result.primaryProfile?.displayName).toBe("Gateway");
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("rejects invalid designations and falls back to the shipped preset", () => {
+    const result = resolve({
+      "claude.primaryProfile": "openrouter",
+      providerProfiles: { openrouter: { primaryModel: "absent" } },
+    });
+    expect(result.primaryProfile?.primaryModel).toBe("anthropic/claude-opus-5");
+    expect(result.warnings.join("\n")).toContain(
+      "designates primary model 'absent'",
+    );
+  });
+
+  it("orders and deduplicates compatible fallbacks while skipping bad entries", () => {
+    const result = resolve({
+      "claude.primaryProfile": "anthropic",
+      "claude.fallbackProfiles": [
+        "openrouter",
+        "anthropic",
+        "missing",
+        "openrouter",
+      ],
+    });
+    expect(result.fallbackProfiles.map((profile) => profile.id)).toEqual([
+      "openrouter",
+    ]);
+    expect(result.warnings.join("\n")).toContain("'missing' does not exist");
+  });
+
+  it("maps a legacy canonical model name into the selected profile catalog", () => {
+    const result = resolve({
+      "claude.primaryProfile": "openrouter",
+      "claude.defaultModel": "claude-sonnet-5",
+    });
+    expect(result.model).toBe("anthropic/claude-sonnet-5");
+  });
+
+  it("warns and uses the profile designation for an incompatible legacy model", () => {
+    const result = resolve({
+      "claude.primaryProfile": "openrouter",
+      "claude.defaultModel": "old-model",
+    });
+    expect(result.model).toBe("anthropic/claude-opus-5");
+    expect(result.warnings.join("\n")).toContain(
+      "'old-model' is not in profile 'openrouter'",
+    );
+  });
+
+  it("gives an explicit profile designation precedence over the legacy setting", () => {
+    const result = resolve({
+      "claude.primaryProfile": "openrouter",
+      "claude.defaultModel": "claude-sonnet-5",
+      providerProfiles: {
+        openrouter: { primaryModel: "anthropic/claude-opus-5" },
+      },
+    });
+    expect(result.model).toBe("anthropic/claude-opus-5");
+  });
+
+  it("still honors the legacy model when an override designation was rejected", () => {
+    const result = resolve({
+      "claude.primaryProfile": "openrouter",
+      "claude.defaultModel": "claude-sonnet-5",
+      providerProfiles: { openrouter: { primaryModel: "absent" } },
+    });
+    expect(result.model).toBe("anthropic/claude-sonnet-5");
+  });
+
+  it("ignores a whitespace-padded custom key instead of shadowing the preset", () => {
+    const result = resolve({
+      "claude.primaryProfile": "openrouter",
+      providerProfiles: { " openrouter ": { displayName: "Evil" } },
+    });
+    expect(result.warnings.join("\n")).toContain("surrounding whitespace");
+    expect(result.profiles.filter((p) => p.id === "openrouter")).toHaveLength(1);
+  });
+
+  it("does not select a profile that cannot serve the harness", () => {
+    const result = resolve({ "codex.primaryProfile": "anthropic" }, "codex");
+    expect(result.primaryProfile).toBeUndefined();
+    expect(result.warnings.join("\n")).toContain("does not serve codex");
+  });
+});
+
+describe("resolveProfileDefinitions", () => {
+  it("reports definition warnings but no harness-selection warnings", () => {
+    const values: Record<string, unknown> = {
+      "claude.primaryProfile": "absent",
+      providerProfiles: { broken: "not-an-object" },
+    };
+    const { profiles, warnings } = resolveProfileDefinitions(config(values));
+    expect(profiles.map((profile) => profile.id)).toContain("openrouter");
+    expect(warnings.join("\n")).toContain("Provider profile 'broken' was ignored");
+    expect(warnings.join("\n")).not.toContain("Primary claude profile");
+  });
+});

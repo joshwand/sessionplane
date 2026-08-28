@@ -54,6 +54,18 @@
         "title": "vsagent: Recent Activity..."
       },
       {
+        "command": "vsagent.setProviderApiKey",
+        "title": "vsagent: Set Provider API Key..."
+      },
+      {
+        "command": "vsagent.clearProviderApiKey",
+        "title": "vsagent: Clear Provider API Key..."
+      },
+      {
+        "command": "vsagent.showProviderCredentialSource",
+        "title": "vsagent: Show Provider Credential Source..."
+      },
+      {
         "command": "vsagent.attachSelection",
         "title": "vsagent: Attach Editor Selection to Chat"
       },
@@ -296,6 +308,106 @@
           "default": "",
           "scope": "resource",
           "markdownDescription": "Model a new Codex session starts on, for example `gpt-5-codex`. Leave empty to use whatever the Codex CLI picks by default. This only seeds a new session; the model picker in an existing session still overrides it.\n\nA workspace or folder value only applies when the session's working directory sits inside a folder open in this window. VS Code resolves a folder scope by matching against the folders currently open, and vsagent never reads a `.vscode/settings.json` off disk on its own account, so a session started in a repository that is not open falls back to your user setting."
+        },
+        "vsagent.claude.primaryProfile": {
+          "type": "string",
+          "examples": ["openrouter", "anthropic", "zai"],
+          "default": "",
+          "scope": "window",
+          "markdownDescription": "Provider profile id used for new Claude sessions. Shipped ids are `openrouter`, `anthropic`, and `zai`; custom ids come from `vsagent.providerProfiles`. Leave empty to keep using the Claude CLI's existing authentication."
+        },
+        "vsagent.claude.fallbackProfiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "default": [],
+          "scope": "window",
+          "markdownDescription": "Ordered provider profiles tried after the primary profile is quota-exhausted. Automatic switching is delivered by TASK-31.4."
+        },
+        "vsagent.codex.primaryProfile": {
+          "type": "string",
+          "examples": ["openrouter", "zai"],
+          "default": "",
+          "scope": "window",
+          "markdownDescription": "Provider profile id used for new Codex sessions. Shipped ids are `openrouter` and `zai`; custom ids come from `vsagent.providerProfiles`. Leave empty to keep using the Codex CLI's existing authentication."
+        },
+        "vsagent.codex.fallbackProfiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "default": [],
+          "scope": "window",
+          "markdownDescription": "Ordered provider profiles tried after the primary profile is quota-exhausted. Automatic switching is delivered by TASK-31.4."
+        },
+        "vsagent.providerProfiles": {
+          "type": "object",
+          "default": {},
+          "scope": "window",
+          "markdownDescription": "Provider profiles keyed by id. Shipped profiles may override `catalog`, `primaryModel`, or `subagentModel`; custom profiles also provide `displayName`, `baseUrl`, `harnesses`, and `credentialEnvVar`. API keys never belong here—use the provider API key commands, which store them in VS Code SecretStorage.",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "displayName": {
+                "type": "string"
+              },
+              "baseUrl": {
+                "type": "string"
+              },
+              "harnessBaseUrl": {
+                "type": "object"
+              },
+              "harnesses": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "claude",
+                    "codex"
+                  ]
+                },
+                "uniqueItems": true
+              },
+              "credentialEnvVar": {
+                "type": "string"
+              },
+              "anthropicCredentialVar": {
+                "enum": [
+                  "ANTHROPIC_API_KEY",
+                  "ANTHROPIC_AUTH_TOKEN"
+                ]
+              },
+              "catalog": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "canonical"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "canonical": {
+                      "type": "string"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "primaryModel": {
+                "type": "string"
+              },
+              "subagentModel": {
+                "type": "string"
+              }
+            }
+          }
         },
         "vsagent.defaultPermissionMode": {
           "type": "string",

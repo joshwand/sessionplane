@@ -1,0 +1,400 @@
+// Provider-profile settings are deliberately resolved outside extension.ts so
+// malformed values in settings.json can be handled and tested as plain data.
+
+import {
+  PROVIDER_PRESETS,
+  modelIdFor,
+  validateProfile,
+  withCatalogOverrides,
+  type AgentProvider,
+  type ModelCatalogEntry,
+  type ProviderProfile,
+} from "@vsagent/protocol";
+
+import {
+  DEFAULT_MODEL_KEYS,
+  resolveDefaultModel,
+  type ConfigurationReader,
+} from "./preferences.js";
+
+export const PROFILE_DEFINITIONS_KEY = "providerProfiles";
+
+export const PRIMARY_PROFILE_KEYS: Readonly<Record<AgentProvider, string>> = {
+  claude: "claude.primaryProfile",
+  codex: "codex.primaryProfile",
+};
+
+export const FALLBACK_PROFILE_KEYS: Readonly<Record<AgentProvider, string>> = {
+  claude: "claude.fallbackProfiles",
+  codex: "codex.fallbackProfiles",
+};
+
+export interface ResolvedProfilePreferences {
+  /** All valid shipped and user-defined profiles, after user overrides. */
+  profiles: readonly ProviderProfile[];
+  /** Absent means retain the harness's existing CLI authentication. */
+  primaryProfile?: ProviderProfile;
+  /** Valid, compatible profiles in configured order, with duplicates removed. */
+  fallbackProfiles: readonly ProviderProfile[];
+  /** Model to pass to sessions.create. */
+  model?: string;
+  /** Safe, user-facing diagnostics; never contain credential values. */
+  warnings: readonly string[];
+}
+
+type ProfileRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is ProfileRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function nonemptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : trimmed;
+}
+
+function stringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
+    return undefined;
+  return value.map((item) => item.trim()).filter(Boolean);
+}
+
+function catalogEntries(value: unknown): ModelCatalogEntry[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const entries: ModelCatalogEntry[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) return undefined;
+    const id = nonemptyString(item.id);
+    const canonical = nonemptyString(item.canonical);
+    if (id === undefined || canonical === undefined) return undefined;
+    const displayName = nonemptyString(item.displayName);
+    entries.push({
+      id,
+      canonical,
+      ...(displayName !== undefined ? { displayName } : {}),
+    });
+  }
+  return entries;
+}
+
+function harnesses(value: unknown): AgentProvider[] | undefined {
+  const values = stringArray(value);
+  if (
+    values === undefined ||
+    !values.every((item) => item === "claude" || item === "codex")
+  ) {
+    return undefined;
+  }
+  return values as AgentProvider[];
+}
+
+function harnessUrls(
+  value: unknown,
+): Partial<Record<AgentProvider, string>> | undefined {
+  if (!isRecord(value)) return undefined;
+  const result: Partial<Record<AgentProvider, string>> = {};
+  for (const harness of ["claude", "codex"] as const) {
+    const url = nonemptyString(value[harness]);
+    if (url !== undefined) result[harness] = url;
+  }
+  return result;
+}
+
+function applyPresetOverride(
+  preset: ProviderProfile,
+  value: ProfileRecord,
+): ProviderProfile | undefined {
+  const catalog =
+    value.catalog === undefined ? [] : catalogEntries(value.catalog);
+  if (catalog === undefined) return undefined;
+  let profile = withCatalogOverrides(preset, catalog);
+  const hs =
+    value.harnesses === undefined ? undefined : harnesses(value.harnesses);
+  if (value.harnesses !== undefined && hs === undefined) return undefined;
+  const urls =
+    value.harnessBaseUrl === undefined
+      ? undefined
+      : harnessUrls(value.harnessBaseUrl);
+  if (value.harnessBaseUrl !== undefined && urls === undefined)
+    return undefined;
+  const credentialVar = value.anthropicCredentialVar;
+  if (
+    credentialVar !== undefined &&
+    credentialVar !== "ANTHROPIC_API_KEY" &&
+    credentialVar !== "ANTHROPIC_AUTH_TOKEN"
+  ) {
+    return undefined;
+  }
+  profile = {
+    ...profile,
+    ...(nonemptyString(value.displayName) !== undefined
+      ? { displayName: nonemptyString(value.displayName)! }
+      : {}),
+    ...(nonemptyString(value.baseUrl) !== undefined
+      ? { baseUrl: nonemptyString(value.baseUrl)! }
+      : {}),
+    ...(hs !== undefined ? { harnesses: hs } : {}),
+    ...(nonemptyString(value.credentialEnvVar) !== undefined
+      ? { credentialEnvVar: nonemptyString(value.credentialEnvVar)! }
+      : {}),
+    ...(credentialVar !== undefined
+      ? { anthropicCredentialVar: credentialVar }
+      : {}),
+    ...(urls !== undefined ? { harnessBaseUrl: urls } : {}),
+    ...(nonemptyString(value.primaryModel) !== undefined
+      ? { primaryModel: nonemptyString(value.primaryModel)! }
+      : {}),
+    ...(nonemptyString(value.subagentModel) !== undefined
+      ? { subagentModel: nonemptyString(value.subagentModel)! }
+      : {}),
+  };
+  return profile;
+}
+
+function customProfile(
+  id: string,
+  value: ProfileRecord,
+): ProviderProfile | undefined {
+  const displayName = nonemptyString(value.displayName);
+  const baseUrl = nonemptyString(value.baseUrl);
+  const hs = harnesses(value.harnesses);
+  const credentialEnvVar = nonemptyString(value.credentialEnvVar);
+  const catalog = catalogEntries(value.catalog);
+  const primaryModel = nonemptyString(value.primaryModel);
+  const subagentModel = nonemptyString(value.subagentModel);
+  if (
+    displayName === undefined ||
+    baseUrl === undefined ||
+    hs === undefined ||
+    credentialEnvVar === undefined ||
+    catalog === undefined ||
+    primaryModel === undefined ||
+    subagentModel === undefined
+  ) {
+    return undefined;
+  }
+  const urls =
+    value.harnessBaseUrl === undefined
+      ? undefined
+      : harnessUrls(value.harnessBaseUrl);
+  if (value.harnessBaseUrl !== undefined && urls === undefined)
+    return undefined;
+  const anthropicCredentialVar = value.anthropicCredentialVar;
+  if (
+    anthropicCredentialVar !== undefined &&
+    anthropicCredentialVar !== "ANTHROPIC_API_KEY" &&
+    anthropicCredentialVar !== "ANTHROPIC_AUTH_TOKEN"
+  ) {
+    return undefined;
+  }
+  return {
+    id,
+    displayName,
+    baseUrl,
+    harnesses: hs,
+    credentialEnvVar,
+    catalog,
+    primaryModel,
+    subagentModel,
+    ...(urls !== undefined ? { harnessBaseUrl: urls } : {}),
+    ...(anthropicCredentialVar !== undefined ? { anthropicCredentialVar } : {}),
+  };
+}
+
+interface ResolvedProfileDefinitions {
+  profiles: ProviderProfile[];
+  /**
+   * Ids whose settings definition supplied `primaryModel` and survived
+   * validation. A rejected override leaves the shipped preset standing, and
+   * its primaryModel must not count as an explicit designation: the legacy
+   * model setting should still map into the preset's catalog.
+   */
+  overridePrimaryModel: Set<string>;
+}
+
+function resolveProfiles(
+  config: ConfigurationReader,
+  warnings: string[],
+): ResolvedProfileDefinitions {
+  const overridePrimaryModel = new Set<string>();
+  const raw = config.get<unknown>(PROFILE_DEFINITIONS_KEY);
+  const definitions = raw === undefined ? {} : raw;
+  if (!isRecord(definitions)) {
+    warnings.push(
+      `vsagent.${PROFILE_DEFINITIONS_KEY} must be an object; ignoring it.`,
+    );
+    return {
+      profiles: [...PROVIDER_PRESETS],
+      overridePrimaryModel: new Set(),
+    };
+  }
+
+  const presets = new Map(
+    PROVIDER_PRESETS.map((profile) => [profile.id, profile]),
+  );
+  const resolved: ProviderProfile[] = [];
+  for (const preset of PROVIDER_PRESETS) {
+    const override = definitions[preset.id];
+    if (override === undefined) {
+      resolved.push(preset);
+      continue;
+    }
+    const overrideRecord = isRecord(override) ? override : undefined;
+    const profile =
+      overrideRecord !== undefined
+        ? applyPresetOverride(preset, overrideRecord)
+        : undefined;
+    const problems =
+      profile === undefined
+        ? ["its override has an invalid shape"]
+        : validateProfile(profile);
+    if (profile === undefined || problems.length > 0) {
+      warnings.push(
+        `Provider profile '${preset.id}' was ignored: ${problems.join(" ")}`,
+      );
+      resolved.push(preset);
+    } else {
+      resolved.push(profile);
+      if (nonemptyString(override.primaryModel) !== undefined) {
+        overridePrimaryModel.add(preset.id);
+      }
+    }
+  }
+  for (const [id, value] of Object.entries(definitions)) {
+    // A key that only trims to a preset id is treated as that preset's
+    // definition, so a padded key cannot silently shadow the shipped profile
+    // with a duplicate.
+    const trimmedId = id.trim();
+    if (presets.has(trimmedId)) {
+      if (trimmedId !== id) {
+        warnings.push(
+          `Provider profile key '${id}' has surrounding whitespace and was ignored; use '${trimmedId}'.`,
+        );
+      }
+      continue;
+    }
+    const profile = isRecord(value)
+      ? customProfile(trimmedId, value)
+      : undefined;
+    const problems =
+      profile === undefined
+        ? ["its definition is incomplete or invalid"]
+        : validateProfile(profile);
+    if (profile === undefined || problems.length > 0) {
+      warnings.push(
+        `Provider profile '${id}' was ignored: ${problems.join(" ")}`,
+      );
+    } else {
+      resolved.push(profile);
+      overridePrimaryModel.add(trimmedId);
+    }
+  }
+  return { profiles: resolved, overridePrimaryModel };
+}
+
+/**
+ * The profiles themselves, with only definition-level warnings. Selection
+ * warnings (a missing primary, an unused fallback) describe a harness choice
+ * rather than a broken definition, so callers that enumerate every profile,
+ * such as the credential commands, must not surface them.
+ */
+export function resolveProfileDefinitions(
+  config: ConfigurationReader,
+): { profiles: readonly ProviderProfile[]; warnings: readonly string[] } {
+  const warnings: string[] = [];
+  const { profiles } = resolveProfiles(config, warnings);
+  return { profiles, warnings };
+}
+
+/** Resolve profile selection, model designations, and legacy model compatibility. */
+export function resolveProfilePreferences(
+  config: ConfigurationReader,
+  harness: AgentProvider,
+): ResolvedProfilePreferences {
+  const warnings: string[] = [];
+  const { profiles, overridePrimaryModel } = resolveProfiles(config, warnings);
+  const byId = new Map(profiles.map((profile) => [profile.id, profile]));
+  const requestedPrimary = nonemptyString(
+    config.get<unknown>(PRIMARY_PROFILE_KEYS[harness]),
+  );
+  let primaryProfile =
+    requestedPrimary === undefined ? undefined : byId.get(requestedPrimary);
+  if (requestedPrimary !== undefined && primaryProfile === undefined) {
+    warnings.push(
+      `Primary ${harness} profile '${requestedPrimary}' does not exist; using local CLI authentication.`,
+    );
+  }
+  if (
+    primaryProfile !== undefined &&
+    !primaryProfile.harnesses.includes(harness)
+  ) {
+    warnings.push(
+      `Provider profile '${primaryProfile.id}' does not serve ${harness}; using local CLI authentication.`,
+    );
+    primaryProfile = undefined;
+  }
+
+  const fallbackProfiles: ProviderProfile[] = [];
+  const requestedFallbacks = stringArray(
+    config.get<unknown>(FALLBACK_PROFILE_KEYS[harness]),
+  );
+  if (
+    config.get<unknown>(FALLBACK_PROFILE_KEYS[harness]) !== undefined &&
+    requestedFallbacks === undefined
+  ) {
+    warnings.push(
+      `vsagent.${FALLBACK_PROFILE_KEYS[harness]} must be an array of profile ids; ignoring it.`,
+    );
+  }
+  const seen = new Set(primaryProfile === undefined ? [] : [primaryProfile.id]);
+  for (const id of requestedFallbacks ?? []) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const profile = byId.get(id);
+    if (profile === undefined) {
+      warnings.push(
+        `Fallback ${harness} profile '${id}' does not exist; skipping it.`,
+      );
+    } else if (!profile.harnesses.includes(harness)) {
+      warnings.push(
+        `Provider profile '${id}' does not serve ${harness}; skipping it.`,
+      );
+    } else {
+      fallbackProfiles.push(profile);
+    }
+  }
+
+  const legacyModel = resolveDefaultModel(config, harness);
+  let model: string | undefined;
+  if (primaryProfile === undefined) {
+    model = legacyModel;
+  } else {
+    const explicitPrimary = overridePrimaryModel.has(primaryProfile.id);
+    if (explicitPrimary || legacyModel === undefined) {
+      model = primaryProfile.primaryModel;
+    } else {
+      const compatible = primaryProfile.catalog.some(
+        (entry) => entry.id === legacyModel,
+      )
+        ? legacyModel
+        : modelIdFor(primaryProfile, legacyModel);
+      if (compatible !== undefined) {
+        model = compatible;
+      } else {
+        model = primaryProfile.primaryModel;
+        warnings.push(
+          `vsagent.${DEFAULT_MODEL_KEYS[harness]} '${legacyModel}' is not in profile '${primaryProfile.id}'; using '${model}'.`,
+        );
+      }
+    }
+  }
+
+  return {
+    profiles,
+    fallbackProfiles,
+    warnings,
+    ...(primaryProfile !== undefined ? { primaryProfile } : {}),
+    ...(model !== undefined ? { model } : {}),
+  };
+}

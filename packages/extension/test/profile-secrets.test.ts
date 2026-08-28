@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+
+import { OPENROUTER_PRESET } from "@vsagent/protocol";
+
+import {
+  clearProfileSecret,
+  profileCredentialStatus,
+  resolveProfileCredential,
+  setProfileSecret,
+  type ProfileSecretStore,
+} from "../src/profile-secrets.js";
+
+function fakeSecrets(seed: Record<string, string> = {}) {
+  const values = new Map(Object.entries(seed));
+  const store: ProfileSecretStore = {
+    get: (key) => Promise.resolve(values.get(key)),
+    store: (key, value) => {
+      values.set(key, value);
+      return Promise.resolve();
+    },
+    delete: (key) => {
+      values.delete(key);
+      return Promise.resolve();
+    },
+  };
+  return { store, values };
+}
+
+describe("provider profile secrets", () => {
+  it("prefers a stored profile-id secret over the ambient variable", async () => {
+    const { store } = fakeSecrets({ openrouter: "stored-key" });
+
+    await expect(
+      resolveProfileCredential(store, OPENROUTER_PRESET, {
+        OPENROUTER_API_KEY: "environment-key",
+      }),
+    ).resolves.toEqual({ secret: "stored-key", source: "secret" });
+  });
+
+  it("reports an ambient fallback without returning its value", async () => {
+    const { store } = fakeSecrets();
+
+    await expect(
+      resolveProfileCredential(store, OPENROUTER_PRESET, {
+        OPENROUTER_API_KEY: "environment-key",
+      }),
+    ).resolves.toEqual({ source: "environment" });
+  });
+
+  it("treats empty stored and ambient values as missing", async () => {
+    const { store } = fakeSecrets({ openrouter: "" });
+
+    await expect(
+      resolveProfileCredential(store, OPENROUTER_PRESET, {
+        OPENROUTER_API_KEY: "",
+      }),
+    ).resolves.toEqual({ source: "missing" });
+  });
+
+  it("produces source-only status descriptions with no credential value", async () => {
+    const { store } = fakeSecrets({ openrouter: "do-not-display" });
+    const stored = await profileCredentialStatus(store, OPENROUTER_PRESET, {
+      OPENROUTER_API_KEY: "also-secret",
+    });
+    expect(stored).toEqual({
+      source: "secret",
+      description: "Stored securely in VS Code",
+    });
+    expect(JSON.stringify(stored)).not.toContain("do-not-display");
+    expect(JSON.stringify(stored)).not.toContain("also-secret");
+
+    const absent = fakeSecrets();
+    await expect(
+      profileCredentialStatus(absent.store, OPENROUTER_PRESET, {
+        OPENROUTER_API_KEY: "also-secret",
+      }),
+    ).resolves.toEqual({
+      source: "environment",
+      description: "Environment variable OPENROUTER_API_KEY",
+    });
+    await expect(
+      profileCredentialStatus(absent.store, OPENROUTER_PRESET, {}),
+    ).resolves.toEqual({
+      source: "missing",
+      description: "Missing (store a key or set OPENROUTER_API_KEY)",
+    });
+  });
+
+  it("stores a trimmed value under the profile id and can clear it", async () => {
+    const { store, values } = fakeSecrets();
+
+    await setProfileSecret(store, OPENROUTER_PRESET, "  new-key  ");
+    expect([...values.entries()]).toEqual([["openrouter", "new-key"]]);
+
+    await clearProfileSecret(store, OPENROUTER_PRESET);
+    expect(values.size).toBe(0);
+  });
+
+  it("refuses to store a blank key", async () => {
+    const { store, values } = fakeSecrets();
+
+    await expect(
+      setProfileSecret(store, OPENROUTER_PRESET, "   "),
+    ).rejects.toThrow("API key cannot be empty");
+    expect(values.size).toBe(0);
+  });
+});

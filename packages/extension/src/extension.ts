@@ -4,13 +4,21 @@ import { basename, join } from 'node:path';
 import * as vscode from 'vscode';
 
 import { RpcErrorCodes } from '@vsagent/protocol';
-import type { AgentProvider, Session } from '@vsagent/protocol';
+import type { AgentProvider, ProviderProfile, Session } from '@vsagent/protocol';
 import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from '@vsagent/session-view';
 
 import { ChatPanels } from './chat-panel.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
 import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-diff.js';
 import { CONFIG_SECTION, resolveSessionDefaults } from './preferences.js';
+import { resolveProfileDefinitions, resolveProfilePreferences } from './profile-preferences.js';
+import {
+  clearProfileSecret,
+  profileCredentialStatus,
+  resolveProfileCredential,
+  setProfileSecret,
+} from './profile-secrets.js';
+import { SessionProfiles } from './session-profiles.js';
 import {
   SIDEBAR_VIEW_ID,
   SidebarViewProvider,
@@ -20,12 +28,7 @@ import {
   rowFolderPath,
 } from './sidebar-view.js';
 import { stopTaskFailureMessage } from './task-errors.js';
-import {
-  SHORT_HEAD_LENGTH,
-  WORKTREE_PREF_KEY,
-  pickSessionLocation,
-  type WorktreePrefs,
-} from './worktree-picker.js';
+import { SHORT_HEAD_LENGTH, WORKTREE_PREF_KEY, pickSessionLocation, type WorktreePrefs } from './worktree-picker.js';
 
 /** globalState key: session ids the user pinned to the top of the tree. */
 const PINNED_SESSIONS_KEY = 'vsagent.pinnedSessions';
@@ -50,10 +53,7 @@ const REVEAL_IN_OS_COMMAND = 'revealFileInOS';
 const OPEN_FOLDER_COMMAND = 'vscode.openFolder';
 
 /** Session states that a daemon restart would interrupt. */
-const MID_TURN_STATUSES: ReadonlySet<Session['status']> = new Set<Session['status']>([
-  'running',
-  'needs-input',
-]);
+const MID_TURN_STATUSES: ReadonlySet<Session['status']> = new Set<Session['status']>(['running', 'needs-input']);
 
 /** Shown for a running daemon that predates build stamping. */
 const UNSTAMPED_BUILD_LABEL = 'unknown build';
@@ -112,10 +112,7 @@ function idSetsDiffer(a: readonly string[], b: readonly string[]): boolean {
  * getter is only called once a command has actually fired, by which point
  * the caller has finished constructing it.
  */
-export function createSessionStateController(
-  context: vscode.ExtensionContext,
-  getView: () => SessionStateView,
-) {
+export function createSessionStateController(context: vscode.ExtensionContext, getView: () => SessionStateView) {
   const setPinnedSessions = async (ids: string[]): Promise<void> => {
     await context.globalState.update(PINNED_SESSIONS_KEY, ids);
     getView().setPinnedSessionIds(ids);
@@ -124,9 +121,7 @@ export function createSessionStateController(
   const setPinned = async (sessionId: string, pinned: boolean): Promise<void> => {
     const current = context.globalState.get<string[]>(PINNED_SESSIONS_KEY, []);
     if (pinned === current.includes(sessionId)) return;
-    await setPinnedSessions(
-      pinned ? [...current, sessionId] : current.filter((id) => id !== sessionId),
-    );
+    await setPinnedSessions(pinned ? [...current, sessionId] : current.filter((id) => id !== sessionId));
   };
   /** Persist both archive lists and push them to the view, mirroring setPinnedSessions. */
   const setArchivedSessions = async (archivedIds: string[], unarchivedIds: string[]): Promise<void> => {
@@ -358,8 +353,11 @@ function findDaemonScript(context: vscode.ExtensionContext): string | undefined 
   return candidates.find((p) => existsSync(p));
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+// Returns the context so the smoke suite (src/test/suite.ts) can reach the
+// real extension-host SecretStorage; the host ignores the return value.
+export function activate(context: vscode.ExtensionContext): vscode.ExtensionContext {
   const output = vscode.window.createOutputChannel('vsagent');
+  const sessionProfiles = new SessionProfiles(context.globalState);
   // Declared before the view so its handlers can call it; the view only calls
   // them once the user has clicked something, long after this runs. The
   // getter is resolved lazily, once sessionsView below has been assigned.
@@ -423,7 +421,7 @@ export function activate(context: vscode.ExtensionContext): void {
   if (daemonScriptPath === undefined) {
     sessionsView.setMessage('daemon bundle missing — run pnpm build');
     output.appendLine('no daemon.js found; built the daemon package?');
-    return;
+    return context;
   }
 
   let authWarned = false;
@@ -496,29 +494,61 @@ export function activate(context: vscode.ExtensionContext): void {
       } else if (method === 'chat.append' || method === 'chat.replace') {
         panels?.routeEvent(
           method,
-          params as { sessionId: string; item: import('@vsagent/protocol').ChatItem },
+          params as {
+            sessionId: string;
+            item: import('@vsagent/protocol').ChatItem;
+          },
         );
       } else if (method === 'chat.delta') {
         panels?.routeDelta(
-          params as { sessionId: string; channel: 'text' | 'thinking'; textDelta: string },
+          params as {
+            sessionId: string;
+            channel: 'text' | 'thinking';
+            textDelta: string;
+          },
         );
       } else if (method === 'permission.request') {
         panels?.routePermissionRequest(
-          (params as {
-            request: { sessionId: string; requestId: string; toolName: string; input: unknown };
-          }).request,
+          (
+            params as {
+              request: {
+                sessionId: string;
+                requestId: string;
+                toolName: string;
+                input: unknown;
+              };
+            }
+          ).request,
         );
       } else if (method === 'permission.resolved') {
         panels?.routePermissionResolved(params as { sessionId: string; requestId: string });
       }
     },
   });
-  panels = new ChatPanels(context, client, (m) => output.appendLine(m));
+  panels = new ChatPanels(context, client, (m) => output.appendLine(m), {
+    resolve: async (sessionId) => {
+      const profileId = sessionProfiles.get(sessionId);
+      if (profileId === undefined) return undefined;
+      const { profiles } = resolveProfileDefinitions(vscode.workspace.getConfiguration(CONFIG_SECTION));
+      // An invalid settings override retains its shipped preset, matching
+      // create-time behavior; only an entirely absent profile blocks resume.
+      const profile = profiles.find((candidate) => candidate.id === profileId);
+      if (profile === undefined) {
+        throw new Error(
+          `Session uses provider profile '${profileId}', but that profile is missing. Restore its configuration before resuming.`,
+        );
+      }
+      const credential = await resolveProfileCredential(context.secrets, profile);
+      return {
+        profile,
+        ...(credential.secret !== undefined ? { profileSecret: credential.secret } : {}),
+      };
+    },
+    copy: (sourceSessionId, targetSessionId) =>
+      sessionProfiles.copy(sourceSessionId, targetSessionId).then(() => undefined),
+  });
   context.subscriptions.push(
-    vscode.workspace.registerTextDocumentContentProvider(
-      FILE_HISTORY_SCHEME,
-      new FileHistoryContentProvider(client),
-    ),
+    vscode.workspace.registerTextDocumentContentProvider(FILE_HISTORY_SCHEME, new FileHistoryContentProvider(client)),
   );
   context.subscriptions.push({ dispose: () => client?.dispose() }, { dispose: () => panels?.disposeAll() });
 
@@ -540,8 +570,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const location = await pickSessionLocation({
       cwd,
       prefs: context.globalState,
-      listWorktrees: async (repoPath) =>
-        (await rpc.call('worktrees.list', { repoPath })).worktrees,
+      listWorktrees: async (repoPath) => (await rpc.call('worktrees.list', { repoPath })).worktrees,
     });
     if (location === null) return;
     try {
@@ -551,6 +580,8 @@ export function activate(context: vscode.ExtensionContext): void {
         worktree?: boolean;
         model?: string;
         permissionMode?: string;
+        profile?: ProviderProfile;
+        profileSecret?: string;
       } = {
         cwd: location.cwd,
         provider,
@@ -571,11 +602,19 @@ export function activate(context: vscode.ExtensionContext): void {
       // clamp in resolvePermissionMode exists to contain. Anything left at
       // its default is omitted, which leaves the daemon deferring to the
       // provider exactly as it did before.
-      const defaults = resolveSessionDefaults(
-        vscode.workspace.getConfiguration(CONFIG_SECTION, vscode.Uri.file(location.cwd)),
-        provider,
-      );
-      if (defaults.model !== undefined) params.model = defaults.model;
+      const configuration = vscode.workspace.getConfiguration(CONFIG_SECTION, vscode.Uri.file(location.cwd));
+      const defaults = resolveSessionDefaults(configuration, provider);
+      const profilePreferences = resolveProfilePreferences(configuration, provider);
+      for (const warning of profilePreferences.warnings) {
+        void vscode.window.showWarningMessage(`vsagent: ${warning}`);
+      }
+      if (profilePreferences.primaryProfile !== undefined) {
+        params.profile = profilePreferences.primaryProfile;
+        const credential = await resolveProfileCredential(context.secrets, profilePreferences.primaryProfile);
+        if (credential.secret !== undefined) params.profileSecret = credential.secret;
+      }
+      if (profilePreferences.model !== undefined) params.model = profilePreferences.model;
+      else if (defaults.model !== undefined) params.model = defaults.model;
       if (defaults.permissionMode !== undefined) params.permissionMode = defaults.permissionMode;
       if (defaults.clamp !== undefined) {
         void vscode.window.showWarningMessage(
@@ -585,6 +624,16 @@ export function activate(context: vscode.ExtensionContext): void {
         );
       }
       const { session } = await client.call('sessions.create', params);
+      if (profilePreferences.primaryProfile !== undefined) {
+        try {
+          await sessionProfiles.set(session.sessionId, profilePreferences.primaryProfile.id);
+        } catch (error) {
+          output.appendLine(`profile mapping persistence failed for ${session.sessionId}: ${String(error)}`);
+          void vscode.window.showWarningMessage(
+            'vsagent: the session started, but its provider profile could not be persisted for a future restart.',
+          );
+        }
+      }
       sessionsView.upsert(session);
       await panels?.open(session.sessionId);
     } catch (error) {
@@ -607,6 +656,38 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
       await showRecentActivityQuickPick(client, sessionsView);
+    }),
+    vscode.commands.registerCommand('vsagent.setProviderApiKey', async () => {
+      const profile = await pickProviderProfile();
+      if (profile === undefined) return;
+      const value = await vscode.window.showInputBox({
+        password: true,
+        ignoreFocusOut: true,
+        prompt: `API key for ${profile.displayName}`,
+        validateInput: (candidate) => (candidate.trim() === '' ? 'API key cannot be empty' : undefined),
+      });
+      if (value === undefined) return;
+      await setProfileSecret(context.secrets, profile, value);
+      void vscode.window.showInformationMessage(`vsagent: ${profile.displayName} key stored securely in VS Code.`);
+    }),
+    vscode.commands.registerCommand('vsagent.clearProviderApiKey', async () => {
+      const profile = await pickProviderProfile();
+      if (profile === undefined) return;
+      const confirmed = await vscode.window.showWarningMessage(
+        `Clear the stored ${profile.displayName} API key?`,
+        { modal: true },
+        'Clear',
+      );
+      if (confirmed !== 'Clear') return;
+      await clearProfileSecret(context.secrets, profile);
+      const status = await profileCredentialStatus(context.secrets, profile);
+      void vscode.window.showInformationMessage(`vsagent: ${profile.displayName}: ${status.description}.`);
+    }),
+    vscode.commands.registerCommand('vsagent.showProviderCredentialSource', async () => {
+      const profile = await pickProviderProfile();
+      if (profile === undefined) return;
+      const status = await profileCredentialStatus(context.secrets, profile);
+      void vscode.window.showInformationMessage(`vsagent: ${profile.displayName}: ${status.description}.`);
     }),
     vscode.commands.registerCommand('vsagent.openChat', (sessionId: string) => {
       void panels?.open(sessionId);
@@ -642,9 +723,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const session = resolveRowSession(sessionsView, argument);
       if (session === undefined) return;
       if (session.repoRootPath === undefined || session.gitBranch === undefined || session.gitBranch === '') {
-        void vscode.window.showWarningMessage(
-          'vsagent: this session has no worktree branch to merge',
-        );
+        void vscode.window.showWarningMessage('vsagent: this session has no worktree branch to merge');
         return;
       }
       const merged = await mergeWorktreeBranch(client, session.repoRootPath, session.gitBranch);
@@ -704,10 +783,7 @@ export function activate(context: vscode.ExtensionContext): void {
       await archiveGroupWithConfirm(sessionState, confirmArchiveGroup, projectName, sessionIds);
     }),
     vscode.commands.registerCommand('vsagent.filterSessions', async (preset: unknown) => {
-      const direct =
-        typeof preset === 'string'
-          ? SESSION_SCOPES.find((scope) => scope === preset)
-          : undefined;
+      const direct = typeof preset === 'string' ? SESSION_SCOPES.find((scope) => scope === preset) : undefined;
       if (direct !== undefined) {
         await sessionsView.setScope(direct);
         return;
@@ -732,16 +808,18 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
       const choice = await vscode.window.showQuickPick(
-        paths.map((p) => ({ label: basename(p), description: `${prefs[p]} · ${p}`, path: p })),
+        paths.map((p) => ({
+          label: basename(p),
+          description: `${prefs[p]} · ${p}`,
+          path: p,
+        })),
         { placeHolder: 'Clear the worktree preference for which project?' },
       );
       if (choice === undefined) return;
       const next = { ...prefs };
       delete next[choice.path];
       await context.globalState.update(WORKTREE_PREF_KEY, next);
-      void vscode.window.showInformationMessage(
-        `vsagent: cleared worktree preference for ${choice.label}`,
-      );
+      void vscode.window.showInformationMessage(`vsagent: cleared worktree preference for ${choice.label}`);
     }),
   );
 
@@ -749,6 +827,7 @@ export function activate(context: vscode.ExtensionContext): void {
     sessionsView.setMessage('Could not start daemon — see vsagent output');
     output.appendLine(`connect failed: ${String(error)}`);
   });
+  return context;
 }
 
 const RECENT_PROJECT_LIMIT = 15;
@@ -823,17 +902,12 @@ function truncateLabel(text: string): string {
  * per session; picking one opens the session's chat panel via the same path
  * as the sessions tree (upsert into the tree, then open the panel).
  */
-async function showRecentActivityQuickPick(
-  client: DaemonClient,
-  sessionsView: SidebarViewProvider,
-): Promise<void> {
+async function showRecentActivityQuickPick(client: DaemonClient, sessionsView: SidebarViewProvider): Promise<void> {
   let entries;
   try {
     ({ entries } = await client.call('history.list', {}));
   } catch (error) {
-    void vscode.window.showErrorMessage(
-      `vsagent: could not load recent activity: ${errorMessage(error)}`,
-    );
+    void vscode.window.showErrorMessage(`vsagent: could not load recent activity: ${errorMessage(error)}`);
     return;
   }
   if (entries.length === 0) {
@@ -889,6 +963,24 @@ async function pickAgentProvider(): Promise<AgentProvider | undefined> {
   return choice?.provider;
 }
 
+/** Any valid shipped or user-defined profile, for credential-management commands. */
+async function pickProviderProfile(): Promise<ProviderProfile | undefined> {
+  const { profiles, warnings } = resolveProfileDefinitions(vscode.workspace.getConfiguration(CONFIG_SECTION));
+  for (const warning of warnings) {
+    void vscode.window.showWarningMessage(`vsagent: ${warning}`);
+  }
+  const choice = await vscode.window.showQuickPick(
+    profiles.map((profile) => ({
+      label: profile.displayName,
+      description: profile.id,
+      detail: `${profile.credentialEnvVar} · ${profile.harnesses.join(', ')}`,
+      profile,
+    })),
+    { placeHolder: 'Provider profile' },
+  );
+  return choice?.profile;
+}
+
 /** Project for a new session: recent projects (activity-sorted), or browse anywhere. */
 async function pickSessionCwd(client: DaemonClient): Promise<string | undefined> {
   const browseItem: vscode.QuickPickItem = {
@@ -937,7 +1029,9 @@ async function removeWorktree(client: DaemonClient, args: RemoveWorktreeArgs): P
   // Attached runners are stopped on remove; surface the live session count.
   let sessionCount = 0;
   try {
-    const { worktrees } = await client.call('worktrees.list', { repoPath: args.repoPath });
+    const { worktrees } = await client.call('worktrees.list', {
+      repoPath: args.repoPath,
+    });
     sessionCount = worktrees.find((w) => w.path === args.worktreePath)?.sessionIds.length ?? 0;
   } catch {
     // The count is advisory; confirmation proceeds without it.
@@ -994,9 +1088,7 @@ async function removeWorktree(client: DaemonClient, args: RemoveWorktreeArgs): P
           void vscode.window.showWarningMessage(`vsagent: ${errorMessage(forceError)}`);
           return true;
         }
-        void vscode.window.showErrorMessage(
-          `vsagent: could not remove worktree: ${errorMessage(forceError)}`,
-        );
+        void vscode.window.showErrorMessage(`vsagent: could not remove worktree: ${errorMessage(forceError)}`);
         return false;
       }
     } else if (isBranchNotMerged(error)) {
@@ -1004,9 +1096,7 @@ async function removeWorktree(client: DaemonClient, args: RemoveWorktreeArgs): P
       void vscode.window.showWarningMessage(`vsagent: ${errorMessage(error)}`);
       return true;
     } else {
-      void vscode.window.showErrorMessage(
-        `vsagent: could not remove worktree: ${errorMessage(error)}`,
-      );
+      void vscode.window.showErrorMessage(`vsagent: could not remove worktree: ${errorMessage(error)}`);
       return false;
     }
   }
@@ -1019,16 +1109,13 @@ async function removeWorktree(client: DaemonClient, args: RemoveWorktreeArgs): P
  * merge-conflict refusals surface the daemon's message as an error
  * notification. Returns true when the merge landed.
  */
-async function mergeWorktreeBranch(
-  client: DaemonClient,
-  repoPath: string,
-  branch: string,
-): Promise<boolean> {
+async function mergeWorktreeBranch(client: DaemonClient, repoPath: string, branch: string): Promise<boolean> {
   try {
-    const { commit } = await client.call('worktrees.merge', { repoPath, branch });
-    void vscode.window.showInformationMessage(
-      `vsagent: merged ${branch} (${commit.slice(0, SHORT_HEAD_LENGTH)})`,
-    );
+    const { commit } = await client.call('worktrees.merge', {
+      repoPath,
+      branch,
+    });
+    void vscode.window.showInformationMessage(`vsagent: merged ${branch} (${commit.slice(0, SHORT_HEAD_LENGTH)})`);
     return true;
   } catch (error) {
     if (
@@ -1067,8 +1154,7 @@ async function showWorktreesQuickPick(
     worktrees.map((w) => {
       const prunable = w.prunable;
       // Detached-HEAD worktrees have an empty branch; label them by name and short head.
-      const label =
-        w.branch !== '' ? w.branch : `${w.name} (detached ${w.head.slice(0, SHORT_HEAD_LENGTH)})`;
+      const label = w.branch !== '' ? w.branch : `${w.name} (detached ${w.head.slice(0, SHORT_HEAD_LENGTH)})`;
       return {
         label,
         description: [
