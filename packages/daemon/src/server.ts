@@ -308,6 +308,25 @@ export class DaemonServer {
   /** Fallback switches made for a session, oldest first; overlaid onto Session.profileHistory. */
   private readonly profileHistoryEntries = new Map<string, ProfileSwitchRecord[]>();
   /**
+   * Whether the runner currently attached under a session id was started
+   * with `fresh: true` (a `sessionId:` launch, not `resume:`). A quota
+   * switch reads this before building the fallback's RunnerStartOptions: a
+   * session whose only turn ever run is the one that just failed has never
+   * been written to any substrate under any profile, fallback included, so
+   * the fallback must also launch fresh rather than trying to resume a
+   * session id the new provider has never heard of.
+   */
+  private readonly runnerFresh = new Map<string, boolean>();
+  /**
+   * Session ids with a quota-failure switch currently in progress. Two
+   * quota errors arriving close together for the same session must not both
+   * read the same profileChainIndex and both attach a runner; the second
+   * one to reach handleQuotaFailure while the first is still in flight is
+   * dropped rather than serialized, since the first will finish the switch
+   * (or fail it) on its own.
+   */
+  private readonly quotaFailureInFlight = new Set<string>();
+  /**
    * The most recent user turn sent to an attached runner, kept only for a
    * session with a fallback chain configured. A quota failure detaches the
    * runner that was mid-turn, so nothing else remembers what the user asked;
@@ -2319,10 +2338,21 @@ export class DaemonServer {
     this.bankSessionCost(sessionId);
     this.statusDetail.delete(sessionId);
     this.resumeRefusals.delete(sessionId);
+    this.runnerFresh.set(sessionId, start.fresh === true);
     let activeSessionId = sessionId;
+    // Bound to this attach() call's own runner once it exists below. A
+    // runner superseded by a later attach() for the same session id (the
+    // quota-switch path deletes the old entry and attaches a new one) keeps
+    // firing events from its own consume loop until its stop() completes;
+    // every callback below checks this first so a stale event can neither
+    // delete the live runner's bookkeeping nor apply its delta/cost/status to
+    // a session that has already moved on.
+    let runner: Runner;
+    const isLive = (): boolean => this.runners.get(activeSessionId) === runner;
     const factory = provider === 'codex' ? this.codexRunnerFactory : this.runnerFactory;
-    const runner = factory({
+    runner = factory({
       onStatus: (status, detail, error) => {
+        if (!isLive()) return;
         // A quota-classified failure on a session with a fallback chain
         // configured is handled entirely by handleQuotaFailure — including
         // the detach/broadcast this closure would otherwise do below, either
@@ -2364,6 +2394,7 @@ export class DaemonServer {
           // Runner facts (model, mode, context) describe a live runner only.
           this.runnerState.delete(activeSessionId);
           this.runnerStatusSince.delete(activeSessionId);
+          this.runnerFresh.delete(activeSessionId);
           this.dropPendingPermissions(activeSessionId);
         }
         void this.broadcastSessionStatus(activeSessionId, mapRunnerStatus(status));
@@ -2374,14 +2405,26 @@ export class DaemonServer {
         // A finished turn changes title/context; refresh list caches lazily.
         this.sessions.invalidate();
       },
-      onModelChanged: (model) => this.updateRunnerState(activeSessionId, { model }),
-      onPermissionModeChanged: (mode) =>
-        this.updateRunnerState(activeSessionId, { permissionMode: mode }),
-      onContextUsage: (usage) => this.updateRunnerState(activeSessionId, { contextUsage: usage }),
-      onTasksChanged: (tasks) => this.updateRunnerState(activeSessionId, { tasks }),
-      onCostUsd: (costUsd) => this.noteSessionCost(activeSessionId, costUsd),
-      onDelta: (channel, textDelta) => this.bufferDelta(activeSessionId, channel, textDelta),
+      onModelChanged: (model) => {
+        if (isLive()) this.updateRunnerState(activeSessionId, { model });
+      },
+      onPermissionModeChanged: (mode) => {
+        if (isLive()) this.updateRunnerState(activeSessionId, { permissionMode: mode });
+      },
+      onContextUsage: (usage) => {
+        if (isLive()) this.updateRunnerState(activeSessionId, { contextUsage: usage });
+      },
+      onTasksChanged: (tasks) => {
+        if (isLive()) this.updateRunnerState(activeSessionId, { tasks });
+      },
+      onCostUsd: (costUsd) => {
+        if (isLive()) this.noteSessionCost(activeSessionId, costUsd);
+      },
+      onDelta: (channel, textDelta) => {
+        if (isLive()) this.bufferDelta(activeSessionId, channel, textDelta);
+      },
       onPermissionRequest: (request) => {
+        if (!isLive()) return;
         let pending = this.pendingPermissions.get(activeSessionId);
         if (pending === undefined) {
           pending = new Map<string, string>();
@@ -2400,6 +2443,7 @@ export class DaemonServer {
         }
       },
       onPermissionResolved: (requestId) => {
+        if (!isLive()) return;
         const pending = this.pendingPermissions.get(activeSessionId);
         // A runner that resolves a request as it dies can emit this after
         // dropPendingPermissions already announced the same request. Announce
@@ -2446,11 +2490,28 @@ export class DaemonServer {
             this.profileHistoryEntries.set(providerSessionId, history);
           }
         }
+        // The buffered turn a quota switch would replay is keyed the same
+        // way the chain bookkeeping above is: under the placeholder id until
+        // the provider names its own. Left unmoved, a switch across a remap
+        // (Codex returns its own thread id from start()) would look the
+        // buffered turn up under an id nothing is stored under any more and
+        // silently drop the user's turn.
+        const buffered = this.bufferedTurns.get(sessionId);
+        if (buffered !== undefined) {
+          this.bufferedTurns.delete(sessionId);
+          this.bufferedTurns.set(providerSessionId, buffered);
+        }
+        const fresh = this.runnerFresh.get(sessionId);
+        if (fresh !== undefined) {
+          this.runnerFresh.delete(sessionId);
+          this.runnerFresh.set(providerSessionId, fresh);
+        }
         activeSessionId = providerSessionId;
         this.runners.set(activeSessionId, runner);
       }
     } catch (error) {
       this.runners.delete(sessionId);
+      this.runnerFresh.delete(sessionId);
       this.dropPendingPermissions(sessionId);
       log('error', `runner start failed on session ${sessionId}: ${describeError(error)}`);
       throw new RpcError(RpcErrorCodes.InternalError, `runner start failed: ${String(error)}`);
@@ -2480,78 +2541,110 @@ export class DaemonServer {
     const index = this.profileChainIndex.get(sessionId) ?? 0;
     const current = chain?.[index];
     if (chain === undefined || current === undefined) return;
-    const reason = detail === undefined || detail.trim() === '' ? 'no detail reported' : detail;
-    const state = this.runnerState.get(sessionId);
-    const primaryModel = state?.model ?? current.profile.primaryModel;
-    const subagentModel = current.profile.subagentModel;
-    const selection = nextFallbackEntry(chain, index, primaryModel, subagentModel);
-
-    if (selection === undefined) {
-      const exhausted =
-        `provider fallback exhausted after ${chain.length} profile(s) in the chain, last on ` +
-        `'${current.profile.id}': ${reason}`;
-      this.failFallback(sessionId, exhausted);
-      return;
-    }
-
-    const switchDetail =
-      `Switched from provider profile '${current.profile.id}' to ` +
-      `'${selection.entry.profile.id}' after quota exhaustion: ${reason}`;
-    log('info', switchDetail);
-    const history = this.profileHistoryEntries.get(sessionId) ?? [];
-    history.push({
-      profileId: selection.entry.profile.id,
-      statusDetail: switchDetail,
-      at: new Date().toISOString(),
-    });
-    this.profileHistoryEntries.set(sessionId, history);
-    this.profileChainIndex.set(sessionId, selection.index);
-
-    const session = await this.findSessionAnywhere(sessionId);
-    const cwd = session?.project.rootPath;
-    if (cwd === undefined || cwd === UNKNOWN_PROJECT_ROOT) {
-      this.failFallback(
-        sessionId,
-        `${switchDetail} (could not reattach: no known working directory)`,
-      );
-      return;
-    }
-
-    const permissionMode = state?.permissionMode;
-    this.runners.delete(sessionId);
-    this.runnerState.delete(sessionId);
-    this.runnerStatusSince.delete(sessionId);
-    this.dropPendingPermissions(sessionId);
-
-    const resolvedNext = resolveProfile({
-      harness: provider,
-      profile: selection.entry.profile,
-      ...(selection.entry.secret !== undefined ? { secret: selection.entry.secret } : {}),
-      primaryModel: selection.primaryModel,
-      subagentModel: selection.subagentModel,
-    });
-    const start: RunnerStartOptions = {
-      sessionId,
-      cwd,
-      profile: resolvedNext,
-      model: selection.primaryModel,
-    };
-    if (permissionMode !== undefined) start.permissionMode = permissionMode;
-
+    // Two quota errors arriving close together for the same session (e.g. a
+    // lagging status callback racing the one that triggered this call) must
+    // not both read the same profileChainIndex and both attach a runner —
+    // that would leave two live runners on one session id and send the
+    // buffered turn twice. The second caller to arrive while a switch for
+    // this session is still in flight is dropped; the switch already under
+    // way will itself fail over again if it also errors.
+    if (this.quotaFailureInFlight.has(sessionId)) return;
+    this.quotaFailureInFlight.add(sessionId);
     try {
-      await this.attach(sessionId, start, provider);
-    } catch (attachError) {
-      this.failFallback(sessionId, `${switchDetail} (reattach failed: ${describeError(attachError)})`);
-      return;
-    }
+      const reason = detail === undefined || detail.trim() === '' ? 'no detail reported' : detail;
+      const state = this.runnerState.get(sessionId);
+      const primaryModel = state?.model ?? current.profile.primaryModel;
+      const subagentModel = current.profile.subagentModel;
+      const selection = nextFallbackEntry(chain, index, primaryModel, subagentModel);
 
-    // Replay the turn that was in flight when the old profile ran out. The
-    // new runner is exactly the one attach() just registered under this
-    // session id; nothing else can have replaced it between the await above
-    // and here, since this whole method runs to completion before another
-    // onStatus for this session can fire.
-    const buffered = this.bufferedTurns.get(sessionId);
-    if (buffered !== undefined) this.runners.get(sessionId)?.send(buffered.text, buffered.attachments);
+      if (selection === undefined) {
+        const exhausted =
+          `provider fallback exhausted after ${chain.length} profile(s) in the chain, last on ` +
+          `'${current.profile.id}': ${reason}`;
+        this.failFallback(sessionId, exhausted);
+        return;
+      }
+
+      const switchDetail =
+        `Switched from provider profile '${current.profile.id}' to ` +
+        `'${selection.entry.profile.id}' after quota exhaustion: ${reason}`;
+      log('info', switchDetail);
+      const history = this.profileHistoryEntries.get(sessionId) ?? [];
+      history.push({
+        profileId: selection.entry.profile.id,
+        statusDetail: switchDetail,
+        at: new Date().toISOString(),
+      });
+      this.profileHistoryEntries.set(sessionId, history);
+      this.profileChainIndex.set(sessionId, selection.index);
+
+      const session = await this.findSessionAnywhere(sessionId);
+      const cwd = session?.project.rootPath;
+      if (cwd === undefined || cwd === UNKNOWN_PROJECT_ROOT) {
+        this.failFallback(
+          sessionId,
+          `${switchDetail} (could not reattach: no known working directory)`,
+        );
+        return;
+      }
+
+      const permissionMode = state?.permissionMode;
+      // A session whose only turn ever attempted is the one that just
+      // failed has never been written to a substrate under any profile;
+      // the fallback must launch the same way (`sessionId:`, not
+      // `resume:`) or it resumes a session id the new provider has never
+      // heard of.
+      const wasFresh = this.runnerFresh.get(sessionId) === true;
+      // The exhausted runner's own consume loop does not end just because
+      // this switch stopped tracking it: dispose it explicitly so its
+      // process/query does not linger holding a stale event closure, and do
+      // so before detaching bookkeeping so a synchronous 'exited' from stop()
+      // finds nothing here to (mis)delete — attach()'s isLive() guard on the
+      // new runner covers the rest regardless of ordering.
+      const oldRunner = this.runners.get(sessionId);
+      this.runners.delete(sessionId);
+      this.runnerState.delete(sessionId);
+      this.runnerStatusSince.delete(sessionId);
+      this.runnerFresh.delete(sessionId);
+      this.dropPendingPermissions(sessionId);
+      if (oldRunner !== undefined) await oldRunner.stop().catch(() => undefined);
+
+      const resolvedNext = resolveProfile({
+        harness: provider,
+        profile: selection.entry.profile,
+        ...(selection.entry.secret !== undefined ? { secret: selection.entry.secret } : {}),
+        primaryModel: selection.primaryModel,
+        subagentModel: selection.subagentModel,
+      });
+      const start: RunnerStartOptions = {
+        sessionId,
+        cwd,
+        profile: resolvedNext,
+        model: selection.primaryModel,
+        ...(wasFresh ? { fresh: true } : {}),
+      };
+      if (permissionMode !== undefined) start.permissionMode = permissionMode;
+
+      let attachedSessionId: string;
+      try {
+        attachedSessionId = await this.attach(sessionId, start, provider);
+      } catch (attachError) {
+        this.failFallback(sessionId, `${switchDetail} (reattach failed: ${describeError(attachError)})`);
+        return;
+      }
+
+      // Replay the turn that was in flight when the old profile ran out,
+      // through the session id attach() actually returned: a provider that
+      // names its own session id (Codex) moves bufferedTurns to that id as
+      // part of the remap, so looking it up under the pre-remap `sessionId`
+      // here would silently drop the turn.
+      const buffered = this.bufferedTurns.get(attachedSessionId);
+      if (buffered !== undefined) {
+        this.runners.get(attachedSessionId)?.send(buffered.text, buffered.attachments);
+      }
+    } finally {
+      this.quotaFailureInFlight.delete(sessionId);
+    }
   }
 
   /**
@@ -2566,6 +2659,7 @@ export class DaemonServer {
     this.runners.delete(sessionId);
     this.runnerState.delete(sessionId);
     this.runnerStatusSince.delete(sessionId);
+    this.runnerFresh.delete(sessionId);
     this.dropPendingPermissions(sessionId);
     void this.broadcastSessionStatus(sessionId, 'error');
     this.sessions.invalidate();
