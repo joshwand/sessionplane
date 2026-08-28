@@ -2563,7 +2563,6 @@ export class DaemonServer {
   private failFallback(sessionId: string, reason: string): void {
     this.statusDetail.set(sessionId, reason);
     log('error', `runner error on session ${sessionId}: ${reason}`);
-    this.runnerStatusSince.set(sessionId, { status: 'error', at: Date.now() });
     this.runners.delete(sessionId);
     this.runnerState.delete(sessionId);
     this.runnerStatusSince.delete(sessionId);
