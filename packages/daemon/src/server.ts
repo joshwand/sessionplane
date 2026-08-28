@@ -341,8 +341,23 @@ export class DaemonServer {
    * forgotten it (an errored runner is removed from `runners` immediately
    * but can still legitimately self-recover and report further status —
    * only a genuinely new attach() should silence it).
+   *
+   * Values come from `nextRunnerEpoch` below, a single process-global
+   * counter, rather than from a per-session `(current ?? 0) + 1`. A
+   * per-session counter is an ABA hazard: clearFallbackChainState deletes a
+   * session's entry here (on ordinary exit, teardown, or removal), and a
+   * per-session scheme would then hand the very next attach() for that same
+   * session id epoch 1 again — the same value a still-alive runner from a
+   * prior epoch-1 attach captured in its own closure (the self-recovering
+   * errored runner the comment above describes). That runner's events would
+   * then wrongly pass isLive() against the new attach's session state. A
+   * global monotonic counter never repeats a value for any session id, so
+   * deleting this map's entry only forgets the current value — it can never
+   * cause a future value to collide with a past one.
    */
   private readonly runnerEpoch = new Map<string, number>();
+  /** Source of values for `runnerEpoch`; see that field's doc comment. */
+  private nextRunnerEpoch = 0;
   /**
    * Session ids with a quota-failure switch currently in progress. Two
    * quota errors arriving close together for the same session must not both
@@ -2464,7 +2479,7 @@ export class DaemonServer {
     // an errored runner is removed from that map immediately but can still
     // legitimately self-recover and report further status without going
     // through attach() again, and that must keep working.
-    const epoch = (this.runnerEpoch.get(sessionId) ?? 0) + 1;
+    const epoch = ++this.nextRunnerEpoch;
     this.runnerEpoch.set(sessionId, epoch);
     const isLive = (): boolean => this.runnerEpoch.get(activeSessionId) === epoch;
     const factory = provider === 'codex' ? this.codexRunnerFactory : this.runnerFactory;
@@ -2712,7 +2727,7 @@ export class DaemonServer {
       // drains (ClaudeSdkRunner fires both from the same loop) would delete
       // bufferedTurns before the replay further down gets to use it, and the
       // switch would complete silently with the user's turn gone.
-      const epoch = (this.runnerEpoch.get(sessionId) ?? 0) + 1;
+      const epoch = ++this.nextRunnerEpoch;
       this.runnerEpoch.set(sessionId, epoch);
       const reason = detail === undefined || detail.trim() === '' ? 'no detail reported' : detail;
       const state = this.runnerState.get(sessionId);

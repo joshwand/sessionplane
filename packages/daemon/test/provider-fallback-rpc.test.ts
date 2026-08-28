@@ -963,4 +963,56 @@ describe('provider fallback chain over RPC', () => {
 
     client.close();
   });
+
+  it('F6: an epoch value is never reused for a session id after chain state is cleared (ABA)', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+    });
+    await runners[0]!.started;
+
+    // A non-quota error leaves the runner errored, not exited: per the
+    // doc comment on attach()'s epoch guard, such a runner may legitimately
+    // self-recover and report further status without ever going through
+    // attach() again — so 'error' deliberately does not clear runnerEpoch.
+    runners[0]!.fail('boom', AUTH_ERROR);
+    await client.waitForSessionUpdate((s) => s['status'] === 'error');
+
+    // Something else makes the session go away from the daemon's
+    // perspective (worktree teardown, publishRemoved) and clears its chain
+    // bookkeeping, runnerEpoch included — exactly what clearFallbackChainState
+    // does at those call sites.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const internals = server as any;
+    expect(internals.runnerEpoch.has(session.sessionId)).toBe(true);
+    internals.clearFallbackChainState(session.sessionId);
+    expect(internals.runnerEpoch.has(session.sessionId)).toBe(false);
+
+    // The session is resumed under the same id, starting a genuinely new
+    // runner and (must be) a genuinely new epoch.
+    const runnerPromise = nextRunnerStarted();
+    await client.call('sessions.resume', {
+      sessionId: session.sessionId,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+    });
+    const freshRunner = await runnerPromise;
+    expect(freshRunner).not.toBe(runners[0]);
+
+    // The stale, still-alive runner from before the clear self-recovers and
+    // reports further status, exactly as the doc comment says it may.
+    // Pre-fix, clearFallbackChainState deleted the map entry, so this
+    // resume's attach() recomputed epoch as 0 + 1 = 1 — the same value the
+    // stale runner's closure captured before the clear — and isLive()
+    // wrongly says yes, applying this stale event to the new attach's state.
+    runners[0]!.events.onModelChanged('stale-model-from-old-runner');
+
+    expect(internals.runnerState.get(session.sessionId)?.model).not.toBe(
+      'stale-model-from-old-runner',
+    );
+
+    client.close();
+  });
 });
