@@ -69,16 +69,45 @@ class CapturingRunner implements Runner {
   remapSessionId: string | undefined;
   /** Awaited before start() reports 'idle', so a test can hold a switch open mid-flight. */
   gate: Promise<void> | undefined;
-  constructor(readonly events: RunnerEvents) {}
+  /** Resolves once start() has finished (startedWith populated, status reported). */
+  readonly started: Promise<void>;
+  /** Resolves once stop() has finished. */
+  readonly stoppedPromise: Promise<void>;
+  private resolveStarted!: () => void;
+  private resolveStopped!: () => void;
+  private sendWaiters: { count: number; resolve: () => void }[] = [];
+  constructor(readonly events: RunnerEvents) {
+    this.started = new Promise((resolve) => {
+      this.resolveStarted = resolve;
+    });
+    this.stoppedPromise = new Promise((resolve) => {
+      this.resolveStopped = resolve;
+    });
+  }
 
   async start(options: RunnerStartOptions): Promise<string | void> {
     if (this.gate !== undefined) await this.gate;
     this.startedWith = options;
     this.events.onStatus('idle');
+    this.resolveStarted();
     if (this.remapSessionId !== undefined) return this.remapSessionId;
   }
   send(text: string, attachments?: readonly unknown[]): void {
     this.sent.push(attachments === undefined ? { text } : { text, attachments });
+    this.sendWaiters = this.sendWaiters.filter((w) => {
+      if (this.sent.length < w.count) return true;
+      w.resolve();
+      return false;
+    });
+  }
+  /** Resolves once send() has been called at least `count` times — the
+   * direct signal for assertions on `sent`, rather than a session-update
+   * notification that can arrive before the replay actually lands. */
+  waitForSendCount(count: number): Promise<void> {
+    if (this.sent.length >= count) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.sendWaiters.push({ count, resolve });
+    });
   }
   async interrupt(): Promise<void> {}
   async setPermissionMode(_mode: string): Promise<void> {}
@@ -88,6 +117,7 @@ class CapturingRunner implements Runner {
   async stop(): Promise<void> {
     this.stopped = true;
     this.events.onStatus('exited');
+    this.resolveStopped();
   }
 
   fail(detail: string, error: RunnerStatusError): void {
@@ -103,10 +133,48 @@ let server: DaemonServer;
 let port: number;
 let token: string;
 let runners: CapturingRunner[];
+let runnerCreatedResolvers: ((runner: CapturingRunner) => void)[];
+
+/**
+ * Every test's runnerFactory override must push new runners through this
+ * instead of `runners.push` directly, so `nextRunnerStarted` below has
+ * something to resolve off of.
+ *
+ * No "already created" fast path here on purpose: a fast path would need a
+ * queue of not-yet-claimed runners, and the very first runner (from
+ * sessions.create, before any test calls nextRunnerStarted) would sit in
+ * that queue and be handed back as a false match for the *next* runner a
+ * test actually waits for. Callers only await this after triggering the
+ * creation of a specific new runner (e.g. right after `fail()`), so
+ * registering the resolver synchronously before that creation's async chain
+ * runs is always in time.
+ */
+function pushRunner(runner: CapturingRunner): void {
+  runners.push(runner);
+  runnerCreatedResolvers.shift()?.(runner);
+}
+
+function nextRunnerCreated(): Promise<CapturingRunner> {
+  return new Promise((resolve) => runnerCreatedResolvers.push(resolve));
+}
+
+/**
+ * The direct signal for "a replacement runner exists and has finished
+ * start()" — used in place of awaiting a session.updated notification
+ * before asserting on `runners`. The daemon publishes activeProfileId
+ * before the replacement runner is guaranteed to have finished starting, so
+ * that notification is not proof the runner is there yet.
+ */
+async function nextRunnerStarted(): Promise<CapturingRunner> {
+  const runner = await nextRunnerCreated();
+  await runner.started;
+  return runner;
+}
 
 beforeEach(async () => {
   fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-fallback-rpc-'));
   runners = [];
+  runnerCreatedResolvers = [];
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
@@ -114,7 +182,7 @@ beforeEach(async () => {
   });
   server.runnerFactory = (events) => {
     const runner = new CapturingRunner(events);
-    runners.push(runner);
+    pushRunner(runner);
     return runner;
   };
   const info = await server.listen();
@@ -238,12 +306,14 @@ describe('provider fallback chain over RPC', () => {
 
     runners[0]?.fail('rate limited', QUOTA_ERROR);
 
-    const updated = await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+    const fallbackRunner = await nextRunnerStarted();
+    await fallbackRunner.waitForSendCount(1);
     expect(runners).toHaveLength(2);
-    expect(runners[1]?.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(FALLBACK_SECRET);
-    expect(runners[1]?.startedWith?.model).toBe('fallback/opus');
-    expect(runners[1]?.sent).toEqual([{ text: 'hello there' }]);
+    expect(fallbackRunner.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(FALLBACK_SECRET);
+    expect(fallbackRunner.startedWith?.model).toBe('fallback/opus');
+    expect(fallbackRunner.sent).toEqual([{ text: 'hello there' }]);
 
+    const updated = await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
     const history = updated['profileHistory'] as { profileId: string; statusDetail: string }[];
     expect(history).toHaveLength(1);
     expect(history[0]?.profileId).toBe('fallback');
@@ -263,7 +333,7 @@ describe('provider fallback chain over RPC', () => {
     });
 
     runners[0]?.fail('rate limited', QUOTA_ERROR);
-    await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+    await nextRunnerStarted();
     expect(runners).toHaveLength(2);
 
     runners[1]?.fail('rate limited again', QUOTA_ERROR);
@@ -306,9 +376,10 @@ describe('provider fallback chain over RPC', () => {
     });
 
     runners[0]?.fail('rate limited', QUOTA_ERROR);
-    const updated = await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+    const fallbackRunner = await nextRunnerStarted();
     expect(runners).toHaveLength(2); // unusable was skipped, not attempted as a runner
-    expect(runners[1]?.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(FALLBACK_SECRET);
+    expect(fallbackRunner.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(FALLBACK_SECRET);
+    const updated = await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
     expect(updated['activeProfileId']).toBe('fallback');
 
     client.close();
@@ -345,7 +416,8 @@ describe('provider fallback chain over RPC', () => {
 
     await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
     runners[0]?.fail('rate limited', QUOTA_ERROR);
-    await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+    await nextRunnerStarted();
+    await runners[0]?.stoppedPromise;
     expect(runners).toHaveLength(2);
     expect(runners[0]?.stopped).toBe(true);
 
@@ -373,10 +445,10 @@ describe('provider fallback chain over RPC', () => {
 
     await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
     runners[0]?.fail('rate limited', QUOTA_ERROR);
-    await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+    const fallbackRunner = await nextRunnerStarted();
 
     expect(runners).toHaveLength(2);
-    expect(runners[1]?.startedWith?.fresh).toBe(true);
+    expect(fallbackRunner.startedWith?.fresh).toBe(true);
 
     client.close();
   });
@@ -406,12 +478,14 @@ describe('provider fallback chain over RPC', () => {
     runners[0]?.fail('rate limited', QUOTA_ERROR);
     runners[0]?.fail('rate limited', QUOTA_ERROR);
 
-    const updated = await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+    const fallbackRunner = await nextRunnerStarted();
+    await fallbackRunner.waitForSendCount(1);
     expect(runners).toHaveLength(2); // exactly one switch, not two
+    expect(fallbackRunner.sent).toEqual([{ text: 'hello there' }]); // replayed exactly once
 
+    const updated = await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
     const history = updated['profileHistory'] as { profileId: string }[];
     expect(history).toHaveLength(1);
-    expect(runners[1]?.sent).toEqual([{ text: 'hello there' }]); // replayed exactly once
 
     client.close();
   });
@@ -422,7 +496,7 @@ describe('provider fallback chain over RPC', () => {
       // The runner created for the fallback attach (the second one) mints
       // its own session id on start, the way Codex does.
       if (runners.length === 1) runner.remapSessionId = 'fallback-thread-9';
-      runners.push(runner);
+      pushRunner(runner);
       return runner;
     };
     const client = await connect();
@@ -435,10 +509,11 @@ describe('provider fallback chain over RPC', () => {
 
     await client.call('sessions.send', { sessionId: session.sessionId, text: 'hello there' });
     runners[0]?.fail('rate limited', QUOTA_ERROR);
-    await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+    const fallbackRunner = await nextRunnerStarted();
+    await fallbackRunner.waitForSendCount(1);
 
     expect(runners).toHaveLength(2);
-    expect(runners[1]?.sent).toEqual([{ text: 'hello there' }]);
+    expect(fallbackRunner.sent).toEqual([{ text: 'hello there' }]);
 
     client.close();
   });
@@ -514,7 +589,7 @@ describe('provider fallback chain over RPC', () => {
         });
         secondRunnerCreated?.();
       }
-      runners.push(runner);
+      pushRunner(runner);
       return runner;
     };
     const client = await connect();
