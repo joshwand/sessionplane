@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-08-30 00:49'
+updated_date: '2026-08-30 01:13'
 labels: []
 dependencies:
   - TASK-31.2
@@ -28,7 +28,7 @@ The switch must be legible: the session records which profile it ran on and what
 <!-- AC:BEGIN -->
 - [x] #1 Quota and usage-limit exhaustion is classified from a status code or structured error field, not by matching error message text
 - [ ] #2 A run that exhausts its primary profile is retried on the next profile in the fallback list
-- [ ] #3 The session records which profile it ran on and what caused each switch
+- [x] #3 The session records which profile it ran on and what caused each switch
 - [x] #4 Fallback terminates with a clear error once every profile in the list is exhausted, with no retry loop
 - [x] #5 A non-quota failure does not trigger fallback and still surfaces as an error
 - [x] #6 Tests cover exhaustion of the primary, exhaustion of every profile, and a non-quota error
@@ -231,4 +231,28 @@ c. Revisit alongside TASK-32, which owns retry and backoff policy and would need
 
 ### Still not captured
 QUOTA_ERROR_TYPES remains empty. The Codex-harness errorType for a real quota failure was not captured, because this key fails at 403 before any quota-shaped error is produced. A genuine 402 (account with zero credits, as opposed to a key with a zero limit) was also not reproducible with this key.
+
+## AC3 closed by persisting the record (2026-08-29)
+
+Alex's call on the round-2 AC3 gap: 'it doesn't need to be highly structured, do the minimum to make sure it's persisted.' So the in-memory-only limitation is fixed and the prose-statusDetail limitation is accepted as shipped — ProfileSwitchRecord keeps its {profileId, statusDetail, at} shape and no fromProfileId field was added.
+
+Commits: 2f0f503 (persistence), 436e274 (its tests), 0297dcf (a defect in the above, plus a test de-flake).
+
+Mechanism: a new packages/daemon/src/profile-fallback-store.ts writes ~/.vsagent/profile-fallback-history.json, mapping sessionId to {activeProfileId, profileHistory}. This mirrors registration.ts's existing read/write-JSON-under-vsagentDir idiom rather than introducing a second persistence style; a search of the daemon package confirmed no per-session durable metadata store already existed to reuse. Restored in listen(), written at the switch, and following the Codex session-id remap so a record is never orphaned under a dead id.
+
+Defect found and fixed in review of that work (0297dcf): the first implementation dropped the persisted record from clearFallbackChainState, which fires on ordinary runner exit and on worktree teardown as well as on session removal. Since a session's transcript is normally read after the session has ended, that erased the record in precisely the case it exists to serve — only an outright daemon crash left anything behind, which is why the original round-trip test had to deliberately avoid calling close(). The record is now dropped only from publishRemoved, where the session and transcript are genuinely gone, and from applyProfileChain, which installs a new chain over it.
+
+Verification. Three tests in provider-fallback-rpc.test.ts:
+- 'persists activeProfileId/profileHistory to disk with no secret, and restores them after a restart'
+- 'follows a session-id remap: the persisted record moves with the id, not left orphaned'
+- 'keeps the persisted record after an ordinary runner exit and a clean daemon shutdown' (added with 0297dcf)
+The third was confirmed FAILING against the pre-fix code by temporarily restoring the forgetPersistedProfileFallback call in clearFallbackChainState: the store file was emptied, so reading it back raised 'Unexpected end of JSON input'. It passes after.
+
+No secret on disk, checked against the real artifact rather than asserted: the round-trip test reads the actual file with readFileSync after a switch and asserts the string contains neither PRIMARY_SECRET nor FALLBACK_SECRET before parsing it. Structurally, saveProfileFallbackStore only ever receives {activeProfileId, profileHistory}, and the plaintext-bearing profileChains map is never passed to it.
+
+Daemon package: 515 passed / 2 skipped, up from the 512/2 baseline by the 3 new tests.
+
+## AC2 deferred to TASK-32 (Alex's call, 2026-08-29)
+
+The 403 spend-cap classification gap proven by the live probe is now recorded on TASK-32, which owns retry and backoff policy and needs the same classification work. TASK-31.4's AC2 stays UNCHECKED: the fallback chain is correct and fully tested for the errors it recognises, but the real-world OpenRouter exhaustion signal is not one of them, so the criterion is not honestly met by this task alone. It should be checked when TASK-32 closes the classification gap and a real exhausted key is seen to switch profiles end to end.
 <!-- SECTION:NOTES:END -->
