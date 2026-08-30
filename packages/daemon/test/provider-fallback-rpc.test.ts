@@ -5,7 +5,7 @@
 // exhausting ends in one terminal error; and no fallback secret is ever
 // echoed back over the wire.
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -1248,5 +1248,91 @@ describe('provider fallback chain over RPC', () => {
     expect(statuses).not.toContain('done');
 
     client.close();
+  });
+
+  it('persists activeProfileId/profileHistory to disk with no secret, and restores them after a restart', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+    await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+    await waitForSwitchToSettle(server, session.sessionId);
+    client.close();
+
+    // The artifact itself, not a description of it: read the file the switch
+    // above wrote and check both what it has and what it must never have.
+    const storePath = join(fixtureRoot, '.vsagent', 'profile-fallback-history.json');
+    const onDisk = readFileSync(storePath, 'utf8');
+    expect(onDisk).not.toContain(PRIMARY_SECRET);
+    expect(onDisk).not.toContain(FALLBACK_SECRET);
+    const parsed = JSON.parse(onDisk) as Record<
+      string,
+      { activeProfileId: string; profileHistory: { profileId: string }[] }
+    >;
+    expect(parsed[session.sessionId]?.activeProfileId).toBe('fallback');
+    expect(parsed[session.sessionId]?.profileHistory).toHaveLength(1);
+    expect(parsed[session.sessionId]?.profileHistory[0]?.profileId).toBe('fallback');
+
+    // Simulate the daemon dying (kill, crash, upgrade) rather than closing
+    // cleanly: deliberately do not call server.close() here. A clean close()
+    // stops every runner, and an ordinary 'exited' from that is exactly the
+    // one case clearFallbackChainState is supposed to drop the record for
+    // (see its callers) — the scenario this test is about is a daemon that
+    // never gets to run that cleanup at all. The still-running `server` is
+    // closed by afterEach once this test finishes.
+    const restarted = new DaemonServer({
+      claudeDir: join(fixtureRoot, '.claude'),
+      claudeStateFile: join(fixtureRoot, '.claude.json'),
+      vsagentDir: join(fixtureRoot, '.vsagent'),
+    });
+    await restarted.listen();
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const fallbackStore = (restarted as any).profileFallbackStore as Map<
+        string,
+        { activeProfileId: string; profileHistory: { profileId: string }[] }
+      >;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const historyEntries = (restarted as any).profileHistoryEntries as Map<
+        string,
+        { profileId: string }[]
+      >;
+      expect(fallbackStore.get(session.sessionId)?.activeProfileId).toBe('fallback');
+      expect(historyEntries.get(session.sessionId)).toHaveLength(1);
+      expect(historyEntries.get(session.sessionId)?.[0]?.profileId).toBe('fallback');
+    } finally {
+      await restarted.close();
+    }
+  });
+
+  it('follows a session-id remap: the persisted record moves with the id, not left orphaned', async () => {
+    server.runnerFactory = (events) => {
+      const runner = new CapturingRunner(events);
+      if (runners.length === 1) runner.remapSessionId = 'fallback-thread-9';
+      pushRunner(runner);
+      return runner;
+    };
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+    await nextRunnerStarted();
+    await waitForSwitchToSettle(server, session.sessionId);
+    client.close();
+
+    const storePath = join(fixtureRoot, '.vsagent', 'profile-fallback-history.json');
+    const parsed = JSON.parse(readFileSync(storePath, 'utf8')) as Record<string, unknown>;
+    expect(parsed[session.sessionId]).toBeUndefined();
+    expect(parsed['fallback-thread-9']).toBeDefined();
   });
 });
