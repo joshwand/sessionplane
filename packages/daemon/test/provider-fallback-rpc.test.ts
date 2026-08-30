@@ -208,6 +208,36 @@ async function nextRunnerStarted(): Promise<CapturingRunner> {
   return runner;
 }
 
+// Headroom for the fake-timer tests below, which interleave faked setTimeout
+// advances with real, unfaked fs and socket work. The deadline is a backstop
+// only: advanceUntilSettled() drives those tests off the awaited result
+// itself, not off a timer, so a healthy run finishes in well under a second.
+vi.setConfig({ testTimeout: 20_000 });
+
+/**
+ * Advance the faked stop-timeout until `pending` actually resolves.
+ *
+ * The bounded wait's setTimeout is not scheduled until a real (unfaked)
+ * findSessionAnywhere await inside handleQuotaFailure resolves, so there is no
+ * fixed number of advances guaranteed to be enough: a fixed loop that ran out
+ * before that fs work landed left the switch un-advanced and the caller
+ * awaiting a runner that would never appear, hanging until the test deadline.
+ * That is what made these tests flake under the concurrent load of a
+ * full-package run, and only there. Drive off the real signal instead, and let
+ * vitest's own deadline be the only bound.
+ */
+async function advanceUntilSettled<T>(pending: Promise<T>): Promise<T> {
+  const stillPending = Symbol('pending');
+  for (;;) {
+    const raced = await Promise.race([
+      pending,
+      new Promise<typeof stillPending>((resolve) => setImmediate(() => resolve(stillPending))),
+    ]);
+    if (raced !== stillPending) return raced as T;
+    await vi.advanceTimersByTimeAsync(QUOTA_SWITCH_STOP_TIMEOUT_MS_FOR_TEST);
+  }
+}
+
 beforeEach(async () => {
   fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-fallback-rpc-'));
   runners = [];
@@ -808,15 +838,7 @@ describe('provider fallback chain over RPC', () => {
     try {
       const runnerPromise = nextRunnerStarted();
       runners[0]?.fail('rate limited', QUOTA_ERROR);
-      // The stop-timeout's setTimeout is not scheduled until after a real
-      // (unfaked) findSessionAnywhere await resolves, so a single advance
-      // can race ahead of it. Advance repeatedly, yielding to the real event
-      // loop between attempts, until the bounded wait has actually elapsed.
-      for (let i = 0; i < 10; i++) {
-        await vi.advanceTimersByTimeAsync(QUOTA_SWITCH_STOP_TIMEOUT_MS_FOR_TEST);
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-      const fallbackRunner = await runnerPromise;
+      const fallbackRunner = await advanceUntilSettled(runnerPromise);
       await fallbackRunner.waitForSendCount(1);
       await waitForSwitchToSettle(server, session.sessionId);
       expect(runners).toHaveLength(2);
@@ -1061,11 +1083,7 @@ describe('provider fallback chain over RPC', () => {
 
       // Advance the bounded stop() wait so the switch proceeds and produces
       // a replacement runner for teardown to find.
-      for (let i = 0; i < 10; i++) {
-        await vi.advanceTimersByTimeAsync(QUOTA_SWITCH_STOP_TIMEOUT_MS_FOR_TEST);
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-      await teardown;
+      await advanceUntilSettled(teardown);
 
       // Pre-fix, stopRunnersUnder's single pass over `this.runners` ran and
       // returned while the session was still in the gap, leaving the
@@ -1278,13 +1296,9 @@ describe('provider fallback chain over RPC', () => {
     expect(parsed[session.sessionId]?.profileHistory).toHaveLength(1);
     expect(parsed[session.sessionId]?.profileHistory[0]?.profileId).toBe('fallback');
 
-    // Simulate the daemon dying (kill, crash, upgrade) rather than closing
-    // cleanly: deliberately do not call server.close() here. A clean close()
-    // stops every runner, and an ordinary 'exited' from that is exactly the
-    // one case clearFallbackChainState is supposed to drop the record for
-    // (see its callers) — the scenario this test is about is a daemon that
-    // never gets to run that cleanup at all. The still-running `server` is
-    // closed by afterEach once this test finishes.
+    // Stand a second daemon up against the same state dir, the way a restart
+    // does. The original `server` is left running and is closed by afterEach;
+    // the sibling test below covers the clean-shutdown case explicitly.
     const restarted = new DaemonServer({
       claudeDir: join(fixtureRoot, '.claude'),
       claudeStateFile: join(fixtureRoot, '.claude.json'),
@@ -1304,6 +1318,56 @@ describe('provider fallback chain over RPC', () => {
       >;
       expect(fallbackStore.get(session.sessionId)?.activeProfileId).toBe('fallback');
       expect(historyEntries.get(session.sessionId)).toHaveLength(1);
+      expect(historyEntries.get(session.sessionId)?.[0]?.profileId).toBe('fallback');
+    } finally {
+      await restarted.close();
+    }
+  });
+
+  it('keeps the persisted record after an ordinary runner exit and a clean daemon shutdown', async () => {
+    // A session's transcript is normally read after the session has ended, so
+    // the record of which profile served it has to outlive both the runner and
+    // the daemon. Runner lifecycle events must therefore not drop it; only
+    // removing the session itself does.
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+
+    runners[0]?.fail('rate limited', QUOTA_ERROR);
+    await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'fallback');
+    await waitForSwitchToSettle(server, session.sessionId);
+
+    // The session now ends the ordinary way: its runner exits cleanly. This is
+    // the path that also clears the in-memory chain and its secrets.
+    runners[1]?.events.onStatus('exited');
+    await client.waitForSessionUpdate((s) => s['status'] === 'idle' || s['status'] === 'exited');
+    client.close();
+    await server.close();
+
+    const storePath = join(fixtureRoot, '.vsagent', 'profile-fallback-history.json');
+    const parsed = JSON.parse(readFileSync(storePath, 'utf8')) as Record<
+      string,
+      { activeProfileId: string; profileHistory: { profileId: string }[] }
+    >;
+    expect(parsed[session.sessionId]?.activeProfileId).toBe('fallback');
+    expect(parsed[session.sessionId]?.profileHistory).toHaveLength(1);
+
+    const restarted = new DaemonServer({
+      claudeDir: join(fixtureRoot, '.claude'),
+      claudeStateFile: join(fixtureRoot, '.claude.json'),
+      vsagentDir: join(fixtureRoot, '.vsagent'),
+    });
+    await restarted.listen();
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const historyEntries = (restarted as any).profileHistoryEntries as Map<
+        string,
+        { profileId: string }[]
+      >;
       expect(historyEntries.get(session.sessionId)?.[0]?.profileId).toBe('fallback');
     } finally {
       await restarted.close();

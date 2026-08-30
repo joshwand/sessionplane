@@ -709,6 +709,13 @@ export class DaemonServer {
       this.statusDetail.delete(sessionId);
       this.resumeRefusals.delete(sessionId);
       this.clearFallbackChainState(sessionId);
+      // The session itself is gone, transcript included, so its persisted
+      // fallback record has nothing left to describe. This is the only place
+      // that drops it: clearFallbackChainState's other callers fire on runner
+      // lifecycle (an ordinary exit, a worktree teardown), after which the
+      // session and its transcript remain readable and must keep showing which
+      // profile served them.
+      this.forgetPersistedProfileFallback(sessionId);
       this.coldTasks.forget(sessionId);
       for (const connection of this.connections) {
         this.notify(connection, 'session.removed', { sessionId });
@@ -2037,7 +2044,6 @@ export class DaemonServer {
     this.profileChains.delete(sessionId);
     this.profileChainIndex.delete(sessionId);
     this.profileHistoryEntries.delete(sessionId);
-    this.forgetPersistedProfileFallback(sessionId);
     this.bufferedTurns.delete(sessionId);
     this.runnerFresh.delete(sessionId);
     this.runnerEpoch.delete(sessionId);
@@ -2907,12 +2913,13 @@ export class DaemonServer {
       });
       this.profileHistoryEntries.set(sessionId, history);
       this.profileChainIndex.set(sessionId, selection.index);
-      // Persist the switch: activeProfileId and profileHistory must survive
-      // this daemon dying before the session ends cleanly (see
-      // clearFallbackChainState's callers for when the persisted record is
-      // dropped again). Only the profile id and the prose statusDetail above
-      // are written — never a secret, since profileChains itself never
-      // reaches this store.
+      // Persist the switch: activeProfileId and profileHistory must outlive
+      // both the runner and this daemon process, since a session's transcript
+      // is usually read after it has ended. The record is dropped only when
+      // the session itself is removed (see publishRemoved) or when a new chain
+      // is installed over it (see applyProfileChain). Only the profile id and
+      // the prose statusDetail above are written — never a secret, since
+      // profileChains itself never reaches this store.
       this.profileFallbackStore.set(sessionId, {
         activeProfileId: selection.entry.profile.id,
         profileHistory: [...history],
