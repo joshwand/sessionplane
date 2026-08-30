@@ -3181,6 +3181,16 @@ export class DaemonServer {
   }
 
   async close(): Promise<void> {
+    // A quota switch already in flight (handleQuotaFailure) deletes the old
+    // runner from `this.runners` before its replacement lands there, so the
+    // stop loop below would silently skip it; and clearing
+    // quotaFailureInFlight/profileChains/etc. out from under the switch's
+    // still-running continuation would let it keep touching maps this method
+    // is about to tear down, well after close() has returned. Let it finish
+    // first, the same way stopRunnersUnder does for a single session.
+    if (this.quotaFailureInFlight.size > 0) {
+      await Promise.all([...this.quotaFailureInFlight].map((id) => this.waitForQuotaSwitch(id)));
+    }
     if (this.deltaFlushTimer !== undefined) clearTimeout(this.deltaFlushTimer);
     if (this.waitingRefreshTimer !== undefined) {
       clearInterval(this.waitingRefreshTimer);
