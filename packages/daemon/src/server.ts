@@ -63,6 +63,12 @@ import {
   type ProfileFallbackEntry,
 } from './provider-fallback.js';
 import { SessionService } from './sessions.js';
+import {
+  loadProfileFallbackStore,
+  profileFallbackStorePath,
+  saveProfileFallbackStore,
+  type PersistedProfileState,
+} from './profile-fallback-store.js';
 import { buildActivity, type ActivityInput } from './activity.js';
 import { ColdTaskCache } from './cold-tasks.js';
 import { SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
@@ -325,6 +331,20 @@ export class DaemonServer {
   /** Fallback switches made for a session, oldest first; overlaid onto Session.profileHistory. */
   private readonly profileHistoryEntries = new Map<string, ProfileSwitchRecord[]>();
   /**
+   * Disk mirror of profileHistoryEntries plus the profile id it left driving,
+   * keyed the same way. Unlike profileChains this holds no secret (just
+   * profile ids and the prose statusDetail already in ProfileSwitchRecord),
+   * so it is safe to write to profileFallbackStorePath and is what lets
+   * activeProfileId/profileHistory survive a daemon restart for a session no
+   * runner currently has attached. Loaded once in listen(); every mutation to
+   * profileHistoryEntries below has a matching update here plus a write via
+   * writeProfileFallbackStore(), and every point that clears
+   * profileHistoryEntries clears the matching entry here too, so the file
+   * follows the same lifecycle its in-memory counterpart already has.
+   */
+  private readonly profileFallbackStore = new Map<string, PersistedProfileState>();
+  private readonly profileFallbackStorePath: string;
+  /**
    * Whether the runner currently attached under a session id was started
    * with `fresh: true` (a `sessionId:` launch, not `resume:`). A quota
    * switch reads this before building the fallback's RunnerStartOptions: a
@@ -488,6 +508,7 @@ export class DaemonServer {
     options: DaemonServerOptions = {},
   ) {
     configureLog(env);
+    this.profileFallbackStorePath = profileFallbackStorePath(env);
     this.sessions = new SessionService(env, {
       onDiffStatUpdate: (sessionId) => void this.pushSessionUpdate(sessionId),
       onSessionsRemoved: (sessionIds) => this.publishRemoved(sessionIds),
@@ -867,16 +888,18 @@ export class DaemonServer {
       if (merged === session) merged = { ...session };
       delete merged.statusDetail;
     }
-    // Which profile is driving, and the switches that got it there — daemon
-    // memory only, same reasoning as statusDetail above: nothing on disk
-    // records a fallback switch, so a session with a chain configured reads
-    // it from here on every pass rather than carrying it on the record.
+    // Which profile is driving, and the switches that got it there. A live
+    // chain (this daemon attached the session since it started or last
+    // resumed) wins; a session nothing has attached yet since a restart falls
+    // back to profileFallbackStore, the disk mirror written on every switch.
     const chain = this.profileChains.get(session.sessionId);
     const chainIndex = this.profileChainIndex.get(session.sessionId);
     const activeEntry = chain !== undefined && chainIndex !== undefined ? chain[chainIndex] : undefined;
-    if (activeEntry !== undefined) {
+    const activeProfileId =
+      activeEntry?.profile.id ?? this.profileFallbackStore.get(session.sessionId)?.activeProfileId;
+    if (activeProfileId !== undefined) {
       if (merged === session) merged = { ...session };
-      merged.activeProfileId = activeEntry.profile.id;
+      merged.activeProfileId = activeProfileId;
     } else if (merged.activeProfileId !== undefined) {
       if (merged === session) merged = { ...session };
       delete merged.activeProfileId;
@@ -984,6 +1007,7 @@ export class DaemonServer {
   }
 
   async listen(port = 0): Promise<DaemonServerInfo> {
+    await this.restoreProfileFallbackStore();
     const http = createServer((req, res) => {
       if (req.url === '/healthz') {
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -1937,6 +1961,38 @@ export class DaemonServer {
   }
 
   /**
+   * Read profileFallbackStorePath and populate profileFallbackStore plus
+   * profileHistoryEntries from it. Called once, from listen(), before this
+   * daemon accepts any connection: a session decorated before this runs
+   * would answer with no activeProfileId/profileHistory even though the file
+   * has them, which is exactly the restart gap this store exists to close.
+   */
+  private async restoreProfileFallbackStore(): Promise<void> {
+    const loaded = await loadProfileFallbackStore(this.profileFallbackStorePath);
+    for (const [sessionId, state] of loaded) {
+      this.profileFallbackStore.set(sessionId, state);
+      this.profileHistoryEntries.set(sessionId, state.profileHistory);
+    }
+  }
+
+  /** Persist the current profileFallbackStore in full. Errors are logged, not thrown: a
+   *  session's in-memory fallback state stays correct either way, and a failed write here
+   *  should not fail the RPC or turn that triggered it. */
+  private async writeProfileFallbackStore(): Promise<void> {
+    try {
+      await saveProfileFallbackStore(this.profileFallbackStorePath, this.profileFallbackStore);
+    } catch (error) {
+      log('error', `failed to write ${this.profileFallbackStorePath}: ${String(error)}`);
+    }
+  }
+
+  /** Drop a session's persisted fallback record, in memory and on disk, if it has one. */
+  private forgetPersistedProfileFallback(sessionId: string): void {
+    if (!this.profileFallbackStore.delete(sessionId)) return;
+    void this.writeProfileFallbackStore();
+  }
+
+  /**
    * Install (or clear) a session's fallback chain, always starting back at
    * its primary entry. Called fresh on every create/resume, mirroring how
    * `attach()` clears `statusDetail`/`resumeRefusals` on every attach: a
@@ -1945,6 +2001,7 @@ export class DaemonServer {
    */
   private applyProfileChain(sessionId: string, chain: ProfileFallbackEntry[] | undefined): void {
     this.profileHistoryEntries.delete(sessionId);
+    this.forgetPersistedProfileFallback(sessionId);
     this.bufferedTurns.delete(sessionId);
     // A queue left behind by a switch that failed on every terminal path
     // (see describeUndeliveredSends) must not survive into this run: left
@@ -1980,6 +2037,7 @@ export class DaemonServer {
     this.profileChains.delete(sessionId);
     this.profileChainIndex.delete(sessionId);
     this.profileHistoryEntries.delete(sessionId);
+    this.forgetPersistedProfileFallback(sessionId);
     this.bufferedTurns.delete(sessionId);
     this.runnerFresh.delete(sessionId);
     this.runnerEpoch.delete(sessionId);
@@ -2725,6 +2783,16 @@ export class DaemonServer {
             this.profileHistoryEntries.delete(sessionId);
             this.profileHistoryEntries.set(providerSessionId, history);
           }
+          // The persisted mirror is keyed the same way and must follow the
+          // remap too, or the disk record is orphaned under a placeholder id
+          // nothing will ever look up again once the provider's real id takes
+          // over — silently losing it on the next daemon restart.
+          const persisted = this.profileFallbackStore.get(sessionId);
+          if (persisted !== undefined) {
+            this.profileFallbackStore.delete(sessionId);
+            this.profileFallbackStore.set(providerSessionId, persisted);
+            await this.writeProfileFallbackStore();
+          }
         }
         // The buffered turn a quota switch would replay is keyed the same
         // way the chain bookkeeping above is: under the placeholder id until
@@ -2839,6 +2907,17 @@ export class DaemonServer {
       });
       this.profileHistoryEntries.set(sessionId, history);
       this.profileChainIndex.set(sessionId, selection.index);
+      // Persist the switch: activeProfileId and profileHistory must survive
+      // this daemon dying before the session ends cleanly (see
+      // clearFallbackChainState's callers for when the persisted record is
+      // dropped again). Only the profile id and the prose statusDetail above
+      // are written — never a secret, since profileChains itself never
+      // reaches this store.
+      this.profileFallbackStore.set(sessionId, {
+        activeProfileId: selection.entry.profile.id,
+        profileHistory: [...history],
+      });
+      await this.writeProfileFallbackStore();
 
       const session = await this.findSessionAnywhere(sessionId);
       const cwd = session?.project.rootPath;
