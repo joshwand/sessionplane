@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-08-30 01:23'
+updated_date: '2026-08-30 01:24'
 labels: []
 dependencies:
   - TASK-31.2
@@ -271,4 +271,10 @@ This is a production defect, not a test artifact. close() could return with a qu
 Fix: close() now waits out every session in quotaFailureInFlight via the existing waitForQuotaSwitch helper before any teardown, mirroring what F7 already did for stopRunnersUnder.
 
 Verified: 6 consecutive full daemon-package runs under deliberate 12-core load (load average ~228), all 54 files passed, exit 0 each time; then 3 further unloaded runs by the orchestrator, 515 passed / 2 skipped each.
+
+## Final verification (2026-08-29)
+
+pnpm build clean across all 6 packages. Full workspace suite run twice by the orchestrator, exit 0 both times, identical counts: protocol 45, session-view 73, transcript 211, webview 777, daemon 515 + 2 skipped, extension 289 — 1910 passed / 2 skipped. That is the 1907/2 baseline plus exactly the 3 persistence tests added this session; nothing was lost or disabled to get there.
+
+Preceding that, 6 consecutive daemon-package runs under deliberate 12-core CPU load and 3 more unloaded, all green, covering the previously intermittent switch tests.
 <!-- SECTION:NOTES:END -->
