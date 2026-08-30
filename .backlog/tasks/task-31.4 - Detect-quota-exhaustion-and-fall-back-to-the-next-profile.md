@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-08-28 23:15'
+updated_date: '2026-08-30 00:49'
 labels: []
 dependencies:
   - TASK-31.2
@@ -186,4 +186,49 @@ LEFT UNCHECKED, with reasons:
 AC2 — met in code and proven at the RPC layer (provider-fallback-rpc.test.ts:330-361 asserts a second runner starts with the fallback profile's secret and model 'fallback/opus', and that the buffered turn is re-sent), but every quota scenario to date drives a CapturingRunner rather than a real provider. The only live probe that has ever run against this code is Brief 1's 401 auth failure, which exercises the non-fallback path. Deliberately left unchecked pending a run with a genuinely quota-exhausted key, per the standing decision in this task not to check AC2 on synthetic evidence alone.
 
 AC3 — partially met, unchanged from the round-2 verdict. What exists: Session.activeProfileId and Session.profileHistory (protocol/src/types.ts:152,160,171), the latter an array of {profileId, statusDetail, at}. Two gaps. First, storage is in-memory only — profileHistoryEntries is a Map at server.ts:326, overlaid onto the outward Session at server.ts:884-895 and cleared on teardown at :1947, :1982, :3115; no persistence call touches it or activeProfileId, so both vanish on daemon restart. Second, the switched-FROM profile is not a structured field: ProfileSwitchRecord carries only the destination profileId, and the origin appears solely inside the prose sentence built at server.ts:2830-2832. The RPC test asserts it by regex-matching that string for both profile names, there being no fromProfileId field to read. Needs Alex's call on whether that is acceptable as shipped.
+
+## Live quota probe, 2026-08-29 — the real spent-key path does NOT fall back
+
+Alex supplied a real OpenRouter key with its total credit limit set to 0. This is the first time the quota path has been exercised against a real provider rather than a CapturingRunner. The result contradicts the design assumption.
+
+Key state confirmed via GET https://openrouter.ai/api/v1/key: HTTP 200, `limit: 0, limit_remaining: 0, usage: 0, is_free_tier: false`. A genuinely spent key, not a bad one.
+
+Three live captures, all against that key:
+
+1. OpenAI-compat surface, POST /api/v1/chat/completions, models anthropic/claude-sonnet-4 and openai/gpt-4o-mini:
+   HTTP 403, body {"error":{"message":"Key limit exceeded (total limit). Manage it using ...","code":403}}
+2. Anthropic-compat surface, POST /api/v1/messages (the surface the Claude harness actually uses, per resolveProfile setting ANTHROPIC_BASE_URL=https://openrouter.ai/api):
+   HTTP 403, body {"type":"error","error":{"type":"permission_error","message":"Key limit exceeded (total limit) ...","error_type":"permission_denied"}}
+3. End-to-end through the real claude CLI with ANTHROPIC_BASE_URL=https://openrouter.ai/api, ANTHROPIC_AUTH_TOKEN=<the spent key>, ANTHROPIC_API_KEY='', --model anthropic/claude-haiku-4.5 --output-format stream-json. The result message carried:
+     api_error_status: 403
+     error: 'authentication_failed'
+     subtype: 'success'
+     result: 'Failed to authenticate. API Error: 403 Key limit exceeded (total limit) ...'
+
+Capture 3 is the decisive one. buildStatusError (packages/daemon/src/runners/claude-sdk.ts:85-92) reads exactly these fields: errorType from result.subtype, httpStatus from result.api_error_status when subtype is 'success', errorCode from the assistant error. So the RunnerStatusError this real failure produces is:
+
+  { errorType: 'success', httpStatus: 403, errorCode: 'authentication_failed' }
+
+Run that through classifyProviderError (provider-fallback.ts:77-85): 403 is not in QUOTA_HTTP_STATUSES {429, 402}; 'authentication_failed' is not in QUOTA_ERROR_CODES {rate_limit, billing_error}; QUOTA_ERROR_TYPES is empty. Classification is 'other'. No fallback is attempted.
+
+### Consequence for AC2
+A real, exhausted OpenRouter key does not trigger the fallback chain. AC2's headline real-world case fails in production despite passing every synthetic test, because the tests inject httpStatus 429/402 directly rather than the shape a real provider emits. AC2 stays unchecked, and now for a proven reason rather than merely an unverified one.
+
+### Why this is not a one-line fix
+OpenRouter distinguishes two different exhaustion conditions:
+  - account out of credits -> HTTP 402 (documented, and already classified as quota)
+  - per-key spend cap reached -> HTTP 403 'permission_error' / 'permission_denied'
+Only the first is handled. The second is structurally indistinguishable from a genuine authorization failure: the 403 body carries type 'permission_error' and error_type 'permission_denied', the same fields a revoked or wrong key would produce, and through the Claude SDK both collapse to errorCode 'authentication_failed'. The only thing separating them is the literal string 'Key limit exceeded', and matching on that is precisely what AC1 forbids.
+
+Adding 403 or 'authentication_failed' to the quota sets is therefore not an option: it would make every bad-credential failure trigger a pointless walk down the whole fallback chain, breaking AC5, which has its own live 401 evidence and a negative test.
+
+The round-2 note recording '401/403 confirmed non-quota with negative tests' was correct as far as authorization goes, but it was reasoning from provider docs rather than from a real spent key, and it missed that OpenRouter overloads 403 for spend caps.
+
+### Options for closing the gap (needs Alex's decision, nothing implemented)
+a. Pre-flight the credential: OpenRouter's GET /api/v1/key returns structured `limit` and `limit_remaining` fields, so the daemon could check limit_remaining === 0 on a 403 and classify from that structured field rather than from message text. Real mechanism, satisfies AC1, but adds a provider-specific probe and a network round trip on the error path.
+b. Accept and document the gap: only account-level credit exhaustion (402) triggers fallback; per-key spend caps do not. Cheapest, but leaves the case a user is most likely to hit, since setting a per-key budget is the natural way to cap a fallback profile.
+c. Revisit alongside TASK-32, which owns retry and backoff policy and would need the same classification.
+
+### Still not captured
+QUOTA_ERROR_TYPES remains empty. The Codex-harness errorType for a real quota failure was not captured, because this key fails at 403 before any quota-shaped error is produced. A genuine 402 (account with zero credits, as opposed to a key with a zero limit) was also not reproducible with this key.
 <!-- SECTION:NOTES:END -->
