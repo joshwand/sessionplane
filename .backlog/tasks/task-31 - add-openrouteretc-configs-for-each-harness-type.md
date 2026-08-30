@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 05:14'
-updated_date: '2026-08-27 19:48'
+updated_date: '2026-08-30 01:24'
 labels: []
 dependencies: []
 ---
@@ -34,11 +34,28 @@ Quota detection and retry semantics overlap with TASK-32; TASK-31 owns the profi
 - [ ] #2 A profile API key entered by the user is stored in VS Code SecretStorage and never appears in settings.json or any log line
 - [ ] #3 When no secret is stored for a profile, the environment variable named by that profile is used, and a session started this way behaves identically
 - [ ] #4 Each harness accepts an ordered fallback list of profiles, and a run that fails with a quota or usage-limit error is automatically retried on the next profile
-- [ ] #5 Automatic fallback is visible to the user: the session records which profile it actually ran on and why it switched
-- [ ] #6 Fallback stops rather than looping when every profile in the list is exhausted
+- [x] #5 Automatic fallback is visible to the user: the session records which profile it actually ran on and why it switched
+- [x] #6 Fallback stops rather than looping when every profile in the list is exhausted
 - [ ] #7 A session with no configured profile behaves exactly as it does today, using the local CLI existing auth
-- [ ] #8 Model ids are mapped across profiles by canonical name, so a fallback runs the equivalent model rather than passing an id the next provider does not recognise
+- [x] #8 Model ids are mapped across profiles by canonical name, so a fallback runs the equivalent model rather than passing an id the next provider does not recognise
 - [ ] #9 A provider profile is defined by name, base URL, credential reference, and a model catalog, and is expressible for both the Claude and Codex harnesses
 - [ ] #10 A profile declares a catalog of model ids it can serve plus two designations drawn from it, the primary model and the subagent model, and the user can pick either from the catalog of the active profile
-- [ ] #11 Delegated subagent work runs on the profile designated subagent model, in whatever form the harness expects, and the primary agent runs on the primary model
+- [x] #11 Delegated subagent work runs on the profile designated subagent model, in whatever form the harness expects, and the primary agent runs on the primary model
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+## Re-check against the finished TASK-31.4 (2026-08-29)
+
+Checked, on TASK-31.4's verification evidence (see its notes for the test names and run output):
+- AC5 (fallback visible: which profile it ran on and why it switched) — TASK-31.4 AC3. activeProfileId and profileHistory are published and now persist across a daemon restart in ~/.vsagent/profile-fallback-history.json; the reason for each switch is the prose statusDetail on each record. Alex accepted prose over a structured fromProfileId field.
+- AC6 (stops rather than loops when every profile is exhausted) — TASK-31.4 AC4. The chain-exhaustion test asserts no third attempt, a terminal error status, and a statusDetail naming the exhaustion.
+- AC8 (model ids mapped by canonical name across profiles) — TASK-31.4 AC7, proven at both the pure-resolver and RPC layers, including skipping a profile that cannot serve an equivalent.
+- AC11 (delegated subagent work runs on the profile's designated subagent model) — TASK-31.2 AC6 verified this in a real run; TASK-31.4 AC7 additionally covers the second hop, translating the live subagent designation rather than the entry's declared default.
+
+NOT checked:
+- AC4 (a run failing with a quota or usage-limit error is automatically retried on the next profile) — the fallback mechanism is built and fully tested, but the 2026-08-29 live probe showed a real exhausted OpenRouter key answers with HTTP 403 'Key limit exceeded', which classifies as 'other' and does not trigger the retry. The gap is recorded on TASK-32. This is the same reason TASK-31.4's AC2 is unchecked, and the two should be checked together.
+
+ACs 1, 2, 3, 7, 9 and 10 belong to TASK-31.1, TASK-31.2 and TASK-31.3, all three Done with their own acceptance criteria checked. They are left unchecked here only because this pass verified TASK-31.4's surface and did not re-verify theirs; they need a short confirmation pass before TASK-31 itself moves to a terminal status.
+<!-- SECTION:NOTES:END -->

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-08-30 01:13'
+updated_date: '2026-08-30 01:23'
 labels: []
 dependencies:
   - TASK-31.2
@@ -255,4 +255,20 @@ Daemon package: 515 passed / 2 skipped, up from the 512/2 baseline by the 3 new 
 ## AC2 deferred to TASK-32 (Alex's call, 2026-08-29)
 
 The 403 spend-cap classification gap proven by the live probe is now recorded on TASK-32, which owns retry and backoff policy and needs the same classification work. TASK-31.4's AC2 stays UNCHECKED: the fallback chain is correct and fully tested for the errors it recognises, but the real-world OpenRouter exhaustion signal is not one of them, so the criterion is not honestly met by this task alone. It should be checked when TASK-32 closes the classification gap and a real exhausted key is seen to switch profiles end to end.
+
+## Test-suite hang: a real close() defect, not flakiness (2026-08-29)
+
+Commit 8416575. Chased because the daemon package suite intermittently hung one test in roughly two runs of four, both before and after this session's other changes.
+
+Symptom: 'stops the exhausted runner on switch, and a late exited from it does not detach the session' hung at await nextRunnerStarted() (provider-fallback-rpc.test.ts:486) until the test deadline, rather than failing an assertion. It passed in isolation and failed only under the concurrent load of a full-package run.
+
+Cause, confirmed by reproduction under 12-core synthetic load with temporary markers in both files rather than by inspection: DaemonServer.close() never waited for an in-flight handleQuotaFailure. handleQuotaFailure deletes the old runner from this.runners before the replacement attaches (server.ts:2953-2954), so a session mid-switch has no entry there and close()'s stop loop skips it entirely. close() then synchronously cleared quotaFailureInFlight and the rest of the bookkeeping maps while the switch's own continuation was still running, unawaited, inside attach() and its fs writes.
+
+In the RPC test file that leaked across tests. A previous test's abandoned continuation eventually reached attach() -> factory() -> pushRunner(), pushing a phantom runner into the module-level runners array that beforeEach had already reset for the NEXT test. The phantom landed at runners[0], the new test's own primary runner at runners[1], so the test called fail() on a foreign already-detached runner, no quota failure was ever raised on its real one, and nextRunnerStarted() waited forever. The markers proved it: the previous test's session id printed under vitest's stderr header for the new test.
+
+This is a production defect, not a test artifact. close() could return with a quota switch still running in the background, touching maps the method had just torn down. The test harness's pushRunner/nextRunnerStarted design is sound and its doc comment about not needing a fast path still holds.
+
+Fix: close() now waits out every session in quotaFailureInFlight via the existing waitForQuotaSwitch helper before any teardown, mirroring what F7 already did for stopRunnersUnder.
+
+Verified: 6 consecutive full daemon-package runs under deliberate 12-core load (load average ~228), all 54 files passed, exit 0 each time; then 3 further unloaded runs by the orchestrator, 515 passed / 2 skipped each.
 <!-- SECTION:NOTES:END -->
