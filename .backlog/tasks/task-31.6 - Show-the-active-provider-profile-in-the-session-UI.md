@@ -1,9 +1,11 @@
 ---
 id: TASK-31.6
 title: Show the active provider profile in the session UI
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-08-31 00:02'
+updated_date: '2026-08-31 00:38'
 labels: []
 dependencies:
   - TASK-31.3
@@ -32,3 +34,9 @@ Design: _memory/knowledgeBase/designs/session-profile-selection.md (showing the 
 - [ ] #4 A session restored after a daemon restart still shows its profile, from the persisted fallback store
 - [ ] #5 Tests cover a profiled session, an unprofiled session, and a session that switched profile at least once
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[5f0c0403-87b4-4294-82f2-a75901c026b3] Implemented on branch task-31-ui, commit 30eeefe (not on main). packages/webview only: SessionHeader.tsx gains a .metric-profile chip next to the model tag plus exported helpers profileDisplayName, latestProfileHistoryEntry, profileChipTitle; style.css gains dotted-underline styling matching the existing .metric-spend convention; test/session-header.test.tsx gains 6 tests. Reads session.activeProfileId and session.profileHistory, both already published by the daemon at server.ts:905 - no protocol or daemon change. Chip label resolves through presetById from @vsagent/protocol, falling back to the raw profile id for a user-defined profile matching no shipped preset, since no displayName field travels over the wire today; adding one would be a protocol change and was out of scope. Verified: webview 783/783, tsc --noEmit clean, and the orchestrator separately ran pnpm -r build clean and pnpm -r test at 1922 passed / 2 pre-existing skips / exit 0. AC4 (profile survives a daemon restart) is NOT verified end-to-end - only the published shape was tested, not a real restart - and remains the open gap. No ACs checked; finalization still pending. This note is a reconstruction: the original was destroyed by a git reset --hard during branch cleanup.
+<!-- SECTION:NOTES:END -->
