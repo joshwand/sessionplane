@@ -9,7 +9,7 @@ import * as vscode from "vscode";
 import type { AgentProvider, ProviderProfile } from "@vsagent/protocol";
 
 import type { ConfigurationReader } from "./preferences.js";
-import { resolveProfilePreferences } from "./profile-preferences.js";
+import { resolveProfilePreferences, type ResolvedProfilePreferences } from "./profile-preferences.js";
 import {
   profileCredentialStatus,
   setProfileSecret,
@@ -101,6 +101,57 @@ async function buildAgentSection(
     provider,
   });
   return items;
+}
+
+export type ResolvePickedProfileResult =
+  | { ok: true; profile?: ProviderProfile; model?: string }
+  | { ok: false; error: string };
+
+/**
+ * Re-resolve a picked row against cwd-scoped profile preferences.
+ *
+ * `pickAgentAndProfile` runs before the session's cwd is known, so its rows
+ * are built from settings read without a resource scope; folder-level
+ * overrides to a profile's base URL, credential env var, or model catalog
+ * are invisible to it. The default row is exempt because the caller already
+ * re-resolves it through `resolveProfilePreferences` at the cwd-scoped
+ * config, reproducing prior behaviour exactly. Any other picked profile must
+ * go through the same re-resolution here: trusting the picker's stale
+ * object would create the session against the wrong definition while still
+ * recording the (correct) profile id, so the mismatch stays invisible until
+ * someone compares creation-time behaviour against the folder's settings.
+ *
+ * When the picked id no longer exists in the cwd-scoped profile list (for
+ * example a folder scope that removes it, or a race with a settings edit
+ * between the pick and session creation), this returns `ok: false` rather
+ * than silently falling back to the wrong profile or starting a session
+ * certain to authenticate incorrectly.
+ */
+export function resolvePickedProfile(
+  picked: PickAgentAndProfileResult,
+  profilePreferences: Pick<ResolvedProfilePreferences, "primaryProfile" | "profiles" | "model">,
+): ResolvePickedProfileResult {
+  const pickedDefault =
+    (picked.profile?.id ?? undefined) === (profilePreferences.primaryProfile?.id ?? undefined);
+  if (pickedDefault) {
+    return {
+      ok: true,
+      ...(profilePreferences.primaryProfile !== undefined ? { profile: profilePreferences.primaryProfile } : {}),
+      ...(profilePreferences.model !== undefined ? { model: profilePreferences.model } : {}),
+    };
+  }
+  if (picked.profile === undefined) {
+    return { ok: true };
+  }
+  const pickedProfileId = picked.profile.id;
+  const rescoped = profilePreferences.profiles.find((profile) => profile.id === pickedProfileId);
+  if (rescoped === undefined) {
+    return {
+      ok: false,
+      error: `provider profile '${pickedProfileId}' is not available in this project's settings`,
+    };
+  }
+  return { ok: true, profile: rescoped, model: rescoped.primaryModel };
 }
 
 /**

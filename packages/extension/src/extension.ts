@@ -7,7 +7,7 @@ import { RpcErrorCodes } from '@vsagent/protocol';
 import type { AgentProvider, ProviderProfile, Session } from '@vsagent/protocol';
 import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from '@vsagent/session-view';
 
-import { pickAgentAndProfile } from './agent-profile-picker.js';
+import { pickAgentAndProfile, resolvePickedProfile } from './agent-profile-picker.js';
 import { ChatPanels } from './chat-panel.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
 import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-diff.js';
@@ -617,13 +617,22 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         void vscode.window.showWarningMessage(`vsagent: ${warning}`);
       }
       // Accepting the pick's default row (or its unprofiled row when no
-      // primary is configured) must reproduce today's behaviour exactly, so
-      // that case still resolves through resolveProfilePreferences rather
-      // than the pick's own snapshot of settings, which was taken before the
-      // session's cwd (and any folder-scoped settings) was known.
-      const pickedDefault = (picked.profile?.id ?? undefined) === (profilePreferences.primaryProfile?.id ?? undefined);
-      const selectedProfile = pickedDefault ? profilePreferences.primaryProfile : picked.profile;
-      const selectedModel = pickedDefault ? profilePreferences.model : picked.model;
+      // primary is configured) must reproduce today's behaviour exactly, and
+      // an explicitly picked non-default profile must likewise be
+      // re-resolved against the cwd-scoped profilePreferences rather than
+      // the pick's own snapshot of settings, which was taken before the
+      // session's cwd (and any folder-scoped settings) was known. See
+      // resolvePickedProfile for why.
+      const resolvedPick = resolvePickedProfile(picked, profilePreferences);
+      if (!resolvedPick.ok) {
+        void vscode.window.showErrorMessage(
+          `vsagent: ${resolvedPick.error}; session was not started. ` +
+            'Open the new-session picker again to choose another profile.',
+        );
+        return;
+      }
+      const selectedProfile = resolvedPick.profile;
+      const selectedModel = resolvedPick.model;
       if (selectedProfile !== undefined) {
         params.profile = selectedProfile;
         const credential = await resolveProfileCredential(context.secrets, selectedProfile);

@@ -7,9 +7,11 @@ import { describe, expect, it } from "vitest";
 import type { ConfigurationReader } from "../src/preferences.js";
 import {
   pickAgentAndProfile,
+  resolvePickedProfile,
   type AgentProfilePickItem,
   type PickAgentAndProfileDeps,
 } from "../src/agent-profile-picker.js";
+import { resolveProfilePreferences } from "../src/profile-preferences.js";
 
 function config(values: Record<string, unknown>): ConfigurationReader {
   return {
@@ -174,5 +176,110 @@ describe("pickAgentAndProfile", () => {
       const separators = items.filter((item) => item.provider === undefined && item.profile === undefined && item.kind !== undefined);
       expect(separators.length).toBe(2);
     });
+  });
+});
+
+// The picker at extension.ts's createSession runs before the session's cwd
+// is known, so its rows are built from unscoped settings. In a multi-root
+// workspace, a folder can override a non-primary profile's definition
+// (base URL, credential env var, model catalog) via folder-scoped
+// providerProfiles settings; explicitly picking that profile must re-resolve
+// against the cwd-scoped preferences rather than the picker's stale object
+// (TASK-31.5 follow-up defect).
+describe("resolvePickedProfile", () => {
+  it("re-resolves an explicitly picked non-default profile against cwd-scoped folder overrides", async () => {
+    const unscopedConfig = config({ "claude.primaryProfile": "anthropic" });
+    const secrets = secretStore();
+    const d = deps({
+      config: unscopedConfig,
+      secrets,
+      ambient: { ANTHROPIC_API_KEY: "sk-ambient", OPENROUTER_API_KEY: "or-ambient" },
+      choose: (items) =>
+        items.find((item) => item.provider === "claude" && item.profile?.id === "openrouter"),
+    });
+    const picked = await pickAgentAndProfile(d);
+    expect(picked?.profile?.id).toBe("openrouter");
+    // The picker's stale object reflects the unscoped (unfolder-overridden)
+    // definition.
+    expect(picked?.profile?.baseUrl).not.toBe("https://folder-override.example/v1");
+
+    // The folder this session's cwd falls in overrides openrouter's baseUrl
+    // and credential env var.
+    const cwdScopedConfig = config({
+      "claude.primaryProfile": "anthropic",
+      providerProfiles: {
+        openrouter: {
+          baseUrl: "https://folder-override.example/v1",
+          credentialEnvVar: "FOLDER_OPENROUTER_KEY",
+        },
+      },
+    });
+    const cwdScopedPrefs = resolveProfilePreferences(cwdScopedConfig, "claude");
+
+    const resolved = resolvePickedProfile(picked!, cwdScopedPrefs);
+
+    expect(resolved.ok).toBe(true);
+    if (!resolved.ok) throw new Error("expected ok result");
+    expect(resolved.profile?.id).toBe("openrouter");
+    expect(resolved.profile?.baseUrl).toBe("https://folder-override.example/v1");
+    expect(resolved.profile?.credentialEnvVar).toBe("FOLDER_OPENROUTER_KEY");
+  });
+
+  it("fails legibly, without falling back to a wrong profile, when the picked id is not in the cwd-scoped set", async () => {
+    // "acme" is a custom profile defined at, say, user scope, so the picker
+    // (built from the unscoped, merged config) offers it.
+    const acmeDefinition = {
+      displayName: "Acme",
+      baseUrl: "https://acme.example/v1",
+      harnesses: ["claude"],
+      credentialEnvVar: "ACME_API_KEY",
+      catalog: [{ id: "acme-large", canonical: "acme-large" }],
+      primaryModel: "acme-large",
+      subagentModel: "acme-large",
+    };
+    const unscopedConfig = config({ providerProfiles: { acme: acmeDefinition } });
+    const secrets = secretStore();
+    const d = deps({
+      config: unscopedConfig,
+      secrets,
+      ambient: { ACME_API_KEY: "acme-ambient" },
+      choose: (items) => items.find((item) => item.provider === "claude" && item.profile?.id === "acme"),
+    });
+    const picked = await pickAgentAndProfile(d);
+    expect(picked?.profile?.id).toBe("acme");
+
+    // The folder this session's cwd falls in has its own providerProfiles
+    // setting that does not define "acme" at all, so it is absent from the
+    // cwd-scoped resolution -- VS Code folder-level object settings replace
+    // rather than merge with the higher scope that defined it.
+    const cwdScopedConfig = config({});
+    const cwdScopedPrefs = resolveProfilePreferences(cwdScopedConfig, "claude");
+    expect(cwdScopedPrefs.profiles.some((p) => p.id === "acme")).toBe(false);
+
+    const resolved = resolvePickedProfile(picked!, cwdScopedPrefs);
+
+    expect(resolved.ok).toBe(false);
+    if (resolved.ok) throw new Error("expected a failure result");
+    expect(resolved.error).toContain("acme");
+    expect(resolved.error).toContain("not available");
+  });
+
+  it("still reproduces prior behaviour for the accepted default row", () => {
+    const cfg = config({ "claude.primaryProfile": "anthropic" });
+    const prefs = resolveProfilePreferences(cfg, "claude");
+    const resolved = resolvePickedProfile(
+      { provider: "claude", profile: prefs.primaryProfile, model: prefs.model },
+      prefs,
+    );
+    expect(resolved.ok).toBe(true);
+    if (!resolved.ok) throw new Error("expected ok result");
+    expect(resolved.profile?.id).toBe("anthropic");
+    expect(resolved.model).toBe(prefs.model);
+  });
+
+  it("passes through the unprofiled CLI's-own-auth pick unchanged", () => {
+    const prefs = resolveProfilePreferences(NO_SETTINGS, "codex");
+    const resolved = resolvePickedProfile({ provider: "codex" }, prefs);
+    expect(resolved).toEqual({ ok: true });
   });
 });
