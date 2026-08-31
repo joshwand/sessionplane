@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-08-31 03:22'
+updated_date: '2026-08-31 03:33'
 labels: []
 dependencies:
   - TASK-31.2
@@ -279,4 +279,8 @@ pnpm build clean across all 6 packages. Full workspace suite run twice by the or
 Preceding that, 6 consecutive daemon-package runs under deliberate 12-core CPU load and 3 more unloaded, all green, covering the previously intermittent switch tests.
 
 [5f0c0403-87b4-4294-82f2-a75901c026b3] REOPENED: adversarial review on 2026-08-30 found the persisted fallback store does not close the restart gap it was built for. server.ts overlay() (line 905) resolves activeProfileId from the in-memory profileChains first, falling back to profileFallbackStore; both in-memory maps are empty after a daemon restart. The only path that creates a store entry is the quota-switch branch at line 2923 (line 1980 is the disk loader, 2798/2799 an id remap), so a session that ran on its primary profile and never fell back has no persisted record, and after a restart overlay() publishes activeProfileId: undefined. applyProfileChain (line 2011) compounds it by calling forgetPersistedProfileFallback unconditionally on every create and resume. The store doc comment at line 1974 claims to close exactly this gap; it closes it only for sessions already mid-fallback. This blocks TASK-31.6 AC4, which assumed the daemon half was done. Fix: persist activeProfileId when the chain is installed, not only when a switch occurs.
+
+[5f0c0403-87b4-4294-82f2-a75901c026b3] Fixed restart-persistence defect on branch fix-31.4-restart-persistence, commit dafddee (packages/daemon only, protocol untouched). Root cause: profileFallbackStore was only populated on quota switch; applyProfileChain unconditionally forgot any persisted record on every create/resume without writing a new one for the primary profile, so a session that never fell back had no disk record and overlay() published activeProfileId undefined after a restart wiped profileChains/profileChainIndex. Fix: applyProfileChain now writes activeProfileId=chain[0].profile.id with profileHistory=[] to the store the moment a chain installs, and only forgets the persisted record when chain is undefined.
+
+[5f0c0403-87b4-4294-82f2-a75901c026b3] Tests: added packages/daemon/test/provider-fallback-rpc.test.ts case 'persists activeProfileId for a session that never fell back, and restores it after a restart' - confirmed it fails against pre-fix server.ts (ENOENT, store file never written) via git stash, then passes after the fix; also asserts no PRIMARY_SECRET/FALLBACK_SECRET substring on disk. Verified: pnpm exec vitest run test/provider-fallback-rpc.test.ts -> 28/28 passed (ran 3x, no flake). Full packages/daemon suite: pnpm exec vitest run -> 516 passed, 2 skipped, no regressions. pnpm --filter @vsagent/daemon run build -> tsc -b + esbuild clean. Did not run full pnpm -r test or touch packages/extension/webview (out of scope per brief). Task left In Progress, acceptance criteria not checked, branch fix-31.4-restart-persistence not merged, no terminal status set.
 <!-- SECTION:NOTES:END -->
