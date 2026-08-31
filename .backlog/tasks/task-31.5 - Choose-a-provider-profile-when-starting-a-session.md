@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:01'
-updated_date: '2026-08-31 00:32'
+updated_date: '2026-08-31 03:34'
 labels: []
 dependencies:
   - TASK-31.3
@@ -42,6 +42,12 @@ Design and rationale: _memory/knowledgeBase/designs/session-profile-selection.md
 
 <!-- SECTION:NOTES:BEGIN -->
 [5f0c0403-87b4-4294-82f2-a75901c026b3] Implemented pickAgentAndProfile in packages/extension/src/agent-profile-picker.ts, wired into createSession (extension.ts). Combined quick-pick lists both agents with separator rows, settings primary first marked default, model shown per row, missing-credential rows prompt via showInputBox and store into SecretStorage before continuing (cancel loops back to the pick). createSession now derives selectedProfile/selectedModel by comparing the pick against resolveProfilePreferences (cwd-scoped), so accepting the default row reproduces prior behaviour exactly (AC2), and sessionProfiles.set now records whichever profile was selected (AC6), covering both new-session paths since newSessionInProject shares createSession (AC7). No settings writes anywhere in the new path (AC5). Added test/agent-profile-picker.test.ts: default-row acceptance, explicit non-default profile, CLI-own-auth row, missing-credential prompt success and cancel-returns-to-pick, and item-shape checks for default/model/no-key-stored/separators (AC8). Verified: pnpm --filter extension vitest run (295 passed), pnpm -r test (1922 passed across all packages), tsc --noEmit clean, esbuild bundle succeeded. Did not touch packages/webview, daemon, or protocol per scope. Not yet checked off ACs or changed status; leaving that to finalization.
+
+test simple note two
+
+session-test Fixed the folder-scope defect from the prior review. createSession non-default-profile branch used the pickers stale unscoped profile instead of re-resolving against cwd-scoped profilePreferences. Extracted resolvePickedProfile in agent-profile-picker.ts so both branches share the re-resolution and it is unit-testable.
+
+[5f0c0403-87b4-4294-82f2-a75901c026b3] Fixed the folder-scope defect from the prior adversarial review pass. createSession non-default-profile branch used the pickers stale unscoped ProviderProfile instead of re-resolving against cwd-scoped profilePreferences. Extracted resolvePickedProfile in agent-profile-picker.ts so both the default and non-default branches share the re-resolution and it is unit-testable outside the activate closure. Chose to abort session creation with an error message when the picked id is absent from the cwd-scoped set, rather than fall back to the primary or the stale profile, since starting a session against a definition the user did not choose is worse than a clear retryable failure. Added 4 tests to test/agent-profile-picker.test.ts: folder-override re-resolution of an explicit non-default pick, the not-in-cwd-scope failure using a custom profile that only exists at a higher settings scope, the default-row passthrough, and the CLI-own-auth passthrough. Confirmed the tests fail against pre-fix code by stashing the src changes and re-running, then restored. Verified vitest run test/agent-profile-picker.test.ts 10 passed, pnpm typecheck clean, pnpm build clean, pnpm -r test 299 extension and 783 webview and full workspace green. Scope held to packages/extension only. Committed on task-31-ui at 9704db0. Left AC checkboxes and status untouched per instructions.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
