@@ -5,7 +5,7 @@
 // exhausting ends in one terminal error; and no fallback secret is ever
 // echoed back over the wire.
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -1319,6 +1319,75 @@ describe('provider fallback chain over RPC', () => {
       expect(fallbackStore.get(session.sessionId)?.activeProfileId).toBe('fallback');
       expect(historyEntries.get(session.sessionId)).toHaveLength(1);
       expect(historyEntries.get(session.sessionId)?.[0]?.profileId).toBe('fallback');
+    } finally {
+      await restarted.close();
+    }
+  });
+
+  it('persists activeProfileId for a session that never fell back, and restores it after a restart', async () => {
+    // TASK-31.4: a chain was configured (profile + profileFallbacks), but the
+    // primary never failed, so no quota switch ever ran. Before the fix,
+    // activeProfileId lived only in the in-memory profileChains/
+    // profileChainIndex maps and profileFallbackStore was never written for
+    // this session, so overlay() reported activeProfileId: undefined once a
+    // restart wiped those maps — the webview then hid the profile chip even
+    // though a chain was configured.
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+    await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'primary');
+    client.close();
+
+    // The chain-install write (applyProfileChain) is fire-and-forget by
+    // design, the same as forgetPersistedProfileFallback's: a failed write
+    // must not fail the RPC that triggered it. Poll for the real signal —
+    // the session's own id landing, parseably, in the file on disk — with
+    // real timer ticks, bounded so a genuine regression fails instead of
+    // hanging. existsSync alone is not enough: writeFile is not atomic, and
+    // under a full-suite run this test can otherwise observe the file mid-write.
+    const storePath = join(fixtureRoot, '.vsagent', 'profile-fallback-history.json');
+    let onDisk = '';
+    for (let i = 0; i < 40; i++) {
+      if (existsSync(storePath)) {
+        try {
+          const candidate = readFileSync(storePath, 'utf8');
+          if ((JSON.parse(candidate) as Record<string, unknown>)[session.sessionId] !== undefined) {
+            onDisk = candidate;
+            break;
+          }
+        } catch {
+          // still mid-write; keep polling
+        }
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    }
+    expect(onDisk).not.toBe('');
+    expect(onDisk).not.toContain(PRIMARY_SECRET);
+    expect(onDisk).not.toContain(FALLBACK_SECRET);
+    const parsed = JSON.parse(onDisk) as Record<
+      string,
+      { activeProfileId: string; profileHistory: unknown[] }
+    >;
+    expect(parsed[session.sessionId]?.activeProfileId).toBe('primary');
+    expect(parsed[session.sessionId]?.profileHistory).toHaveLength(0);
+
+    const restarted = new DaemonServer({
+      claudeDir: join(fixtureRoot, '.claude'),
+      claudeStateFile: join(fixtureRoot, '.claude.json'),
+      vsagentDir: join(fixtureRoot, '.vsagent'),
+    });
+    await restarted.listen();
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const fallbackStore = (restarted as any).profileFallbackStore as Map<
+        string,
+        { activeProfileId: string; profileHistory: unknown[] }
+      >;
+      expect(fallbackStore.get(session.sessionId)?.activeProfileId).toBe('primary');
     } finally {
       await restarted.close();
     }
