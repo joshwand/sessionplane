@@ -1,11 +1,12 @@
 ---
 id: TASK-17.2
 title: Build the detached-job substrate
+type: feature
 status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-08-27 20:03'
+updated_date: '2026-08-31 00:12'
 labels:
   - m3
   - detached
@@ -16,7 +17,6 @@ references:
 documentation:
   - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
 parent_task_id: TASK-17
-type: feature
 ordinal: 29000
 ---
 

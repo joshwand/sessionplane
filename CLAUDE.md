@@ -80,6 +80,34 @@ When delegating to subagents, pick the model by role:
   root. `HANDOFF-sidebar-time-subgroups.md` was committed to a branch, carried into
   `main` by the merge, and then needed its own removal commit.
 
+## Logging work on a backlog task
+
+Claiming a task by assignment is not enough. Any agent that touches a task also
+leaves a trail on the task itself, so a later session can tell who was in there,
+which conversation it was, and what state the work reached.
+
+When you pick up a task:
+
+    backlog task edit TASK-123 --status "In Progress" -a @claude \
+      --comment $'session: '"$CLAUDE_CODE_SESSION_ID"$'\nstarting: <one line on what you are about to do>'
+
+`$CLAUDE_CODE_SESSION_ID` is set in every Claude Code shell; do not guess it or
+read it out of `~/.claude/projects/`. Subagents inherit the parent's id, so a
+subagent logs the same session id and names itself in the text.
+
+While working, append rather than replace, and keep the session id on each entry:
+
+    backlog task edit TASK-123 --append-notes $'['"$CLAUDE_CODE_SESSION_ID"$'] <what changed, what was verified, what is left>'
+
+Log at the same checkpoints where you commit: a verified increment, a change of
+direction, an approach that failed and why, and anything a fresh agent would
+otherwise have to rediscover. A blocked or abandoned task gets a comment saying
+so before you walk away from it; an unexplained "In Progress" task with a stale
+assignee is the failure mode this rule exists to prevent.
+
+On finish, the final summary carries the session id too, so the task history
+points back at the conversation that produced the work.
+
 <!-- BACKLOG.MD GUIDELINES START -->
 <!-- backlog.md-instructions-version: 1.50.1 -->
 <CRITICAL_INSTRUCTION>

@@ -1,18 +1,18 @@
 ---
 id: TASK-7
 title: B61 Add extension and workspace preferences
-status: Pending Review
+type: feature
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-08-24 06:04'
-updated_date: '2026-08-26 19:46'
+updated_date: '2026-08-31 00:11'
 labels:
   - triage
   - extension
   - settings
 dependencies: []
-type: feature
-ordinal: 7000
+ordinal: 62000
 ---
 
 ## Description
