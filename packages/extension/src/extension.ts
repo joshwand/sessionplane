@@ -7,6 +7,7 @@ import { RpcErrorCodes } from '@vsagent/protocol';
 import type { AgentProvider, ProviderProfile, Session } from '@vsagent/protocol';
 import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from '@vsagent/session-view';
 
+import { pickAgentAndProfile } from './agent-profile-picker.js';
 import { ChatPanels } from './chat-panel.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
 import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-diff.js';
@@ -563,8 +564,15 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       return;
     }
     const rpc = client;
-    const provider = await pickAgentProvider();
-    if (provider === undefined) return;
+    const picked = await pickAgentAndProfile({
+      config: vscode.workspace.getConfiguration(CONFIG_SECTION),
+      secrets: context.secrets,
+      showQuickPick: (items, options) => vscode.window.showQuickPick(items, options),
+      showInputBox: (options) => vscode.window.showInputBox(options),
+      showWarningMessage: (message) => void vscode.window.showWarningMessage(message),
+    });
+    if (picked === undefined) return;
+    const provider = picked.provider;
     const cwd = projectPath ?? (await pickSessionCwd(rpc));
     if (cwd === undefined) return;
     const location = await pickSessionLocation({
@@ -608,12 +616,20 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       for (const warning of profilePreferences.warnings) {
         void vscode.window.showWarningMessage(`vsagent: ${warning}`);
       }
-      if (profilePreferences.primaryProfile !== undefined) {
-        params.profile = profilePreferences.primaryProfile;
-        const credential = await resolveProfileCredential(context.secrets, profilePreferences.primaryProfile);
+      // Accepting the pick's default row (or its unprofiled row when no
+      // primary is configured) must reproduce today's behaviour exactly, so
+      // that case still resolves through resolveProfilePreferences rather
+      // than the pick's own snapshot of settings, which was taken before the
+      // session's cwd (and any folder-scoped settings) was known.
+      const pickedDefault = (picked.profile?.id ?? undefined) === (profilePreferences.primaryProfile?.id ?? undefined);
+      const selectedProfile = pickedDefault ? profilePreferences.primaryProfile : picked.profile;
+      const selectedModel = pickedDefault ? profilePreferences.model : picked.model;
+      if (selectedProfile !== undefined) {
+        params.profile = selectedProfile;
+        const credential = await resolveProfileCredential(context.secrets, selectedProfile);
         if (credential.secret !== undefined) params.profileSecret = credential.secret;
       }
-      if (profilePreferences.model !== undefined) params.model = profilePreferences.model;
+      if (selectedModel !== undefined) params.model = selectedModel;
       else if (defaults.model !== undefined) params.model = defaults.model;
       if (defaults.permissionMode !== undefined) params.permissionMode = defaults.permissionMode;
       if (defaults.clamp !== undefined) {
@@ -624,9 +640,9 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         );
       }
       const { session } = await client.call('sessions.create', params);
-      if (profilePreferences.primaryProfile !== undefined) {
+      if (selectedProfile !== undefined) {
         try {
-          await sessionProfiles.set(session.sessionId, profilePreferences.primaryProfile.id);
+          await sessionProfiles.set(session.sessionId, selectedProfile.id);
         } catch (error) {
           output.appendLine(`profile mapping persistence failed for ${session.sessionId}: ${String(error)}`);
           void vscode.window.showWarningMessage(
@@ -941,26 +957,6 @@ async function showRecentActivityQuickPick(client: DaemonClient, sessionsView: S
   } catch (error) {
     void vscode.window.showErrorMessage(`vsagent: could not open session: ${errorMessage(error)}`);
   }
-}
-
-/** Agent runtime for a new session. */
-async function pickAgentProvider(): Promise<AgentProvider | undefined> {
-  const choice = await vscode.window.showQuickPick(
-    [
-      {
-        label: 'Claude Code',
-        description: 'Anthropic Claude Code',
-        provider: 'claude' as const,
-      },
-      {
-        label: 'Codex CLI',
-        description: 'OpenAI Codex',
-        provider: 'codex' as const,
-      },
-    ],
-    { placeHolder: 'Agent for the new session' },
-  );
-  return choice?.provider;
 }
 
 /** Any valid shipped or user-defined profile, for credential-management commands. */

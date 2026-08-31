@@ -1,9 +1,11 @@
 ---
 id: TASK-31.5
 title: Choose a provider profile when starting a session
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-08-31 00:01'
+updated_date: '2026-08-31 00:32'
 labels: []
 dependencies:
   - TASK-31.3
@@ -35,3 +37,19 @@ Design and rationale: _memory/knowledgeBase/designs/session-profile-selection.md
 - [ ] #7 vsagent.newSessionInProject gets the same pick
 - [ ] #8 Tests cover default-row selection, an explicit non-default profile, the unprofiled row, and the missing-credential prompt
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[5f0c0403-87b4-4294-82f2-a75901c026b3] Implemented pickAgentAndProfile in packages/extension/src/agent-profile-picker.ts, wired into createSession (extension.ts). Combined quick-pick lists both agents with separator rows, settings primary first marked default, model shown per row, missing-credential rows prompt via showInputBox and store into SecretStorage before continuing (cancel loops back to the pick). createSession now derives selectedProfile/selectedModel by comparing the pick against resolveProfilePreferences (cwd-scoped), so accepting the default row reproduces prior behaviour exactly (AC2), and sessionProfiles.set now records whichever profile was selected (AC6), covering both new-session paths since newSessionInProject shares createSession (AC7). No settings writes anywhere in the new path (AC5). Added test/agent-profile-picker.test.ts: default-row acceptance, explicit non-default profile, CLI-own-auth row, missing-credential prompt success and cancel-returns-to-pick, and item-shape checks for default/model/no-key-stored/separators (AC8). Verified: pnpm --filter extension vitest run (295 passed), pnpm -r test (1922 passed across all packages), tsc --noEmit clean, esbuild bundle succeeded. Did not touch packages/webview, daemon, or protocol per scope. Not yet checked off ACs or changed status; leaving that to finalization.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-08-31 00:22
+---
+session: 5f0c0403-87b4-4294-82f2-a75901c026b3
+starting: delegating implementation of the creation-time profile pick in packages/extension
+---
+<!-- COMMENTS:END -->
