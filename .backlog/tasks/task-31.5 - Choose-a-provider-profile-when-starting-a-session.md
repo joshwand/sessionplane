@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:01'
-updated_date: '2026-08-31 03:34'
+updated_date: '2026-08-31 07:09'
 labels: []
 dependencies:
   - TASK-31.3
@@ -28,14 +28,14 @@ Design and rationale: _memory/knowledgeBase/designs/session-profile-selection.md
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The agent quick-pick at session creation lists each profile that serves that agent, plus a row for the CLI existing auth
-- [ ] #2 The profile configured in settings sorts first for its agent and is marked as the default, so accepting the pick unchanged reproduces current behaviour
-- [ ] #3 Each row shows the model the choice would run on
-- [ ] #4 Selecting a profile with no stored key and no ambient env var prompts for the key and stores it in SecretStorage before the session starts; cancelling returns to the pick rather than starting a doomed session
+- [x] #1 The agent quick-pick at session creation lists each profile that serves that agent, plus a row for the CLI existing auth
+- [x] #2 The profile configured in settings sorts first for its agent and is marked as the default, so accepting the pick unchanged reproduces current behaviour
+- [x] #3 Each row shows the model the choice would run on
+- [x] #4 Selecting a profile with no stored key and no ambient env var prompts for the key and stores it in SecretStorage before the session starts; cancelling returns to the pick rather than starting a doomed session
 - [ ] #5 The picked profile applies to that session only and nothing is written to settings.json
 - [ ] #6 The session records the picked profile so a restart re-resolves the same one
-- [ ] #7 vsagent.newSessionInProject gets the same pick
-- [ ] #8 Tests cover default-row selection, an explicit non-default profile, the unprofiled row, and the missing-credential prompt
+- [x] #7 vsagent.newSessionInProject gets the same pick
+- [x] #8 Tests cover default-row selection, an explicit non-default profile, the unprofiled row, and the missing-credential prompt
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -47,6 +47,10 @@ Code lives on branch task-31-ui, commit 3ba6d21, NOT on main. AC6 is the open ga
 
 [5f0c0403-87b4-4294-82f2-a75901c026b3] Adversarial review: AC6 holds - the picked id persists to globalState and is re-resolved on restart via sessionProfiles.resolve in chat-panel.ts:263,532. But a real defect was found in the non-default branch. pickAgentAndProfile is called at extension.ts:567 with an unscoped getConfiguration(CONFIG_SECTION), before cwd is known. The default-match branch re-resolves against the cwd-scoped config at line 613; the non-default branch at line 625 uses the picker stale profile object with no equivalent lookup. In a multi-root workspace where a folder overrides a non-primary profile base URL, credential env var, or model catalog, explicitly picking that profile creates the session against the wrong definition while recording the correct id, so the discrepancy is invisible. No test covers folder scope. Also confirmed clean: the credential prompt loop cannot spin or strand, and no key reaches settings.json or any log line (TASK-31 AC2).
 [5f0c0403-87b4-4294-82f2-a75901c026b3] Fixed the folder-scope defect from the prior adversarial review pass. createSession non-default-profile branch used the pickers stale unscoped ProviderProfile instead of re-resolving against cwd-scoped profilePreferences. Extracted resolvePickedProfile in agent-profile-picker.ts so both the default and non-default branches share the re-resolution and it is unit-testable outside the activate closure. Chose to abort session creation with an error message when the picked id is absent from the cwd-scoped set, rather than fall back to the primary or the stale profile, since starting a session against a definition the user did not choose is worse than a clear retryable failure. Added 4 tests to test/agent-profile-picker.test.ts: folder-override re-resolution of an explicit non-default pick, the not-in-cwd-scope failure using a custom profile that only exists at a higher settings scope, the default-row passthrough, and the CLI-own-auth passthrough. Confirmed the tests fail against pre-fix code by stashing the src changes and re-running, then restored. Verified vitest run test/agent-profile-picker.test.ts 10 passed, pnpm typecheck clean, pnpm build clean, pnpm -r test 299 extension and 783 webview and full workspace green. Scope held to packages/extension only. Committed on task-31-ui at 9704db0. Left AC checkboxes and status untouched per instructions.
+
+[5f0c0403-87b4-4294-82f2-a75901c026b3] Finalization pass. Merged to main at 70d303a. Checked AC1, AC2, AC3, AC4, AC7, AC8 against test evidence: packages/extension/test/agent-profile-picker.test.ts, 10 tests passing, and the extension suite at 299 passed (up from 295, exactly the 4 tests added by the folder-scope fix). AC7 checked because newSessionInProject calls the same createSession function, so no separate code path can diverge.
+
+Left UNCHECKED, deliberately, because the finalization guide forbids checking an AC from code presence or a hand-trace alone: AC5 (nothing written to settings.json) is supported only by two independent audits finding no configuration.update call in the new path, with no test asserting the absence; AC6 (the session records the picked profile so a restart re-resolves it) is supported only by the adversarial reviewer tracing sessionProfiles.set into disk-backed globalState and back out through chat-panel.ts:263,532, with no test exercising it. Both would be closed by two small tests: one asserting the vscode stub records no configuration.update during a profiled createSession, one round-tripping sessionProfiles.set/resolve. Task stays In Progress until then.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

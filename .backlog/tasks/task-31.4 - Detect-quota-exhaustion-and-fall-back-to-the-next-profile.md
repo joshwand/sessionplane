@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-08-31 03:33'
+updated_date: '2026-08-31 07:09'
 labels: []
 dependencies:
   - TASK-31.2
@@ -283,4 +283,6 @@ Preceding that, 6 consecutive daemon-package runs under deliberate 12-core CPU l
 [5f0c0403-87b4-4294-82f2-a75901c026b3] Fixed restart-persistence defect on branch fix-31.4-restart-persistence, commit dafddee (packages/daemon only, protocol untouched). Root cause: profileFallbackStore was only populated on quota switch; applyProfileChain unconditionally forgot any persisted record on every create/resume without writing a new one for the primary profile, so a session that never fell back had no disk record and overlay() published activeProfileId undefined after a restart wiped profileChains/profileChainIndex. Fix: applyProfileChain now writes activeProfileId=chain[0].profile.id with profileHistory=[] to the store the moment a chain installs, and only forgets the persisted record when chain is undefined.
 
 [5f0c0403-87b4-4294-82f2-a75901c026b3] Tests: added packages/daemon/test/provider-fallback-rpc.test.ts case 'persists activeProfileId for a session that never fell back, and restores it after a restart' - confirmed it fails against pre-fix server.ts (ENOENT, store file never written) via git stash, then passes after the fix; also asserts no PRIMARY_SECRET/FALLBACK_SECRET substring on disk. Verified: pnpm exec vitest run test/provider-fallback-rpc.test.ts -> 28/28 passed (ran 3x, no flake). Full packages/daemon suite: pnpm exec vitest run -> 516 passed, 2 skipped, no regressions. pnpm --filter @vsagent/daemon run build -> tsc -b + esbuild clean. Did not run full pnpm -r test or touch packages/extension/webview (out of scope per brief). Task left In Progress, acceptance criteria not checked, branch fix-31.4-restart-persistence not merged, no terminal status set.
+
+[5f0c0403-87b4-4294-82f2-a75901c026b3] The restart-persistence fix merged to main at 70d303a (fix commit dafddee) is not represented by any acceptance criterion on this task: AC1-AC7 all concern quota classification and switching, none covers activeProfileId surviving a daemon restart. This task needs a new AC for that before it can be finalized honestly. AC2 also remains unchecked and deferred to TASK-32, which is still an empty stub with no criteria of its own. Verified tonight: daemon suite 516 passed / 2 skipped, up from 515, exactly the one test added; the new test was proven to fail against pre-fix code by stashing server.ts, and asserts no secret reaches the persisted store file.
 <!-- SECTION:NOTES:END -->

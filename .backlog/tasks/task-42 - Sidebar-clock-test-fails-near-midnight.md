@@ -4,6 +4,7 @@ title: Sidebar clock test fails near midnight
 status: To Do
 assignee: []
 created_date: '2026-08-28 06:50'
+updated_date: '2026-08-31 07:09'
 labels: []
 dependencies: []
 ordinal: 60000
@@ -25,3 +26,11 @@ Related, same anti-pattern of tests racing real time rather than controlling it:
 - [ ] #2 The test controls time rather than reading the real clock
 - [ ] #3 bg-job-resume.test.ts and feed-sidecars.test.ts no longer depend on wall-clock deadlines
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[5f0c0403-87b4-4294-82f2-a75901c026b3] Blast radius is much larger than this task records. At 2026-08-31 00:02 PDT on merged main (70d303a), packages/webview/test/sidebar-view.test.tsx failed 77 of its 141 tests, and the webview package failed 88 of 783 overall - not the single clock test named in the description. The dominant failure is "no row rendered for session a: expected null not to be null" and "Unable to find an element with the text: session a", meaning the sidebar renders no session rows at all near midnight rather than merely showing wrong wall-clock times. Either the date-boundary sensitivity reaches the row-building path as well as the clock, or there is a second bug in the same area.
+
+Proven time-dependent and not a regression: the identical files passed at roughly 23:40 PDT and failed at 00:02 PDT in the same worktree with no code change between the runs, and the commit merged in between touches no sidebar code at all (git diff --name-only 43a4762 70d303a has no sidebar match). AC1 should be read as covering the whole file, not one test.
+<!-- SECTION:NOTES:END -->
