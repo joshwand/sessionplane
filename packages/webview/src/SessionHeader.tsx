@@ -7,7 +7,8 @@
 // renders as nothing rather than as a zero or a placeholder, so the strip
 // shrinks to whatever is actually known — down to empty.
 
-import type { ChatItem, ContextUsage, Session } from '@vsagent/protocol';
+import type { ChatItem, ContextUsage, ProfileSwitchRecord, Session } from '@vsagent/protocol';
+import { presetById } from '@vsagent/protocol';
 
 import { SPEND_TITLE, contextMeterText, readCostUsd, spendText } from './ComposerToolbar.js';
 
@@ -27,6 +28,39 @@ const MINUTE_PAD = 2;
 const FLOOR_SUFFIX = '+';
 
 const CONTEXT_TITLE = 'Context in use for this session, as the daemon last measured it.';
+
+/**
+ * Human label for a profile id. Resolves to the shipped preset's `displayName`
+ * when the id names one; a user-defined profile carries no display name over
+ * the wire (only `activeProfileId` and `profileHistory` are), so its raw id is
+ * shown instead of inventing a label the daemon never sent.
+ */
+export function profileDisplayName(profileId: string): string {
+  return presetById(profileId)?.displayName ?? profileId;
+}
+
+/** The most recent profile switch, if this session has switched at least once. */
+export function latestProfileHistoryEntry(
+  history: ProfileSwitchRecord[] | undefined,
+): ProfileSwitchRecord | undefined {
+  if (history === undefined || history.length === 0) return undefined;
+  return history[history.length - 1];
+}
+
+/**
+ * Tooltip for the profile chip. Carries the most recent fallback switch's
+ * `statusDetail`, which is how a quota fallback becomes discoverable without
+ * reading the daemon log; a session that has never switched profile falls
+ * back to a plain label.
+ */
+export function profileChipTitle(
+  activeProfileId: string,
+  history: ProfileSwitchRecord[] | undefined,
+): string {
+  const latest = latestProfileHistoryEntry(history);
+  if (latest !== undefined) return latest.statusDetail;
+  return `Running on ${profileDisplayName(activeProfileId)}.`;
+}
 
 const ELAPSED_TITLE = 'Time from the first to the last loaded transcript item.';
 const ELAPSED_PARTIAL_TITLE =
@@ -153,6 +187,14 @@ export function SessionHeader(props: SessionHeaderProps): JSX.Element {
   return (
     <span className="meta session-metrics">
       {session?.model !== undefined && <span className="metric-model">{shortModel(session.model)}</span>}
+      {session?.activeProfileId !== undefined && (
+        <span
+          className="metric-profile"
+          title={profileChipTitle(session.activeProfileId, session.profileHistory)}
+        >
+          {profileDisplayName(session.activeProfileId)}
+        </span>
+      )}
       {contextUsage !== undefined && (
         <span className="metric-context" title={CONTEXT_TITLE}>
           {contextHeaderText(contextUsage)}
