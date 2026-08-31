@@ -1,0 +1,42 @@
+---
+id: TASK-31.7
+title: Switch a running session to a different provider profile
+status: To Do
+assignee: []
+created_date: '2026-08-31 00:02'
+labels: []
+dependencies:
+  - TASK-31.4
+  - TASK-31.5
+documentation:
+  - _memory/knowledgeBase/designs/session-profile-selection.md
+parent_task_id: TASK-31
+type: feature
+ordinal: 64000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Once a session is running, the only thing that can move it to another provider is the automatic quota fallback. A user who wants to move a live session onto a different endpoint has to start a new session and lose the conversation.
+
+Add a profile picker to the composer toolbar beside the existing model and permissions selects (packages/webview/src/ComposerToolbar.tsx:169), wired through a new profiles.set RPC that mirrors models.set. Unlike a model change, a profile change cannot apply to the next turn on the same runner: base URL and credential are process environment, so the runner has to be stopped and reattached. The picker is therefore disabled while the session is running.
+
+Daemon-side this is mostly a refactor before it is a feature. handleQuotaFailure in packages/daemon/src/server.ts already performs the whole switch - in-flight guard, runnerEpoch bump, ProfileSwitchRecord, profileFallbackStore write, chain index move, stop, attach, replay of the buffered turn - and everything from the history record onward is common to both callers.
+
+Design, including the three decisions the manual path faces that the quota path does not (which model the new runner starts on, what happens to the fallback chain, and switching to unprofiled): _memory/knowledgeBase/designs/session-profile-selection.md (live switch section).
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 The composer toolbar offers the profiles serving the session agent plus an unprofiled row, with the current one selected
+- [ ] #2 Selecting a profile stops the runner and reattaches it under the new endpoint, credential and model, keeping the conversation
+- [ ] #3 The picker is disabled while the session is running, with a tooltip saying why, and a manual switch requested during an in-flight quota switch is refused rather than queued
+- [ ] #4 The switch is recorded in profileHistory as user-initiated, distinguishable from a quota fallback
+- [ ] #5 The new runner keeps the running model when the target catalog has a canonical equivalent, and otherwise starts on the target primary model, saying which in the recorded detail
+- [ ] #6 After the switch the fallback chain is the chosen profile followed by the configured fallbacks minus that profile, in configured order
+- [ ] #7 Switching to the unprofiled row clears the chain and reattaches on the CLI existing auth
+- [ ] #8 The extension updates its stored session-to-profile mapping so a restart re-resolves the profile switched to, not the one created with
+- [ ] #9 The shared switch path is extracted from handleQuotaFailure with the existing fallback tests still passing unchanged
+- [ ] #10 No secret is written to the profile fallback store or any log line
+<!-- AC:END -->
