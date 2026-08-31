@@ -30,6 +30,20 @@ When delegating to subagents, pick the model by role:
   that clause an agent runs solo by default, however large the task.
 - Partition briefs by file. Two agents editing one file concurrently corrupt each
   other's work; sequence those instead of running them in parallel.
+- Run every delegated implementation agent in its own git worktree, with
+  `isolation: "worktree"` on the Agent call, and merge the branch after review. Do not
+  let an agent commit straight to `main` in the shared checkout. Partitioning briefs by
+  file is a correctness measure between concurrent agents; it is not a substitute for
+  isolation. On 2026-08-30 two agents were run concurrently in the main checkout on the
+  strength of disjoint package ownership alone, and both committed to `main`. Nothing
+  was corrupted, but it is the small version of the TASK-38 bug, where two agents drove
+  one working copy and neither could see the other.
+- Commit or stash `.backlog/` edits before rewriting history. The `backlog` CLI writes
+  to tracked files, so task status, assignees, notes, and comments live in the working
+  tree until committed. On 2026-08-30 a `git reset --hard` that moved two commits off
+  `main` also destroyed an approval comment on TASK-17.2 and the in-progress state and
+  notes on TASK-31.5 and TASK-31.6; unstaged changes are not in the reflog, so those
+  had to be rewritten by hand and one could only be reconstructed, not recovered.
 - Tell the agent to reach a compiling, verified state and report before continuing past
   a long stretch, so an interruption costs one increment rather than the whole run.
   Have it commit at each such checkpoint and keep its handoff briefing updated as it
