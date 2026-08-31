@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-08-30 01:24'
+updated_date: '2026-08-31 03:22'
 labels: []
 dependencies:
   - TASK-31.2
@@ -277,4 +277,6 @@ Verified: 6 consecutive full daemon-package runs under deliberate 12-core load (
 pnpm build clean across all 6 packages. Full workspace suite run twice by the orchestrator, exit 0 both times, identical counts: protocol 45, session-view 73, transcript 211, webview 777, daemon 515 + 2 skipped, extension 289 — 1910 passed / 2 skipped. That is the 1907/2 baseline plus exactly the 3 persistence tests added this session; nothing was lost or disabled to get there.
 
 Preceding that, 6 consecutive daemon-package runs under deliberate 12-core CPU load and 3 more unloaded, all green, covering the previously intermittent switch tests.
+
+[5f0c0403-87b4-4294-82f2-a75901c026b3] REOPENED: adversarial review on 2026-08-30 found the persisted fallback store does not close the restart gap it was built for. server.ts overlay() (line 905) resolves activeProfileId from the in-memory profileChains first, falling back to profileFallbackStore; both in-memory maps are empty after a daemon restart. The only path that creates a store entry is the quota-switch branch at line 2923 (line 1980 is the disk loader, 2798/2799 an id remap), so a session that ran on its primary profile and never fell back has no persisted record, and after a restart overlay() publishes activeProfileId: undefined. applyProfileChain (line 2011) compounds it by calling forgetPersistedProfileFallback unconditionally on every create and resume. The store doc comment at line 1974 claims to close exactly this gap; it closes it only for sessions already mid-fallback. This blocks TASK-31.6 AC4, which assumed the daemon half was done. Fix: persist activeProfileId when the chain is installed, not only when a switch occurs.
 <!-- SECTION:NOTES:END -->

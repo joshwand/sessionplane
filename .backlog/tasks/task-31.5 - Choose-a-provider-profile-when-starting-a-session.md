@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:01'
-updated_date: '2026-08-31 00:38'
+updated_date: '2026-08-31 03:22'
 labels: []
 dependencies:
   - TASK-31.3
@@ -44,4 +44,6 @@ Design and rationale: _memory/knowledgeBase/designs/session-profile-selection.md
 [5f0c0403-87b4-4294-82f2-a75901c026b3] Implemented pickAgentAndProfile in packages/extension/src/agent-profile-picker.ts, wired into createSession (extension.ts). Combined quick-pick lists both agents with separator rows, settings primary first marked default, model shown per row, missing-credential rows prompt via showInputBox and store into SecretStorage before continuing (cancel loops back to the pick). createSession now derives selectedProfile/selectedModel by comparing the pick against resolveProfilePreferences (cwd-scoped), so accepting the default row reproduces prior behaviour exactly (AC2), and sessionProfiles.set now records whichever profile was selected (AC6), covering both new-session paths since newSessionInProject shares createSession (AC7). No settings writes anywhere in the new path (AC5). Added test/agent-profile-picker.test.ts: default-row acceptance, explicit non-default profile, CLI-own-auth row, missing-credential prompt success and cancel-returns-to-pick, and item-shape checks for default/model/no-key-stored/separators (AC8). Verified: pnpm --filter extension vitest run (295 passed), pnpm -r test (1922 passed across all packages), tsc --noEmit clean, esbuild bundle succeeded. Did not touch packages/webview, daemon, or protocol per scope. Not yet checked off ACs or changed status; leaving that to finalization.
 
 Code lives on branch task-31-ui, commit 3ba6d21, NOT on main. AC6 is the open gap: sessionProfiles.set recording the picked profile has no unit test, since createSession is a closure inside activate() with no exported seam. Notes restored from the branch after a git reset --hard on main discarded them.
+
+[5f0c0403-87b4-4294-82f2-a75901c026b3] Adversarial review: AC6 holds - the picked id persists to globalState and is re-resolved on restart via sessionProfiles.resolve in chat-panel.ts:263,532. But a real defect was found in the non-default branch. pickAgentAndProfile is called at extension.ts:567 with an unscoped getConfiguration(CONFIG_SECTION), before cwd is known. The default-match branch re-resolves against the cwd-scoped config at line 613; the non-default branch at line 625 uses the picker stale profile object with no equivalent lookup. In a multi-root workspace where a folder overrides a non-primary profile base URL, credential env var, or model catalog, explicitly picking that profile creates the session against the wrong definition while recording the correct id, so the discrepancy is invisible. No test covers folder scope. Also confirmed clean: the credential prompt loop cannot spin or strand, and no key reaches settings.json or any log line (TASK-31 AC2).
 <!-- SECTION:NOTES:END -->
