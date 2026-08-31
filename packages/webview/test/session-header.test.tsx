@@ -1,7 +1,7 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { ChatItem, Session } from '@vsagent/protocol';
+import type { ChatItem, ProfileSwitchRecord, Session } from '@vsagent/protocol';
 
 import {
   SessionHeader,
@@ -10,6 +10,8 @@ import {
   editedPaths,
   elapsedMs,
   formatElapsed,
+  profileChipTitle,
+  profileDisplayName,
 } from '../src/SessionHeader.js';
 
 afterEach(cleanup);
@@ -233,5 +235,70 @@ describe('SessionHeader changes', () => {
     expect(withoutHandler.container.querySelector('span.metric-changes')?.textContent).toBe(
       'Changes 1',
     );
+  });
+});
+
+describe('SessionHeader active profile', () => {
+  const switchRecord: ProfileSwitchRecord = {
+    profileId: 'zai',
+    statusDetail: 'Switched from OpenRouter to Z.ai after a quota failure.',
+    at: '2026-08-01T00:10:00.000Z',
+  };
+
+  it('hides the chip for a session with no profile', () => {
+    const { container } = renderHeader({ session: coldSession });
+    expect(container.querySelector('.metric-profile')).toBeNull();
+  });
+
+  it('shows a preset profile by its display name', () => {
+    const { container } = renderHeader({
+      session: { ...coldSession, activeProfileId: 'openrouter' },
+    });
+    expect(container.querySelector('.metric-profile')?.textContent).toBe('OpenRouter');
+    expect(profileDisplayName('openrouter')).toBe('OpenRouter');
+  });
+
+  it('falls back to the raw id for a profile that names no shipped preset', () => {
+    const { container } = renderHeader({
+      session: { ...coldSession, activeProfileId: 'my-gateway' },
+    });
+    expect(container.querySelector('.metric-profile')?.textContent).toBe('my-gateway');
+  });
+
+  it('titles the chip with a plain label when the session never switched profile', () => {
+    const { container } = renderHeader({
+      session: { ...coldSession, activeProfileId: 'anthropic' },
+    });
+    expect(container.querySelector('.metric-profile')?.getAttribute('title')).toBe(
+      'Running on Anthropic API.',
+    );
+    expect(profileChipTitle('anthropic', undefined)).toBe('Running on Anthropic API.');
+  });
+
+  it('titles the chip with the most recent switch, so a quota fallback is discoverable', () => {
+    const earlier: ProfileSwitchRecord = {
+      profileId: 'openrouter',
+      statusDetail: 'Switched from Anthropic API to OpenRouter after a quota failure.',
+      at: '2026-08-01T00:05:00.000Z',
+    };
+    const { container } = renderHeader({
+      session: {
+        ...coldSession,
+        activeProfileId: 'zai',
+        profileHistory: [earlier, switchRecord],
+      },
+    });
+    expect(container.querySelector('.metric-profile')?.getAttribute('title')).toBe(
+      switchRecord.statusDetail,
+    );
+    expect(profileChipTitle('zai', [earlier, switchRecord])).toBe(switchRecord.statusDetail);
+  });
+
+  it('shows a profile restored from the fallback store after a daemon restart', () => {
+    // A session no runner has attached since a restart carries activeProfileId
+    // from profileFallbackStore alone, with no live profileHistory yet loaded.
+    const restored: Session = { ...coldSession, activeProfileId: 'zai', profileHistory: undefined };
+    const { container } = renderHeader({ session: restored });
+    expect(container.querySelector('.metric-profile')?.textContent).toBe('Z.ai');
   });
 });

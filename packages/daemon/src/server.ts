@@ -2008,7 +2008,6 @@ export class DaemonServer {
    */
   private applyProfileChain(sessionId: string, chain: ProfileFallbackEntry[] | undefined): void {
     this.profileHistoryEntries.delete(sessionId);
-    this.forgetPersistedProfileFallback(sessionId);
     this.bufferedTurns.delete(sessionId);
     // A queue left behind by a switch that failed on every terminal path
     // (see describeUndeliveredSends) must not survive into this run: left
@@ -2023,10 +2022,31 @@ export class DaemonServer {
     if (chain === undefined) {
       this.profileChains.delete(sessionId);
       this.profileChainIndex.delete(sessionId);
+      // No chain means nothing to report (see Session.activeProfileId's doc
+      // comment) and nothing to survive a restart for, so any record from an
+      // earlier chain on this session id is stale and must go with it.
+      this.forgetPersistedProfileFallback(sessionId);
       return;
     }
     this.profileChains.set(sessionId, chain);
     this.profileChainIndex.set(sessionId, 0);
+    // Persist the primary as active right away, not only on a later quota
+    // switch: profileChains/profileChainIndex live in memory only, so a
+    // session that runs on its primary profile for its whole life would
+    // otherwise report no activeProfileId at all once this daemon restarts,
+    // despite a chain having been configured for it. History resets to
+    // empty here, matching the in-memory clear above and the client
+    // resupplying profileFallbacks fresh on every create/resume — nothing
+    // from a run before this one is kept. Only ids and prose land here,
+    // never a secret: profileChains itself never reaches this store.
+    const primary = chain[0];
+    if (primary !== undefined) {
+      this.profileFallbackStore.set(sessionId, {
+        activeProfileId: primary.profile.id,
+        profileHistory: [],
+      });
+      void this.writeProfileFallbackStore();
+    }
   }
 
   /**

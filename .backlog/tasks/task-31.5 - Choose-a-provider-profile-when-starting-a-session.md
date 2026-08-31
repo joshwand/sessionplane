@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:01'
-updated_date: '2026-08-31 03:22'
+updated_date: '2026-08-31 03:34'
 labels: []
 dependencies:
   - TASK-31.3
@@ -46,4 +46,15 @@ Design and rationale: _memory/knowledgeBase/designs/session-profile-selection.md
 Code lives on branch task-31-ui, commit 3ba6d21, NOT on main. AC6 is the open gap: sessionProfiles.set recording the picked profile has no unit test, since createSession is a closure inside activate() with no exported seam. Notes restored from the branch after a git reset --hard on main discarded them.
 
 [5f0c0403-87b4-4294-82f2-a75901c026b3] Adversarial review: AC6 holds - the picked id persists to globalState and is re-resolved on restart via sessionProfiles.resolve in chat-panel.ts:263,532. But a real defect was found in the non-default branch. pickAgentAndProfile is called at extension.ts:567 with an unscoped getConfiguration(CONFIG_SECTION), before cwd is known. The default-match branch re-resolves against the cwd-scoped config at line 613; the non-default branch at line 625 uses the picker stale profile object with no equivalent lookup. In a multi-root workspace where a folder overrides a non-primary profile base URL, credential env var, or model catalog, explicitly picking that profile creates the session against the wrong definition while recording the correct id, so the discrepancy is invisible. No test covers folder scope. Also confirmed clean: the credential prompt loop cannot spin or strand, and no key reaches settings.json or any log line (TASK-31 AC2).
+[5f0c0403-87b4-4294-82f2-a75901c026b3] Fixed the folder-scope defect from the prior adversarial review pass. createSession non-default-profile branch used the pickers stale unscoped ProviderProfile instead of re-resolving against cwd-scoped profilePreferences. Extracted resolvePickedProfile in agent-profile-picker.ts so both the default and non-default branches share the re-resolution and it is unit-testable outside the activate closure. Chose to abort session creation with an error message when the picked id is absent from the cwd-scoped set, rather than fall back to the primary or the stale profile, since starting a session against a definition the user did not choose is worse than a clear retryable failure. Added 4 tests to test/agent-profile-picker.test.ts: folder-override re-resolution of an explicit non-default pick, the not-in-cwd-scope failure using a custom profile that only exists at a higher settings scope, the default-row passthrough, and the CLI-own-auth passthrough. Confirmed the tests fail against pre-fix code by stashing the src changes and re-running, then restored. Verified vitest run test/agent-profile-picker.test.ts 10 passed, pnpm typecheck clean, pnpm build clean, pnpm -r test 299 extension and 783 webview and full workspace green. Scope held to packages/extension only. Committed on task-31-ui at 9704db0. Left AC checkboxes and status untouched per instructions.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-08-31 00:22
+---
+session: 5f0c0403-87b4-4294-82f2-a75901c026b3
+starting: delegating implementation of the creation-time profile pick in packages/extension
+---
+<!-- COMMENTS:END -->

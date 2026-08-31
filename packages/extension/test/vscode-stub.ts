@@ -31,6 +31,12 @@ export const window = {
    */
   showQuickPick: (_items: unknown, _options?: unknown): Promise<unknown> =>
     Promise.resolve(undefined),
+  /**
+   * Input box. The default dismisses, as a real one does on Escape; a test
+   * that drives a prompt replaces this with a fake that returns the typed
+   * value (or `undefined` to simulate cancelling).
+   */
+  showInputBox: (_options?: unknown): Promise<string | undefined> => Promise.resolve(undefined),
 };
 
 /** vscode.QuickPickItemKind, whose Separator member the pickers mark rows with. */
