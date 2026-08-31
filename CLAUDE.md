@@ -30,6 +30,13 @@ When delegating to subagents, pick the model by role:
   that clause an agent runs solo by default, however large the task.
 - Partition briefs by file. Two agents editing one file concurrently corrupt each
   other's work; sequence those instead of running them in parallel.
+- Spawn subagents in the background, not blocking. Leave `run_in_background` at its
+  default (or set it true) so the main chat stays usable while the agent works; a
+  notification arrives when it finishes. Only set `run_in_background: false` when the
+  very next action truly depends on the result and nothing else could happen in the
+  meantime. A blocking spawn locks up the conversation and makes it impossible to
+  `SendMessage` the running agent with a correction, an extra constraint, or a wrap-up
+  instruction.
 - Run every delegated implementation agent in its own git worktree, with
   `isolation: "worktree"` on the Agent call, and merge the branch after review. Do not
   let an agent commit straight to `main` in the shared checkout. Partitioning briefs by

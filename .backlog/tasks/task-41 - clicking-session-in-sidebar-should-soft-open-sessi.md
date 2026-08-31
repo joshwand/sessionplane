@@ -1,10 +1,10 @@
 ---
 id: TASK-41
 title: clicking session in sidebar should *soft-open* session
-status: To Do
+status: Up Next
 assignee: []
 created_date: '2026-08-28 00:34'
-updated_date: '2026-08-28 00:35'
+updated_date: '2026-08-31 03:25'
 labels:
   - sidebar
   - ux

@@ -1,0 +1,36 @@
+---
+id: TASK-46
+title: Explicitly stop and restart a session runner
+status: To Do
+assignee: []
+created_date: '2026-08-31 07:04'
+labels: []
+dependencies:
+  - TASK-9
+ordinal: 66000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+A session's runner process can only be stopped or replaced by something going wrong: a quota fallback, a worktree teardown, or a crash. A user who wants a clean process has no way to ask for one, and there is no way to pick up a changed MCP server configuration at all, because the Claude and Codex CLIs read MCP config at process launch and expose no in-process reload. Restarting the runner is the reload mechanism, which makes stop/restart and MCP reload one feature rather than two.
+
+Add explicit stop and restart actions for a session, keeping the conversation and reattaching to the same session id. The daemon already performs the whole sequence inside handleQuotaFailure in packages/daemon/src/server.ts:2876 - in-flight guard, runnerEpoch bump, stop, attach, replay of the buffered turn - but it is fused to the quota path and to a profile change. Extracting that into a shared helper is the bulk of the daemon work, and is the same refactor TASK-31.7 lists as its own AC #9; whichever task runs first should do the extraction and the other should build on it.
+
+The existing RPC surface has sessions.interrupt and sessions.stopTask, which act on the turn and on a task respectively. Neither touches the process, so this needs new verbs.
+
+Two design questions to settle with Alex before implementing: how a user-stopped session renders, given SessionStatus in packages/protocol/src/types.ts:14 has 'done' meaning no live process and conversation ended normally, which does not distinguish a deliberate stop from a finished one; and how a stopped session is resumed, whether that reuses the existing sessions.resume path or needs its own. Ownership and process-death signalling overlap TASK-9, which owns the lifetime model - settle the model there rather than re-deciding it here.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 The shared stop-and-reattach path is extracted from handleQuotaFailure with the existing quota fallback tests passing unchanged
+- [ ] #2 A restart stops the runner and reattaches it to the same session id, keeping the conversation and the current model and permission mode
+- [ ] #3 Restarting a session picks up MCP server configuration changed since the session started, verified against a real changed server list rather than asserted
+- [ ] #4 A stop leaves the session stopped with no live process, and is distinguishable in the UI from a conversation that ended on its own
+- [ ] #5 A stopped session can be resumed from the UI without losing its conversation
+- [ ] #6 A restart or stop requested while a turn is in flight is handled deliberately, interrupting or refusing rather than racing the runner
+- [ ] #7 Both actions are reachable from the sidebar context menu on a session row
+- [ ] #8 Both actions are recorded in session history, distinguishable from a quota fallback and from a crash
+- [ ] #9 Any incompatible daemon RPC change receives explicit review
+<!-- AC:END -->

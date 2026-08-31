@@ -4,6 +4,7 @@ title: Switch a running session to a different provider profile
 status: To Do
 assignee: []
 created_date: '2026-08-31 00:02'
+updated_date: '2026-08-31 07:05'
 labels: []
 dependencies:
   - TASK-31.4
@@ -40,3 +41,9 @@ Design, including the three decisions the manual path faces that the quota path 
 - [ ] #9 The shared switch path is extracted from handleQuotaFailure with the existing fallback tests still passing unchanged
 - [ ] #10 No secret is written to the profile fallback store or any log line
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[89d2fc44-9323-4cbc-9aa8-a2bacc1bb991] TASK-46 (explicit stop/restart of a session runner) needs the same extraction this task lists as AC #9: the shared stop-and-reattach path inside handleQuotaFailure. Whichever task is picked up first should do the extraction; the other builds on it. Do not extract it twice.
+<!-- SECTION:NOTES:END -->
