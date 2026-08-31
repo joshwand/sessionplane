@@ -684,6 +684,11 @@ pre.stderr { color: var(--va-error); }
   text-underline-offset: 2px;
 }
 
+.session-metrics .metric-profile {
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
 /* The composer footer's control groups: the pickers as pills at the left edge,
    the readouts in mono at the right. The pickers stay native <select> elements
    — the popup they open is the platform's, and rebuilding it would cost the
