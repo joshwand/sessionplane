@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:01'
-updated_date: '2026-08-31 07:09'
+updated_date: '2026-09-02 03:34'
 labels: []
 dependencies:
   - TASK-31.3
@@ -51,6 +51,18 @@ Code lives on branch task-31-ui, commit 3ba6d21, NOT on main. AC6 is the open ga
 [5f0c0403-87b4-4294-82f2-a75901c026b3] Finalization pass. Merged to main at 70d303a. Checked AC1, AC2, AC3, AC4, AC7, AC8 against test evidence: packages/extension/test/agent-profile-picker.test.ts, 10 tests passing, and the extension suite at 299 passed (up from 295, exactly the 4 tests added by the folder-scope fix). AC7 checked because newSessionInProject calls the same createSession function, so no separate code path can diverge.
 
 Left UNCHECKED, deliberately, because the finalization guide forbids checking an AC from code presence or a hand-trace alone: AC5 (nothing written to settings.json) is supported only by two independent audits finding no configuration.update call in the new path, with no test asserting the absence; AC6 (the session records the picked profile so a restart re-resolves it) is supported only by the adversarial reviewer tracing sessionProfiles.set into disk-backed globalState and back out through chat-panel.ts:263,532, with no test exercising it. Both would be closed by two small tests: one asserting the vscode stub records no configuration.update during a profiled createSession, one round-tripping sessionProfiles.set/resolve. Task stays In Progress until then.
+
+[5f0c0403-87b4-4294-82f2-a75901c026b3] Added the two tests the finalization pass asked for, on branch test-31.5-ac5-ac6 (from main at 6509af7), commit 48de2e6. Scope held to packages/extension/test/, no src changes.
+
+AC5: extended test/vscode-stub.ts workspace.getConfiguration to return an update() that records into workspace.configUpdates. New test/profile-pick-settings-write.test.ts drives pickAgentAndProfile with an explicit non-default profile pick and with the default row, then resolvePickedProfile, and asserts workspace.configUpdates stays empty. Proved the negative assertion is live: temporarily added a stray config update inside resolvePickedProfile in src/agent-profile-picker.ts, reran, watched the test fail with the recorded update in the diff, then reverted (git diff on src is now empty).
+
+AC6: new test/session-profiles-restart.test.ts round-trips SessionProfiles.set/get across a second instance over the same backing store (simulated restart), confirms get returns the same id, resolves it to a profile definition via resolveProfileDefinitions, and covers the case where the recorded id is not in current settings (resolves to undefined).
+
+Limitation: extension.ts createSession and the SessionProfileAccess.resolve closure passed to ChatPanels are unexported inline closures in activate(); could not drive them directly without an export seam, which was out of scope. Tests exercise the same exported primitives those closures call instead.
+
+Verified: pnpm --filter vsagent exec vitest run gives 303 passed across 22 files, up from 299 baseline (the 4 new tests), no regressions. Needed to build @vsagent/protocol, @vsagent/session-view, @vsagent/webview first since this worktree had no prior dist output.
+
+Left AC checkboxes and task status untouched per instructions, for review.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -60,5 +72,11 @@ created: 2026-08-31 00:22
 ---
 session: 5f0c0403-87b4-4294-82f2-a75901c026b3
 starting: delegating implementation of the creation-time profile pick in packages/extension
+---
+
+created: 2026-09-02 03:34
+---
+session: 5f0c0403-87b4-4294-82f2-a75901c026b3
+starting: adding AC5/AC6 tests for TASK-31.5 on branch test-31.5-ac5-ac6
 ---
 <!-- COMMENTS:END -->
