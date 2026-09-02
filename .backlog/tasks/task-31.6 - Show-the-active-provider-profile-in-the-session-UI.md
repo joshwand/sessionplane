@@ -1,11 +1,11 @@
 ---
 id: TASK-31.6
 title: Show the active provider profile in the session UI
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:02'
-updated_date: '2026-09-02 03:36'
+updated_date: '2026-09-02 03:38'
 labels: []
 dependencies:
   - TASK-31.3
@@ -54,3 +54,13 @@ Note on the 2026-08-31 00:02 PDT suite run: 88 webview tests failed, all in side
 
 Recorded limitation: the restart is a second DaemonServer instance in the same Node process, not an OS process restart, matching the existing restart tests in that file. It does exercise the real failure mode, since the new instance starts with empty profileChains and profileChainIndex maps, which is exactly what made the bug appear. What stays unproven is the daemon real bootstrap path across a true process boundary - CLI and env parsing, daemon.json advertisement - since the subprocess harness in live.test.ts is gated behind VSAGENT_LIVE=1 and needs a real subscription, so it cannot host the fake profiles this suite depends on to stay offline. Also note a prior note on this task carries a [session] placeholder rather than a session id: the subagent sandbox refused to interpolate CLAUDE_CODE_SESSION_ID. That note belongs to this session, 5f0c0403-87b4-4294-82f2-a75901c026b3.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shows the active provider profile in the session header. SessionHeader.tsx renders a .metric-profile chip next to the model tag from Session.activeProfileId, hidden entirely when a session has no profile, with a tooltip carrying the most recent profileHistory entry so an automatic quota fallback is discoverable without reading the daemon log. Labels resolve through presetById, falling back to the raw profile id for a user-defined profile matching no shipped preset, since no displayName travels over the wire today.
+
+AC4 required a daemon fix, not a webview one: adversarial review found the persisted fallback store was only ever written by the quota-switch path, so a session that ran on its primary profile and never fell back published activeProfileId: undefined after a restart and the chip silently vanished. Fixed under TASK-31.4 (commit dafddee) by persisting on chain install.
+
+Verified: webview session-header tests plus a daemon test that stands a second server over the same fixture directory and asserts sessions.list - the RPC the webview actually calls - republishes activeProfileId; both proven to fail against pre-fix code. Full workspace suite 1932 passed / 2 skipped, build clean, merged to main at 587c5b2. Known limitation recorded in the notes: the restart is a second DaemonServer in one Node process, so the daemon bootstrap across a true OS process boundary stays unproven.
+<!-- SECTION:FINAL_SUMMARY:END -->
