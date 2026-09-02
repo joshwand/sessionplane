@@ -61,7 +61,20 @@ export const workspace = {
     Promise.resolve([] as { fsPath: string }[]),
   openTextDocument: () => Promise.resolve(undefined),
   workspaceFolders: undefined as unknown,
-  getConfiguration: (_section: string) => ({ get: (_key: string) => undefined as unknown }),
+  /**
+   * Calls made to the configuration object's `update`, across every section
+   * and scope `getConfiguration` has handed out. A test asserting that a
+   * code path never writes to settings.json resets this and checks it stays
+   * empty; nothing else needs to know a write happened.
+   */
+  configUpdates: [] as { section: string; key: string; value: unknown }[],
+  getConfiguration: (section: string, _scope?: unknown) => ({
+    get: (_key: string) => undefined as unknown,
+    update: (key: string, value: unknown) => {
+      workspace.configUpdates.push({ section, key, value });
+      return Promise.resolve();
+    },
+  }),
   asRelativePath: (target: unknown, _includeWorkspaceFolder?: boolean): string =>
     typeof target === 'string' ? target : String((target as { fsPath?: string }).fsPath),
   onDidCloseTextDocument: (_listener: (document: unknown) => void) => ({

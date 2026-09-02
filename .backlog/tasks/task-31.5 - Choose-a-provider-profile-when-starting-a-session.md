@@ -52,6 +52,18 @@ Code lives on branch task-31-ui, commit 3ba6d21, NOT on main. AC6 is the open ga
 
 Left UNCHECKED, deliberately, because the finalization guide forbids checking an AC from code presence or a hand-trace alone: AC5 (nothing written to settings.json) is supported only by two independent audits finding no configuration.update call in the new path, with no test asserting the absence; AC6 (the session records the picked profile so a restart re-resolves it) is supported only by the adversarial reviewer tracing sessionProfiles.set into disk-backed globalState and back out through chat-panel.ts:263,532, with no test exercising it. Both would be closed by two small tests: one asserting the vscode stub records no configuration.update during a profiled createSession, one round-tripping sessionProfiles.set/resolve. Task stays In Progress until then.
 
+[5f0c0403-87b4-4294-82f2-a75901c026b3] Added the two tests the finalization pass asked for, on branch test-31.5-ac5-ac6 (from main at 6509af7), commit 48de2e6. Scope held to packages/extension/test/, no src changes.
+
+AC5: extended test/vscode-stub.ts workspace.getConfiguration to return an update() that records into workspace.configUpdates. New test/profile-pick-settings-write.test.ts drives pickAgentAndProfile with an explicit non-default profile pick and with the default row, then resolvePickedProfile, and asserts workspace.configUpdates stays empty. Proved the negative assertion is live: temporarily added a stray config update inside resolvePickedProfile in src/agent-profile-picker.ts, reran, watched the test fail with the recorded update in the diff, then reverted (git diff on src is now empty).
+
+AC6: new test/session-profiles-restart.test.ts round-trips SessionProfiles.set/get across a second instance over the same backing store (simulated restart), confirms get returns the same id, resolves it to a profile definition via resolveProfileDefinitions, and covers the case where the recorded id is not in current settings (resolves to undefined).
+
+Limitation: extension.ts createSession and the SessionProfileAccess.resolve closure passed to ChatPanels are unexported inline closures in activate(); could not drive them directly without an export seam, which was out of scope. Tests exercise the same exported primitives those closures call instead.
+
+Verified: pnpm --filter vsagent exec vitest run gives 303 passed across 22 files, up from 299 baseline (the 4 new tests), no regressions. Needed to build @vsagent/protocol, @vsagent/session-view, @vsagent/webview first since this worktree had no prior dist output.
+
+Left AC checkboxes and task status untouched per instructions, for review.
+
 [5f0c0403-87b4-4294-82f2-a75901c026b3] AC5 checked. packages/extension/test/profile-pick-settings-write.test.ts drives pickAgentAndProfile and resolvePickedProfile for both an explicit non-default pick and the default row, asserting the vscode stub records no configuration update. The negative assertion was proven to bite: temporarily adding a getConfiguration().update() call inside resolvePickedProfile made it fail, and the src diff is empty again afterwards. Verified independently: git diff main..test-31.5-ac5-ac6 touches only test files, extension suite 303 passed, up from 299 by exactly the 4 added tests.
 
 AC6 still NOT checked. packages/extension/test/session-profiles-restart.test.ts proves the second half of the criterion - a recorded id round-trips through a persisting store into a fresh SessionProfiles instance and re-resolves to the same definition, with the missing-id case covered - but not the first half, that createSession records the PICKED profile rather than the settings primary. That single line is the thing the original defect was about, and it remains covered only by the adversarial reviewer hand-trace. It cannot be tested without exporting a seam from the activate() closure, which was deliberately out of scope for a test-only brief.
@@ -64,5 +76,11 @@ created: 2026-08-31 00:22
 ---
 session: 5f0c0403-87b4-4294-82f2-a75901c026b3
 starting: delegating implementation of the creation-time profile pick in packages/extension
+---
+
+created: 2026-09-02 03:34
+---
+session: 5f0c0403-87b4-4294-82f2-a75901c026b3
+starting: adding AC5/AC6 tests for TASK-31.5 on branch test-31.5-ac5-ac6
 ---
 <!-- COMMENTS:END -->
