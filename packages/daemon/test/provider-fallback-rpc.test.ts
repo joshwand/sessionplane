@@ -5,14 +5,15 @@
 // exhausting ends in one terminal error; and no fallback secret is ever
 // echoed back over the wire.
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { WebSocket } from 'ws';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProviderProfile } from '@vsagent/protocol';
+import { transcriptPathFor } from '@vsagent/transcript';
 
 import { DaemonServer } from '../src/server.js';
 import type {
@@ -1390,6 +1391,170 @@ describe('provider fallback chain over RPC', () => {
       expect(fallbackStore.get(session.sessionId)?.activeProfileId).toBe('primary');
     } finally {
       await restarted.close();
+    }
+  });
+
+  it('republishes activeProfileId over sessions.list after a restart, for a session that never fell back (TASK-31.6 AC4)', async () => {
+    // dafddee's own restart tests (immediately above) prove the persisted
+    // record by reaching into the restarted server's private
+    // profileFallbackStore map. session-header.test.tsx separately proves
+    // SessionHeader renders the chip given a Session record that already
+    // carries activeProfileId. Neither test proves the two halves actually
+    // meet: that the RPC surface the webview really calls — sessions.list —
+    // republishes activeProfileId on the session record it hands back after
+    // a restart. That gap is what left AC4 unchecked; this test closes it by
+    // going through that RPC instead of the private map.
+    //
+    // What this does NOT prove: this is a second DaemonServer instance
+    // constructed in the same Node process and same test, not a new OS
+    // process. A genuine subprocess restart of the built dist/daemon.js (the
+    // pattern live.test.ts uses) only runs against real Claude Code
+    // credentials and a live subscription — it has no way to inject the fake
+    // CapturingRunner or the fake profile secrets this suite depends on to
+    // stay offline and secretless. Whether the daemon's real bootstrap path
+    // (CLI argv/env parsing, daemon.json advertisement, a real OS-level
+    // process boundary) preserves the same behavior remains unproven here.
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+    });
+    // Primary never fails: no quota error is ever injected into runners[0],
+    // so this session runs its whole (short) life on its primary profile —
+    // the exact case dafddee fixed and the one AC4's note calls out.
+    await client.waitForSessionUpdate((s) => s['activeProfileId'] === 'primary');
+    client.close();
+
+    // sessions.list on a restarted daemon discovers a session by scanning
+    // real Claude Code transcript files (@vsagent/transcript's ClaudeStore),
+    // not through any in-memory record — the CapturingRunner in this suite
+    // never writes one, since it stands in for a real SDK/CLI runner. Write
+    // the minimal transcript CC itself would have produced, at the exact
+    // path transcriptPathFor computes, so the restarted daemon's disk scan
+    // finds this session the way it would find a real one. This mirrors the
+    // fixture pattern server.test.ts already uses for the same reason.
+    const transcriptPath = transcriptPathFor(join(fixtureRoot, '.claude'), fixtureRoot, session.sessionId);
+    mkdirSync(dirname(transcriptPath), { recursive: true });
+    const line = (obj: object): string => JSON.stringify(obj) + '\n';
+    writeFileSync(
+      transcriptPath,
+      line({
+        type: 'user',
+        uuid: 'u1',
+        parentUuid: null,
+        sessionId: session.sessionId,
+        cwd: fixtureRoot,
+        gitBranch: 'main',
+        timestamp: '2026-08-01T00:00:00.000Z',
+        message: { role: 'user', content: 'hello' },
+      }) +
+        line({
+          type: 'assistant',
+          uuid: 'a1',
+          parentUuid: 'u1',
+          sessionId: session.sessionId,
+          cwd: fixtureRoot,
+          timestamp: '2026-08-01T00:00:05.000Z',
+          message: {
+            role: 'assistant',
+            model: 'claude-opus-4.1',
+            content: [{ type: 'text', text: 'hi' }],
+            usage: { input_tokens: 5, cache_read_input_tokens: 0, output_tokens: 2 },
+          },
+        }),
+    );
+
+    const storePath = join(fixtureRoot, '.vsagent', 'profile-fallback-history.json');
+    let onDisk = '';
+    for (let i = 0; i < 40; i++) {
+      if (existsSync(storePath)) {
+        try {
+          const candidate = readFileSync(storePath, 'utf8');
+          if ((JSON.parse(candidate) as Record<string, unknown>)[session.sessionId] !== undefined) {
+            onDisk = candidate;
+            break;
+          }
+        } catch {
+          // still mid-write; keep polling
+        }
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    }
+    expect(onDisk).not.toBe('');
+
+    // Shut the original daemon down cleanly, then stand up a brand-new
+    // DaemonServer against the same on-disk state, the way a real restart
+    // would: profileChains/profileChainIndex start empty, so overlay() has
+    // nothing in memory to answer from and must fall back to the persisted
+    // store this test is proving actually reaches the wire.
+    await server.close();
+    const restarted = new DaemonServer({
+      claudeDir: join(fixtureRoot, '.claude'),
+      claudeStateFile: join(fixtureRoot, '.claude.json'),
+      vsagentDir: join(fixtureRoot, '.vsagent'),
+    });
+    const restartedInfo = await restarted.listen();
+    try {
+      const restartedSocket = new WebSocket(
+        `ws://127.0.0.1:${restartedInfo.port}/rpc?token=${restartedInfo.token}`,
+      );
+      await new Promise<void>((resolve, reject) => {
+        restartedSocket.once('open', resolve);
+        restartedSocket.once('error', reject);
+      });
+      let nextId = 1;
+      const pending = new Map<number, (v: { result?: unknown; error?: { message: string } }) => void>();
+      restartedSocket.on('message', (data) => {
+        const m = JSON.parse(String(data));
+        if (m.id !== undefined) pending.get(m.id)?.(m);
+      });
+      const call = async <T>(method: string, params: unknown): Promise<T> => {
+        const id = nextId++;
+        restartedSocket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+        const response = await new Promise<{ result?: unknown; error?: { message: string } }>(
+          (resolve) => pending.set(id, resolve),
+        );
+        if (response.error) throw new Error(response.error.message);
+        return response.result as T;
+      };
+
+      // The exact call the webview's session list makes on reconnect. No
+      // projectPath filter, so this also exercises the this.created-fallback
+      // branch of the sessions.list handler rather than assuming the session
+      // is already indexed on disk.
+      const sessions = await call<{ sessionId: string; activeProfileId?: string }[]>(
+        'sessions.list',
+        {},
+      );
+      const republished = sessions.find((s) => s.sessionId === session.sessionId);
+      expect(republished).toBeDefined();
+      expect(republished?.activeProfileId).toBe('primary');
+
+      restartedSocket.close();
+    } finally {
+      await restarted.close();
+    }
+
+    // No credential or secret value anywhere in the persisted state on disk
+    // for this session, not just in the one file the switch path is known to
+    // write: walk every file vsagent left behind under the fixture and
+    // confirm neither secret appears in any of them.
+    const filesToScan: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.isFile()) filesToScan.push(full);
+      }
+    };
+    walk(join(fixtureRoot, '.vsagent'));
+    expect(filesToScan.length).toBeGreaterThan(0);
+    for (const file of filesToScan) {
+      const contents = readFileSync(file, 'utf8');
+      expect(contents).not.toContain(PRIMARY_SECRET);
+      expect(contents).not.toContain(FALLBACK_SECRET);
     }
   });
 
