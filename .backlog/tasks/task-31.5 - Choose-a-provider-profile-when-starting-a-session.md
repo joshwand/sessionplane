@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:01'
-updated_date: '2026-08-31 07:09'
+updated_date: '2026-09-02 03:36'
 labels: []
 dependencies:
   - TASK-31.3
@@ -32,7 +32,7 @@ Design and rationale: _memory/knowledgeBase/designs/session-profile-selection.md
 - [x] #2 The profile configured in settings sorts first for its agent and is marked as the default, so accepting the pick unchanged reproduces current behaviour
 - [x] #3 Each row shows the model the choice would run on
 - [x] #4 Selecting a profile with no stored key and no ambient env var prompts for the key and stores it in SecretStorage before the session starts; cancelling returns to the pick rather than starting a doomed session
-- [ ] #5 The picked profile applies to that session only and nothing is written to settings.json
+- [x] #5 The picked profile applies to that session only and nothing is written to settings.json
 - [ ] #6 The session records the picked profile so a restart re-resolves the same one
 - [x] #7 vsagent.newSessionInProject gets the same pick
 - [x] #8 Tests cover default-row selection, an explicit non-default profile, the unprofiled row, and the missing-credential prompt
@@ -51,6 +51,10 @@ Code lives on branch task-31-ui, commit 3ba6d21, NOT on main. AC6 is the open ga
 [5f0c0403-87b4-4294-82f2-a75901c026b3] Finalization pass. Merged to main at 70d303a. Checked AC1, AC2, AC3, AC4, AC7, AC8 against test evidence: packages/extension/test/agent-profile-picker.test.ts, 10 tests passing, and the extension suite at 299 passed (up from 295, exactly the 4 tests added by the folder-scope fix). AC7 checked because newSessionInProject calls the same createSession function, so no separate code path can diverge.
 
 Left UNCHECKED, deliberately, because the finalization guide forbids checking an AC from code presence or a hand-trace alone: AC5 (nothing written to settings.json) is supported only by two independent audits finding no configuration.update call in the new path, with no test asserting the absence; AC6 (the session records the picked profile so a restart re-resolves it) is supported only by the adversarial reviewer tracing sessionProfiles.set into disk-backed globalState and back out through chat-panel.ts:263,532, with no test exercising it. Both would be closed by two small tests: one asserting the vscode stub records no configuration.update during a profiled createSession, one round-tripping sessionProfiles.set/resolve. Task stays In Progress until then.
+
+[5f0c0403-87b4-4294-82f2-a75901c026b3] AC5 checked. packages/extension/test/profile-pick-settings-write.test.ts drives pickAgentAndProfile and resolvePickedProfile for both an explicit non-default pick and the default row, asserting the vscode stub records no configuration update. The negative assertion was proven to bite: temporarily adding a getConfiguration().update() call inside resolvePickedProfile made it fail, and the src diff is empty again afterwards. Verified independently: git diff main..test-31.5-ac5-ac6 touches only test files, extension suite 303 passed, up from 299 by exactly the 4 added tests.
+
+AC6 still NOT checked. packages/extension/test/session-profiles-restart.test.ts proves the second half of the criterion - a recorded id round-trips through a persisting store into a fresh SessionProfiles instance and re-resolves to the same definition, with the missing-id case covered - but not the first half, that createSession records the PICKED profile rather than the settings primary. That single line is the thing the original defect was about, and it remains covered only by the adversarial reviewer hand-trace. It cannot be tested without exporting a seam from the activate() closure, which was deliberately out of scope for a test-only brief.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

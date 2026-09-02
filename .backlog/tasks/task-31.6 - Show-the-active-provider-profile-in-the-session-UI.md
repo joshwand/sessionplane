@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:02'
-updated_date: '2026-08-31 07:09'
+updated_date: '2026-09-02 03:36'
 labels: []
 dependencies:
   - TASK-31.3
@@ -31,7 +31,7 @@ Design: _memory/knowledgeBase/designs/session-profile-selection.md (showing the 
 - [x] #1 The session header shows the active profile display name next to the model tag
 - [x] #2 The chip is hidden for a session with no profile rather than showing a placeholder
 - [x] #3 The chip tooltip carries the most recent profileHistory entry, so a quota fallback is discoverable without reading the daemon log
-- [ ] #4 A session restored after a daemon restart still shows its profile, from the persisted fallback store
+- [x] #4 A session restored after a daemon restart still shows its profile, from the persisted fallback store
 - [x] #5 Tests cover a profiled session, an unprofiled session, and a session that switched profile at least once
 <!-- AC:END -->
 
@@ -47,4 +47,8 @@ Design: _memory/knowledgeBase/designs/session-profile-selection.md (showing the 
 AC4 (a session restored after a daemon restart still shows its profile) left UNCHECKED. The daemon-side defect that made it false was fixed under TASK-31.4 and merged in the same commit, and both halves are tested independently - daemon persistence in provider-fallback-rpc.test.ts, rendering in session-header.test.tsx - but no test spans the two, so the end-to-end claim rests on two half-proofs. This is the exact assumption that was asserted and turned out false earlier in this session, so it needs one live daemon restart against a real session before being checked.
 
 Note on the 2026-08-31 00:02 PDT suite run: 88 webview tests failed, all in sidebar-view.test.tsx, from the pre-existing midnight bug TASK-42. Proven unrelated to this work - the merge touches no sidebar code, and the identical files passed 20 minutes earlier before the clock crossed midnight.
+
+[5f0c0403-87b4-4294-82f2-a75901c026b3] AC4 checked. packages/daemon/test/provider-fallback-rpc.test.ts gains a test that creates a session with a fallback chain, never triggers a quota error, shuts the server down, stands a second DaemonServer over the same fixture directory, opens a fresh WebSocket connection, and calls sessions.list - the same RPC the webview uses - asserting the republished record carries activeProfileId. It also walks every file under the fixture .vsagent directory asserting neither fake secret appears anywhere on disk. This closes the gap between the two previous half-proofs: dafddee restart tests reached into the private profileFallbackStore map with an as-any cast, and session-header.test.tsx rendered an already-correct Session object; neither crossed the public RPC surface. Failing-first proof: with applyProfileChain persistence reverted, this test and the dafddee test both fail with an empty persisted store, the pre-fix symptom. Verified independently: daemon suite 517 passed / 2 skipped, up from 516 by exactly the one test, and the branch touches only the test file.
+
+Recorded limitation: the restart is a second DaemonServer instance in the same Node process, not an OS process restart, matching the existing restart tests in that file. It does exercise the real failure mode, since the new instance starts with empty profileChains and profileChainIndex maps, which is exactly what made the bug appear. What stays unproven is the daemon real bootstrap path across a true process boundary - CLI and env parsing, daemon.json advertisement - since the subprocess harness in live.test.ts is gated behind VSAGENT_LIVE=1 and needs a real subscription, so it cannot host the fake profiles this suite depends on to stay offline. Also note a prior note on this task carries a [session] placeholder rather than a session id: the subagent sandbox refused to interpolate CLAUDE_CODE_SESSION_ID. That note belongs to this session, 5f0c0403-87b4-4294-82f2-a75901c026b3.
 <!-- SECTION:NOTES:END -->
