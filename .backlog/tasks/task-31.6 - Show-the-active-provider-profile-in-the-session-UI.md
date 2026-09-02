@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:02'
-updated_date: '2026-08-31 07:09'
+updated_date: '2026-09-02 03:34'
 labels: []
 dependencies:
   - TASK-31.3
@@ -47,4 +47,6 @@ Design: _memory/knowledgeBase/designs/session-profile-selection.md (showing the 
 AC4 (a session restored after a daemon restart still shows its profile) left UNCHECKED. The daemon-side defect that made it false was fixed under TASK-31.4 and merged in the same commit, and both halves are tested independently - daemon persistence in provider-fallback-rpc.test.ts, rendering in session-header.test.tsx - but no test spans the two, so the end-to-end claim rests on two half-proofs. This is the exact assumption that was asserted and turned out false earlier in this session, so it needs one live daemon restart against a real session before being checked.
 
 Note on the 2026-08-31 00:02 PDT suite run: 88 webview tests failed, all in sidebar-view.test.tsx, from the pre-existing midnight bug TASK-42. Proven unrelated to this work - the merge touches no sidebar code, and the identical files passed 20 minutes earlier before the clock crossed midnight.
+
+[session] Added integration test in provider-fallback-rpc.test.ts on branch test-31.6-ac4-live-restart (commit 4ad9b66, worktree agent-a86f392895abf8102, not merged). Creates a session with a fallback chain that never falls back, writes a minimal real transcript so a restarted DaemonServer discovers it via disk scan (fake CapturingRunner writes none), restarts a second DaemonServer over the same dir, calls sessions.list over RPC to assert activeProfileId republishes as primary - closes the gap between the private-map restart test and the webview render test. Scans .vsagent for either fake secret too. Failing-first confirmed: reverting dafddee's persistence block breaks this test and the pre-existing restart test; restoring is green. Full suite 517 passed/2 skipped, baseline plus 1; two transient unrelated flakes passed clean on retry. NOT proven: real OS process restart - this is two DaemonServer instances in one process; true subprocess restart needs real credentials this suite cannot use. AC4 left unchecked, branch not merged.
 <!-- SECTION:NOTES:END -->
