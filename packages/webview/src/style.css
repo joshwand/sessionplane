@@ -1235,6 +1235,24 @@ pre.stderr { color: var(--va-error); }
   background: var(--va-surface-raised);
 }
 .composer:focus-within { border-color: var(--va-primary-bg); }
+/* Drag strip across the shell's top edge. Sits half outside the border (top:
+   -3px against a 6px height) so the grab target isn't just the 1px border
+   line, without changing the shell's own layout. */
+.composer-resize-handle {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: row-resize;
+  background: transparent;
+  border-radius: var(--va-radius-shell);
+}
+.composer-resize-handle:hover,
+.composer-resize-handle.dragging {
+  background: var(--va-primary-bg);
+  opacity: 0.5;
+}
 /* The footer the mock draws under the input: one row that never wraps, holding
    every control the composer owns. */
 .composer-footer {
