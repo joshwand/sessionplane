@@ -2,7 +2,7 @@
   "name": "vsagent",
   "displayName": "vsagent",
   "description": "Manage coding-agent sessions (Claude Code and friends) from VS Code",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "publisher": "joshwand",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
@@ -311,7 +311,11 @@
         },
         "vsagent.claude.primaryProfile": {
           "type": "string",
-          "examples": ["openrouter", "anthropic", "zai"],
+          "examples": [
+            "openrouter",
+            "anthropic",
+            "zai"
+          ],
           "default": "",
           "scope": "window",
           "markdownDescription": "Provider profile id used for new Claude sessions. Shipped ids are `openrouter`, `anthropic`, and `zai`; custom ids come from `vsagent.providerProfiles`. Leave empty to keep using the Claude CLI's existing authentication."
@@ -328,7 +332,10 @@
         },
         "vsagent.codex.primaryProfile": {
           "type": "string",
-          "examples": ["openrouter", "zai"],
+          "examples": [
+            "openrouter",
+            "zai"
+          ],
           "default": "",
           "scope": "window",
           "markdownDescription": "Provider profile id used for new Codex sessions. Shipped ids are `openrouter` and `zai`; custom ids come from `vsagent.providerProfiles`. Leave empty to keep using the Codex CLI's existing authentication."
