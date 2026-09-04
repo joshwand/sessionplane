@@ -128,6 +128,12 @@ export class ChatPanels {
   private readonly sessionRoots = new Map<string, string>();
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   private readonly codexSessions = new Set<string>();
+  /**
+   * The panel created by the most recent ordinary sidebar session click.
+   * WebviewPanel has no public preview-tab option, so replacing this one panel
+   * is the closest supported equivalent to Explorer's soft-open behaviour.
+   */
+  private softSessionId: string | undefined;
   private readonly resumed = new Set<string>();
   /** Sessions whose last posted models list was empty; refetched once attached. */
   private readonly emptyModelLists = new Set<string>();
@@ -333,6 +339,30 @@ export class ChatPanels {
    * showed when it first opened.
    */
   async open(sessionId: string, jump?: JumpTarget): Promise<void> {
+    // Any explicit route to the current soft panel promotes it to a durable
+    // panel. Later sidebar clicks must not replace it.
+    if (this.softSessionId === sessionId) this.softSessionId = undefined;
+    this.openPanel(sessionId, jump);
+  }
+
+  /**
+   * Open from an ordinary sidebar session row, replacing the previous panel
+   * opened the same way. Existing durable panels are only revealed and never
+   * demoted into the replaceable slot.
+   */
+  async openSoft(sessionId: string): Promise<void> {
+    if (this.panels.has(sessionId)) {
+      this.openPanel(sessionId);
+      return;
+    }
+    const previous = this.softSessionId;
+    this.softSessionId = undefined;
+    if (previous !== undefined) this.panels.get(previous)?.dispose();
+    this.openPanel(sessionId);
+    if (this.panels.has(sessionId)) this.softSessionId = sessionId;
+  }
+
+  private openPanel(sessionId: string, jump?: JumpTarget): void {
     const existing = this.panels.get(sessionId);
     if (existing !== undefined) {
       existing.reveal(vscode.ViewColumn.Active, false);
@@ -356,6 +386,7 @@ export class ChatPanels {
     panel.onDidDispose(() => {
       this.panels.delete(sessionId);
       this.sessionRoots.delete(sessionId);
+      if (this.softSessionId === sessionId) this.softSessionId = undefined;
       this.emptyModelLists.delete(sessionId);
       this.pendingSubagents.delete(sessionId);
       this.pendingJumps.delete(sessionId);

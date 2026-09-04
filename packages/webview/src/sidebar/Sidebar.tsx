@@ -550,6 +550,11 @@ export function Sidebar(): JSX.Element {
 
   const open = useCallback((sessionId: string): void => {
     setSelectedSessionId(sessionId);
+    sidebarVscodeApi().postMessage({ type: 'openSession', sessionId, soft: true });
+  }, []);
+
+  const openDurably = useCallback((sessionId: string): void => {
+    setSelectedSessionId(sessionId);
     sidebarVscodeApi().postMessage({ type: 'openSession', sessionId });
   }, []);
 
@@ -579,7 +584,7 @@ export function Sidebar(): JSX.Element {
   const openTask = useCallback(
     (row: SidebarTaskRow): void => {
       if (!row.readOnly || row.taskKind !== 'subagent') {
-        open(row.sessionId);
+        openDurably(row.sessionId);
         return;
       }
       // The chat panel this opens belongs to the parent session, so the
@@ -594,7 +599,7 @@ export function Sidebar(): JSX.Element {
       if (row.toolUseId !== undefined) message.toolUseId = row.toolUseId;
       sidebarVscodeApi().postMessage(message);
     },
-    [open],
+    [openDurably],
   );
 
   /**
@@ -781,9 +786,10 @@ export function Sidebar(): JSX.Element {
       if (row.kind === 'group') toggle(row);
       else if (row.kind === 'task') openTask(row);
       else if (row.kind === 'hit') openHit(row);
+      else if (row.kind === 'hit-session') openDurably(row.sessionId);
       else open(row.sessionId);
     },
-    [open, openHit, openTask, toggle],
+    [open, openDurably, openHit, openTask, toggle],
   );
 
   const focusRow = useCallback((rowId: string | undefined): void => {
@@ -1129,7 +1135,7 @@ export function Sidebar(): JSX.Element {
                   meta={meta.get(item.row.id)}
                   selected={item.row.sessionId === selectedSessionId}
                   focused={item.row.id === focusedRowId}
-                  onOpen={open}
+                  onOpen={openDurably}
                   onToggle={toggle}
                   onRef={registerRow}
                   onFocusRow={onRowFocus}

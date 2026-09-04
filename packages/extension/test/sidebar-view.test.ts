@@ -129,7 +129,7 @@ const context = fakeContext() as unknown as import('vscode').ExtensionContext;
 describe('SidebarViewProvider', () => {
   let opened: string[];
   /** Every openSession call in full, jump target included, for B43 increment 4. */
-  let openedCalls: { sessionId: string; jump?: { uuid: string; cursor: string } }[];
+  let openedCalls: { sessionId: string; jump?: { uuid: string; cursor: string }; soft?: boolean }[];
   let pinCalls: { sessionId: string; pinned: boolean }[];
   let archiveCalls: { sessionId: string; archived: boolean }[];
   let archiveGroupCalls: { projectName: string; sessionIds: string[] }[];
@@ -171,9 +171,13 @@ describe('SidebarViewProvider', () => {
     forContext: import('vscode').ExtensionContext = context,
   ): SidebarViewProvider {
     return new SidebarViewProvider(forContext, {
-      openSession: (sessionId, jump) => {
+      openSession: (sessionId, jump, soft) => {
         opened.push(sessionId);
-        openedCalls.push(jump === undefined ? { sessionId } : { sessionId, jump });
+        openedCalls.push({
+          sessionId,
+          ...(jump === undefined ? {} : { jump }),
+          ...(soft === undefined ? {} : { soft }),
+        });
       },
       setPinned: (sessionId, pinned) => pinCalls.push({ sessionId, pinned }),
       setArchived: (sessionId, archived) => archiveCalls.push({ sessionId, archived }),
@@ -667,6 +671,14 @@ describe('SidebarViewProvider', () => {
     p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
     fake.send({ type: 'openSession', sessionId: 'a' });
     expect(openedCalls).toEqual([{ sessionId: 'a' }]);
+  });
+
+  it('forwards a soft-open request from an ordinary session row', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'openSession', sessionId: 'a', soft: true });
+    expect(openedCalls).toEqual([{ sessionId: 'a', soft: true }]);
   });
 
   it('stops pushing to a disposed view', () => {

@@ -176,7 +176,7 @@ describe('Sidebar', () => {
 
     expect(row('a').className).not.toContain('is-selected');
     fireEvent.click(screen.getByText('session a'));
-    expect(posted).toEqual([{ type: 'openSession', sessionId: 'a' }]);
+    expect(posted).toEqual([{ type: 'openSession', sessionId: 'a', soft: true }]);
     expect(row('a').className).toContain('is-selected');
     expect(row('b').className).not.toContain('is-selected');
   });
@@ -1225,7 +1225,7 @@ describe('Sidebar keyboard navigation', () => {
     press('ArrowDown');
     press('ArrowDown');
     press('Enter');
-    expect(posted).toEqual([{ type: 'openSession', sessionId: 'a' }]);
+    expect(posted).toEqual([{ type: 'openSession', sessionId: 'a', soft: true }]);
     expect(row('a').className).toContain('is-selected');
 
     press('Home');

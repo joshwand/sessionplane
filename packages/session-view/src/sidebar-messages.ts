@@ -131,12 +131,16 @@ export type SidebarViewMessage =
   | { type: 'ready' }
   /**
    * Open a session's chat, optionally jumping to one transcript record inside
-   * it (B43 increment 4). `jump` rides along from a search hit's own uuid and
-   * cursor — see SearchHit in @vsagent/protocol — and is absent for every
-   * other way a session gets opened (a session row, a task row, ...), which
-   * name no particular record.
+   * it (B43 increment 4). `soft` asks the host to reuse the sidebar's one
+   * soft-open slot, matching Explorer's replace-on-next-click behaviour.
+   * Search hits and task navigation are durable opens instead.
    */
-  | { type: 'openSession'; sessionId: string; jump?: { uuid: string; cursor: string } }
+  | {
+      type: 'openSession';
+      sessionId: string;
+      soft?: boolean;
+      jump?: { uuid: string; cursor: string };
+    }
   /**
    * A scope chip was chosen. The host owns the scope — it persists it in
    * workspaceState — so the view asks rather than deciding, and re-renders on

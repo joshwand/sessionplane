@@ -81,10 +81,14 @@ export function createVisibilityCatchUp<E>(
 export interface SidebarHandlers {
   /**
    * Open a session's chat, optionally jumping to one transcript record inside
-   * it — a search hit's own uuid/cursor (B43 increment 4). Absent for every
-   * other way a session gets opened.
+   * it — a search hit's own uuid/cursor (B43 increment 4). `soft` marks an
+   * ordinary session-row activation whose panel may be replaced by the next.
    */
-  openSession: (sessionId: string, jump?: { uuid: string; cursor: string }) => void;
+  openSession: (
+    sessionId: string,
+    jump?: { uuid: string; cursor: string },
+    soft?: boolean,
+  ) => void;
   /** Pin or unpin, which the host records in globalState and pushes back. */
   setPinned: (sessionId: string, pinned: boolean) => void;
   /**
@@ -193,7 +197,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
           // so the handshake is answered with the whole state.
           this.postAll();
         } else if (message.type === 'openSession') {
-          this.handlers.openSession(message.sessionId, message.jump);
+          this.handlers.openSession(message.sessionId, message.jump, message.soft);
         } else if (message.type === 'setScope') {
           void this.setScope(message.scope);
         } else if (message.type === 'setPinned') {
