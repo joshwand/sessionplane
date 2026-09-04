@@ -80,6 +80,14 @@ describe('composer resize', () => {
     expect(textarea.style.height).toBe('');
   });
 
+  it('clamps a restored height against the current window on mount', () => {
+    Object.defineProperty(window, 'innerHeight', { value: 400, configurable: true });
+    const max = Math.floor(400 * 0.5);
+    window.localStorage.setItem(HEIGHT_KEY, String(max + 500));
+    const { textarea } = renderComposer();
+    expect(textarea.style.height).toBe(`${max}px`);
+  });
+
   it('drags from the fallback start height by the pointer delta', () => {
     const { textarea, handle } = renderComposer();
     fireEvent.pointerDown(handle, { clientY: 300, pointerId: 1 });

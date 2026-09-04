@@ -292,12 +292,23 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [popover, setPopover] = useState<Popover | undefined>();
   const [selected, setSelected] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  /** A user-dragged height, or undefined while the textarea auto-grows with `rows`. */
-  const [userHeight, setUserHeight] = useState<number | undefined>(() => readComposerHeight());
+  const clampHeight = (height: number): number =>
+    Math.min(Math.max(height, COMPOSER_MIN_HEIGHT_PX), Math.floor(window.innerHeight * COMPOSER_MAX_HEIGHT_FRACTION));
+  /** A user-dragged height, or undefined while the textarea auto-grows with `rows`.
+      A stored height is clamped against *this* window on mount, since it may have
+      been saved from a wider or taller one. */
+  const [userHeight, setUserHeight] = useState<number | undefined>(() => {
+    const stored = readComposerHeight();
+    return stored === undefined ? undefined : clampHeight(stored);
+  });
   const [resizing, setResizing] = useState(false);
   /** Drag state read from a ref rather than closures, since pointermove fires
       many times between renders and each needs the values from pointerdown. */
   const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
+  /** The most recent height a drag has produced, written on pointerup/cancel.
+      A ref rather than reading the `userHeight` state, so the write does not
+      have to go through a setState updater to see the latest value. */
+  const draggedHeightRef = useRef<number | undefined>(undefined);
   const fileInputRef = useRef<HTMLInputElement>(null);
   /** How far back the history walk has gone; NO_HISTORY_INDEX while not walking. */
   const [historyIndex, setHistoryIndex] = useState(NO_HISTORY_INDEX);
@@ -368,6 +379,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   useEffect(() => {
     setSelected(0);
   }, [popover?.query, popover?.kind]);
+
+  // A window resized after a height was set or restored can leave that height
+  // over the current 50%-of-window ceiling; this keeps it in bounds without
+  // waiting for the next drag.
+  useEffect(() => {
+    const onWindowResize = (): void => {
+      setUserHeight((height) => (height === undefined ? height : clampHeight(height)));
+    };
+    window.addEventListener('resize', onWindowResize);
+    return () => window.removeEventListener('resize', onWindowResize);
+  }, []);
 
   const updatePopover = useCallback(
     (value: string, cursor: number) => {
@@ -593,9 +615,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const popoverOpen =
     popover !== undefined && (options.length > 0 || footer !== undefined || notice !== undefined);
 
-  const clampHeight = (height: number): number =>
-    Math.min(Math.max(height, COMPOSER_MIN_HEIGHT_PX), Math.floor(window.innerHeight * COMPOSER_MAX_HEIGHT_FRACTION));
-
   const onResizePointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
     const el = textareaRef.current;
     // offsetHeight is 0 in jsdom, which has no layout; clientHeight falls back
@@ -604,13 +623,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const startHeight = el !== null && el.offsetHeight > 0 ? el.offsetHeight : (userHeight ?? COMPOSER_MIN_HEIGHT_PX);
     dragRef.current = { startY: event.clientY, startHeight };
     setResizing(true);
-    // Not every test DOM implements pointer capture; the drag still works
-    // without it since the handle spans the whole strip the pointer is over.
+    // A real browser without pointer capture only delivers pointermove while
+    // the pointer stays over this 6px strip, so a fast drag can outrun it and
+    // leave the drag stuck mid-height. The try/catch is only there to keep a
+    // test DOM without setPointerCapture from throwing on pointerdown; it does
+    // not make the drag itself work without capture.
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
-      // Capture is an optimization against the pointer leaving the handle;
-      // its absence does not stop the drag from working.
+      // See the comment above: capture may simply be unsupported here.
     }
   };
 
@@ -620,10 +641,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // Up is bigger: the handle sits on the shell's top edge, so dragging the
     // pointer toward the top of the window should grow the composer.
     const delta = drag.startY - event.clientY;
-    setUserHeight(clampHeight(drag.startHeight + delta));
+    const next = clampHeight(drag.startHeight + delta);
+    draggedHeightRef.current = next;
+    setUserHeight(next);
   };
 
-  const onResizePointerUp = (event: React.PointerEvent<HTMLDivElement>): void => {
+  /** Shared by pointerup and pointercancel: either way the drag is over, and
+      an interrupted one must not leave `resizing` stuck or the last height
+      unpersisted. */
+  const endResize = (event: React.PointerEvent<HTMLDivElement>): void => {
     if (dragRef.current === null) return;
     dragRef.current = null;
     setResizing(false);
@@ -632,14 +658,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     } catch {
       // See onResizePointerDown: capture may never have been acquired.
     }
-    setUserHeight((height) => {
-      if (height !== undefined) writeComposerHeight(height);
-      return height;
-    });
+    const height = draggedHeightRef.current;
+    draggedHeightRef.current = undefined;
+    if (height !== undefined) writeComposerHeight(height);
   };
 
   const onResizeDoubleClick = (): void => {
     dragRef.current = null;
+    draggedHeightRef.current = undefined;
     setResizing(false);
     setUserHeight(undefined);
     clearComposerHeight();
@@ -654,7 +680,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         aria-label="Resize composer"
         onPointerDown={onResizePointerDown}
         onPointerMove={onResizePointerMove}
-        onPointerUp={onResizePointerUp}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
         onDoubleClick={onResizeDoubleClick}
       />
       {popoverOpen && (

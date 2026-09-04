@@ -1222,9 +1222,15 @@ pre.stderr { color: var(--va-error); }
 }
 
 /* The composer shell: one bordered card holding the attachments, the input and
-   its controls, taking the primary colour on its border while it has focus. */
+   its controls, taking the primary colour on its border while it has focus.
+   flex: 0 1 auto (not flex: none) so that a tall dragged textarea can still
+   shrink the shell when the dock around it runs into its own max-height
+   (--dock-max-height, .dock has no overflow rule of its own); min-height: 0
+   is required alongside it or a flex column child never shrinks past its
+   content size. */
 .composer {
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 0;
   position: relative;
   container-type: inline-size;
   display: flex;
@@ -1237,13 +1243,16 @@ pre.stderr { color: var(--va-error); }
 .composer:focus-within { border-color: var(--va-primary-bg); }
 /* Drag strip across the shell's top edge. Sits half outside the border (top:
    -3px against a 6px height) so the grab target isn't just the 1px border
-   line, without changing the shell's own layout. */
+   line, without changing the shell's own layout. z-index 11 is one above the
+   suggest popover's z-index: 10 below, so an open popover can never sit over
+   the strip and block the drag. */
 .composer-resize-handle {
   position: absolute;
   top: -3px;
   left: 0;
   right: 0;
   height: 6px;
+  z-index: 11;
   cursor: row-resize;
   background: transparent;
   border-radius: var(--va-radius-shell);
@@ -1289,9 +1298,13 @@ pre.stderr { color: var(--va-error); }
   }
 }
 /* The shell carries the border and the focus state, so the input inside it is
-   bare text on the shell's own surface. */
+   bare text on the shell's own surface. flex: 0 1 auto and min-height: 0
+   match the shell above: the inline height set by a drag (or `rows`, absent
+   one) is the preferred size, but the textarea still yields it to shrink
+   within the dock's budget rather than pushing the transcript out of view. */
 .composer textarea {
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 0;
   width: 100%;
   resize: none;
   font: var(--va-font-body);
