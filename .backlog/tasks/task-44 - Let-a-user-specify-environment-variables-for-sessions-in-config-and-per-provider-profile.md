@@ -3,13 +3,14 @@ id: TASK-44
 title: >-
   Let a user specify environment variables for sessions, in config and per
   provider profile
-status: To Do
+type: feature
+status: Up Next
 assignee: []
 created_date: '2026-08-31 00:02'
+updated_date: '2026-09-04 06:11'
 labels: []
 dependencies: []
-type: feature
-ordinal: 65000
+ordinal: 10000
 ---
 
 ## Description
