@@ -6,4 +6,5 @@ out/
 .DS_Store
 .vscode-test/
 .claude/
+.codex/
 
