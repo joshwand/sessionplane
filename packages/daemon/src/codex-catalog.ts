@@ -31,13 +31,45 @@ function epochIso(value: unknown): string {
   return new Date(seconds * 1_000).toISOString();
 }
 
+function threadStatusType(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : text(object(value)['type']);
+}
+
+/**
+ * Map the app-server's ThreadStatus onto our own vocabulary. `thread/list`
+ * and `thread/read` query the app-server live, so this reflects whether the
+ * app-server currently holds the thread in memory, not stale data read off
+ * disk: `notLoaded` means only that this particular call found it unloaded,
+ * which is the ordinary state of every thread in a catalog listing that
+ * isn't being actively driven — the same "no live process, ended normally"
+ * situation `done` already names for Claude. `idle` means the app-server
+ * *is* holding the thread ready to continue, which is what `idle` names for
+ * us: a live process waiting for a prompt. `active` with an activeFlags
+ * entry (`waitingOnApproval` or `waitingOnUserInput`) means the turn is
+ * blocked on the user, which is `needs-input`; with no flag it is genuinely
+ * mid-turn, which is `running`.
+ */
 function sessionStatus(value: unknown): Session['status'] {
-  const raw = typeof value === 'string' ? value : text(object(value)['type']);
-  if (raw === 'active') return 'running';
-  if (raw === 'idle') return 'done';
+  const raw = threadStatusType(value);
+  if (raw === 'active') {
+    const flags = object(value)['activeFlags'];
+    return Array.isArray(flags) && flags.length > 0 ? 'needs-input' : 'running';
+  }
+  if (raw === 'idle') return 'idle';
   if (raw === 'systemError') return 'error';
-  if (raw === 'notLoaded') return 'unknown';
+  if (raw === 'notLoaded') return 'done';
   return 'done';
+}
+
+/**
+ * `active` and `idle` both mean the app-server currently holds the thread in
+ * memory, i.e. a live process (the app-server, external to us) is tracking
+ * it; `notLoaded`, `systemError`, and anything unrecognised mean there is
+ * nothing live behind this record right now.
+ */
+function threadLiveness(value: unknown): Session['liveness'] {
+  const raw = threadStatusType(value);
+  return raw === 'active' || raw === 'idle' ? 'observed' : 'cold';
 }
 
 /** Normalize app-server Thread metadata into the daemon's session vocabulary. */
@@ -55,7 +87,7 @@ export function codexThreadToSession(value: unknown): Session | undefined {
     project: { rootPath: cwd, name: cwd === '(unknown)' ? cwd : basename(cwd) },
     title,
     status: sessionStatus(thread['status']),
-    liveness: 'cold',
+    liveness: threadLiveness(thread['status']),
     lastActivityAt: epochIso(thread['updatedAt'] ?? thread['createdAt']),
     transcriptPath,
   };
