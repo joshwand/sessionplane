@@ -427,9 +427,18 @@ button.sidebar-twisty:hover {
 }
 
 /* Nothing is happening, so the dot is an outline with nothing in it. */
-.sidebar-dot[data-state='idle'],
-.sidebar-dot[data-state='unknown'] {
+.sidebar-dot[data-state='idle'] {
   border: var(--va-dot-ring-width) solid var(--va-dot-idle-border);
+  background: none;
+}
+
+/* Unknown is not idle: the daemon could not read this session's status at
+   all, rather than reading it as settled. It keeps the hollow ring so it
+   still reads as "nothing to report", but the ring is broken rather than
+   continuous, so a reader can tell the two apart by shape without relying on
+   the (nearly identical) grey either draws in. */
+.sidebar-dot[data-state='unknown'] {
+  border: var(--va-dot-ring-width) dashed var(--va-dot-unknown-border);
   background: none;
 }
 
