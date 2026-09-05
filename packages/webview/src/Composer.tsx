@@ -459,6 +459,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // An attachment on its own is a turn worth sending: an image with no prose
   // asks the obvious question about it.
   const empty = text.trim().length === 0 && props.attachments.length === 0;
+  const unsupportedCommand = props.codex === true && /^\s*\/[a-z][\w-]*(?:\s|$)/i.test(text);
 
   /** Focus the textarea and put the caret at one index, after React paints. */
   const focusAt = useCallback((position: number) => {
@@ -472,7 +473,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, []);
 
   const send = useCallback(() => {
-    if (empty || props.disabled || (props.codex && /^\s*\/[a-z][\w-]*(?:\s|$)/i.test(text))) return;
+    if (empty || props.disabled || unsupportedCommand) return;
     // Saved first: from here on the message is the host's problem, and the
     // whole point of the history is that it survives whatever the host does
     // with it.
@@ -482,7 +483,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setPopover(undefined);
     setHistoryIndex(NO_HISTORY_INDEX);
     draftRef.current = '';
-  }, [empty, text, props]);
+  }, [empty, text, props, unsupportedCommand]);
 
   /**
    * Step through history. `delta` is +1 for older and -1 for newer; stepping
@@ -711,7 +712,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         sentTokens={props.sentTokens}
         onRemove={props.onRemoveAttachment}
       />
-      {props.codex && /^\s*\/[a-z][\w-]*(?:\s|$)/i.test(text) && <div role="alert">Codex slash commands are unavailable here. Use the Codex CLI for commands.</div>}
+      {unsupportedCommand && <div role="alert">Codex slash commands are unavailable here. Use the Codex CLI for commands.</div>}
       <textarea
         ref={textareaRef}
         value={text}
@@ -806,7 +807,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           <button
             className={`composer-button send${props.busy ? ' queueing' : ''}`}
             onClick={send}
-            disabled={props.disabled || empty}
+            disabled={props.disabled || empty || unsupportedCommand}
             title={props.busy ? 'Queue for the next turn (Enter)' : 'Send (Enter)'}
           >
             {props.busy ? `${QUEUE_LABEL} ${SEND_GLYPH}` : SEND_GLYPH}

@@ -67,7 +67,8 @@
       },
       {
         "command": "vsagent.attachSelection",
-        "title": "vsagent: Attach Editor Selection to Chat"
+        "title": "vsagent: Attach Editor Selection to Chat",
+        "enablement": "!vsagent.codexChat"
       },
       {
         "command": "vsagent.revealTranscript",
@@ -141,6 +142,7 @@
       }
     ],
     "menus": {
+      "commandPalette": [{ "command": "vsagent.attachSelection", "when": "!vsagent.codexChat" }],
       "view/title": [
         {
           "command": "vsagent.newSession",

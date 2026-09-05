@@ -850,6 +850,7 @@ export function App(): JSX.Element {
   const running = session?.status === 'running';
 
   return (
+    <SessionProvider value={session?.provider}>
     <div className="app">
       <header className="header">
         <span
@@ -925,7 +926,6 @@ export function App(): JSX.Element {
             },
           }}
         >
-          <SessionProvider value={session?.provider}>
           <OpenTodosProvider value={openTodos}>
             <div
               className="virtual-space"
@@ -959,7 +959,6 @@ export function App(): JSX.Element {
               })}
             </div>
           </OpenTodosProvider>
-          </SessionProvider>
           <StatusLine state={statusLine} />
         </DelegationProvider>
       </div>
@@ -1075,6 +1074,7 @@ export function App(): JSX.Element {
         />
       </div>
     </div>
+    </SessionProvider>
   );
 }
 

@@ -356,7 +356,11 @@ export class ChatPanels {
       this.pendingSubagents.delete(sessionId);
       this.pendingJumps.delete(sessionId);
       this.readyPanels.delete(sessionId);
-      if (this.lastFocusedSessionId === sessionId) this.lastFocusedSessionId = undefined;
+      this.codexSessions.delete(sessionId);
+      if (this.lastFocusedSessionId === sessionId) {
+        this.lastFocusedSessionId = undefined;
+        void vscode.commands.executeCommand('setContext', 'vsagent.codexChat', false);
+      }
       void this.client.call('sessions.unsubscribe', { sessionId }).catch(() => undefined);
     });
 

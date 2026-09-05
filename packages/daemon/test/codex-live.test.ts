@@ -21,13 +21,18 @@ function call<T>(method: string, params: unknown = {}): Promise<T> {
   const id = ++nextId;
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, 60_000);
-    pending.set(id, { resolve: (value) => { clearTimeout(timer); resolve(value); }, reject: (error) => { clearTimeout(timer); reject(error); } });
+    pending.set(id, { resolve: (value) => { clearTimeout(timer); resolve(value); }, reject: (error) => { clearTimeout(timer); reject(new Error(`${method}: ${error.message}`)); } });
     socket!.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
   });
 }
 async function until(check: () => boolean, message: string, timeout = 120_000): Promise<void> {
   const deadline = Date.now() + timeout;
-  while (!check() && Date.now() < deadline) await pause(100);
+  while (!check() && Date.now() < deadline) {
+    const failure = notifications.find((n) => n.method === 'session.updated' && n.params.session?.status === 'error');
+    if (failure) throw new Error(`${message}: ${failure.params.session.statusDetail ?? 'session entered error state'}`);
+    if (daemon?.exitCode !== null) throw new Error(`${message}: daemon exited`);
+    await pause(100);
+  }
   if (!check()) throw new Error(message);
 }
 live('real Codex through the production daemon', () => {
@@ -63,7 +68,7 @@ live('real Codex through the production daemon', () => {
     if (cwd) rmSync(cwd, { recursive: true, force: true });
     if (home) rmSync(home, { recursive: true, force: true });
   });
-  it('creates, streams two turns, reads history and reports tokens without dollars', async () => {
+  it('runs streaming, images, interrupt, history, search and token accounting', async () => {
     const { session } = await call<{ session: Session }>('sessions.create', { cwd, provider: 'codex', permissionMode: 'plan', ...(process.env['VSAGENT_CODEX_MODEL'] ? { model: process.env['VSAGENT_CODEX_MODEL'] } : {}) });
     expect(session.provider).toBe('codex');
     const sessionId = session.sessionId;
@@ -79,7 +84,29 @@ live('real Codex through the production daemon', () => {
       expect(snapshot.session.contextUsage?.total?.inputTokens).toBeGreaterThan(0);
       expect(snapshot.session.costUsd).toBeUndefined();
     }
+    notifications.length = 0;
+    await call('sessions.send', { sessionId, text: 'Describe the color of this image in one word. Do not run tools.', attachments: [{ kind: 'image', mediaType: 'image/png', name: 'red.png', data: 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKElEQVR4nO3NsQ0AAAzCMP5/un0CNkuZ41wybXsHAAAAAAAAAAAAxR4yw/wuPL6QkAAAAABJRU5ErkJggg==' }] });
+    await until(() => notifications.some((n) => n.method === 'session.updated' && n.params.session?.status === 'idle'), 'image turn did not settle');
+    const imageSnapshot = await call<{ items: ChatItem[] }>('sessions.subscribe', { sessionId });
+    const imageReply = imageSnapshot.items.filter((item) => item.kind === 'assistant-text').at(-1);
+    expect(imageReply?.kind === 'assistant-text' ? imageReply.text.toLowerCase() : '').toContain('red');
+
+    // Cancel while the model is still generating, then prove another turn works.
+    notifications.length = 0;
+    await call('sessions.send', { sessionId, text: 'Count from 1 to 10000, one number per line, without skipping numbers. Do not run tools.' });
+    await until(() => notifications.some((n) => n.method === 'chat.replace' && n.params.item?.kind === 'assistant-text' && n.params.item.text.length > 0), 'interrupt turn did not begin streaming');
+    await call('sessions.interrupt', { sessionId });
+    await until(() => notifications.some((n) => n.method === 'session.updated' && n.params.session?.status === 'idle'), 'interrupted turn did not settle');
+    notifications.length = 0;
+    await call('sessions.send', { sessionId, text: 'Reply exactly CODEX-LIVE-AFTER-INTERRUPT. Do not run tools.' });
+    await until(() => notifications.some((n) => n.method === 'session.updated' && n.params.session?.status === 'idle'), 'post-interrupt turn did not settle');
+    const afterInterrupt = await call<{ items: ChatItem[] }>('sessions.subscribe', { sessionId });
+    expect(afterInterrupt.items.some((item) => item.kind === 'assistant-text' && item.text.includes('CODEX-LIVE-AFTER-INTERRUPT'))).toBe(true);
+
+    const search = await call<{ hits: { sessionId: string }[]; warnings?: string[] }>('sessions.search', { query: 'CODEX-LIVE-FIRST', scope: { sessionIds: [sessionId] } });
+    expect(search.warnings ?? []).toEqual([]);
+    expect(search.hits.some((hit) => hit.sessionId === sessionId)).toBe(true);
     expect((await call<{ applicable?: boolean }>('sessions.settings', { sessionId })).applicable).toBe(false);
     expect((await call<Session[]>('sessions.list')).some((s) => s.sessionId === sessionId)).toBe(true);
-  }, 300_000);
+  }, 600_000);
 });
