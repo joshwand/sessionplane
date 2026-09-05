@@ -2814,6 +2814,9 @@ export class DaemonServer {
         if (isLive()) this.noteSessionCost(activeSessionId, costUsd);
       },
       onDelta: (channel, textDelta) => {
+        // Codex's incremental feed already publishes this text by item ID.
+        // A second ephemeral stream would duplicate it in the transcript UI.
+        if (provider === 'codex') return;
         if (isLive()) this.bufferDelta(activeSessionId, channel, textDelta);
       },
       onPermissionRequest: (request) => {

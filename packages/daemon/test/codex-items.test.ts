@@ -31,6 +31,10 @@ describe('Codex history normalization', () => {
     });
     expect(codexItemToChatItem(null)).toMatchObject({ kind: 'system', subtype: 'codex-unknown' });
     expect(codexThreadToChatItems(null)).toEqual([]);
+    expect(() => codexItemToChatItem({ type: 'userMessage', content: [{ type: { toString: 42 } }] })).not.toThrow();
+    const circular: Record<string, unknown> = { toString: 42 };
+    circular['self'] = circular;
+    expect(() => codexItemToChatItem(circular)).not.toThrow();
     expect(codexThreadToChatItems({ turns: [null, { items: 'bad' }] })).toEqual([]);
   });
 

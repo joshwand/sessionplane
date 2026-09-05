@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { WebSocket } from 'ws';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '@vsagent/protocol';
 
+import { CodexFeed, type CodexFeedEvents } from '../src/codex-feed.js';
 import type { CodexCatalog } from '../src/codex-catalog.js';
 import type {
   PermissionDecision,
@@ -37,6 +38,8 @@ class FakeCodexRunner implements Runner {
     this.events.onStatus('idle');
   }
 
+  emitDelta(text: string): void { this.events.onDelta('text', text); }
+
   send(text: string): void {
     this.sent.push(text);
   }
@@ -63,6 +66,7 @@ async function connect(port: number, token: string) {
     socket.once('open', resolve);
     socket.once('error', reject);
   });
+  const notifications: {method: string; params: unknown}[] = [];
   let nextId = 1;
   const notifications: {method: string; params: unknown}[] = [];
   const pending = new Map<number, (message: { result?: unknown; error?: { code: number; message: string } }) => void>();
@@ -74,10 +78,12 @@ async function connect(port: number, token: string) {
       result?: unknown;
       error?: { code: number; message: string };
     };
+    if (message.method !== undefined) notifications.push({method: message.method, params: message.params});
     if (message.id !== undefined) pending.get(message.id)?.(message);
     else if (message.method) notifications.push({method:message.method,params:message.params});
   });
   return {
+    notifications,
     close: () => socket.close(),
     notifications,
     async call<T>(method: string, params: unknown = {}): Promise<T> {
@@ -98,6 +104,7 @@ const roots: string[] = [];
 const servers: DaemonServer[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(servers.splice(0).map((server) => server.close()));
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -173,6 +180,24 @@ describe('Codex RPC integration', () => {
     await client.call('sessions.send', { sessionId: session.sessionId, text: 'Fix the failing test' });
     expect(codexRunners[1]?.sent).toEqual(['Fix the failing test']);
     expect(claudeRunnerSelections).toBe(0);
+
+    // Feed updates are the sole text source for Codex; runner deltas would
+    // otherwise create a second ephemeral assistant row in the client.
+    let feedEvents!: CodexFeedEvents;
+    vi.spyOn(CodexFeed.prototype, 'start').mockResolvedValue([]);
+    vi.spyOn(CodexFeed.prototype, 'subscribe').mockImplementation(events => {
+      feedEvents = events; return () => {};
+    });
+    await client.call('sessions.subscribe', { sessionId: session.sessionId });
+    const item = { kind: 'assistant-text' as const, id: 'answer', text: 'hello' };
+    feedEvents.onAppend(item);
+    codexRunners[1]!.emitDelta('hello');
+    feedEvents.onReplace({ ...item, text: 'hello world' });
+    codexRunners[1]!.emitDelta(' world');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    await client.call('sessions.list');
+    expect(client.notifications.filter(n => n.method.startsWith('chat.')).map(n => n.method))
+      .toEqual(['chat.append', 'chat.replace']);
     client.close();
   });
 });

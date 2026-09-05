@@ -40,7 +40,7 @@ function json(value: unknown): string {
   try {
     return JSON.stringify(value, null, 2) ?? '';
   } catch {
-    return String(value);
+    return '[Unserializable Codex item]';
   }
 }
 
@@ -76,7 +76,7 @@ export function codexItemToChatItem(
     const text = content
       .map((part) => object(part))
       .filter((part): part is JsonObject => part !== undefined)
-      .map((part) => part.type === 'text' ? string(part.text) ?? '' : part.type ? `[${String(part.type)}]` : '')
+      .map((part) => part.type === 'text' ? string(part.text) ?? '' : typeof part.type === 'string' ? `[${part.type}]` : '')
       .filter(Boolean)
       .join('\n');
     return { kind: 'user', id, text, ...timed };
