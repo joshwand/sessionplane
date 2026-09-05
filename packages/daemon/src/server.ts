@@ -2458,6 +2458,7 @@ export class DaemonServer {
     connection.search = controller;
     try {
       const claude = await this.search.search(params, controller.signal);
+      if (this.sessions.codexCatalog === undefined) return claude;
       try {
         const codex = await searchCodex((method, p) => this.requestCodex(method, p), params, controller.signal);
         return mergeProviderSearch(claude, codex, params.maxHits);

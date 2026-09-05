@@ -209,8 +209,13 @@ describe('Codex lifecycle and partial search', () => {
     const root=mkdtempSync(join(tmpdir(),'vsagent-codex-removal-')); roots.push(root);
     const server=new DaemonServer({claudeDir:join(root,'.claude'),claudeStateFile:join(root,'.claude.json'),vsagentDir:join(root,'.vsagent')},undefined,{codexCatalog:null}); servers.push(server);
     const internal=server as unknown as {requestCodex():Promise<unknown>;onCodexRemoved(id:string):void;runners:Map<string,Runner>;runnerEpoch:Map<string,number>;connections:Set<{socket:WebSocket}>};
-    internal.requestCodex=async()=>{throw new Error('signed out');};
+    let codexSearchCalls = 0;
+    internal.requestCodex=async()=>{codexSearchCalls++;throw new Error('signed out');};
     const info=await server.listen();const client=await connect(info.port,info.token);
+    expect(await client.call('sessions.search',{query:'needle'})).toMatchObject({hits:[],stats:{truncated:false}});
+    expect(codexSearchCalls).toBe(0);
+    // Enabling a catalog now exercises visible partial results on provider failure.
+    (server as unknown as {sessions:{codexCatalog:unknown}}).sessions.codexCatalog = {close(){},async getAvailability(){return {state:'available'};}};
     expect(await client.call('sessions.search',{query:'needle'})).toMatchObject({hits:[],stats:{truncated:true},warnings:[expect.stringContaining('signed out')]});
     let stopped=false;
     internal.runnerEpoch.set('deleted',123);
