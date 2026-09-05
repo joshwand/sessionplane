@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { TaskSummary } from '@vsagent/protocol';
 import { codexUserInput, codexPermissionPolicies, codexContextUsage, CodexTaskTracker } from '../codex-session-features.js';
 
+import type { ThreadSettingsUpdateParams } from '../generated/codex/v2/ThreadSettingsUpdateParams.js';
+import type { TurnSettingsUpdateParams } from '../generated/codex/v2/TurnSettingsUpdateParams.js';
 import type { ServerRequest } from '../generated/codex/ServerRequest.js';
 import type { UserContentBlock } from '../attachments.js';
 import {
@@ -102,6 +104,7 @@ export class CodexRunner implements Runner {
   private cwd: string | undefined;
   private model: string | undefined;
   private permissionMode: string | undefined;
+  private permissionUpdates: Promise<void> = Promise.resolve();
   private contextUsage: RunnerContextUsage = { usedTokens: 0 };
   private interruptRequested = false;
   private readonly approvals = new Map<string, PendingApproval>();
@@ -155,6 +158,7 @@ export class CodexRunner implements Runner {
         cwd: options.cwd,
         sandbox: codexPermissionPolicies(options.permissionMode, options.cwd).sandbox,
         approvalPolicy: codexPermissionPolicies(options.permissionMode, options.cwd).approvalPolicy,
+        approvalsReviewer: codexPermissionPolicies(options.permissionMode, options.cwd).approvalsReviewer,
       };
       if (options.model !== undefined) params['model'] = options.model;
       const result = options.fresh === true
@@ -182,24 +186,32 @@ export class CodexRunner implements Runner {
 
   send(text: string, attachments?: readonly UserContentBlock[]): void {
     if (this.transport === undefined || this.threadId === undefined) throw new Error('runner not started');
-    const params: Record<string, unknown> = {
-      threadId: this.threadId,
-      input: codexUserInput(text, attachments),
-    };
-    if (this.cwd !== undefined) params['cwd'] = this.cwd;
-    if (this.model !== undefined) params['model'] = this.model;
-    const policies = codexPermissionPolicies(this.permissionMode, this.cwd);
-    params['approvalPolicy'] = policies.approvalPolicy;
-    params['sandboxPolicy'] = policies.sandboxPolicy;
+    const input = codexUserInput(text, attachments);
     this.lastErrorHttpStatus = undefined;
     this.setStatus('running');
-    void this.transport.request('turn/start', params).then(
-      (result) => {
-        this.turnId = stringAt(result, 'turn', 'id') ?? stringAt(result, 'turnId');
-        if (this.interruptRequested) void this.interrupt();
-      },
-      (error) => this.setStatus('error', String(error)),
-    );
+    // A send following a picker change must wait for that change's server acknowledgement.
+    void this.permissionUpdates.then(async () => {
+      if (this.transport === undefined || this.threadId === undefined) throw new Error('runner stopped');
+      const policies = codexPermissionPolicies(this.permissionMode, this.cwd);
+      const params: Record<string, unknown> = {
+        threadId: this.threadId, input,
+        approvalPolicy: policies.approvalPolicy,
+        approvalsReviewer: policies.approvalsReviewer,
+        sandboxPolicy: policies.sandboxPolicy,
+      };
+      if (this.cwd !== undefined) params['cwd'] = this.cwd;
+      if (this.model !== undefined) params['model'] = this.model;
+      const result = await this.transport.request('turn/start', params);
+      this.turnId = stringAt(result, 'turn', 'id') ?? stringAt(result, 'turnId');
+      // A mode change can finish before turn/start returns its authoritative id.
+      const reviewer = codexPermissionPolicies(this.permissionMode, this.cwd).approvalsReviewer;
+      if (this.turnId !== undefined && reviewer !== policies.approvalsReviewer) {
+        await this.transport.request('turn/settings/update', {
+          threadId: this.threadId, turnId: this.turnId, approvalsReviewer: reviewer,
+        } satisfies TurnSettingsUpdateParams);
+      }
+      if (this.interruptRequested) await this.interrupt();
+    }).catch((error) => this.setStatus('error', String(error)));
   }
 
   async interrupt(): Promise<void> {
@@ -216,9 +228,40 @@ export class CodexRunner implements Runner {
     this.setStatus('idle');
   }
 
-  async setPermissionMode(mode: string): Promise<void> {
-    this.permissionMode = mode;
-    this.events.onPermissionModeChanged?.(mode);
+  setPermissionMode(mode: string): Promise<void> {
+    const update = this.permissionUpdates.then(async () => {
+      const transport = this.transport;
+      const threadId = this.threadId;
+      if (transport === undefined || threadId === undefined) throw new Error('runner not started');
+      const previous = codexPermissionPolicies(this.permissionMode, this.cwd);
+      const policies = codexPermissionPolicies(mode, this.cwd);
+      const settings = (value: typeof policies): ThreadSettingsUpdateParams => ({
+        threadId, approvalPolicy: value.approvalPolicy,
+        approvalsReviewer: value.approvalsReviewer, sandboxPolicy: value.sandboxPolicy,
+      });
+      await transport.request('thread/settings/update', settings(policies));
+      const turnId = this.turnId;
+      if (turnId !== undefined && previous.approvalsReviewer !== policies.approvalsReviewer) {
+        try {
+          await transport.request('turn/settings/update', {
+            threadId, turnId, approvalsReviewer: policies.approvalsReviewer,
+          } satisfies TurnSettingsUpdateParams);
+        } catch (error) {
+          // Completion racing the update is fine: the next turn has the new settings.
+          if (this.turnId === turnId) {
+            await transport.request('thread/settings/update', settings(previous)).catch(() => undefined);
+            throw error;
+          }
+        }
+      }
+      this.permissionMode = mode;
+      this.events.onPermissionModeChanged?.(mode);
+      if (this.approvals.size > 0) {
+        this.events.onNotice?.('The new permission mode applies to subsequent actions. Already pending approvals still need a response.');
+      }
+    });
+    this.permissionUpdates = update.catch(() => undefined);
+    return update;
   }
 
   async setModel(model: string): Promise<void> {

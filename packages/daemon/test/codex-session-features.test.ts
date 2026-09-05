@@ -12,7 +12,8 @@ describe('Codex session features', () => {
     expect(() => validateCodexNativeInputs([{type:'audio',path:'/tmp/a'}])).toThrow();
   });
   it('never turns auto or dontAsk into full access; plan is read-only', () => {
-    expect(codexPermissionPolicies('auto').approvalPolicy).toBe('untrusted');
+    expect(codexPermissionPolicies('auto')).toMatchObject({approvalPolicy:'on-request',approvalsReviewer:'auto_review',sandbox:'workspace-write'});
+    for (const mode of ['default', 'dontAsk', 'plan', 'acceptEdits', 'bypassPermissions']) expect(codexPermissionPolicies(mode).approvalsReviewer).toBe('user');
     expect(codexPermissionPolicies('dontAsk')).toMatchObject({approvalPolicy:'never',sandbox:'workspace-write'});
     expect(codexPermissionPolicies('plan')).toMatchObject({approvalPolicy:'never',sandbox:'read-only'});
     expect(codexPermissionPolicies('acceptEdits').approvalPolicy).toBe('on-request');

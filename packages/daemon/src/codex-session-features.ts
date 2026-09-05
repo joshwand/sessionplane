@@ -1,6 +1,7 @@
 import type { ContextUsage, TaskSummary, TokenUsageBreakdown } from '@vsagent/protocol';
 import type { UserContentBlock } from './attachments.js';
 import type { UserInput } from './generated/codex/v2/UserInput.js';
+import type { ApprovalsReviewer } from './generated/codex/v2/ApprovalsReviewer.js';
 import type { AskForApproval } from './generated/codex/v2/AskForApproval.js';
 import type { SandboxPolicy } from './generated/codex/v2/SandboxPolicy.js';
 
@@ -16,14 +17,14 @@ export function codexUserInput(text: string, attachments: readonly UserContentBl
   return input;
 }
 
-/** Explicit, conservative equivalents; auto uses Codex approval prompts, never bypass. */
+/** Auto delegates decisions to Codex’s native reviewer while retaining the workspace sandbox. */
 export function codexPermissionPolicies(mode = 'default', cwd?: string): {
-  approvalPolicy: AskForApproval; sandbox: 'read-only' | 'workspace-write' | 'danger-full-access'; sandboxPolicy: SandboxPolicy;
+  approvalPolicy: AskForApproval; approvalsReviewer: ApprovalsReviewer; sandbox: 'read-only' | 'workspace-write' | 'danger-full-access'; sandboxPolicy: SandboxPolicy;
 } {
-  if (mode === 'bypassPermissions') return { approvalPolicy: 'never', sandbox: 'danger-full-access', sandboxPolicy: { type: 'dangerFullAccess' } };
-  if (mode === 'plan') return { approvalPolicy: 'never', sandbox: 'read-only', sandboxPolicy: { type: 'readOnly', networkAccess: false } };
-  const approvalPolicy = mode === 'dontAsk' ? 'never' : mode === 'acceptEdits' ? 'on-request' : 'untrusted';
-  return { approvalPolicy, sandbox: 'workspace-write', sandboxPolicy: {
+  if (mode === 'bypassPermissions') return { approvalPolicy: 'never', approvalsReviewer: 'user', sandbox: 'danger-full-access', sandboxPolicy: { type: 'dangerFullAccess' } };
+  if (mode === 'plan') return { approvalPolicy: 'never', approvalsReviewer: 'user', sandbox: 'read-only', sandboxPolicy: { type: 'readOnly', networkAccess: false } };
+  const approvalPolicy = mode === 'dontAsk' ? 'never' : mode === 'acceptEdits' || mode === 'auto' ? 'on-request' : 'untrusted';
+  return { approvalPolicy, approvalsReviewer: mode === 'auto' ? 'auto_review' : 'user', sandbox: 'workspace-write', sandboxPolicy: {
     type: 'workspaceWrite', writableRoots: cwd ? [cwd] : [], networkAccess: false,
     excludeTmpdirEnvVar: false, excludeSlashTmp: false,
   } };

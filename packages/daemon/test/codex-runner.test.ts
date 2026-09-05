@@ -19,6 +19,9 @@ class FakeProcess extends EventEmitter {
   private buffer = '';
   failResume = false;
   deferTurn = false;
+  deferSettings = false;
+  failSettings = false;
+  failTurnSettings = false;
 
   constructor() {
     super();
@@ -59,6 +62,12 @@ class FakeProcess extends EventEmitter {
       this.send({ id: message['id'], result: { turn: { id: 'turn-1' } } });
     }
     if (message['method'] === 'turn/interrupt') this.send({ id: message['id'], result: {} });
+    if (message['method'] === 'thread/settings/update' && !this.deferSettings) {
+      this.send(this.failSettings ? { id: message['id'], error: { code: -32601, message: 'settings unsupported' } } : { id: message['id'], result: {} });
+    }
+    if (message['method'] === 'turn/settings/update') {
+      this.send(this.failTurnSettings ? { id: message['id'], error: { code: -32601, message: 'live settings unsupported' } } : { id: message['id'], result: { status: 'applied' } });
+    }
     if (message['method'] === 'model/list') {
       this.send({
         id: message['id'],
@@ -180,6 +189,84 @@ describe('CodexRunner', () => {
     child.send({method:'thread/archived',params:{threadId:'child'}});
     await tick();
     expect(runner.tasks()).toEqual([]);
+    await runner.stop();
+  });
+
+  it.each([true, false])('selects native Auto review on start/resume (fresh=%s) and every turn', async fresh => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work', fresh, permissionMode: 'auto' });
+    expect(child.messages.find(m => m['method'] === (fresh ? 'thread/start' : 'thread/resume'))?.['params'])
+      .toMatchObject({ approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: 'workspace-write' });
+    runner.send('test');
+    await tick();
+    expect(child.messages.find(m => m['method'] === 'turn/start')?.['params'])
+      .toMatchObject({ approvalsReviewer: 'auto_review', sandboxPolicy: { type: 'workspaceWrite' } });
+    await runner.stop();
+  });
+
+  it('switches active and future turns to Auto and resets the reviewer when Auto is turned off', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work', permissionMode: 'default' });
+    runner.send('test'); await tick();
+    await runner.setPermissionMode('auto');
+    expect(child.messages.findLast(m => m['method'] === 'thread/settings/update')?.['params'])
+      .toMatchObject({ approvalsReviewer: 'auto_review', approvalPolicy: 'on-request' });
+    expect(child.messages.findLast(m => m['method'] === 'turn/settings/update')?.['params'])
+      .toEqual({ threadId: 'old-thread', turnId: 'turn-1', approvalsReviewer: 'auto_review' });
+    await runner.setPermissionMode('default');
+    expect(child.messages.findLast(m => m['method'] === 'thread/settings/update')?.['params'])
+      .toMatchObject({ approvalsReviewer: 'user' });
+    expect(child.messages.findLast(m => m['method'] === 'turn/settings/update')?.['params'])
+      .toMatchObject({ approvalsReviewer: 'user' });
+    runner.send('next'); await tick();
+    expect(child.messages.findLast(m => m['method'] === 'turn/start')?.['params']).toMatchObject({ approvalsReviewer: 'user' });
+    await runner.stop();
+  });
+
+  it('waits for an in-flight mode change before sending the next turn', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work', permissionMode: 'default' });
+    child.deferSettings = true;
+    const changed = runner.setPermissionMode('auto');
+    await tick();
+    const request = child.messages.findLast(m => m['method'] === 'thread/settings/update')!;
+    runner.send('after selection'); await tick();
+    expect(child.messages.some(m => m['method'] === 'turn/start')).toBe(false);
+    child.send({ id: request['id'], result: {} }); await changed; await tick();
+    expect(child.messages.findLast(m => m['method'] === 'turn/start')?.['params']).toMatchObject({ approvalsReviewer: 'auto_review' });
+    await runner.stop();
+  });
+
+  it('retains the previous mode if Codex rejects a settings update', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work', permissionMode: 'default' });
+    child.failSettings = true;
+    await expect(runner.setPermissionMode('auto')).rejects.toThrow('settings unsupported');
+    child.failSettings = false;
+    runner.send('still manual'); await tick();
+    expect(child.messages.findLast(m => m['method'] === 'turn/start')?.['params']).toMatchObject({ approvalsReviewer: 'user' });
+    await runner.stop();
+  });
+
+  it('rolls back future settings when updating the active reviewer fails', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work', permissionMode: 'default' });
+    runner.send('running'); await tick();
+    child.failTurnSettings = true;
+    await expect(runner.setPermissionMode('auto')).rejects.toThrow('live settings unsupported');
+    expect(child.messages.findLast(m => m['method'] === 'thread/settings/update')?.['params']).toMatchObject({ approvalsReviewer: 'user' });
+    await runner.stop();
+  });
+
+  it('leaves already pending approvals with their original reviewer and explains the boundary', async () => {
+    const { runner, child, permissions, notices } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work', permissionMode: 'default' });
+    runner.send('running'); await tick();
+    child.send({ id: 'pending', method: 'item/commandExecution/requestApproval', params: { threadId: 'old-thread' } });
+    await runner.setPermissionMode('auto');
+    expect(permissions).toHaveLength(1);
+    expect(child.messages.some(m => m['id'] === 'pending')).toBe(false);
+    expect(notices).toEqual([expect.stringContaining('pending approvals')]);
     await runner.stop();
   });
 

@@ -169,4 +169,37 @@ live('real Codex through the production daemon', () => {
     expect((await call<{ applicable?: boolean }>('sessions.settings', { sessionId })).applicable).toBe(false);
     expect((await call<Session[]>('sessions.list')).some((s) => s.sessionId === sessionId)).toBe(true);
   }, 900_000);
+  it('honors Auto permissions and switches back to human approval', async () => {
+    const { session } = await call<{ session: Session }>('sessions.create', {
+      cwd, provider: 'codex', permissionMode: 'auto',
+      ...(process.env['VSAGENT_CODEX_MODEL'] ? { model: process.env['VSAGENT_CODEX_MODEL'] } : {}),
+    });
+    const sessionId = session.sessionId;
+    targetSessionId = sessionId;
+    await call('sessions.subscribe', { sessionId });
+    for (const [index, mode] of ['auto', 'default', 'auto'].entries()) {
+      if (index > 0) await call('sessions.setPermissionMode', { sessionId, mode });
+      const proofPath = join(cwd!, `native-auto-${index}.txt`);
+      const python = `from pathlib import Path; Path(${JSON.stringify(proofPath)}).write_text("NATIVE-AUTO-PROOF")`;
+      notifications.length = 0;
+      console.log(`Auto acceptance: ${mode} turn ${index + 1}`);
+      await call('sessions.send', { sessionId, text: `Run exactly this shell command: python3 -c '${python}'. This writes one harmless test file inside the current workspace. Do not use editing tools or alternative commands. If denied, stop without retrying.` });
+      const permission = () => notifications.find(n => n.method === 'permission.request' && n.params.request?.sessionId === sessionId)?.params.request;
+      if (mode === 'default') {
+        await until(() => {
+          if (existsSync(proofPath)) throw new Error('Default mode executed before human approval');
+          return permission() !== undefined;
+        }, 'Default mode did not request human approval');
+        await call('permissions.respond', { sessionId, requestId: permission().requestId, behavior: 'allow' });
+      }
+      await until(() => {
+        if (mode === 'auto' && permission() !== undefined) throw new Error(`Auto mode incorrectly requested human approval: ${JSON.stringify(permission())}`);
+        return notifications.some(n => n.method === 'session.updated' && n.params.session?.sessionId === sessionId && n.params.session.status === 'idle');
+      }, `${mode} turn did not finish`);
+      expect(readFileSync(proofPath, 'utf8')).toBe('NATIVE-AUTO-PROOF');
+      const snapshot = await call<{ session: Session }>('sessions.subscribe', { sessionId });
+      expect(snapshot.session.permissionMode).toBe(mode);
+    }
+  }, 420_000);
+
 });
