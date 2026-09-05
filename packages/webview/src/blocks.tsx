@@ -27,7 +27,7 @@ import {
 } from './delegation.js';
 import { chainStatus, openTodoIds, summarizeItems, type ToolItem } from './folds.js';
 import { PlanCard } from './PlanCard.js';
-import { firstLine, primaryArg, truncateMiddle, SUMMARY_ARG_MAX } from './toolText.js';
+import { firstLine, toolArgument, toolFiles, toolLabel, truncateMiddle, SUMMARY_ARG_MAX } from './toolText.js';
 import {
   DiffCard,
   TestResultCard,
@@ -300,7 +300,8 @@ export function toolOutputText(result: ToolResultView | undefined): string {
 }
 
 function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.Element {
-  const arg = primaryArg(item.name, item.input);
+  const arg = toolArgument(item);
+  const summaryPatch = toolFiles(item).flatMap(file => file.structuredPatch ?? []);
   const filePath = item.file?.filePath;
   const patch = item.file?.structuredPatch;
   const hasDiff = patch !== undefined && patch.length > 0;
@@ -319,7 +320,7 @@ function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.
     <details className={`item tool tool-${item.status}`}>
       <summary>
         <span className={`glyph status-${item.status}`}>{statusGlyph(item.status)}</span>
-        <span className="tool-name">{item.name}</span>
+        <span className="tool-name">{toolLabel(item)}</span>
         {/* The row shows a bounded middle-elided argument, so a pathological
             50 KB command cannot become a 50 KB row. Past that bound the full
             text is only reachable on hover, which is the one place a row
@@ -329,7 +330,7 @@ function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.
             {truncateMiddle(arg, SUMMARY_ARG_MAX)}
           </span>
         )}
-        {hasDiff && <span className="summary-badge diff-stat">{diffStatText(diffTotals(patch))}</span>}
+        {summaryPatch.length > 0 && <span className="summary-badge diff-stat">{diffStatText(diffTotals(summaryPatch))}</span>}
         {testOutcome !== undefined && (
           // The badge exists so the fold's verdict is legible closed, so it
           // carries the pass/fail colour and, on a failure, the glyph — colour
@@ -827,8 +828,8 @@ export function ToolChainView({ items }: { items: ToolItem[] }): JSX.Element {
     first === undefined
       ? ''
       : (() => {
-          const arg = primaryArg(first.name, first.input);
-          return arg.length > 0 ? `${first.name} ${arg}` : first.name;
+          const arg = toolArgument(first);
+          return arg.length > 0 ? `${toolLabel(first)} ${arg}` : toolLabel(first);
         })();
   return (
     <details
