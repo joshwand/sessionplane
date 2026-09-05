@@ -1,4 +1,128 @@
-# Agent Instructions
+# vsagent working agreements
+
+This file is the canonical instruction source for all executors, including Claude Code
+and Codex. CLAUDE.md imports it; keep shared workflows and executor adaptations here
+so both entry points prescribe the same process.
+
+Durable project context lives in `_memory/` — read `_memory/basicTruths/` before
+exploratory work. Backlog.md (`.backlog/`, accessed through the `backlog` CLI) is the
+current work queue; `_memory/basicTruths/theBacklog.md` is historical context.
+
+## Subagent model assignment
+
+Use only models exposed by the active executor. Respect explicit user choices and
+runtime restrictions.
+
+| Role | Claude Code | Codex |
+| --- | --- | --- |
+| Planning | Opus | Inherit parent model and reasoning effort |
+| Implementation | Sonnet | Inherit parent model and reasoning effort |
+| Adversarial review | Sonnet | Inherit parent model and reasoning effort |
+| Mechanical edits / applying fixes | Haiku | Inherit parent model and reasoning effort |
+
+For Codex, use an explicit user/configured role mapping when one exists; otherwise
+inherit rather than translating Claude aliases into guessed OpenAI model IDs.
+Follow the active spawn tool's rules for model overrides and context inheritance.
+See [Codex subagent configuration](https://learn.chatgpt.com/docs/agent-configuration/subagents).
+
+## Executor-specific tools
+
+Apply all shared workflows with the tools exposed by the active executor. An
+unavailable tool does not waive isolation, review, verification, or task logging.
+
+- Claude Code: use Agent with `isolation: "worktree"` for implementation and
+  `run_in_background: true` for background work; use `SendMessage` to steer it.
+- Codex: use the exposed spawn, message, and wait tools; do not pass Claude-only
+  parameters. If spawning does not create an isolated worktree, create a dedicated
+  branch/worktree first and give the agent its absolute path. Require all reads,
+  edits, tests, and commits there, and verify its working directory before edits.
+- If delegation or isolation is unavailable, implement the work yourself; do not
+  start an implementation agent in the shared checkout.
+
+## Delegating work
+
+- One deliverable per brief. A brief bundling several separable deliverables yields an
+  agent that runs long, and any interruption then loses everything since its last
+  verified step. "One feature" is not the same as "one deliverable": on 2026-08-23 the
+  sidebar time-subgroup feature went out as a single brief and produced a 14-minute
+  agent that was killed and a 27-minute replacement, together 78% of the session's
+  66M input tokens. It should have been three briefs, matching the three natural
+  checkpoints: the shared bucketing helper in `session-view`, the row building in
+  `webview/src/sidebar/model.ts`, and the expand-all control in `Sidebar.tsx`.
+- Size a brief to finish in roughly 40 tool calls, and say so in the brief. Cost grows
+  with the square of turn count, because every tool call re-reads the whole context. An
+  agent sitting at 200k context pays 200k for each further call; the 27-minute agent
+  above made 185 calls at an average 197k. If you cannot state the deliverable in a
+  form that fits the budget, split it rather than hoping the agent is efficient.
+- State explicitly that the agent may delegate, and name the model per role. Without
+  that clause an agent runs solo by default, however large the task.
+- Partition briefs by file. Two agents editing one file concurrently corrupt each
+  other's work; sequence those instead of running them in parallel.
+- Spawn subagents in the background using the executor adaptations above, so the
+  main chat stays usable for corrections. Wait only when the next action depends on
+  the result and no independent work remains.
+- Run every delegated implementation agent in its own git worktree and merge its
+  branch after review. Do not let it commit straight to `main` in the shared
+  checkout. Partitioning by file does not replace isolation: concurrent agents must
+  not drive the same working copy (see TASK-38).
+- Commit or stash `.backlog/` edits before rewriting history. The `backlog` CLI writes
+  to tracked files, so task status, assignees, notes, and comments live in the working
+  tree until committed. On 2026-08-30 a `git reset --hard` that moved two commits off
+  `main` also destroyed an approval comment on TASK-17.2 and the in-progress state and
+  notes on TASK-31.5 and TASK-31.6; unstaged changes are not in the reflog, so those
+  had to be rewritten by hand and one could only be reconstructed, not recovered.
+- Tell the agent to reach a compiling, verified state and report before continuing past
+  a long stretch, so an interruption costs one increment rather than the whole run.
+  Have it commit at each such checkpoint and keep its handoff briefing updated as it
+  goes, so a kill at any moment costs one increment. Do not count on being able to tell
+  a running agent to wrap up: on 2026-08-23 the stop landed first and `SendMessage`
+  came back `success:false`, so the briefing had to be reconstructed from the worktree
+  by hand.
+- Tell an orchestrating agent how to wait for its own children. One told merely to
+  "collect results" will check, find them unfinished, and return empty.
+- Run the build and test suite yourself rather than relaying a subagent's claim, and
+  audit a falling test count rather than accepting the explanation for it.
+- Be frugal with tokens.
+- Watch the active executor's reported quota or usage limits (including Claude's
+  5-hour window); reach a verified checkpoint before exhaustion. Do not invent
+  quota remaining when the executor does not expose it.
+
+
+## Building and testing
+
+- During an edit loop, run the narrowest command that can fail. A single test file is
+  about a second and a few hundred bytes of output:
+
+      pnpm --filter @vsagent/webview exec vitest run test/sidebar-model.test.ts
+
+  The whole workspace is 18 seconds and 17KB, which is 1,755 tests across six packages:
+
+      pnpm -r test
+
+  Save the workspace run for the end. On 2026-08-23 one agent ran the full build or
+  suite 21 times inside its edit loop and another did it 13 times. At 18 seconds a
+  test run and longer for a build, that is on the order of ten minutes of wall clock
+  spent waiting, plus roughly 90k tokens of output left sitting in context.
+- Read a file once. Re-reading `model.ts` seven times, as happened that day, pays the
+  full context price for each read. Note what you learned instead of re-fetching it,
+  and read the range you need rather than all 1,939 lines of `Sidebar.tsx`.
+- Do not rely on shell working-directory state persisting between tool calls. Use
+  the tool's explicit working-directory argument, absolute paths, or `cd X && cmd`
+  in the same call.
+
+
+## Memory
+
+- Memory edits go to the main checkout, never to a `_memory/` copy inside
+  any executor's worktree directory. A memory update committed to an unmerged branch is invisible to
+  the fresh session it exists to serve. On 2026-08-17 one was, and had to be
+  cherry-picked onto main to be reachable.
+- Commit memory yourself rather than delegating the commit, and check that the specific
+  items you asked for actually landed before calling the update accurate.
+- A handoff briefing is scaffolding, not an artifact. Write it to
+  `_memory/currentState/` or to an untracked path, never to a tracked file at the repo
+  root. `HANDOFF-sidebar-time-subgroups.md` was committed to a branch, carried into
+  `main` by the merge, and then needed its own removal commit.
 
 ## Non-Interactive Shell Commands
 
@@ -40,22 +164,32 @@ they have no uncommitted or unintegrated work and no agent is still using them.
 
 ## Logging work on a backlog task
 
-Claiming a task by assignment is not enough. Any agent that touches a task also
-leaves a trail on the task itself, so a later session can tell who was in there,
-which conversation it was, and what state the work reached.
+Claiming a task by assignment is not enough. Every agent that touches a task leaves
+a trail identifying its executor, conversation, and the state the work reached.
+
+Choose provenance from the active executor, not whichever variable is present:
+
+- Claude Code: set `agent_assignee=@claude`, `agent_executor=claude`, and
+  `agent_session_id="$CLAUDE_CODE_SESSION_ID"`.
+- Codex: set `agent_assignee=@codex`, `agent_executor=codex`, and
+  `agent_session_id="$CODEX_THREAD_ID"` when supplied by the runtime.
+- If the expected variable is absent, use an explicitly supplied session/thread ID.
+  If none is available, record `unavailable` plus executor and working directory;
+  never guess an ID, borrow one from another executor, or search private transcript
+  stores to recover it.
+
+Set these variables in each shell invocation that needs them. Delegated agents log
+the parent's session ID and their own agent name/ID; include their own thread ID
+too when exposed. Pass parent provenance in the brief.
 
 When you pick up a task:
 
-    backlog task edit TASK-123 --status "In Progress" -a @claude \
-      --comment $'session: '"$CLAUDE_CODE_SESSION_ID"$'\nstarting: <one line on what you are about to do>'
-
-`$CLAUDE_CODE_SESSION_ID` is set in every Claude Code shell; do not guess it or
-read it out of `~/.claude/projects/`. Subagents inherit the parent's id, so a
-subagent logs the same session id and names itself in the text.
+    backlog task edit TASK-123 --status "In Progress" -a "$agent_assignee" \
+      --comment $'executor: '"$agent_executor"$'\nsession: '"$agent_session_id"$'\nstarting: <one line on what you are about to do>'
 
 While working, append rather than replace, and keep the session id on each entry:
 
-    backlog task edit TASK-123 --append-notes $'['"$CLAUDE_CODE_SESSION_ID"$'] <what changed, what was verified, what is left>'
+    backlog task edit TASK-123 --append-notes $'['"$agent_session_id"$'] <what changed, what was verified, what is left>'
 
 Log at the same checkpoints where you commit: a verified increment, a change of
 direction, an approach that failed and why, and anything a fresh agent would
@@ -74,7 +208,7 @@ points back at the conversation that produced the work.
 
 This project uses Backlog.md for task and project management.
 
-**For every user request in this project, run `backlog instructions overview` before answering or taking action.**
+**For every new conversation in this project, run `backlog instructions overview` before answering or taking action.**
 
 Use the overview to decide whether to search, read, create, or update Backlog tasks.
 
