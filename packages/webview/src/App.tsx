@@ -111,6 +111,9 @@ export function App(): JSX.Element {
   const [sentTokens, setSentTokens] = useState<TurnTokenEstimate | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [permissionMode, setPermissionMode] = useState('default');
+  // A rejected optimistic selection returns to daemon truth, even when a
+  // subsequent refresh repeats the same mode and cannot retrigger an effect.
+  const confirmedPermissionModeRef = useRef('default');
   /**
    * Whether the host has an editor to capture a selection from. Starts true so
    * the control is live from the first paint; the host answers `ready` with the
@@ -437,6 +440,7 @@ export function App(): JSX.Element {
       switch (message.type) {
         case 'snapshot':
           setSession(message.session);
+          if (message.session.permissionMode !== undefined) confirmedPermissionModeRef.current = message.session.permissionMode;
           resetStatus(message.session.status);
           noteSessionForStatusLine(message.session);
           setItems(message.items);
@@ -510,6 +514,7 @@ export function App(): JSX.Element {
           break;
         case 'session':
           setSession(message.session);
+          if (message.session.permissionMode !== undefined) confirmedPermissionModeRef.current = message.session.permissionMode;
           noteStatus(message.session.status);
           noteSessionForStatusLine(message.session);
           if (message.session.status !== 'running') setLive(undefined);
@@ -623,7 +628,13 @@ export function App(): JSX.Element {
           setSentTokens({ tokens: message.tokens, partial: message.partial });
           break;
         case 'permissionMode':
+          confirmedPermissionModeRef.current = message.mode;
           setPermissionMode(message.mode);
+          break;
+        case 'permissionModeFailed':
+          // A late refusal of Auto must not overwrite a newer selection.
+          setPermissionMode((current) => current === message.mode ? confirmedPermissionModeRef.current : current);
+          setError(message.message);
           break;
         case 'settings':
           setSettings({

@@ -72,6 +72,22 @@ function select(container: HTMLElement, id: string): HTMLSelectElement {
 }
 
 describe('ComposerToolbar: permission mode', () => {
+  it('describes Codex Auto as native automatic review and sends the exact mode value', () => {
+    const changed = vi.fn();
+    const { container } = renderToolbar({
+      session: { ...baseSession, provider: 'codex' },
+      permissionMode: 'auto',
+      onSetPermissionMode: changed,
+    });
+    const picker = select(container, 'permission-mode');
+    const auto = [...picker.options].find((option) => option.value === 'auto');
+    expect(auto?.title).toBe('Codex automatically reviews approval requests; workspace-write sandbox');
+    expect(picker.title).toBe(`Permission mode — ${auto?.title}`);
+    expect([...picker.options].find((option) => option.value === 'default')?.title).toBe('Prompt for untrusted actions; workspace-write sandbox');
+    fireEvent.change(picker, { target: { value: 'auto' } });
+    expect(changed).toHaveBeenCalledWith('auto');
+  });
+
   it('renders a non-default session permission mode', () => {
     const { container } = renderToolbar({
       session: { ...baseSession, permissionMode: 'plan' },

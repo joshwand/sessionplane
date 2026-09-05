@@ -118,6 +118,7 @@ export type HostMessage =
   | { type: 'attachedTokens'; tokens: number; partial: boolean }
   | { type: 'sendFailed'; message: string }
   | { type: 'permissionMode'; mode: string }
+  | { type: 'permissionModeFailed'; mode: string; message: string }
   | {
       type: 'settings';
       cwd: string;

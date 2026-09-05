@@ -138,3 +138,19 @@ describe('routePermissionRequest toast (no panel, or panel hidden)', () => {
     expect(opened).toEqual(['s1']);
   });
 });
+
+describe('permission mode changes', () => {
+  it('reports a rejected Auto change with its mode so the view can roll back', async () => {
+    const posted: unknown[] = [];
+    const calls: RecordedCall[] = [];
+    const panels = new ChatPanels({} as never, { call: async (method: string, params: unknown) => {
+      calls.push({ method, params });
+      if (method === 'sessions.setPermissionMode') throw new Error('unsupported reviewer');
+      return { ok: true };
+    } } as never, () => {});
+    const panel = { webview: { postMessage: (message: unknown) => posted.push(message) } };
+    await (panels as unknown as { onViewMessage: (id: string, panel: unknown, message: unknown) => Promise<void> }).onViewMessage('s1', panel, { type: 'setPermissionMode', mode: 'auto' });
+    expect(calls.find((call) => call.method === 'sessions.setPermissionMode')).toEqual({ method: 'sessions.setPermissionMode', params: { sessionId: 's1', mode: 'auto' } });
+    expect(posted).toEqual([{ type: 'permissionModeFailed', mode: 'auto', message: 'Could not set permission mode: Error: unsupported reviewer' }]);
+  });
+});

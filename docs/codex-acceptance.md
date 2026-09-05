@@ -31,6 +31,9 @@ check that acceptance criterion on his behalf.
 - Create a Codex session, send a message, observe streaming, and send a follow-up.
 - Resume an existing Codex thread and confirm earlier conversation appears.
 - Change model and permission mode; verify the chosen values survive refresh.
+- Select Auto for Codex: confirm its description says Codex reviews approvals
+  automatically, the workspace sandbox stays enabled, and approval requests use
+  native automatic review. Switch to Default and confirm human prompts return.
 - Request a harmless command that needs approval. Check the prompt, allow it, and
   see the tool finish. Repeat with deny and verify the command does not run.
 - Interrupt a long response; confirm the session settles and accepts another turn.

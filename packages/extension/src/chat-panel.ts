@@ -517,7 +517,8 @@ export class ChatPanels {
         } catch (error) {
           this.log(`set permission mode failed for ${sessionId}: ${String(error)}`);
           void panel.webview.postMessage({
-            type: 'error',
+            type: 'permissionModeFailed',
+            mode: message.mode,
             message: `Could not set permission mode: ${String(error)}`,
           });
         }

@@ -184,7 +184,7 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
 
   const codexDescriptions: Record<string, string> = {
     default: 'Prompt for untrusted actions; workspace-write sandbox',
-    auto: 'Prompt for untrusted actions; workspace-write sandbox',
+    auto: 'Codex automatically reviews approval requests; workspace-write sandbox',
     acceptEdits: 'Workspace writes allowed; prompt for sandbox escalation',
     plan: 'Read-only sandbox; no approvals',
     dontAsk: 'Workspace-write sandbox; no approvals',
