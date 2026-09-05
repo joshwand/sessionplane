@@ -68,7 +68,6 @@ async function connect(port: number, token: string) {
   });
   const notifications: {method: string; params: unknown}[] = [];
   let nextId = 1;
-  const notifications: {method: string; params: unknown}[] = [];
   const pending = new Map<number, (message: { result?: unknown; error?: { code: number; message: string } }) => void>();
   socket.on('message', (data) => {
     const message = JSON.parse(String(data)) as {
@@ -80,12 +79,10 @@ async function connect(port: number, token: string) {
     };
     if (message.method !== undefined) notifications.push({method: message.method, params: message.params});
     if (message.id !== undefined) pending.get(message.id)?.(message);
-    else if (message.method) notifications.push({method:message.method,params:message.params});
   });
   return {
     notifications,
     close: () => socket.close(),
-    notifications,
     async call<T>(method: string, params: unknown = {}): Promise<T> {
       const id = nextId++;
       socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
