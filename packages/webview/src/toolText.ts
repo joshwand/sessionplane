@@ -2,6 +2,27 @@
 // line: the one argument worth showing for a tool call, and the truncation
 // every one-line row uses.
 
+import type { ChatItem, ToolFileView } from '@vsagent/protocol';
+
+type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
+
+/** Both providers use the same edit presentation, even for a multi-file call. */
+export function toolFiles(item: ToolItem): ToolFileView[] {
+  return item.files ?? (item.file === undefined ? [] : [item.file]);
+}
+
+export function toolLabel(item: ToolItem): string {
+  return item.name === 'fileChange' ? 'Edit' : item.name;
+}
+
+export function toolArgument(item: ToolItem): string {
+  if (item.name === 'fileChange') {
+    const paths = toolFiles(item).flatMap(file => file.filePath === undefined ? [] : [file.filePath]);
+    return [...new Set(paths)].join(', ');
+  }
+  return primaryArg(item.name, item.input);
+}
+
 /** Longest single-line argument a summary row shows before it is elided. */
 export const SUMMARY_ARG_MAX = 90;
 

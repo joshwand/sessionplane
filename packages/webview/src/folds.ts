@@ -9,6 +9,7 @@
 // so a folded tool run and a folded subagent read identically.
 
 import { TODO_WRITE_TOOL, chainTokens, type ChainSummary, type ChatItem } from '@vsagent/protocol';
+import { toolFiles, toolLabel } from './toolText.js';
 
 export type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 
@@ -119,12 +120,14 @@ export function summarizeItems(items: readonly ChatItem[]): ChainSummary {
     noteEnds([item]);
     if (item.kind === 'tool') {
       stepCount += 1;
-      if (!seenNames.has(item.name)) {
-        seenNames.add(item.name);
-        toolNames.push(item.name);
+      const name = toolLabel(item);
+      if (!seenNames.has(name)) {
+        seenNames.add(name);
+        toolNames.push(name);
       }
-      const filePath = item.file?.filePath;
-      if (filePath !== undefined) files.add(filePath);
+      for (const file of toolFiles(item)) {
+        if (file.filePath !== undefined) files.add(file.filePath);
+      }
       if (item.status === 'error') sawError = true;
       else if (item.status === 'pending') sawPending = true;
     } else if (item.kind === 'todo') {
