@@ -1558,7 +1558,6 @@ export class DaemonServer {
     if (feed === undefined) {
       feed = session.provider === 'codex'
         ? new CodexFeed(sessionId, {
-          allowUnpersistedThread: this.created.has(sessionId) && this.runners.has(sessionId),
           transportFactory: (onNotification) => this.codexPool.lease({ onNotification }),
           ...(tail === undefined ? {} : { initialPageSize: tail }),
           allowUnpersistedThread: this.freshCodexThreads.has(sessionId),
