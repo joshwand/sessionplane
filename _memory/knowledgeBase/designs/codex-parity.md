@@ -1,6 +1,6 @@
 # Codex CLI: from MVP to core-loop parity
 
-Status: implemented under TASK-18, with production live validation in progress and
+Status: implemented under TASK-18, with production live validation passed and
 Alex's Extension Host acceptance still pending (2026-09-04). The inventory below
 records the pre-implementation gaps, not the current implementation state. Written
 2026-08-22; the Codex MVP shipped without a design doc.
