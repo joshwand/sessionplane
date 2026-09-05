@@ -1,7 +1,23 @@
 # Codex CLI: from MVP to core-loop parity
 
-Status: design, not started. Written 2026-08-22. Supersedes nothing; the Codex MVP
-shipped without a design doc.
+Status: implemented under TASK-18, with production live validation in progress and
+Alex's Extension Host acceptance still pending (2026-09-04). The inventory below
+records the pre-implementation gaps, not the current implementation state. Written
+2026-08-22; the Codex MVP shipped without a design doc.
+
+Implementation notes:
+- Bindings are generated from codex-cli 0.153.3 (19 current item variants and 11
+  server request methods); regenerate with `node scripts/vendor-codex-bindings.mjs`.
+- Shared connections are isolated by provider environment/configuration. Catalog,
+  runner and feed leases reuse those children until daemon shutdown.
+- Current protocol has no token-usage query. Resume/live notifications hydrate the
+  full total/last breakdown; last-turn tokens represent context occupancy.
+- Search provides thread snippets without item IDs. Codex results open the thread;
+  the client does not invent a message jump target.
+- Adopted implementation defaults: tokens instead of dollars, hidden fork, warn and
+  continue on version mismatch, search grouped by provider, visible unavailability.
+- Live checks and the human acceptance checklist are in `docs/codex-acceptance.md`.
+  Human acceptance is not implied by automated test success.
 
 ## Provenance, and one correction to memory
 
@@ -196,7 +212,7 @@ criterion for C12; anything on it that is still offered in the UI is a defect.
 | PDF and text-file attachments | Hidden for Codex sessions; no protocol equivalent |
 | Cost in dollars | Not shown. No cost field exists anywhere in the generated protocol; token counts substitute |
 
-## Open questions for Alex
+## Original open questions (implementation defaults recorded above)
 
 1. **Cost readout.** Codex reports no dollars. Options: show tokens only for Codex and
    dollars for Claude; show tokens for both; or estimate dollars from a local price
