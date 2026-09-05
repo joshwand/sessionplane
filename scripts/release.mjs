@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const VERSIONED_MANIFESTS = ["package.json", "packages/extension/package.json"];
 const REMOTE = "origin";
+// Backlog task files are edited constantly and are not part of a release commit.
+const CLEANLINESS_EXCLUDES = [":(exclude).backlog"];
 const BUMP_KINDS = ["patch", "minor", "major"];
 
 function git(...args) {
@@ -23,8 +25,10 @@ if (!BUMP_KINDS.includes(kind)) {
   process.exit(1);
 }
 
-if (git("status", "--porcelain") !== "") {
-  console.error("Working tree is not clean; commit or stash changes first.");
+if (git("status", "--porcelain", "--", ".", ...CLEANLINESS_EXCLUDES) !== "") {
+  console.error(
+    `Working tree is not clean (ignoring ${CLEANLINESS_EXCLUDES.join(", ")}); commit or stash changes first.`,
+  );
   process.exit(1);
 }
 
