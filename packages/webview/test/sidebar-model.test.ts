@@ -476,14 +476,69 @@ describe('sidebarRows', () => {
 
   it('drops the lines a session has nothing to say on from its tooltip', () => {
     // An idle session with no branch, no worktree, no diff and no activity: the
-    // tooltip is the three facts that exist, not seven lines of blanks.
+    // tooltip is the facts that exist. The runner and auth lines are always in
+    // hand — absent provider reads as Claude, absent activeProfileId reads as
+    // the local CLI's own credentials — so only model, permission mode and
+    // context usage are missing here.
     const rows = sidebarRows(
       state({ sessions: [session('a', { status: 'idle', tasks: [] })] }),
       NOW,
     );
     expect(sessions(rows)[0].tooltip).toBe(
-      ['session a', 'idle · no tasks · 5m', '/repos/alpha', 'id a'].join('\n'),
+      [
+        'session a',
+        'idle · no tasks · 5m',
+        '/repos/alpha',
+        'id a',
+        'runner Claude',
+        'auth local CLI credentials',
+      ].join('\n'),
     );
+  });
+
+  it('names the runner, model, auth, context and permission mode on the tooltip when known', () => {
+    const rows = sidebarRows(
+      state({
+        sessions: [
+          session('a', {
+            status: 'idle',
+            tasks: [],
+            provider: 'codex',
+            model: 'gpt-5-codex',
+            permissionMode: 'acceptEdits',
+            activeProfileId: 'openrouter-fallback',
+            contextUsage: { usedTokens: 12_000, maxTokens: 200_000 },
+          }),
+        ],
+      }),
+      NOW,
+    );
+    expect(sessions(rows)[0].tooltip).toBe(
+      [
+        'session a',
+        'idle · no tasks · 5m',
+        '/repos/alpha',
+        'id a',
+        'runner Codex',
+        'model gpt-5-codex',
+        'auth openrouter-fallback',
+        'mode acceptEdits',
+        'context 12k / 200k · 6%',
+      ].join('\n'),
+    );
+  });
+
+  it('reads a session with no provider as Claude, and one with no fallback chain as the local CLI', () => {
+    const rows = sidebarRows(
+      state({ sessions: [session('a', { status: 'idle', tasks: [] })] }),
+      NOW,
+    );
+    const tooltip = sessions(rows)[0].tooltip;
+    expect(tooltip).toContain('runner Claude');
+    expect(tooltip).toContain('auth local CLI credentials');
+    expect(tooltip).not.toContain('model ');
+    expect(tooltip).not.toContain('mode ');
+    expect(tooltip).not.toContain('context ');
   });
 
   it('shapes the needs-you variant', () => {

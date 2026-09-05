@@ -5,6 +5,8 @@
 // of up to three lines, each of which nests its delegated work as task rows.
 
 import {
+  type AgentProvider,
+  type ContextUsage,
   type SearchField,
   type SearchHit,
   type Session,
@@ -14,6 +16,7 @@ import {
   type TaskState,
   type TaskSummary,
 } from '@vsagent/protocol';
+import { contextMeterText } from '../context-meter.js';
 import {
   ARCHIVED_GROUP_ID,
   DEFAULT_SCOPE,
@@ -347,6 +350,24 @@ export interface SidebarSessionRow {
    */
   statusDetail?: string;
   /**
+   * The runtime driving the session. Absent means Claude, per `Session.provider`'s
+   * own comment — a daemon that predates provider support never set the field,
+   * not a session with no runner at all.
+   */
+  provider?: AgentProvider;
+  /** The model in use, when the daemon has read one off the runner or the transcript. */
+  model?: string;
+  /** Best-effort current permission mode, as `Session.permissionMode` reports it. */
+  permissionMode?: string;
+  /** Token usage against the context window, when the runner has reported any. */
+  contextUsage?: ContextUsage;
+  /**
+   * The provider profile driving the session, when it was started with a
+   * fallback chain. Absent means the session runs on the local CLI's own
+   * credentials rather than on no auth at all — see `Session.activeProfileId`.
+   */
+  activeProfileId?: string;
+  /**
    * What the row is called: the session, not the controls sitting inside it.
    * See `sessionRowAccessibleName`.
    */
@@ -467,6 +488,27 @@ const TOOLTIP_FACT_SEPARATOR = ' · ';
 /** Says that the tooltip's closing line is the Claude session id. */
 const SESSION_ID_LINE_PREFIX = 'id ';
 
+/** The runtime driving a session, in words. Absent `provider` reads as Claude. */
+const RUNNER_LABELS: Record<AgentProvider, string> = { claude: 'Claude', codex: 'Codex' };
+
+/** Says which line names the runner driving the session. */
+const RUNNER_LINE_PREFIX = 'runner ';
+
+/** Says which line names the model in use. */
+const MODEL_LINE_PREFIX = 'model ';
+
+/** Says which line names the auth driving the session. */
+const AUTH_LINE_PREFIX = 'auth ';
+
+/** What the auth line says for a session with no fallback chain configured. */
+const LOCAL_CLI_AUTH = 'local CLI credentials';
+
+/** Says which line names the current permission mode. */
+const PERMISSION_MODE_LINE_PREFIX = 'mode ';
+
+/** Says which line reports context window usage. */
+const CONTEXT_LINE_PREFIX = 'context ';
+
 /**
  * What resting the pointer on a session row says.
  *
@@ -482,7 +524,11 @@ const SESSION_ID_LINE_PREFIX = 'id ';
  * clause per line here against one phrase per pause there, and the tooltip
  * carries the project path that the name leaves to the group row above it.
  *
- * Lines with nothing behind them are left out rather than drawn empty.
+ * Lines with nothing behind them are left out rather than drawn empty. That
+ * includes the runner, model, auth, context and permission mode lines this
+ * function adds after the project path: none of the five is drawn on the row
+ * itself, and a session the daemon knows little about — one just recovered
+ * from a transcript, say — reports fewer of them rather than five blanks.
  */
 export function sessionRowTooltip(
   row: Omit<SidebarSessionRow, 'accessibleName' | 'tooltip'>,
@@ -491,6 +537,14 @@ export function sessionRowTooltip(
   const status = [row.statusWord, row.time]
     .filter((part) => part !== undefined && part.trim() !== '')
     .join(TOOLTIP_FACT_SEPARATOR);
+  // Absent `provider` is a daemon that predates provider support, not a
+  // session with no runner — see the field's own comment on `Session` — so
+  // the runner line is always in hand, unlike the four that follow it.
+  const runner = RUNNER_LABELS[row.provider ?? 'claude'];
+  // A session with no fallback chain runs on the local CLI's own credentials
+  // rather than on nothing, so the auth line is as much in hand as the
+  // runner line is — see `Session.activeProfileId`.
+  const auth = row.activeProfileId ?? LOCAL_CLI_AUTH;
   const lines = [
     row.title,
     status,
@@ -504,8 +558,15 @@ export function sessionRowTooltip(
     row.statusDetail === undefined ? undefined : `${ERROR_DETAIL_PREFIX}${row.statusDetail}`,
     projectPath,
     // Two runners reporting into one window are told apart by nothing on the
-    // row itself, so the tooltip closes with the Claude session id.
+    // row itself, so the tooltip carries the Claude session id.
     `${SESSION_ID_LINE_PREFIX}${row.sessionId}`,
+    `${RUNNER_LINE_PREFIX}${runner}`,
+    row.model === undefined ? undefined : `${MODEL_LINE_PREFIX}${row.model}`,
+    `${AUTH_LINE_PREFIX}${auth}`,
+    row.permissionMode === undefined ? undefined : `${PERMISSION_MODE_LINE_PREFIX}${row.permissionMode}`,
+    // The window's own reading, not a second formatting of it — see
+    // `contextMeterText`, which the header meter also draws from.
+    row.contextUsage === undefined ? undefined : `${CONTEXT_LINE_PREFIX}${contextMeterText(row.contextUsage)}`,
   ];
   return lines
     .filter((line): line is string => line !== undefined && line.trim() !== '')
@@ -1842,6 +1903,11 @@ export function sidebarRows(
       // name.
       const detail = session.statusDetail?.replace(WHITESPACE_RUN, ' ').trim();
       if (detail !== undefined && detail !== '') row.statusDetail = detail;
+      if (session.provider !== undefined) row.provider = session.provider;
+      if (session.model !== undefined) row.model = session.model;
+      if (session.permissionMode !== undefined) row.permissionMode = session.permissionMode;
+      if (session.contextUsage !== undefined) row.contextUsage = session.contextUsage;
+      if (session.activeProfileId !== undefined) row.activeProfileId = session.activeProfileId;
       rows.push({
         ...row,
         accessibleName: sessionRowAccessibleName(row),

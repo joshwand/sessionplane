@@ -11,16 +11,16 @@ import { useEffect, useState } from 'react';
 import {
   PERMISSION_MODE_CHOICES,
   isPermissionMode,
-  type ContextUsage,
   type Session,
 } from '@vsagent/protocol';
 
 import type { ModelChoice } from './bridge.js';
 
-/** Token counts at or above this render in thousands ("12k"). */
-const TOKENS_PER_KILOTOKEN = 1000;
-/** Ratio-to-percentage multiplier for the meter; also the displayed ceiling. */
-const PERCENT_SCALE = 100;
+// The context readout's own formatting lives in context-meter.ts, which the
+// sidebar row model also reads; re-exported here so the callers that have
+// always imported it from this file keep working.
+import { contextMeterText } from './context-meter.js';
+export { contextMeterText, formatTokens } from './context-meter.js';
 
 /**
  * Hover text naming the pickers. Their <label> elements are still in the DOM
@@ -97,25 +97,6 @@ export interface ComposerReadoutsProps {
   /** Whether the settings panel is currently open. */
   settingsOpen: boolean;
   onToggleSettings: () => void;
-}
-
-export function formatTokens(tokens: number): string {
-  if (tokens >= TOKENS_PER_KILOTOKEN) {
-    return `${Math.round(tokens / TOKENS_PER_KILOTOKEN)}k`;
-  }
-  return String(tokens);
-}
-
-/** "12k / 200k · 6%", or "12k tokens" when the window size is unknown. */
-export function contextMeterText(usage: ContextUsage): string {
-  if (usage.maxTokens === undefined || usage.maxTokens <= 0) {
-    return `${formatTokens(usage.usedTokens)} tokens`;
-  }
-  const percentage = Math.min(
-    PERCENT_SCALE,
-    Math.round((usage.usedTokens / usage.maxTokens) * PERCENT_SCALE),
-  );
-  return `${formatTokens(usage.usedTokens)} / ${formatTokens(usage.maxTokens)} · ${percentage}%`;
 }
 
 /**
