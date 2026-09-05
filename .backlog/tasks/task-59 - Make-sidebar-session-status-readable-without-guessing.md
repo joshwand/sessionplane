@@ -1,9 +1,11 @@
 ---
 id: TASK-59
 title: Make sidebar session status readable without guessing
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-05 04:39'
+updated_date: '2026-09-05 05:01'
 labels: []
 dependencies: []
 ordinal: 69000
@@ -21,3 +23,13 @@ The sidebar status marks and the row tooltip do not let a user tell what state a
 - [ ] #2 Every session row tooltip states a concrete status
 - [ ] #3 Session row tooltip carries runner, model, auth, context usage, and permission mode when known
 <!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-05 05:01
+---
+session: 786630eb-ad36-44e8-8b27-43b47376cfad
+both subtasks implemented and merged to main (7f2d9f0, 10411f4). Workspace suite green: 2066 passed, 4 skipped. Held open pending a visual check of the unknown mark in the running extension — the dashed ring is 1.5px dashes on an 8px circle and may not read at that size.
+---
+<!-- COMMENTS:END -->
