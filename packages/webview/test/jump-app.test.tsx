@@ -4,7 +4,7 @@
 // (App.tsx) is what locates the record among loaded rows, pages backward for
 // one that is not loaded yet, and marks the row it lands on.
 
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import type { ChatItem, Session } from '@vsagent/protocol';
@@ -55,6 +55,24 @@ function dispatch(message: HostMessage): void {
 }
 
 describe('jump to a search hit (B43 increment 4)', () => {
+  it.each(['claude', 'codex'] as const)('searches older %s messages from the chat UI', provider => {
+    const view = render(<App />);
+    dispatch({ type: 'snapshot', session: { ...session, provider }, items: [{ kind: 'user', id: 'tail', text: 'recent' }], earlier: { cursor: 'older' } });
+    fireEvent.click(view.getByText('Search this session'));
+    fireEvent.change(view.getByLabelText('Search session messages'), { target: { value: 'needle' } });
+    fireEvent.click(view.getByText('Search', { exact: true }));
+    const request = posted.findLast(message => message.type === 'searchSession');
+    expect(request?.type).toBe('searchSession');
+    if (request?.type !== 'searchSession') throw new Error('search not sent');
+    dispatch({ type: 'sessionSearchResult', requestId: request.requestId, result: {
+      hits: [{ sessionId: 's1', provider, sessionTitle: 'Jump test', projectPath: '/repo', uuid: 'old', field: 'assistant', snippet: 'needle found', ranges: [[0, 6]], cursor: 'older', score: 0 }],
+      stats: { filesScanned: 1, filesTotal: 1, elapsedMs: 1, truncated: false },
+    } });
+    fireEvent.click(view.getByText(/needle found/));
+    expect(posted).toContainEqual({ type: 'loadEarlier', cursor: 'older' });
+    dispatch({ type: 'earlier', items: [{ kind: 'assistant-text', id: 'old', text: 'needle found in history' }] });
+    expect(view.container.querySelector('.jump-highlight')?.textContent).toContain('needle found in history');
+  });
   it('marks the row already loaded, the core jump path, with no paging needed', () => {
     const { container } = render(<App />);
     dispatch({

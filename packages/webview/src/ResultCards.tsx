@@ -99,6 +99,7 @@ export function hunkCountText(hunks: DiffHunk[]): string {
 }
 
 export interface DiffCardProps {
+  diffText?: string | undefined;
   /**
    * Absent for a patch the transcript recorded without one, which the reducer
    * explicitly allows. The hunks are still the payload and still render; only
@@ -151,7 +152,7 @@ export function DiffCard(props: DiffCardProps): JSX.Element {
           was opened, and the card sits inside that row, so defaulting closed
           would have put the diff two folds deep. The fold is here to collapse a
           long diff, not to hide it. */}
-      <details className="diff-fold" open>
+      {props.diffText ? <pre className="diff">{props.diffText}</pre> : <details className="diff-fold" open>
         <summary>
           <span className="diff-stat">
             <span className="diff-added">+{totals.added}</span>{' '}
@@ -163,7 +164,7 @@ export function DiffCard(props: DiffCardProps): JSX.Element {
           <span className="diff-hunk-count">{hunkCountText(props.hunks)}</span>
         </summary>
         <DiffView hunks={props.hunks} />
-      </details>
+      </details>}
     </div>
   );
 }

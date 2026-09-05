@@ -1,6 +1,40 @@
-import type { SearchHit } from '@vsagent/protocol';
+import type { SearchHit, Session } from '@vsagent/protocol';
+import { buildSnippet, matchRecord, parseQuery } from '@vsagent/transcript';
+import { loadCodexPage } from './codex-history.js';
 import type { CodexRequest } from './codex-history.js';
 import { SearchAbortedError, type SearchParams, type SearchResult } from './search.js';
+
+/** Scoped search needs actual message IDs; thread/search only returns thread snippets. */
+export async function searchCodexSession(request: CodexRequest, session: Session, params: SearchParams, signal?: AbortSignal): Promise<SearchResult> {
+  const started = Date.now();
+  const terms = parseQuery(params.query);
+  const hits: SearchHit[] = [];
+  const cap = Math.max(1, Math.min(params.maxHits ?? 100, params.maxHitsPerSession ?? 100, 1000));
+  let cursor: string | undefined;
+  let truncated = false;
+  const seen = new Set<string>();
+  if (terms.length > 0) do {
+    if (signal?.aborted) throw new SearchAbortedError();
+    const page = await loadCodexPage(request, session.sessionId, cursor);
+    if (signal?.aborted) throw new SearchAbortedError();
+    for (const item of [...page.items].reverse()) {
+      const field = item.kind === 'user' ? 'user' : item.kind === 'assistant-text' ? 'assistant' : undefined;
+      if (field === undefined || !('text' in item)) continue;
+      const match = matchRecord([{ field, text: item.text }], terms);
+      if (!match) continue;
+      const snippet = buildSnippet(match.text, match.ranges);
+      hits.push({ provider: 'codex', sessionId: session.sessionId, sessionTitle: session.title,
+        projectPath: session.project.rootPath, uuid: item.id, cursor: cursor ?? '', field,
+        snippet: snippet.text, ranges: snippet.ranges, score: 0 });
+      if (hits.length >= cap) { truncated = true; break; }
+    }
+    if (truncated || page.earlierCursor === undefined) break;
+    if (seen.has(page.earlierCursor) || Date.now() - started > 10_000) { truncated = true; break; }
+    cursor = page.earlierCursor;
+    seen.add(cursor);
+  } while (true);
+  return { hits, stats: { filesScanned: 1, filesTotal: 1, elapsedMs: Date.now() - started, truncated } };
+}
 
 /** Codex returns thread snippets, not item ids; those hits open the thread without an invented jump target. */
 export async function searchCodex(request: CodexRequest, params: SearchParams, signal?: AbortSignal): Promise<SearchResult> {

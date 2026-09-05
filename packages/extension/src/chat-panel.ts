@@ -2,7 +2,7 @@
 // snapshot/append/replace/delta/permission traffic, and services composer
 // requests (send with auto-resume, interrupt, file suggestions, file opens).
 
-import { basename, join } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 
 import * as vscode from 'vscode';
 
@@ -73,6 +73,8 @@ export function panelTitle(title: string | undefined): string {
 }
 
 type ViewMessage =
+  | { type: 'searchSession'; query: string; requestId: number }
+  | { type: 'openSession'; sessionId: string }
   | { type: 'ready' }
   | { type: 'send'; text: string; attachments?: Attachment[] }
   | { type: 'interrupt' }
@@ -123,6 +125,7 @@ export interface SessionProfileAccess {
 }
 
 export class ChatPanels {
+  private readonly sessionRoots = new Map<string, string>();
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   private readonly codexSessions = new Set<string>();
   private readonly resumed = new Set<string>();
@@ -352,6 +355,7 @@ export class ChatPanels {
     });
     panel.onDidDispose(() => {
       this.panels.delete(sessionId);
+      this.sessionRoots.delete(sessionId);
       this.emptyModelLists.delete(sessionId);
       this.pendingSubagents.delete(sessionId);
       this.pendingJumps.delete(sessionId);
@@ -429,6 +433,20 @@ export class ChatPanels {
       return;
     }
     switch (message.type) {
+      case 'searchSession': {
+        try {
+          const result = await this.client.call('sessions.search', {
+            query: message.query, scope: { sessionIds: [sessionId] }, maxHits: 100, maxHitsPerSession: 100,
+          });
+          await panel.webview.postMessage({ type: 'sessionSearchResult', requestId: message.requestId, result });
+        } catch (error) {
+          await panel.webview.postMessage({ type: 'sessionSearchError', requestId: message.requestId, message: errorMessage(error) });
+        }
+        break;
+      }
+      case 'openSession':
+        await this.open(message.sessionId);
+        break;
       case 'ready': {
         this.readyPanels.add(sessionId);
         this.postEditorState(panel);
@@ -483,7 +501,12 @@ export class ChatPanels {
         this.postSelection(panel);
         break;
       case 'openFile':
-        await this.openFile(message.path, message.line);
+        if (isAbsolute(message.path)) await this.openFile(message.path, message.line);
+        else {
+          const root = this.sessionRoots.get(sessionId);
+          if (root !== undefined) await this.openFile(resolve(root, message.path), message.line);
+          else void vscode.window.showWarningMessage('The session directory is not available yet. Retry after the conversation loads.');
+        }
         break;
       case 'openDiff':
         await this.openDiff(sessionId, message.path, message.timestamp);
@@ -567,6 +590,7 @@ export class ChatPanels {
         sessionId,
       });
       if (!this.stillOpen(sessionId, panel)) return;
+      this.sessionRoots.set(sessionId, snapshot.session.project.rootPath);
       if (snapshot.session.provider === 'codex') this.codexSessions.add(sessionId);
       else this.codexSessions.delete(sessionId);
       if (this.lastFocusedSessionId === sessionId) void vscode.commands.executeCommand('setContext', 'vsagent.codexChat', snapshot.session.provider === 'codex');

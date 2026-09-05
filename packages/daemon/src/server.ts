@@ -75,7 +75,7 @@ import { ColdTaskCache } from './cold-tasks.js';
 import { SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
 import { validateCodexNativeInputs } from './codex-session-features.js';
 import { loadCodexPage } from './codex-history.js';
-import { searchCodex, mergeProviderSearch } from './codex-search.js';
+import { searchCodex, searchCodexSession, mergeProviderSearch } from './codex-search.js';
 import { CodexFeed } from './codex-feed.js';
 import { CodexCatalog } from './codex-catalog.js';
 import { listCommands } from './commands.js';
@@ -2476,6 +2476,11 @@ export class DaemonServer {
     const controller = new AbortController();
     connection.search = controller;
     try {
+      if (params.scope?.sessionIds?.length === 1) {
+        const session = await this.findSessionAnywhere(params.scope.sessionIds[0]!);
+        if (session?.provider === 'codex') return await searchCodexSession(
+          (method, p) => this.requestCodex(method, p), session, params, controller.signal);
+      }
       const claude = await this.search.search(params, controller.signal);
       if (this.sessions.codexCatalog === undefined) return claude;
       try {

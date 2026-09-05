@@ -459,6 +459,8 @@ export interface ToolFileView {
   filePath?: string;
   /** Structured diff for Edit/Write tools, straight from toolUseResult.structuredPatch. */
   structuredPatch?: DiffHunk[];
+  /** Original patch when it does not use unified hunk headers. */
+  diffText?: string;
 }
 
 /**
@@ -608,6 +610,8 @@ export type ChatItem =
       status: 'pending' | 'ok' | 'error';
       result?: ToolResultView;
       file?: ToolFileView;
+      /** A single provider tool call can edit multiple files. */
+      files?: ToolFileView[];
       timestamp?: string;
       usage?: ItemUsage;
       /**

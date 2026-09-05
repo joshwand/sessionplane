@@ -104,6 +104,7 @@ export function editedPaths(items: ChatItem[], into = new Set<string>()): Set<st
       continue;
     }
     if (item.kind !== 'tool') continue;
+    for (const file of item.files ?? []) if (file.filePath !== undefined) into.add(file.filePath);
     const path = editedFile(item);
     if (path !== undefined) into.add(path);
   }

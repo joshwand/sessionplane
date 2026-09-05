@@ -344,6 +344,8 @@ function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.
       </summary>
       <div className="tool-body">
         {renderInput(item)}
+        {item.files?.map((file, index) => <DiffCard key={index} filePath={file.filePath} diffText={file.diffText}
+          hunks={file.structuredPatch ?? []} toolUseId={item.id} timestamp={item.timestamp} />)}
         {hasDiff && (
           <DiffCard
             filePath={filePath}
@@ -395,6 +397,7 @@ function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.
 }
 
 function renderInput(item: Extract<ChatItem, { kind: 'tool' }>): JSX.Element | null {
+  if (item.name === 'fileChange' && (item.files?.length ?? 0) > 0) return null;
   if (item.name === 'Bash') {
     const command = (item.input as { command?: string } | null)?.command;
     if (typeof command === 'string') return <pre className="command">$ {command}</pre>;
@@ -605,6 +608,7 @@ function StatStrip({ stats }: { stats: DelegationStats }): JSX.Element | null {
  * them the same way.
  */
 function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> }): JSX.Element {
+  const codex = useIsCodex();
   const delegation = useDelegation();
   /** Which stop attempt is outstanding, and which one gave up waiting; 0 is none. */
   const [stopAttempt, setStopAttempt] = useState(0);
@@ -668,13 +672,13 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   // what it is drawing, and it is fresher than a fetch would be. Offering the
   // button there would be offering a control that changes nothing.
   const addressable =
-    !ownChain && (ref.agentId !== undefined || ref.toolUseId !== undefined);
+    !codex && !ownChain && (ref.agentId !== undefined || ref.toolUseId !== undefined);
 
   // Running says the subagent is working; it does not say anyone here can
   // stop it. A row derived from a sidecar is running because the file is
   // still growing, and no runner in this daemon holds a handle the stop RPC
   // could reach — so the panel watches it and offers nothing to cancel.
-  const stoppable = running && task !== undefined && task.origin !== 'transcript';
+  const stoppable = !codex && running && task !== undefined && task.origin !== 'transcript';
 
   const stopPending = stopAttempt > 0 && stopError === undefined;
   const stopStalled = stopPending && stalledAttempt === stopAttempt;
@@ -723,12 +727,15 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
           </span>
         )}
         <span className="agent-type">{item.agentType}</span>
+        {codex && <span className="subagent-state">{task?.state ?? (item.status === 'pending' ? 'running' : item.status === 'ok' ? 'completed' : 'interrupted')}</span>}
         {item.model !== undefined && <span className="model-tag">{item.model}</span>}
       </summary>
       <div className="subagent-panel">
         <StatStrip stats={stats} />
         <div className="delegation-controls">
-          {running && (
+          {codex && item.agentId !== undefined && <button type="button" onClick={() =>
+            vscodeApi().postMessage({ type: 'openSession', sessionId: item.agentId! })}>Open agent conversation</button>}
+          {running && !codex && (
             <button
               type="button"
               className={`delegation-control follow${following ? ' following' : ''}`}

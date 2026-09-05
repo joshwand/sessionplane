@@ -1,4 +1,4 @@
-import type { ChatItem, ToolResultView } from '@vsagent/protocol';
+import type { ChatItem, DiffHunk, ToolResultView } from '@vsagent/protocol';
 import type { ThreadItem } from './generated/codex/v2/ThreadItem.js';
 
 // Compile-time coverage check when the vendored protocol grows.
@@ -54,6 +54,20 @@ function resultText(value: unknown): ToolResultView | undefined {
   if (value === null || value === undefined) return undefined;
   const text = json(value);
   return text.length > 0 ? { text } : undefined;
+}
+
+function diffHunks(diff: string): DiffHunk[] {
+  const hunks: DiffHunk[] = [];
+  for (const line of diff.split('\n')) {
+    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (header) {
+      hunks.push({ oldStart: Number(header[1]), oldLines: Number(header[2] ?? 1),
+        newStart: Number(header[3]), newLines: Number(header[4] ?? 1), lines: [] });
+    } else if (hunks.length > 0 && /^[ +\\-]/.test(line)) {
+      hunks[hunks.length - 1]!.lines.push(line);
+    }
+  }
+  return hunks;
 }
 
 /** Convert one Codex app-server ThreadItem into the provider-neutral feed shape. */
@@ -125,8 +139,17 @@ export function codexItemToChatItem(
   }
 
   if (type === 'fileChange') {
+    const files = (Array.isArray(item.changes) ? item.changes : []).flatMap(raw => {
+      const change = object(raw);
+      if (typeof change?.path !== 'string') return [];
+      const diff = string(change.diff) ?? '';
+      const structuredPatch = diffHunks(diff);
+      return [{ filePath: string(object(change.kind)?.move_path) ?? change.path, structuredPatch,
+        ...(structuredPatch.length === 0 && diff ? { diffText: diff } : {}) }];
+    });
     return {
       kind: 'tool', id, name: 'fileChange', input: { changes: item.changes ?? [] },
+      files,
       status: status(item.status), ...(typeof item.aggregatedOutput === 'string' ? { result: { text: item.aggregatedOutput } } : {}), ...timed,
     };
   }
@@ -165,8 +188,13 @@ export function codexItemToChatItem(
   if (type === 'contextCompaction') {
     return { kind: 'system', id, subtype: 'contextCompaction', text: 'Conversation context compacted', ...timed };
   }
-  if (type === 'hookPrompt' || type === 'subAgentActivity') {
-    return { kind: 'system', id, subtype: type, text: json(type === 'hookPrompt' ? item.fragments : item), ...timed };
+  if (type === 'subAgentActivity') {
+    return { kind: 'subagent', id, agentType: 'Codex', description: string(item.agentPath) ?? 'Subagent',
+      ...(typeof item.agentThreadId === 'string' ? { agentId: item.agentThreadId } : {}),
+      status: item.kind === 'completed' ? 'ok' : item.kind === 'interrupted' ? 'error' : 'pending', items: [], ...timed };
+  }
+  if (type === 'hookPrompt') {
+    return { kind: 'system', id, subtype: type, text: json(item.fragments), ...timed };
   }
 
   return {
