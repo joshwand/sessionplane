@@ -1,6 +1,15 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 
 import { findExecutable, resolveCodexExecutable } from './codex-executable.js';
+import type { InitializeParams } from '../generated/codex/InitializeParams.js';
+import type { InitializeResponse } from '../generated/codex/InitializeResponse.js';
+import { CODEX_PROTOCOL_VERSION } from '../generated/codex/version.js';
+
+export class CodexRpcError extends Error {
+  constructor(readonly code: number, message: string, readonly data?: unknown) {
+    super(`Codex RPC ${code}: ${message}`);
+  }
+}
 
 export type JsonRpcId = string | number;
 
@@ -66,11 +75,23 @@ export class CodexAppServerTransport {
   private stdoutBuffer = '';
   private readonly pending = new Map<JsonRpcId, PendingRequest>();
   private failed = false;
+  private connecting: Promise<void> | undefined;
+  versionWarning: string | undefined;
 
   constructor(private readonly options: CodexAppServerOptions = {}) {}
 
-  async connect(): Promise<void> {
+  connect(): Promise<void> {
+    return this.connecting ??= this.initialize().catch((error) => {
+      this.close();
+      this.connecting = undefined;
+      throw error;
+    });
+  }
+
+  private async initialize(): Promise<void> {
     if (this.process !== undefined) return;
+    this.failed = false;
+    this.stdoutBuffer = '';
     const executable = this.options.executable ?? resolveCodexExecutable();
     if (this.options.spawnProcess === undefined && findExecutable(executable) === undefined) {
       throw new Error(CODEX_NOT_INSTALLED_MESSAGE);
@@ -90,10 +111,15 @@ export class CodexAppServerTransport {
       this.fail(new Error(`codex app-server exited (${signal ?? code ?? 'unknown'})`), true);
     });
 
-    await this.request('initialize', {
+    const result = await this.request('initialize', {
       clientInfo: { name: 'vsagent', title: 'vsagent', version: '0.0.1' },
-      capabilities: { experimentalApi: false, requestAttestation: false },
-    });
+      capabilities: { experimentalApi: true, requestAttestation: false },
+    } satisfies InitializeParams) as InitializeResponse;
+    const version = result.userAgent?.match(/(?:codex[^/ ]*[ /])?(\d+\.\d+\.\d+)/)?.[1];
+    if (version !== undefined && version !== CODEX_PROTOCOL_VERSION) {
+      this.versionWarning = `Codex ${version} differs from tested protocol ${CODEX_PROTOCOL_VERSION}. Some features may be unavailable.`;
+      this.options.onStderr?.(this.versionWarning);
+    }
     this.notify('initialized', {});
   }
 
@@ -151,6 +177,7 @@ export class CodexAppServerTransport {
         this.options.onStderr?.(`invalid app-server JSON: ${line}`);
         continue;
       }
+      if (typeof message !== 'object' || message === null || Array.isArray(message)) continue;
       const id = message['id'];
       if ((typeof id === 'number' || typeof id === 'string') && 'method' in message) {
         this.options.onRequest?.({
@@ -162,9 +189,9 @@ export class CodexAppServerTransport {
         const pending = this.pending.get(id);
         if (pending === undefined) continue;
         this.pending.delete(id);
-        const rpcError = message['error'] as { code?: unknown; message?: unknown } | undefined;
+        const rpcError = message['error'] as { code?: unknown; message?: unknown; data?: unknown } | undefined;
         if (rpcError !== undefined) {
-          pending.reject(new Error(`Codex RPC ${String(rpcError.code ?? '')}: ${String(rpcError.message ?? 'error')}`));
+          pending.reject(new CodexRpcError(typeof rpcError.code === 'number' ? rpcError.code : -32603, String(rpcError.message ?? 'error'), rpcError.data));
         } else {
           pending.resolve(message['result']);
         }

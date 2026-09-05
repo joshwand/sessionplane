@@ -112,6 +112,8 @@ describe('Codex RPC integration', () => {
       transcriptPath: 'codex:codex-thread-1',
     };
     const catalog = {
+      close() {},
+      async getAvailability() { return { state: 'available' }; },
       async listSessions(projectPath?: string) {
         return projectPath === undefined || projectPath === root ? [{ ...session }] : [];
       },

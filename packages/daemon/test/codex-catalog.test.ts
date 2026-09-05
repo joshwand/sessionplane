@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { CodexCatalog, codexThreadToSession } from '../src/codex-catalog.js';
-import type { CodexAppServerTransport } from '../src/runners/codex-app-server.js';
+import { CODEX_NOT_INSTALLED_MESSAGE, type CodexAppServerTransport } from '../src/runners/codex-app-server.js';
 
 class FakeTransport {
   connected = false;
@@ -30,7 +30,7 @@ describe('CodexCatalog', () => {
     });
   });
 
-  it('paginates, filters by project, sorts, and closes the connection', async () => {
+  it('paginates, filters by project, sorts, and retains the connection until disposal', async () => {
     const transport = new FakeTransport((_method, params) => {
       const cursor = (params as { cursor?: string }).cursor;
       return cursor === undefined
@@ -46,10 +46,12 @@ describe('CodexCatalog', () => {
     const sessions = await catalog.listSessions('/one');
     expect(sessions.map((session) => session.sessionId)).toEqual(['b', 'a']);
     expect(transport.requests).toHaveLength(2);
+    expect(transport.closed).toBe(false);
+    catalog.close();
     expect(transport.closed).toBe(true);
   });
 
-  it('reads and starts threads using short-lived connections', async () => {
+  it('reads and starts threads using the same persistent connection', async () => {
     const transports: FakeTransport[] = [];
     const factory = (): CodexAppServerTransport => {
       const transport = new FakeTransport((method) => method === 'thread/read'
@@ -61,8 +63,34 @@ describe('CodexCatalog', () => {
     const catalog = new CodexCatalog({ transportFactory: factory });
     await expect(catalog.findSession('found')).resolves.toMatchObject({ sessionId: 'found' });
     await expect(catalog.createSession({ cwd: '/repo', model: 'gpt-5' })).resolves.toMatchObject({ sessionId: 'new' });
-    expect(transports[1]!.requests[0]).toEqual({ method: 'thread/start', params: { cwd: '/repo', model: 'gpt-5' } });
-    expect(transports.every((transport) => transport.closed)).toBe(true);
+    expect(transports[0]!.requests[1]).toEqual({ method: 'thread/start', params: { cwd: '/repo', model: 'gpt-5' } });
+    expect(transports).toHaveLength(1);
+    expect(transports[0]!.closed).toBe(false);
+    catalog.close();
+    expect(transports[0]!.closed).toBe(true);
     expect(vi.isMockFunction(factory)).toBe(false);
   });
+  it.each([
+    [{ account: null, requiresOpenaiAuth: true }, 'signed-out'],
+    [{ account: { type: 'apiKey' }, requiresOpenaiAuth: true }, 'available'],
+    [{ account: null, requiresOpenaiAuth: false }, 'available'],
+  ])('distinguishes authentication state from empty history', async (account, state) => {
+    const transport = new FakeTransport((method) => method === 'account/read' ? account : { data: [] });
+    const catalog = new CodexCatalog({ transportFactory: () => transport as unknown as CodexAppServerTransport });
+    expect(await catalog.listSessions()).toEqual([]);
+    expect(await catalog.getAvailability()).toMatchObject({ state });
+    catalog.close();
+  });
+
+  it('reports missing CLI and recovers after a failed connection', async () => {
+    let attempts = 0;
+    const catalog = new CodexCatalog({ transportFactory: () => ({
+      connect: async () => { if (++attempts === 1) throw new Error(CODEX_NOT_INSTALLED_MESSAGE); },
+      request: async () => ({ account: null, requiresOpenaiAuth: false }),
+      close: () => {},
+    }) as unknown as CodexAppServerTransport });
+    expect(await catalog.getAvailability()).toMatchObject({ state: 'not-installed' });
+    expect(await catalog.getAvailability()).toMatchObject({ state: 'available' });
+  });
+
 });

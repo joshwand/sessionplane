@@ -73,7 +73,7 @@ import { buildActivity, type ActivityInput } from './activity.js';
 import { ColdTaskCache } from './cold-tasks.js';
 import { SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
 import { CodexFeed } from './codex-feed.js';
-import type { CodexCatalog } from './codex-catalog.js';
+import { CodexCatalog } from './codex-catalog.js';
 import { listCommands } from './commands.js';
 import { listFileHistoryVersions, readFileHistoryVersion } from './file-history.js';
 import { FILE_SEARCH_LIMIT, FileIndex } from './file-search.js';
@@ -98,7 +98,7 @@ import { BUSY_RUNNER_STATUSES } from './idle.js';
 import { readEffectiveSettings, withClaudeConfigDir } from './settings.js';
 import { ClaudeSdkRunner } from './runners/claude-sdk.js';
 import { CodexRunner } from './runners/codex.js';
-import { CodexAppServerTransport } from './runners/codex-app-server.js';
+import { CodexConnectionPool } from './runners/codex-pool.js';
 import type {
   ModelChoice,
   Runner,
@@ -464,12 +464,10 @@ export class DaemonServer {
   /** Swappable for tests. */
   runnerFactory: RunnerFactory = (events) => new ClaudeSdkRunner(events);
   /** Codex counterpart, separate so existing Claude-focused tests can keep replacing runnerFactory. */
+  private readonly codexPool: CodexConnectionPool;
   codexRunnerFactory: RunnerFactory = (events) =>
     new CodexRunner(events, (handlers) =>
-      new CodexAppServerTransport({
-        ...handlers,
-        ...(this.env.codexHome === undefined ? {} : { env: { CODEX_HOME: this.env.codexHome } }),
-      }));
+      this.codexPool.lease(handlers));
   /** Swappable for tests; the default routes through the SDK's forkSession. */
   readonly forkFn: ForkFn;
   /** Swappable for tests; see DaemonServerOptions.scheduleTeardown. */
@@ -508,11 +506,16 @@ export class DaemonServer {
     options: DaemonServerOptions = {},
   ) {
     configureLog(env);
+    this.codexPool = new CodexConnectionPool({
+      ...(env.codexHome === undefined ? {} : { env: { CODEX_HOME: env.codexHome } }),
+    });
     this.profileFallbackStorePath = profileFallbackStorePath(env);
     this.sessions = new SessionService(env, {
       onDiffStatUpdate: (sessionId) => void this.pushSessionUpdate(sessionId),
       onSessionsRemoved: (sessionIds) => this.publishRemoved(sessionIds),
-      ...(options.codexCatalog === undefined ? {} : { codexCatalog: options.codexCatalog }),
+      codexCatalog: options.codexCatalog === undefined
+        ? (env.codexHome === undefined ? null : new CodexCatalog({ transportFactory: () => this.codexPool.lease() }))
+        : options.codexCatalog,
     });
     this.search = new SearchService(this.sessions.store, {
       // Reuse the listing the sidebar already keeps warm rather than rescanning
@@ -738,6 +741,7 @@ export class DaemonServer {
       startedAt: this.startedAt,
     };
     if (authRequired) status.authRequired = true;
+    if (this.sessions.codexCatalog !== undefined) status.codex = await this.sessions.codexCatalog.getAvailability();
     return status;
   }
 
@@ -1498,7 +1502,7 @@ export class DaemonServer {
     let feed = this.feeds.get(sessionId);
     if (feed === undefined) {
       feed = session.provider === 'codex'
-        ? new CodexFeed(sessionId, this.env.codexHome === undefined ? {} : { codexHome: this.env.codexHome })
+        ? new CodexFeed(sessionId, { transportFactory: (onNotification) => this.codexPool.lease({ onNotification }) })
         : new SessionFeed(session.transcriptPath);
       this.feeds.set(sessionId, feed);
     }
@@ -3241,6 +3245,8 @@ export class DaemonServer {
     this.sessions.diffStats.dispose();
     for (const feed of this.feeds.values()) feed.dispose();
     this.feeds.clear();
+    this.sessions.codexCatalog?.close();
+    this.codexPool.close();
     for (const connection of this.connections) connection.socket.close();
     this.wss?.close();
     await new Promise<void>((resolve) => {

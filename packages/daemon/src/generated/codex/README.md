@@ -1,0 +1,1 @@
+Generated from codex-cli 0.153.3 with experimental bindings. Regenerate with node scripts/vendor-codex-bindings.mjs. Only consumed types and their dependencies are vendored; import suffixes are adapted for Node ESM. Source: https://learn.chatgpt.com/docs/app-server

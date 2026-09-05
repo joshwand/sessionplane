@@ -661,7 +661,14 @@ export type ChatItemKind = ChatItem['kind'];
 // Daemon status
 // ---------------------------------------------------------------------------
 
+export interface CodexAvailability {
+  state: 'available' | 'not-installed' | 'signed-out' | 'error';
+  message?: string;
+  versionWarning?: string;
+}
+
 export interface DaemonStatus {
+  codex?: CodexAvailability;
   version: string;
   pid: number;
   /** Set when Claude Code reports auth_required — background work will stall. */

@@ -85,7 +85,7 @@ export class SessionService {
     this.codexCatalog = options.codexCatalog === null
       ? undefined
       : options.codexCatalog ??
-        (env.codexHome === undefined || !isCodexInstalled()
+        (env.codexHome === undefined
           ? undefined
           : new CodexCatalog({ codexHome: env.codexHome }));
     const indexOptions: ConstructorParameters<typeof DiffStatIndex>[0] = {};

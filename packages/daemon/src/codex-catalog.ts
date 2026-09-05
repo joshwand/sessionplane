@@ -1,8 +1,10 @@
 import { basename } from 'node:path';
 
-import type { ProjectRef, Session } from '@vsagent/protocol';
+import type { CodexAvailability, ProjectRef, Session } from '@vsagent/protocol';
 
-import { CodexAppServerTransport } from './runners/codex-app-server.js';
+import { CODEX_NOT_INSTALLED_MESSAGE, CodexAppServerTransport } from './runners/codex-app-server.js';
+
+import type { GetAccountResponse } from './generated/codex/v2/GetAccountResponse.js';
 
 type JsonObject = Record<string, unknown>;
 
@@ -70,8 +72,11 @@ export function codexThreadToSession(value: unknown): Session | undefined {
   return session;
 }
 
-/** Session discovery and creation through short-lived app-server connections. */
+/** Session discovery and creation through a persistent app-server connection. */
 export class CodexCatalog {
+  private transport: CodexAppServerTransport | undefined;
+  private connecting: Promise<void> | undefined;
+  private availability: CodexAvailability = { state: 'available' };
   private readonly transportFactory: () => CodexAppServerTransport;
 
   constructor(options: CodexCatalogOptions = {}) {
@@ -127,13 +132,35 @@ export class CodexCatalog {
     });
   }
 
-  private async withTransport<T>(operation: (transport: CodexAppServerTransport) => Promise<T>): Promise<T> {
-    const transport = this.transportFactory();
+  async getAvailability(): Promise<CodexAvailability> {
     try {
-      await transport.connect();
+      await this.withTransport(async (transport) => {
+        const account = await transport.request('account/read', { refreshToken: false }) as GetAccountResponse;
+        this.availability = account.requiresOpenaiAuth && account.account === null
+          ? { state: 'signed-out', message: 'Codex is signed out. Run codex login in a terminal.' }
+          : { state: 'available' };
+        if (transport.versionWarning !== undefined) this.availability.versionWarning = transport.versionWarning;
+      });
+    } catch { /* withTransport records the visible error */ }
+    return this.availability;
+  }
+
+  close(): void {
+    this.transport?.close();
+    this.transport = undefined;
+    this.connecting = undefined;
+  }
+
+  private async withTransport<T>(operation: (transport: CodexAppServerTransport) => Promise<T>): Promise<T> {
+    const transport = this.transport ??= this.transportFactory();
+    try {
+      await (this.connecting ??= transport.connect());
       return await operation(transport);
-    } finally {
-      transport.close();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.availability = { state: message.includes(CODEX_NOT_INSTALLED_MESSAGE) ? 'not-installed' : 'error', message };
+      this.close();
+      throw error;
     }
   }
 }

@@ -92,6 +92,31 @@ describe('CodexAppServerTransport', () => {
     expect(notifications).toEqual(['turn/started']);
   });
 
+  it('shares a concurrent handshake and ignores malformed JSON values', async () => {
+    const child = new FakeProcess();
+    const transport = new CodexAppServerTransport({ spawnProcess: () => child as unknown as CodexProcess });
+    await Promise.all([transport.connect(), transport.connect()]);
+    expect(child.messages.filter((message) => message['method'] === 'initialize')).toHaveLength(1);
+    child.stdout.write('null\n[]\n42\n');
+    await expect(transport.request('model/list', {})).resolves.toMatchObject({ data: expect.any(Array) });
+    transport.close();
+  });
+
+  it('reports version skew while allowing a compatible handshake', async () => {
+    const child = new FakeProcess();
+    // Intercept initialize before the fake's ordinary empty response.
+    const original = child.send.bind(child);
+    child.send = (message: object) => {
+      const value = message as { id?: number; result?: unknown };
+      original(value.id === 1 ? { id: 1, result: { userAgent: 'codex/0.154.0' } } : message);
+    };
+    const transport = new CodexAppServerTransport({ spawnProcess: () => child as unknown as CodexProcess });
+    await transport.connect();
+    expect(transport.versionWarning).toContain('0.154.0');
+    expect(transport.versionWarning).toContain('0.153.3');
+    transport.close();
+  });
+
   it('turns JSON-RPC errors into rejected requests', async () => {
     const child = new FakeProcess();
     const transport = new CodexAppServerTransport({ spawnProcess: () => child as unknown as CodexProcess });
@@ -99,7 +124,7 @@ describe('CodexAppServerTransport', () => {
     const request = transport.request('unknown');
     const sent = child.messages.at(-1)!;
     child.send({ id: sent['id'], error: { code: -32601, message: 'no such method' } });
-    await expect(request).rejects.toThrow('no such method');
+    await expect(request).rejects.toMatchObject({ code: -32601, message: expect.stringContaining('no such method') });
   });
 });
 
