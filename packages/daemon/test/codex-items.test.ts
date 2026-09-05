@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { codexItemToChatItem, codexThreadToChatItems } from '../src/codex-items.js';
+import { codexItemToChatItem, codexThreadToChatItems, codexItemTypes } from '../src/codex-items.js';
 
 describe('Codex history normalization', () => {
   it('maps message, reasoning, plan, and tool items in turn order', () => {
@@ -32,6 +32,12 @@ describe('Codex history normalization', () => {
     expect(codexItemToChatItem(null)).toMatchObject({ kind: 'system', subtype: 'codex-unknown' });
     expect(codexThreadToChatItems(null)).toEqual([]);
     expect(codexThreadToChatItems({ turns: [null, { items: 'bad' }] })).toEqual([]);
+  });
+
+  it.each(Object.keys(codexItemTypes))('renders the generated %s item, including incomplete payloads', type => {
+    const item = codexItemToChatItem({ type, id: 'typed' });
+    expect(item.id).toBe('typed');
+    if (item.kind === 'system') expect(item.subtype).not.toBe(`codex-${type}`);
   });
 
   it('tolerates incomplete known items', () => {

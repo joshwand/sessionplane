@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { CodexFeed } from '../src/codex-feed.js';
-import type { CodexAppServerTransport, CodexNotification } from '../src/runners/codex-app-server.js';
+import { CodexRpcError, type CodexAppServerTransport, type CodexNotification } from '../src/runners/codex-app-server.js';
 
 class FakeTransport {
   closed = false;
   reads: unknown[] = [];
   async connect(): Promise<void> {}
   async request(method: string): Promise<unknown> {
-    if (method !== 'thread/read') throw new Error(`unexpected ${method}`);
+    if (method !== 'thread/items/list') throw new Error(`unexpected ${method}`);
     const result = this.reads.shift();
     if (result instanceof Error) throw result;
     return result;
@@ -17,7 +17,7 @@ class FakeTransport {
 }
 
 function thread(items: unknown[]): unknown {
-  return { thread: { id: 'thread-1', turns: [{ startedAt: 100, items }] } };
+  return { data: items.map(item => ({ turnId: 'turn-1', item })).reverse(), nextCursor: null };
 }
 
 function tick(): Promise<void> {
@@ -45,10 +45,12 @@ describe('CodexFeed', () => {
     const appended: string[] = [];
     const replaced: string[] = [];
     feed.subscribe({ onAppend: (item) => appended.push(item.id), onReplace: (item) => replaced.push(item.id) });
-    notify?.({ method: 'item/agentMessage/delta', params: { threadId: 'thread-1' } });
+    notify?.({ method: 'item/agentMessage/delta', params: { threadId: 'thread-1', itemId: 'answer', delta: 'lo' } });
+    notify?.({ method: 'item/started', params: { threadId: 'thread-1', item: { type: 'reasoning', id: 'reason', summary: ['thinking'] } } });
     await tick();
     expect(replaced).toEqual(['answer']);
     expect(appended).toEqual(['reason']);
+    expect(transport.reads).toHaveLength(1); // No read is consumed by deltas.
     expect(feed.snapshotStartOffset).toBeUndefined();
   });
 
@@ -74,10 +76,11 @@ describe('CodexFeed', () => {
   it('loads a fresh unpersisted thread as empty and refreshes after its first turn', async () => {
     const transport = new FakeTransport();
     transport.reads.push(
-      new Error('Codex RPC -32600: thread not loaded: thread-1'),
+      new CodexRpcError(-32600, 'thread not loaded: thread-1'),
       thread([{ type: 'agentMessage', id: 'answer', text: 'hello' }]),
     );
     const feed = new CodexFeed('thread-1', {
+      allowUnpersistedThread: true,
       transportFactory: () => transport as unknown as CodexAppServerTransport,
     });
 
@@ -89,6 +92,58 @@ describe('CodexFeed', () => {
     await feed.refresh();
     expect(appended).toEqual(['answer']);
     expect(transport.closed).toBe(false);
+  });
+
+  it('streams tools, indexed reasoning, plans and completed replacements without reads', async () => {
+    const transport = new FakeTransport();
+    transport.reads.push(thread([]));
+    let notify!: (notification: CodexNotification) => void;
+    const feed = new CodexFeed('thread-1', { transportFactory: handler => {
+      notify = handler; return transport as unknown as CodexAppServerTransport;
+    } });
+    await feed.start();
+    const latest = new Map<string, unknown>();
+    feed.subscribe({ onAppend: item => latest.set(item.id, item), onReplace: item => latest.set(item.id, item) });
+    for (const [method, itemId, delta, index] of [
+      ['item/commandExecution/outputDelta', 'cmd', 'hello'],
+      ['item/commandExecution/outputDelta', 'cmd', ' world'],
+      ['item/fileChange/outputDelta', 'patch', 'applying'],
+      ['item/reasoning/summaryTextDelta', 'reason', 'first', 0],
+      ['item/reasoning/summaryTextDelta', 'reason', 'second', 1],
+      ['item/plan/delta', 'plan', 'step one'],
+    ]) notify({ method: method as string, params: { threadId: 'thread-1', itemId, delta, summaryIndex: index } });
+    expect(latest.get('cmd')).toMatchObject({ kind: 'tool', status: 'pending', result: { text: 'hello world' } });
+    expect(latest.get('patch')).toMatchObject({ result: { text: 'applying' } });
+    expect(latest.get('reason')).toMatchObject({ text: 'first\nsecond' });
+    expect(latest.get('plan')).toMatchObject({ text: 'step one' });
+    notify({ method: 'item/completed', params: { threadId: 'thread-1', item: {
+      id: 'cmd', type: 'commandExecution', status: 'completed', aggregatedOutput: 'done',
+    } } });
+    expect(latest.get('cmd')).toMatchObject({ status: 'ok', result: { text: 'done' } });
+    notify({ method: 'item/started', params: { item: { id: 'malformed', type: 'agentMessage', text: { toString: 42 } } } });
+    expect(() => notify({ method: 'item/agentMessage/delta', params: { itemId: 'malformed', delta: 'safe' } })).not.toThrow();
+    expect(latest.get('malformed')).toMatchObject({ text: 'safe' });
+    notify({ method: 'configWarning', params: { summary: 'Unsupported configuration field' } });
+    expect([...latest.values()]).toContainEqual(expect.objectContaining({ kind: 'system', text: expect.stringContaining('Unsupported configuration field') }));
+    expect(transport.reads).toHaveLength(0);
+  });
+
+  it('exposes backward cursors and does not mutate live items while paging', async () => {
+    const transport = new FakeTransport();
+    transport.reads.push({ data: [{ item: { type: 'agentMessage', id: 'new', text: 'new' } }], nextCursor: 'older' },
+      { data: [{ item: { type: 'userMessage', id: 'old', content: [] } }], nextCursor: null });
+    const feed = new CodexFeed('thread-1', { transportFactory: () => transport as unknown as CodexAppServerTransport });
+    await feed.start();
+    expect(feed.snapshotEarlierCursor).toBe('older');
+    expect(await feed.loadEarlier('older')).toMatchObject({ items: [{ id: 'old' }] });
+    expect(await feed.start()).toMatchObject([{ id: 'new' }]);
+  });
+
+  it('does not hide a generic invalid request as empty history', async () => {
+    const transport = new FakeTransport();
+    transport.reads.push(new CodexRpcError(-32600, 'invalid request'));
+    const feed = new CodexFeed('thread-1', { transportFactory: () => transport as unknown as CodexAppServerTransport });
+    await expect(feed.start()).rejects.toThrow('invalid request');
   });
 
   it('still rejects unrelated thread/read failures', async () => {

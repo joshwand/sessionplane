@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import type { TaskSummary } from '@vsagent/protocol';
+import { codexUserInput, codexPermissionPolicies, codexContextUsage, CodexTaskTracker } from '../codex-session-features.js';
 
+import type { ServerRequest } from '../generated/codex/ServerRequest.js';
 import type { UserContentBlock } from '../attachments.js';
 import {
   CodexAppServerTransport,
@@ -31,6 +34,8 @@ type TransportFactory = (handlers: {
 
 interface PendingApproval {
   rpcId: JsonRpcId;
+  method: string;
+  params: unknown;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -49,8 +54,46 @@ function numberAt(value: unknown, ...path: string[]): number | undefined {
   return typeof current === 'number' && Number.isFinite(current) ? current : undefined;
 }
 
-function approvalPolicy(mode: string | undefined): 'on-request' | 'never' {
-  return mode === 'dontAsk' || mode === 'bypassPermissions' ? 'never' : 'on-request';
+
+// Compile-time inventory makes protocol additions an explicit review point.
+export const codexServerRequestMethods = {
+  'item/commandExecution/requestApproval': true, 'item/fileChange/requestApproval': true,
+  'item/permissions/requestApproval': true, 'item/tool/requestUserInput': true,
+  'mcpServer/elicitation/request': true, 'item/tool/call': true,
+  'account/chatgptAuthTokens/refresh': true, 'attestation/generate': true,
+  'currentTime/read': true, applyPatchApproval: true, execCommandApproval: true,
+} satisfies Record<ServerRequest['method'], true>;
+
+function permissionResponse(pending: PendingApproval, decision: PermissionDecision): unknown {
+  const allow = decision.behavior === 'allow';
+  switch (pending.method) {
+    case 'item/permissions/requestApproval':
+      return { permissions: allow ? record(pending.params)['permissions'] ?? {} : {}, scope: 'turn' };
+    case 'item/tool/requestUserInput': {
+      const input = record(decision.updatedInput);
+      const answers: Record<string, { answers: string[] }> = {};
+      const questions = record(pending.params)['questions'];
+      if (allow && Array.isArray(questions)) for (const raw of questions) {
+        const question = record(raw);
+        if (typeof question['id'] !== 'string') continue;
+        const answerMap = record(input['answers']);
+        const answer = answerMap[question['id']] ?? answerMap[String(question['question'])];
+        const values = record(answer)['answers'];
+        if (typeof answer === 'string') answers[question['id']] = { answers: [answer] };
+        else if (Array.isArray(values) && values.every((value) => typeof value === 'string')) answers[question['id']] = { answers: values };
+      }
+      return { answers };
+    }
+    case 'mcpServer/elicitation/request': {
+      const content = record(decision.updatedInput)['content'];
+      return { action: allow && content !== undefined ? 'accept' : 'decline', content: allow ? content ?? null : null, _meta: null };
+    }
+    case 'applyPatchApproval':
+    case 'execCommandApproval':
+      return { decision: allow ? 'approved' : { denied: { rejection: decision.message ?? 'User declined' } } };
+    default:
+      return { decision: allow ? 'accept' : 'decline' };
+  }
 }
 
 /** Runner adapter for the stable Codex app-server protocol. */
@@ -75,6 +118,8 @@ export class CodexRunner implements Runner {
    * number left in it. Carried forward for that reason. Reset per turn in
    * send() so a stale status cannot leak onto a later, unrelated turn.
    */
+  private readonly taskTracker = new CodexTaskTracker();
+  private trackedTasks: TaskSummary[] = [];
   private lastErrorHttpStatus: number | undefined;
 
   constructor(
@@ -88,6 +133,7 @@ export class CodexRunner implements Runner {
   }
 
   async start(options: RunnerStartOptions): Promise<string> {
+    this.threadId = options.sessionId;
     this.cwd = options.cwd;
     this.model = options.model;
     this.permissionMode = options.permissionMode;
@@ -111,14 +157,18 @@ export class CodexRunner implements Runner {
       await this.transport.connect();
       const params: Record<string, unknown> = {
         cwd: options.cwd,
-        sandbox: 'workspace-write',
-        approvalPolicy: approvalPolicy(options.permissionMode),
+        sandbox: codexPermissionPolicies(options.permissionMode, options.cwd).sandbox,
+        approvalPolicy: codexPermissionPolicies(options.permissionMode, options.cwd).approvalPolicy,
       };
       if (options.model !== undefined) params['model'] = options.model;
       const result = options.fresh === true
         ? await this.transport.request('thread/start', params)
         : await this.transport.request('thread/resume', { ...params, threadId: options.sessionId });
       this.threadId = stringAt(result, 'thread', 'id') ?? stringAt(result, 'threadId') ?? options.sessionId;
+      if (record(record(result)['thread'])['tokenUsage'] !== undefined) {
+        this.contextUsage = codexContextUsage(record(record(result)['thread'])['tokenUsage']);
+        this.events.onContextUsage?.(this.contextUsage);
+      }
       // A fresh thread's authoritative id did not exist until the response.
       // Let attach() re-key its maps before any status callback addresses it.
       if (options.fresh === true) this.statusValue = 'idle';
@@ -136,16 +186,15 @@ export class CodexRunner implements Runner {
 
   send(text: string, attachments?: readonly UserContentBlock[]): void {
     if (this.transport === undefined || this.threadId === undefined) throw new Error('runner not started');
-    if (attachments !== undefined && attachments.length > 0) {
-      throw new Error('Codex MVP does not yet support attachments');
-    }
     const params: Record<string, unknown> = {
       threadId: this.threadId,
-      input: [{ type: 'text', text, text_elements: [] }],
+      input: codexUserInput(text, attachments),
     };
     if (this.cwd !== undefined) params['cwd'] = this.cwd;
     if (this.model !== undefined) params['model'] = this.model;
-    params['approvalPolicy'] = approvalPolicy(this.permissionMode);
+    const policies = codexPermissionPolicies(this.permissionMode, this.cwd);
+    params['approvalPolicy'] = policies.approvalPolicy;
+    params['sandboxPolicy'] = policies.sandboxPolicy;
     this.lastErrorHttpStatus = undefined;
     this.setStatus('running');
     void this.transport.request('turn/start', params).then(
@@ -198,6 +247,8 @@ export class CodexRunner implements Runner {
     });
   }
 
+  tasks(): TaskSummary[] { return this.trackedTasks; }
+
   async getContextUsage(): Promise<RunnerContextUsage> {
     return this.contextUsage;
   }
@@ -206,7 +257,7 @@ export class CodexRunner implements Runner {
     const pending = this.approvals.get(requestId);
     if (pending === undefined || this.transport === undefined) return false;
     this.approvals.delete(requestId);
-    this.transport.respond(pending.rpcId, { decision: decision.behavior === 'allow' ? 'accept' : 'decline' });
+    this.transport.respond(pending.rpcId, permissionResponse(pending, decision));
     this.events.onPermissionResolved(requestId);
     if (this.statusValue === 'needs-input' && this.approvals.size === 0) this.setStatus('running');
     return true;
@@ -214,7 +265,7 @@ export class CodexRunner implements Runner {
 
   async stop(): Promise<void> {
     for (const [requestId, pending] of this.approvals) {
-      this.transport?.respond(pending.rpcId, { decision: 'decline' });
+      this.transport?.respond(pending.rpcId, permissionResponse(pending, { behavior: 'deny' }));
       this.events.onPermissionResolved(requestId);
     }
     this.approvals.clear();
@@ -230,30 +281,82 @@ export class CodexRunner implements Runner {
   }
 
   private onRequest(request: CodexServerRequest): void {
-    if (request.method !== 'item/commandExecution/requestApproval' &&
-        request.method !== 'item/fileChange/requestApproval') {
-      this.transport?.respondError(request.id, -32601, `unsupported server request: ${request.method}`);
-      return;
+    const requestThreadId = stringAt(request.params, 'threadId');
+    if (requestThreadId !== undefined && this.threadId !== undefined && requestThreadId !== this.threadId) return;
+    switch (request.method) {
+      case 'item/commandExecution/requestApproval':
+      case 'item/fileChange/requestApproval':
+      case 'item/permissions/requestApproval':
+      case 'item/tool/requestUserInput':
+      case 'mcpServer/elicitation/request':
+      case 'applyPatchApproval':
+      case 'execCommandApproval': {
+        const requestId = randomUUID();
+        this.approvals.set(requestId, { rpcId: request.id, method: request.method, params: request.params });
+        this.setStatus('needs-input');
+        const toolName = request.method === 'item/tool/requestUserInput' ? 'AskUserQuestion'
+          : request.method === 'item/commandExecution/requestApproval' ? 'commandExecution'
+          : request.method === 'item/fileChange/requestApproval' ? 'fileChange' : request.method;
+        const input = request.method === 'item/tool/requestUserInput'
+          ? { ...record(request.params), questions: (Array.isArray(record(request.params)['questions'])
+            ? record(request.params)['questions'] as unknown[] : []).map((raw) => ({
+              ...record(raw), options: Array.isArray(record(raw)['options']) ? record(raw)['options'] : [], multiSelect: false,
+            })) } : request.params ?? {};
+        this.events.onPermissionRequest({ requestId, toolName, input });
+        return;
+      }
+      case 'item/tool/call':
+        this.transport?.respond(request.id, { success: false, contentItems: [
+          { type: 'inputText', text: 'This client has no registered dynamic tool executor.' },
+        ] });
+        return;
+      case 'currentTime/read':
+        this.transport?.respond(request.id, { currentTimeAt: Math.floor(Date.now() / 1000) });
+        return;
+      case 'account/chatgptAuthTokens/refresh':
+        this.transport?.respondError(request.id, -32000, 'This client cannot refresh externally managed ChatGPT tokens; sign in with Codex.');
+        return;
+      case 'attestation/generate':
+        this.transport?.respondError(request.id, -32000, 'Client attestation is unavailable.');
+        return;
+      default:
+        // Future capabilities fail closed without pretending to implement them.
+        this.transport?.respondError(request.id, -32000, `Client safely declined unsupported server request: ${request.method}`);
     }
-    const requestId = randomUUID();
-    this.approvals.set(requestId, { rpcId: request.id });
-    this.setStatus('needs-input');
-    this.events.onPermissionRequest({
-      requestId,
-      toolName: request.method.includes('commandExecution') ? 'commandExecution' : 'fileChange',
-      input: request.params ?? {},
-    });
   }
 
   private onNotification(notification: CodexNotification): void {
     const params = notification.params;
+    const notifiedThreadId = stringAt(params, 'threadId') ?? stringAt(params, 'thread', 'id');
+    if (notifiedThreadId !== undefined && this.threadId !== undefined && notifiedThreadId !== this.threadId) return;
     switch (notification.method) {
+      case 'serverRequest/resolved': {
+        const rpcId = record(params)['requestId'];
+        for (const [requestId, pending] of this.approvals) if (pending.rpcId === rpcId) {
+          this.approvals.delete(requestId); this.events.onPermissionResolved(requestId);
+        }
+        if (this.statusValue === 'needs-input' && this.approvals.size === 0) this.setStatus('running');
+        break;
+      }
+      case 'item/started':
+      case 'item/completed': {
+        const tasks = this.taskTracker.update(record(params)['item']);
+        if (tasks !== undefined) { this.trackedTasks = tasks; this.events.onTasksChanged?.(tasks); }
+        break;
+      }
       case 'turn/started':
         this.turnId = stringAt(params, 'turn', 'id') ?? stringAt(params, 'turnId');
         this.setStatus('running');
         if (this.interruptRequested) void this.interrupt();
         break;
       case 'turn/completed': {
+        const completedId = stringAt(params, 'turn', 'id');
+        if (completedId !== undefined && this.turnId !== undefined && completedId !== this.turnId) return;
+        for (const [requestId, pending] of this.approvals) {
+          this.transport?.respond(pending.rpcId, permissionResponse(pending, { behavior: 'deny' }));
+          this.events.onPermissionResolved(requestId);
+        }
+        this.approvals.clear();
         const turnStatus = stringAt(params, 'turn', 'status');
         this.turnId = undefined;
         this.interruptRequested = false;
@@ -304,13 +407,14 @@ export class CodexRunner implements Runner {
           'httpStatusCode',
         );
         if (status !== undefined) this.lastErrorHttpStatus = status;
+        if (record(params)['willRetry'] === false) {
+          this.setStatus('error', stringAt(params, 'error', 'message') ?? 'Codex error',
+            { ...(status === undefined ? {} : { httpStatus: status }) });
+        }
         break;
       }
       case 'thread/tokenUsage/updated': {
-        const usedTokens = numberAt(params, 'tokenUsage', 'total', 'totalTokens') ??
-          numberAt(params, 'tokenUsage', 'totalTokens') ?? 0;
-        const maxTokens = numberAt(params, 'tokenUsage', 'modelContextWindow');
-        this.contextUsage = { usedTokens, ...(maxTokens === undefined ? {} : { maxTokens }) };
+        this.contextUsage = codexContextUsage(record(params)['tokenUsage']);
         this.events.onContextUsage?.(this.contextUsage);
         break;
       }

@@ -187,7 +187,7 @@ describe('CodexRunner', () => {
     child.send({ method: 'turn/completed', params: { turn: { id: 'turn-1' } } });
     await tick();
     expect(deltas).toEqual([['text', 'answer'], ['thinking', 'thought']]);
-    expect(contexts).toEqual([{ usedTokens: 123, maxTokens: 400_000 }]);
+    expect(contexts).toMatchObject([{ usedTokens: 123, maxTokens: 400_000, total: { totalTokens: 123 }, last: { totalTokens: 123 } }]);
     expect(statuses).toContain('running');
     expect(runner.status).toBe('idle');
 
@@ -212,6 +212,60 @@ describe('CodexRunner', () => {
     expect(permissions).toHaveLength(1);
     expect(runner.respondPermission(permissions[0]!.requestId, { behavior: 'allow' })).toBe(true);
     expect(child.messages.at(-1)).toEqual({ id: 'approval-7', result: { decision: 'accept' } });
+  });
+
+  it('bridges Codex question IDs and permission grants through existing permission UI', async () => {
+    const { runner, child, permissions } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    child.send({ id: 'question', method: 'item/tool/requestUserInput', params: { threadId: 'old-thread', questions: [
+      { id: 'choice', question: 'Choose?', header: 'Choice', options: null },
+    ] } });
+    expect(permissions[0]).toMatchObject({ toolName: 'AskUserQuestion', input: { questions: [{ options: [] }] } });
+    runner.respondPermission(permissions[0]!.requestId, { behavior: 'allow', updatedInput: { answers: { 'Choose?': 'yes' } } });
+    expect(child.messages.at(-1)).toEqual({ id: 'question', result: { answers: { choice: { answers: ['yes'] } } } });
+    child.send({ id: 'grant', method: 'item/permissions/requestApproval', params: { permissions: { network: { enabled: true } } } });
+    runner.respondPermission(permissions[1]!.requestId, { behavior: 'deny' });
+    expect(child.messages.at(-1)).toEqual({ id: 'grant', result: { permissions: {}, scope: 'turn' } });
+  });
+
+  it.each(['item/commandExecution/requestApproval', 'item/fileChange/requestApproval',
+    'item/permissions/requestApproval', 'item/tool/requestUserInput', 'mcpServer/elicitation/request',
+    'item/tool/call', 'account/chatgptAuthTokens/refresh', 'attestation/generate', 'currentTime/read',
+    'applyPatchApproval', 'execCommandApproval', 'future/request'])('resolves %s safely, including on shutdown', async method => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    child.send({ id: 'server-request', method, params: { threadId: 'old-thread' } });
+    await runner.stop();
+    const response = child.messages.find(message => message['id'] === 'server-request');
+    expect(response).toBeDefined();
+    expect((response?.['error'] as {code?: number} | undefined)?.code).not.toBe(-32601);
+  });
+
+  it('filters foreign notifications while a fresh thread is starting', async () => {
+    const { runner, child, deltas, permissions, contexts } = setup();
+    const started = runner.start({ sessionId: 'placeholder', cwd: '/work', fresh: true });
+    child.send({ method: 'item/agentMessage/delta', params: { threadId: 'foreign', delta: 'wrong' } });
+    child.send({ method: 'thread/tokenUsage/updated', params: { threadId: 'foreign', tokenUsage: { totalTokens: 999 } } });
+    child.send({ id: 'foreign-permission', method: 'item/fileChange/requestApproval', params: { threadId: 'foreign' } });
+    await started;
+    expect(deltas).toEqual([]);
+    expect(contexts).toEqual([]);
+    expect(permissions).toEqual([]);
+    await runner.stop();
+  });
+
+  it('ignores unrelated threads and stale completed turns', async () => {
+    const { runner, child, deltas, permissions } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    runner.send('hello');
+    await tick();
+    child.send({ method: 'item/agentMessage/delta', params: { threadId: 'other', delta: 'wrong' } });
+    child.send({ id: 'wrong', method: 'item/fileChange/requestApproval', params: { threadId: 'other' } });
+    child.send({ method: 'turn/completed', params: { threadId: 'old-thread', turn: { id: 'older-turn' } } });
+    expect(deltas).toEqual([]);
+    expect(permissions).toEqual([]);
+    expect(runner.status).toBe('running');
+    await runner.stop();
   });
 
   it('closes the app-server when startup fails', async () => {

@@ -1,4 +1,14 @@
 import type { ChatItem, ToolResultView } from '@vsagent/protocol';
+import type { ThreadItem } from './generated/codex/v2/ThreadItem.js';
+
+// Compile-time coverage check when the vendored protocol grows.
+export const codexItemTypes = {
+  userMessage: true, hookPrompt: true, agentMessage: true, functionCallOutput: true,
+  plan: true, reasoning: true, commandExecution: true, fileChange: true, mcpToolCall: true,
+  dynamicToolCall: true, collabAgentToolCall: true, subAgentActivity: true, webSearch: true,
+  imageView: true, sleep: true, imageGeneration: true, enteredReviewMode: true,
+  exitedReviewMode: true, contextCompaction: true,
+} satisfies Record<ThreadItem['type'], true>;
 
 type JsonObject = Record<string, unknown>;
 
@@ -102,7 +112,7 @@ export function codexItemToChatItem(
   if (type === 'fileChange') {
     return {
       kind: 'tool', id, name: 'fileChange', input: { changes: item.changes ?? [] },
-      status: status(item.status), ...timed,
+      status: status(item.status), ...(typeof item.aggregatedOutput === 'string' ? { result: { text: item.aggregatedOutput } } : {}), ...timed,
     };
   }
 
@@ -117,6 +127,31 @@ export function codexItemToChatItem(
       kind: 'tool', id, name: `${server}.${tool}`, input: item.arguments,
       status: toolStatus, ...(result ? { result } : {}), ...timed,
     };
+  }
+
+  if (type === 'dynamicToolCall' || type === 'collabAgentToolCall' || type === 'functionCallOutput') {
+    const toolStatus = item.success === false ? 'error' : status(item.status);
+    const result = resultText(item.output ?? item.contentItems ?? item.agentsStates);
+    if (result && toolStatus === 'error') result.isError = true;
+    return { kind: 'tool', id, name: string(item.tool) ?? string(item.name) ?? type,
+      input: item.arguments ?? { prompt: item.prompt, receiverThreadIds: item.receiverThreadIds },
+      status: toolStatus, ...(result ? { result } : {}), ...timed };
+  }
+  if (type === 'webSearch' || type === 'imageView' || type === 'imageGeneration' || type === 'sleep') {
+    const result = resultText(item.failure ?? item.results ?? item.result);
+    return { kind: 'tool', id, name: type, input: type === 'webSearch'
+      ? { query: item.query, action: item.action } : type === 'imageView' ? { path: item.path }
+      : type === 'sleep' ? { durationMs: item.durationMs } : { prompt: item.revisedPrompt, savedPath: item.savedPath },
+      status: item.failure ? 'error' : status(item.status), ...(result ? { result } : {}), ...timed };
+  }
+  if (type === 'enteredReviewMode' || type === 'exitedReviewMode') {
+    return { kind: 'system', id, subtype: type, text: string(item.review) ?? '', ...timed };
+  }
+  if (type === 'contextCompaction') {
+    return { kind: 'system', id, subtype: 'contextCompaction', text: 'Conversation context compacted', ...timed };
+  }
+  if (type === 'hookPrompt' || type === 'subAgentActivity') {
+    return { kind: 'system', id, subtype: type, text: json(type === 'hookPrompt' ? item.fragments : item), ...timed };
   }
 
   return {
