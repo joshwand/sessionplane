@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '@vsagent/protocol';
 
+import { CodexAppServerTransport, CodexRpcError } from '../src/runners/codex-app-server.js';
 import { CodexFeed, type CodexFeedEvents } from '../src/codex-feed.js';
 import type { CodexCatalog } from '../src/codex-catalog.js';
 import type {
@@ -37,6 +38,8 @@ class FakeCodexRunner implements Runner {
     if (options.fresh === true) return 'codex-thread-1';
     this.events.onStatus('idle');
   }
+
+  emitStatus(status: RunnerStatus): void { this.status = status; this.events.onStatus(status); }
 
   emitDelta(text: string): void { this.events.onDelta('text', text); }
 
@@ -168,6 +171,22 @@ describe('Codex RPC integration', () => {
     expect(listed).toEqual(expect.arrayContaining([
       expect.objectContaining({ sessionId: session.sessionId, provider: 'codex' }),
     ]));
+
+    // Catalog metadata already exists and removes the created placeholder.
+    // The first subscription must still know that no user turn has persisted.
+    const connectMock = vi.spyOn(CodexAppServerTransport.prototype, 'connect').mockResolvedValue();
+    const closeMock = vi.spyOn(CodexAppServerTransport.prototype, 'close').mockImplementation(() => {});
+    const requestMock = vi.spyOn(CodexAppServerTransport.prototype, 'request').mockImplementation(async (method, rawParams) => {
+      const params = rawParams as Record<string, unknown>;
+      if (method === 'thread/read' && params['includeTurns'] === false) return { thread: { id: session.sessionId, turns: [] } };
+      throw new CodexRpcError(-32601, 'list_turns is not supported yet');
+    });
+    expect(await client.call('sessions.subscribe', { sessionId: session.sessionId })).toMatchObject({ items: [] });
+    await client.call('sessions.unsubscribe', { sessionId: session.sessionId });
+    codexRunners[0]!.emitStatus('running');
+    codexRunners[0]!.emitStatus('idle');
+    await expect(client.call('sessions.subscribe', { sessionId: session.sessionId })).rejects.toThrow('list_turns');
+    connectMock.mockRestore(); closeMock.mockRestore(); requestMock.mockRestore();
 
     codexRunners[0]!.exit();
     await client.call('sessions.resume', { sessionId: session.sessionId });

@@ -44,7 +44,7 @@ export class CodexFeed {
   private disposed = false;
   private revision = 0;
   private earlierCursor: string | undefined;
-  private readonly allowUnpersistedThread: boolean;
+  private allowUnpersistedThread: boolean;
   private readonly rawItems = new Map<string, Record<string, unknown>>();
 
   constructor(readonly sessionId: string, options: CodexFeedOptions = {}) {
@@ -220,6 +220,7 @@ export class CodexFeed {
     if (notifiedThreadId !== undefined && notifiedThreadId !== this.sessionId) return;
     const method = notification.method;
     const raw = object(params['item']);
+    if (method === 'turn/completed' || (method === 'item/started' && raw['type'] === 'userMessage')) this.allowUnpersistedThread = false;
     if ((method === 'item/started' || method === 'item/completed') && typeof raw['id'] === 'string') {
       this.upsert(raw);
       return;

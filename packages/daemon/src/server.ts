@@ -356,6 +356,8 @@ export class DaemonServer {
    * the fallback must also launch fresh rather than trying to resume a
    * session id the new provider has never heard of.
    */
+  /** Fresh Codex identity survives catalog metadata appearing before its first rollout. */
+  private readonly freshCodexThreads = new Set<string>();
   private readonly runnerFresh = new Map<string, boolean>();
   /**
    * Bumped by attach() every time it starts a runner for a session id, so a
@@ -729,6 +731,7 @@ export class DaemonServer {
     const suppressed: string[] = [];
     for (const sessionId of sessionIds) {
       this.created.delete(sessionId);
+      this.freshCodexThreads.delete(sessionId);
       if (this.runners.has(sessionId)) {
         suppressed.push(sessionId);
         continue;
@@ -1558,6 +1561,7 @@ export class DaemonServer {
           allowUnpersistedThread: this.created.has(sessionId) && this.runners.has(sessionId),
           transportFactory: (onNotification) => this.codexPool.lease({ onNotification }),
           ...(tail === undefined ? {} : { initialPageSize: tail }),
+          allowUnpersistedThread: this.freshCodexThreads.has(sessionId),
         })
         : new SessionFeed(session.transcriptPath);
       this.feeds.set(sessionId, feed);
@@ -2303,6 +2307,7 @@ export class DaemonServer {
       if (resolvedProfile !== undefined) start.profile = resolvedProfile;
       this.applyProfileChain(temporaryId, fallbackChain);
       const sessionId = await this.attach(temporaryId, start, 'codex');
+      this.freshCodexThreads.add(sessionId);
       const session: Session = {
         sessionId,
         provider: 'codex',
@@ -2763,6 +2768,10 @@ export class DaemonServer {
         // loop threw); the runner is as gone as on 'exited', so detach it and
         // drop its overlay while still broadcasting the error status below.
         const previous = this.runnerStatusSince.get(activeSessionId);
+        if (provider === 'codex' && (previous?.status === 'running' || previous?.status === 'needs-input') &&
+            (status === 'idle' || status === 'error' || status === 'exited')) {
+          this.freshCodexThreads.delete(activeSessionId);
+        }
         // A turn that finished (running -> idle) has nothing left to replay:
         // clearing the buffer here is what stops a LATER, unrelated quota
         // error — one arriving with no fresh sessions.send behind it, e.g. on
@@ -3316,6 +3325,7 @@ export class DaemonServer {
     this.profileHistoryEntries.clear();
     this.bufferedTurns.clear();
     this.runnerFresh.clear();
+    this.freshCodexThreads.clear();
     this.runnerEpoch.clear();
     this.liveSubagentModel.clear();
     this.pendingSendsDuringSwitch.clear();
