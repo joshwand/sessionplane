@@ -144,7 +144,11 @@ export function codexItemToChatItem(
       if (typeof change?.path !== 'string') return [];
       const diff = string(change.diff) ?? '';
       const structuredPatch = diffHunks(diff);
+      const kind = object(change.kind);
+      const changeKind: 'add' | 'delete' | 'update' | undefined = kind?.type === 'add' || kind?.type === 'delete' || kind?.type === 'update' ? kind.type : undefined;
+      const moved = string(kind?.move_path);
       return [{ filePath: string(object(change.kind)?.move_path) ?? change.path, structuredPatch,
+        ...(changeKind ? { changeKind } : {}), ...(moved ? { previousPath: change.path } : {}),
         ...(structuredPatch.length === 0 && diff ? { diffText: diff } : {}) }];
     });
     return {

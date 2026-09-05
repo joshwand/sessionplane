@@ -9,8 +9,8 @@ it('maps multi-file patches, rename targets, and non-unified patch fallback', ()
     { path: '/repo/a', kind: { type: 'update', move_path: '/repo/b' }, diff: '--- a\n+++ b\n@@ -1 +1,2 @@\n-old\n+new\n+extra\n' },
     { path: '/repo/c', kind: { type: 'add' }, diff: 'plain new file\n' },
   ] })).toMatchObject({ kind: 'tool', status: 'ok', files: [
-    { filePath: '/repo/b', structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: ['-old', '+new', '+extra'] }] },
-    { filePath: '/repo/c', structuredPatch: [], diffText: 'plain new file\n' },
+    { filePath: '/repo/b', previousPath: '/repo/a', changeKind: 'update', structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: ['-old', '+new', '+extra'] }] },
+    { filePath: '/repo/c', changeKind: 'add', structuredPatch: [], diffText: 'plain new file\n' },
   ] });
 });
 

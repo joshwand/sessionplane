@@ -526,6 +526,40 @@ pre.stderr { color: var(--va-error); }
 
 .diff-hunk-count { color: var(--va-text-muted); }
 
+/* Shared file-edit rows (mock 13a): file header is the only disclosure. */
+.edit-group { display: grid; gap: 8px; padding: 8px 0; }
+.edit-group > .diff-card { margin: 0; max-width: none; }
+.diff-card.diff-fold { padding: 0; overflow: hidden; border-radius: 8px; }
+.diff-card > .edit-header {
+  display: flex; align-items: center; gap: 10px; min-height: 42px;
+  padding: 4px 14px; margin: 0; list-style: none; cursor: pointer;
+  font: var(--va-font-mono-row); color: var(--va-text-strong); background: var(--va-surface-raised);
+}
+.edit-header::-webkit-details-marker { display: none; }
+.edit-chevron { flex: 0 0 12px; color: var(--va-text-muted); }
+.diff-card[open] > .edit-header .edit-chevron { transform: rotate(90deg); }
+.edit-path { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; direction: rtl; text-align: left; font-family: var(--vscode-editor-font-family, monospace); }
+.edit-path.pathless { font-style: italic; color: var(--va-text-muted); }
+.edit-delete .edit-path { text-decoration: line-through; color: var(--va-text-muted); }
+.edit-header .diff-stat, .edit-header .diff-hunk-count, .edit-header a, .edit-kind, .edit-details { flex: 0 0 auto; white-space: nowrap; }
+.edit-header .diff-stat { margin: 0; }
+.edit-header a { text-decoration: none; font-size: 12px; color: var(--vscode-textLink-foreground); }
+.edit-header a:hover { text-decoration: underline; }
+.edit-kind { border: 1px solid var(--vscode-panel-border); border-radius: 3px; padding: 0 5px; color: var(--va-text-muted); font-size: 12px; }
+.edit-body { border-top: 1px solid var(--vscode-panel-border); }
+.edit-body > p, .edit-body > pre:not(.diff) { margin: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.edit-body .diff { padding: 8px 0; margin: 0; border: 0; border-radius: 0; }
+.edit-body .line, .edit-body .hunk-header { padding-left: 16px; padding-right: 16px; }
+.edit-error { border-color: var(--vscode-inputValidation-errorBorder, #804444); }
+.edit-error > .edit-header, .edit-error-detail { color: var(--vscode-errorForeground, #e0a0a0); }
+.edit-error[open] > .edit-header .edit-chevron { transform: none; }
+.edit-failure { flex: 1 1 45%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 480px) {
+  .edit-header { gap: 6px; }
+  .edit-header .diff-hunk-count { display: none; }
+}
+
 .summary-badge {
   flex: none;
   font-size: 0.9em;

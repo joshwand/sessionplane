@@ -46,7 +46,7 @@ import { Markdown } from './markdown.js';
 import { MessageQueue } from './MessageQueue.js';
 import { SessionHeader, editedPaths } from './SessionHeader.js';
 import { SessionSearch } from './SessionSearch.js';
-import { SessionProvider } from './provider.js';
+import { SessionProvider, SessionRoot } from './provider.js';
 import { SettingsPanel } from './SettingsPanel.js';
 import { type PermissionRequestState } from './permissions.js';
 import {
@@ -863,6 +863,7 @@ export function App(): JSX.Element {
 
   return (
     <SessionProvider value={session?.provider}>
+    <SessionRoot value={session?.project.rootPath}>
     <div className="app">
       <header className="header">
         <span
@@ -1087,7 +1088,7 @@ export function App(): JSX.Element {
         />
       </div>
     </div>
-    </SessionProvider>
+    </SessionRoot></SessionProvider>
   );
 }
 

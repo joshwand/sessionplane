@@ -615,11 +615,13 @@ function resultView(
       result.persistedOutputPath = rich.persistedOutputPath;
     }
     const file: ToolFileView = {};
+    if (rich.type === 'create') file.changeKind = 'add';
     if (typeof rich.filePath === 'string') file.filePath = rich.filePath;
     if (Array.isArray(rich.structuredPatch)) {
       file.structuredPatch = rich.structuredPatch.filter(isDiffHunk);
     }
     if (file.filePath !== undefined || (file.structuredPatch?.length ?? 0) > 0) {
+      if (isError) result.text = truncate(renderResultContent(block.content));
       if (result.stdout === undefined && result.stderr === undefined) {
         // File tools: the patch is the payload; no need for raw text too.
         return { result, isError, file };

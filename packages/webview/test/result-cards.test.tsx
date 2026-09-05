@@ -33,14 +33,13 @@ describe('diff card', () => {
     expect(hunkCountText([hunks[0]!])).toBe('1 hunk');
   });
 
-  it('opens the hunks by default, under a summary carrying the stat', () => {
-    // Before D12 the hunks appeared as soon as the tool row was opened; the
-    // card must not have pushed them behind a second fold.
+  it('starts collapsed with counts and opens hunks without an outer tool fold', () => {
     const { container } = render(
       <DiffCard filePath="/x/y.ts" hunks={hunks} toolUseId="toolu_1" timestamp={undefined} />,
     );
     const fold = container.querySelector<HTMLDetailsElement>('details.diff-fold');
-    expect(fold?.open).toBe(true);
+    expect(fold?.open).toBe(false);
+    expect(container.querySelectorAll('details')).toHaveLength(1);
     expect(container.querySelector('.diff-stat')?.textContent).toBe('+2 −2');
     expect(container.querySelector('.diff-hunk-count')?.textContent).toBe('2 hunks');
   });

@@ -27,7 +27,8 @@ import {
 } from './delegation.js';
 import { chainStatus, openTodoIds, summarizeItems, type ToolItem } from './folds.js';
 import { PlanCard } from './PlanCard.js';
-import { firstLine, toolArgument, toolFiles, toolLabel, truncateMiddle, SUMMARY_ARG_MAX } from './toolText.js';
+import { firstLine, isFileEdit, toolArgument, toolFiles, toolLabel, truncateMiddle, SUMMARY_ARG_MAX } from './toolText.js';
+import { EditCards } from './EditCards.js';
 import {
   DiffCard,
   TestResultCard,
@@ -154,7 +155,7 @@ export function ChatItemView({
     case 'todo':
       return <TodoView item={item} />;
     case 'tool':
-      return <ToolView item={item} />;
+      return isFileEdit(item) ? <EditCards item={item} /> : <ToolView item={item} />;
     case 'subagent':
       return <SubagentView item={item} />;
     case 'compaction':
