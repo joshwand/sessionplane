@@ -62,4 +62,43 @@ describe('CodexConnectionPool', () => {
     expect(children).toHaveLength(2);
     pool.close();
   });
+  it('keeps an existing feed subscribed after crash and retires the failed runner', async () => {
+    const {pool, children} = setup();
+    const seen: string[] = [];
+    let staleNotifications = 0;
+    let exits = 0;
+    const feed = pool.lease({onNotification: ({method}) => seen.push(method)});
+    const crashed = pool.lease({onRequest: () => {}, onNotification: () => staleNotifications++, onExit: () => exits++});
+    await feed.connect(); await crashed.connect();
+    await crashed.request('thread/resume', {threadId:'a'});
+    children[0]!.options.onExit!(new Error('crash'));
+    expect(exits).toBe(1);
+    await expect(crashed.request('turn/start', {threadId:'a'})).rejects.toThrow('no longer active');
+    const resumed = pool.lease({onRequest: () => {}});
+    await resumed.connect();
+    await resumed.request('thread/resume', {threadId:'a'});
+    children[1]!.options.onNotification!({method:'item/started',params:{threadId:'a'}});
+    expect(seen).toEqual(['item/started']);
+    expect(staleNotifications).toBe(0);
+    crashed.respond(1, {decision:'accept'});
+    expect(children[1]!.responses).toEqual([]);
+    // A late event from the old child cannot reach the retained listeners.
+    children[0]!.options.onNotification!({method:'item/completed',params:{threadId:'a'}});
+    expect(seen).toEqual(['item/started']);
+    pool.close();
+  });
+  it('reconnects an existing read lease without restarting profile-owned runners', async () => {
+    const {pool, children} = setup();
+    const feed = pool.lease({onNotification: () => {}});
+    const profile = pool.lease({env:{API_KEY:'isolated'},onRequest:()=>{}});
+    await feed.connect(); await profile.connect();
+    children[0]!.options.onExit!(new Error('crash'));
+    await expect(feed.request('thread/read',{threadId:'a'})).resolves.toMatchObject({thread:{id:'a'}});
+    expect(children).toHaveLength(3);
+    expect(children[1]!.connects).toBe(1);
+    expect(children[1]!.closes).toBe(0);
+    pool.close();
+    await expect(feed.request('thread/read',{threadId:'a'})).rejects.toThrow('pool is closed');
+  });
+
 });
