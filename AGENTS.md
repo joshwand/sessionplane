@@ -24,6 +24,20 @@ cp -rf source dest          # NOT: cp -r source dest
 - `apt-get` - use `-y` flag
 - `brew` - use `HOMEBREW_NO_AUTO_UPDATE=1` env var
 
+## Integrating worktree branches
+
+Merge completed worktree branches into `main` by default. Preserve commit ancestry
+so Git can recognize integrated branches and the graph reflects completed work.
+Do not routinely cherry-pick or squash completed branches.
+
+Reserve cherry-picking for cases where only specific commits belong in `main`
+(for example, a branch also contains unrelated or unfinished work). Explain the
+exception and record the source and integrated commit IDs in the task notes when
+working on a backlog task.
+
+After verifying integration, remove completed worktrees and local branches once
+they have no uncommitted or unintegrated work and no agent is still using them.
+
 ## Logging work on a backlog task
 
 Claiming a task by assignment is not enough. Any agent that touches a task also
