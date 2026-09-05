@@ -1,7 +1,7 @@
 // JSON-RPC 2.0 surface between clients (VS Code extension, future web) and the daemon.
 // Requests flow client -> daemon; notifications flow daemon -> client (see events.ts).
 
-import type { Attachment, TurnTokenEstimate } from './attachments.js';
+import type { Attachment, CodexNativeInput, TurnTokenEstimate } from './attachments.js';
 import type { ProviderProfile } from './providers.js';
 import type {
   AgentProvider,
@@ -178,7 +178,7 @@ export interface RpcRequestMap {
    * API response or transcript record attributes tokens to a single block.
    */
   'sessions.send': {
-    params: { sessionId: string; text: string; attachments?: Attachment[] };
+    params: { sessionId: string; text: string; attachments?: Attachment[]; nativeInputs?: CodexNativeInput[] };
     result: { ok: true; attachedTokens?: TurnTokenEstimate };
   };
   'sessions.interrupt': { params: { sessionId: string }; result: { ok: true } };
@@ -257,10 +257,16 @@ export interface RpcRequestMap {
    * survive a daemon restart. Values are read from disk at call time — a
    * running turn may have loaded older values.
    */
+  'sessions.permissionProfiles': {
+    params: { sessionId: string; cursor?: string };
+    result: { data: { id: string; description: string | null; allowed: boolean }[]; nextCursor: string | null };
+  };
   'sessions.settings': {
     params: { sessionId: string };
     result: {
       cwd: string;
+      applicable?: boolean;
+      reason?: string;
       entries: {
         key: string;
         value: unknown;
@@ -392,6 +398,7 @@ export interface RpcRequestMap {
     result: {
       /** Sorted by score, highest first. */
       hits: SearchHit[];
+      warnings?: string[];
       stats: { filesScanned: number; filesTotal: number; elapsedMs: number; truncated: boolean };
     };
   };

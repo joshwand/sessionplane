@@ -27,9 +27,20 @@ export type SessionLiveness =
   | 'observed' // a process outside our daemon is running it
   | 'cold'; // no live process
 
+export interface TokenUsageBreakdown {
+  totalTokens: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteInputTokens: number;
+  outputTokens: number;
+  reasoningOutputTokens: number;
+}
+
 export interface ContextUsage {
   usedTokens: number;
   maxTokens?: number;
+  total?: TokenUsageBreakdown;
+  last?: TokenUsageBreakdown;
 }
 
 /**
@@ -801,6 +812,7 @@ export const FILE_SEARCH_LIMIT = 50;
  * so a client can navigate to the hit without a second lookup.
  */
 export interface SearchHit {
+  provider?: AgentProvider;
   sessionId: string;
   /** The session's real working directory, or '' when no record recorded one. */
   projectPath: string;

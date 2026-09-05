@@ -44,10 +44,7 @@ export interface ModelChoice {
 }
 
 /** Context-window occupancy for the attached session. */
-export interface RunnerContextUsage {
-  usedTokens: number;
-  maxTokens?: number;
-}
+export type RunnerContextUsage = import('@vsagent/protocol').ContextUsage;
 
 export interface RunnerEvents {
   /**

@@ -182,3 +182,8 @@ export function sumTokenEstimates(estimates: readonly AttachmentTokenEstimate[])
   }
   return { tokens, partial };
 }
+
+/** Codex-native references resolved on the daemon host. */
+export type CodexNativeInput =
+  | { type: 'localImage'; path: string }
+  | { type: 'mention' | 'skill'; name: string; path: string };

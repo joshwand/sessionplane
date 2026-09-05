@@ -72,6 +72,9 @@ import {
 import { buildActivity, type ActivityInput } from './activity.js';
 import { ColdTaskCache } from './cold-tasks.js';
 import { SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
+import { validateCodexNativeInputs } from './codex-session-features.js';
+import { loadCodexPage } from './codex-history.js';
+import { searchCodex, mergeProviderSearch } from './codex-search.js';
 import { CodexFeed } from './codex-feed.js';
 import { CodexCatalog } from './codex-catalog.js';
 import { listCommands } from './commands.js';
@@ -523,6 +526,11 @@ export class DaemonServer {
       // costs the search nothing in freshness.
       listSessions: () => this.sessions.listSessionsForSearch(),
     });
+    this.codexPool.subscribe(notification => {
+      if (notification.method !== 'thread/deleted' && notification.method !== 'thread/archived') return;
+      const params = notification.params as {threadId?: unknown} | undefined;
+      if (typeof params?.threadId === 'string') this.onCodexRemoved(params.threadId);
+    });
     this.token = token ?? randomBytes(32).toString('hex');
     this.observer = new Observer(
       env,
@@ -546,6 +554,22 @@ export class DaemonServer {
    * dispatch does not await handlers, so concurrent callers of either seam
    * could otherwise interleave their env mutations.
    */
+  private onCodexRemoved(sessionId: string): void {
+    // Retire the live owner before publishing removal; its exit callback is stale.
+    const runner = this.runners.get(sessionId);
+    this.runners.delete(sessionId);
+    this.runnerState.delete(sessionId);
+    this.feeds.get(sessionId)?.dispose();
+    this.feeds.delete(sessionId);
+    for (const connection of this.connections) {
+      connection.subscriptions.get(sessionId)?.();
+      connection.subscriptions.delete(sessionId);
+    }
+    this.sessions.invalidate();
+    this.publishRemoved([sessionId]);
+    void runner?.stop().catch(() => undefined);
+  }
+
   private async sdkFork(
     sessionId: string,
     forkOptions: { upToMessageId?: string },
@@ -1208,6 +1232,13 @@ export class DaemonServer {
         const p = params as RpcRequestMap['sessions.subscribe']['params'];
         return this.subscribe(connection, p.sessionId);
       }
+      case 'sessions.permissionProfiles': {
+        const p = params as RpcRequestMap['sessions.permissionProfiles']['params'];
+        const session = await this.findSessionAnywhere(p.sessionId);
+        if (!session) throw new RpcError(RpcErrorCodes.SessionNotFound, 'session not found');
+        if (session.provider !== 'codex') return {data: [], nextCursor: null};
+        return this.requestCodex('permissionProfile/list', p.cursor === undefined ? {} : {cursor: p.cursor});
+      }
       case 'sessions.loadEarlier': {
         const p = params as RpcRequestMap['sessions.loadEarlier']['params'];
         return this.loadEarlier(p);
@@ -1248,6 +1279,10 @@ export class DaemonServer {
             throw new RpcError(RpcErrorCodes.InvalidParams, 'attachments must be an array');
           }
           try {
+            const target = await this.findSessionAnywhere(p.sessionId);
+            if (target?.provider === 'codex' && p.attachments.some(a => a.kind === 'pdf' || a.kind === 'text')) {
+              throw new AttachmentError('Codex does not support PDF or text-file attachments');
+            }
             validated = validateAttachments(p.attachments);
           } catch (error) {
             if (error instanceof AttachmentError) {
@@ -1258,6 +1293,18 @@ export class DaemonServer {
           // An empty array is the same turn as no attachments at all, and
           // reports no estimate rather than an estimate of zero.
           if (validated.blocks.length === 0) validated = undefined;
+        }
+        if (p.nativeInputs !== undefined) {
+          const target = await this.findSessionAnywhere(p.sessionId);
+          if (target?.provider !== 'codex') throw new RpcError(RpcErrorCodes.InvalidParams, 'Native references require a Codex session');
+          try {
+            const blocks = validateCodexNativeInputs(p.nativeInputs);
+            if (blocks.length) {
+              validated ??= {blocks: [], estimate: {tokens: 0, partial: true}};
+              validated.blocks.push(...blocks);
+              validated.estimate.partial = true;
+            }
+          } catch (error) { throw new RpcError(RpcErrorCodes.InvalidParams, String(error)); }
         }
         const entry = {
           text: p.text,
@@ -1534,6 +1581,7 @@ export class DaemonServer {
     };
     // Tail-window snapshots leave everything before the window unloaded;
     // hand the client a paging cursor unless the window starts at byte 0.
+    if (feed instanceof CodexFeed && feed.snapshotEarlierCursor !== undefined) result.earlierCursor = feed.snapshotEarlierCursor;
     const startOffset = feed.snapshotStartOffset;
     if (startOffset !== undefined && startOffset > 0) {
       result.earlier = { cursor: String(startOffset) };
@@ -1555,7 +1603,10 @@ export class DaemonServer {
     }
     // Codex history is returned as one app-server snapshot in the MVP and
     // never advertises an earlier cursor, so clients should not reach this.
-    if (session.provider === 'codex') return { items: [] };
+    if (session.provider === 'codex') {
+      try { return await loadCodexPage((method, p) => this.requestCodex(method, p), params.sessionId, params.cursor, params.lines); }
+      catch (error) { if (error instanceof Error && error.message.startsWith('lines must')) throw new RpcError(RpcErrorCodes.InvalidParams, error.message); throw error; }
+    }
     const offset = Number(params.cursor);
     if (!Number.isInteger(offset) || offset < 0) {
       throw new RpcError(
@@ -2333,7 +2384,7 @@ export class DaemonServer {
       const state = this.runnerState.get(sessionId);
       if (state?.model !== undefined) overrides.model = state.model;
       if (state?.permissionMode !== undefined) overrides.permissionMode = state.permissionMode;
-      return { cwd: session.project.rootPath, entries: [], overrides };
+      return { cwd: session.project.rootPath, applicable: false, reason: 'Settings inspection applies to Claude sessions only.', entries: [], overrides };
     }
     const cwd = session.worktreePath ?? session.project.rootPath;
     const { entries } = await readEffectiveSettings(cwd, this.env.claudeDir);
@@ -2388,6 +2439,12 @@ export class DaemonServer {
    * exactly how much of the store the answer covers instead of implying it
    * covered all of it.
    */
+  private async requestCodex(method: string, params: unknown): Promise<unknown> {
+    const transport = this.codexPool.lease();
+    try { await transport.connect(); return await transport.request(method, params); }
+    finally { transport.close(); }
+  }
+
   private async searchTranscripts(
     connection: Connection,
     params: RpcRequestMap['sessions.search']['params'],
@@ -2396,7 +2453,14 @@ export class DaemonServer {
     const controller = new AbortController();
     connection.search = controller;
     try {
-      return await this.search.search(params, controller.signal);
+      const claude = await this.search.search(params, controller.signal);
+      try {
+        const codex = await searchCodex((method, p) => this.requestCodex(method, p), params, controller.signal);
+        return mergeProviderSearch(claude, codex, params.maxHits);
+      } catch (error) {
+        if (error instanceof SearchAbortedError) throw error;
+        return {...claude, stats: {...claude.stats, truncated: true}, warnings: [`Codex search unavailable: ${String(error)}`]};
+      }
     } catch (error) {
       if (error instanceof SearchAbortedError) {
         throw new RpcError(RpcErrorCodes.SearchSuperseded, error.message);

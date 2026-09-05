@@ -41,6 +41,7 @@ export class AttachmentError extends Error {}
  * so the runner boundary stays a plain JSON shape.
  */
 export type UserContentBlock =
+  | import('@vsagent/protocol').CodexNativeInput
   | { type: 'text'; text: string }
   | {
       type: 'image';
