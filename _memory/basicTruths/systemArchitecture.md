@@ -23,6 +23,8 @@ VS Code extension (thin client) ──WS JSON-RPC + bearer token──> daemon (
 
 **Diff viewing:** CC keeps full pre-edit file contents at `~/.claude/file-history/<sessionId>/<hash>@vN` where hash = first 16 hex chars of sha256 of the absolute file path (verified against real data). The daemon serves versions over `fileHistory.versions/read`; the extension's `vsagent-fh` TextDocumentContentProvider feeds `vscode.diff` (before = that edit's backup, after = next backup or the on-disk file).
 
+**Shared edit presentation:** Compatible Claude and Codex file edits use `EditCards` and the same `DiffCard`, with one directly expandable row per file (mock 13a). Provider adapters preserve operation and rename metadata in `ToolFileView`; session-root context supplies relative display paths. File edits stay out of generic tool-run folds. Keep provider differences in data and supported actions, not separate renderers: Claude backup diffs and Codex file navigation share the same card layout.
+
 **Key gotchas with reasons:**
 
 - The SDK suppresses its stream_event messages when `query()` runs inside a vitest worker; that is why `daemon/test/live.test.ts` spawns the built daemon as a subprocess. Do not move it in-process. Root cause never identified (SDK 0.3.226); characterize before upgrading if it matters.
