@@ -163,7 +163,7 @@ export class CodexRunner implements Runner {
       if (options.model !== undefined) params['model'] = options.model;
       const result = options.fresh === true
         ? await this.transport.request('thread/start', params)
-        : await this.transport.request('thread/resume', { ...params, threadId: options.sessionId });
+        : await this.transport.request('thread/resume', { ...params, threadId: options.sessionId, excludeTurns: true });
       this.threadId = stringAt(result, 'thread', 'id') ?? stringAt(result, 'threadId') ?? options.sessionId;
       if (record(record(result)['thread'])['tokenUsage'] !== undefined) {
         this.contextUsage = codexContextUsage(record(record(result)['thread'])['tokenUsage']);

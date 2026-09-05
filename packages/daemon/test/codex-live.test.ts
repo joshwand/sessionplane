@@ -157,10 +157,12 @@ live('real Codex through the production daemon', () => {
     }
     expect(history.some((item) => item.kind === 'assistant-text' && item.text.includes('CODEX-LIVE-FIRST'))).toBe(true);
     await call('sessions.resume', { sessionId });
+    expect(JSON.stringify(notifications)).not.toContain('Full-history hydration is deprecated');
     notifications.length = 0;
     await call('sessions.send', { sessionId, text: 'Reply exactly CODEX-LIVE-COLD-RESUME. Do not run tools.' });
     await until(() => notifications.some((n) => n.method === 'session.updated' && n.params.session?.status === 'idle'), 'cold resumed turn did not settle');
     const resumed = await call<{ items: ChatItem[] }>('sessions.subscribe', { sessionId });
+    expect(JSON.stringify(resumed.items)).not.toContain('Full-history hydration is deprecated');
     expect(resumed.items.some((item) => item.kind === 'assistant-text' && item.text.includes('CODEX-LIVE-COLD-RESUME'))).toBe(true);
 
     const search = await call<{ hits: { sessionId: string }[]; warnings?: string[] }>('sessions.search', { query: 'CODEX-LIVE-FIRST', scope: { sessionIds: [sessionId] } });

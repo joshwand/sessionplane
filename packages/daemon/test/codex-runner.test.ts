@@ -306,7 +306,8 @@ describe('CodexRunner', () => {
   it('resumes a thread, lists models, and bridges approval requests', async () => {
     const { runner, child, permissions } = setup();
     await runner.start({ sessionId: 'old-thread', cwd: '/work' });
-    expect(child.messages.some((message) => message['method'] === 'thread/resume')).toBe(true);
+    expect(child.messages.find((message) => message['method'] === 'thread/resume')?.['params'])
+      .toMatchObject({ threadId: 'old-thread', excludeTurns: true });
     await expect(runner.listModels()).resolves.toEqual([
       { value: 'gpt-5', displayName: 'GPT-5', description: 'A model' },
     ]);
