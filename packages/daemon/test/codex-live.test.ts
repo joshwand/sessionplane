@@ -72,11 +72,11 @@ live('real Codex through the production daemon', () => {
     for (const marker of ['CODEX-LIVE-FIRST', 'CODEX-LIVE-SECOND']) {
       notifications.length = 0;
       await call('sessions.send', { sessionId, text: `Reply with exactly ${marker}. Do not run tools.` });
-      await until(() => notifications.some((n) => n.method === 'chat.delta'), 'no streaming delta received');
+      await until(() => notifications.some((n) => n.method === 'chat.replace' && n.params.item?.kind === 'assistant-text' && n.params.item.text.length > 0), 'no incremental assistant replacement received');
       await until(() => notifications.some((n) => n.method === 'session.updated' && n.params.session?.sessionId === sessionId && n.params.session.status === 'idle'), 'turn did not settle');
       const snapshot = await call<{ items: ChatItem[]; session: Session }>('sessions.subscribe', { sessionId });
       expect(snapshot.items.some((item) => item.kind === 'assistant-text' && item.text.includes(marker))).toBe(true);
-      expect(snapshot.session.contextUsage?.inputTokens).toBeGreaterThan(0);
+      expect(snapshot.session.contextUsage?.total?.inputTokens).toBeGreaterThan(0);
       expect(snapshot.session.costUsd).toBeUndefined();
     }
     expect((await call<{ applicable?: boolean }>('sessions.settings', { sessionId })).applicable).toBe(false);
