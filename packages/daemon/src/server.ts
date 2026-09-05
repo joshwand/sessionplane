@@ -348,6 +348,8 @@ export class DaemonServer {
    */
   private readonly profileFallbackStore = new Map<string, PersistedProfileState>();
   private readonly profileFallbackStorePath: string;
+  /** Ordered persistence jobs, including fire-and-forget create/remove updates. */
+  private profileFallbackWrites: Promise<void> = Promise.resolve();
   /**
    * Whether the runner currently attached under a session id was started
    * with `fresh: true` (a `sessionId:` launch, not `resume:`). A quota
@@ -2058,12 +2060,14 @@ export class DaemonServer {
   /** Persist the current profileFallbackStore in full. Errors are logged, not thrown: a
    *  session's in-memory fallback state stays correct either way, and a failed write here
    *  should not fail the RPC or turn that triggered it. */
-  private async writeProfileFallbackStore(): Promise<void> {
-    try {
-      await saveProfileFallbackStore(this.profileFallbackStorePath, this.profileFallbackStore);
-    } catch (error) {
-      log('error', `failed to write ${this.profileFallbackStorePath}: ${String(error)}`);
-    }
+  private writeProfileFallbackStore(): Promise<void> {
+    const snapshot = new Map(this.profileFallbackStore);
+    this.profileFallbackWrites = this.profileFallbackWrites
+      .then(() => saveProfileFallbackStore(this.profileFallbackStorePath, snapshot))
+      .catch((error) => {
+        log('error', `failed to write ${this.profileFallbackStorePath}: ${String(error)}`);
+      });
+    return this.profileFallbackWrites;
   }
 
   /** Drop a session's persisted fallback record, in memory and on disk, if it has one. */
@@ -3359,6 +3363,9 @@ export class DaemonServer {
       if (this.http === undefined) return resolve();
       this.http.close(() => resolve());
     });
+    // Runner shutdown and completed RPCs can enqueue final persistence updates.
+    // Do not leave writes recreating state files after close() has returned.
+    await this.profileFallbackWrites;
   }
 }
 
