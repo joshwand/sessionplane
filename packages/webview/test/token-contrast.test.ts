@@ -284,7 +284,7 @@ function contrast(a: string, b: string): number {
 describe('status colours against the default themes', () => {
   const cases = [
     { token: '--va-status-done-text', floor: AA_TEXT },
-    { token: '--va-dot-done', floor: AA_NON_TEXT },
+    { token: '--va-dot-idle', floor: AA_NON_TEXT },
     { token: '--va-text', floor: AA_TEXT },
     { token: '--va-text-muted', floor: AA_TEXT },
     // B46's token figure on a task row. It is small text, so it answers to the
@@ -348,16 +348,19 @@ describe('status colours against the default themes', () => {
   it('keeps done out of green, which is what read as unread', () => {
     // Not a contrast question — the green it replaced passed AA too. Green now
     // means added lines and nothing else, so a done row must not resolve to the
-    // chart green either directly or through the accent it is named by.
+    // chart green either directly or through the accent it is named by. The
+    // dot is now the idle token (done draws as a hollow ring, not a fill),
+    // but it is the same muted grey done's fill used to be, so the check
+    // still guards the colour that was pulled out of green.
     for (const theme of [DARK_MODERN, LIGHT_MODERN]) {
-      for (const token of ['--va-status-done-text', '--va-dot-done'] as const) {
+      for (const token of ['--va-status-done-text', '--va-dot-idle'] as const) {
         expect(resolveToken(token, theme).toLowerCase()).not.toBe(
           theme.vars['--vscode-charts-green'].toLowerCase(),
         );
       }
     }
     expect(ROOT_TOKENS.get('--va-status-done-text')).not.toContain('green');
-    expect(ROOT_TOKENS.get('--va-dot-done')).not.toContain('green');
+    expect(ROOT_TOKENS.get('--va-dot-idle')).not.toContain('green');
     // The diff colours keep it: that is where green still means something.
     expect(ROOT_TOKENS.get('--va-add')).toContain('gitDecoration-addedResourceForeground');
   });
