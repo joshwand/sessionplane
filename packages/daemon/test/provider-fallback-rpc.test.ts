@@ -1059,21 +1059,26 @@ describe('provider fallback chain over RPC', () => {
     // stopRunnersUnder's plain `[...this.runners]` snapshot cannot see a
     // session in. Fake timers advance past QUOTA_SWITCH_STOP_TIMEOUT_MS so
     // the test does not really wait 5 seconds for the switch to proceed.
-    runners[0]!.hangOnStop = true;
+    const oldRunner = runners[0]!;
+    oldRunner.hangOnStop = true;
+    let signalStopEntered!: () => void;
+    const stopEntered = new Promise<void>((resolve) => { signalStopEntered = resolve; });
+    const originalStop = oldRunner.stop.bind(oldRunner);
+    vi.spyOn(oldRunner, 'stop').mockImplementation(() => {
+      signalStopEntered();
+      return originalStop();
+    });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const runnerPromise = nextRunnerStarted();
-      runners[0]?.fail('rate limited', QUOTA_ERROR);
+      oldRunner.fail('rate limited', QUOTA_ERROR);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const internals = server as any;
-      // Let the real (unfaked) findSessionAnywhere await settle so
-      // handleQuotaFailure actually reaches `this.runners.delete(sessionId)`
-      // before asserting the gap and starting teardown. Bounded polling
-      // rather than a single tick: findSessionAnywhere goes through a real
-      // (if fast) fs read on this fixture's transcript store.
-      for (let i = 0; i < 50 && internals.runners.has(session.sessionId); i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
+      // stop() is entered immediately after removing the old runner. Await
+      // that boundary instead of counting event-loop turns: persistence and
+      // session lookup use real filesystem I/O that may finish much later
+      // under full-suite load. The hung stop keeps the gap open afterward.
+      await stopEntered;
       expect(internals.runners.has(session.sessionId)).toBe(false);
 
       // Whitebox: exercises the same private teardown path worktrees.remove
