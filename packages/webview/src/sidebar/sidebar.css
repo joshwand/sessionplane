@@ -412,8 +412,11 @@ button.sidebar-twisty:hover {
 /* Running is the one state drawn as a glyph rather than a dot, so the .sidebar-dot
    rules never see it — see .sidebar-spinner below. */
 
+/* The dot is a light: lit when a process is live, dark when it is not. Done
+   has no live process left, so it draws as an outline with nothing in it. */
 .sidebar-dot[data-state='done'] {
-  background: var(--va-dot-done);
+  border: var(--va-dot-ring-width) solid var(--va-dot-done-border);
+  background: none;
 }
 
 .sidebar-dot[data-state='failed'] {
@@ -426,17 +429,18 @@ button.sidebar-twisty:hover {
   background: var(--va-dot-needs-you);
 }
 
-/* Nothing is happening, so the dot is an outline with nothing in it. */
+/* Idle still has a live process sitting there waiting for a prompt, so it is
+   the lit lamp: filled, same as running or waiting-on-you. */
 .sidebar-dot[data-state='idle'] {
-  border: var(--va-dot-ring-width) solid var(--va-dot-idle-border);
-  background: none;
+  background: var(--va-dot-idle);
 }
 
-/* Unknown is not idle: the daemon could not read this session's status at
-   all, rather than reading it as settled. It keeps the hollow ring so it
-   still reads as "nothing to report", but the ring is broken rather than
-   continuous, so a reader can tell the two apart by shape without relying on
-   the (nearly identical) grey either draws in. */
+/* Unknown is not idle and not done: the daemon could not read this session's
+   status at all, rather than reading it as settled. It keeps the hollow ring
+   so it still reads as "nothing to report", but the ring is broken rather
+   than continuous, so a reader can tell it apart from the now-hollow done
+   mark by shape without relying on the (nearly identical) grey either draws
+   in. */
 .sidebar-dot[data-state='unknown'] {
   border: var(--va-dot-ring-width) dashed var(--va-dot-unknown-border);
   background: none;
