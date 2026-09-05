@@ -64,17 +64,22 @@ async function connect(port: number, token: string) {
     socket.once('error', reject);
   });
   let nextId = 1;
+  const notifications: {method: string; params: unknown}[] = [];
   const pending = new Map<number, (message: { result?: unknown; error?: { code: number; message: string } }) => void>();
   socket.on('message', (data) => {
     const message = JSON.parse(String(data)) as {
       id?: number;
+      method?: string;
+      params?: unknown;
       result?: unknown;
       error?: { code: number; message: string };
     };
     if (message.id !== undefined) pending.get(message.id)?.(message);
+    else if (message.method) notifications.push({method:message.method,params:message.params});
   });
   return {
     close: () => socket.close(),
+    notifications,
     async call<T>(method: string, params: unknown = {}): Promise<T> {
       const id = nextId++;
       socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
@@ -214,6 +219,8 @@ describe('Codex lifecycle and partial search', () => {
     expect(stopped).toBe(true);
     expect(internal.runners.has('deleted')).toBe(false);
     expect(internal.runnerEpoch.has('deleted')).toBe(false);
+    await client.call('daemon.status');
+    expect(client.notifications).toContainEqual({method:'session.removed',params:expect.objectContaining({sessionId:'deleted'})});
     client.close();
   });
 });
