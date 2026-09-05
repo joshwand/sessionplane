@@ -1113,6 +1113,7 @@ export function Sidebar(): JSX.Element {
                           selected={row.sessionId === selectedSessionId}
                           focused={row.id === focusedRowId}
                           onOpen={open}
+                          onKeepOpen={openDurably}
                           onToggle={toggle}
                           onTogglePin={togglePin}
                           onToggleArchive={toggleArchive}
@@ -1538,6 +1539,7 @@ function SessionRow({
   selected,
   focused,
   onOpen,
+  onKeepOpen,
   onToggle,
   onTogglePin,
   onToggleArchive,
@@ -1548,6 +1550,7 @@ function SessionRow({
   row: SidebarSessionRow;
   selected: boolean;
   onOpen: (sessionId: string) => void;
+  onKeepOpen: (sessionId: string) => void;
   onToggle: (row: SidebarTreeRow) => void;
   onTogglePin: (row: SidebarSessionRow) => void;
   onToggleArchive: (row: SidebarSessionRow) => void;
@@ -1579,6 +1582,10 @@ function SessionRow({
       onFocus={(event) => onFocusRow(row.id, event.currentTarget)}
       onBlur={(event) => onBlurRow(row.id, event.currentTarget)}
       onClick={() => onOpen(row.sessionId)}
+      onDoubleClick={(event) => {
+        if ((event.target as HTMLElement).closest('button')) return;
+        onKeepOpen(row.sessionId);
+      }}
     >
       {/* The gutter is reserved on every row so the titles line up, and on a row
           with delegated work behind it the glyph is the control that reveals it.

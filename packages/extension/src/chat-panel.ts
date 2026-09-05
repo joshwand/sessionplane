@@ -128,12 +128,10 @@ export class ChatPanels {
   private readonly sessionRoots = new Map<string, string>();
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   private readonly codexSessions = new Set<string>();
-  /**
-   * The panel created by the most recent ordinary sidebar session click.
-   * WebviewPanel has no public preview-tab option, so replacing this one panel
-   * is the closest supported equivalent to Explorer's soft-open behaviour.
-   */
-  private softSessionId: string | undefined;
+  private readonly editorProvider: vscode.Disposable;
+  // Serialize requests so a double-click promotes the editor after its first
+  // click has finished opening it, including a cold webview initialization.
+  private opening: Promise<void> = Promise.resolve();
   private readonly resumed = new Set<string>();
   /** Sessions whose last posted models list was empty; refetched once attached. */
   private readonly emptyModelLists = new Set<string>();
@@ -173,7 +171,15 @@ export class ChatPanels {
     private readonly client: DaemonClient,
     private readonly log: (message: string) => void,
     private readonly sessionProfiles?: SessionProfileAccess,
-  ) {}
+  ) {
+    this.editorProvider = vscode.window.registerCustomEditorProvider('vsagent.chat', {
+      openCustomDocument: (uri) => ({ uri, dispose() {} }),
+      resolveCustomEditor: (document, panel) => {
+        const sessionId = decodeURIComponent(document.uri.path.slice(1, -'.vsagent-session'.length));
+        this.initializePanel(sessionId, panel);
+      },
+    }, { webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: false });
+  }
 
   routeEvent(method: 'chat.append' | 'chat.replace', params: { sessionId: string; item: ChatItem }): void {
     const panel = this.panels.get(params.sessionId);
@@ -339,10 +345,7 @@ export class ChatPanels {
    * showed when it first opened.
    */
   async open(sessionId: string, jump?: JumpTarget): Promise<void> {
-    // Any explicit route to the current soft panel promotes it to a durable
-    // panel. Later sidebar clicks must not replace it.
-    if (this.softSessionId === sessionId) this.softSessionId = undefined;
-    this.openPanel(sessionId, jump);
+    return this.openPanel(sessionId, false, jump);
   }
 
   /**
@@ -351,30 +354,36 @@ export class ChatPanels {
    * demoted into the replaceable slot.
    */
   async openSoft(sessionId: string): Promise<void> {
-    if (this.panels.has(sessionId)) {
-      this.openPanel(sessionId);
-      return;
-    }
-    const previous = this.softSessionId;
-    this.softSessionId = undefined;
-    if (previous !== undefined) this.panels.get(previous)?.dispose();
-    this.openPanel(sessionId);
-    if (this.panels.has(sessionId)) this.softSessionId = sessionId;
+    return this.openPanel(sessionId, true);
   }
 
-  private openPanel(sessionId: string, jump?: JumpTarget): void {
-    const existing = this.panels.get(sessionId);
-    if (existing !== undefined) {
-      existing.reveal(vscode.ViewColumn.Active, false);
-      if (jump !== undefined) this.deliverJump(sessionId, existing, jump);
-      return;
-    }
-
-    const panel = vscode.window.createWebviewPanel('vsagent.chat', DEFAULT_PANEL_TITLE, vscode.ViewColumn.Active, {
-      enableScripts: true,
-      retainContextWhenHidden: true,
-      localResourceRoots: [vscode.Uri.file(this.context.asAbsolutePath('dist'))],
+  private openPanel(sessionId: string, preview: boolean, jump?: JumpTarget): Promise<void> {
+    const request = this.opening.then(async () => {
+      const uri = vscode.Uri.from({ scheme: 'vsagent-session', path: `/${encodeURIComponent(sessionId)}.vsagent-session` });
+      const existing = this.panels.get(sessionId);
+      if (jump !== undefined && existing === undefined) this.pendingJumps.set(sessionId, jump);
+      try {
+        await vscode.commands.executeCommand('vscode.openWith', uri, 'vsagent.chat', {
+          preview,
+          preserveFocus: preview,
+          viewColumn: existing?.viewColumn ?? vscode.ViewColumn.Active,
+        });
+        if (jump !== undefined && existing !== undefined) this.deliverJump(sessionId, existing, jump);
+      } catch (error) {
+        this.pendingJumps.delete(sessionId);
+        throw error;
+      }
     });
+    this.opening = request.catch((error) => this.log(`open chat failed: ${String(error)}`));
+    return request;
+  }
+
+  private initializePanel(sessionId: string, panel: vscode.WebviewPanel): void {
+    panel.title = DEFAULT_PANEL_TITLE;
+    panel.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [vscode.Uri.file(this.context.asAbsolutePath('dist'))],
+    };
     this.panels.set(sessionId, panel);
     this.lastFocusedSessionId = sessionId;
     panel.onDidChangeViewState(() => {
@@ -386,7 +395,6 @@ export class ChatPanels {
     panel.onDidDispose(() => {
       this.panels.delete(sessionId);
       this.sessionRoots.delete(sessionId);
-      if (this.softSessionId === sessionId) this.softSessionId = undefined;
       this.emptyModelLists.delete(sessionId);
       this.pendingSubagents.delete(sessionId);
       this.pendingJumps.delete(sessionId);
@@ -403,7 +411,6 @@ export class ChatPanels {
       void this.onViewMessage(sessionId, panel, message);
     });
 
-    if (jump !== undefined) this.pendingJumps.set(sessionId, jump);
     panel.webview.html = this.html(panel.webview);
   }
 
@@ -1028,6 +1035,7 @@ export class ChatPanels {
   }
 
   disposeAll(): void {
+    this.editorProvider.dispose();
     for (const panel of this.panels.values()) panel.dispose();
     this.panels.clear();
     this.editorStateSubscription.dispose();

@@ -8,7 +8,15 @@
  * `window.activeTextEditor` or `workspace.workspaceFolders` before driving the
  * code under test and reset it afterwards.
  */
+let customEditorProvider: import('vscode').CustomReadonlyEditorProvider | undefined;
+export const customPanels = new Map<string, { panel: import('vscode').WebviewPanel; preview: boolean }>();
+
 export const window = {
+  registerCustomEditorProvider: (_viewType: string, provider: import('vscode').CustomReadonlyEditorProvider) => {
+    customEditorProvider = provider;
+    customPanels.clear();
+    return { dispose: () => { customEditorProvider = undefined; customPanels.clear(); } };
+  },
   createWebviewPanel: () => {
     throw new Error('createWebviewPanel is not available outside the extension host');
   },
@@ -50,8 +58,29 @@ export const QuickPickItemKind = { Separator: -1, Default: 0 } as const;
 export const commands = {
   /** Commands executeCommand was called with, in order. */
   executed: [] as { command: string; args: unknown[] }[],
-  executeCommand: (command: string, ...args: unknown[]): Promise<unknown> => {
+  executeCommand: async (command: string, ...args: unknown[]): Promise<unknown> => {
     commands.executed.push({ command, args });
+    if (command === 'vscode.openWith' && customEditorProvider) {
+      const [uri, , options] = args as [import('vscode').Uri, string, { preview: boolean }];
+      const key = uri.path;
+      const existing = customPanels.get(key);
+      if (existing) {
+        if (!options.preview) existing.preview = false;
+        existing.panel.reveal();
+        return;
+      }
+      if (options.preview) {
+        for (const [oldKey, entry] of customPanels) {
+          if (entry.preview) { entry.panel.dispose(); customPanels.delete(oldKey); }
+        }
+      }
+      const panel = window.createWebviewPanel() as unknown as import('vscode').WebviewPanel;
+      customPanels.set(key, { panel, preview: options.preview });
+      panel.onDidDispose(() => customPanels.delete(key));
+      const token = {} as import('vscode').CancellationToken;
+      const document = await customEditorProvider.openCustomDocument(uri, {}, token);
+      await customEditorProvider.resolveCustomEditor(document, panel, token);
+    }
     return Promise.resolve(undefined);
   },
 };
@@ -117,6 +146,8 @@ export const TextEditorRevealType = { InCenter: 2 } as const;
 
 export class Uri {
   private constructor(readonly fsPath: string) {}
+  get path(): string { return this.fsPath; }
+  static from(parts: { scheme: string; path: string }): Uri { return new Uri(parts.path); }
   static file(path: string): Uri {
     return new Uri(path);
   }

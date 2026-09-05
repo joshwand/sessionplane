@@ -110,8 +110,6 @@ const CREATED_WITH_TITLE = 'Agent Chat';
 interface Harness {
   panels: ChatPanels;
   panel: FakePanel;
-  /** The title argument createWebviewPanel was called with, once open() has run. */
-  createdWith: () => string | undefined;
   /** Opens the panel and completes the webview ready handshake, so it subscribes. */
   open: () => Promise<void>;
 }
@@ -122,12 +120,7 @@ interface Harness {
  */
 function harness(snapshotTitle: string): Harness {
   const panel = fakePanel();
-  let createdWith: string | undefined;
-  window.createWebviewPanel = ((_viewType: string, title: string) => {
-    createdWith = title;
-    panel.title = title;
-    return panel;
-  }) as unknown as typeof window.createWebviewPanel;
+  window.createWebviewPanel = (() => panel) as unknown as typeof window.createWebviewPanel;
   const client = {
     call: async (method: string): Promise<unknown> => {
       if (method === 'sessions.subscribe') {
@@ -143,7 +136,6 @@ function harness(snapshotTitle: string): Harness {
   return {
     panels,
     panel,
-    createdWith: () => createdWith,
     open: async (): Promise<void> => {
       await panels.open('s1');
       panel.receive({ type: 'ready' });
@@ -155,12 +147,11 @@ function harness(snapshotTitle: string): Harness {
 
 describe('the chat panel tab label', () => {
   it('opens the tab under the placeholder, before the session is known', async () => {
-    const { panels, panel, createdWith } = harness('New session');
+    const { panels, panel } = harness('New session');
     // Deliberately not the full open(): the tab exists as soon as the panel is
     // created, and carries this label until the subscribe round trip answers.
     await panels.open('s1');
 
-    expect(createdWith()).toBe(CREATED_WITH_TITLE);
     expect(panel.title).toBe(CREATED_WITH_TITLE);
   });
 

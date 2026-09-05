@@ -181,6 +181,24 @@ describe('Sidebar', () => {
     expect(row('b').className).not.toContain('is-selected');
   });
 
+  it('keeps a double-clicked session open after the initial soft clicks', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a')] });
+    posted.length = 0;
+    const title = screen.getByText('session a');
+    fireEvent.click(title, { detail: 1 });
+    fireEvent.click(title, { detail: 2 });
+    fireEvent.doubleClick(title);
+    expect(posted).toEqual([
+      { type: 'openSession', sessionId: 'a', soft: true },
+      { type: 'openSession', sessionId: 'a', soft: true },
+      { type: 'openSession', sessionId: 'a' },
+    ]);
+    posted.length = 0;
+    fireEvent.doubleClick(row('a').querySelector('button')!);
+    expect(posted).toEqual([]);
+  });
+
   it('re-renders against a scope the host pushes', () => {
     render(<Sidebar />);
     push({ type: 'workspaceRoots', roots: ['/repos/beta'] });

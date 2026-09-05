@@ -19,6 +19,14 @@
   "activationEvents": [],
   "main": "./dist/extension.js",
   "contributes": {
+    "customEditors": [
+      {
+        "viewType": "vsagent.chat",
+        "displayName": "Agent Chat",
+        "selector": [{ "filenamePattern": "*.vsagent-session" }],
+        "priority": "option"
+      }
+    ],
     "viewsContainers": {
       "activitybar": [
         {

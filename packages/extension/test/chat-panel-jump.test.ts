@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { window } from '../test/vscode-stub.js';
+import { window, customPanels } from '../test/vscode-stub.js';
 
 import { ChatPanels } from '../src/chat-panel.js';
 
@@ -91,6 +91,7 @@ describe('jumping to a search hit from outside the transcript (B43 increment 4)'
     const { panels } = harness(() => undefined);
     const fake = fakePanel();
     panelMap(panels).set('s1', fake.panel);
+    customPanels.set('/s1.vsagent-session', { panel: fake.panel as never, preview: false });
     readySet(panels).add('s1');
 
     await panels.open('s1', { uuid: 'rec-1', cursor: '2048' });
@@ -149,6 +150,7 @@ describe('jumping to a search hit from outside the transcript (B43 increment 4)'
     const { panels } = harness(() => undefined);
     const fake = fakePanel();
     panelMap(panels).set('s1', fake.panel);
+    customPanels.set('/s1.vsagent-session', { panel: fake.panel as never, preview: false });
     readySet(panels).add('s1');
 
     await panels.open('s1');

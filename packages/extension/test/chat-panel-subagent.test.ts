@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { RpcErrorCodes } from '@vsagent/protocol';
 
-import { window } from '../test/vscode-stub.js';
+import { window, customPanels } from '../test/vscode-stub.js';
 
 import { ChatPanels } from '../src/chat-panel.js';
 import { DaemonRpcError } from '../src/daemon-client.js';
@@ -172,6 +172,7 @@ describe('opening a subagent from outside the transcript', () => {
     const { panels } = harness(() => undefined);
     const fake = fakePanel();
     panelMap(panels).set('s1', fake.panel);
+    customPanels.set('/s1.vsagent-session', { panel: fake.panel as never, preview: false });
     readySet(panels).add('s1');
 
     await panels.openSubagent('s1', {
