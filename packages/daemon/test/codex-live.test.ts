@@ -1,7 +1,7 @@
 // Opt-in: build first, then VSAGENT_CODEX_LIVE=1 vitest run test/codex-live.test.ts.
 // Uses the real installed CLI/account and leaves a saved thread in Codex history.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ let socket: WebSocket | undefined;
 let cwd: string | undefined;
 let home: string | undefined;
 let nextId = 0;
+let targetSessionId: string | undefined;
 const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
 const notifications: { method: string; params: any }[] = [];
 function call<T>(method: string, params: unknown = {}): Promise<T> {
@@ -28,7 +29,7 @@ function call<T>(method: string, params: unknown = {}): Promise<T> {
 async function until(check: () => boolean, message: string, timeout = 120_000): Promise<void> {
   const deadline = Date.now() + timeout;
   while (!check() && Date.now() < deadline) {
-    const failure = notifications.find((n) => n.method === 'session.updated' && n.params.session?.status === 'error');
+    const failure = notifications.find((n) => n.method === 'session.updated' && n.params.session?.sessionId === targetSessionId && n.params.session?.status === 'error');
     if (failure) throw new Error(`${message}: ${failure.params.session.statusDetail ?? 'session entered error state'}`);
     if (daemon?.exitCode !== null) throw new Error(`${message}: daemon exited`);
     await pause(100);
@@ -82,6 +83,7 @@ live('real Codex through the production daemon', () => {
     const { session } = await call<{ session: Session }>('sessions.create', { cwd, provider: 'codex', permissionMode: 'plan', ...(process.env['VSAGENT_CODEX_MODEL'] ? { model: process.env['VSAGENT_CODEX_MODEL'] } : {}) });
     expect(session.provider).toBe('codex');
     const sessionId = session.sessionId;
+    targetSessionId = sessionId;
     await call('sessions.subscribe', { sessionId });
     expect((await call<{ models: unknown[] }>('models.list', { sessionId })).models.length).toBeGreaterThan(0);
     for (const marker of ['CODEX-LIVE-FIRST', 'CODEX-LIVE-SECOND']) {
@@ -112,6 +114,28 @@ live('real Codex through the production daemon', () => {
     await until(() => notifications.some((n) => n.method === 'session.updated' && n.params.session?.status === 'idle'), 'post-interrupt turn did not settle');
     const afterInterrupt = await call<{ items: ChatItem[] }>('sessions.subscribe', { sessionId });
     expect(afterInterrupt.items.some((item) => item.kind === 'assistant-text' && item.text.includes('CODEX-LIVE-AFTER-INTERRUPT'))).toBe(true);
+
+    // Untrusted command approval: the only effect is a tiny file inside this
+    // test's temporary Git directory. Filesystem assertions prove both outcomes.
+    await call('sessions.setPermissionMode', { sessionId, mode: 'default' });
+    for (const behavior of ['deny', 'allow'] as const) {
+      const proofPath = join(cwd!, `approval-${behavior}.txt`);
+      const python = `from pathlib import Path; Path(${JSON.stringify(proofPath)}).write_text("CODEX-APPROVAL-PROOF")`;
+      const command = `python3 -c '${python}'`;
+      notifications.length = 0;
+      await call('sessions.send', { sessionId, text: `Use the shell tool to run exactly this command: ${command}. Do not use editing tools or alternative commands. If denied, stop and do not retry.` });
+      const request = (): { requestId: string } | undefined => notifications.find((n) => n.method === 'permission.request' && n.params.request?.sessionId === sessionId)?.params.request;
+      await until(() => {
+        if (existsSync(proofPath)) throw new Error(`Untrusted Python command executed before ${behavior} approval`);
+        return request() !== undefined;
+      }, `no approval prompt for the ${behavior} Python write`);
+      await call('permissions.respond', { sessionId, requestId: request()!.requestId, behavior });
+      await until(() => notifications.some((n) => n.method === 'permission.resolved'), `${behavior} approval did not resolve`);
+      await until(() => notifications.some((n) => n.method === 'session.updated' && n.params.session?.sessionId === sessionId && n.params.session.status === 'idle'), `${behavior} approval turn did not settle`);
+      if (behavior === 'deny') expect(existsSync(proofPath)).toBe(false);
+      else expect(readFileSync(proofPath, 'utf8')).toBe('CODEX-APPROVAL-PROOF');
+    }
+    await call('sessions.setPermissionMode', { sessionId, mode: 'plan' });
 
     // A second production daemon has neither the runner nor the feed in memory.
     await stopDaemon();
@@ -144,5 +168,5 @@ live('real Codex through the production daemon', () => {
     expect(search.hits.some((hit) => hit.sessionId === sessionId)).toBe(true);
     expect((await call<{ applicable?: boolean }>('sessions.settings', { sessionId })).applicable).toBe(false);
     expect((await call<Session[]>('sessions.list')).some((s) => s.sessionId === sessionId)).toBe(true);
-  }, 600_000);
+  }, 900_000);
 });

@@ -142,7 +142,6 @@
       }
     ],
     "menus": {
-      "commandPalette": [{ "command": "vsagent.attachSelection", "when": "!vsagent.codexChat" }],
       "view/title": [
         {
           "command": "vsagent.newSession",
@@ -250,6 +249,10 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "vsagent.attachSelection",
+          "when": "!vsagent.codexChat"
+        },
         {
           "command": "vsagent.pinSession",
           "when": "false"

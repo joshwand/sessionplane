@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { codexStatusNotifier } from '../src/codex-status.js';
 it('warns once per unavailable transition, including recurrence after recovery', () => {
@@ -15,4 +16,10 @@ it('shows version skew once', () => {
   apply({ state: 'available', versionWarning: 'Newer CLI; continuing.' });
   expect(notify).toHaveBeenCalledTimes(1);
   expect(notify).toHaveBeenCalledWith('Newer CLI; continuing.');
+});
+
+it('retains the effective Selection menu gate in the parsed extension manifest', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  expect(manifest.contributes.menus.commandPalette.find((entry: { command: string }) => entry.command === 'vsagent.attachSelection')).toMatchObject({ when: '!vsagent.codexChat' });
+  expect(manifest.contributes.commands.find((entry: { command: string }) => entry.command === 'vsagent.attachSelection')).toMatchObject({ enablement: '!vsagent.codexChat' });
 });

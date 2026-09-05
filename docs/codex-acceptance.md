@@ -2,7 +2,8 @@
 
 The automated smoke test starts the production `packages/daemon/dist/daemon.js`,
 creates a Codex thread in a temporary Git directory, streams small turns,
-checks an image response, interrupts a response and verifies recovery, then
+checks an image response, interrupts a response and verifies recovery, proves
+approval deny/allow outcomes using temporary files, then
 restarts the daemon and pages backward through persisted history before resuming.
 It also checks models, search, token usage, settings inapplicability, and catalog discovery. It uses the installed
 Codex CLI and the developer's existing login. It creates a real saved Codex
