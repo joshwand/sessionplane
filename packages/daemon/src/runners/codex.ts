@@ -104,6 +104,7 @@ export class CodexRunner implements Runner {
   private cwd: string | undefined;
   private model: string | undefined;
   private permissionMode: string | undefined;
+  private permissionPolicies: Pick<ReturnType<typeof codexPermissionPolicies>, 'approvalPolicy' | 'approvalsReviewer' | 'sandboxPolicy'> | undefined;
   private permissionUpdates: Promise<void> = Promise.resolve();
   private contextUsage: RunnerContextUsage = { usedTokens: 0 };
   private interruptRequested = false;
@@ -136,6 +137,13 @@ export class CodexRunner implements Runner {
     this.cwd = options.cwd;
     this.model = options.model;
     this.permissionMode = options.permissionMode;
+    const policies = options.fresh === true || options.permissionMode !== undefined
+      ? codexPermissionPolicies(options.permissionMode, options.cwd) : undefined;
+    this.permissionPolicies = policies === undefined ? undefined : {
+      approvalPolicy: policies.approvalPolicy,
+      approvalsReviewer: policies.approvalsReviewer,
+      sandboxPolicy: policies.sandboxPolicy,
+    };
     this.transport = this.transportFactory({
       onNotification: (notification) => this.onNotification(notification),
       onRequest: (request) => this.onRequest(request),
@@ -156,14 +164,32 @@ export class CodexRunner implements Runner {
       await this.transport.connect();
       const params: Record<string, unknown> = {
         cwd: options.cwd,
-        sandbox: codexPermissionPolicies(options.permissionMode, options.cwd).sandbox,
-        approvalPolicy: codexPermissionPolicies(options.permissionMode, options.cwd).approvalPolicy,
-        approvalsReviewer: codexPermissionPolicies(options.permissionMode, options.cwd).approvalsReviewer,
       };
+      // A catalog entry has no permission settings. Omission lets Codex restore
+      // its effective configuration instead of resetting a cold resume to Manual.
+      if (policies !== undefined) Object.assign(params, {
+        sandbox: policies.sandbox,
+        approvalPolicy: policies.approvalPolicy,
+        approvalsReviewer: policies.approvalsReviewer,
+      });
       if (options.model !== undefined) params['model'] = options.model;
       const result = options.fresh === true
         ? await this.transport.request('thread/start', params)
         : await this.transport.request('thread/resume', { ...params, threadId: options.sessionId, excludeTurns: true });
+      const effective = record(result);
+      if (effective['approvalPolicy'] !== undefined && effective['approvalsReviewer'] !== undefined && effective['sandbox'] !== undefined) {
+        // Keep the complete sandbox, including custom roots and network policy.
+        this.permissionPolicies = {
+          approvalPolicy: effective['approvalPolicy'] as NonNullable<typeof this.permissionPolicies>['approvalPolicy'],
+          approvalsReviewer: effective['approvalsReviewer'] as NonNullable<typeof this.permissionPolicies>['approvalsReviewer'],
+          sandboxPolicy: effective['sandbox'] as NonNullable<typeof this.permissionPolicies>['sandboxPolicy'],
+        };
+        const { approvalPolicy, approvalsReviewer, sandboxPolicy } = this.permissionPolicies;
+        this.permissionMode = sandboxPolicy.type === 'dangerFullAccess' && approvalPolicy === 'never' ? 'bypassPermissions'
+          : sandboxPolicy.type === 'readOnly' && approvalPolicy === 'never' ? 'plan'
+          : sandboxPolicy.type === 'workspaceWrite' ? (approvalPolicy === 'on-request' ? (approvalsReviewer === 'auto_review' ? 'auto' : 'acceptEdits')
+            : approvalPolicy === 'never' ? 'dontAsk' : approvalPolicy === 'untrusted' ? 'default' : undefined) : undefined;
+      }
       this.threadId = stringAt(result, 'thread', 'id') ?? stringAt(result, 'threadId') ?? options.sessionId;
       if (record(record(result)['thread'])['tokenUsage'] !== undefined) {
         this.contextUsage = codexContextUsage(record(record(result)['thread'])['tokenUsage']);
@@ -192,20 +218,18 @@ export class CodexRunner implements Runner {
     // A send following a picker change must wait for that change's server acknowledgement.
     void this.permissionUpdates.then(async () => {
       if (this.transport === undefined || this.threadId === undefined) throw new Error('runner stopped');
-      const policies = codexPermissionPolicies(this.permissionMode, this.cwd);
+      const policies = this.permissionPolicies;
       const params: Record<string, unknown> = {
         threadId: this.threadId, input,
-        approvalPolicy: policies.approvalPolicy,
-        approvalsReviewer: policies.approvalsReviewer,
-        sandboxPolicy: policies.sandboxPolicy,
+        ...policies,
       };
       if (this.cwd !== undefined) params['cwd'] = this.cwd;
       if (this.model !== undefined) params['model'] = this.model;
       const result = await this.transport.request('turn/start', params);
       this.turnId = stringAt(result, 'turn', 'id') ?? stringAt(result, 'turnId');
       // A mode change can finish before turn/start returns its authoritative id.
-      const reviewer = codexPermissionPolicies(this.permissionMode, this.cwd).approvalsReviewer;
-      if (this.turnId !== undefined && reviewer !== policies.approvalsReviewer) {
+      const reviewer = this.permissionPolicies?.approvalsReviewer;
+      if (this.turnId !== undefined && reviewer !== undefined && reviewer !== policies?.approvalsReviewer) {
         await this.transport.request('turn/settings/update', {
           threadId: this.threadId, turnId: this.turnId, approvalsReviewer: reviewer,
         } satisfies TurnSettingsUpdateParams);
@@ -233,9 +257,9 @@ export class CodexRunner implements Runner {
       const transport = this.transport;
       const threadId = this.threadId;
       if (transport === undefined || threadId === undefined) throw new Error('runner not started');
-      const previous = codexPermissionPolicies(this.permissionMode, this.cwd);
+      const previous = this.permissionPolicies ?? codexPermissionPolicies(this.permissionMode, this.cwd);
       const policies = codexPermissionPolicies(mode, this.cwd);
-      const settings = (value: typeof policies): ThreadSettingsUpdateParams => ({
+      const settings = (value: typeof previous): ThreadSettingsUpdateParams => ({
         threadId, approvalPolicy: value.approvalPolicy,
         approvalsReviewer: value.approvalsReviewer, sandboxPolicy: value.sandboxPolicy,
       });
@@ -255,7 +279,11 @@ export class CodexRunner implements Runner {
         }
       }
       this.permissionMode = mode;
+      this.permissionPolicies = { approvalPolicy: policies.approvalPolicy, approvalsReviewer: policies.approvalsReviewer, sandboxPolicy: policies.sandboxPolicy };
       this.events.onPermissionModeChanged?.(mode);
+      if (turnId !== undefined) {
+        this.events.onNotice?.('Approval policy and sandbox changes take effect on the next turn. Stop this turn and continue to apply the selected mode fully.');
+      }
       if (this.approvals.size > 0) {
         this.events.onNotice?.('The new permission mode applies to subsequent actions. Already pending approvals still need a response.');
       }

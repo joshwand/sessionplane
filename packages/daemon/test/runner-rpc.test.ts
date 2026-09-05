@@ -173,6 +173,30 @@ async function eventually(check: () => boolean, timeoutMs = 4000): Promise<void>
 }
 
 describe('runner RPC plumbing', () => {
+  it('replays pending approvals on reopen and reconnect, and stops replaying after resolution', async () => {
+    const first = await connect();
+    const sessionId = (await first.call<{ session: { sessionId: string } }>('sessions.create', { cwd: fixtureRoot })).session.sessionId;
+    await first.call('sessions.subscribe', { sessionId });
+    await first.call('sessions.send', { sessionId, text: 'needs approval' });
+    await eventually(() => first.notifications.some(n => n.method === 'permission.request'));
+    const expected = { sessionId, requestId: 'req-1', toolName: 'Bash', input: { command: 'ls' } };
+    await first.call('sessions.unsubscribe', { sessionId });
+    first.notifications.length = 0;
+    await first.call('sessions.subscribe', { sessionId });
+    expect(first.notifications.filter(n => n.method === 'permission.request').map(n => n.params.request)).toEqual([expected]);
+    first.close();
+
+    const second = await connect();
+    await second.call('sessions.subscribe', { sessionId });
+    expect(second.notifications.filter(n => n.method === 'permission.request').map(n => n.params.request)).toEqual([expected]);
+    await second.call('permissions.respond', { sessionId, requestId: 'req-1', behavior: 'deny' });
+    expect(lastRunner?.decisions).toEqual([{ behavior: 'deny' }]);
+    second.notifications.length = 0;
+    await second.call('sessions.subscribe', { sessionId });
+    expect(second.notifications.filter(n => n.method === 'permission.request')).toEqual([]);
+    second.close();
+  });
+
   it('send before resume fails with NotAttached', async () => {
     const client = await connect();
     await expect(client.call('sessions.send', { sessionId: SESSION, text: 'hi' })).rejects.toThrow(

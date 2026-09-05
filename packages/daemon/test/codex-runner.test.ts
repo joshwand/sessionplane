@@ -22,6 +22,7 @@ class FakeProcess extends EventEmitter {
   deferSettings = false;
   failSettings = false;
   failTurnSettings = false;
+  resumeSettings: Record<string, unknown> = {};
 
   constructor() {
     super();
@@ -56,7 +57,7 @@ class FakeProcess extends EventEmitter {
     if (message['method'] === 'thread/resume') {
       this.send(this.failResume
         ? { id: message['id'], error: { code: -32000, message: 'resume failed' } }
-        : { id: message['id'], result: { thread: { id: 'old-thread' } } });
+        : { id: message['id'], result: { thread: { id: 'old-thread' }, ...this.resumeSettings } });
     }
     if (message['method'] === 'turn/start' && !this.deferTurn) {
       this.send({ id: message['id'], result: { turn: { id: 'turn-1' } } });
@@ -266,7 +267,8 @@ describe('CodexRunner', () => {
     await runner.setPermissionMode('auto');
     expect(permissions).toHaveLength(1);
     expect(child.messages.some(m => m['id'] === 'pending')).toBe(false);
-    expect(notices).toEqual([expect.stringContaining('pending approvals')]);
+    expect(notices).toContainEqual(expect.stringContaining('pending approvals'));
+    expect(notices).toContainEqual(expect.stringContaining('next turn'));
     await runner.stop();
   });
 
@@ -318,6 +320,51 @@ describe('CodexRunner', () => {
     expect(permissions).toHaveLength(1);
     expect(runner.respondPermission(permissions[0]!.requestId, { behavior: 'allow' })).toBe(true);
     expect(child.messages.at(-1)).toEqual({ id: 'approval-7', result: { decision: 'accept' } });
+  });
+
+  it.each([
+    { approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: { type: 'workspaceWrite', writableRoots: ['/custom'], networkAccess: true } },
+    { approvalPolicy: 'never', approvalsReviewer: 'user', sandbox: { type: 'dangerFullAccess' } },
+  ])('preserves effective resume settings through subsequent turns: %j', async settings => {
+    const { runner, child } = setup();
+    child.resumeSettings = settings;
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    const resume = child.messages.find(m => m['method'] === 'thread/resume')!['params'];
+    expect(resume).not.toHaveProperty('approvalPolicy');
+    expect(resume).not.toHaveProperty('approvalsReviewer');
+    expect(resume).not.toHaveProperty('sandbox');
+    runner.send('continue'); await tick();
+    expect(child.messages.findLast(m => m['method'] === 'turn/start')?.['params']).toMatchObject({
+      approvalPolicy: settings.approvalPolicy,
+      approvalsReviewer: settings.approvalsReviewer,
+      sandboxPolicy: settings.sandbox,
+    });
+    await runner.stop();
+  });
+
+  it('leaves inherited settings untouched when an older resume response omits them', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    runner.send('continue'); await tick();
+    const params = child.messages.findLast(m => m['method'] === 'turn/start')!['params'];
+    expect(params).not.toHaveProperty('approvalPolicy');
+    expect(params).not.toHaveProperty('approvalsReviewer');
+    expect(params).not.toHaveProperty('sandboxPolicy');
+    await runner.stop();
+  });
+
+  it('explains that a mid-turn Bypass switch does not remove the active sandbox', async () => {
+    const { runner, child, notices } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work', permissionMode: 'default' });
+    runner.send('running'); await tick();
+    await runner.setPermissionMode('bypassPermissions');
+    expect(notices).toContainEqual(expect.stringContaining('next turn'));
+    expect(child.messages.some(m => m['method'] === 'turn/settings/update')).toBe(false);
+    runner.send('continue'); await tick();
+    expect(child.messages.findLast(m => m['method'] === 'turn/start')?.['params']).toMatchObject({
+      approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' },
+    });
+    await runner.stop();
   });
 
   it('bridges Codex question IDs and permission grants through existing permission UI', async () => {

@@ -459,7 +459,7 @@ export class DaemonServer {
     { text: string; attachments?: readonly UserContentBlock[] }[]
   >();
   /** Undecided permission requests per attached session, keyed by request id. */
-  private readonly pendingPermissions = new Map<string, Map<string, string>>();
+  private readonly pendingPermissions = new Map<string, Map<string, EventMap['permission.request']['request']>>();
   /** Most recent record any client received per session; insertion-ordered for eviction. */
   private readonly lastPublished = new Map<string, Session>();
   /** True while a waiting-tick pass is in flight, so passes cannot overlap. */
@@ -985,7 +985,7 @@ export class DaemonServer {
     if (statusSinceMs !== undefined) input.statusSinceMs = statusSinceMs;
     const pending = this.pendingPermissions.get(session.sessionId);
     if (pending !== undefined && pending.size > 0) {
-      input.pendingPermissions = { toolNames: [...pending.values()] };
+      input.pendingPermissions = { toolNames: [...pending.values()].map(request => request.toolName) };
     }
     const activity = buildActivity(input);
     if (activity === undefined) {
@@ -1580,6 +1580,12 @@ export class DaemonServer {
         this.notify(connection, 'chat.replace', { sessionId, item, cursor: String(Date.now()) }),
     });
     connection.subscriptions.set(sessionId, unsubscribe);
+
+    // Approval requests outlive their windows. Replay the current pending set
+    // on every subscription, including reopening a panel on the same socket.
+    for (const request of this.pendingPermissions.get(sessionId)?.values() ?? []) {
+      this.notify(connection, 'permission.request', { request });
+    }
 
     // Attached sessions with no runner-reported context yet: refresh lazily so
     // the meter fills in shortly after the panel opens.
@@ -2863,10 +2869,10 @@ export class DaemonServer {
         if (!isLive()) return;
         let pending = this.pendingPermissions.get(activeSessionId);
         if (pending === undefined) {
-          pending = new Map<string, string>();
+          pending = new Map();
           this.pendingPermissions.set(activeSessionId, pending);
         }
-        pending.set(request.requestId, request.toolName);
+        pending.set(request.requestId, { ...request, sessionId: activeSessionId });
         for (const connection of this.connections) {
           this.notify(connection, 'permission.request', {
             request: {
