@@ -208,8 +208,9 @@ export class CodexFeed {
     if (['warning', 'error', 'deprecationNotice', 'configWarning'].includes(notification.method)) {
       const params = object(notification.params);
       if (typeof params['threadId'] === 'string' && params['threadId'] !== this.sessionId) return;
-      const message = object(params['error'])['message'] ?? params['message'] ?? params['summary'];
-      if (typeof message === 'string') this.upsert({ type: notification.method, id: `codex-notice-${this.revision}`, message });
+      // Keep notice detail and malformed payloads for the common mapper: known
+      // messages become readable system text; unknown shapes remain inspectable.
+      this.upsert({ ...params, type: notification.method, id: `codex-notice-${this.revision}` });
       return;
     }
     if (!notification.method.startsWith('thread/') &&

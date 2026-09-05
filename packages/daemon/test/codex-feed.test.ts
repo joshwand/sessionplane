@@ -128,6 +128,27 @@ describe('CodexFeed', () => {
     expect(transport.reads).toHaveLength(0);
   });
 
+  it('keeps notice messages readable, includes details, and preserves errors without crossing thread boundaries', async () => {
+    const transport = new FakeTransport();
+    transport.reads.push(thread([]));
+    let notify!: (notification: CodexNotification) => void;
+    const feed = new CodexFeed('thread-1', {
+      transportFactory: (handler) => { notify = handler; return transport as unknown as CodexAppServerTransport; },
+    });
+    await feed.start();
+    const appended: unknown[] = [];
+    feed.subscribe({ onAppend: (item) => appended.push(item), onReplace: () => {} });
+    notify({ method: 'deprecationNotice', params: { threadId: 'thread-1', summary: 'Full-history hydration is deprecated.', details: 'Set excludeTurns:true.' } });
+    notify({ method: 'error', params: { threadId: 'other', error: { message: 'Another session error' } } });
+    notify({ method: 'error', params: { threadId: 'thread-1', error: { message: 'Connection failed' } } });
+    notify({ method: 'warning', params: { unexpectedDiagnostic: 42 } });
+    expect(appended).toHaveLength(3);
+    expect(appended[0]).toMatchObject({ kind: 'system', subtype: 'Codex deprecation notice', text: 'Full-history hydration is deprecated.\n\nSet excludeTurns:true.' });
+    expect(appended[1]).toMatchObject({ kind: 'system', subtype: 'Codex error', text: 'Connection failed' });
+    expect(appended[2]).toMatchObject({ kind: 'system', subtype: 'Codex warning', text: expect.stringContaining('unexpectedDiagnostic') });
+    feed.dispose();
+  });
+
   it('exposes backward cursors and does not mutate live items while paging', async () => {
     const transport = new FakeTransport();
     transport.reads.push({ data: [{ item: { type: 'agentMessage', id: 'new', text: 'new' } }], nextCursor: 'older' },

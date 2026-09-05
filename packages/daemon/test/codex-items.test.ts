@@ -3,6 +3,24 @@ import { describe, expect, it } from 'vitest';
 import { codexItemToChatItem, codexThreadToChatItems, codexItemTypes } from '../src/codex-items.js';
 
 describe('Codex history normalization', () => {
+  it.each([
+    ['warning', 'Codex warning'],
+    ['error', 'Codex error'],
+    ['deprecationNotice', 'Codex deprecation notice'],
+    ['configWarning', 'Codex configuration warning'],
+  ])('renders %s as readable system text without dropping its details', (type, label) => {
+    expect(codexItemToChatItem({ type, id: 'notice', message: 'Use the current API.', details: 'Set excludeTurns to true.' })).toEqual({
+      kind: 'system', id: 'notice', subtype: label, text: 'Use the current API.\n\nSet excludeTurns to true.',
+    });
+  });
+
+  it('preserves nested errors, summary notices, and unrecognized diagnostic payloads', () => {
+    expect(codexItemToChatItem({ type: 'error', id: 'e', error: { message: 'Connection failed' } })).toMatchObject({ text: 'Connection failed' });
+    expect(codexItemToChatItem({ type: 'deprecationNotice', id: 'n', summary: 'Deprecated', details: 'Deprecated' })).toMatchObject({ text: 'Deprecated' });
+    const raw = { type: 'error', id: 'bad', error: { code: 42 } };
+    expect(codexItemToChatItem(raw)).toMatchObject({ subtype: 'Codex error', text: JSON.stringify(raw, null, 2) });
+  });
+
   it('maps message, reasoning, plan, and tool items in turn order', () => {
     const items = codexThreadToChatItems({ turns: [{ startedAt: 1_700_000_000, items: [
       { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'hello', text_elements: [] }] },

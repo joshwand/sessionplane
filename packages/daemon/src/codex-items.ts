@@ -71,6 +71,21 @@ export function codexItemToChatItem(
   const id = idFor(item, fallbackId);
   const timed = timestamp ? { timestamp } : {};
 
+  const noticeLabels: Record<string, string> = {
+    warning: 'Codex warning',
+    error: 'Codex error',
+    deprecationNotice: 'Codex deprecation notice',
+    configWarning: 'Codex configuration warning',
+  };
+  const noticeLabel = type !== undefined && Object.hasOwn(noticeLabels, type) ? noticeLabels[type] : undefined;
+  if (noticeLabel !== undefined) {
+    const message = string(object(item.error)?.message) ?? string(item.message) ?? string(item.summary);
+    const details = string(item.details);
+    const parts = [message, details].filter((part): part is string => part !== undefined && part.length > 0);
+    return { kind: 'system', id, subtype: noticeLabel,
+      text: parts.length > 0 ? [...new Set(parts)].join('\n\n') : json(item), ...timed };
+  }
+
   if (type === 'userMessage') {
     const content = Array.isArray(item.content) ? item.content : [];
     const text = content
