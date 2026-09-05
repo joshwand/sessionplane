@@ -558,6 +558,7 @@ export class DaemonServer {
     // Retire the live owner before publishing removal; its exit callback is stale.
     const runner = this.runners.get(sessionId);
     this.runners.delete(sessionId);
+    this.runnerEpoch.delete(sessionId);
     this.runnerState.delete(sessionId);
     this.feeds.get(sessionId)?.dispose();
     this.feeds.delete(sessionId);
@@ -1549,7 +1550,7 @@ export class DaemonServer {
     let feed = this.feeds.get(sessionId);
     if (feed === undefined) {
       feed = session.provider === 'codex'
-        ? new CodexFeed(sessionId, { transportFactory: (onNotification) => this.codexPool.lease({ onNotification }) })
+        ? new CodexFeed(sessionId, { allowUnpersistedThread: this.created.has(sessionId) && this.runners.has(sessionId), transportFactory: (onNotification) => this.codexPool.lease({ onNotification }) })
         : new SessionFeed(session.transcriptPath);
       this.feeds.set(sessionId, feed);
     }
@@ -1581,7 +1582,7 @@ export class DaemonServer {
     };
     // Tail-window snapshots leave everything before the window unloaded;
     // hand the client a paging cursor unless the window starts at byte 0.
-    if (feed instanceof CodexFeed && feed.snapshotEarlierCursor !== undefined) result.earlierCursor = feed.snapshotEarlierCursor;
+    if (feed instanceof CodexFeed && feed.snapshotEarlierCursor !== undefined) result.earlier = {cursor: feed.snapshotEarlierCursor};
     const startOffset = feed.snapshotStartOffset;
     if (startOffset !== undefined && startOffset > 0) {
       result.earlier = { cursor: String(startOffset) };
@@ -1604,7 +1605,10 @@ export class DaemonServer {
     // Codex history is returned as one app-server snapshot in the MVP and
     // never advertises an earlier cursor, so clients should not reach this.
     if (session.provider === 'codex') {
-      try { return await loadCodexPage((method, p) => this.requestCodex(method, p), params.sessionId, params.cursor, params.lines); }
+      try {
+        const page = await loadCodexPage((method, p) => this.requestCodex(method, p), params.sessionId, params.cursor, params.lines);
+        return {items: page.items, ...(page.earlierCursor === undefined ? {} : {earlier: {cursor: page.earlierCursor}})};
+      }
       catch (error) { if (error instanceof Error && error.message.startsWith('lines must')) throw new RpcError(RpcErrorCodes.InvalidParams, error.message); throw error; }
     }
     const offset = Number(params.cursor);
@@ -3183,6 +3187,7 @@ export class DaemonServer {
     this.statusDetail.set(sessionId, reason);
     log('error', `runner error on session ${sessionId}: ${reason}`);
     this.runners.delete(sessionId);
+    this.runnerEpoch.delete(sessionId);
     this.runnerState.delete(sessionId);
     this.runnerStatusSince.delete(sessionId);
     this.runnerFresh.delete(sessionId);

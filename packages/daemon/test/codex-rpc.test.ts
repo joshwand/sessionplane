@@ -171,3 +171,49 @@ describe('Codex RPC integration', () => {
     client.close();
   });
 });
+
+describe('Codex feature RPC routes', () => {
+  it('pages, searches, lists profiles, marks settings inapplicable and rejects documents', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vsagent-codex-features-'));
+    roots.push(root);
+    const session: Session = {sessionId:'features',provider:'codex',project:{rootPath:root,name:'test'},title:'Test',status:'done',liveness:'cold',lastActivityAt:new Date().toISOString(),transcriptPath:'codex:features'};
+    const catalog = {close(){},async getAvailability(){return {state:'available'};},async listSessions(){return [session];},async findSession(id:string){return id===session.sessionId?session:undefined;}} as unknown as CodexCatalog;
+    const server = new DaemonServer({claudeDir:join(root,'.claude'),claudeStateFile:join(root,'.claude.json'),vsagentDir:join(root,'.vsagent')},undefined,{codexCatalog:catalog});
+    servers.push(server);
+    const methods: string[] = [];
+    (server as unknown as {requestCodex(method:string,p:unknown):Promise<unknown>}).requestCodex = async(method,p) => {
+      methods.push(method);
+      if(method==='thread/items/list') {expect(p).toMatchObject({threadId:'features',cursor:'opaque',sortDirection:'desc'});return {data:[{item:{type:'agentMessage',id:'older',text:'old'}}],nextCursor:'more'};}
+      if(method==='thread/search') return {data:[{thread:{id:'features',cwd:root,name:'Test'},snippet:'needle'}],nextCursor:null};
+      if(method==='permissionProfile/list') return {data:[{id:'safe',description:'Read only',allowed:true}],nextCursor:null};
+      throw new Error(method);
+    };
+    const info=await server.listen(); const client=await connect(info.port,info.token);
+    expect(await client.call('sessions.loadEarlier',{sessionId:'features',cursor:'opaque'})).toMatchObject({items:[{id:'older'}],earlier:{cursor:'more'}});
+    expect(await client.call('sessions.search',{query:'needle'})).toMatchObject({hits:[{provider:'codex',sessionId:'features'}]});
+    expect(await client.call('sessions.settings',{sessionId:'features'})).toMatchObject({applicable:false,reason:expect.stringContaining('Claude')});
+    expect(await client.call('sessions.permissionProfiles',{sessionId:'features'})).toMatchObject({data:[{id:'safe'}]});
+    await expect(client.call('sessions.send',{sessionId:'features',text:'x',attachments:[{kind:'text',text:'document'}]})).rejects.toThrow('Codex does not support');
+    expect(methods).toEqual(['thread/items/list','thread/search','permissionProfile/list']);
+    client.close();
+  });
+});
+
+describe('Codex lifecycle and partial search', () => {
+  it('publishes removal after retiring a runner and preserves Claude search on Codex failure', async () => {
+    const root=mkdtempSync(join(tmpdir(),'vsagent-codex-removal-')); roots.push(root);
+    const server=new DaemonServer({claudeDir:join(root,'.claude'),claudeStateFile:join(root,'.claude.json'),vsagentDir:join(root,'.vsagent')},undefined,{codexCatalog:null}); servers.push(server);
+    const internal=server as unknown as {requestCodex():Promise<unknown>;onCodexRemoved(id:string):void;runners:Map<string,Runner>;runnerEpoch:Map<string,number>;connections:Set<{socket:WebSocket}>};
+    internal.requestCodex=async()=>{throw new Error('signed out');};
+    const info=await server.listen();const client=await connect(info.port,info.token);
+    expect(await client.call('sessions.search',{query:'needle'})).toMatchObject({hits:[],stats:{truncated:true},warnings:[expect.stringContaining('signed out')]});
+    let stopped=false;
+    internal.runnerEpoch.set('deleted',123);
+    internal.runners.set('deleted',{stop:async()=>{stopped=true;}} as Runner);
+    internal.onCodexRemoved('deleted');
+    expect(stopped).toBe(true);
+    expect(internal.runners.has('deleted')).toBe(false);
+    expect(internal.runnerEpoch.has('deleted')).toBe(false);
+    client.close();
+  });
+});

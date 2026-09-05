@@ -17,7 +17,9 @@ export async function searchCodex(request: CodexRequest, params: SearchParams, s
       data?: {thread: {id: string; cwd: string; name?: string | null; preview?: string; updatedAt?: number}; snippet: string}[]; nextCursor?: string | null;
     };
     if (signal?.aborted) throw new SearchAbortedError();
+    let consumed = 0;
     for (const {thread, snippet} of page.data ?? []) {
+      consumed++;
       scanned++;
       if (seen.has(thread.id)) continue;
       seen.add(thread.id);
@@ -30,7 +32,7 @@ export async function searchCodex(request: CodexRequest, params: SearchParams, s
       if (hits.length >= cap) break;
     }
     const next = page.nextCursor ?? undefined;
-    truncated = next !== undefined || (page.data?.length ?? 0) + hits.length > cap;
+    truncated = next !== undefined || consumed < (page.data?.length ?? 0);
     if (next === cursor) break;
     cursor = next;
   } while (cursor !== undefined && hits.length < cap && Date.now() - started < 5000);
