@@ -1,4 +1,4 @@
-import { useIsCodex } from './provider.js';
+import { useIsCodex, useSessionRoot } from './provider.js';
 // Inline result cards: the compact presentations of what a tool produced,
 // shown where the tool ran.
 //
@@ -99,6 +99,10 @@ export function hunkCountText(hunks: DiffHunk[]): string {
 }
 
 export interface DiffCardProps {
+  changeKind?: 'add' | 'delete' | 'update' | undefined;
+  previousPath?: string | undefined;
+  status?: 'pending' | 'ok' | 'error' | undefined;
+  diagnostic?: string | undefined;
   diffText?: string | undefined;
   /**
    * Absent for a patch the transcript recorded without one, which the reducer
@@ -114,58 +118,49 @@ export interface DiffCardProps {
 
 export function DiffCard(props: DiffCardProps): JSX.Element {
   const codex = useIsCodex();
+  const root = useSessionRoot();
   const totals = diffTotals(props.hunks);
   const filePath = props.filePath;
+  const relative = (path: string): string => {
+    const prefix = root?.replace(/[\\/]+$/, '');
+    return prefix && (path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}\\`)) ? path.slice(prefix.length + 1) : path;
+  };
+  const pathLabel = filePath === undefined ? 'Patch with no file path recorded' : relative(filePath);
+  const failed = props.status === 'error';
+  const pending = props.status === 'pending';
+  const canOpen = filePath !== undefined && props.changeKind !== 'delete';
+  const canDiff = canOpen && !codex && !failed && !pending && props.changeKind !== 'add' && props.previousPath === undefined;
   return (
-    <div className="result-card diff-card">
-      {filePath !== undefined && (
-        <div className="file-link-row">
-          <a
-            href="#"
-            onClick={(e) => {
-              e.preventDefault();
-              vscodeApi().postMessage({ type: 'openFile', path: filePath });
-            }}
-          >
-            {filePath}
-          </a>
-          {!codex && <a
-            href="#"
-            className="open-diff"
-            onClick={(e) => {
-              e.preventDefault();
-              const message: {
-                type: 'openDiff';
-                path: string;
-                toolUseId: string;
-                timestamp?: string;
-              } = { type: 'openDiff', path: filePath, toolUseId: props.toolUseId };
-              if (props.timestamp !== undefined) message.timestamp = props.timestamp;
-              vscodeApi().postMessage(message);
-            }}
-          >
-            open diff
-          </a>}
-        </div>
-      )}
-      {/* Open by default: before D12 the hunks appeared as soon as the tool row
-          was opened, and the card sits inside that row, so defaulting closed
-          would have put the diff two folds deep. The fold is here to collapse a
-          long diff, not to hide it. */}
-      {props.diffText ? <pre className="diff">{props.diffText}</pre> : <details className="diff-fold" open>
-        <summary>
-          <span className="diff-stat">
-            <span className="diff-added">+{totals.added}</span>{' '}
-            <span className="diff-removed">
-              {MINUS_SIGN}
-              {totals.removed}
-            </span>
-          </span>
-          <span className="diff-hunk-count">{hunkCountText(props.hunks)}</span>
-        </summary>
-        <DiffView hunks={props.hunks} />
-      </details>}
-    </div>
+    <details className={`result-card diff-card diff-fold edit-${props.status ?? 'ok'} edit-${props.changeKind ?? 'update'}`}>
+      <summary className="edit-header">
+        <span className="edit-chevron" aria-hidden="true">{failed ? '×' : '›'}</span>
+        <span className={`edit-path${filePath === undefined ? ' pathless' : ''}`} title={props.previousPath ? `${props.previousPath} → ${filePath}` : filePath}>
+          {props.previousPath !== undefined ? `${relative(props.previousPath)} → ${pathLabel}` : pathLabel}
+        </span>
+        {failed ? <span className="edit-failure">{props.diagnostic?.split('\n')[0] || 'Edit failed'}</span> : <>
+          {pending && <span className="edit-kind">pending</span>}
+          {props.changeKind === 'add' && <span className="edit-kind">new</span>}
+          {props.changeKind === 'delete' && <span className="edit-kind">deleted</span>}
+          {props.hunks.length > 0 && <span className="diff-stat">
+            {(props.changeKind !== 'delete' || totals.added > 0) && <span className="diff-added">+{totals.added}</span>}{' '}
+            {(props.changeKind !== 'add' || totals.removed > 0) && <span className="diff-removed">{MINUS_SIGN}{totals.removed}</span>}
+          </span>}
+          {props.hunks.length > 1 && <span className="diff-hunk-count">{hunkCountText(props.hunks)}</span>}
+        </>}
+        {failed ? <span className="edit-details">Details</span> : canOpen && <a href="#" className={canDiff ? 'open-diff' : 'open-file'} onClick={event => {
+          event.preventDefault(); event.stopPropagation();
+          if (canDiff) vscodeApi().postMessage({ type: 'openDiff', path: filePath!, toolUseId: props.toolUseId,
+            ...(props.timestamp === undefined ? {} : { timestamp: props.timestamp }) });
+          else vscodeApi().postMessage({ type: 'openFile', path: filePath! });
+        }}>{canDiff ? 'open diff' : 'open file'}</a>}
+      </summary>
+      <div className="edit-body">
+        {props.diagnostic && <pre className={failed ? 'edit-error-detail' : 'edit-diagnostic'}>{props.diagnostic}</pre>}
+        {failed && !props.diagnostic && <p>Edit failed; no diagnostic was recorded.</p>}
+        {props.hunks.length > 0 ? <DiffView hunks={props.hunks} /> : props.diffText ? <pre className="diff">{props.diffText}</pre>
+          : !failed && <p>{pending ? 'Waiting for the edit result…' : 'No patch content was recorded.'}</p>}
+      </div>
+    </details>
   );
 }
 

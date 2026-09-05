@@ -5,6 +5,10 @@
 import type { ChatItem, ToolFileView } from '@vsagent/protocol';
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
+export function isFileEdit(item: ChatItem): boolean {
+  return item.kind === 'tool' && (['Edit', 'Write', 'fileChange'].includes(item.name)
+    || toolFiles(item).some(file => (file.structuredPatch?.length ?? 0) > 0));
+}
 
 /** Both providers use the same edit presentation, even for a multi-file call. */
 export function toolFiles(item: ToolItem): ToolFileView[] {

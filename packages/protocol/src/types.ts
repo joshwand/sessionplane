@@ -455,6 +455,8 @@ export function formatDuration(elapsedMs: number): string {
 }
 
 export interface ToolFileView {
+  changeKind?: 'add' | 'delete' | 'update';
+  previousPath?: string;
   /** Absolute path of the file this tool touched, when known. */
   filePath?: string;
   /** Structured diff for Edit/Write tools, straight from toolUseResult.structuredPatch. */

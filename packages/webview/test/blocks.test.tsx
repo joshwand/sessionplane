@@ -122,7 +122,7 @@ describe('ChatItemView', () => {
     const { container } = render(<ChatItemView item={item} />);
     expect(container.querySelector('.line.add')?.textContent).toBe('+new line');
     expect(container.querySelector('.line.del')?.textContent).toBe('-old line');
-    expect(container.querySelector('.file-link-row a')?.textContent).toBe('/x/y.ts');
+    expect(container.querySelector('.edit-path')?.textContent).toBe('/x/y.ts');
   });
 
   it('posts openDiff with path, toolUseId, and timestamp from the open diff link', () => {
@@ -145,7 +145,7 @@ describe('ChatItemView', () => {
       },
     };
     const { container } = render(<ChatItemView item={item} />);
-    const link = container.querySelector<HTMLAnchorElement>('.file-link-row .open-diff');
+    const link = container.querySelector<HTMLAnchorElement>('.edit-header .open-diff');
     expect(link?.textContent).toBe('open diff');
     link?.click();
     expect(posted).toContainEqual({

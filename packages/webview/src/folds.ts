@@ -9,7 +9,7 @@
 // so a folded tool run and a folded subagent read identically.
 
 import { TODO_WRITE_TOOL, chainTokens, type ChainSummary, type ChatItem } from '@vsagent/protocol';
-import { toolFiles, toolLabel } from './toolText.js';
+import { isFileEdit, toolFiles, toolLabel } from './toolText.js';
 
 export type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 
@@ -55,7 +55,7 @@ export function groupRows(
   };
 
   for (const item of items) {
-    if (item.kind === 'tool') {
+    if (item.kind === 'tool' && !isFileEdit(item)) {
       if (startsRow?.has(item.id) === true) flush();
       run.push(item);
       continue;

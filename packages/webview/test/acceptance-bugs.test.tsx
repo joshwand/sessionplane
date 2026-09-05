@@ -21,7 +21,7 @@ it('renders all Codex files as diff cards with file navigation', () => {
   expect(view.getByText('+after')).toBeDefined();
   expect(view.getByText('new content')).toBeDefined();
   expect(view.container.querySelector('.open-diff')).toBeNull();
-  fireEvent.click(view.getByText('/repo/b'));
+  fireEvent.click(view.getAllByText('open file')[1]!);
   expect(postMessage).toHaveBeenCalledWith({ type: 'openFile', path: '/repo/b' });
   expect([...editedPaths([item])]).toEqual(['/repo/a', '/repo/b']);
 });
