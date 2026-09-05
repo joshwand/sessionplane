@@ -1,9 +1,10 @@
 # Codex parity acceptance
 
 The automated smoke test starts the production `packages/daemon/dist/daemon.js`,
-creates a Codex thread in a temporary Git directory, streams two small turns,
-reads their assistant replies back through the feed, checks token usage and
-settings inapplicability, and checks catalog discovery. It uses the installed
+creates a Codex thread in a temporary Git directory, streams small turns,
+checks an image response, interrupts a response and verifies recovery, then
+restarts the daemon and pages backward through persisted history before resuming.
+It also checks models, search, token usage, settings inapplicability, and catalog discovery. It uses the installed
 Codex CLI and the developer's existing login. It creates a real saved Codex
 thread and consumes account usage; the temporary workspace and daemon state are
 removed afterward, while the thread remains in Codex history.

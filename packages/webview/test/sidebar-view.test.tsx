@@ -1597,6 +1597,7 @@ describe('Sidebar native context menus', () => {
       vsagentPinned: false,
       vsagentArchived: false,
       vsagentWorktree: true,
+      vsagentNoTranscript: false,
     });
     expect(context('b').vsagentPinned).toBe(true);
     expect(context('b').vsagentWorktree).toBe(false);

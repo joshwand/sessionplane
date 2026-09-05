@@ -195,7 +195,7 @@
         },
         {
           "command": "vsagent.revealTranscript",
-          "when": "webviewSection == 'vsagentSession'",
+          "when": "webviewSection == 'vsagentSession' && !vsagentNoTranscript",
           "group": "2_session"
         },
         {

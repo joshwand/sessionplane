@@ -268,6 +268,7 @@ function sessionMenuContext(row: SidebarSessionRow): string {
     vsagentPinned: row.pinned,
     vsagentArchived: row.archived,
     vsagentWorktree: row.isWorktree,
+    vsagentNoTranscript: row.hasTranscript === false,
   });
 }
 

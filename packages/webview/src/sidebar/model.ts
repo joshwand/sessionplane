@@ -297,6 +297,7 @@ export function sessionMetaTrailing(session: Session): string[] {
 export interface SidebarSessionRow {
   kind: 'session';
   id: string;
+  hasTranscript?: boolean;
   /** The id of the group row this one sits under, for collapsing and row ids. */
   groupId: string;
   sessionId: string;
@@ -1830,6 +1831,7 @@ export function sidebarRows(
         hasChildren: hasTaskRows(session),
         expanded,
         isWorktree: isWorktreeSession(session),
+        hasTranscript: session.transcriptPath !== undefined && !session.transcriptPath.startsWith('codex:'),
       };
       const worktreeLabel = sessionWorktreeLabel(session);
       if (worktreeLabel !== undefined) row.worktreeLabel = worktreeLabel;

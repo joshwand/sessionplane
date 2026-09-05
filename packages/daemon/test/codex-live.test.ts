@@ -35,12 +35,7 @@ async function until(check: () => boolean, message: string, timeout = 120_000): 
   }
   if (!check()) throw new Error(message);
 }
-live('real Codex through the production daemon', () => {
-  beforeAll(async () => {
-    console.log(execFileSync('codex', ['--version'], { encoding: 'utf8' }).trim());
-    cwd = realpathSync(mkdtempSync(join(tmpdir(), 'vsagent-codex-live-')));
-    home = mkdtempSync(join(tmpdir(), 'vsagent-codex-live-home-'));
-    execFileSync('git', ['init', '-q'], { cwd });
+async function launchDaemon(): Promise<void> {
     const bundle = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'daemon.js');
     daemon = spawn(process.execPath, [bundle], { env: { ...process.env, VSAGENT_HOME: home }, stdio: ['ignore', 'inherit', 'inherit'] });
     let info: { port: number; token: string } | undefined;
@@ -58,11 +53,26 @@ live('real Codex through the production daemon', () => {
       } else notifications.push(value);
     });
     await new Promise<void>((resolve, reject) => { socket!.once('open', resolve); socket!.once('error', reject); });
+}
+async function stopDaemon(): Promise<void> {
+  socket?.close(); daemon?.kill('SIGTERM');
+  if (daemon && daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon!.once('exit', resolve)), pause(5000)]);
+  if (daemon && daemon.exitCode === null) {
+    daemon.kill('SIGKILL');
+    await Promise.race([new Promise((resolve) => daemon!.once('exit', resolve)), pause(1000)]);
+  }
+  if (home) rmSync(join(home, 'daemon.json'), { force: true });
+}
+live('real Codex through the production daemon', () => {
+  beforeAll(async () => {
+    console.log(execFileSync('codex', ['--version'], { encoding: 'utf8' }).trim());
+    cwd = realpathSync(mkdtempSync(join(tmpdir(), 'vsagent-codex-live-')));
+    home = mkdtempSync(join(tmpdir(), 'vsagent-codex-live-home-'));
+    execFileSync('git', ['init', '-q'], { cwd });
+    await launchDaemon();
   }, 30_000);
   afterAll(async () => {
-    socket?.close(); daemon?.kill('SIGTERM');
-    if (daemon && daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon!.once('exit', resolve)), pause(5000)]);
-    if (daemon && daemon.exitCode === null) daemon.kill('SIGKILL');
+    await stopDaemon();
     for (const waiter of pending.values()) waiter.reject(new Error('live test teardown'));
     pending.clear();
     if (cwd) rmSync(cwd, { recursive: true, force: true });
@@ -102,6 +112,32 @@ live('real Codex through the production daemon', () => {
     await until(() => notifications.some((n) => n.method === 'session.updated' && n.params.session?.status === 'idle'), 'post-interrupt turn did not settle');
     const afterInterrupt = await call<{ items: ChatItem[] }>('sessions.subscribe', { sessionId });
     expect(afterInterrupt.items.some((item) => item.kind === 'assistant-text' && item.text.includes('CODEX-LIVE-AFTER-INTERRUPT'))).toBe(true);
+
+    // A second production daemon has neither the runner nor the feed in memory.
+    await stopDaemon();
+    notifications.length = 0;
+    await launchDaemon();
+    const cold = await call<{ items: ChatItem[]; earlier?: { cursor: string } }>('sessions.subscribe', { sessionId, tail: 2 });
+    expect(cold.items.length).toBeGreaterThan(0);
+    expect(cold.earlier).toBeDefined();
+    const history = [...cold.items];
+    let cursor = cold.earlier?.cursor;
+    const seenCursors = new Set<string>();
+    while (cursor !== undefined) {
+      expect(seenCursors.has(cursor)).toBe(false);
+      seenCursors.add(cursor);
+      expect(seenCursors.size).toBeLessThan(30);
+      const page = await call<{ items: ChatItem[]; earlier?: { cursor: string } }>('sessions.loadEarlier', { sessionId, cursor, lines: 2 });
+      history.unshift(...page.items);
+      cursor = page.earlier?.cursor;
+    }
+    expect(history.some((item) => item.kind === 'assistant-text' && item.text.includes('CODEX-LIVE-FIRST'))).toBe(true);
+    await call('sessions.resume', { sessionId });
+    notifications.length = 0;
+    await call('sessions.send', { sessionId, text: 'Reply exactly CODEX-LIVE-COLD-RESUME. Do not run tools.' });
+    await until(() => notifications.some((n) => n.method === 'session.updated' && n.params.session?.status === 'idle'), 'cold resumed turn did not settle');
+    const resumed = await call<{ items: ChatItem[] }>('sessions.subscribe', { sessionId });
+    expect(resumed.items.some((item) => item.kind === 'assistant-text' && item.text.includes('CODEX-LIVE-COLD-RESUME'))).toBe(true);
 
     const search = await call<{ hits: { sessionId: string }[]; warnings?: string[] }>('sessions.search', { query: 'CODEX-LIVE-FIRST', scope: { sessionIds: [sessionId] } });
     expect(search.warnings ?? []).toEqual([]);

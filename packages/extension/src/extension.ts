@@ -731,7 +731,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     vscode.commands.registerCommand('vsagent.revealTranscript', async (argument: unknown) => {
       const session = resolveRowSession(sessionsView, argument);
       if (session === undefined) return;
-      if (session.transcriptPath === undefined) {
+      if (session.transcriptPath === undefined || session.transcriptPath.startsWith('codex:')) {
         void vscode.window.showWarningMessage('vsagent: this session has no transcript on disk');
         return;
       }
@@ -950,7 +950,7 @@ async function showRecentActivityQuickPick(client: DaemonClient, sessionsView: S
       detail: entry.project,
       sessionId: entry.sessionId,
     })),
-    { placeHolder: 'Recent prompts across all projects', matchOnDetail: true },
+    { placeHolder: 'Recent Claude prompts across all projects', matchOnDetail: true },
   );
   if (picked === undefined) return;
   try {
