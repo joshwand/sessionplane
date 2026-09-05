@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:07'
-updated_date: '2026-09-05 01:06'
+updated_date: '2026-09-05 01:28'
 labels:
   - codex
   - parity
@@ -35,6 +35,10 @@ Add attachments, approval and sandbox mapping, token accounting, backward paging
 
 <!-- SECTION:PLAN:BEGIN -->
 1. Read parity design and existing feature paths. 2. Implement feature helpers with coordinated turn-loop and protocol integration. 3. Verify attachments, policies, tokens, paging, search and subagent/removal behavior. 4. Commit scoped changes and leave integrated acceptance verification to parent.
+
+5. Correct Auto permission mapping with native Codex automatic review; verify fresh/resumed sessions and switching back to manual review, including production live behavior.
+
+UI follow-up: describe native Codex automatic approval review, preserve workspace sandbox wording, verify rendered mode selection and audit error propagation.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -55,6 +59,14 @@ Add attachments, approval and sandbox mapping, token accounting, backward paging
 [01a06efc-c24a-7091-ad1f-6dbda33c35c0] session_features final regression investigation: full-suite ENOTEMPTY traced to fire-and-forget profile fallback writes surviving DaemonServer.close. Serialized immutable map snapshots and drain after shutdown; deterministic gated-write test proves close remains pending until both ordered saves complete and no directory recreation afterward. 30 fallback RPC/drain tests and TypeScript pass. Scoped teardown correction only, no fallback policy changes.
 
 [01a06efc-c24a-7091-ad1f-6dbda33c35c0] Final normal parallel regression suite now passes: 2014 tests. Profile-history shutdown write race corrected and verified with deterministic delayed-write test; no outstanding automated verification failures.
+
+[01a06f00-8ab8-7663-9b3b-348cb79b6f45 ui_acceptance] Updated Codex Auto description to native automatic approval review while retaining workspace sandbox. Audited UI and extension: raw auto value reaches sessions.setPermissionMode unchanged; errors were visible but optimistic selection remained stale. Added permissionModeFailed bridge response and rollback to latest confirmed mode, preserving newer pending choices on older refusals. Verified 28 webview tests, 5 host permission tests, and protocol/session-view/transcript/extension plus webview TypeScript checks. Added EDH Auto-to-Default review check.
+
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] Corrected Auto regression in a11de72 and UI rollback in 2a7e94a. Auto now uses on-request + auto_review with workspace-write; untrusted + auto_review was tested and still emitted human prompts, so rejected. Fresh/resume/turn startup and serialized live reviewer updates are covered; mode rejection preserves confirmed mode and pending approvals remain explicit. 40 focused backend tests and real production Codex0.153.3 Auto -> Default (human allow) -> Auto filesystem proof passed (32s). Full build passed; full regression uncovered existing F7 setup timing assumption, being made deterministic in a separate worktree.
+
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] session_features final full-suite F7 investigation: failure occurred in setup before teardown assertion; 50 setImmediate polls elapsed before real persistence/session lookup completed under parallel load. Replaced polling with explicit oldRunner.stop-entry handshake, preserving hung-stop fake timeout and teardown assertions. Test-only fix, no production behavior change. All 29 provider-fallback RPC tests pass; parent rerunning full suite.
+
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] Final integrated build and all 2025 regression tests pass. Deterministic F7 teardown synchronization integrated as bad87ee. Actual Codex Auto/Default/Auto acceptance passed separately; four opt-in tests remain skipped in standard suite. Built extension includes the updated daemon. Existing Extension Host must reload and accept stale-daemon Restart to use the new bundle; already pending approvals retain their original reviewer.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -64,10 +76,21 @@ created: 2026-09-05 00:38
 ---
 session: 01a06efc-c24a-7091-ad1f-6dbda33c35c0; subagent session_features starting session feature helpers and integration; Claude session variable absent.
 ---
+
+author: @codex
+created: 2026-09-05 01:16
+---
+session: 01a06efc-c24a-7091-ad1f-6dbda33c35c0; reopening: user reports Codex ignores UI Auto permissions. Current adapter maps Auto to untrusted human prompts; investigate native automatic review and mode switching.
+---
+
+created: 2026-09-05 01:17
+---
+session: 01a06f00-8ab8-7663-9b3b-348cb79b6f45; ui_acceptance subagent starting Auto UI wording/regression and permission-mode message-path audit in isolated worktree; CLAUDE_CODE_SESSION_ID unavailable
+---
 <!-- COMMENTS:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a06efc-c24a-7091-ad1f-6dbda33c35c0] Implemented images/native references, conservative approval/sandbox matrix and permission profiles, full token breakdown, backward paging, merged provider search, subagent lanes, removal events and settings inapplicability. Verified unit/RPC lifecycle coverage plus actual production daemon Codex0.153.3 image recognition, allow/deny filesystem proof, interrupt recovery, search, real cursor paging, restart/cold resume and token accounting. Full regression suite passes sequentially; independent parallel teardown race being drained before final handoff.
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] Completed Codex session features (attachments, tokens, paging/search, subagent/removal lifecycle). Corrected reported Auto regression: native on-request + auto_review preserves workspace sandbox, start/resume/turn and live mode updates honor selection, Default restores human review, rejected changes roll UI back. Verified 2025 regression tests, full build, earlier production parity acceptance and new real Codex0.153.3 Auto -> Default human approval -> Auto filesystem proof. TASK-18.4 retains separate human Extension Host acceptance.
 <!-- SECTION:FINAL_SUMMARY:END -->
