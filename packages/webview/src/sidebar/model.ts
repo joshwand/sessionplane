@@ -16,7 +16,7 @@ import {
   type TaskState,
   type TaskSummary,
 } from '@vsagent/protocol';
-import { contextMeterText } from '../ComposerToolbar.js';
+import { contextMeterText } from '../context-meter.js';
 import {
   ARCHIVED_GROUP_ID,
   DEFAULT_SCOPE,
