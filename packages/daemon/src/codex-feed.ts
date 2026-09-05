@@ -15,6 +15,7 @@ export interface CodexFeedEvents {
 
 export interface CodexFeedOptions {
   codexHome?: string;
+  initialPageSize?: number;
   /** Only a newly created thread may lack a persisted rollout (-32600 is otherwise ambiguous). */
   allowUnpersistedThread?: boolean;
   transportFactory?: (onNotification: (notification: CodexNotification) => void) => CodexAppServerTransport;
@@ -36,6 +37,8 @@ export class CodexFeed {
   private readonly transportFactory: NonNullable<CodexFeedOptions['transportFactory']>;
   private transport: CodexAppServerTransport | undefined;
   private items: ChatItem[] = [];
+  private startPromise: Promise<ChatItem[]> | undefined;
+  private readonly initialPageSize: number | undefined;
   private refreshPromise: Promise<void> | undefined;
   private refreshQueued = false;
   private disposed = false;
@@ -45,6 +48,7 @@ export class CodexFeed {
   private readonly rawItems = new Map<string, Record<string, unknown>>();
 
   constructor(readonly sessionId: string, options: CodexFeedOptions = {}) {
+    this.initialPageSize = options.initialPageSize;
     this.allowUnpersistedThread = options.allowUnpersistedThread === true;
     this.transportFactory = options.transportFactory ?? ((onNotification) => new CodexAppServerTransport({
       onNotification,
@@ -68,7 +72,17 @@ export class CodexFeed {
     return loadCodexPage((method, params) => this.transport!.request(method, params), this.sessionId, cursor, limit);
   }
 
-  async start(): Promise<ChatItem[]> {
+  start(): Promise<ChatItem[]> {
+    if (this.startPromise !== undefined) return this.startPromise;
+    if (this.transport !== undefined) return Promise.resolve(this.items);
+    const starting = this.initialize();
+    this.startPromise = starting;
+    const clear = (): void => { if (this.startPromise === starting) this.startPromise = undefined; };
+    void starting.then(clear, clear);
+    return starting;
+  }
+
+  private async initialize(): Promise<ChatItem[]> {
     if (this.transport !== undefined) return this.items;
     this.disposed = false;
     const transport = this.transportFactory((notification) => this.onNotification(notification));
@@ -77,7 +91,7 @@ export class CodexFeed {
       await transport.connect();
       const revision = this.revision;
       const initial = await this.readItems(transport);
-      if (this.disposed) return [];
+      if (this.disposed || this.transport !== transport) return [];
       if (revision === this.revision) this.items = initial;
       else {
         const live = new Map(this.items.map(item => [item.id, item]));
@@ -87,7 +101,7 @@ export class CodexFeed {
       return this.items;
     } catch (error) {
       transport.close();
-      this.transport = undefined;
+      if (this.transport === transport) this.transport = undefined;
       throw error;
     }
   }
@@ -125,30 +139,33 @@ export class CodexFeed {
 
   dispose(): void {
     this.disposed = true;
+    this.startPromise = undefined;
     this.transport?.close();
     this.transport = undefined;
     this.listeners.clear();
     this.items = [];
     this.rawItems.clear();
+    this.earlierCursor = undefined;
   }
 
   private async readItems(transport: CodexAppServerTransport): Promise<ChatItem[]> {
     try {
       try {
+        const beforeRead = [...this.items];
         const page = await loadCodexPage(async (method, params) => {
           const revision = this.revision;
           const response = await transport.request(method, params);
           const entries = object(response)['data'];
-          if (Array.isArray(entries)) for (const entry of entries) {
+          if (!this.disposed && this.transport === transport && Array.isArray(entries)) for (const entry of entries) {
             const raw = object(object(entry)['item']);
             if (typeof raw['id'] === 'string' && (revision === this.revision || !this.rawItems.has(raw['id']))) this.rawItems.set(raw['id'], raw);
           }
           return response;
-        }, this.sessionId);
-        this.earlierCursor = page.earlierCursor;
+        }, this.sessionId, undefined, this.initialPageSize);
+        if (!this.disposed && this.transport === transport) this.earlierCursor = page.earlierCursor;
         // A latest-page reconciliation must not discard history already shown.
         const latestIds = new Set(page.items.map(item => item.id));
-        return [...this.items.filter(item => !latestIds.has(item.id)), ...page.items];
+        return [...beforeRead.filter(item => !latestIds.has(item.id)), ...page.items];
       } catch (error) {
         if (!(error instanceof CodexRpcError) || error.code !== -32601) throw error;
       }
@@ -169,7 +186,19 @@ export class CodexFeed {
       // A fresh thread lives only in its runner's app-server process until the
       // first turn creates a rollout. A separate history connection cannot read
       // it yet, but should stay connected so the post-turn refresh can succeed.
-      if (this.allowUnpersistedThread && this.items.length === 0 && isUnpersistedThreadError(error)) return [];
+      if (this.allowUnpersistedThread && this.items.length === 0) {
+        if (isUnpersistedThreadError(error)) return [];
+        if (error instanceof CodexRpcError && error.code === -32601) {
+          // Some backends cannot list turns until the first rollout exists.
+          // Confirm the fresh thread itself is readable before treating its
+          // unavailable history as empty; an unsupported thread/read must fail.
+          const metadata = object(await transport.request('thread/read', {
+            threadId: this.sessionId, includeTurns: false,
+          }));
+          const thread = object(metadata['thread']);
+          if (thread['id'] === this.sessionId && Array.isArray(thread['turns']) && thread['turns'].length === 0) return [];
+        }
+      }
       throw error;
     }
   }

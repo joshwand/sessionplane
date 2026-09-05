@@ -1231,7 +1231,7 @@ export class DaemonServer {
       }
       case 'sessions.subscribe': {
         const p = params as RpcRequestMap['sessions.subscribe']['params'];
-        return this.subscribe(connection, p.sessionId);
+        return this.subscribe(connection, p.sessionId, p.tail);
       }
       case 'sessions.permissionProfiles': {
         const p = params as RpcRequestMap['sessions.permissionProfiles']['params'];
@@ -1542,7 +1542,11 @@ export class DaemonServer {
   private async subscribe(
     connection: Connection,
     sessionId: string,
+    tail?: number,
   ): Promise<RpcRequestMap['sessions.subscribe']['result']> {
+    if (tail !== undefined && (!Number.isInteger(tail) || tail < 1 || tail > 10_000)) {
+      throw new RpcError(RpcErrorCodes.InvalidParams, 'tail must be an integer between 1 and 10000');
+    }
     const session = await this.decoratedSession(sessionId);
     if (session === undefined) {
       throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
@@ -1550,7 +1554,11 @@ export class DaemonServer {
     let feed = this.feeds.get(sessionId);
     if (feed === undefined) {
       feed = session.provider === 'codex'
-        ? new CodexFeed(sessionId, { allowUnpersistedThread: this.created.has(sessionId) && this.runners.has(sessionId), transportFactory: (onNotification) => this.codexPool.lease({ onNotification }) })
+        ? new CodexFeed(sessionId, {
+          allowUnpersistedThread: this.created.has(sessionId) && this.runners.has(sessionId),
+          transportFactory: (onNotification) => this.codexPool.lease({ onNotification }),
+          ...(tail === undefined ? {} : { initialPageSize: tail }),
+        })
         : new SessionFeed(session.transcriptPath);
       this.feeds.set(sessionId, feed);
     }

@@ -146,6 +146,81 @@ describe('CodexFeed', () => {
     await expect(feed.start()).rejects.toThrow('invalid request');
   });
 
+  it('hydrates a known fresh thread whose backend cannot list turns yet', async () => {
+    const calls: unknown[] = [];
+    let persisted = false;
+    const transport = {
+      async connect() {}, close() {},
+      async request(method: string, params: Record<string, unknown>) {
+        calls.push({ method, params });
+        if (method === 'thread/items/list') {
+          if (persisted) return thread([{ type: 'agentMessage', id: 'answer', text: 'first turn' }]);
+          throw new CodexRpcError(-32601, 'thread/items/list is not supported yet');
+        }
+        if (params['includeTurns'] === true) throw new CodexRpcError(-32601, 'list_turns is not supported yet');
+        return { thread: { id: 'thread-1', turns: [] } };
+      },
+    };
+    const feed = new CodexFeed('thread-1', { allowUnpersistedThread: true,
+      transportFactory: () => transport as unknown as CodexAppServerTransport });
+    await expect(feed.start()).resolves.toEqual([]);
+    expect(calls).toEqual([
+      { method: 'thread/items/list', params: { threadId: 'thread-1', limit: 200, sortDirection: 'desc' } },
+      { method: 'thread/read', params: { threadId: 'thread-1', includeTurns: true } },
+      { method: 'thread/read', params: { threadId: 'thread-1', includeTurns: false } },
+    ]);
+    persisted = true;
+    const appended: unknown[] = [];
+    feed.subscribe({ onAppend: item => appended.push(item), onReplace() {} });
+    await feed.refresh();
+    expect(appended).toMatchObject([{ id: 'answer', text: 'first turn' }]);
+  });
+
+  it.each([false, true])('does not hide unavailable history without confirmed fresh identity (fresh=%s)', async fresh => {
+    const transport = { async connect() {}, close() {}, async request(method: string, params: Record<string, unknown>) {
+      if (method === 'thread/read' && params['includeTurns'] === false) return { thread: { id: 'wrong', turns: [] } };
+      throw new CodexRpcError(-32601, 'unsupported');
+    } };
+    const feed = new CodexFeed('thread-1', { allowUnpersistedThread: fresh,
+      transportFactory: () => transport as unknown as CodexAppServerTransport });
+    await expect(feed.start()).rejects.toThrow('unsupported');
+  });
+
+  it('shares pending hydration and places live arrivals after historical items', async () => {
+    let resolveRead!: (value: unknown) => void;
+    let notify!: (notification: CodexNotification) => void;
+    let reads = 0;
+    const requestedParams: unknown[] = [];
+    const transport = { async connect() {}, close() {}, request(_method: string, params: unknown) {
+      reads++; requestedParams.push(params);
+      return new Promise(resolve => { resolveRead = resolve; });
+    } };
+    const feed = new CodexFeed('thread-1', { initialPageSize: 2, transportFactory: handler => {
+      notify = handler; return transport as unknown as CodexAppServerTransport;
+    } });
+    const first = feed.start();
+    const second = feed.start();
+    expect(second).toBe(first);
+    await tick();
+    notify({ method: 'item/started', params: { threadId: 'thread-1', item: { type: 'agentMessage', id: 'live', text: 'new' } } });
+    resolveRead(thread([{ type: 'userMessage', id: 'history', content: [] }]));
+    expect((await first).map(item => item.id)).toEqual(['history', 'live']);
+    expect(await second).toBe(await first);
+    expect(reads).toBe(1);
+    expect(requestedParams).toEqual([{ threadId: 'thread-1', sortDirection: 'desc', limit: 2 }]);
+  });
+
+  it('retries hydration after a failed shared start', async () => {
+    const transport = new FakeTransport();
+    transport.reads.push(new CodexRpcError(-32000, 'temporary failure'), thread([]));
+    const feed = new CodexFeed('thread-1', { transportFactory: () => transport as unknown as CodexAppServerTransport });
+    const first = feed.start();
+    const second = feed.start();
+    await expect(first).rejects.toThrow('temporary failure');
+    await expect(second).rejects.toThrow('temporary failure');
+    await expect(feed.start()).resolves.toEqual([]);
+  });
+
   it('still rejects unrelated thread/read failures', async () => {
     const transport = new FakeTransport();
     transport.reads.push(new Error('Codex RPC -32000: database unavailable'));

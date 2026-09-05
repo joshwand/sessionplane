@@ -185,7 +185,8 @@ describe('Codex RPC integration', () => {
     vi.spyOn(CodexFeed.prototype, 'subscribe').mockImplementation(events => {
       feedEvents = events; return () => {};
     });
-    await client.call('sessions.subscribe', { sessionId: session.sessionId });
+    await expect(client.call('sessions.subscribe', { sessionId: session.sessionId, tail: 0 })).rejects.toThrow('tail must be');
+    await client.call('sessions.subscribe', { sessionId: session.sessionId, tail: 2 });
     const item = { kind: 'assistant-text' as const, id: 'answer', text: 'hello' };
     feedEvents.onAppend(item);
     codexRunners[1]!.emitDelta('hello');
