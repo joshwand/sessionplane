@@ -1,9 +1,11 @@
 ---
 id: TASK-18.3
 title: C5-C11 Codex session features
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@codex'
 created_date: '2026-08-24 06:07'
+updated_date: '2026-09-05 01:06'
 labels:
   - codex
   - parity
@@ -23,8 +25,49 @@ Add attachments, approval and sandbox mapping, token accounting, backward paging
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Attachments participate in Codex turns
-- [ ] #2 Approval and sandbox behavior map safely to shared UI concepts
-- [ ] #3 Token accounting, paging, and search work on Codex sessions
-- [ ] #4 Subagent lanes and removal events remain consistent under live updates
+- [x] #1 Attachments participate in Codex turns
+- [x] #2 Approval and sandbox behavior map safely to shared UI concepts
+- [x] #3 Token accounting, paging, and search work on Codex sessions
+- [x] #4 Subagent lanes and removal events remain consistent under live updates
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Read parity design and existing feature paths. 2. Implement feature helpers with coordinated turn-loop and protocol integration. 3. Verify attachments, policies, tokens, paging, search and subagent/removal behavior. 4. Commit scoped changes and leave integrated acceptance verification to parent.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] session_features: implemented Codex image/native-reference input conversion, conservative permission matrix, complete token total/last breakdown, descending opaque paging, provider-grouped search with partial warning, profile-list RPC, explicit settings applicability, and pool removal lifecycle. Feature helpers and public RPC integration tests pass; TypeScript passes against foundation and turn-loop feed integration. No token-usage query exists in generated CLI schema; resume notifications are the authoritative hydration path. Commit 5d7d2c2 plus followup pending; full integrated acceptance remains with parent.
+
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] session_features verified followups 25f75fb/8638e39/24958ae: public paging cursor envelope, profile/settings/search RPC routes, document rejection, actual WebSocket session.removed notification after epoch retirement, disabled Codex catalog performs zero provider requests and enabled failure returns visible partial warning. All 9 scoped tests pass. Parent integrating commits; task remains In Progress pending complete integrated acceptance.
+
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] Integrated feature commits through 04d95aa. Full monorepo build/regression suite passed (572 daemon tests before final followups). Real CLI read-only calls verified thread/items/list descending with earlier cursor, thread/search, permissionProfile/list. Review ongoing for child-lane removal and metadata read behavior.
+
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] session_features integrated review: found child lanes ignored archive/delete because parent thread filter ran first; now removes tracked child IDs before parent scope check with regression. Catalog find now requests metadata only, avoiding unnecessary history hydration. 33 runner/catalog tests and TypeScript pass. Hydration race ordering issue sent to turn_loop owner for focused fix; startup token isolation already fixed in integrated main.
+
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] session_features reconnect review: pool now retains read feed leases across transport replacement, lazily reconnects existing read leases, retires failed runner ownership/listeners, and ignores late old-process events/approval responses. Existing feed receives resumed-runner notifications after crash; credential-isolated runner remains untouched. Five pool tests and daemon TypeScript pass.
+
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] Complete real production-daemon live acceptance passed on build 92626f9-dirty.1788570006102 using codex-cli 0.153.3 (54.9s): two text turns, red PNG image recognition, interrupt/recovery, untrusted Python approvals denied then allowed with filesystem proof, provider-scoped search, daemon restart, real backwards cursors, cold resume, full token usage and no dollars. Subagent/lifecycle behavior verified by runner/pool/RPC tests. Full integrated regression suite passed: protocol45, session-view73, transcript211, daemon580, extension307; webview suite also passed.
+
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] session_features final regression investigation: full-suite ENOTEMPTY traced to fire-and-forget profile fallback writes surviving DaemonServer.close. Serialized immutable map snapshots and drain after shutdown; deterministic gated-write test proves close remains pending until both ordered saves complete and no directory recreation afterward. 30 fallback RPC/drain tests and TypeScript pass. Scoped teardown correction only, no fallback policy changes.
+
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] Final normal parallel regression suite now passes: 2014 tests. Profile-history shutdown write race corrected and verified with deterministic delayed-write test; no outstanding automated verification failures.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-05 00:38
+---
+session: 01a06efc-c24a-7091-ad1f-6dbda33c35c0; subagent session_features starting session feature helpers and integration; Claude session variable absent.
+---
+<!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] Implemented images/native references, conservative approval/sandbox matrix and permission profiles, full token breakdown, backward paging, merged provider search, subagent lanes, removal events and settings inapplicability. Verified unit/RPC lifecycle coverage plus actual production daemon Codex0.153.3 image recognition, allow/deny filesystem proof, interrupt recovery, search, real cursor paging, restart/cold resume and token accounting. Full regression suite passes sequentially; independent parallel teardown race being drained before final handoff.
+<!-- SECTION:FINAL_SUMMARY:END -->
