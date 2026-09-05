@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:07'
-updated_date: '2026-09-05 01:28'
+updated_date: '2026-09-05 01:42'
 labels:
   - codex
   - parity
@@ -39,6 +39,10 @@ Add attachments, approval and sandbox mapping, token accounting, backward paging
 5. Correct Auto permission mapping with native Codex automatic review; verify fresh/resumed sessions and switching back to manual review, including production live behavior.
 
 UI follow-up: describe native Codex automatic approval review, preserve workspace sandbox wording, verify rendered mode selection and audit error propagation.
+
+6. Exclude turns from runner resume, retain paginated history, render provider notices as readable messages and verify resume behavior.
+
+Render recognized Codex warning/error/deprecation/config notices as human-readable system messages and verify through feed mapping tests.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -67,6 +71,12 @@ UI follow-up: describe native Codex automatic approval review, preserve workspac
 [01a06efc-c24a-7091-ad1f-6dbda33c35c0] session_features final full-suite F7 investigation: failure occurred in setup before teardown assertion; 50 setImmediate polls elapsed before real persistence/session lookup completed under parallel load. Replaced polling with explicit oldRunner.stop-entry handshake, preserving hung-stop fake timeout and teardown assertions. Test-only fix, no production behavior change. All 29 provider-fallback RPC tests pass; parent rerunning full suite.
 
 [01a06efc-c24a-7091-ad1f-6dbda33c35c0] Final integrated build and all 2025 regression tests pass. Deterministic F7 teardown synchronization integrated as bad87ee. Actual Codex Auto/Default/Auto acceptance passed separately; four opt-in tests remain skipped in standard suite. Built extension includes the updated daemon. Existing Extension Host must reload and accept stale-daemon Restart to use the new bundle; already pending approvals retain their original reviewer.
+
+[01a06f00-8ab8-7663-9b3b-348cb79b6f45 ui_acceptance] Readable notice fix: recognized Codex warning/error/deprecation/config notices map to readable system headings and message/details text; nested errors and summary fields supported. Feed preserves details and malformed diagnostic payloads rather than discarding them; other-thread errors remain scoped out. Focused mapper/feed suites pass (40 tests), protocol/transcript/daemon TypeScript passes. Isolated worktree /tmp/vsagent-readable-notices; parent independently fixes deprecated thread/resume flag.
+
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] Fixed deprecated runner resume via excludeTurns:true (629eef5); paginated feed remains authoritative for history. Added resume wire assertion and real cold-resume no-deprecation assertions. Notice rendering fix e0b076b preserves diagnostics as readable system messages instead of JSON. 46 runner/feed tests and 40 mapper/feed tests passed in worktrees; integrated build passes. Production live cold-resume verification in progress.
+
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] Final validation passed: full workspace build, 595 daemon regression tests, and actual production Codex0.153.3 streaming/image/interrupt/approval/history/restart/cold-resume acceptance. Explicit assertions prove no full-history hydration deprecation in resume notifications or resulting history while earlier paginated content remains available.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -87,10 +97,20 @@ created: 2026-09-05 01:17
 ---
 session: 01a06f00-8ab8-7663-9b3b-348cb79b6f45; ui_acceptance subagent starting Auto UI wording/regression and permission-mode message-path audit in isolated worktree; CLAUDE_CODE_SESSION_ID unavailable
 ---
+
+created: 2026-09-05 01:39
+---
+session: 01a06efc-c24a-7091-ad1f-6dbda33c35c0; starting: fix deprecated full-history resume exposed during mode switching; retain paginated feed and readable notices.
+---
+
+created: 2026-09-05 01:39
+---
+session: 01a06f00-8ab8-7663-9b3b-348cb79b6f45; ui_acceptance subagent investigating readable Codex notices in isolated worktree; preserving warnings/errors while parent fixes deprecated resume call
+---
 <!-- COMMENTS:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a06efc-c24a-7091-ad1f-6dbda33c35c0] Completed Codex session features (attachments, tokens, paging/search, subagent/removal lifecycle). Corrected reported Auto regression: native on-request + auto_review preserves workspace sandbox, start/resume/turn and live mode updates honor selection, Default restores human review, rejected changes roll UI back. Verified 2025 regression tests, full build, earlier production parity acceptance and new real Codex0.153.3 Auto -> Default human approval -> Auto filesystem proof. TASK-18.4 retains separate human Extension Host acceptance.
+[01a06efc-c24a-7091-ad1f-6dbda33c35c0] Completed Codex session features and follow-up fixes for native Auto approval review and deprecated resume hydration. Resume uses excludeTurns:true with existing paginated history; recognized provider diagnostics render readable system text. Full build and 595 daemon tests pass; real production cold resume preserves history without the reported deprecation notice. Earlier full regression2025 and real Auto/Default/Auto verification recorded in notes. Separate human Extension Host acceptance remains TASK-18.4.
 <!-- SECTION:FINAL_SUMMARY:END -->
