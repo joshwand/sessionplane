@@ -277,6 +277,13 @@
      idle ring is hollow. */
   --va-dot-done: var(--va-text-muted); /* mock #7fae7a, dropped as B35 */
   --va-dot-idle-border: color-mix(in srgb, var(--va-text-muted) 75%, transparent); /* mock #5f5f5f */
+  /* Unknown shares idle's hollow-ring treatment but not idle's border colour:
+     the dash pattern (sidebar.css) is what carries "we could not tell", so the
+     colour is free to stay the same muted grey rather than adding a second
+     signal that would just be more grey to squint at. Kept as its own token,
+     not idle's, so the two can still diverge later without one dragging the
+     other along. */
+  --va-dot-unknown-border: var(--va-dot-idle-border);
   --va-dot-needs-you: color-mix(in srgb, var(--va-accent-yellow) 80%, var(--va-text-muted)); /* mock #b8964e */
   --va-dot-failed: var(--va-accent-red); /* mock #f14c4c */
   --va-dot-ring-width: 1.5px; /* mock 1.5px */

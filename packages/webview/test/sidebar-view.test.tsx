@@ -256,6 +256,16 @@ describe('Sidebar row chrome', () => {
     expect(el.querySelector('.sidebar-activity')).toBeNull();
   });
 
+  it('draws an unknown session with a mark and a word distinct from idle', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a', { status: 'unknown' })] });
+    const el = row('a');
+    const dot = el.querySelector('.sidebar-dot');
+    expect(dot?.getAttribute('data-state')).toBe('unknown');
+    expect(dot?.getAttribute('data-state')).not.toBe('idle');
+    expect(el.querySelector('.sidebar-status-word')?.textContent).toBe('status unknown');
+  });
+
   it('draws the needs-you variant with its own accent and a prose third line', () => {
     render(<Sidebar />);
     push({

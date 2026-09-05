@@ -175,7 +175,9 @@ const ROW_STATE_WORDS: Record<SessionRowState, string> = {
   done: 'done',
   failed: 'failed',
   idle: 'idle',
-  unknown: '',
+  // Distinct from "idle": idle is a session the daemon read and found
+  // settled, this is one the daemon could not read at all.
+  unknown: 'status unknown',
 };
 
 /** Which row state a session draws in. */

@@ -247,7 +247,7 @@ describe('session row state', () => {
   it('falls back to activity.kind when the status itself says nothing', () => {
     const unknown = session('a', { status: 'unknown' });
     expect(sessionRowState(unknown)).toBe('unknown');
-    expect(sessionStatusWord(unknown)).toBe('');
+    expect(sessionStatusWord(unknown)).toBe('status unknown');
 
     const described = session('a', {
       status: 'unknown',
