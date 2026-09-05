@@ -13,6 +13,7 @@ import {
 } from '@vsagent/protocol';
 
 import { formatBytes } from './attachments.js';
+import { useIsCodex } from './provider.js';
 import { Markdown } from './markdown.js';
 import { vscodeApi } from './bridge.js';
 import {
@@ -68,7 +69,8 @@ function ForkFromHere({
   const [disabled, setDisabled] = useState(false);
   // Items nested under a subagent card come from sidecar transcripts; their
   // uuids are not in the main transcript, so there is nothing to fork at.
-  if (nested === true) return null;
+  const codex = useIsCodex();
+  if (nested === true || codex) return null;
   const uuid = forkUuidFor(item);
   if (uuid === undefined) return null;
   return (

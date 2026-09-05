@@ -111,6 +111,7 @@ export type SidebarHostMessage =
       query: string;
       hits: SearchHit[];
       stats: SidebarSearchStats;
+      warnings?: string[];
     }
   /**
    * The search could not be answered: the daemon refused the params, the

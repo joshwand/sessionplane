@@ -126,6 +126,7 @@ export function contextMeterText(usage: ContextUsage): string {
  * so the declared type is checked at runtime rather than trusted.
  */
 export function readCostUsd(session: Session | undefined): number | undefined {
+  if (session?.provider === 'codex') return undefined;
   const value: unknown = session?.costUsd;
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
@@ -181,7 +182,17 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
     options.unshift({ value: current, displayName: current });
   }
 
-  const modeOptions = modeOptionsFor(props.permissionMode);
+  const codexDescriptions: Record<string, string> = {
+    default: 'Prompt for untrusted actions; workspace-write sandbox',
+    auto: 'Prompt for untrusted actions; workspace-write sandbox',
+    acceptEdits: 'Workspace writes allowed; prompt for sandbox escalation',
+    plan: 'Read-only sandbox; no approvals',
+    dontAsk: 'Workspace-write sandbox; no approvals',
+    bypassPermissions: 'No sandbox or approval checks',
+  };
+  const modeOptions = modeOptionsFor(props.permissionMode).map((option) => props.session?.provider === 'codex'
+    ? { ...option, description: codexDescriptions[option.value] ?? 'Recorded Codex permission mode' }
+    : option);
   // Option titles are the natural home for the descriptions, but a native
   // popup does not show them on every platform, so the control itself always
   // carries the active mode's description.

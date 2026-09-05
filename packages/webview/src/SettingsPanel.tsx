@@ -18,6 +18,7 @@ const SOURCE_LABELS: Record<SettingsEntry['source'], string> = {
 const STALENESS_NOTE = 'Read from disk now — a running turn may have loaded older values.';
 
 export interface SettingsPanelProps {
+  applicable?: boolean;
   cwd: string | undefined;
   entries: SettingsEntry[];
   overrides: SettingsOverrides;
@@ -33,6 +34,7 @@ export function formatValue(value: unknown): string {
 }
 
 export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
+  if (props.applicable === false) return <div className="settings-panel">Settings-tier inspection applies to Claude sessions only. Codex uses its own CLI configuration.</div>;
   const overrideRows: { label: string; value: string }[] = [];
   if (props.overrides.model !== undefined) {
     overrideRows.push({ label: 'model', value: props.overrides.model });

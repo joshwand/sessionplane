@@ -1305,6 +1305,7 @@ export interface SidebarSearch {
   /** Present exactly in the 'results' phase. */
   hits?: SearchHit[];
   stats?: SidebarSearchStats;
+  warnings?: string[];
   /** Present exactly in the 'error' phase: what the host said went wrong. */
   message?: string;
 }
@@ -1355,6 +1356,7 @@ export function applySearchMessage(
     phase: 'results',
     hits: [...message.hits],
     stats: { ...message.stats },
+    ...(message.warnings ? { warnings: [...message.warnings] } : {}),
   };
 }
 
@@ -1589,7 +1591,8 @@ export function searchFooterRow(search: SidebarSearch): SidebarSearchFooterRow |
       `${stats.elapsedMs} ms`,
     ].join(SEARCH_FACT_SEPARATOR),
   };
-  if (stats.truncated) row.note = SEARCH_TRUNCATED_NOTE;
+  if (search.warnings?.length) row.note = search.warnings.join(' ');
+  else if (stats.truncated) row.note = SEARCH_TRUNCATED_NOTE;
   return row;
 }
 
@@ -1646,7 +1649,9 @@ export function searchRows(
     if (search.message !== undefined && search.message.trim() !== '') row.hint = search.message;
     return [row];
   }
-  const hits = search.hits ?? [];
+  const sourceHits = search.hits ?? [];
+  const segmented = sourceHits.some((hit) => hit.provider === 'codex');
+  const hits = segmented ? [...sourceHits.filter((hit) => hit.provider !== 'codex'), ...sourceHits.filter((hit) => hit.provider === 'codex')] : sourceHits;
   const rows: SidebarRow[] = [];
   const grouped = new Map<string, SearchHit[]>();
   for (const hit of hits) {
@@ -1654,7 +1659,13 @@ export function searchRows(
     if (bucket === undefined) grouped.set(hit.sessionId, [hit]);
     else bucket.push(hit);
   }
+  let lastProvider: string | undefined;
   for (const [sessionId, sessionHits] of grouped) {
+    const provider = sessionHits[0]?.provider ?? 'claude';
+    if (segmented && provider !== lastProvider) {
+      rows.push({ kind: 'message', id: `search-provider:${provider}`, text: provider === 'codex' ? 'Codex' : 'Claude' });
+      lastProvider = provider;
+    }
     const id = `${HIT_GROUP_PREFIX}${sessionId}`;
     const first = sessionHits[0] as SearchHit;
     const group: Omit<SidebarHitSessionRow, 'tooltip'> = {

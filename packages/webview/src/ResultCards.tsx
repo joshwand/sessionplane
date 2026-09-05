@@ -1,3 +1,4 @@
+import { useIsCodex } from './provider.js';
 // Inline result cards: the compact presentations of what a tool produced,
 // shown where the tool ran.
 //
@@ -111,6 +112,7 @@ export interface DiffCardProps {
 }
 
 export function DiffCard(props: DiffCardProps): JSX.Element {
+  const codex = useIsCodex();
   const totals = diffTotals(props.hunks);
   const filePath = props.filePath;
   return (
@@ -126,7 +128,7 @@ export function DiffCard(props: DiffCardProps): JSX.Element {
           >
             {filePath}
           </a>
-          <a
+          {!codex && <a
             href="#"
             className="open-diff"
             onClick={(e) => {
@@ -142,7 +144,7 @@ export function DiffCard(props: DiffCardProps): JSX.Element {
             }}
           >
             open diff
-          </a>
+          </a>}
         </div>
       )}
       {/* Open by default: before D12 the hunks appeared as soon as the tool row

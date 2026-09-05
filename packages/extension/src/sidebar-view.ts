@@ -126,7 +126,7 @@ export interface SidebarHandlers {
     fields?: SidebarSearchFields;
     maxHits: number;
     maxHitsPerSession: number;
-  }) => Promise<{ hits: SearchHit[]; stats: SidebarSearchStats }>;
+  }) => Promise<{ hits: SearchHit[]; stats: SidebarSearchStats; warnings?: string[] }>;
 }
 
 /** How a task row addresses the sidecar behind it. Either id resolves it. */
@@ -396,8 +396,8 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
       } = { query, maxHits: message.maxHits, maxHitsPerSession: message.maxHitsPerSession };
       if (message.scope !== undefined) params.scope = message.scope;
       if (message.fields !== undefined) params.fields = message.fields;
-      const { hits, stats } = await this.handlers.searchTranscripts(params);
-      this.post({ type: 'searchResults', requestId, query, hits, stats });
+      const { hits, stats, warnings } = await this.handlers.searchTranscripts(params);
+      this.post({ type: 'searchResults', requestId, query, hits, stats, ...(warnings ? { warnings } : {}) });
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       this.post({ type: 'searchFailed', requestId, query, message: text });

@@ -371,3 +371,25 @@ describe('capturing the editor selection', () => {
     ]);
   });
 });
+
+describe('Codex host capability boundary', () => {
+  it('does not fetch Claude commands after a Codex snapshot and rejects stale unsupported actions', async () => {
+    const h = harness((method) => method === 'sessions.subscribe' ? {
+      session: { sessionId: 's1', provider: 'codex', title: 'Codex', project: { rootPath: '/tmp' } }, items: [],
+    } : method === 'models.list' ? { models: [] } : { ok: true });
+    const internals = h.panels as unknown as {
+      panels: Map<string, unknown>;
+      subscribe: (id: string, panel: unknown) => Promise<void>;
+      onViewMessage: (id: string, panel: unknown, message: unknown) => Promise<void>;
+    };
+    internals.panels.set('s1', h.panel);
+    await internals.subscribe('s1', h.panel);
+    expect(h.calls.some((c) => c.method === 'commands.list')).toBe(false);
+    const before = h.calls.length;
+    for (const message of [{ type: 'forkFrom', atUuid: 'u' }, { type: 'openDiff', path: 'f' }, { type: 'captureSelection' }, { type: 'send', text: '/plan' }]) {
+      await internals.onViewMessage('s1', h.panel, message);
+    }
+    expect(h.calls.length).toBe(before);
+    expect(h.posted.some((message) => message.type === 'sendFailed')).toBe(true);
+  });
+});

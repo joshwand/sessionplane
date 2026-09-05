@@ -124,6 +124,7 @@ export interface SessionProfileAccess {
 
 export class ChatPanels {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
+  private readonly codexSessions = new Set<string>();
   private readonly resumed = new Set<string>();
   /** Sessions whose last posted models list was empty; refetched once attached. */
   private readonly emptyModelLists = new Set<string>();
@@ -344,7 +345,10 @@ export class ChatPanels {
     this.panels.set(sessionId, panel);
     this.lastFocusedSessionId = sessionId;
     panel.onDidChangeViewState(() => {
-      if (panel.active) this.lastFocusedSessionId = sessionId;
+      if (panel.active) {
+        this.lastFocusedSessionId = sessionId;
+        void vscode.commands.executeCommand('setContext', 'vsagent.codexChat', this.codexSessions.has(sessionId));
+      }
     });
     panel.onDidDispose(() => {
       this.panels.delete(sessionId);
@@ -412,6 +416,14 @@ export class ChatPanels {
   }
 
   private async onViewMessage(sessionId: string, panel: vscode.WebviewPanel, message: ViewMessage): Promise<void> {
+    if (this.codexSessions.has(sessionId) && ['captureSelection', 'openDiff', 'forkFrom'].includes(message.type)) {
+      void panel.webview.postMessage({ type: 'error', message: 'This control applies to Claude sessions only.' });
+      return;
+    }
+    if (this.codexSessions.has(sessionId) && message.type === 'send' && /^\s*\/[a-z][\w-]*(?:\s|$)/i.test(message.text)) {
+      void panel.webview.postMessage({ type: 'sendFailed', message: 'Codex slash commands are unavailable here. Use the Codex CLI for commands.' });
+      return;
+    }
     switch (message.type) {
       case 'ready': {
         this.readyPanels.add(sessionId);
@@ -550,6 +562,9 @@ export class ChatPanels {
         sessionId,
       });
       if (!this.stillOpen(sessionId, panel)) return;
+      if (snapshot.session.provider === 'codex') this.codexSessions.add(sessionId);
+      else this.codexSessions.delete(sessionId);
+      if (this.lastFocusedSessionId === sessionId) void vscode.commands.executeCommand('setContext', 'vsagent.codexChat', snapshot.session.provider === 'codex');
       this.setPanelTitle(panel, snapshot.session.title);
       const snapshotMessage: {
         type: 'snapshot';
@@ -563,7 +578,7 @@ export class ChatPanels {
       };
       if (snapshot.earlier !== undefined) snapshotMessage.earlier = snapshot.earlier;
       void panel.webview.postMessage(snapshotMessage);
-      const commands = await this.client.call('commands.list', {
+      const commands = snapshot.session.provider === 'codex' ? [] : await this.client.call('commands.list', {
         projectPath: snapshot.session.project.rootPath,
       });
       void panel.webview.postMessage({ type: 'commands', commands });
@@ -899,6 +914,10 @@ export class ChatPanels {
     const panel = sessionId === undefined ? undefined : this.panels.get(sessionId);
     if (panel === undefined) {
       void vscode.window.showWarningMessage(NO_CHAT_PANEL_MESSAGE);
+      return;
+    }
+    if (sessionId !== undefined && this.codexSessions.has(sessionId)) {
+      void vscode.window.showInformationMessage('Selection attachments apply to Claude sessions only.');
       return;
     }
     const capture = this.captureSelection();

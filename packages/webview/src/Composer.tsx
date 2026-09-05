@@ -223,6 +223,7 @@ export function suggestionFooter(
 }
 
 interface ComposerProps {
+  codex?: boolean;
   /** A turn is in flight, so the interrupt control applies. */
   running: boolean;
   /** The session cannot take a message right now, so a submit will queue. */
@@ -395,7 +396,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     (value: string, cursor: number) => {
       const before = value.slice(0, cursor);
       const slashMatch = /(?:^|\n)\/([\w-]*)$/.exec(before);
-      if (slashMatch !== null) {
+      if (!props.codex && slashMatch !== null) {
         setPopover({ kind: 'command', query: slashMatch[1] ?? '', anchor: cursor - (slashMatch[1]?.length ?? 0) - 1 });
         return;
       }
@@ -471,11 +472,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, []);
 
   const send = useCallback(() => {
-    if (empty || props.disabled) return;
+    if (empty || props.disabled || (props.codex && /^\s*\/[a-z][\w-]*(?:\s|$)/i.test(text))) return;
     // Saved first: from here on the message is the host's problem, and the
     // whole point of the history is that it survives whatever the host does
     // with it.
-    recordPrompt(text.trim());
+    if (!props.codex) recordPrompt(text.trim());
     props.onSend(text.trim());
     setText('');
     setPopover(undefined);
@@ -560,7 +561,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setSelected((s) => (s + 1) % options.length);
         return;
       }
-      if (event.key === 'ArrowUp') {
+      if (!props.codex && event.key === 'ArrowUp') {
         event.preventDefault();
         setSelected((s) => (s - 1 + options.length) % options.length);
         return;
@@ -582,12 +583,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // user types, sends, or arrows back down to their own draft.
     const el = event.currentTarget;
     const atStart = el.selectionStart === 0 && el.selectionEnd === 0;
-    if (event.key === 'ArrowUp' && (historyIndex !== NO_HISTORY_INDEX || atStart)) {
+    if (!props.codex && event.key === 'ArrowUp' && (historyIndex !== NO_HISTORY_INDEX || atStart)) {
       event.preventDefault();
       walkHistory(1);
       return;
     }
-    if (event.key === 'ArrowDown' && historyIndex !== NO_HISTORY_INDEX) {
+    if (!props.codex && event.key === 'ArrowDown' && historyIndex !== NO_HISTORY_INDEX) {
       event.preventDefault();
       walkHistory(-1);
       return;
@@ -710,6 +711,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         sentTokens={props.sentTokens}
         onRemove={props.onRemoveAttachment}
       />
+      {props.codex && /^\s*\/[a-z][\w-]*(?:\s|$)/i.test(text) && <div role="alert">Codex slash commands are unavailable here. Use the Codex CLI for commands.</div>}
       <textarea
         ref={textareaRef}
         value={text}
@@ -738,8 +740,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           type="file"
           className="attachment-input"
           multiple
-          accept={FILE_INPUT_ACCEPT}
-          aria-label={ATTACH_FILE_TITLE}
+          accept={props.codex ? 'image/png,image/jpeg,image/gif,image/webp' : FILE_INPUT_ACCEPT}
+          aria-label={props.codex ? 'Attach an image' : ATTACH_FILE_TITLE}
           onChange={(e) => {
             const files = Array.from(e.target.files ?? []);
             if (files.length > 0) props.onAttachFiles(files, 'file');
@@ -750,14 +752,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <button
           type="button"
           className="composer-button attach"
-          title={ATTACH_FILE_TITLE}
-          aria-label={ATTACH_FILE_TITLE}
+          title={props.codex ? 'Attach an image' : ATTACH_FILE_TITLE}
+          aria-label={props.codex ? 'Attach an image' : ATTACH_FILE_TITLE}
           disabled={props.disabled}
           onClick={() => fileInputRef.current?.click()}
         >
           {ATTACH_FILE_GLYPH}
         </button>
-        <button
+        {!props.codex && <button
           type="button"
           className="composer-affordance command-trigger"
           title={COMMAND_TRIGGER_TITLE}
@@ -766,7 +768,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           onClick={() => insertTrigger(COMMAND_TRIGGER)}
         >
           {COMMAND_TRIGGER}
-        </button>
+        </button>}
         <button
           type="button"
           className="composer-affordance mention-trigger"
@@ -777,7 +779,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         >
           {MENTION_TRIGGER}
         </button>
-        <button
+        {!props.codex && <button
           type="button"
           className="composer-button attach-selection"
           title={props.canCaptureSelection ? ATTACH_SELECTION_TITLE : ATTACH_SELECTION_NO_EDITOR_TITLE}
@@ -786,7 +788,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           onClick={props.onCaptureSelection}
         >
           {ATTACH_SELECTION_GLYPH}
-        </button>
+        </button>}
         <div className="composer-actions">
           {props.readouts}
           {props.running && (

@@ -45,6 +45,7 @@ import { ComposerPickers, ComposerReadouts } from './ComposerToolbar.js';
 import { Markdown } from './markdown.js';
 import { MessageQueue } from './MessageQueue.js';
 import { SessionHeader, editedPaths } from './SessionHeader.js';
+import { SessionProvider } from './provider.js';
 import { SettingsPanel } from './SettingsPanel.js';
 import { type PermissionRequestState } from './permissions.js';
 import {
@@ -335,6 +336,10 @@ export function App(): JSX.Element {
    */
   const addAttachment = useCallback(
     (pending: PendingAttachment): boolean => {
+      if (session?.provider === 'codex' && !['image', 'imageUrl'].includes(pending.attachment.kind)) {
+        setError('Codex supports image attachments only; PDF and text-file attachments are unavailable.');
+        return false;
+      }
       const refusal = turnCapacityRefusal(attachmentsRef.current, pending);
       if (refusal !== undefined) {
         setError(refusal);
@@ -344,7 +349,7 @@ export function App(): JSX.Element {
       setSentTokens(undefined);
       return true;
     },
-    [updateAttachments],
+    [updateAttachments, session?.provider],
   );
 
   /** Mints the next attachment id. */
@@ -920,6 +925,7 @@ export function App(): JSX.Element {
             },
           }}
         >
+          <SessionProvider value={session?.provider}>
           <OpenTodosProvider value={openTodos}>
             <div
               className="virtual-space"
@@ -953,6 +959,7 @@ export function App(): JSX.Element {
               })}
             </div>
           </OpenTodosProvider>
+          </SessionProvider>
           <StatusLine state={statusLine} />
         </DelegationProvider>
       </div>
@@ -960,6 +967,7 @@ export function App(): JSX.Element {
         <BlockingBar requests={permissions} />
         {settingsOpen && (
           <SettingsPanel
+            applicable={session?.provider !== 'codex'}
             cwd={settings?.cwd}
             entries={settings?.entries ?? []}
             overrides={settings?.overrides ?? {}}
@@ -985,6 +993,7 @@ export function App(): JSX.Element {
           onResume={() => applyQueueEvent({ type: 'resume', status: statusRef.current })}
         />
         <Composer
+          codex={session?.provider === 'codex'}
           ref={composerRef}
           pickers={
             <ComposerPickers
@@ -1021,7 +1030,9 @@ export function App(): JSX.Element {
           busy={!canRelease(queue, session?.status)}
           disabled={session === undefined}
           placeholder={
-            session?.liveness === 'attached'
+            session?.provider === 'codex'
+              ? 'Message Codex — @ for files'
+              : session?.liveness === 'attached'
               ? 'Message the agent — / for commands, @ for files'
               : 'Send to resume this session — / for commands, @ for files'
           }

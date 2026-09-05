@@ -1,3 +1,4 @@
+import { codexStatusNotifier, type CodexStatus } from './codex-status.js';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
@@ -425,13 +426,15 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     return context;
   }
 
+  const notifyCodexStatus = codexStatusNotifier((message) => { void vscode.window.showWarningMessage(message); });
   let authWarned = false;
   /**
    * Claude Code's auth state, from either the status poll or the daemon's own
    * daemon.status event. Warned once per transition into the failed state, so
    * a re-auth is asked for when it happens rather than at the next refresh.
    */
-  const applyDaemonStatus = (status: { authRequired?: boolean }): void => {
+  const applyDaemonStatus = (status: { authRequired?: boolean; codex?: CodexStatus }): void => {
+    notifyCodexStatus(status.codex);
     if (status.authRequired !== true) {
       authWarned = false;
       return;
@@ -450,7 +453,8 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         client.call('daemon.status', {}),
       ]);
       sessionsView.setSessions(sessions);
-      await sessionState.pruneAgainst(sessions);
+      // An unavailable Codex catalog is incomplete, not evidence of deletion.
+      if (status.codex === undefined || status.codex.state === 'available') await sessionState.pruneAgainst(sessions);
       applyDaemonStatus(status);
     } catch (error) {
       output.appendLine(`refresh failed: ${String(error)}`);
@@ -491,7 +495,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         // reconnect refresh.
         void sessionState.dropArchived(sessionId);
       } else if (method === 'daemon.status') {
-        applyDaemonStatus((params as { status: { authRequired?: boolean } }).status);
+        applyDaemonStatus((params as { status: { authRequired?: boolean; codex?: CodexStatus } }).status);
       } else if (method === 'chat.append' || method === 'chat.replace') {
         panels?.routeEvent(
           method,

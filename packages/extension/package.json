@@ -51,7 +51,7 @@
       },
       {
         "command": "vsagent.recentActivity",
-        "title": "vsagent: Recent Activity..."
+        "title": "vsagent: Recent Claude Activity..."
       },
       {
         "command": "vsagent.setProviderApiKey",
@@ -166,7 +166,7 @@
       "editor/context": [
         {
           "command": "vsagent.attachSelection",
-          "when": "editorTextFocus",
+          "when": "editorTextFocus && !vsagent.codexChat",
           "group": "9_cutcopypaste"
         }
       ],
