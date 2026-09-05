@@ -328,6 +328,13 @@ export class CodexRunner implements Runner {
   private onNotification(notification: CodexNotification): void {
     const params = notification.params;
     const notifiedThreadId = stringAt(params, 'threadId') ?? stringAt(params, 'thread', 'id');
+    // A child lifecycle event names the child thread, so process known task ids
+    // before the parent-thread notification filter.
+    if ((notification.method === 'thread/deleted' || notification.method === 'thread/archived') && notifiedThreadId !== undefined) {
+      const tasks = this.taskTracker.remove(notifiedThreadId);
+      if (tasks !== undefined) { this.trackedTasks = tasks; this.events.onTasksChanged?.(tasks); }
+      return;
+    }
     if (notifiedThreadId !== undefined && this.threadId !== undefined && notifiedThreadId !== this.threadId) return;
     switch (notification.method) {
       case 'serverRequest/resolved': {

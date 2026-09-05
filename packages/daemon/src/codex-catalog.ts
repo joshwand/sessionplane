@@ -113,7 +113,7 @@ export class CodexCatalog {
   async findSession(sessionId: string): Promise<Session | undefined> {
     return this.withTransport(async (transport) => {
       try {
-        const result = object(await transport.request('thread/read', { threadId: sessionId, includeTurns: true }));
+        const result = object(await transport.request('thread/read', { threadId: sessionId, includeTurns: false }));
         return codexThreadToSession(result['thread']);
       } catch {
         return undefined;

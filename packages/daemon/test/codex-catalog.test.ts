@@ -63,6 +63,7 @@ describe('CodexCatalog', () => {
     const catalog = new CodexCatalog({ transportFactory: factory });
     await expect(catalog.findSession('found')).resolves.toMatchObject({ sessionId: 'found' });
     await expect(catalog.createSession({ cwd: '/repo', model: 'gpt-5' })).resolves.toMatchObject({ sessionId: 'new' });
+    expect(transports[0]!.requests[0]).toEqual({ method: 'thread/read', params: { threadId: 'found', includeTurns: false } });
     expect(transports[0]!.requests[1]).toEqual({ method: 'thread/start', params: { cwd: '/repo', model: 'gpt-5' } });
     expect(transports).toHaveLength(1);
     expect(transports[0]!.closed).toBe(false);

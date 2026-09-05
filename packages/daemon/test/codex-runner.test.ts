@@ -165,6 +165,21 @@ describe('CodexRunner', () => {
     return { runner, child, statuses, deltas, contexts, permissions };
   }
 
+  it('removes a known child lane on archive without accepting unrelated child activity', async () => {
+    const { runner, child } = setup();
+    await runner.start({sessionId: 'old-thread', cwd:'/work'});
+    child.send({method:'item/completed',params:{threadId:'old-thread',item:{type:'subAgentActivity',id:'activity',agentThreadId:'child',agentPath:'/root/child',kind:'started'}}});
+    await tick();
+    expect(runner.tasks()).toHaveLength(1);
+    child.send({method:'thread/archived',params:{threadId:'unrelated'}});
+    await tick();
+    expect(runner.tasks()).toHaveLength(1);
+    child.send({method:'thread/archived',params:{threadId:'child'}});
+    await tick();
+    expect(runner.tasks()).toEqual([]);
+    await runner.stop();
+  });
+
   it('starts a fresh thread, sends a turn, streams deltas, and interrupts', async () => {
     const { runner, child, statuses, deltas, contexts } = setup();
     await runner.start({ sessionId: 'requested-id', cwd: '/work', fresh: true, model: 'gpt-5' });
