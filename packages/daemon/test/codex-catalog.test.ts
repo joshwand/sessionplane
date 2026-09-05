@@ -30,6 +30,55 @@ describe('CodexCatalog', () => {
     });
   });
 
+  function thread(status: unknown): unknown {
+    return { id: 't', cwd: '/repo', preview: 'p', updatedAt: 1, status };
+  }
+
+  it('maps a notLoaded thread to done/cold, like a cold Claude session', () => {
+    expect(codexThreadToSession(thread({ type: 'notLoaded' }))).toMatchObject({
+      status: 'done', liveness: 'cold',
+    });
+  });
+
+  it('maps an idle thread to idle/observed: the app-server holds it live, waiting for a prompt', () => {
+    expect(codexThreadToSession(thread({ type: 'idle' }))).toMatchObject({
+      status: 'idle', liveness: 'observed',
+    });
+  });
+
+  it('maps a systemError thread to error/cold', () => {
+    expect(codexThreadToSession(thread({ type: 'systemError' }))).toMatchObject({
+      status: 'error', liveness: 'cold',
+    });
+  });
+
+  it('maps an active thread with no flags to running/observed', () => {
+    expect(codexThreadToSession(thread({ type: 'active', activeFlags: [] }))).toMatchObject({
+      status: 'running', liveness: 'observed',
+    });
+  });
+
+  it('maps an active thread waiting on approval to needs-input/observed', () => {
+    expect(codexThreadToSession(thread({ type: 'active', activeFlags: ['waitingOnApproval'] }))).toMatchObject({
+      status: 'needs-input', liveness: 'observed',
+    });
+  });
+
+  it('maps an active thread waiting on user input to needs-input/observed', () => {
+    expect(codexThreadToSession(thread({ type: 'active', activeFlags: ['waitingOnUserInput'] }))).toMatchObject({
+      status: 'needs-input', liveness: 'observed',
+    });
+  });
+
+  it('falls back to done/cold for an unrecognised status rather than throwing', () => {
+    expect(codexThreadToSession(thread({ type: 'somethingNew' }))).toMatchObject({
+      status: 'done', liveness: 'cold',
+    });
+    expect(codexThreadToSession(thread(undefined))).toMatchObject({
+      status: 'done', liveness: 'cold',
+    });
+  });
+
   it('paginates, filters by project, sorts, and retains the connection until disposal', async () => {
     const transport = new FakeTransport((_method, params) => {
       const cursor = (params as { cursor?: string }).cursor;
