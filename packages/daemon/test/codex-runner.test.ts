@@ -117,6 +117,16 @@ describe('CodexAppServerTransport', () => {
     transport.close();
   });
 
+  it('rejects pending and subsequent requests after the child exits', async () => {
+    const child = new FakeProcess();
+    const transport = new CodexAppServerTransport({ spawnProcess: () => child as unknown as CodexProcess });
+    await transport.connect();
+    const pending = transport.request('pending');
+    child.emit('exit', 1, null);
+    await expect(pending).rejects.toThrow('exited');
+    await expect(transport.request('after-exit')).rejects.toThrow('not connected');
+  });
+
   it('turns JSON-RPC errors into rejected requests', async () => {
     const child = new FakeProcess();
     const transport = new CodexAppServerTransport({ spawnProcess: () => child as unknown as CodexProcess });

@@ -102,6 +102,7 @@ export class CodexAppServerTransport {
         env: { ...process.env, ...this.options.env },
       }) as ChildProcessWithoutNullStreams);
     this.process = child;
+    child.stdin.on('error', (error) => this.fail(error, true));
     child.stdout.setEncoding?.('utf8');
     child.stderr.setEncoding?.('utf8');
     child.stdout.on('data', (chunk) => this.consume(String(chunk)));
@@ -208,6 +209,8 @@ export class CodexAppServerTransport {
     for (const pending of this.pending.values()) pending.reject(error);
     this.pending.clear();
     if (notify && !this.failed) {
+      this.process = undefined;
+      this.connecting = undefined;
       this.failed = true;
       this.options.onExit?.(error);
     }
