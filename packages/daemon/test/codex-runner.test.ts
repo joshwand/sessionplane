@@ -145,14 +145,17 @@ describe('CodexRunner', () => {
     statuses: RunnerStatus[];
     deltas: [string, string][];
     contexts: unknown[];
+    notices: string[];
     permissions: { requestId: string; toolName: string; input: unknown }[];
   } {
     const child = new FakeProcess();
     const statuses: RunnerStatus[] = [];
     const deltas: [string, string][] = [];
     const contexts: unknown[] = [];
+    const notices: string[] = [];
     const permissions: { requestId: string; toolName: string; input: unknown }[] = [];
     const events: RunnerEvents = {
+      onNotice: message => notices.push(message),
       onStatus: (status) => statuses.push(status),
       onDelta: (channel, text) => deltas.push([channel, text]),
       onPermissionRequest: (request) => permissions.push(request),
@@ -162,7 +165,7 @@ describe('CodexRunner', () => {
     const runner = new CodexRunner(events, (handlers) =>
       new CodexAppServerTransport({ spawnProcess: () => child as unknown as CodexProcess, ...handlers }),
     );
-    return { runner, child, statuses, deltas, contexts, permissions };
+    return { runner, child, statuses, deltas, contexts, permissions, notices };
   }
 
   it('removes a known child lane on archive without accepting unrelated child activity', async () => {
@@ -254,6 +257,17 @@ describe('CodexRunner', () => {
     const response = child.messages.find(message => message['id'] === 'server-request');
     expect(response).toBeDefined();
     expect((response?.['error'] as {code?: number} | undefined)?.code).not.toBe(-32601);
+  });
+
+  it('declines unsupported MCP elicitation with an explanation and no misleading approval', async () => {
+    const { runner, child, permissions, notices } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    child.send({ id: 'form', method: 'mcpServer/elicitation/request', params: { threadId: 'old-thread', mode: 'form' } });
+    expect(child.messages.at(-1)).toEqual({ id: 'form', result: { action: 'decline', content: null, _meta: null } });
+    expect(permissions).toEqual([]);
+    expect(notices).toEqual([expect.stringContaining('does not support')]);
+    expect(runner.status).toBe('idle');
+    await runner.stop();
   });
 
   it('filters foreign notifications while a fresh thread is starting', async () => {

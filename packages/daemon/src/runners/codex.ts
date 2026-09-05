@@ -84,10 +84,6 @@ function permissionResponse(pending: PendingApproval, decision: PermissionDecisi
       }
       return { answers };
     }
-    case 'mcpServer/elicitation/request': {
-      const content = record(decision.updatedInput)['content'];
-      return { action: allow && content !== undefined ? 'accept' : 'decline', content: allow ? content ?? null : null, _meta: null };
-    }
     case 'applyPatchApproval':
     case 'execCommandApproval':
       return { decision: allow ? 'approved' : { denied: { rejection: decision.message ?? 'User declined' } } };
@@ -288,7 +284,6 @@ export class CodexRunner implements Runner {
       case 'item/fileChange/requestApproval':
       case 'item/permissions/requestApproval':
       case 'item/tool/requestUserInput':
-      case 'mcpServer/elicitation/request':
       case 'applyPatchApproval':
       case 'execCommandApproval': {
         const requestId = randomUUID();
@@ -305,6 +300,10 @@ export class CodexRunner implements Runner {
         this.events.onPermissionRequest({ requestId, toolName, input });
         return;
       }
+      case 'mcpServer/elicitation/request':
+        this.transport?.respond(request.id, { action: 'decline', content: null, _meta: null });
+        this.events.onNotice?.('An MCP server requested a form or browser interaction that this client does not support. The request was declined. Use the Codex CLI to complete that interaction.');
+        return;
       case 'item/tool/call':
         this.transport?.respond(request.id, { success: false, contentItems: [
           { type: 'inputText', text: 'This client has no registered dynamic tool executor.' },

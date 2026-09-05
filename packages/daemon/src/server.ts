@@ -32,6 +32,7 @@ import { forkSession } from '@anthropic-ai/claude-agent-sdk';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import type {
+  ChatItem,
   DaemonStatus,
   EventMap,
   EventName,
@@ -464,6 +465,7 @@ export class DaemonServer {
   /** Last non-empty model list any runner produced; served after runners exit. */
   private modelListCache: ModelChoice[] | undefined;
   /** Sessions we started that have no transcript on disk yet. */
+  private readonly runnerNotices = new Map<string, ChatItem[]>();
   private readonly created = new Map<string, Session>();
   private readonly connections = new Set<Connection>();
   /** Swappable for tests. */
@@ -732,6 +734,7 @@ export class DaemonServer {
     for (const sessionId of sessionIds) {
       this.created.delete(sessionId);
       this.freshCodexThreads.delete(sessionId);
+      this.runnerNotices.delete(sessionId);
       if (this.runners.has(sessionId)) {
         suppressed.push(sessionId);
         continue;
@@ -1587,7 +1590,7 @@ export class DaemonServer {
     }
 
     const result: RpcRequestMap['sessions.subscribe']['result'] = {
-      items,
+      items: [...items, ...(this.runnerNotices.get(sessionId) ?? [])],
       cursor: String(Date.now()),
       session,
     };
@@ -2732,6 +2735,18 @@ export class DaemonServer {
     const isLive = (): boolean => this.runnerEpoch.get(activeSessionId) === epoch;
     const factory = provider === 'codex' ? this.codexRunnerFactory : this.runnerFactory;
     const runner = factory({
+      onNotice: (text) => {
+        if (!isLive()) return;
+        const item: ChatItem = { kind: 'system', subtype: 'provider-notice', id: `notice:${randomUUID()}`, text,
+          timestamp: new Date().toISOString() };
+        const notices = this.runnerNotices.get(activeSessionId) ?? [];
+        notices.push(item);
+        if (notices.length > 50) notices.shift();
+        this.runnerNotices.set(activeSessionId, notices);
+        for (const connection of this.connections) if (connection.subscriptions.has(activeSessionId)) {
+          this.notify(connection, 'chat.append', { sessionId: activeSessionId, item, cursor: String(Date.now()) });
+        }
+      },
       onStatus: (status, detail, error) => {
         if (!isLive()) return;
         // A quota-classified failure on a session with a fallback chain
@@ -3325,6 +3340,7 @@ export class DaemonServer {
     this.bufferedTurns.clear();
     this.runnerFresh.clear();
     this.freshCodexThreads.clear();
+    this.runnerNotices.clear();
     this.runnerEpoch.clear();
     this.liveSubagentModel.clear();
     this.pendingSendsDuringSwitch.clear();

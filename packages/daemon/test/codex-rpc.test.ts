@@ -39,6 +39,8 @@ class FakeCodexRunner implements Runner {
     this.events.onStatus('idle');
   }
 
+  emitNotice(message: string): void { this.events.onNotice?.(message); }
+
   emitStatus(status: RunnerStatus): void { this.status = status; this.events.onStatus(status); }
 
   emitDelta(text: string): void { this.events.onDelta('text', text); }
@@ -205,7 +207,14 @@ describe('Codex RPC integration', () => {
       feedEvents = events; return () => {};
     });
     await expect(client.call('sessions.subscribe', { sessionId: session.sessionId, tail: 0 })).rejects.toThrow('tail must be');
-    await client.call('sessions.subscribe', { sessionId: session.sessionId, tail: 2 });
+    for (let i = 0; i < 55; i++) codexRunners[1]!.emitNotice(`Earlier notice ${i}`);
+    codexRunners[1]!.emitNotice('MCP form unsupported; request declined.');
+    const initialWithNotice = await client.call<{items: {id: string; text?: string}[]}>('sessions.subscribe', { sessionId: session.sessionId, tail: 2 });
+    expect(initialWithNotice.items).toHaveLength(50);
+    expect(initialWithNotice.items).toContainEqual(expect.objectContaining({ text: 'MCP form unsupported; request declined.' }));
+    const noticeId = initialWithNotice.items.find(item => item.text?.includes('MCP form'))!.id;
+    const repeatedSnapshot = await client.call<{items: {id: string}[]}>('sessions.subscribe', { sessionId: session.sessionId, tail: 2 });
+    expect(repeatedSnapshot.items.filter(item => item.id === noticeId)).toHaveLength(1);
     const item = { kind: 'assistant-text' as const, id: 'answer', text: 'hello' };
     feedEvents.onAppend(item);
     codexRunners[1]!.emitDelta('hello');

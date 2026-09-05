@@ -47,6 +47,8 @@ export interface ModelChoice {
 export type RunnerContextUsage = import('@vsagent/protocol').ContextUsage;
 
 export interface RunnerEvents {
+  /** A user-visible informational notice from a provider capability fallback. */
+  onNotice?(message: string): void;
   /**
    * `error` carries structured detail when the substrate handed the runner
    * one; it is only ever populated alongside status 'error'. Optional so
