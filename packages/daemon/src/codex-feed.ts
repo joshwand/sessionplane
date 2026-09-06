@@ -34,6 +34,7 @@ const MAX_CHILD_HYDRATIONS = 4;
 interface ChildThread {
   items: ChatItem[];
   rawItems: Map<string, Record<string, unknown>>;
+  rawVersions: Map<string, number>;
   /** Real thread metadata, deliberately absent until Codex returns it. */
   name?: string | undefined;
   agentType?: string | undefined;
@@ -69,6 +70,8 @@ export class CodexFeed {
   private readonly rawItems = new Map<string, Record<string, unknown>>();
   /** Child thread id -> parent subAgentActivity item ids. */
   private readonly childOwners = new Map<string, Set<string>>();
+  /** Backward-page cards are not in `items`, but still need live replacements. */
+  private readonly pagedItems = new Map<string, ChatItem>();
   private readonly children = new Map<string, ChildThread>();
   private readonly queuedChildHydrations = new Set<string>();
   private childHydrations = 0;
@@ -106,7 +109,11 @@ export class CodexFeed {
       this.ensureChild(item.agentId, item.id);
       return [this.waitForChild(item.agentId)];
     }));
-    return items.map(item => this.decorateSubagent(item));
+    return items.map(item => {
+      const decorated = this.decorateSubagent(item);
+      if (decorated.kind === 'subagent' && decorated.agentId !== undefined) this.pagedItems.set(decorated.id, decorated);
+      return decorated;
+    });
   }
 
   start(): Promise<ChatItem[]> {
@@ -186,6 +193,7 @@ export class CodexFeed {
     this.items = [];
     this.rawItems.clear();
     this.childOwners.clear();
+    this.pagedItems.clear();
     for (const child of this.children.values()) for (const resolve of child.waiters.splice(0)) resolve();
     this.children.clear();
     this.queuedChildHydrations.clear();
@@ -348,7 +356,9 @@ export class CodexFeed {
     owners.add(ownerId);
     this.childOwners.set(threadId, owners);
     if (!this.children.has(threadId)) {
-      this.children.set(threadId, { items: [], rawItems: new Map(), revision: 0, hydrated: false, hydrating: false, refreshQueued: false, waiters: [] });
+      this.children.set(threadId, { items: [], rawItems: new Map(), rawVersions: new Map(), revision: 0, hydrated: false, hydrating: false, refreshQueued: false, waiters: [] });
+      this.queueChildHydration(threadId);
+    } else if (!this.children.get(threadId)!.hydrated) {
       this.queueChildHydration(threadId);
     }
   }
@@ -407,6 +417,7 @@ export class CodexFeed {
     const child = this.children.get(threadId);
     if (transport === undefined || child === undefined || this.disposed) return;
     const revision = child.revision;
+    const rawVersions = new Map(child.rawVersions);
     const rawPage = new Map<string, Record<string, unknown>>();
     const page = await loadCodexPage(async (method, params) => {
       const response = await transport.request(method, params);
@@ -420,10 +431,9 @@ export class CodexFeed {
     if (this.disposed || this.transport !== transport || this.children.get(threadId) !== child) return;
     const live = new Map(child.items.map(item => [item.id, item]));
     const latestIds = new Set(page.items.map(item => item.id));
-    child.items = revision === child.revision
-      ? page.items
-      : [...page.items.map(item => live.get(item.id) ?? item), ...child.items.filter(item => !latestIds.has(item.id))];
-    for (const [id, raw] of rawPage) if (revision === child.revision || !child.rawItems.has(id)) child.rawItems.set(id, raw);
+    child.items = [...page.items.map(item => rawVersions.get(item.id) === child.rawVersions.get(item.id) ? item : live.get(item.id) ?? item),
+      ...child.items.filter(item => !latestIds.has(item.id))];
+    for (const [id, raw] of rawPage) if (rawVersions.get(id) === child.rawVersions.get(id)) child.rawItems.set(id, raw);
     child.earlierCursor = page.earlierCursor;
     child.hydrated = true;
 
@@ -506,6 +516,7 @@ export class CodexFeed {
     const id = raw['id'] as string;
     child.rawItems.set(id, raw);
     child.revision++;
+    child.rawVersions.set(id, child.revision);
     const previous = child.items.find(item => item.id === id);
     const next = codexItemToChatItem(raw, id, previous?.timestamp);
     child.items = previous === undefined
@@ -534,12 +545,19 @@ export class CodexFeed {
         ...(child.name === undefined ? {} : { description: child.name }),
         ...(child.agentType === undefined ? {} : { agentType: child.agentType }),
         ...(child.model === undefined ? {} : { model: child.model }),
-        ...(previous.status === 'pending' && child.terminalStatus !== undefined ? { status: child.terminalStatus } : {}),
+        ...(child.terminalStatus !== undefined ? { status: child.terminalStatus } : previous.status === 'ok' ? { status: 'pending' } : {}),
         items: visible,
         summary,
       };
       if (JSON.stringify(previous) === JSON.stringify(next)) continue;
       this.items[index] = next;
+      for (const listener of this.listeners) listener.onReplace(next);
+    }
+    for (const [id, previous] of this.pagedItems) {
+      if (previous.kind !== 'subagent' || previous.agentId !== threadId) continue;
+      const next = this.decorateSubagent(previous);
+      if (JSON.stringify(previous) === JSON.stringify(next)) continue;
+      this.pagedItems.set(id, next);
       for (const listener of this.listeners) listener.onReplace(next);
     }
   }
@@ -559,7 +577,7 @@ export class CodexFeed {
       ...(child.name === undefined ? {} : { description: child.name }),
       ...(child.agentType === undefined ? {} : { agentType: child.agentType }),
       ...(child.model === undefined ? {} : { model: child.model }),
-      ...(item.status === 'pending' && child.terminalStatus !== undefined ? { status: child.terminalStatus } : {}),
+      ...(child.terminalStatus !== undefined ? { status: child.terminalStatus } : item.status === 'ok' ? { status: 'pending' } : {}),
       items,
       summary: summarizeChain(child.items, { startedAt: child.startedAt }),
     };

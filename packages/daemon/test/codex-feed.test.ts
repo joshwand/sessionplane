@@ -302,5 +302,10 @@ describe('CodexFeed', () => {
     expect(requests.filter(request => request.params['threadId'] === 'child' && request.method === 'thread/items/list')).toHaveLength(1);
     notify({ method: 'turn/completed', params: { threadId: 'child', turn: { status: 'completed' } } });
     expect(replacements.at(-1)).toMatchObject({ id: 'activity', status: 'ok' });
+    notify({ method: 'turn/started', params: { threadId: 'child' } });
+    notify({ method: 'item/agentMessage/delta', params: { threadId: 'child', itemId: 'answer', delta: ' Next turn.' } });
+    expect(replacements.at(-1)).toMatchObject({ id: 'activity', status: 'pending', items: expect.arrayContaining([
+      expect.objectContaining({ id: 'answer', text: 'I found the relevant code. Live. Still streaming. Next turn.' }),
+    ]) });
   });
 });
