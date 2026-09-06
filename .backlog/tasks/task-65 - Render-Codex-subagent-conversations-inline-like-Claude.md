@@ -5,6 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-06 23:09'
+updated_date: '2026-09-06 23:23'
 labels:
   - codex
   - subagents
@@ -37,4 +38,8 @@ User screenshots show Codex SUB cards with path labels, no metrics or inline con
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a078f8-f092-77c2-9384-a37f33879596] executor: codex; agent: /root; starting screenshot parity fix. Related TASK-18.3 is Done; TASK-8 is broader Extension Host acceptance.
+
+[01a078f8-f092-77c2-9384-a37f33879596] codex_subcards (GPT-5.6-Terra), isolated /private/tmp/vsagent-codex-subcards: checkpoint 834b7f5 adds bounded child hydration and shared controls. Parent independently built full workspace successfully. Focused tests passed; full suite hit sandbox restrictions on process/socket checks and needs elevated rerun. Review found follow-up status, older-page live updates, and hydration merge/retry edge cases; agent addressing before integration.
+
+[01a078f8-f092-77c2-9384-a37f33879596] Reviewed follow-ups 240c902 and f325cb7: fixed immutable streaming replacements, per-item hydration reconciliation, cold status preservation, follow-up turns, paged-card updates and shutdown waiters. Parent independently ran full workspace build and all 2,115 tests passed (4 opt-in skips), with elevated process/socket access. UI status wording consistency is the last narrow fix before integration.
 <!-- SECTION:NOTES:END -->
