@@ -94,6 +94,8 @@ export interface RpcRequestMap {
        * chain, even if one drove it before this daemon restarted.
        */
       profileFallbacks?: ProfileFallbackParam[];
+      /** Cwd-scoped session variables, resolved by the client. */
+      env?: Record<string, string>;
     };
     result: { ok: true };
   };
@@ -142,6 +144,8 @@ export interface RpcRequestMap {
        * RPC response or session record.
        */
       profileFallbacks?: ProfileFallbackParam[];
+      /** Cwd-scoped session variables, resolved by the client. */
+      env?: Record<string, string>;
     };
     result: { session: Session };
   };
