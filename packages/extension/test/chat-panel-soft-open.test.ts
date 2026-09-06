@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ChatPanels } from '../src/chat-panel.js';
-import { window } from './vscode-stub.js';
+import { window, commands } from './vscode-stub.js';
 
 const originalCreateWebviewPanel = window.createWebviewPanel;
 
@@ -65,6 +65,17 @@ function harness(): { panels: ChatPanels; created: FakePanel[] } {
 }
 
 describe('sidebar soft-open chat panels', () => {
+  it('keeps a preview on composer input without taking focus', async () => {
+    const { panels, created } = harness();
+    await panels.openSoft('draft');
+    await (panels as unknown as {
+      onViewMessage: (id: string, panel: unknown, message: unknown) => Promise<void>;
+    }).onViewMessage('draft', created[0], { type: 'keepOpen' });
+    const open = commands.executed.filter((entry) => entry.command === 'vscode.openWith').at(-1)!;
+    expect(open.args[2]).toMatchObject({ preview: false, preserveFocus: true });
+    await panels.openSoft('next');
+    expect(created[0].disposed).toBe(false);
+  });
   it('replaces the previous panel opened by an ordinary sidebar session click', async () => {
     const { panels, created } = harness();
 

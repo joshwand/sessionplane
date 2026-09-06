@@ -174,6 +174,7 @@ export type HostMessage =
 
 /** Webview -> host. */
 export type ViewMessage =
+  | { type: 'keepOpen' }
   | { type: 'searchSession'; query: string; requestId: number }
   | { type: 'openSession'; sessionId: string }
   | { type: 'ready' }

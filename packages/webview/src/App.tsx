@@ -1006,6 +1006,7 @@ export function App(): JSX.Element {
           onResume={() => applyQueueEvent({ type: 'resume', status: statusRef.current })}
         />
         <Composer
+          onFirstEdit={() => vscodeApi().postMessage({ type: 'keepOpen' })}
           codex={session?.provider === 'codex'}
           ref={composerRef}
           pickers={

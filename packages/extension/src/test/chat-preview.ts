@@ -61,6 +61,16 @@ export async function run(): Promise<void> {
     await Promise.all([panels.openSoft('rapid'), panels.openSoft('rapid'), panels.open('rapid')]);
     await panels.openSoft('after-rapid');
     await settle(() => tabs().length === 3 && tabs().filter((tab) => tab.isPreview).length === 1);
+    const manager = panels as unknown as {
+      panels: Map<string, vscode.WebviewPanel>;
+      onViewMessage: (id: string, panel: vscode.WebviewPanel, message: { type: 'keepOpen' }) => Promise<void>;
+    };
+    await manager.onViewMessage('after-rapid', manager.panels.get('after-rapid')!, { type: 'keepOpen' });
+    await settle(() => tabs().every((tab) => !tab.isPreview));
+    assert.ok((await tabFontStyles()).every((style) => style === 'normal'));
+    await panels.openSoft('after-typing');
+    await settle(() => tabs().length === 4);
+    console.log('PASS: composer edit promotes the tab and preserves it on subsequent browsing');
     console.log('PASS: italic preview, normal promoted title, replacement, durable re-selection, and rapid double-click');
   } finally {
     panels.disposeAll();

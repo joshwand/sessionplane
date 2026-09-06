@@ -43,9 +43,10 @@ beforeEach(() => {
   clearPromptHistory();
 });
 
-function renderComposer(onSend: (text: string) => void = () => undefined): HTMLElement {
+function renderComposer(onSend: (text: string) => void = () => undefined, onFirstEdit?: () => void): HTMLElement {
   const { container } = render(
     <Composer
+      onFirstEdit={onFirstEdit}
       running={false}
       busy={false}
       disabled={false}
@@ -69,6 +70,17 @@ function renderComposer(onSend: (text: string) => void = () => undefined): HTMLE
 function textarea(container: HTMLElement): HTMLTextAreaElement {
   return container.querySelector('textarea') as HTMLTextAreaElement;
 }
+
+it('notifies the host once on the first edit, not on focus or further typing', () => {
+  let edits = 0;
+  const container = renderComposer(undefined, () => { edits += 1; });
+  textarea(container).focus();
+  expect(edits).toBe(0);
+  type(container, 'h');
+  type(container, 'hello');
+  type(container, '');
+  expect(edits).toBe(1);
+});
 
 function type(container: HTMLElement, value: string): void {
   fireEvent.change(textarea(container), { target: { value } });

@@ -73,6 +73,7 @@ export function panelTitle(title: string | undefined): string {
 }
 
 type ViewMessage =
+  | { type: 'keepOpen' }
   | { type: 'searchSession'; query: string; requestId: number }
   | { type: 'openSession'; sessionId: string }
   | { type: 'ready' }
@@ -357,7 +358,7 @@ export class ChatPanels {
     return this.openPanel(sessionId, true);
   }
 
-  private openPanel(sessionId: string, preview: boolean, jump?: JumpTarget): Promise<void> {
+  private openPanel(sessionId: string, preview: boolean, jump?: JumpTarget, preserveFocus = preview): Promise<void> {
     const request = this.opening.then(async () => {
       const uri = vscode.Uri.from({ scheme: 'vsagent-session', path: `/${encodeURIComponent(sessionId)}.vsagent-session` });
       const existing = this.panels.get(sessionId);
@@ -365,7 +366,7 @@ export class ChatPanels {
       try {
         await vscode.commands.executeCommand('vscode.openWith', uri, 'vsagent.chat', {
           preview,
-          preserveFocus: preview,
+          preserveFocus,
           viewColumn: existing?.viewColumn ?? vscode.ViewColumn.Active,
         });
         if (jump !== undefined && existing !== undefined) this.deliverJump(sessionId, existing, jump);
@@ -471,6 +472,9 @@ export class ChatPanels {
       return;
     }
     switch (message.type) {
+      case 'keepOpen':
+        await this.openPanel(sessionId, false, undefined, true);
+        return;
       case 'searchSession': {
         try {
           const result = await this.client.call('sessions.search', {

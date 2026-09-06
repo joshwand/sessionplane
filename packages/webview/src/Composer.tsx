@@ -223,6 +223,8 @@ export function suggestionFooter(
 }
 
 interface ComposerProps {
+  /** Keep the host's preview tab when the user starts a draft. */
+  onFirstEdit?: () => void;
   codex?: boolean;
   /** A turn is in flight, so the interrupt control applies. */
   running: boolean;
@@ -290,6 +292,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   ref,
 ): JSX.Element {
   const [text, setTextState] = useState('');
+  const edited = useRef(false);
   const [popover, setPopover] = useState<Popover | undefined>();
   const [selected, setSelected] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -721,6 +724,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         rows={Math.min(6, Math.max(1, text.split('\n').length))}
         style={userHeight !== undefined ? { height: `${userHeight}px` } : undefined}
         onChange={(e) => {
+          if (!edited.current) {
+            edited.current = true;
+            props.onFirstEdit?.();
+          }
           setText(e.target.value);
           updatePopover(e.target.value, e.target.selectionStart);
           // Typing ends the walk: what is in the composer is the user's text
