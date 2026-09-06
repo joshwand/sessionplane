@@ -31,8 +31,8 @@ import {
 import { forkSession } from '@anthropic-ai/claude-agent-sdk';
 import { WebSocket, WebSocketServer } from 'ws';
 
-import {
-  validateEnvironment,
+import { validateEnvironment } from '@vsagent/protocol';
+import type {
   ChatItem,
   DaemonStatus,
   EventMap,

@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-31 00:02'
-updated_date: '2026-09-06 19:07'
+updated_date: '2026-09-06 19:09'
 labels: []
 dependencies: []
 type: feature
@@ -55,6 +55,8 @@ Frontend increment 1 (/root/task48): resource-scoped vsagent.env/envSecrets maps
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a07814-98e6-7b13-b78e-fce023e364f6] Backend increment: added protocol env maps and ProviderProfile.env; daemon composes ambient < session env < profile env < derived endpoint/credential/subagent variables, including credential fallback lookup. Unprofiled sessions retain the exact undefined launch-env path when no map exists; maps work without a profile when supplied. Create/resume reject malformed env maps before runner/worktree side effects (without echoing values); fallback entries retain session env only in memory and apply it on quota reattach. Verified protocol build, provider-profile tests (24 passed), daemon build.
+
+[01a07814-98e6-7b13-b78e-fce023e364f6] Backend verification increment: added real-WebSocket RPC coverage for unprofiled resume env launch and malformed-map rejection before runner launch (with value redaction), Claude profile/session/derived precedence, and session env propagation to a quota-fallback runner. Restored server imports to type-only for type symbols. Verified daemon RPC tests: 34 passed across profile-rpc and provider-fallback-rpc; daemon build passed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

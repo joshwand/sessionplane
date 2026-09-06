@@ -365,6 +365,7 @@ describe('provider fallback chain over RPC', () => {
       profile: PRIMARY,
       profileSecret: PRIMARY_SECRET,
       profileFallbacks: [{ profile: FALLBACK, profileSecret: FALLBACK_SECRET }],
+      env: { VSAGENT_FALLBACK_ENV: 'session-sentinel' },
     });
     expect(runners).toHaveLength(1);
     expect(runners[0]?.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(PRIMARY_SECRET);
@@ -378,6 +379,7 @@ describe('provider fallback chain over RPC', () => {
     await fallbackRunner.waitForSendCount(1);
     expect(runners).toHaveLength(2);
     expect(fallbackRunner.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(FALLBACK_SECRET);
+    expect(fallbackRunner.startedWith?.profile?.env['VSAGENT_FALLBACK_ENV']).toBe('session-sentinel');
     expect(fallbackRunner.startedWith?.model).toBe('fallback/opus');
     expect(fallbackRunner.sent).toEqual([{ text: 'hello there' }]);
 
