@@ -141,7 +141,7 @@ describe('sending a turn with attachments', () => {
     ]);
   });
 
-  it('drops the resume so the next send restarts the runner', async () => {
+  it('retries each known-unsent turn once and clears the stale resume before the next send', async () => {
     const { panels, calls, panel } = harness((method) => {
       if (method === 'sessions.send') throw new DaemonRpcError(RpcErrorCodes.NotAttached, 'no runner');
       return { ok: true };
@@ -153,7 +153,31 @@ describe('sending a turn with attachments', () => {
       'sessions.send',
       'sessions.resume',
       'sessions.send',
+      'sessions.resume',
+      'sessions.send',
+      'sessions.resume',
+      'sessions.send',
     ]);
+  });
+
+  it('posts attachment tokens when the one automatic retry succeeds', async () => {
+    let sends = 0;
+    const { panels, calls, posted, panel } = harness((method) => {
+      if (method === 'sessions.send') {
+        sends += 1;
+        if (sends === 1) throw new DaemonRpcError(RpcErrorCodes.NotAttached, 'no runner');
+        return { ok: true, attachedTokens: { tokens: 242, partial: false } };
+      }
+      return { ok: true };
+    });
+    await send(panels, panel, 'look at this', [IMAGE_ATTACHMENT]);
+    expect(calls.map((call) => call.method)).toEqual([
+      'sessions.resume',
+      'sessions.send',
+      'sessions.resume',
+      'sessions.send',
+    ]);
+    expect(posted).toEqual([{ type: 'attachedTokens', tokens: 242, partial: false }]);
   });
 });
 

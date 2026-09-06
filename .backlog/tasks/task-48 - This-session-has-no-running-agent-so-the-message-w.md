@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-03 13:56'
-updated_date: '2026-09-06 19:01'
+updated_date: '2026-09-06 19:04'
 labels: []
 dependencies: []
 type: bug
@@ -34,6 +34,8 @@ this error should not come; retry should be automatic
 [01a07812-63a6-7af0-9697-6335a841bf8c; /root/task48] Implemented a single NotAttached-only recovery in ChatPanels.send(): discard the stale resumed marker, resume once, then resend the same text/attachments. Any retry failure is surfaced without another send. Verified `pnpm --filter @vsagent/protocol build`, `pnpm --filter vsagent exec vitest run test/chat-panel-send-failure.test.ts` (5 passed), and `pnpm --filter vsagent build`.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c; /root/task48] Checkpoint committed on codex/up-next-48: 9bb3204 (`fix: retry send after runner restart`). Awaiting parent review/merge; task remains In Progress.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c; /root/task48] Follow-up after parent integration: updated attachment regression for each turn's bounded NotAttached retry (eight calls across two persistent failures) and added attachedTokens coverage for a successful retry. Verified `pnpm build`; all 23 extension test files passed after the build generated webview assets.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
