@@ -7,6 +7,7 @@ import { ChatPanels } from "../src/chat-panel.js";
 describe("ChatPanels provider profile wiring", () => {
   it("resends the profile and stored secret when a cold session resumes", async () => {
     const calls: { method: string; params: unknown }[] = [];
+    const resolvedCwds: (string | undefined)[] = [];
     const client = {
       call: async (method: string, params: unknown) => {
         calls.push({ method, params });
@@ -18,12 +19,17 @@ describe("ChatPanels provider profile wiring", () => {
       client as never,
       () => undefined,
       {
-        resolve: async () => ({
+        resolve: async (_sessionId, cwd) => {
+          resolvedCwds.push(cwd);
+          return {
           profile: OPENROUTER_PRESET,
           profileSecret: "stored-secret",
-        }),
+          env: { PROJECT_REGION: "us-east-1" },
+        };
+        },
       },
     );
+    (panels as unknown as { sessionRoots: Map<string, string> }).sessionRoots.set("session-1", "/workspace/project");
 
     await (
       panels as unknown as { ensureResumed(sessionId: string): Promise<void> }
@@ -36,9 +42,11 @@ describe("ChatPanels provider profile wiring", () => {
           sessionId: "session-1",
           profile: OPENROUTER_PRESET,
           profileSecret: "stored-secret",
+          env: { PROJECT_REGION: "us-east-1" },
         },
       },
     ]);
+    expect(resolvedCwds).toEqual(["/workspace/project"]);
   });
 
   it("populates the model picker from the active profile catalog", async () => {
@@ -85,14 +93,20 @@ describe("ChatPanels provider profile wiring", () => {
 
   it("keeps the daemon model list for an unprofiled session", async () => {
     const posted: unknown[] = [];
+    const calls: { method: string; params: unknown }[] = [];
     const models = [{ value: "local-model", displayName: "Local Model" }];
-    const client = { call: async () => ({ models }) };
+    const client = {
+      call: async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        return { models };
+      },
+    };
     const panels = new ChatPanels(
       {} as never,
       client as never,
       () => undefined,
       {
-        resolve: async () => undefined,
+        resolve: async () => ({ env: { PROJECT_REGION: "us-east-1" } }),
       },
     );
     const panel = {
@@ -108,5 +122,6 @@ describe("ChatPanels provider profile wiring", () => {
     ).postModels("session-1", panel);
 
     expect(posted).toEqual([{ type: "models", models }]);
+    expect(calls).toEqual([{ method: "models.list", params: { sessionId: "session-1" } }]);
   });
 });

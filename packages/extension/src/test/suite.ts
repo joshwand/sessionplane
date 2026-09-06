@@ -34,6 +34,8 @@ export async function run(): Promise<void> {
     'vsagent.setProviderApiKey',
     'vsagent.clearProviderApiKey',
     'vsagent.showProviderCredentialSource',
+    'vsagent.setEnvironmentSecret',
+    'vsagent.clearEnvironmentSecret',
   ]) {
     assert.ok(commands.includes(command), `command ${command} missing`);
   }

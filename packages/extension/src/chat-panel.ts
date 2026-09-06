@@ -120,7 +120,10 @@ export interface JumpTarget {
 
 /** Profile launch context is client-owned because the daemon deliberately does not persist secrets. */
 export interface SessionProfileAccess {
-  resolve(sessionId: string): Promise<{ profile: ProviderProfile; profileSecret?: string } | undefined>;
+  resolve(
+    sessionId: string,
+    cwd?: string,
+  ): Promise<{ profile?: ProviderProfile; profileSecret?: string; env?: Record<string, string> } | undefined>;
   copy?(sourceSessionId: string, targetSessionId: string): Promise<void> | void;
 }
 
@@ -282,8 +285,8 @@ export class ChatPanels {
   /** Fetch and post the model list; best-effort, tracks empty results for retry. */
   private async postModels(sessionId: string, panel: vscode.WebviewPanel): Promise<void> {
     try {
-      const launch = await this.sessionProfiles?.resolve(sessionId);
-      if (launch !== undefined) {
+      const launch = await this.sessionProfiles?.resolve(sessionId, this.sessionRoots.get(sessionId));
+      if (launch?.profile !== undefined) {
         const models = launch.profile.catalog.map((entry) => ({
           value: entry.id,
           displayName: entry.displayName ?? entry.id,
@@ -605,7 +608,7 @@ export class ChatPanels {
 
   private async ensureResumed(sessionId: string): Promise<void> {
     if (this.resumed.has(sessionId)) return;
-    const launch = await this.sessionProfiles?.resolve(sessionId);
+    const launch = await this.sessionProfiles?.resolve(sessionId, this.sessionRoots.get(sessionId));
     await this.client.call('sessions.resume', { sessionId, ...launch });
     this.resumed.add(sessionId);
   }

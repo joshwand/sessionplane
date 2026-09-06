@@ -40,9 +40,42 @@ The `anthropic` profile serves the Claude harness only, since Anthropic speaks t
 }
 ```
 
-Both settings are window-scoped, so a workspace `.vscode/settings.json` can override your user settings per project. Leave `primaryProfile` empty to keep the CLI's own authentication. A profile named for a harness it does not serve is rejected with a warning and the session runs unprofiled.
+Both settings are window-scoped, so a workspace `.vscode/settings.json` can override your user settings per project. Leave `primaryProfile` empty to keep the CLI's own authentication. The new-session picker opens on the CLI-auth row; press Enter there to use local CLI auth, or explicitly choose a profile row to use its endpoint. A profile named for a harness it does not serve is rejected with a warning and the session runs unprofiled.
 
 The profile is bound at session creation and recorded per session, so a restarted session re-resolves the same profile. Changing the setting affects new sessions, not running ones.
+
+### Session and profile environment
+
+Use `vsagent.env` for non-secret variables on sessions started from a window or an open workspace folder. `vsagent.envSecrets` maps a variable name to a SecretStorage reference; it contains references only, never the secret values.
+
+```jsonc
+{
+  "vsagent.env": {
+    "HTTPS_PROXY": "http://proxy.example:8080",
+    "APP_REGION": "us-east-1"
+  },
+  "vsagent.envSecrets": {
+    "PROXY_TOKEN": "project-proxy-token"
+  }
+}
+```
+
+Run `vsagent: Set Environment Secret...`, enter `project-proxy-token`, then enter its value. `vsagent: Clear Environment Secret...` removes that stored value. A missing or malformed reference fails the launch before an agent starts; the error names the variable/reference problem, never its value.
+
+Profiles can add their own plain variables and secret references in the same way:
+
+```jsonc
+{
+  "vsagent.providerProfiles": {
+    "openrouter": {
+      "env": { "GATEWAY_REGION": "us-east-1" },
+      "envSecrets": { "GATEWAY_ROUTING_TOKEN": "gateway-routing-token" }
+    }
+  }
+}
+```
+
+The runner sees values in this order: its ambient environment, cwd-scoped `vsagent.env`/`envSecrets`, profile `env`/`envSecrets`, then variables vsagent derives for the selected profile (endpoint, credential, and harness settings). Derived profile variables win deliberately, so a settings map cannot accidentally redirect an authenticated endpoint. Changes apply when a runner starts or resumes, never to an already-running process. Folder settings apply only when the session directory is inside a folder already open in VS Code; vsagent does not read settings from an arbitrary cloned directory.
 
 ### Fallback behaviour
 
@@ -62,6 +95,8 @@ Define your own under `vsagent.providerProfiles`, keyed by id:
       "harnesses": ["claude", "codex"],
       "credentialEnvVar": "MY_GATEWAY_API_KEY",
       "anthropicCredentialVar": "ANTHROPIC_AUTH_TOKEN",
+      "env": { "GATEWAY_REGION": "us-east-1" },
+      "envSecrets": { "GATEWAY_ROUTING_TOKEN": "gateway-routing-token" },
       "catalog": [
         { "id": "vendor/opus", "canonical": "claude-opus-5", "displayName": "Opus" },
         { "id": "vendor/haiku", "canonical": "claude-haiku-4-5", "displayName": "Haiku" }
@@ -73,7 +108,7 @@ Define your own under `vsagent.providerProfiles`, keyed by id:
 }
 ```
 
-Every field above except `harnessBaseUrl` and `anthropicCredentialVar` is required for a custom profile; an incomplete one is dropped with a warning. `primaryModel` and `subagentModel` must both appear in `catalog`, and catalog `id` and `canonical` values must be unique within the profile. Use `harnessBaseUrl` when a provider serves the two wire formats at different paths: Claude Code appends `/v1/messages` to `baseUrl` itself, while Codex wants the OpenAI-compatible root. `anthropicCredentialVar` chooses between sending the key as `ANTHROPIC_API_KEY` (api-key header) or `ANTHROPIC_AUTH_TOKEN` (bearer, the default, and what most third-party endpoints want).
+Every field above except `harnessBaseUrl`, `anthropicCredentialVar`, `env`, and `envSecrets` is required for a custom profile; an incomplete one is dropped with a warning. `primaryModel` and `subagentModel` must both appear in `catalog`, and catalog `id` and `canonical` values must be unique within the profile. Use `harnessBaseUrl` when a provider serves the two wire formats at different paths: Claude Code appends `/v1/messages` to `baseUrl` itself, while Codex wants the OpenAI-compatible root. `anthropicCredentialVar` chooses between sending the key as `ANTHROPIC_API_KEY` (api-key header) or `ANTHROPIC_AUTH_TOKEN` (bearer, the default, and what most third-party endpoints want).
 
 The same key can override a shipped profile: give an entry the id `anthropic`, `openrouter`, or `zai` and supply only `catalog`, `primaryModel`, or `subagentModel`. Catalog entries merge by id; the other fields replace. An invalid override leaves the shipped profile untouched.
 
