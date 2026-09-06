@@ -3,11 +3,11 @@ id: TASK-48
 title: >-
   This session has no running agent, so the message was not sent. Try again to
   restart it.
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-03 13:56'
-updated_date: '2026-09-06 19:04'
+updated_date: '2026-09-06 19:22'
 labels: []
 dependencies: []
 type: bug
@@ -36,6 +36,8 @@ this error should not come; retry should be automatic
 [01a07812-63a6-7af0-9697-6335a841bf8c; /root/task48] Checkpoint committed on codex/up-next-48: 9bb3204 (`fix: retry send after runner restart`). Awaiting parent review/merge; task remains In Progress.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c; /root/task48] Follow-up after parent integration: updated attachment regression for each turn's bounded NotAttached retry (eight calls across two persistent failures) and added attachedTokens coverage for a successful retry. Verified `pnpm build`; all 23 extension test files passed after the build generated webview assets.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c /root] Reviewed and merged with ancestry preserved. Parent independently ran targeted regressions, pnpm build, and pnpm -r test on integrated main: 2109 passed, 4 existing skips. No material findings remain after integration review.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -50,3 +52,9 @@ agent: /root/task48
 starting: Trace the no-running-agent send path and add a safe automatic restart/retry with regression coverage.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a07812-63a6-7af0-9697-6335a841bf8c] Automatically resumes and retries a known-unsent NotAttached message once, preserving attachments and token feedback; external live-driver refusal and retry bounds covered. Independently verified send/attachment tests and final full suite. Merged into main; pnpm build and full suite (2109 passed, 4 skipped) verified.
+<!-- SECTION:FINAL_SUMMARY:END -->

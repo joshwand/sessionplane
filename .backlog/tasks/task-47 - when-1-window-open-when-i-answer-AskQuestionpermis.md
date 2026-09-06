@@ -4,11 +4,11 @@ title: >-
   when >1 window open, when i answer AskQuestion/permission questions, later,
   when i switch to another window, there are a bunch of old notifications
   stacked up.
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-03 03:56'
-updated_date: '2026-09-06 18:59'
+updated_date: '2026-09-06 19:22'
 labels: []
 dependencies: []
 modified_files:
@@ -43,6 +43,8 @@ ordinal: 9000
 [01a07812-63a6-7af0-9697-6335a841bf8c /root/task47] Implemented a per-request PermissionNotificationController, gated permission toasts to vscode.window.state.focused, and invalidate local toasts on permission.resolved. VS Code showInformationMessage exposes no dismissal handle, so the focus gate avoids queued inactive-window prompts and invalidation prevents stale actions. Verified: pnpm --filter @vsagent/protocol build && pnpm --filter vsagent exec vitest run test/permission-notification.test.ts test/chat-panel-permission.test.ts (36 passing); pnpm --filter vsagent build.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c /root/task47] Review follow-up: deduplicate an already-pending request and release its controller entry when a toast is dismissed. Re-ran focused tests (37 passing) and extension build.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c /root] Reviewed and merged with ancestry preserved. Parent independently ran targeted regressions, pnpm build, and pnpm -r test on integrated main: 2109 passed, 4 existing skips. No material findings remain after integration review.
 <!-- SECTION:NOTES:END -->
 
 <!-- SECTION:DESCRIPTION:END -->
@@ -58,3 +60,9 @@ agent: /root/task47
 starting: trace permission notification lifecycle across VS Code windows and replace stale prompts when requests resolve elsewhere.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a07812-63a6-7af0-9697-6335a841bf8c] Prevented inactive-window permission notification buildup; remotely resolved requests make pending toast actions inert. Independently verified 37 notification/panel tests and final full suite. VS Code cannot programmatically dismiss an already-visible toast. Merged into main; pnpm build and full suite (2109 passed, 4 skipped) verified.
+<!-- SECTION:FINAL_SUMMARY:END -->

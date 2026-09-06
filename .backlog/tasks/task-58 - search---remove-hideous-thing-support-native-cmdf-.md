@@ -1,11 +1,11 @@
 ---
 id: TASK-58
 title: 'search - remove hideous thing, support native cmd+f etc'
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-05 04:37'
-updated_date: '2026-09-06 19:04'
+updated_date: '2026-09-06 19:22'
 labels: []
 dependencies: []
 modified_files:
@@ -42,6 +42,8 @@ ordinal: 12000
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a07812-63a6-7af0-9697-6335a841bf8c /root/task47] Removed only the session-local SessionSearch UI, host routing, bridge variants, styles, and its three dedicated tests. Enabled WebviewPanel native find widget and retained sidebar full-transcript search/jump. Documented that native find sees only the virtualized rendered window. Restored unrelated Codex diff-card and subagent-lane coverage after review. Focused test count: 40 now versus 43 before (-3: remove 3 retired-search tests; add custom-bar-absent and native-widget tests). Verified session-view/protocol builds, webview+extension focused tests, webview build, and extension build.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c /root] Reviewed and merged with ancestry preserved. Parent independently ran targeted regressions, pnpm build, and pnpm -r test on integrated main: 2109 passed, 4 existing skips. No material findings remain after integration review.
 <!-- SECTION:NOTES:END -->
 
 <!-- SECTION:DESCRIPTION:END -->
@@ -57,3 +59,9 @@ agent: /root/task47
 starting: replace session webview custom search with VS Code native find while retaining sidebar transcript search.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a07812-63a6-7af0-9697-6335a841bf8c] Enabled native Cmd/Ctrl+F and removed custom in-session search UI/routing. Sidebar full-history search retained. Native find searches rendered virtualized content only, documented in extension README. Widget, DOM, and jump tests passed; removed only obsolete search coverage. Merged into main; pnpm build and full suite (2109 passed, 4 skipped) verified.
+<!-- SECTION:FINAL_SUMMARY:END -->
