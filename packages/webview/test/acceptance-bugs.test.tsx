@@ -52,3 +52,11 @@ it('renders hydrated Codex child content, stats, follow, and styled navigation',
   view.rerender(<SessionProvider value="codex"><DelegationProvider value={{ tasks: [], transcripts: {}, requestTranscript: vi.fn(), stopTask: vi.fn() }}><ChatItemView item={{ ...item, status: 'ok' }} /></DelegationProvider></SessionProvider>);
   expect(view.getByText('completed')).toBeDefined();
 });
+it('does not let a stale Codex task row override a completed child item', () => {
+  const item: Extract<ChatItem, { kind: 'subagent' }> = { kind: 'subagent', id: 'activity', agentId: 'child', agentType: 'Codex', description: 'done', status: 'ok', items: [] };
+  const view = render(<SessionProvider value="codex"><DelegationProvider value={{
+    tasks: [{ taskId: 'child', kind: 'subagent', label: 'done', state: 'running' }], transcripts: {}, requestTranscript: vi.fn(), stopTask: vi.fn(),
+  }}><ChatItemView item={item} /></DelegationProvider></SessionProvider>);
+  expect(view.getByText('completed')).toBeDefined();
+  expect(view.queryByText('Follow output')).toBeNull();
+});

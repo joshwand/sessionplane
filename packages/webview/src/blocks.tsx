@@ -732,7 +732,7 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
           </span>
         )}
         <span className="agent-type">{item.agentType}</span>
-        {codex && <span className="subagent-state">{task?.state ?? (item.status === 'pending' ? 'running' : item.status === 'ok' ? 'completed' : 'interrupted')}</span>}
+        {codex && <span className="subagent-state">{item.status === 'pending' ? 'running' : item.status === 'ok' ? 'completed' : 'interrupted'}</span>}
         {item.model !== undefined && <span className="model-tag">{item.model}</span>}
       </summary>
       <div className="subagent-panel">
