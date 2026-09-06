@@ -372,23 +372,6 @@ describe('capturing the editor selection', () => {
   });
 });
 
-describe('session search routing', () => {
-  it('scopes searches to the panel and echoes request IDs', async () => {
-    const result = { hits: [], stats: { filesScanned: 1, filesTotal: 1, elapsedMs: 0, truncated: false } };
-    const h = harness(() => result);
-    const router = h.panels as unknown as { onViewMessage: (id: string, panel: unknown, message: unknown) => Promise<void> };
-    await router.onViewMessage('s1', h.panel, { type: 'searchSession', query: 'needle', requestId: 7 });
-    expect(h.calls).toEqual([{ method: 'sessions.search', params: { query: 'needle', scope: { sessionIds: ['s1'] }, maxHits: 100, maxHitsPerSession: 100 } }]);
-    expect(h.posted).toEqual([{ type: 'sessionSearchResult', requestId: 7, result }]);
-  });
-  it('returns a visible search error on the same request', async () => {
-    const h = harness(() => { throw new Error('Search unavailable'); });
-    const router = h.panels as unknown as { onViewMessage: (id: string, panel: unknown, message: unknown) => Promise<void> };
-    await router.onViewMessage('s1', h.panel, { type: 'searchSession', query: 'needle', requestId: 8 });
-    expect(h.posted).toEqual([{ type: 'sessionSearchError', requestId: 8, message: 'Search unavailable' }]);
-  });
-});
-
 describe('Codex host capability boundary', () => {
   it('does not fetch Claude commands after a Codex snapshot and rejects stale unsupported actions', async () => {
     const h = harness((method) => method === 'sessions.subscribe' ? {

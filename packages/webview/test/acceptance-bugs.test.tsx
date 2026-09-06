@@ -1,8 +1,7 @@
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { ChatItemView } from '../src/blocks.js';
 import { SessionProvider } from '../src/provider.js';
-import { SessionSearch } from '../src/SessionSearch.js';
 import { editedPaths } from '../src/SessionHeader.js';
 import type { ChatItem } from '@vsagent/protocol';
 
@@ -35,22 +34,4 @@ it('shows a named Codex lane, updates status, and opens the child conversation',
   expect(postMessage).toHaveBeenCalledWith({ type: 'openSession', sessionId: 'child' });
   view.rerender(<SessionProvider value="codex"><ChatItemView item={{ ...item, status: 'ok' }} /></SessionProvider>);
   expect(view.getByText('completed')).toBeDefined();
-});
-it('searches, ignores stale responses, reports partial results, and jumps to a match', () => {
-  const jump = vi.fn();
-  const view = render(<SessionSearch onJump={jump} />);
-  fireEvent.click(view.getByText('Search this session'));
-  fireEvent.change(view.getByLabelText('Search session messages'), { target: { value: 'needle' } });
-  fireEvent.click(view.getByText('Search', { exact: true }));
-  const { requestId } = postMessage.mock.calls.at(-1)![0];
-  expect(postMessage).toHaveBeenLastCalledWith({ type: 'searchSession', query: 'needle', requestId });
-  act(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'sessionSearchError', requestId: requestId - 1, message: 'stale' } })));
-  expect(view.queryByText('stale')).toBeNull();
-  act(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'sessionSearchResult', requestId, result: {
-    hits: [{ uuid: 'old-message', snippet: 'needle here', field: 'assistant' }], stats: { truncated: true }, warnings: ['Some history unavailable'],
-  } } })));
-  expect(view.getByText('1 results (partial results)')).toBeDefined();
-  expect(view.getByRole('alert').textContent).toBe('Some history unavailable');
-  fireEvent.click(view.getByText(/needle here/));
-  expect(jump).toHaveBeenCalledWith('old-message');
 });

@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Session } from '@vsagent/protocol';
 
 import { ChatPanels, panelTitle } from '../src/chat-panel.js';
-import { window } from './vscode-stub.js';
+import { customEditorProviderOptions, window } from './vscode-stub.js';
 
 const createWebviewPanel = window.createWebviewPanel;
 
@@ -146,6 +146,13 @@ function harness(snapshotTitle: string): Harness {
 }
 
 describe('the chat panel tab label', () => {
+  it('enables VS Code native find for session webviews', () => {
+    new ChatPanels({} as never, {} as never, () => undefined);
+    expect(customEditorProviderOptions()).toMatchObject({
+      webviewOptions: { enableFindWidget: true, retainContextWhenHidden: true },
+    });
+  });
+
   it('opens the tab under the placeholder, before the session is known', async () => {
     const { panels, panel } = harness('New session');
     // Deliberately not the full open(): the tab exists as soon as the panel is

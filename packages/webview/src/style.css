@@ -279,11 +279,6 @@ body {
   color: var(--va-text-muted);
 }
 
-.session-search { padding: 4px 12px; border-bottom: 1px solid var(--vscode-panel-border); }
-.session-search form { display: flex; gap: 6px; margin-top: 6px; }
-.session-search input { flex: 1; min-width: 0; color: var(--vscode-input-foreground); background: var(--vscode-input-background); }
-.session-search-results { max-height: 200px; overflow: auto; }
-.session-search-results button { display: block; width: 100%; text-align: left; white-space: pre-wrap; margin: 4px 0; }
 .markdown p:first-child { margin-top: 4px; }
 .markdown p:last-child { margin-bottom: 4px; }
 .markdown pre {
