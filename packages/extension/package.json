@@ -53,6 +53,10 @@
         "icon": "$(add)"
       },
       {
+        "command": "vsagent.newSessionInAnotherWorkspace",
+        "title": "vsagent: New Session in Another Workspace…"
+      },
+      {
         "command": "vsagent.refreshSessions",
         "title": "vsagent: Refresh Sessions",
         "icon": "$(refresh)"

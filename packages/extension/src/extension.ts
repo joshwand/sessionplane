@@ -563,10 +563,11 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
 
   /**
    * The new-session flow. A project path given up front — the right-click on a
-   * sidebar project row — skips the project pick and starts in that repo;
-   * everything else is asked for the same way either way.
+   * sidebar project row — skips cwd selection and starts in that repo. The
+   * normal command prefers the current workspace; the other-workspace command
+   * deliberately bypasses it and opens the existing recent-project picker.
    */
-  const createSession = async (projectPath?: string): Promise<void> => {
+  const createSession = async (projectPath?: string, pickAnotherWorkspace = false): Promise<void> => {
     if (client === undefined || !client.connected) {
       void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
       return;
@@ -581,7 +582,16 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     });
     if (picked === undefined) return;
     const provider = picked.provider;
-    const cwd = projectPath ?? (await pickSessionCwd(rpc));
+    let cwd = projectPath;
+    if (cwd === undefined) {
+      if (pickAnotherWorkspace) {
+        cwd = await pickSessionCwd(rpc);
+      } else {
+        const workspacePick = await pickWorkspaceSessionCwd();
+        if (workspacePick.kind === 'cancelled') return;
+        cwd = workspacePick.kind === 'folder' ? workspacePick.cwd : await pickSessionCwd(rpc);
+      }
+    }
     if (cwd === undefined) return;
     const location = await pickSessionLocation({
       cwd,
@@ -676,6 +686,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
 
   context.subscriptions.push(
     vscode.commands.registerCommand('vsagent.newSession', () => createSession()),
+    vscode.commands.registerCommand('vsagent.newSessionInAnotherWorkspace', () => createSession(undefined, true)),
     vscode.commands.registerCommand('vsagent.newSessionInProject', (argument: unknown) => {
       const { projectPath } = rowCommandTarget(argument);
       if (projectPath === undefined) return Promise.resolve();
@@ -994,7 +1005,39 @@ async function pickProviderProfile(): Promise<ProviderProfile | undefined> {
   return choice?.profile;
 }
 
-/** Project for a new session: recent projects (activity-sorted), or browse anywhere. */
+export type WorkspaceSessionCwdPick =
+  | { kind: 'folder'; cwd: string }
+  | { kind: 'empty' }
+  | { kind: 'cancelled' };
+
+interface WorkspaceFolderPickItem extends vscode.QuickPickItem {
+  folder: vscode.WorkspaceFolder;
+}
+
+/**
+ * Pick a cwd from this VS Code window's workspace. An empty window is distinct
+ * from cancelling a multi-root choice: only the former may fall through to the
+ * recent-project picker.
+ */
+export async function pickWorkspaceSessionCwd(): Promise<WorkspaceSessionCwdPick> {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  if (folders.length === 0) return { kind: 'empty' };
+  if (folders.length === 1) return { kind: 'folder', cwd: folders[0]!.uri.fsPath };
+
+  const activeUri = vscode.window.activeTextEditor?.document.uri;
+  const activeFolder = activeUri === undefined ? undefined : vscode.workspace.getWorkspaceFolder(activeUri);
+  if (activeFolder !== undefined) return { kind: 'folder', cwd: activeFolder.uri.fsPath };
+
+  const choice = await vscode.window.showQuickPick<WorkspaceFolderPickItem>(
+    folders.map((folder) => ({ label: folder.name, description: folder.uri.fsPath, folder })),
+    { placeHolder: 'Workspace folder for the new session', matchOnDescription: true },
+  );
+  return choice === undefined
+    ? { kind: 'cancelled' }
+    : { kind: 'folder', cwd: choice.folder.uri.fsPath };
+}
+
+/** Project for a new session in another workspace: recent projects (activity-sorted), or browse anywhere. */
 async function pickSessionCwd(client: DaemonClient): Promise<string | undefined> {
   const browseItem: vscode.QuickPickItem = {
     label: '$(folder-opened) Open other folder…',
