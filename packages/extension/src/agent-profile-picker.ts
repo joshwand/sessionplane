@@ -56,11 +56,13 @@ export interface PickAgentAndProfileDeps {
 }
 
 /**
- * Build the rows for one agent: the settings-configured primary first and
- * marked `default`, then the agent's other eligible profiles in
- * `resolveProfilePreferences` order, then a trailing row for the CLI's own
- * authentication. Collected separately from the pick loop so warnings from
- * every agent can be deduplicated before any are shown.
+ * Build the rows for one agent: the CLI's own authentication first so it is
+ * the single-select picker's Enter default, then the settings-configured
+ * primary marked `default` and the other eligible profiles in
+ * `resolveProfilePreferences` order. A configured profile remains a deliberate
+ * per-session choice rather than silently replacing the CLI login. Collected
+ * separately from the pick loop so warnings from every agent can be deduplicated
+ * before any are shown.
  */
 async function buildAgentSection(
   provider: AgentProvider,
@@ -78,6 +80,11 @@ async function buildAgentSection(
 
   const items: AgentProfilePickItem[] = [
     { label: AGENT_LABELS[provider], kind: vscode.QuickPickItemKind.Separator },
+    {
+      label: "CLI's own auth",
+      description: `whatever \`${provider}\` is logged in as`,
+      provider,
+    },
   ];
   for (const profile of ordered) {
     const isDefault = profile.id === prefs.primaryProfile?.id;
@@ -95,11 +102,6 @@ async function buildAgentSection(
       ...(model !== undefined ? { model } : {}),
     });
   }
-  items.push({
-    label: "CLI's own auth",
-    description: `whatever \`${provider}\` is logged in as`,
-    provider,
-  });
   return items;
 }
 
