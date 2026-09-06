@@ -633,7 +633,10 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   const stats = delegationStats(item, task, fromFetch?.summary);
   const summary = fromFetch?.summary ?? item.summary ?? summarizeItems(item.items);
   const lead = item.description.length > 0 ? item.description : item.agentType;
-  const running = task?.state === 'running';
+  // Codex child threads can be observed through the shared feed without a
+  // parent runner task row. Its item lifecycle is therefore the authority for
+  // Codex; Claude retains the task-row rule for sidecar-backed lanes.
+  const running = codex ? item.status === 'pending' : task?.state === 'running';
   // Two ways a lane is still working. A task row saying so is the reliable
   // one, and since B17 (chip liveness) an observed session's growing sidecar
   // gets such a row too. Failing that, the Agent call's own tool_result has
@@ -729,15 +732,15 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
           </span>
         )}
         <span className="agent-type">{item.agentType}</span>
-        {codex && <span className="subagent-state">{task?.state ?? (item.status === 'pending' ? 'running' : item.status === 'ok' ? 'completed' : 'interrupted')}</span>}
+        {codex && <span className="subagent-state">{item.status === 'pending' ? 'running' : item.status === 'ok' ? 'completed' : 'interrupted'}</span>}
         {item.model !== undefined && <span className="model-tag">{item.model}</span>}
       </summary>
       <div className="subagent-panel">
         <StatStrip stats={stats} />
         <div className="delegation-controls">
-          {codex && item.agentId !== undefined && <button type="button" onClick={() =>
+          {codex && item.agentId !== undefined && <button type="button" className="delegation-control open-agent" onClick={() =>
             vscodeApi().postMessage({ type: 'openSession', sessionId: item.agentId! })}>Open agent conversation</button>}
-          {running && !codex && (
+          {running && (
             <button
               type="button"
               className={`delegation-control follow${following ? ' following' : ''}`}
