@@ -9,13 +9,24 @@
  * code under test and reset it afterwards.
  */
 let customEditorProvider: import('vscode').CustomReadonlyEditorProvider | undefined;
+let customEditorOptions: import('vscode').CustomEditorProviderOptions | undefined;
 export const customPanels = new Map<string, { panel: import('vscode').WebviewPanel; preview: boolean }>();
 
+/** Options used by the most recently registered custom editor provider. */
+export function customEditorProviderOptions(): import('vscode').CustomEditorProviderOptions | undefined {
+  return customEditorOptions;
+}
+
 export const window = {
-  registerCustomEditorProvider: (_viewType: string, provider: import('vscode').CustomReadonlyEditorProvider) => {
+  registerCustomEditorProvider: (
+    _viewType: string,
+    provider: import('vscode').CustomReadonlyEditorProvider,
+    options?: import('vscode').CustomEditorProviderOptions,
+  ) => {
     customEditorProvider = provider;
+    customEditorOptions = options;
     customPanels.clear();
-    return { dispose: () => { customEditorProvider = undefined; customPanels.clear(); } };
+    return { dispose: () => { customEditorProvider = undefined; customEditorOptions = undefined; customPanels.clear(); } };
   },
   createWebviewPanel: () => {
     throw new Error('createWebviewPanel is not available outside the extension host');

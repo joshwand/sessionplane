@@ -74,7 +74,6 @@ export function panelTitle(title: string | undefined): string {
 
 type ViewMessage =
   | { type: 'keepOpen' }
-  | { type: 'searchSession'; query: string; requestId: number }
   | { type: 'openSession'; sessionId: string }
   | { type: 'ready' }
   | { type: 'send'; text: string; attachments?: Attachment[] }
@@ -181,7 +180,10 @@ export class ChatPanels {
         const sessionId = decodeURIComponent(document.uri.path.slice(1, -'.vsagent-session'.length));
         this.initializePanel(sessionId, panel);
       },
-    }, { webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: false });
+    }, {
+      webviewOptions: { retainContextWhenHidden: true, enableFindWidget: true },
+      supportsMultipleEditorsPerDocument: false,
+    });
   }
 
   routeEvent(method: 'chat.append' | 'chat.replace', params: { sessionId: string; item: ChatItem }): void {
@@ -478,17 +480,6 @@ export class ChatPanels {
       case 'keepOpen':
         await this.openPanel(sessionId, false, undefined, true);
         return;
-      case 'searchSession': {
-        try {
-          const result = await this.client.call('sessions.search', {
-            query: message.query, scope: { sessionIds: [sessionId] }, maxHits: 100, maxHitsPerSession: 100,
-          });
-          await panel.webview.postMessage({ type: 'sessionSearchResult', requestId: message.requestId, result });
-        } catch (error) {
-          await panel.webview.postMessage({ type: 'sessionSearchError', requestId: message.requestId, message: errorMessage(error) });
-        }
-        break;
-      }
       case 'openSession':
         await this.open(message.sessionId);
         break;

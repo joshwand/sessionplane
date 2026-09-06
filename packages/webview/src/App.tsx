@@ -45,7 +45,6 @@ import { ComposerPickers, ComposerReadouts } from './ComposerToolbar.js';
 import { Markdown } from './markdown.js';
 import { MessageQueue } from './MessageQueue.js';
 import { SessionHeader, editedPaths } from './SessionHeader.js';
-import { SessionSearch } from './SessionSearch.js';
 import { SessionProvider, SessionRoot } from './provider.js';
 import { SettingsPanel } from './SettingsPanel.js';
 import { type PermissionRequestState } from './permissions.js';
@@ -878,7 +877,6 @@ export function App(): JSX.Element {
           onShowChanges={lastChangeIndex >= 0 ? showLastChange : undefined}
         />
       </header>
-      {session && <SessionSearch key={session.sessionId} onJump={uuid => setJumpTarget({ uuid, bytesSpent: 0 })} />}
       {/* Why the session's dot went red. The daemon sets statusDetail only for
           a failed run, so its presence is the whole condition; it has no
           dismiss button because nothing the user does in here fixes a dead

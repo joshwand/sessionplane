@@ -1,20 +1,59 @@
 ---
 id: TASK-58
 title: 'search - remove hideous thing, support native cmd+f etc'
-status: Up Next
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-05 04:37'
-updated_date: '2026-09-05 04:37'
+updated_date: '2026-09-06 19:04'
 labels: []
 dependencies: []
+modified_files:
+  - packages/extension/README.md
+  - packages/extension/src/chat-panel.ts
+  - packages/extension/test/chat-panel-attachments.test.ts
+  - packages/extension/test/chat-panel-title.test.ts
+  - packages/extension/test/vscode-stub.ts
+  - packages/webview/src/App.tsx
+  - packages/webview/src/SessionSearch.tsx
+  - packages/webview/src/bridge.ts
+  - packages/webview/src/style.css
+  - packages/webview/test/acceptance-bugs.test.tsx
+  - packages/webview/test/jump-app.test.tsx
 ordinal: 12000
 ---
 
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
+<!-- SECTION:DESCRIPTION:BEGIN -->
 <!-- SECTION:DESCRIPTION:END -->
 
-## Acceptance Criteria
-<!-- AC:BEGIN -->
-<!-- AC:END -->
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace the session-only custom search component, state, styles, and tests separately from sidebar search.
+2. Remove that session-only UI and enable the WebviewPanel native find widget.
+3. Preserve virtualized rendering and sidebar cross-session search/jump behavior.
+4. Run focused UI/extension tests and build; audit removed test counts, log evidence, and commit.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a07812-63a6-7af0-9697-6335a841bf8c /root/task47] Removed only the session-local SessionSearch UI, host routing, bridge variants, styles, and its three dedicated tests. Enabled WebviewPanel native find widget and retained sidebar full-transcript search/jump. Documented that native find sees only the virtualized rendered window. Restored unrelated Codex diff-card and subagent-lane coverage after review. Focused test count: 40 now versus 43 before (-3: remove 3 retired-search tests; add custom-bar-absent and native-widget tests). Verified session-view/protocol builds, webview+extension focused tests, webview build, and extension build.
+<!-- SECTION:NOTES:END -->
+
+<!-- SECTION:DESCRIPTION:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-06 19:00
+---
+executor: codex
+session: 01a07812-63a6-7af0-9697-6335a841bf8c
+agent: /root/task47
+starting: replace session webview custom search with VS Code native find while retaining sidebar transcript search.
+---
+<!-- COMMENTS:END -->

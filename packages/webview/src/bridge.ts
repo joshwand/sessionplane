@@ -5,7 +5,6 @@ import type {
   ChainSummary,
   ChatItem,
   Session,
-  RpcRequestMap,
   TextAttachment,
 } from '@vsagent/protocol';
 
@@ -168,14 +167,11 @@ export type HostMessage =
    * since it walks the loaded window's own cursor chain instead.
    */
   | { type: 'jumpTo'; uuid: string; cursor: string }
-  | { type: 'sessionSearchResult'; requestId: number; result: RpcRequestMap['sessions.search']['result'] }
-  | { type: 'sessionSearchError'; requestId: number; message: string }
   | { type: 'error'; message: string };
 
 /** Webview -> host. */
 export type ViewMessage =
   | { type: 'keepOpen' }
-  | { type: 'searchSession'; query: string; requestId: number }
   | { type: 'openSession'; sessionId: string }
   | { type: 'ready' }
   /**
