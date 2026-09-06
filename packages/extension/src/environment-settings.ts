@@ -94,7 +94,7 @@ export async function resolveEnvironmentLayer(
   const references = parseEnvironmentMap(rawSecretReferences, `${label} secret references`, true);
   if (!references.ok) return references;
 
-  const resolved: EnvironmentMap = { ...values.values };
+  const resolved = new Map(Object.entries(values.values));
   for (const [variable, reference] of Object.entries(references.values)) {
     const name = normalizedReference(reference);
     if (name === undefined) {
@@ -104,9 +104,9 @@ export async function resolveEnvironmentLayer(
     if (secret === undefined || secret === '' || secret.includes('\0')) {
       return { ok: false, error: `${label} secret for ${variable} is not configured` };
     }
-    resolved[variable] = secret;
+    resolved.set(variable, secret);
   }
-  return Object.keys(resolved).length === 0 ? { ok: true } : { ok: true, env: resolved };
+  return resolved.size === 0 ? { ok: true } : { ok: true, env: Object.fromEntries(resolved) };
 }
 
 /** Parse a profile's plain env map with the same validation as session env. */
@@ -121,11 +121,11 @@ export function parsePlainEnvironmentMap(
 export function mergeEnvironmentLayers(
   ...layers: ReadonlyArray<Readonly<EnvironmentMap> | undefined>
 ): EnvironmentMap | undefined {
-  const merged: EnvironmentMap = {};
+  const merged = new Map<string, string>();
   for (const layer of layers) {
-    if (layer !== undefined) Object.assign(merged, layer);
+    if (layer !== undefined) for (const [key, value] of Object.entries(layer)) merged.set(key, value);
   }
-  return Object.keys(merged).length === 0 ? undefined : merged;
+  return merged.size === 0 ? undefined : Object.fromEntries(merged);
 }
 
 function parseEnvironmentMap(
@@ -137,7 +137,7 @@ function parseEnvironmentMap(
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return { ok: false, error: `${label} must be an object mapping environment variable names to strings` };
   }
-  const parsed: EnvironmentMap = {};
+  const parsed: [string, string][] = [];
   for (const [variable, raw] of Object.entries(value)) {
     if (!ENVIRONMENT_VARIABLE.test(variable)) {
       return { ok: false, error: `${label} has an invalid environment variable name` };
@@ -149,9 +149,9 @@ function parseEnvironmentMap(
     ) {
       return { ok: false, error: `${label} must map environment variable names to ${requireNonemptyValues ? 'non-empty ' : ''}strings` };
     }
-    parsed[variable] = raw;
+    parsed.push([variable, raw]);
   }
-  return { ok: true, values: parsed };
+  return { ok: true, values: Object.fromEntries(parsed) };
 }
 
 function normalizedReference(value: string): string | undefined {

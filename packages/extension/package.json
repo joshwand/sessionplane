@@ -78,6 +78,14 @@
         "title": "vsagent: Show Provider Credential Source..."
       },
       {
+        "command": "vsagent.setEnvironmentSecret",
+        "title": "vsagent: Set Environment Secret..."
+      },
+      {
+        "command": "vsagent.clearEnvironmentSecret",
+        "title": "vsagent: Clear Environment Secret..."
+      },
+      {
         "command": "vsagent.attachSelection",
         "title": "vsagent: Attach Editor Selection to Chat",
         "enablement": "!vsagent.codexChat"

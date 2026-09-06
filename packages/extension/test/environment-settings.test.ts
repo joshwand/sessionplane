@@ -93,6 +93,19 @@ describe('environment settings', () => {
     expect(mergeEnvironmentLayers()).toBeUndefined();
   });
 
+  it('preserves the legal __proto__ variable without prototype mutation', async () => {
+    const plain = JSON.parse('{"__proto__":"plain-value"}');
+    const references = JSON.parse('{"__proto__":"proto-secret"}');
+    const { store } = secretStore({ [environmentSecretKey('proto-secret')]: 'secret-value' });
+    const resolved = await resolveEnvironmentLayer(plain, references, store, 'vsagent.env');
+    expect(resolved).toMatchObject({ ok: true });
+    const env = (resolved as { env: Record<string, string> }).env;
+    expect(Object.getOwnPropertyDescriptor(env, '__proto__')?.value).toBe('secret-value');
+    expect(Object.getPrototypeOf(env)).toBe(Object.prototype);
+    const merged = mergeEnvironmentLayers(plain, JSON.parse('{"__proto__":"profile-value"}'))!;
+    expect(Object.getOwnPropertyDescriptor(merged, '__proto__')?.value).toBe('profile-value');
+  });
+
   it('namespaces environment secrets and preserves meaningful whitespace exactly', async () => {
     const { store, values } = secretStore();
     await setEnvironmentSecret(store, ' proxy-token ', '  saved-value  \n');

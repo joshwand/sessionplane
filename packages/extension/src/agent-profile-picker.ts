@@ -9,7 +9,16 @@ import * as vscode from "vscode";
 import type { AgentProvider, ProviderProfile } from "@vsagent/protocol";
 
 import type { ConfigurationReader } from "./preferences.js";
-import { resolveProfilePreferences, type ResolvedProfilePreferences } from "./profile-preferences.js";
+import {
+  mergeEnvironmentLayers,
+  resolveProfileEnvironment,
+  resolveSessionEnvironment,
+} from "./environment-settings.js";
+import {
+  profileEnvironmentSecretReferences,
+  resolveProfilePreferences,
+  type ResolvedProfilePreferences,
+} from "./profile-preferences.js";
 import {
   profileCredentialStatus,
   setProfileSecret,
@@ -22,6 +31,35 @@ const AGENT_LABELS: Readonly<Record<AgentProvider, string>> = {
   claude: "Claude Code",
   codex: "Codex CLI",
 };
+
+async function credentialStatusForProfile(
+  profile: ProviderProfile,
+  deps: Pick<PickAgentAndProfileDeps, "config" | "secrets" | "ambient">,
+  warnings: Set<string>,
+) {
+  // A stored profile key is intentional and remains the highest client-side
+  // credential source. Only when it is absent can a scoped environment layer
+  // satisfy the profile's credential variable before the ambient daemon env.
+  const storedOrAmbient = await profileCredentialStatus(deps.secrets, profile, deps.ambient);
+  if (storedOrAmbient.source === "secret") return storedOrAmbient;
+  const sessionEnvironment = await resolveSessionEnvironment(deps.config, deps.secrets);
+  const environment = await resolveProfileEnvironment(
+    profile,
+    profileEnvironmentSecretReferences(deps.config, profile.id),
+    deps.secrets,
+  );
+  if (!sessionEnvironment.ok) {
+    warnings.add(`Session environment could not be resolved: ${sessionEnvironment.error}`);
+  } else if (!environment.ok) {
+    warnings.add(`Provider profile '${profile.id}' environment could not be resolved: ${environment.error}`);
+  } else {
+    const configuredCredential = mergeEnvironmentLayers(sessionEnvironment.env, environment.env)?.[profile.credentialEnvVar];
+    if (configuredCredential !== undefined && configuredCredential !== '') {
+      return { source: "environment" as const, description: `Environment configuration ${profile.credentialEnvVar}` };
+    }
+  }
+  return storedOrAmbient;
+}
 
 /** One row of the combined agent-and-profile pick. Separator rows carry neither. */
 export interface AgentProfilePickItem extends vscode.QuickPickItem {
@@ -88,7 +126,7 @@ async function buildAgentSection(
   ];
   for (const profile of ordered) {
     const isDefault = profile.id === prefs.primaryProfile?.id;
-    const status = await profileCredentialStatus(deps.secrets, profile, deps.ambient);
+    const status = await credentialStatusForProfile(profile, deps, warnings);
     const model = isDefault ? prefs.model : profile.primaryModel;
     const parts: string[] = [];
     if (isDefault) parts.push("default");
@@ -180,7 +218,7 @@ export async function pickAgentAndProfile(
     if (picked === undefined || picked.provider === undefined) return undefined;
 
     if (picked.profile !== undefined) {
-      const status = await profileCredentialStatus(deps.secrets, picked.profile, deps.ambient);
+      const status = await credentialStatusForProfile(picked.profile, deps, warnings);
       if (status.source === "missing") {
         const value = await deps.showInputBox({
           password: true,

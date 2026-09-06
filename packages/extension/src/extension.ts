@@ -11,9 +11,19 @@ import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from '@vsagent/sessio
 import { pickAgentAndProfile, resolvePickedProfile } from './agent-profile-picker.js';
 import { ChatPanels } from './chat-panel.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
+import {
+  clearEnvironmentSecret,
+  resolveProfileEnvironment,
+  resolveSessionEnvironment,
+  setEnvironmentSecret,
+} from './environment-settings.js';
 import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-diff.js';
 import { CONFIG_SECTION, resolveSessionDefaults } from './preferences.js';
-import { resolveProfileDefinitions, resolveProfilePreferences } from './profile-preferences.js';
+import {
+  profileEnvironmentSecretReferences,
+  resolveProfileDefinitions,
+  resolveProfilePreferences,
+} from './profile-preferences.js';
 import {
   clearProfileSecret,
   profileCredentialStatus,
@@ -534,11 +544,48 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       }
     },
   });
+  /**
+   * Resolve launch-only environment overlays against the same scoped config a
+   * new session uses. Profile secret references are consumed here and never
+   * placed on ProviderProfile, globalState, or the daemon wire format.
+   */
+  const resolveLaunchEnvironment = async (
+    configuration: import('./preferences.js').ConfigurationReader,
+    profile: ProviderProfile | undefined,
+  ): Promise<{ env?: Record<string, string>; profile?: ProviderProfile }> => {
+    const sessionEnvironment = await resolveSessionEnvironment(configuration, context.secrets);
+    if (!sessionEnvironment.ok) throw new Error(sessionEnvironment.error);
+    if (profile === undefined) return sessionEnvironment.env === undefined ? {} : { env: sessionEnvironment.env };
+
+    const profileEnvironment = await resolveProfileEnvironment(
+      profile,
+      profileEnvironmentSecretReferences(configuration, profile.id),
+      context.secrets,
+    );
+    if (!profileEnvironment.ok) throw new Error(profileEnvironment.error);
+    return {
+      ...(sessionEnvironment.env === undefined ? {} : { env: sessionEnvironment.env }),
+      profile: profileEnvironment.env === undefined ? profile : { ...profile, env: profileEnvironment.env },
+    };
+  };
+
   panels = new ChatPanels(context, client, (m) => output.appendLine(m), {
-    resolve: async (sessionId) => {
+    resolve: async (sessionId, knownCwd) => {
+      // A normal panel has this from sessions.subscribe before its composer can
+      // submit. If it does not, read the daemon's catalog instead of silently
+      // resolving global/window configuration against the wrong project.
+      let cwd = knownCwd;
+      if (cwd === undefined) {
+        const sessions = await client!.call('sessions.list', {});
+        cwd = sessions.find((session) => session.sessionId === sessionId)?.project.rootPath;
+      }
+      if (cwd === undefined) {
+        throw new Error(`Could not determine the working directory for session ${sessionId}; it cannot be resumed safely.`);
+      }
+      const configuration = vscode.workspace.getConfiguration(CONFIG_SECTION, vscode.Uri.file(cwd));
       const profileId = sessionProfiles.get(sessionId);
-      if (profileId === undefined) return undefined;
-      const { profiles } = resolveProfileDefinitions(vscode.workspace.getConfiguration(CONFIG_SECTION));
+      if (profileId === undefined) return resolveLaunchEnvironment(configuration, undefined);
+      const { profiles } = resolveProfileDefinitions(configuration);
       // An invalid settings override retains its shipped preset, matching
       // create-time behavior; only an entirely absent profile blocks resume.
       const profile = profiles.find((candidate) => candidate.id === profileId);
@@ -548,9 +595,11 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         );
       }
       const credential = await resolveProfileCredential(context.secrets, profile);
+      const launch = await resolveLaunchEnvironment(configuration, profile);
       return {
-        profile,
+        ...(launch.profile === undefined ? {} : { profile: launch.profile }),
         ...(credential.secret !== undefined ? { profileSecret: credential.secret } : {}),
+        ...(launch.env === undefined ? {} : { env: launch.env }),
       };
     },
     copy: (sourceSessionId, targetSessionId) =>
@@ -573,15 +622,6 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       return;
     }
     const rpc = client;
-    const picked = await pickAgentAndProfile({
-      config: vscode.workspace.getConfiguration(CONFIG_SECTION),
-      secrets: context.secrets,
-      showQuickPick: (items, options) => vscode.window.showQuickPick(items, options),
-      showInputBox: (options) => vscode.window.showInputBox(options),
-      showWarningMessage: (message) => void vscode.window.showWarningMessage(message),
-    });
-    if (picked === undefined) return;
-    const provider = picked.provider;
     let cwd = projectPath;
     if (cwd === undefined) {
       if (pickAnotherWorkspace) {
@@ -600,20 +640,6 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     });
     if (location === null) return;
     try {
-      const params: {
-        cwd: string;
-        provider: AgentProvider;
-        worktree?: boolean;
-        model?: string;
-        permissionMode?: string;
-        profile?: ProviderProfile;
-        profileSecret?: string;
-      } = {
-        cwd: location.cwd,
-        provider,
-      };
-      if (location.worktree) params.worktree = true;
-
       // Passing the session's cwd as the resource scope lets folder-level
       // settings apply when that cwd falls inside one of the workspace
       // folders already open in this window, which is the only case VS Code
@@ -629,18 +655,38 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       // its default is omitted, which leaves the daemon deferring to the
       // provider exactly as it did before.
       const configuration = vscode.workspace.getConfiguration(CONFIG_SECTION, vscode.Uri.file(location.cwd));
+      // The cwd is known before the picker opens so a profile credential
+      // supplied by this folder's env/envSecrets is recognized there, rather
+      // than unnecessarily prompting for an API key from the window scope.
+      const picked = await pickAgentAndProfile({
+        config: configuration,
+        secrets: context.secrets,
+        showQuickPick: (items, options) => vscode.window.showQuickPick(items, options),
+        showInputBox: (options) => vscode.window.showInputBox(options),
+        showWarningMessage: (message) => void vscode.window.showWarningMessage(message),
+      });
+      if (picked === undefined) return;
+      const provider = picked.provider;
+      const params: {
+        cwd: string;
+        provider: AgentProvider;
+        worktree?: boolean;
+        model?: string;
+        permissionMode?: string;
+        profile?: ProviderProfile;
+        profileSecret?: string;
+        env?: Record<string, string>;
+      } = { cwd: location.cwd, provider };
+      if (location.worktree) params.worktree = true;
       const defaults = resolveSessionDefaults(configuration, provider);
       const profilePreferences = resolveProfilePreferences(configuration, provider);
       for (const warning of profilePreferences.warnings) {
         void vscode.window.showWarningMessage(`vsagent: ${warning}`);
       }
-      // Accepting the pick's default row (or its unprofiled row when no
-      // primary is configured) must reproduce today's behaviour exactly, and
-      // an explicitly picked non-default profile must likewise be
-      // re-resolved against the cwd-scoped profilePreferences rather than
-      // the pick's own snapshot of settings, which was taken before the
-      // session's cwd (and any folder-scoped settings) was known. See
-      // resolvePickedProfile for why.
+      // The picker was built against this same cwd-scoped configuration so
+      // env/envSecrets can satisfy a credential without a redundant key
+      // prompt. Re-resolve anyway: a settings edit between picking and launch
+      // must not send the picker's stale profile object to the daemon.
       const resolvedPick = resolvePickedProfile(picked, profilePreferences);
       if (!resolvedPick.ok) {
         void vscode.window.showErrorMessage(
@@ -651,8 +697,13 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       }
       const selectedProfile = resolvedPick.profile;
       const selectedModel = resolvedPick.model;
+      const launch = await resolveLaunchEnvironment(configuration, selectedProfile);
+      if (launch.env !== undefined) params.env = launch.env;
       if (selectedProfile !== undefined) {
-        params.profile = selectedProfile;
+        // launch.profile differs only when profile envSecrets supplied a
+        // value. That cloned profile is the one the daemon sees; references
+        // never leave this extension host.
+        params.profile = launch.profile ?? selectedProfile;
         const credential = await resolveProfileCredential(context.secrets, selectedProfile);
         if (credential.secret !== undefined) params.profileSecret = credential.secret;
       }
@@ -732,6 +783,42 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       if (profile === undefined) return;
       const status = await profileCredentialStatus(context.secrets, profile);
       void vscode.window.showInformationMessage(`vsagent: ${profile.displayName}: ${status.description}.`);
+    }),
+    vscode.commands.registerCommand('vsagent.setEnvironmentSecret', async () => {
+      const reference = await vscode.window.showInputBox({
+        ignoreFocusOut: true,
+        prompt: 'Secret reference from vsagent.envSecrets or providerProfiles.<id>.envSecrets',
+        validateInput: (candidate) => (candidate.trim() === '' ? 'Secret reference cannot be empty' : undefined),
+      });
+      if (reference === undefined) return;
+      const value = await vscode.window.showInputBox({
+        password: true,
+        ignoreFocusOut: true,
+        prompt: `Value for environment secret '${reference.trim()}'`,
+        validateInput: (candidate) => {
+          if (candidate === '') return 'Environment secret cannot be empty';
+          return candidate.includes('\0') ? 'Environment secret cannot contain a NUL character' : undefined;
+        },
+      });
+      if (value === undefined) return;
+      await setEnvironmentSecret(context.secrets, reference, value);
+      void vscode.window.showInformationMessage(`vsagent: environment secret '${reference.trim()}' stored securely in VS Code.`);
+    }),
+    vscode.commands.registerCommand('vsagent.clearEnvironmentSecret', async () => {
+      const reference = await vscode.window.showInputBox({
+        ignoreFocusOut: true,
+        prompt: 'Environment secret reference to clear',
+        validateInput: (candidate) => (candidate.trim() === '' ? 'Secret reference cannot be empty' : undefined),
+      });
+      if (reference === undefined) return;
+      const confirmed = await vscode.window.showWarningMessage(
+        `Clear environment secret '${reference.trim()}'?`,
+        { modal: true },
+        'Clear',
+      );
+      if (confirmed !== 'Clear') return;
+      await clearEnvironmentSecret(context.secrets, reference);
+      void vscode.window.showInformationMessage(`vsagent: environment secret '${reference.trim()}' cleared.`);
     }),
     vscode.commands.registerCommand('vsagent.openChat', (sessionId: string) => {
       void panels?.open(sessionId);

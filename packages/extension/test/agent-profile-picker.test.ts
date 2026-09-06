@@ -12,6 +12,7 @@ import {
   type PickAgentAndProfileDeps,
 } from "../src/agent-profile-picker.js";
 import { resolveProfilePreferences } from "../src/profile-preferences.js";
+import { environmentSecretKey } from "../src/environment-settings.js";
 
 function config(values: Record<string, unknown>): ConfigurationReader {
   return {
@@ -147,6 +148,25 @@ describe("pickAgentAndProfile", () => {
 
     expect(result?.profile?.id).toBe("anthropic");
     expect(secrets.stored.get("anthropic")).toBe("sk-typed-in");
+  });
+
+  it("does not prompt when cwd-scoped envSecrets supplies the selected profile credential", async () => {
+    const cfg = config({
+      "claude.primaryProfile": "openrouter",
+      envSecrets: { OPENROUTER_API_KEY: "project-openrouter-key" },
+    });
+    const secrets = secretStore({ [environmentSecretKey("project-openrouter-key")]: "secret-value" });
+    const d = deps({
+      config: cfg,
+      secrets,
+      choose: (items) => items.find((item) => item.provider === "claude" && item.profile?.id === "openrouter"),
+      // If the picker asks anyway, cancel it. The result below then proves the
+      // configured secret avoided the prompt rather than merely accepting it.
+      inputBoxAnswers: [undefined],
+    });
+
+    await expect(pickAgentAndProfile(d)).resolves.toMatchObject({ profile: { id: "openrouter" } });
+    expect(secrets.stored.get("openrouter")).toBeUndefined();
   });
 
   it("cancelling the missing-credential prompt returns to the pick instead of resolving", async () => {
