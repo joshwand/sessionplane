@@ -115,6 +115,33 @@ async function connect() {
 }
 
 describe('sessions.resume with a profile', () => {
+  it('passes session env through an unprofiled resume and rejects malformed env before launch', async () => {
+    const client = await connect();
+    await client.call('sessions.resume', { sessionId: SESSION, env: { VSAGENT_TEST_ENV: 'claude' } });
+    expect(lastRunner?.startedWith?.profile?.env).toMatchObject({ VSAGENT_TEST_ENV: 'claude' });
+    await lastRunner?.stop();
+    lastRunner = undefined;
+    const bad = client.call('sessions.resume', { sessionId: SESSION, env: { 'bad-name': 'secret-sentinel' } });
+    await expect(bad).rejects.toThrow(/invalid variable name/);
+    await bad.catch((error: Error) => expect(error.message).not.toContain('secret-sentinel'));
+    expect(lastRunner).toBeUndefined();
+    client.close();
+  });
+
+  it('merges session and profile env with derived Claude variables winning', async () => {
+    const client = await connect();
+    await client.call('sessions.resume', {
+      sessionId: SESSION,
+      profile: { ...OPENROUTER_PRESET, env: { ROUTE: 'profile', ANTHROPIC_BASE_URL: 'bad' } },
+      profileSecret: SECRET,
+      env: { ROUTE: 'session', SESSION_ONLY: 'yes', ANTHROPIC_BASE_URL: 'also-bad' },
+    });
+    expect(lastRunner?.startedWith?.profile?.env).toMatchObject({
+      ROUTE: 'profile', SESSION_ONLY: 'yes', ANTHROPIC_BASE_URL: 'https://openrouter.ai/api',
+    });
+    await lastRunner?.stop();
+    client.close();
+  });
   it('resumes under the profile the client supplies again', async () => {
     const client = await connect();
     await client.call('sessions.resume', {
