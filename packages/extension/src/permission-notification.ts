@@ -59,6 +59,12 @@ export interface PermissionRequestSummary {
   input: unknown;
 }
 
+/** Identifies the daemon request a notification represents. */
+export interface PermissionNotificationRequest extends PermissionRequestSummary {
+  sessionId: string;
+  requestId: string;
+}
+
 /**
  * What the toast should say and offer. Pure, so the decision is testable
  * without an extension host.
@@ -165,6 +171,44 @@ export interface PermissionNotificationDeps {
 }
 
 /**
+ * Tracks notifications presented by this extension host. A daemon broadcasts
+ * permission resolution to every VS Code window, so a choice that was queued
+ * in this window can arrive after another window has already answered it.
+ *
+ * The public VS Code notification API has no close handle: showInformationMessage
+ * returns only a Thenable for the selected item. This controller therefore
+ * makes a resolved toast inert when its Thenable completes. Callers should
+ * also avoid presenting toasts in unfocused windows, where VS Code queues them
+ * until the user returns and cannot subsequently remove them.
+ */
+export class PermissionNotificationController {
+  private readonly active = new Map<string, symbol>();
+
+  present(request: PermissionNotificationRequest, deps: PermissionNotificationDeps): void {
+    const key = permissionNotificationKey(request);
+    // The daemon should publish a request once per connection, but do not
+    // create a second toast if reconnect/replay ever delivers it twice.
+    if (this.active.has(key)) return;
+    const token = Symbol(key);
+    this.active.set(key, token);
+    void presentPermissionNotification(request, deps, () => this.active.get(key) === token)
+      .finally(() => {
+        // A dismissed toast has no daemon resolution event. Keep a newer
+        // presentation for the same key intact if one was installed first.
+        if (this.active.get(key) === token) this.active.delete(key);
+      });
+  }
+
+  resolve(request: Pick<PermissionNotificationRequest, 'sessionId' | 'requestId'>): void {
+    this.active.delete(permissionNotificationKey(request));
+  }
+}
+
+function permissionNotificationKey(request: Pick<PermissionNotificationRequest, 'sessionId' | 'requestId'>): string {
+  return `${request.sessionId}\u0000${request.requestId}`;
+}
+
+/**
  * Shows the toast for one permission request and carries out the choice.
  * Dismissing the toast does nothing: the request stays parked, so the chat
  * panel can still answer it until the runner's own timeout.
@@ -172,9 +216,13 @@ export interface PermissionNotificationDeps {
 export async function presentPermissionNotification(
   request: PermissionRequestSummary,
   deps: PermissionNotificationDeps,
+  /** False when the daemon resolved this request while its toast was waiting. */
+  isActive: () => boolean = () => true,
 ): Promise<void> {
+  if (!isActive()) return;
   const plan = planPermissionNotification(request);
   const chosen = await deps.show(plan.message, ...plan.choices.map((choice) => choice.label));
+  if (!isActive()) return;
   if (chosen === undefined) return;
   const action = plan.choices.find((choice) => choice.label === chosen)?.action;
   if (action === undefined) return;
