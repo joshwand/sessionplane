@@ -3,13 +3,14 @@ id: TASK-48
 title: >-
   This session has no running agent, so the message was not sent. Try again to
   restart it.
-type: bug
-status: Up Next
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-03 13:56'
-updated_date: '2026-09-04 06:10'
+updated_date: '2026-09-06 19:00'
 labels: []
 dependencies: []
+type: bug
 ordinal: 8000
 ---
 
@@ -19,6 +20,29 @@ ordinal: 8000
 this error should not come; retry should be automatic
 <!-- SECTION:DESCRIPTION:END -->
 
-## Acceptance Criteria
-<!-- AC:BEGIN -->
-<!-- AC:END -->
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Locate the webview-to-daemon message-send path and its lifecycle/error handling.
+2. Add one bounded automatic restart/retry only for the known no-running-agent condition, preserving no-double-send and live-driver safety.
+3. Add a regression test, run focused verification, record checkpoint, and commit the worktree branch.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a07812-63a6-7af0-9697-6335a841bf8c; /root/task48] Implemented a single NotAttached-only recovery in ChatPanels.send(): discard the stale resumed marker, resume once, then resend the same text/attachments. Any retry failure is surfaced without another send. Verified `pnpm --filter @vsagent/protocol build`, `pnpm --filter vsagent exec vitest run test/chat-panel-send-failure.test.ts` (5 passed), and `pnpm --filter vsagent build`.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @codex
+created: 2026-09-06 18:56
+---
+executor: codex
+session: 01a07812-63a6-7af0-9697-6335a841bf8c
+agent: /root/task48
+starting: Trace the no-running-agent send path and add a safe automatic restart/retry with regression coverage.
+---
+<!-- COMMENTS:END -->
