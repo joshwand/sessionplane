@@ -27,6 +27,12 @@ describe('resolveProfile with no profile', () => {
     }
   });
 
+  it('applies session environment without changing the no-map launch path', () => {
+    const resolved = resolveProfile({ harness: 'claude', env: { HTTP_PROXY: 'http://proxy' } });
+    expect(resolved.env).toEqual({ HTTP_PROXY: 'http://proxy' });
+    expect(launchEnv(resolved, { PATH: '/usr/bin' })).toEqual({ PATH: '/usr/bin', HTTP_PROXY: 'http://proxy' });
+  });
+
   it('leaves the child environment untouched rather than replacing it with a copy', () => {
     // The Agent SDK's Options.env replaces the child environment wholesale, so
     // undefined (leave the option unset) is the only way to inherit PATH.
@@ -53,6 +59,26 @@ describe('credential resolution', () => {
       value: undefined,
       source: 'missing',
     });
+  });
+});
+
+describe('profile environment precedence', () => {
+  it('merges ambient, session, profile, then derived variables', () => {
+    const profile = { ...OPENROUTER_PRESET, env: { ROUTING: 'profile', OPENROUTER_API_KEY: 'profile-key' } };
+    const resolved = resolveProfile({
+      harness: 'codex',
+      profile,
+      env: { ROUTING: 'session', SESSION_ONLY: 'yes', OPENROUTER_API_KEY: 'session-key' },
+      ambient: { ROUTING: 'ambient', OPENROUTER_API_KEY: 'ambient-key' },
+      secret: SECRET,
+    });
+    expect(resolved.env).toMatchObject({ ROUTING: 'profile', SESSION_ONLY: 'yes', OPENROUTER_API_KEY: SECRET });
+  });
+
+  it('uses merged session/profile environment for credential fallback', () => {
+    const profile = { ...OPENROUTER_PRESET, env: { OPENROUTER_API_KEY: 'profile-key' } };
+    expect(resolveProfile({ harness: 'codex', profile, env: { OPENROUTER_API_KEY: 'session-key' }, ambient: {} }).env)
+      .toMatchObject({ OPENROUTER_API_KEY: 'profile-key' });
   });
 });
 

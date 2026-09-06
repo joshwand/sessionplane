@@ -3,11 +3,11 @@ id: TASK-44
 title: >-
   Let a user specify environment variables for sessions, in config and per
   provider profile
-status: Up Next
+status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-31 00:02'
-updated_date: '2026-09-06 18:58'
+updated_date: '2026-09-06 19:07'
 labels: []
 dependencies: []
 type: feature
@@ -47,7 +47,15 @@ Related: TASK-31 and its subtasks own the profile mechanism this extends.
 2. Implement protocol/daemon environment composition and validation, preserving unconfigured launch behavior and fallback launches.
 3. Add cwd-scoped extension configuration and secret resolution for create/resume, profile env parsing, secure secret management, and README examples.
 4. Verify targeted regressions, adversarial review, full build and test suite; merge implementation branches.
+
+Frontend increment 1 (/root/task48): resource-scoped vsagent.env/envSecrets maps, provider env/envSecrets parsing and secure resolution helpers, schema and focused tests. Frontend increment 2: create/resume cwd-scoped wiring, set/clear environment secret commands, README and integration tests.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a07814-98e6-7b13-b78e-fce023e364f6] Backend increment: added protocol env maps and ProviderProfile.env; daemon composes ambient < session env < profile env < derived endpoint/credential/subagent variables, including credential fallback lookup. Unprofiled sessions retain the exact undefined launch-env path when no map exists; maps work without a profile when supplied. Create/resume reject malformed env maps before runner/worktree side effects (without echoing values); fallback entries retain session env only in memory and apply it on quota reattach. Verified protocol build, provider-profile tests (24 passed), daemon build.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
@@ -57,5 +65,15 @@ created: 2026-09-06 18:58
 executor: codex
 session: 01a07812-63a6-7af0-9697-6335a841bf8c
 starting: inspect environment configuration and prepare precedence/secret/lifecycle decisions while other Up Next items implement.
+---
+
+author: @codex
+created: 2026-09-06 19:04
+---
+executor: codex
+parent session: 01a07812-63a6-7af0-9697-6335a841bf8c
+agent: /root/task53
+agent thread: 01a07814-98e6-7b13-b78e-fce023e364f6
+starting: backend-only protocol and daemon environment composition, validation, credential fallback, and quota-fallback propagation.
 ---
 <!-- COMMENTS:END -->
