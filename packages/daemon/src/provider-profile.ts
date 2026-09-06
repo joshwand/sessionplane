@@ -49,6 +49,8 @@ export interface ResolveProfileInput {
   primaryModel?: string;
   /** Overrides the profile's own subagent designation. */
   subagentModel?: string;
+  /** Session-level variables, already resolved by the client. */
+  env?: Record<string, string>;
 }
 
 export interface ResolvedProfile {
@@ -104,14 +106,18 @@ export function resolveCredential(
  */
 export function resolveProfile(input: ResolveProfileInput): ResolvedProfile {
   const { harness, profile } = input;
-  if (profile === undefined) return UNCONFIGURED;
+  const userEnv = { ...(input.env ?? {}), ...(profile?.env ?? {}) };
+  if (profile === undefined) {
+    if (Object.keys(userEnv).length === 0) return UNCONFIGURED;
+    return { ...UNCONFIGURED, env: userEnv };
+  }
 
-  const credential = resolveCredential(profile, input.secret, input.ambient ?? process.env);
+  const credential = resolveCredential(profile, input.secret, { ...(input.ambient ?? process.env), ...userEnv });
   const primaryModel = input.primaryModel ?? profile.primaryModel;
   const subagentModel = input.subagentModel ?? profile.subagentModel;
   const baseUrl = baseUrlFor(profile, harness);
 
-  const env: Record<string, string> = {};
+  const env: Record<string, string> = { ...userEnv };
   const configOverrides: string[] = [];
 
   if (harness === 'claude') {

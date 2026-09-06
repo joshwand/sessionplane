@@ -88,6 +88,8 @@ export function classifyProviderError(
 export interface ProfileFallbackEntry {
   profile: ProviderProfile;
   secret?: string;
+  /** Session-level map retained only while this runner/fallback chain lives. */
+  env?: Record<string, string>;
 }
 
 /** The chain entry a quota failure should move to, and the models it runs. */

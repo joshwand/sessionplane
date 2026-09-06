@@ -56,6 +56,8 @@ export interface ProviderProfile {
    * working.
    */
   credentialEnvVar: string;
+  /** Extra child-process variables required by this endpoint. */
+  env?: Record<string, string>;
   /**
    * Which variable the Claude harness should receive the credential in.
    * Anthropic's own API takes ANTHROPIC_API_KEY, which it sends as the
@@ -135,6 +137,7 @@ export function validateProfile(profile: ProviderProfile): string[] {
   if (profile.credentialEnvVar.trim() === '') {
     problems.push(`Profile '${profile.id}' names no credential environment variable.`);
   }
+  problems.push(...validateEnvironment(profile.env, `Profile '${profile.id}' environment`));
   if (profile.catalog.length === 0) {
     problems.push(`Profile '${profile.id}' has an empty model catalog.`);
   }
@@ -157,6 +160,19 @@ export function validateProfile(profile: ProviderProfile): string[] {
     problems.push(
       `Profile '${profile.id}' designates subagent model '${profile.subagentModel}', which is not in its catalog.`,
     );
+  }
+  return problems;
+}
+
+/** Validate a wire environment map without ever including a value in an error. */
+export function validateEnvironment(env: unknown, label = 'Environment'): string[] {
+  if (env === undefined) return [];
+  if (env === null || Array.isArray(env) || typeof env !== 'object') return [`${label} must be an object.`];
+  const problems: string[] = [];
+  for (const [name, value] of Object.entries(env as Record<string, unknown>)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) problems.push(`${label} has invalid variable name '${name}'.`);
+    if (typeof value !== 'string') problems.push(`${label} variable '${name}' must have a string value.`);
+    else if (value.includes('\0')) problems.push(`${label} variable '${name}' contains a NUL character.`);
   }
   return problems;
 }

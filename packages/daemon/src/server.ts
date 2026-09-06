@@ -31,7 +31,8 @@ import {
 import { forkSession } from '@anthropic-ai/claude-agent-sdk';
 import { WebSocket, WebSocketServer } from 'ws';
 
-import type {
+import {
+  validateEnvironment,
   ChatItem,
   DaemonStatus,
   EventMap,
@@ -1986,8 +1987,12 @@ export class DaemonServer {
     profile: RpcRequestMap['sessions.create']['params']['profile'],
     profileSecret: string | undefined,
     model?: string,
+    env?: Record<string, string>,
   ): ResolvedProfile | undefined {
-    if (profile === undefined) return undefined;
+    if (profile === undefined && env === undefined) return undefined;
+    if (profile === undefined) {
+      return env === undefined ? undefined : resolveProfile({ harness: provider, env });
+    }
     const problems = validateProfile(profile);
     if (!profile.harnesses.includes(provider)) {
       problems.push(`Profile '${profile.id}' does not serve the '${provider}' harness.`);
@@ -2000,6 +2005,7 @@ export class DaemonServer {
       profile,
       ...(profileSecret !== undefined ? { secret: profileSecret } : {}),
       ...(model !== undefined ? { primaryModel: model } : {}),
+      ...(env !== undefined ? { env } : {}),
     });
     log(
       'info',
@@ -2025,12 +2031,13 @@ export class DaemonServer {
     profile: ProviderProfile | undefined,
     profileSecret: string | undefined,
     profileFallbacks: ProfileFallbackParam[] | undefined,
+    env?: Record<string, string>,
   ): ProfileFallbackEntry[] | undefined {
     if (profile === undefined || profileFallbacks === undefined || profileFallbacks.length === 0) {
       return undefined;
     }
     const entries: ProfileFallbackEntry[] = [
-      { profile, ...(profileSecret !== undefined ? { secret: profileSecret } : {}) },
+      { profile, ...(profileSecret !== undefined ? { secret: profileSecret } : {}), ...(env !== undefined ? { env } : {}) },
     ];
     for (const fallback of profileFallbacks) {
       const problems = validateProfile(fallback.profile);
@@ -2043,6 +2050,7 @@ export class DaemonServer {
       entries.push({
         profile: fallback.profile,
         ...(fallback.profileSecret !== undefined ? { secret: fallback.profileSecret } : {}),
+        ...(env !== undefined ? { env } : {}),
       });
     }
     return entries;
@@ -2160,10 +2168,12 @@ export class DaemonServer {
     sessionId: string,
     params?: Pick<
       RpcRequestMap['sessions.resume']['params'],
-      'profile' | 'profileSecret' | 'profileFallbacks'
+      'profile' | 'profileSecret' | 'profileFallbacks' | 'env'
     >,
   ): Promise<{ ok: true }> {
     if (this.runners.has(sessionId)) return { ok: true };
+    const envProblems = validateEnvironment(params?.env, 'Session environment');
+    if (envProblems.length > 0) throw new RpcError(RpcErrorCodes.InvalidParams, envProblems.join(' '));
     const session = await this.findSessionAnywhere(sessionId);
     if (session === undefined) {
       throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
@@ -2202,6 +2212,8 @@ export class DaemonServer {
       provider,
       params?.profile,
       params?.profileSecret,
+      undefined,
+      params?.env,
     );
     if (resolvedProfile !== undefined) start.profile = resolvedProfile;
     // Validated up front, alongside the primary profile, and installed before
@@ -2212,6 +2224,7 @@ export class DaemonServer {
       params?.profile,
       params?.profileSecret,
       params?.profileFallbacks,
+      params?.env,
     );
     this.applyProfileChain(sessionId, chain);
     await this.attach(sessionId, start, provider);
@@ -2271,6 +2284,8 @@ export class DaemonServer {
     }
     // Before any worktree gets created, so a bad mode costs nothing.
     if (params.permissionMode !== undefined) assertSupportedPermissionMode(params.permissionMode);
+    const envProblems = validateEnvironment(params.env, 'Session environment');
+    if (envProblems.length > 0) throw new RpcError(RpcErrorCodes.InvalidParams, envProblems.join(' '));
     // Resolve the profile up front for the same reason: a malformed profile
     // costs nothing, and the secret is reduced to launch settings here and
     // never stored. The summary logs variable names only, never values.
@@ -2279,12 +2294,14 @@ export class DaemonServer {
       params.profile,
       params.profileSecret,
       params.model,
+      params.env,
     );
     const fallbackChain = this.validateFallbackChain(
       provider,
       params.profile,
       params.profileSecret,
       params.profileFallbacks,
+      params.env,
     );
     let cwdIsDir = false;
     try {
@@ -3116,6 +3133,7 @@ export class DaemonServer {
         harness: provider,
         profile: selection.entry.profile,
         ...(selection.entry.secret !== undefined ? { secret: selection.entry.secret } : {}),
+        ...(selection.entry.env !== undefined ? { env: selection.entry.env } : {}),
         primaryModel: selection.primaryModel,
         subagentModel: selection.subagentModel,
       });
