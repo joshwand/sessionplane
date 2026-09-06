@@ -3,13 +3,14 @@ id: TASK-44
 title: >-
   Let a user specify environment variables for sessions, in config and per
   provider profile
-type: feature
 status: Up Next
-assignee: []
+assignee:
+  - '@codex'
 created_date: '2026-08-31 00:02'
-updated_date: '2026-09-04 06:11'
+updated_date: '2026-09-06 18:58'
 labels: []
 dependencies: []
+type: feature
 ordinal: 10000
 ---
 
@@ -38,3 +39,23 @@ Related: TASK-31 and its subtasks own the profile mechanism this extends.
 - [ ] #6 No credential material is required to sit in plaintext settings to use the feature
 - [ ] #7 README documents both mechanisms alongside the provider profile section
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Confirm proposed behavior: ambient < cwd-scoped session env < provider env < derived profile variables; SecretStorage references; apply on next runner start.
+2. Implement protocol/daemon environment composition and validation, preserving unconfigured launch behavior and fallback launches.
+3. Add cwd-scoped extension configuration and secret resolution for create/resume, profile env parsing, secure secret management, and README examples.
+4. Verify targeted regressions, adversarial review, full build and test suite; merge implementation branches.
+<!-- SECTION:PLAN:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-06 18:58
+---
+executor: codex
+session: 01a07812-63a6-7af0-9697-6335a841bf8c
+starting: inspect environment configuration and prepare precedence/secret/lifecycle decisions while other Up Next items implement.
+---
+<!-- COMMENTS:END -->
