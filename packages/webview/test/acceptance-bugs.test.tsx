@@ -43,7 +43,7 @@ it('renders hydrated Codex child content, stats, follow, and styled navigation',
     items: [{ kind: 'assistant-text', id: 'answer', text: 'Inline child answer' }],
   };
   const view = render(<SessionProvider value="codex"><DelegationProvider value={{
-    tasks: [{ taskId: 'child', kind: 'subagent', label: 'Inspect cards', state: 'running' }], transcripts: {}, requestTranscript: vi.fn(), stopTask: vi.fn(),
+    tasks: [], transcripts: {}, requestTranscript: vi.fn(), stopTask: vi.fn(),
   }}><ChatItemView item={item} /></DelegationProvider></SessionProvider>);
   expect(view.getByText('Inline child answer')).toBeDefined();
   expect(view.getByText('1 step')).toBeDefined();

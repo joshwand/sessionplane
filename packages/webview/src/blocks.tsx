@@ -633,7 +633,10 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   const stats = delegationStats(item, task, fromFetch?.summary);
   const summary = fromFetch?.summary ?? item.summary ?? summarizeItems(item.items);
   const lead = item.description.length > 0 ? item.description : item.agentType;
-  const running = task?.state === 'running';
+  // Codex child threads can be observed through the shared feed without a
+  // parent runner task row. Its item lifecycle is therefore the authority for
+  // Codex; Claude retains the task-row rule for sidecar-backed lanes.
+  const running = codex ? item.status === 'pending' : task?.state === 'running';
   // Two ways a lane is still working. A task row saying so is the reliable
   // one, and since B17 (chip liveness) an observed session's growing sidecar
   // gets such a row too. Failing that, the Agent call's own tool_result has

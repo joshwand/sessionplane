@@ -308,4 +308,70 @@ describe('CodexFeed', () => {
       expect.objectContaining({ id: 'answer', text: 'I found the relevant code. Live. Still streaming. Next turn.' }),
     ]) });
   });
+
+  it('keeps a completed cold activity completed when its child has no runtime lifecycle event', async () => {
+    let notify!: (notification: CodexNotification) => void;
+    const transport = { async connect() {}, close() {}, async request(method: string, params: Record<string, unknown>) {
+      if (method === 'thread/items/list' && params['threadId'] === 'parent') return thread([{ type: 'subAgentActivity', id: 'activity', agentThreadId: 'child', agentPath: '/root/task', kind: 'completed' }]);
+      if (method === 'thread/items/list') return thread([{ type: 'agentMessage', id: 'answer', text: 'done' }]);
+      return { thread: { id: 'child' } };
+    } };
+    const feed = new CodexFeed('parent', { transportFactory: handler => { notify = handler; return transport as unknown as CodexAppServerTransport; } });
+    await feed.start();
+    const replaced: ChatItem[] = [];
+    feed.subscribe({ onAppend() {}, onReplace: item => replaced.push(item) });
+    await tick(); await tick();
+    expect(replaced.at(-1)).toMatchObject({ id: 'activity', status: 'ok' });
+    expect(notify).toBeTypeOf('function');
+  });
+
+  it('keeps only the concurrently changed child item over a delayed hydration snapshot', async () => {
+    let notify!: (notification: CodexNotification) => void;
+    let resolveChild!: (value: unknown) => void;
+    const transport = { async connect() {}, close() {}, request(method: string, params: Record<string, unknown>) {
+      if (method === 'thread/items/list' && params['threadId'] === 'parent') return Promise.resolve(thread([{ type: 'subAgentActivity', id: 'activity', agentThreadId: 'child', agentPath: '/root/task', kind: 'started' }]));
+      if (method === 'thread/items/list') return new Promise(resolve => { resolveChild = resolve; });
+      return Promise.resolve({ thread: { id: 'child' } });
+    } };
+    const feed = new CodexFeed('parent', { transportFactory: handler => { notify = handler; return transport as unknown as CodexAppServerTransport; } });
+    await feed.start();
+    const replaced: ChatItem[] = [];
+    feed.subscribe({ onAppend() {}, onReplace: item => replaced.push(item) });
+    notify({ method: 'item/agentMessage/delta', params: { threadId: 'child', itemId: 'b', delta: 'live' } });
+    resolveChild({ data: [{ item: { type: 'agentMessage', id: 'b', text: 'stale' } }, { item: { type: 'commandExecution', id: 'a', command: 'x', status: 'completed' } }] });
+    await tick(); await tick();
+    notify({ method: 'item/agentMessage/delta', params: { threadId: 'child', itemId: 'b', delta: ' again' } });
+    expect(replaced.at(-1)).toMatchObject({ items: expect.arrayContaining([
+      expect.objectContaining({ id: 'a', status: 'ok' }), expect.objectContaining({ id: 'b', text: 'live again' }),
+    ]) });
+  });
+
+  it('publishes a later child replacement for a hydrated backward-page card', async () => {
+    let notify!: (notification: CodexNotification) => void;
+    const transport = { async connect() {}, close() {}, async request(method: string, params: Record<string, unknown>) {
+      if (method === 'thread/items/list' && params['threadId'] === 'parent' && params['cursor'] === undefined) return thread([]);
+      if (method === 'thread/items/list' && params['threadId'] === 'parent') return thread([{ type: 'subAgentActivity', id: 'old-activity', agentThreadId: 'child', agentPath: '/root/task', kind: 'started' }]);
+      if (method === 'thread/items/list') return thread([{ type: 'agentMessage', id: 'answer', text: 'first' }]);
+      return { thread: { id: 'child' } };
+    } };
+    const feed = new CodexFeed('parent', { transportFactory: handler => { notify = handler; return transport as unknown as CodexAppServerTransport; } });
+    await feed.start();
+    const replaced: ChatItem[] = [];
+    feed.subscribe({ onAppend() {}, onReplace: item => replaced.push(item) });
+    await feed.loadEarlier('older');
+    notify({ method: 'item/agentMessage/delta', params: { threadId: 'child', itemId: 'answer', delta: ' later' } });
+    expect(replaced.at(-1)).toMatchObject({ id: 'old-activity', items: expect.arrayContaining([expect.objectContaining({ text: 'first later' })]) });
+  });
+
+  it('settles queued child-page waiters when disposed', async () => {
+    const transport = { async connect() {}, close() {}, request(method: string, params: Record<string, unknown>) {
+      if (method === 'thread/items/list' && params['threadId'] === 'parent') return Promise.resolve(thread([]));
+      return new Promise<unknown>(() => {});
+    } };
+    const feed = new CodexFeed('parent', { transportFactory: () => transport as unknown as CodexAppServerTransport });
+    await feed.start();
+    const pending = feed.hydrateNested([{ kind: 'subagent', id: 'activity', agentId: 'child', agentType: 'Codex', description: 'task', status: 'pending', items: [] }]);
+    feed.dispose();
+    await expect(pending).resolves.toEqual(expect.any(Array));
+  });
 });

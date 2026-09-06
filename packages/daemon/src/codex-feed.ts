@@ -45,7 +45,8 @@ interface ChildThread {
   hydrated: boolean;
   hydrating: boolean;
   refreshQueued: boolean;
-  terminalStatus?: 'ok' | 'error' | undefined;
+  /** Absent for cold history, whose recorded status must be preserved. */
+  runtimeStatus?: 'pending' | 'ok' | 'error' | undefined;
   waiters: Array<() => void>;
 }
 
@@ -368,7 +369,7 @@ export class CodexFeed {
     if (child === undefined || child.hydrated || this.transport === undefined || this.disposed) return Promise.resolve();
     return new Promise(resolve => {
       child.waiters.push(resolve);
-      this.queueChildHydration(threadId);
+      if (!child.hydrating) this.queueChildHydration(threadId);
     });
   }
 
@@ -416,7 +417,6 @@ export class CodexFeed {
     const transport = this.transport;
     const child = this.children.get(threadId);
     if (transport === undefined || child === undefined || this.disposed) return;
-    const revision = child.revision;
     const rawVersions = new Map(child.rawVersions);
     const rawPage = new Map<string, Record<string, unknown>>();
     const page = await loadCodexPage(async (method, params) => {
@@ -501,12 +501,12 @@ export class CodexFeed {
       return;
     }
     if (method === 'turn/started') {
-      delete child.terminalStatus;
+      child.runtimeStatus = 'pending';
       this.publishChild(threadId);
       return;
     }
     if (method === 'turn/completed') {
-      child.terminalStatus = object(params['turn'])['status'] === 'completed' ? 'ok' : 'error';
+      child.runtimeStatus = object(params['turn'])['status'] === 'completed' ? 'ok' : 'error';
       this.publishChild(threadId);
       this.queueChildHydration(threadId);
     }
@@ -545,7 +545,7 @@ export class CodexFeed {
         ...(child.name === undefined ? {} : { description: child.name }),
         ...(child.agentType === undefined ? {} : { agentType: child.agentType }),
         ...(child.model === undefined ? {} : { model: child.model }),
-        ...(child.terminalStatus !== undefined ? { status: child.terminalStatus } : previous.status === 'ok' ? { status: 'pending' } : {}),
+        ...(child.runtimeStatus === undefined ? {} : { status: child.runtimeStatus }),
         items: visible,
         summary,
       };
@@ -577,7 +577,7 @@ export class CodexFeed {
       ...(child.name === undefined ? {} : { description: child.name }),
       ...(child.agentType === undefined ? {} : { agentType: child.agentType }),
       ...(child.model === undefined ? {} : { model: child.model }),
-      ...(child.terminalStatus !== undefined ? { status: child.terminalStatus } : item.status === 'ok' ? { status: 'pending' } : {}),
+      ...(child.runtimeStatus === undefined ? {} : { status: child.runtimeStatus }),
       items,
       summary: summarizeChain(child.items, { startedAt: child.startedAt }),
     };
