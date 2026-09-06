@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ConfigurationReader } from "../src/preferences.js";
 import {
+  profileEnvironmentSecretReferences,
   resolveProfileDefinitions,
   resolveProfilePreferences,
   type ResolvedProfilePreferences,
@@ -59,6 +60,14 @@ describe("resolveProfilePreferences", () => {
     );
   });
 
+  it("merges a shipped profile's plain environment override", () => {
+    const result = resolve({
+      "claude.primaryProfile": "openrouter",
+      providerProfiles: { openrouter: { env: { OPENROUTER_SITE_URL: "https://app.example" } } },
+    });
+    expect(result.primaryProfile?.env).toEqual({ OPENROUTER_SITE_URL: "https://app.example" });
+  });
+
   it("accepts a complete custom profile", () => {
     const result = resolve(
       {
@@ -79,6 +88,27 @@ describe("resolveProfilePreferences", () => {
     );
     expect(result.primaryProfile?.displayName).toBe("Gateway");
     expect(result.warnings).toEqual([]);
+  });
+
+  it("parses custom profile env while retaining only its secret references in settings", () => {
+    const values = {
+      providerProfiles: {
+        gateway: {
+          displayName: "Gateway",
+          baseUrl: "https://gateway.example/v1",
+          harnesses: ["codex"],
+          credentialEnvVar: "GATEWAY_KEY",
+          catalog: [{ id: "vendor/model", canonical: "model" }],
+          primaryModel: "vendor/model",
+          subagentModel: "vendor/model",
+          env: { REGION: "us-east-1" },
+          envSecrets: { GATEWAY_TOKEN: "gateway-token" },
+        },
+      },
+    };
+    const result = resolve(values, "codex");
+    expect(result.profiles.find((profile) => profile.id === "gateway")?.env).toEqual({ REGION: "us-east-1" });
+    expect(profileEnvironmentSecretReferences(config(values), "gateway")).toEqual({ GATEWAY_TOKEN: "gateway-token" });
   });
 
   it("rejects invalid designations and falls back to the shipped preset", () => {

@@ -429,9 +429,41 @@
               },
               "subagentModel": {
                 "type": "string"
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "markdownDescription": "Plain environment values applied when this profile launches. Secret values belong in `envSecrets`, not here."
+              },
+              "envSecrets": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "markdownDescription": "Environment variable to VS Code SecretStorage reference map. References, never secret values, are stored in settings."
               }
             }
           }
+        },
+        "vsagent.env": {
+          "type": "object",
+          "default": {},
+          "scope": "resource",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "markdownDescription": "Plain environment variables for newly started sessions. Folder values apply only when the session directory is inside an open workspace folder. Use `vsagent.envSecrets` for credentials."
+        },
+        "vsagent.envSecrets": {
+          "type": "object",
+          "default": {},
+          "scope": "resource",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "markdownDescription": "Environment variable to VS Code SecretStorage reference map for newly started sessions. Put references here, never secret values."
         },
         "vsagent.defaultPermissionMode": {
           "type": "string",
