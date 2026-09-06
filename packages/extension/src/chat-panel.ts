@@ -6,7 +6,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 
 import * as vscode from 'vscode';
 
-import type { Attachment, ChainSummary, ChatItem, ProviderProfile, Session } from '@vsagent/protocol';
+import type { Attachment, ChainSummary, ChatItem, ProviderProfile, RpcRequestMap, Session } from '@vsagent/protocol';
 import { FILE_SEARCH_LIMIT, RpcErrorCodes } from '@vsagent/protocol';
 
 import { DaemonRpcError, type DaemonClient } from './daemon-client.js';
@@ -796,20 +796,18 @@ export class ChatPanels {
     text: string,
     attachments?: readonly Attachment[],
   ): Promise<void> {
-    try {
-      await this.ensureResumed(sessionId);
-      const params: {
-        sessionId: string;
-        text: string;
-        attachments?: Attachment[];
-      } = {
-        sessionId,
-        text,
-      };
-      if (attachments !== undefined && attachments.length > 0) {
-        params.attachments = [...attachments];
-      }
-      const result = await this.client.call('sessions.send', params);
+    const params: {
+      sessionId: string;
+      text: string;
+      attachments?: Attachment[];
+    } = {
+      sessionId,
+      text,
+    };
+    if (attachments !== undefined && attachments.length > 0) {
+      params.attachments = [...attachments];
+    }
+    const postAttachedTokens = (result: RpcRequestMap['sessions.send']['result']): void => {
       if (result.attachedTokens !== undefined) {
         void panel.webview.postMessage({
           type: 'attachedTokens',
@@ -817,12 +815,39 @@ export class ChatPanels {
           partial: result.attachedTokens.partial,
         });
       }
-    } catch (error) {
+    };
+    try {
+      await this.ensureResumed(sessionId);
+      const result = await this.client.call('sessions.send', params);
+      postAttachedTokens(result);
+      return;
+    } catch (firstError) {
+      // NotAttached is the daemon's guarantee that this turn never reached a
+      // runner. It can happen after the panel remembered a now-dead runner.
+      // Resume once and retry only this known-unsent case: other failures may
+      // be ambiguous and must never risk sending a second turn.
+      if (firstError instanceof DaemonRpcError && firstError.code === RpcErrorCodes.NotAttached) {
+        this.resumed.delete(sessionId);
+        try {
+          await this.ensureResumed(sessionId);
+          const result = await this.client.call('sessions.send', params);
+          postAttachedTokens(result);
+          return;
+        } catch (retryError) {
+          this.resumed.delete(sessionId);
+          this.log(`send retry failed for ${sessionId}: ${String(retryError)}`);
+          void panel.webview.postMessage({
+            type: 'sendFailed',
+            message: sendFailureMessage(retryError),
+          });
+          return;
+        }
+      }
       this.resumed.delete(sessionId);
-      this.log(`send failed for ${sessionId}: ${String(error)}`);
+      this.log(`send failed for ${sessionId}: ${String(firstError)}`);
       void panel.webview.postMessage({
         type: 'sendFailed',
-        message: sendFailureMessage(error),
+        message: sendFailureMessage(firstError),
       });
     }
   }

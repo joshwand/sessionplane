@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { RpcErrorCodes } from '@vsagent/protocol';
+import { RpcErrorCodes, type Attachment } from '@vsagent/protocol';
 
 import { ChatPanels } from '../src/chat-panel.js';
 import { DaemonRpcError } from '../src/daemon-client.js';
@@ -17,10 +17,10 @@ interface Harness {
   panel: unknown;
 }
 
-function harness(answer: (method: string) => unknown): Harness {
+function harness(answer: (method: string, params: unknown) => unknown): Harness {
   const posted: Record<string, unknown>[] = [];
   const client = {
-    call: async (method: string): Promise<unknown> => answer(method),
+    call: async (method: string, params: unknown): Promise<unknown> => answer(method, params),
   };
   const panel = {
     webview: { postMessage: (message: Record<string, unknown>) => posted.push(message) },
@@ -30,12 +30,22 @@ function harness(answer: (method: string) => unknown): Harness {
 }
 
 /** send is private; the message router is its only caller. */
-function send(panels: ChatPanels, panel: unknown, text: string): Promise<void> {
+function send(
+  panels: ChatPanels,
+  panel: unknown,
+  text: string,
+  attachments?: readonly Attachment[],
+): Promise<void> {
   return (
     panels as unknown as {
-      send: (sessionId: string, panel: unknown, text: string) => Promise<void>;
+      send: (
+        sessionId: string,
+        panel: unknown,
+        text: string,
+        attachments?: readonly Attachment[],
+      ) => Promise<void>;
     }
-  ).send('s1', panel, text);
+  ).send('s1', panel, text, attachments);
 }
 
 function failure(posted: Record<string, unknown>[]): { type: string; message: string } {
@@ -56,15 +66,58 @@ describe('what the panel tells the webview when a send does not land', () => {
     expect(failure(posted).message).toBe('That message was not sent. attachment 1: unreadable');
   });
 
-  it('reports a session whose runner is gone', async () => {
-    const { panels, posted, panel } = harness((method) => {
+  it('restarts a session whose remembered runner is gone and retries its unsent turn once', async () => {
+    let sends = 0;
+    const calls: string[] = [];
+    const sentParams: unknown[] = [];
+    const { panels, posted, panel } = harness((method, params) => {
+      calls.push(method);
       if (method === 'sessions.send') {
-        throw new DaemonRpcError(RpcErrorCodes.NotAttached, 'no runner');
+        sentParams.push(params);
+        sends += 1;
+        if (sends === 1) throw new DaemonRpcError(RpcErrorCodes.NotAttached, 'no runner');
       }
       return { ok: true };
     });
+    const attachment: Attachment = { kind: 'text', text: 'attached source', name: 'source.txt' };
+    await send(panels, panel, 'keep me', [attachment]);
+    expect(calls).toEqual(['sessions.resume', 'sessions.send', 'sessions.resume', 'sessions.send']);
+    expect(sentParams).toEqual([
+      { sessionId: 's1', text: 'keep me', attachments: [attachment] },
+      { sessionId: 's1', text: 'keep me', attachments: [attachment] },
+    ]);
+    expect(posted).not.toContainEqual(expect.objectContaining({ type: 'sendFailed' }));
+  });
+
+  it('stops after one retry when the restarted session has no runner either', async () => {
+    const calls: string[] = [];
+    const { panels, posted, panel } = harness((method) => {
+      calls.push(method);
+      if (method === 'sessions.send') throw new DaemonRpcError(RpcErrorCodes.NotAttached, 'no runner');
+      return { ok: true };
+    });
     await send(panels, panel, 'keep me');
+    expect(calls).toEqual(['sessions.resume', 'sessions.send', 'sessions.resume', 'sessions.send']);
     expect(failure(posted).message).toContain('no running agent');
+  });
+
+  it('does not send when the restart finds an external live driver', async () => {
+    let resumes = 0;
+    const calls: string[] = [];
+    const { panels, posted, panel } = harness((method) => {
+      calls.push(method);
+      if (method === 'sessions.resume') {
+        resumes += 1;
+        if (resumes === 2) {
+          throw new DaemonRpcError(RpcErrorCodes.SessionBusyElsewhere, 'busy in another process');
+        }
+      }
+      if (method === 'sessions.send') throw new DaemonRpcError(RpcErrorCodes.NotAttached, 'no runner');
+      return { ok: true };
+    });
+    await send(panels, panel, 'keep me');
+    expect(calls).toEqual(['sessions.resume', 'sessions.send', 'sessions.resume']);
+    expect(failure(posted).message).toContain('busy in another process');
   });
 
   it('reports a daemon that is not there, which fails before the send is even tried', async () => {
