@@ -92,6 +92,7 @@ export const workspace = {
     Promise.resolve([] as { fsPath: string }[]),
   openTextDocument: () => Promise.resolve(undefined),
   workspaceFolders: undefined as unknown,
+  getWorkspaceFolder: (_uri: unknown) => undefined as unknown,
   /**
    * Calls made to the configuration object's `update`, across every section
    * and scope `getConfiguration` has handed out. A test asserting that a
