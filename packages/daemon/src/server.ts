@@ -1629,8 +1629,12 @@ export class DaemonServer {
     // never advertises an earlier cursor, so clients should not reach this.
     if (session.provider === 'codex') {
       try {
-        const page = await loadCodexPage((method, p) => this.requestCodex(method, p), params.sessionId, params.cursor, params.lines);
-        return {items: page.items, ...(page.earlierCursor === undefined ? {} : {earlier: {cursor: page.earlierCursor}})};
+        const feed = this.feeds.get(params.sessionId);
+        const page = feed instanceof CodexFeed
+          ? await feed.loadEarlier(params.cursor, params.lines)
+          : await loadCodexPage((method, p) => this.requestCodex(method, p), params.sessionId, params.cursor, params.lines);
+        const items = page.items;
+        return {items, ...(page.earlierCursor === undefined ? {} : {earlier: {cursor: page.earlierCursor}})};
       }
       catch (error) { if (error instanceof Error && error.message.startsWith('lines must')) throw new RpcError(RpcErrorCodes.InvalidParams, error.message); throw error; }
     }

@@ -735,9 +735,9 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
       <div className="subagent-panel">
         <StatStrip stats={stats} />
         <div className="delegation-controls">
-          {codex && item.agentId !== undefined && <button type="button" onClick={() =>
+          {codex && item.agentId !== undefined && <button type="button" className="delegation-control open-agent" onClick={() =>
             vscodeApi().postMessage({ type: 'openSession', sessionId: item.agentId! })}>Open agent conversation</button>}
-          {running && !codex && (
+          {running && (
             <button
               type="button"
               className={`delegation-control follow${following ? ' following' : ''}`}

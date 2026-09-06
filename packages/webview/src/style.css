@@ -1703,7 +1703,8 @@ pre.stderr { color: var(--va-error); }
 .delegation-control.following {
   border-color: var(--va-border-focus);
 }
-.delegation-control.open-transcript {
+.delegation-control.open-transcript,
+.delegation-control.open-agent {
   color: var(--va-delegated-action);
 }
 /* Stopping a subagent is the one destructive control in the lane. */

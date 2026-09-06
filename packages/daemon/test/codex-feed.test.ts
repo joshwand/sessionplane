@@ -252,4 +252,55 @@ describe('CodexFeed', () => {
     await expect(feed.start()).rejects.toThrow('database unavailable');
     expect(transport.closed).toBe(true);
   });
+
+  it('hydrates a bounded child preview, preserves its summary, and applies child live updates', async () => {
+    let notify!: (notification: CodexNotification) => void;
+    const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const transport = {
+      async connect() {}, close() {},
+      async request(method: string, params: Record<string, unknown>) {
+        requests.push({ method, params });
+        if (method === 'thread/items/list' && params['threadId'] === 'parent') return thread([
+          { type: 'subAgentActivity', id: 'activity', agentThreadId: 'child', agentPath: '/root/task48', kind: 'started' },
+        ]);
+        if (method === 'thread/items/list' && params['threadId'] === 'child') return {
+          data: [
+            { item: { type: 'commandExecution', id: 'command', command: 'rg TODO', status: 'completed', aggregatedOutput: 'one match' } },
+            { item: { type: 'agentMessage', id: 'answer', text: 'I found the relevant code.' } },
+          ],
+          nextCursor: 'older-child',
+        };
+        if (method === 'thread/read') return { thread: { id: 'child', name: 'Inspect Codex cards', agentRole: 'reviewer', model: 'gpt-5.6', createdAt: 1_700_000_000 } };
+        throw new Error(`unexpected ${method}`);
+      },
+    };
+    const feed = new CodexFeed('parent', { transportFactory: handler => {
+      notify = handler; return transport as unknown as CodexAppServerTransport;
+    } });
+    await feed.start();
+    const replacements: ChatItem[] = [];
+    feed.subscribe({ onAppend() {}, onReplace: item => replacements.push(item) });
+    await tick(); await tick();
+    const hydrated = replacements.find(item => item.id === 'activity');
+    expect(hydrated).toMatchObject({
+      kind: 'subagent', description: 'Inspect Codex cards', agentType: 'reviewer', model: 'gpt-5.6',
+      summary: { stepCount: 1, toolNames: ['commandExecution'] },
+    });
+    expect((hydrated as Extract<ChatItem, { kind: 'subagent' }>).items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'system', subtype: 'transcript-truncated' }),
+      expect.objectContaining({ id: 'answer', text: 'I found the relevant code.' }),
+      expect.objectContaining({ id: 'command', name: 'commandExecution' }),
+    ]));
+    notify({ method: 'item/agentMessage/delta', params: { threadId: 'child', itemId: 'answer', delta: ' Live.' } });
+    expect(replacements.at(-1)).toMatchObject({ id: 'activity', items: expect.arrayContaining([
+      expect.objectContaining({ id: 'answer', text: 'I found the relevant code. Live.' }),
+    ]) });
+    notify({ method: 'item/agentMessage/delta', params: { threadId: 'child', itemId: 'answer', delta: ' Still streaming.' } });
+    expect(replacements.at(-1)).toMatchObject({ id: 'activity', items: expect.arrayContaining([
+      expect.objectContaining({ id: 'answer', text: 'I found the relevant code. Live. Still streaming.' }),
+    ]) });
+    expect(requests.filter(request => request.params['threadId'] === 'child' && request.method === 'thread/items/list')).toHaveLength(1);
+    notify({ method: 'turn/completed', params: { threadId: 'child', turn: { status: 'completed' } } });
+    expect(replacements.at(-1)).toMatchObject({ id: 'activity', status: 'ok' });
+  });
 });
