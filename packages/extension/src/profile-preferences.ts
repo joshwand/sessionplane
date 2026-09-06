@@ -11,6 +11,8 @@ import {
   type ProviderProfile,
 } from "@vsagent/protocol";
 
+import { parsePlainEnvironmentMap } from "./environment-settings.js";
+
 import {
   DEFAULT_MODEL_KEYS,
   resolveDefaultModel,
@@ -126,6 +128,8 @@ function applyPresetOverride(
   ) {
     return undefined;
   }
+  const environment = parsePlainEnvironmentMap(value.env, "profile env");
+  if (!environment.ok) return undefined;
   profile = {
     ...profile,
     ...(nonemptyString(value.displayName) !== undefined
@@ -142,6 +146,9 @@ function applyPresetOverride(
       ? { anthropicCredentialVar: credentialVar }
       : {}),
     ...(urls !== undefined ? { harnessBaseUrl: urls } : {}),
+    ...(Object.keys(environment.values).length > 0
+      ? { env: { ...profile.env, ...environment.values } }
+      : {}),
     ...(nonemptyString(value.primaryModel) !== undefined
       ? { primaryModel: nonemptyString(value.primaryModel)! }
       : {}),
@@ -163,6 +170,7 @@ function customProfile(
   const catalog = catalogEntries(value.catalog);
   const primaryModel = nonemptyString(value.primaryModel);
   const subagentModel = nonemptyString(value.subagentModel);
+  const environment = parsePlainEnvironmentMap(value.env, "profile env");
   if (
     displayName === undefined ||
     baseUrl === undefined ||
@@ -170,7 +178,8 @@ function customProfile(
     credentialEnvVar === undefined ||
     catalog === undefined ||
     primaryModel === undefined ||
-    subagentModel === undefined
+    subagentModel === undefined ||
+    !environment.ok
   ) {
     return undefined;
   }
@@ -197,9 +206,25 @@ function customProfile(
     catalog,
     primaryModel,
     subagentModel,
+    ...(Object.keys(environment.values).length > 0 ? { env: environment.values } : {}),
     ...(urls !== undefined ? { harnessBaseUrl: urls } : {}),
     ...(anthropicCredentialVar !== undefined ? { anthropicCredentialVar } : {}),
   };
+}
+
+/**
+ * The raw SecretStorage reference map for a profile. References deliberately
+ * stay out of ProviderProfile and therefore out of every daemon RPC; launch
+ * wiring resolves them immediately before it sends the cloned profile.
+ */
+export function profileEnvironmentSecretReferences(
+  config: ConfigurationReader,
+  profileId: string,
+): unknown {
+  const definitions = config.get<unknown>(PROFILE_DEFINITIONS_KEY);
+  if (!isRecord(definitions)) return undefined;
+  const profile = definitions[profileId];
+  return isRecord(profile) ? profile.envSecrets : undefined;
 }
 
 interface ResolvedProfileDefinitions {
