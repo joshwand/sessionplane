@@ -45,6 +45,7 @@ const originalShow = window.showInformationMessage;
 
 afterEach(() => {
   window.showInformationMessage = originalShow;
+  window.state.focused = true;
 });
 
 const ASK_USER_QUESTION_INPUT = {
@@ -136,6 +137,42 @@ describe('routePermissionRequest toast (no panel, or panel hidden)', () => {
     await Promise.resolve();
     expect(calls).toEqual([]);
     expect(opened).toEqual(['s1']);
+  });
+
+  it('does not queue a toast in an unfocused VS Code window', async () => {
+    let shown = false;
+    const { panels } = harness(() => {
+      shown = true;
+      return undefined;
+    });
+    window.state.focused = false;
+    panels.routePermissionRequest({
+      sessionId: 's1',
+      requestId: 'r1',
+      toolName: 'Bash',
+      input: { command: 'ls' },
+    });
+    await Promise.resolve();
+    expect(shown).toBe(false);
+  });
+
+  it('makes a pending local toast inert when another window answers', async () => {
+    let choose: ((choice: string | undefined) => void) | undefined;
+    const calls: RecordedCall[] = [];
+    window.showInformationMessage = ((_message: string, ..._items: string[]) =>
+      new Promise((resolve) => { choose = resolve; })) as typeof window.showInformationMessage;
+    const panels = new ChatPanels({} as never, {
+      call: async (method: string, params: unknown): Promise<unknown> => {
+        calls.push({ method, params });
+        return { ok: true };
+      },
+    } as never, () => undefined);
+    panels.routePermissionRequest({ sessionId: 's1', requestId: 'r1', toolName: 'Bash', input: {} });
+    await Promise.resolve();
+    panels.routePermissionResolved({ sessionId: 's1', requestId: 'r1' });
+    choose?.('Allow');
+    await Promise.resolve();
+    expect(calls).toEqual([]);
   });
 });
 

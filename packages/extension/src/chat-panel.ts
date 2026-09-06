@@ -18,7 +18,7 @@ import {
   type SelectionCapture,
 } from './editor-selection.js';
 import { openFileHistoryDiff } from './file-history-diff.js';
-import { presentPermissionNotification } from './permission-notification.js';
+import { PermissionNotificationController } from './permission-notification.js';
 import { sendFailureMessage, stopTaskFailureMessage, subagentTranscriptFailureMessage } from './task-errors.js';
 import { webviewHtml } from './webview-html.js';
 
@@ -136,6 +136,8 @@ export class ChatPanels {
   private readonly resumed = new Set<string>();
   /** Sessions whose last posted models list was empty; refetched once attached. */
   private readonly emptyModelLists = new Set<string>();
+  /** Toasts awaiting a choice in this VS Code window. */
+  private readonly permissionNotifications = new PermissionNotificationController();
   /** Session whose panel was last focused, for commands that target "the chat". */
   private lastFocusedSessionId: string | undefined;
   /**
@@ -212,9 +214,9 @@ export class ChatPanels {
       });
     }
     // Surface a toast too, in case the panel is hidden.
-    if (panel === undefined || !panel.visible) {
-      void presentPermissionNotification(
-        { toolName: request.toolName, input: request.input },
+    if ((panel === undefined || !panel.visible) && vscode.window.state.focused) {
+      this.permissionNotifications.present(
+        request,
         {
           show: (message, ...items) => vscode.window.showInformationMessage(message, ...items),
           respond: (response) => {
@@ -233,6 +235,7 @@ export class ChatPanels {
   }
 
   routePermissionResolved(params: { sessionId: string; requestId: string }): void {
+    this.permissionNotifications.resolve(params);
     const panel = this.panels.get(params.sessionId);
     if (panel === undefined) return;
     void panel.webview.postMessage({

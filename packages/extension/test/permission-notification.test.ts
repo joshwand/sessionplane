@@ -10,6 +10,7 @@ import {
   MAX_MESSAGE_CHARS,
   MAX_OPTION_LABEL_CHARS,
   OPEN_CHAT_LABEL,
+  PermissionNotificationController,
   planPermissionNotification,
   presentPermissionNotification,
   type PermissionNotificationDeps,
@@ -320,5 +321,47 @@ describe('presentPermissionNotification', () => {
     const { deps: denyDeps, recorded: denied } = deps(() => 'Deny');
     await presentPermissionNotification({ toolName: 'Bash', input: {} }, denyDeps);
     expect(denied.responses).toEqual([{ behavior: 'deny' }]);
+  });
+
+  it('does not act on a toast that another window resolved while it was open', async () => {
+    let choose: ((choice: string | undefined) => void) | undefined;
+    const recorded: Recorded = { shown: [], responses: [], opened: 0 };
+    const controller = new PermissionNotificationController();
+    controller.present(
+      { sessionId: 's1', requestId: 'r1', toolName: 'Bash', input: {} },
+      {
+        show: (message, ...items) => {
+          recorded.shown.push({ message, items });
+          return new Promise((resolve) => { choose = resolve; });
+        },
+        respond: (response) => recorded.responses.push(response),
+        openChat: () => { recorded.opened += 1; },
+      },
+    );
+    controller.resolve({ sessionId: 's1', requestId: 'r1' });
+    choose?.('Allow');
+    await Promise.resolve();
+    expect(recorded.responses).toEqual([]);
+    expect(recorded.opened).toBe(0);
+  });
+
+  it('does not show duplicate toasts for the same pending request', async () => {
+    let resolveToast: ((choice: string | undefined) => void) | undefined;
+    let shown = 0;
+    const controller = new PermissionNotificationController();
+    const request = { sessionId: 's1', requestId: 'r1', toolName: 'Bash', input: {} };
+    const notificationDeps: PermissionNotificationDeps = {
+      show: () => {
+        shown += 1;
+        return new Promise((resolve) => { resolveToast = resolve; });
+      },
+      respond: () => undefined,
+      openChat: () => undefined,
+    };
+    controller.present(request, notificationDeps);
+    controller.present(request, notificationDeps);
+    expect(shown).toBe(1);
+    resolveToast?.(undefined);
+    await Promise.resolve();
   });
 });
