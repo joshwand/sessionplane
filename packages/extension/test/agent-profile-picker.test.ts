@@ -116,6 +116,23 @@ describe("pickAgentAndProfile", () => {
     expect(result).toEqual({ provider: "codex" });
   });
 
+  it("makes Claude's CLI auth the Enter default even when Claude has a configured primary profile", async () => {
+    const cfg = config({ "claude.primaryProfile": "anthropic" });
+    const secrets = secretStore();
+    const d = deps({
+      config: cfg,
+      secrets,
+      choose: () => undefined,
+    });
+
+    await pickAgentAndProfile(d);
+
+    // showQuickPick's `picked` flag is ignored for single-select picks, so
+    // VS Code accepts the first selectable row when the user presses Enter.
+    const firstSelectable = d.offered[0]!.find((item) => item.provider !== undefined);
+    expect(firstSelectable).toMatchObject({ label: "CLI's own auth", provider: "claude" });
+  });
+
   it("selecting a profile with no stored key and no ambient variable prompts, stores the key, and returns the profile", async () => {
     const secrets = secretStore();
     const d = deps({
