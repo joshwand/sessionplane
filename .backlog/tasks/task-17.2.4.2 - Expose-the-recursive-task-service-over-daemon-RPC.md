@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 01:01'
-updated_date: '2026-09-08 01:24'
+updated_date: '2026-09-08 01:27'
 labels: []
 dependencies:
   - TASK-17.2.4.1
@@ -41,6 +41,8 @@ Wire the read-only recursive task service into daemon startup, tasks.list/get/st
 [01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex agent: task_rpc; plan confirmed: feature-gate startup, resolve roots against session storage, expose validated read-only RPC with interested-root refresh/event wiring, then verify WS fixture coverage and daemon types.
 
 [01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex agent: task_rpc; verified daemon task-tree boundary checkpoint: flag/startup failure capability suppression, actual Claude sidecar list, strict list/get/stop validation, read-only stop rejection, per-connection interests and coalesced lifecycle/poll refresh. pnpm -r build passed; focused task-tree/task-service/task-registry Vitest: 22 passing.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex agent: task_rpc; second checkpoint adds recursive real Claude fixture root→A→B and provider lifecycle implementation: child Codex thread/deleted removes matching cached identity only across interested roots; archive retained; lifecycle notifications invalidate/coalesce interested refreshes. pnpm -r build and focused 22 tests passing.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
