@@ -1,0 +1,113 @@
+import { connect } from 'node:net';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { JobSupervisorConnection, coalesceOutput, launchSupervisor, processIdentity, signalVerifiedGroup } from '../src/job-supervisor.js';
+
+const fixtures: Array<{ home: string; connection: JobSupervisorConnection }> = [];
+afterEach(async () => { await Promise.all(fixtures.splice(0).map(async ({ home, connection }) => { try { const status = await connection.status(); if (status.state === 'running' || status.state === 'stopping') await connection.stop(); } catch {} try { const raw = JSON.parse(await readFile(join(home, 'jobs', 'managed-job', 'supervisor.json'), 'utf8')); process.kill(raw.supervisor.pid, 'SIGKILL'); } catch {} await rm(home, { recursive: true, force: true }); })); });
+
+async function launch(args: string[], graceMs = 100, limits: Pick<import('../src/job-supervisor.js').SupervisorLaunch, 'maxOutputIndexEntries' | 'outputFlushMs'> = {}) {
+  const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-'));
+  const connection = await launchSupervisor({
+    jobId: 'managed-job', jobDirectory: join(home, 'jobs', 'managed-job'), executable: process.execPath, args,
+    cwd: home, graceMs, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js'),
+    environment: { SUPERVISOR_VISIBLE: 'yes' }, ...limits,
+  });
+  fixtures.push({ home, connection }); return { home, connection };
+}
+async function eventually<T>(read: () => Promise<T>, test: (value: T) => boolean, attempts = 100): Promise<T> {
+  for (let attempt = 0; attempt < attempts; attempt++) { const value = await read(); if (test(value)) return value; await new Promise((done) => setTimeout(done, 20)); }
+  throw new Error('timed out waiting for supervisor');
+}
+
+describe('managed job supervisor (real subprocess)', () => {
+  it('preserves stream arrival order while batching adjacent chunks', () => {
+    expect(coalesceOutput([
+      { stream: 'stdout', data: Buffer.from('A') }, { stream: 'stderr', data: Buffer.from('B') }, { stream: 'stdout', data: Buffer.from('C') }, { stream: 'stdout', data: Buffer.from('D') },
+    ]).map((chunk) => `${chunk.stream}:${chunk.data.toString()}`)).toEqual(['stdout:A', 'stderr:B', 'stdout:CD']);
+  });
+
+  it('continues durable output after the process that launched it exits', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-parent-'));
+    const modulePath = resolve(process.cwd(), 'out/job-supervisor.js');
+    const supervisorScript = resolve(process.cwd(), 'dist/job-supervisor.js');
+    const childCode = "setTimeout(() => console.log('after-parent'), 100)";
+    const launcherCode = `import(process.env.MODULE).then(async ({ launchSupervisor }) => { await launchSupervisor({ jobId: 'managed-job', jobDirectory: process.env.JOB_DIRECTORY, executable: process.execPath, args: ['-e', ${JSON.stringify(childCode)}], cwd: process.env.OUTPUT_HOME, supervisorScript: process.env.SUPERVISOR_SCRIPT }); })`;
+    const launcher = spawn(process.execPath, ['-e', launcherCode], { env: { ...process.env, MODULE: modulePath, OUTPUT_HOME: home, JOB_DIRECTORY: join(home, 'jobs', 'managed-job'), SUPERVISOR_SCRIPT: supervisorScript }, stdio: 'ignore' });
+    await new Promise<void>((done, fail) => { launcher.once('exit', (code) => code === 0 ? done() : fail(new Error(`launcher exited ${code}`))); launcher.once('error', fail); });
+    const connection = await eventually(() => JobSupervisorConnection.fromDescriptor(join(home, 'jobs', 'managed-job', 'supervisor.json')), async () => true);
+    fixtures.push({ home, connection });
+    await eventually(() => connection.status(), (status) => status.state === 'exited');
+    expect(await readFile(join(home, 'jobs', 'managed-job', 'output.log'), 'utf8')).toContain('after-parent');
+  });
+
+  it('keeps writing stdout and stderr after the initiating connection is discarded, then authenticates a reconnect', async () => {
+    const { home, connection } = await launch(['-e', "console.log('out'); console.error('err'); setTimeout(() => process.exit(0), 50)"]);
+    const terminal = await eventually(() => connection.status(), (status) => status.state === 'exited');
+    expect(terminal.child).toBeDefined();
+    const reconnected = await JobSupervisorConnection.fromDescriptor(connection.descriptorPath);
+    expect((await reconnected.status()).state).toBe('exited');
+    // The supervisor remains the sole output-store writer; inspect its terminal
+    // log directly rather than constructing a competing JobOutputStore writer.
+    const log = await readFile(join(home, 'jobs', 'managed-job', 'output.log'), 'utf8');
+    expect(log).toContain('out');
+    expect(log).toContain('err');
+  });
+
+  it('rolls a tiny-chunk index and continues capturing later output', async () => {
+    const script = "let count = 0; const write = () => { process.stdout.write('x'); if (++count < 12) setTimeout(write, 2); else process.stdout.write('tail'); }; write();";
+    const { home, connection } = await launch(['-e', script], 100, { maxOutputIndexEntries: 4, outputFlushMs: 0 });
+    expect((await eventually(() => connection.status(), (status) => status.state === 'exited')).state).toBe('exited');
+    const log = await readFile(join(home, 'jobs', 'managed-job', 'output.log'), 'utf8');
+    expect(log).toContain('tail');
+    expect(log.length).toBeGreaterThan(4);
+  });
+
+  it('rejects an unauthenticated local connection and a descriptor whose supervisor identity changed', async () => {
+    const { home, connection } = await launch(['-e', 'setInterval(() => {}, 1000)']);
+    const descriptor = JSON.parse(await readFile(connection.descriptorPath, 'utf8'));
+    const rejection = await new Promise<string>((done, fail) => {
+      const socket = connect({ host: descriptor.host, port: descriptor.port }); let result = '';
+      socket.on('connect', () => socket.write(`${JSON.stringify({ token: 'x'.repeat(43), method: 'status' })}\n`));
+      socket.on('data', (chunk) => { result += chunk; }); socket.on('end', () => done(result)); socket.on('error', fail);
+    });
+    expect(JSON.parse(rejection)).toMatchObject({ ok: false, code: 'Unauthenticated' });
+    descriptor.supervisor.procStart = 'pid-reused';
+    await expect(JobSupervisorConnection.fromDescriptor(connection.descriptorPath.replace(/supervisor\.json$/, 'missing.json'))).rejects.toMatchObject({ code: 'Unavailable' });
+    // A PID alone cannot be reused as authority: the real process identity has
+    // a different start value and the descriptor verifier refuses it.
+    await expect(processIdentity(descriptor.supervisor.pid)).resolves.not.toMatchObject({ procStart: descriptor.supervisor.procStart });
+    await expect((async () => { const path = connection.descriptorPath; await (await import('node:fs/promises')).writeFile(path, JSON.stringify(descriptor), { mode: 0o600 }); return JobSupervisorConnection.fromDescriptor(path); })()).rejects.toMatchObject({ code: 'IdentityMismatch' });
+    // Restore the descriptor so afterEach can terminate this isolated fixture.
+    descriptor.supervisor.procStart = (await processIdentity(descriptor.supervisor.pid))!.procStart;
+    await (await import('node:fs/promises')).writeFile(join(home, 'jobs', 'managed-job', 'supervisor.json'), JSON.stringify(descriptor), { mode: 0o600 });
+    let signals = 0;
+    await expect(signalVerifiedGroup({ pid: process.pid, procStart: 'reused-pid', verifiedAt: new Date().toISOString() }, 'SIGTERM', () => { signals++; })).resolves.toBe(false);
+    expect(signals).toBe(0);
+  });
+
+  it('publishes a reconnectable terminal failure when the child cannot launch', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-failure-'));
+    const failed = await launchSupervisor({ jobId: 'managed-job', jobDirectory: join(home, 'jobs', 'managed-job'), executable: join(home, 'missing-command'), args: [], cwd: home, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js') });
+    fixtures.push({ home, connection: failed });
+    expect((await eventually(() => failed.status(), (status) => status.state === 'failed')).exit?.reason).toMatch(/verify|spawn|ENOENT/i);
+  });
+
+  it('gracefully stops when possible, escalates when ignored, and repeated stop is idempotent', async () => {
+    const graceful = await launch(['-e', 'setInterval(() => {}, 1000)']);
+    expect((await graceful.connection.stop()).state).toBe('stopping');
+    expect((await eventually(() => graceful.connection.status(), (status) => status.state === 'stopped')).state).toBe('stopped');
+    expect((await graceful.connection.stop()).state).toBe('stopped');
+
+    const stubborn = await launch(['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], 50);
+    await new Promise((done) => setTimeout(done, 100));
+    await stubborn.connection.stop();
+    const stopped = await eventually(() => stubborn.connection.status(), (status) => status.state === 'stopped');
+    expect(stopped.exit?.signal).toBe('SIGKILL');
+    expect((await stubborn.connection.stop()).state).toBe('stopped');
+  });
+});

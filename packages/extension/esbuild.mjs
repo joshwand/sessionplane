@@ -22,6 +22,16 @@ if (existsSync(daemonBundle)) {
   copyFileSync(daemonBundle, 'dist/daemon.mjs');
 }
 
+const supervisorBundle = new URL('../daemon/dist/job-supervisor.js', import.meta.url).pathname;
+if (existsSync(supervisorBundle)) {
+  mkdirSync('dist', { recursive: true });
+  copyFileSync(supervisorBundle, 'dist/job-supervisor.mjs');
+} else if (existsSync('dist/job-supervisor.mjs')) {
+  // Avoid shipping a supervisor from a previous daemon build when the current
+  // source artifact was cleaned or failed to build.
+  rmSync('dist/job-supervisor.mjs');
+}
+
 // Build stamp of the bundle above; the extension compares it against the stamp
 // the running daemon reports to detect that a rebuild has left a stale daemon.
 const daemonBuildSidecar = new URL('../daemon/dist/daemon-build.json', import.meta.url).pathname;

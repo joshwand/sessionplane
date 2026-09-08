@@ -1,6 +1,7 @@
 **
 !dist/extension.js
 !dist/daemon.mjs
+!dist/job-supervisor.mjs
 !dist/daemon-build.json
 !dist/webview/**/*.js
 !dist/webview/**/*.css

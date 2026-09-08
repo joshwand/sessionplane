@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.12
 title: Supervise managed jobs independently of daemon lifetime
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-08 21:17'
 labels:
   - m3
   - detached
@@ -31,6 +32,27 @@ Deliver the approved per-job supervisor and verified managed-process lifecycle i
 - [ ] #3 Graceful stop and escalation reverify identity, remain idempotent, and never signal a reused PID; focused real subprocess tests prove output and control survive loss of the daemon-side connection.
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Inspect existing job registry/output-store boundaries and packaging conventions without modifying concurrent RPC/lifecycle-owned files.
+2. Implement an isolated per-job supervisor process with authenticated local control/status, durable stdout/stderr handoff, and verified PID/start identity.
+3. Add focused real-subprocess tests for daemon-connection loss, reconnect, normal/failure exits, and idempotent graceful/escalating stop including PID reuse defenses.
+4. Run focused tests and build, record verified progress, and commit task/code changes for parent review.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Implemented isolated managed-job supervisor and packaged job-supervisor artifact. Launch configuration, including environment, crosses private IPC only; the 0600 loopback descriptor carries a random auth token and verified supervisor PID/start identity. The supervisor exclusively owns its JobOutputDisk writer, rolls bounded retention, streams stdout/stderr after launcher exit, and exposes authenticated reconnect status/stop. Stop rechecks PID/start identity before graceful group signal and escalation; no PID fallback signal is used. Focused real-subprocess tests pass: surviving launcher exit/output, reconnect/auth rejection, terminal launch failure, mismatched/unverifiable identity with zero signal injection, graceful/escalating idempotent stop. Integration limit for TASK-17.2.13: daemon/JobOutputStore must not load, append, compact, or ack a supervised job output disk concurrently; add a supervisor output read/projection/ack proxy or an explicit exclusive terminal handoff before wiring jobs RPC.
+
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Follow-up review fixes: terminal status now publishes only after child stdio close and its append queue drains; failed launch still publishes authenticated terminal failure; fixture teardown stops only its verified children before ending supervisors; extension packaging deletes stale supervisor output when daemon source is absent. macOS stock ps start evidence is second-granularity, so supervisor control additionally requires its still-live direct ChildProcess handle (exit/signal fields must remain null) before every signal; it never falls back to a PID-only signal. A true restart identity with subsecond Darwin evidence needs a future native/libproc implementation; this increment reconnects to the surviving supervisor and does not reparent/restart it.
+
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Final supervisor output fix: output data now batches for 25ms before durable appends and pauses both streams above a 512 KiB pending-byte high water mark, resuming below 256 KiB. Before each append, retention compacts for either the byte ceiling or index-entry ceiling; the real-subprocess regression forces a four-entry index ceiling with separate tiny chunks and proves later tail output remains captured. Focused daemon build and six supervisor subprocess tests pass.
+
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Final ordering correction: output batching now retains one arrival-ordered chunk list and merges only adjacent chunks from the same stream. It never groups all stdout before stderr. Added deterministic stream-order regression; focused daemon build and seven supervisor tests pass.
+<!-- SECTION:NOTES:END -->
+
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
@@ -47,5 +69,13 @@ author: @codex
 created: 2026-09-08 04:32
 ---
 [01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
+---
+
+created: 2026-09-08 20:58
+---
+executor: codex
+session: 01a082ce-c3d2-7080-951a-3fb9ebd97286
+agent: /root/supervisor
+starting: Implement per-job supervisor spawn, authenticated reconnect/status, durable output handoff, and PID/start-identity checked graceful/escalating stop with isolated real subprocess tests.
 ---
 <!-- COMMENTS:END -->
