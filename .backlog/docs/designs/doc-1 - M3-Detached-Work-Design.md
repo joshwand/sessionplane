@@ -3,7 +3,7 @@ id: doc-1
 title: M3 Detached Work Design
 type: specification
 created_date: '2026-08-27 20:00'
-updated_date: '2026-09-08 18:28'
+updated_date: '2026-09-08 18:49'
 tags:
   - m3
   - detached
@@ -585,3 +585,12 @@ Verification: TASK-17.2.7 merged as feb59db (test commit 59f544b). Independent r
 Completed 2026-09-08 (Codex session 01a0822b-d77e-7d80-9165-92e6293dc31c), merged as 064120c with commits ea2e017 and 552ea76. The protocol exports separate DetachedJob types, all ten approved jobs requests, three revisioned job events, errors -32014 through -32022, and optional detachedJobs capability with separate periodicSampling support. Public job/command types omit environment fields; launch env remains request-only. Runtime serialization/redaction and lifecycle validation belong to later handlers, not these TypeScript declarations.
 
 Compiler fixtures cover all operations/events, old daemon compatibility, observed adoption, and negative task/job identity, public env and raw-output event checks. Independent review found no blockers; root build and full suite passed 2,178 tests with four existing skips (+2 from baseline). No runtime capability is advertised by this checkpoint; handlers, storage, supervision and sampling delivery remain unimplemented. No deployment or daemon restart. Next is TASK-17.2.9 durable metadata.
+
+
+### TASK-17.2.9 metadata and audit recovery boundary
+
+The metadata registry is a daemon-owned, single-writer component, not yet wired into RPC or process supervision. Each job.json is the canonical lifecycle record. A jobs/revision.json reservation fence prevents revision reuse across failed writes; gaps are valid. An events.jsonl prepare entry precedes the atomic metadata rename, and a commit entry follows it. SHA-256 binds audit evidence to the full canonical record, including lifecycle and immutable creation provenance. This ordering does not claim a multi-file atomic transaction.
+
+If metadata commits but its audit acknowledgement fails, the committed metadata remains authoritative and further writes stop. Reload may append the missing acknowledgement only when the audit evidence matches. Torn or conflicting audit history, a missing revision fence in a nonempty registry, or failed recovery leaves safe historical reads available with diagnostics and blocks writes. Corrupt records remain untouched and their job IDs remain reserved; unsupported newer schemas make the registry unavailable without mutation. Record and per-job audit reads/writes are bounded to 1 MiB; an audit mutation must have room for both entries before committing metadata.
+
+Loaded nonterminal state projects as unknown until a later verifier supplies current evidence; persisted controls grant no authority, including for terminal/observed records. Creation validates a supplied canonical TaskRef and its root/session relationship; reload checks the retained internal relationship without requiring the originating session/task to still exist. Public projections omit private creation metadata and unknown fields; launch environment fields are never accepted into persisted job metadata. No provider store access, process signal, output-byte store, reader-watermark implementation, RPC handler, or runtime capability advertisement is introduced here.

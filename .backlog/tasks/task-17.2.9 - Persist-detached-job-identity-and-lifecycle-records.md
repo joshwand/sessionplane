@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 18:44'
+updated_date: '2026-09-08 18:52'
 labels:
   - m3
   - detached
@@ -50,6 +50,10 @@ Deliver the durable vsagent-owned job registry from doc-1 sections 4, 5.2 and 14
 [01a0822b-d77e-7d80-9165-92e6293dc31c] Agent amended its checkpoint to ac0aeeb (supersedes 1eed4e6) with SHA-256 record binding, queued-write fence after audit failure, root symlink rejection and version-first parsing; focused suite now 9/9 and daemon typecheck passed. Continued source review is not yet complete; no merge/acceptance claimed. Parent requested future fix commits preserve checkpoint ancestry rather than amend.
 
 [01a0822b-d77e-7d80-9165-92e6293dc31c] Adversarial reviewer /root/review_job_registry confirmed recovery blockers in ac0aeeb: missing reservation fence permits reuse, leaf audit symlink follows target, same-ID create can overwrite skipped corrupt record, invalid revision is inserted before validation, and loaded provenance can contradict root/session identity. Parent added concurrent-load/control-authority checks and write-size ceilings so records cannot exceed their own read limits. Agent is adding failing-first regressions and a separate fix commit; no integration yet.
+
+[01a0822b-d77e-7d80-9165-92e6293dc31c] Followup commits 2263e77 and e40ca60 preserve ancestry and address recovery/path/audit findings; 12 focused tests/typecheck pass. Last audit-history/capacity/recovery-append fixes were committed without their specifically requested regressions, so acceptance remains pending. A separate isolated agent /root/registry_regressions now owns missing failing-first recovery tests and readable formatting, while /root/review_job_registry continues independent review. No merge or deployment.
+
+[01a0822b-d77e-7d80-9165-92e6293dc31c] /root/registry_regressions verified failing-first in disposable worktree at 2263e77: 17 tests ran, exactly 3 failed (historical audit conflict, prepare-only audit capacity, failed recovery append), 14 passed. Current fixed source passes all17. New tests also cover actual orphan prepare with no job.json and concurrent load/read/write guards. Reviewer confirms test design is meaningful. Final formatting/commit and root integration build/full suite remain.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
