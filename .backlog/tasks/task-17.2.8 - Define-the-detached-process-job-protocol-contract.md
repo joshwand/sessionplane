@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.8
 title: Define the detached process-job protocol contract
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-08 03:18'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-08 18:19'
 labels:
   - m3
   - detached
@@ -29,6 +30,21 @@ Add the process-job types, additive jobs.* requests/events/errors and capability
 - [ ] #3 Type/contract fixtures cover additive compatibility and job-specific errors; public metadata contains no environment values or secrets.
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add separate detached-job domain types with verified process identity, TaskRef provenance, lifecycle, output cursors, reader/sampling state and secret-free public metadata.
+2. Add all ten approved jobs RPCs, three lightweight revisioned job events, unique errors -32014 through -32022, and optional daemon capability with explicit separate periodic gate.
+3. Add compiler-checked fixtures covering every operation/event and compatibility, plus focused error-contract checks.
+4. Independently review, run root build/full suite against 2176 passed/4 skipped baseline, merge and finalize this protocol-only checkpoint.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a0822b-d77e-7d80-9165-92e6293dc31c] executor: codex; implementation agent /root/job_protocol. Research confirms existing error range ends -32013, taskTree capability is optional, and test tsconfig includes only the prior task fixture. New job fixture must be explicitly included. No handlers/storage/process mutation in this increment; periodic sampling remains separately gated.
+<!-- SECTION:NOTES:END -->
+
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
@@ -45,5 +61,10 @@ author: @codex
 created: 2026-09-08 04:32
 ---
 [01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
+---
+
+created: 2026-09-08 18:17
+---
+executor: codex; session: 01a0822b-d77e-7d80-9165-92e6293dc31c; agent: /root; starting: protocol-only detached-job contract in isolated worktree, following approved doc-1.
 ---
 <!-- COMMENTS:END -->
