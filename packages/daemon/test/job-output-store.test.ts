@@ -3,81 +3,116 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { JobOutputStore, JobOutputStoreError } from '../src/job-output-store.js';
-
 async function store(options: ConstructorParameters<typeof JobOutputStore>[1] = {}) {
-  const home = await mkdtemp(join(tmpdir(), 'vsagent-output-store-'));
-  const value = new JobOutputStore(home, options); await value.load(); return { home, value };
+    const home = await mkdtemp(join(tmpdir(), 'vsagent-output-store-'));
+    const value = new JobOutputStore(home, options);
+    await value.load();
+    return { home, value };
 }
-
 describe('JobOutputStore', () => {
-  it('reads bounded escaped output without acknowledging a reader', async () => {
-    const { value } = await store(); await value.append('job', 'stdout', Buffer.from('<one>\nsecond'));
-    const before = await value.projection('job', 'session-a');
-    const output = await value.readOutput({ jobId: 'job', maxBytes: 12, maxLines: 1 });
-    expect(output.chunks[0]).toMatchObject({ text: '&lt;one&gt;\n' }); expect(output.hasMore).toBe(true);
-    expect(await value.projection('job', 'session-a')).toMatchObject({ unreadBytes: before.unreadBytes });
+    it('reads bounded escaped output without acknowledging a reader', async () => {
+        const { value } = await store();
+        await value.append('job', 'stdout', Buffer.from('<one>\nsecond'));
+        const before = await value.projection('job', 'session-a');
+        const output = await value.readOutput({ jobId: 'job', maxBytes: 12, maxLines: 1 });
+        expect(output.chunks[0]).toMatchObject({ text: '&lt;one&gt;\n' });
+        expect(output.hasMore).toBe(true);
+        expect(await value.projection('job', 'session-a')).toMatchObject({ unreadBytes: before.unreadBytes });
+    });
+    it('keeps agent watermarks separate, CAS-protected, and durable', async () => {
+        const { home, value } = await store();
+        const end = await value.append('job', 'stdout', Buffer.from('hello'));
+        const initial = (await value.readOutput({ jobId: 'job' })).start;
+        await value.ackAgent({ jobId: 'job', sessionId: 'a', through: end, expectedPrevious: initial });
+        await expect(value.ackAgent({ jobId: 'job', sessionId: 'a', through: end, expectedPrevious: initial })).rejects.toMatchObject({ code: 'CursorConflict' });
+        expect((await value.projection('job', 'a')).unreadBytes).toBe(0);
+        expect((await value.projection('job', 'b')).unreadBytes).toBe(5);
+        const restarted = new JobOutputStore(home);
+        await restarted.load();
+        expect((await restarted.projection('job', 'a')).unreadBytes).toBe(0);
+    });
+    it('rejects malformed, foreign, noncanonical and out-of-range cursors', async () => {
+        const { value } = await store();
+        const end = await value.append('job', 'stdout', Buffer.from('x'));
+        await expect(value.readOutput({ jobId: 'job', after: 'nope' })).rejects.toMatchObject({ code: 'CursorInvalid' });
+        await expect(value.readOutput({ jobId: 'other', after: end })).rejects.toMatchObject({ code: 'CursorInvalid' });
+        const body = JSON.parse(Buffer.from(end.slice(5), 'base64url').toString());
+        body.o = 9;
+        await expect(value.readOutput({ jobId: 'job', after: `joc1.${Buffer.from(JSON.stringify(body)).toString('base64url')}` })).rejects.toMatchObject({ code: 'CursorInvalid' });
+    });
+    it('rejects cursors inside a complete UTF-8 code point for reads and acknowledgements', async () => {
+        const { value } = await store();
+        const end = await value.append('job', 'stdout', Buffer.from('é'));
+        const body = JSON.parse(Buffer.from(end.slice(5), 'base64url').toString());
+        body.o = 1;
+        const middle = `joc1.${Buffer.from(JSON.stringify(body)).toString('base64url')}`;
+        await expect(value.readOutput({ jobId: 'job', after: middle })).rejects.toMatchObject({ code: 'CursorInvalid' });
+        await expect(value.readOutput({ jobId: 'job', before: middle })).rejects.toMatchObject({ code: 'CursorInvalid' });
+        await expect(value.ackAgent({ jobId: 'job', sessionId: 'a', through: middle })).rejects.toMatchObject({ code: 'CursorInvalid' });
+    });
+  it('pages invalid UTF-8 bytes without rejecting its own escaped cursor', async () => {
+        const { value } = await store();
+        await value.append('job', 'stdout', Buffer.from([0xe0, 0x80, 0x80]));
+        const first = await value.readOutput({ jobId: 'job', maxBytes: 4 });
+        expect(first.chunks[0]!.text).toBe('\\xE0');
+        expect((await value.readOutput({ jobId: 'job', after: first.end })).chunks[0]!.text).toBe('\\x80\\x80');
   });
 
-  it('keeps agent watermarks separate, CAS-protected, and durable', async () => {
-    const { home, value } = await store(); const end = await value.append('job', 'stdout', Buffer.from('hello'));
-    const initial = (await value.readOutput({ jobId: 'job' })).start;
-    await value.ackAgent({ jobId: 'job', sessionId: 'a', through: end, expectedPrevious: initial });
-    await expect(value.ackAgent({ jobId: 'job', sessionId: 'a', through: end, expectedPrevious: initial })).rejects.toMatchObject({ code: 'CursorConflict' });
-    expect((await value.projection('job', 'a')).unreadBytes).toBe(0); expect((await value.projection('job', 'b')).unreadBytes).toBe(5);
-    const restarted = new JobOutputStore(home); await restarted.load(); expect((await restarted.projection('job', 'a')).unreadBytes).toBe(0);
-  });
-
-  it('rejects malformed, foreign, noncanonical and out-of-range cursors', async () => {
-    const { value } = await store(); const end = await value.append('job', 'stdout', Buffer.from('x'));
-    await expect(value.readOutput({ jobId: 'job', after: 'nope' })).rejects.toMatchObject({ code: 'CursorInvalid' });
-    await expect(value.readOutput({ jobId: 'other', after: end })).rejects.toMatchObject({ code: 'CursorInvalid' });
-    const body = JSON.parse(Buffer.from(end.slice(5), 'base64url').toString()); body.o = 9;
-    await expect(value.readOutput({ jobId: 'job', after: `joc1.${Buffer.from(JSON.stringify(body)).toString('base64url')}` })).rejects.toMatchObject({ code: 'CursorInvalid' });
-  });
-
-  it('rejects cursors inside a complete UTF-8 code point for reads and acknowledgements', async () => {
-    const { value } = await store(); const end = await value.append('job', 'stdout', Buffer.from('é'));
+  it('rejects a watermark inside a valid incomplete UTF-8 prefix', async () => {
+    const { value } = await store(); const end = await value.append('job', 'stdout', Buffer.from([0xf0, 0x9f]));
     const body = JSON.parse(Buffer.from(end.slice(5), 'base64url').toString()); body.o = 1;
     const middle = `joc1.${Buffer.from(JSON.stringify(body)).toString('base64url')}`;
-    await expect(value.readOutput({ jobId: 'job', after: middle })).rejects.toMatchObject({ code: 'CursorInvalid' });
-    await expect(value.readOutput({ jobId: 'job', before: middle })).rejects.toMatchObject({ code: 'CursorInvalid' });
     await expect(value.ackAgent({ jobId: 'job', sessionId: 'a', through: middle })).rejects.toMatchObject({ code: 'CursorInvalid' });
   });
-
-  it('does not replace a unicode sequence split between appends, then renders it', async () => {
-    const { value } = await store(); const smile = Buffer.from('😀'); await value.append('job', 'stdout', smile.subarray(0, 2));
-    const waiting = await value.readOutput({ jobId: 'job' }); expect(waiting.chunks).toEqual([]); expect(waiting.end).toBe(waiting.start);
-    await value.append('job', 'stdout', smile.subarray(2)); expect((await value.readOutput({ jobId: 'job', after: waiting.end })).chunks[0]!.text).toBe('😀');
-  });
-
-  it('rolls retained frames and reports unread loss', async () => {
-    const { value } = await store({ maxJobBytes: 6, maxGlobalBytes: 12 }); await value.append('job', 'stdout', Buffer.from('abcd'));
-    await value.append('job', 'stdout', Buffer.from('efgh'));
-    const p = await value.projection('job', 'reader'); expect(p.unreadBytes).toBe(4); expect(p.removedUnreadBytes).toBe(4);
-    const output = await value.readOutput({ jobId: 'job' }); expect(output.truncated).toBe(true); expect(output.chunks[0]!.text).toBe('efgh');
-  });
-
-  it('leaves old reader state intact if its atomic write fails', async () => {
-    const { home, value } = await store(); const end = await value.append('job', 'stdout', Buffer.from('x')); const start = (await value.readOutput({ jobId: 'job' })).start;
-    (value as any).options.faults = { beforeReadersRename: () => { throw new Error('disk full'); } };
-    await expect(value.ackAgent({ jobId: 'job', sessionId: 'a', through: end, expectedPrevious: start })).rejects.toThrow('disk full');
-    const restarted = new JobOutputStore(home); await restarted.load(); expect((await restarted.projection('job', 'a')).unreadBytes).toBe(1);
-  });
-
-  it('expires terminal output without deleting its logical cursor state', async () => {
-    let now = new Date('2026-01-01T00:00:00.000Z'); const { home, value } = await store({ now: () => now });
-    const end = await value.append('job', 'stdout', Buffer.from('finished')); await value.setTerminal('job');
-    now = new Date('2026-01-09T00:00:00.000Z'); await value.maintain(now);
-    expect(await value.readOutput({ jobId: 'job', after: end })).toMatchObject({ end, chunks: [] });
-    expect((await value.projection('job', 'reader')).removedUnreadBytes).toBe(8);
-    const restarted = new JobOutputStore(home); await restarted.load(); expect((await restarted.projection('job', 'reader')).removedUnreadBytes).toBe(8);
-  });
-
-  it('evicts the oldest job when the global budget fills', async () => {
-    const { value } = await store({ maxJobBytes: 6, maxGlobalBytes: 6 });
-    await value.append('old', 'stdout', Buffer.from('1234'), '2026-01-01T00:00:00.000Z');
-    await value.append('new', 'stdout', Buffer.from('5678'), '2026-01-02T00:00:00.000Z');
-    expect((await value.projection('old', 'reader')).removedUnreadBytes).toBe(4);
-    expect((await value.projection('new', 'reader')).unreadBytes).toBe(4);
-  });
+    it('does not replace a unicode sequence split between appends, then renders it', async () => {
+        const { value } = await store();
+        const smile = Buffer.from('😀');
+        await value.append('job', 'stdout', smile.subarray(0, 2));
+        const waiting = await value.readOutput({ jobId: 'job' });
+        expect(waiting.chunks).toEqual([]);
+        expect(waiting.end).toBe(waiting.start);
+        await value.append('job', 'stdout', smile.subarray(2));
+        expect((await value.readOutput({ jobId: 'job', after: waiting.end })).chunks[0]!.text).toBe('😀');
+    });
+    it('rolls retained frames and reports unread loss', async () => {
+        const { value } = await store({ maxJobBytes: 6, maxGlobalBytes: 12 });
+        await value.append('job', 'stdout', Buffer.from('abcd'));
+        await value.append('job', 'stdout', Buffer.from('efgh'));
+        const p = await value.projection('job', 'reader');
+        expect(p.unreadBytes).toBe(4);
+        expect(p.removedUnreadBytes).toBe(4);
+        const output = await value.readOutput({ jobId: 'job' });
+        expect(output.truncated).toBe(true);
+        expect(output.chunks[0]!.text).toBe('efgh');
+    });
+    it('leaves old reader state intact if its atomic write fails', async () => {
+        const { home, value } = await store();
+        const end = await value.append('job', 'stdout', Buffer.from('x'));
+        const start = (await value.readOutput({ jobId: 'job' })).start;
+        (value as any).options.faults = { beforeReadersRename: () => { throw new Error('disk full'); } };
+        await expect(value.ackAgent({ jobId: 'job', sessionId: 'a', through: end, expectedPrevious: start })).rejects.toThrow('disk full');
+        const restarted = new JobOutputStore(home);
+        await restarted.load();
+        expect((await restarted.projection('job', 'a')).unreadBytes).toBe(1);
+    });
+    it('expires terminal output without deleting its logical cursor state', async () => {
+        let now = new Date('2026-01-01T00:00:00.000Z');
+        const { home, value } = await store({ now: () => now });
+        const end = await value.append('job', 'stdout', Buffer.from('finished'));
+        await value.setTerminal('job');
+        now = new Date('2026-01-09T00:00:00.000Z');
+        await value.maintain(now);
+        expect(await value.readOutput({ jobId: 'job', after: end })).toMatchObject({ end, chunks: [] });
+        expect((await value.projection('job', 'reader')).removedUnreadBytes).toBe(8);
+        const restarted = new JobOutputStore(home);
+        await restarted.load();
+        expect((await restarted.projection('job', 'reader')).removedUnreadBytes).toBe(8);
+    });
+    it('evicts the oldest job when the global budget fills', async () => {
+        const { value } = await store({ maxJobBytes: 6, maxGlobalBytes: 6 });
+        await value.append('old', 'stdout', Buffer.from('1234'), '2026-01-01T00:00:00.000Z');
+        await value.append('new', 'stdout', Buffer.from('5678'), '2026-01-02T00:00:00.000Z');
+        expect((await value.projection('old', 'reader')).removedUnreadBytes).toBe(4);
+        expect((await value.projection('new', 'reader')).unreadBytes).toBe(4);
+    });
 });
