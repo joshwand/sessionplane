@@ -1,7 +1,7 @@
 // Provider-independent, read-only reconciliation over the durable task registry.
 import type { TaskNode, TaskRef } from '@vsagent/protocol';
 
-import { TaskRegistry, type TaskObservation, type TaskRegistryEvent } from './task-registry.js';
+import { TaskRegistry, type ProviderTaskIdentity, type TaskObservation, type TaskRegistryEvent } from './task-registry.js';
 
 export interface TaskDiscoveryResult {
   observations: TaskObservation[];
@@ -104,6 +104,15 @@ export class TaskService {
   async remove(ref: TaskRef): Promise<boolean> {
     this.assertOpen();
     return this.enqueue(ref.rootSessionId, () => this.registry.remove(ref));
+  }
+
+  /** Resolve and remove under one root transaction, so an in-flight scan cannot revive it. */
+  async removeByIdentity(rootSessionId: string, identity: ProviderTaskIdentity): Promise<boolean> {
+    this.assertOpen();
+    return this.enqueue(rootSessionId, async () => {
+      const node = this.registry.find(rootSessionId, identity);
+      return node === undefined ? false : this.registry.remove(node.ref);
+    });
   }
 
   private enqueue<T>(root: string, work: () => Promise<T>): Promise<T> {
