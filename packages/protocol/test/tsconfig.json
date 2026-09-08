@@ -5,5 +5,5 @@
     "composite": false,
     "types": []
   },
-  "include": ["task-protocol.types.ts"]
+  "include": ["task-protocol.types.ts", "job-protocol.types.ts"]
 }

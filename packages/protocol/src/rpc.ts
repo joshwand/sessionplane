@@ -8,6 +8,10 @@ import type {
   ChainSummary,
   ChatItem,
   DaemonStatus,
+  DetachedJob,
+  DetachedJobKind,
+  DetachedJobOutputChunk,
+  DetachedJobState,
   FileSuggestion,
   PermissionResponse,
   ProjectRef,
@@ -233,6 +237,86 @@ export interface RpcRequestMap {
   'tasks.stop': {
     params: { ref: TaskRef; expectedExecutionId?: string };
     result: { accepted: true; node: TaskNode };
+  };
+  /**
+   * Start a managed process job. `env` is launch-only input and is never
+   * returned by DetachedJob or any other public response/event.
+   */
+  'jobs.spawn': {
+    params: {
+      kind: Extract<DetachedJobKind, 'shell' | 'watcher'>;
+      label?: string;
+      command: { executable: string; args?: string[]; shell?: boolean };
+      cwd: string;
+      env?: Record<string, string>;
+      provenance?: { sessionId?: string; turnId?: string; task?: TaskRef };
+    };
+    result: { job: DetachedJob };
+  };
+  'jobs.list': {
+    params: { states?: DetachedJobState[]; sessionId?: string; includeTerminal?: boolean };
+    result: { jobs: DetachedJob[]; snapshotRevision: string };
+  };
+  'jobs.get': { params: { jobId: string }; result: { job: DetachedJob } };
+  'jobs.readOutput': {
+    params: { jobId: string; after?: string; before?: string; maxBytes?: number; maxLines?: number };
+    result: {
+      jobId: string;
+      chunks: DetachedJobOutputChunk[];
+      start: string;
+      end: string;
+      hasMore: boolean;
+      truncated: boolean;
+    };
+  };
+  'jobs.ackOutput': {
+    params: {
+      jobId: string;
+      reader: { kind: 'agent'; sessionId: string };
+      through: string;
+      expectedPrevious?: string;
+    };
+    result: { job: DetachedJob };
+  };
+  'jobs.stop': {
+    params: { jobId: string; force?: boolean; expectedProcStart?: string };
+    result: { accepted: true; job: DetachedJob };
+  };
+  'jobs.adopt': {
+    params: {
+      pid: number;
+      procStart?: string;
+      label?: string;
+      logPath?: string;
+      provenance?: { sessionId?: string; turnId?: string; task?: TaskRef };
+    };
+    result: { job: DetachedJob };
+  };
+  /** `periodic` is rejected unless detachedJobs.periodicSampling is explicitly true. */
+  'jobs.setSampling': {
+    params: {
+      jobId: string;
+      mode: 'off' | 'manual' | 'periodic';
+      targetSessionId?: string;
+      intervalMs?: number;
+    };
+    result: { job: DetachedJob };
+  };
+  /** Manual-only delivery while periodic sampling is gated. */
+  'jobs.sample': {
+    params: { jobId: string; targetSessionId?: string; instruction?: string; through?: string };
+    result: { accepted: true; deliveredThrough: string; queued: boolean; job: DetachedJob };
+  };
+  'jobs.feedToSession': {
+    params: {
+      jobId: string;
+      sessionId: string;
+      after?: string;
+      through?: string;
+      instruction?: string;
+      ack?: boolean;
+    };
+    result: { accepted: true; deliveredThrough: string; queued: boolean; job: DetachedJob };
   };
   /**
    * Read a subagent's sidecar transcript. Sidecars live beside the session at
@@ -489,4 +573,13 @@ export const RpcErrorCodes = {
   TaskSnapshotExpired: -32011, // tasks.list cursor is no longer bound to a retained snapshot
   TaskNotControllable: -32012, // task exists but its provider exposes no current stop handle
   TaskIdentityMismatch: -32013, // expected execution no longer matches the canonical task
+  JobNotFound: -32014, // unknown or expired detached job id
+  JobNotControllable: -32015, // observed job or unavailable control capability
+  JobIdentityMismatch: -32016, // PID process-start identity no longer matches
+  JobStateConflict: -32017, // operation is invalid for the current job lifecycle
+  JobCursorInvalid: -32018, // cursor is malformed, stale, foreign, or beyond output
+  JobCursorConflict: -32019, // compare-and-set output watermark moved concurrently
+  JobOutputUnavailable: -32020, // adopted output path is unsafe/unavailable or the store cannot read it
+  JobLimitExceeded: -32021, // job, command, output/read, environment, or sampling ceiling exceeded
+  SamplingTargetUnavailable: -32022, // target session cannot accept a durable visible delivery
 } as const;

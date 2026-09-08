@@ -1,7 +1,7 @@
 // Server -> client notifications. Every event carries a monotonically increasing
 // per-connection seq so clients can detect gaps and resubscribe.
 
-import type { ChatItem, DaemonStatus, PermissionRequestPayload, Session, TaskNode, TaskRef } from './types.js';
+import type { ChatItem, DaemonStatus, DetachedJob, PermissionRequestPayload, Session, TaskNode, TaskRef } from './types.js';
 
 export interface EventEnvelope<T extends EventName = EventName> {
   jsonrpc: '2.0';
@@ -15,6 +15,11 @@ export interface EventMap {
   /** Recursive task-tree changes; only emitted when taskTree is advertised. */
   'tasks.updated': { node: TaskNode; revision: string };
   'tasks.removed': { ref: TaskRef; revision: string };
+  /** Lightweight job projection update; emitted only when detachedJobs is advertised. */
+  'job.updated': { job: DetachedJob; revision: string };
+  'job.removed': { jobId: string; revision: string };
+  /** Output range invalidation only: clients fetch text through jobs.readOutput. */
+  'job.output': { jobId: string; start: string; end: string; bytes: number; lines?: number; at: string; revision: string };
   /** A complete new item appended to the conversation. */
   'chat.append': { sessionId: string; item: ChatItem; cursor: string };
   /** Streaming text growth on an existing item (assistant text or thinking). */
