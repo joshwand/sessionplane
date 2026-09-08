@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.2
 title: Persist and project recursive task identity and lineage
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:19'
-updated_date: '2026-09-08 00:45'
+updated_date: '2026-09-08 00:47'
 labels: []
 dependencies:
   - TASK-17.2.1
@@ -24,9 +24,9 @@ Daemon task-tree registry foundation: provider-qualified execution identity, dur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Duplicate sightings retain a stable identity across restart while distinct owners and retries remain separate
-- [ ] #2 Nested nodes, unresolved parents, invalid edges and retained ancestor stubs preserve honest independent lifecycle states
-- [ ] #3 Bounded snapshot pagination and revisioned updates/removals behave correctly under concurrent changes and restart
+- [x] #1 Duplicate sightings retain a stable identity across restart while distinct owners and retries remain separate
+- [x] #2 Nested nodes, unresolved parents, invalid edges and retained ancestor stubs preserve honest independent lifecycle states
+- [x] #3 Bounded snapshot pagination and revisioned updates/removals behave correctly under concurrent changes and restart
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -60,3 +60,9 @@ session: 01a078fb-e803-7760-88fb-34eaf37d5dce
 starting: Isolated daemon registry foundation; no provider scanning or server wiring in this increment.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a078fb-e803-7760-88fb-34eaf37d5dce] Registry foundation verified through 2646261 after independent adversarial review and root boundary checks. Stable provider/execution identity, retained parent stubs, safe restart, validated atomic writes, snapshot pagination and revisioned events implemented. Root workspace build and suite pass: 2,129 tests, 4 skipped (11 new registry tests). Provider discovery/server wiring remain separate tasks.
+<!-- SECTION:FINAL_SUMMARY:END -->
