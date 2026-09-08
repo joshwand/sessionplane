@@ -155,10 +155,23 @@ export class JobRegistry {
   }
   private async write(stored: StoredJob): Promise<void> { await this.assertSafeRoot(true); const path = jobRecordPath(dirname(this.root), stored.job.jobId); await ensureSafeJobDirectory(dirname(path)); const contents = JSON.stringify(encode(stored)); if (Buffer.byteLength(contents, 'utf8') > MAX_RECORD_BYTES) throw new JobRegistryError('Detached job metadata exceeds the durable record limit.', 'JobRegistryInvalid'); await this.persist(path, contents); }
   private async reserveRevision(): Promise<number> { await this.assertSafeRoot(true); const revision = this.nextRevision; const next = checkedNext(revision); await atomicWrite(this.highwaterPath(), JSON.stringify({ version: STORE_VERSION, nextRevision: next })); this.nextRevision = next; return revision; }
-  private async commit(stored: StoredJob): Promise<boolean> { const event = auditEntry(stored); await this.appendAudit({ ...event, type: 'prepare' }); await this.write(stored); try { await this.appendAudit({ ...event, type: 'commit' }); return false; } catch { this.writeBlocked = true; return true; } }
+  private async commit(stored: StoredJob): Promise<boolean> {
+    const event = auditEntry(stored);
+    await this.preflightAuditCapacity(event);
+    await this.appendAudit({ ...event, type: 'prepare' });
+    await this.write(stored);
+    try { await this.appendAudit({ ...event, type: 'commit' }); return false; }
+    catch { this.writeBlocked = true; return true; }
+  }
   private highwaterPath(): string { return join(this.root, 'revision.json'); }
   private auditPath(jobId: string): string { return join(this.root, jobId, 'events.jsonl'); }
   private async appendAudit(entry: z.infer<typeof auditSchema>): Promise<void> { await this.assertSafeRoot(true); const path = this.auditPath(entry.jobId); await ensureSafeJobDirectory(dirname(path)); const line = `\n${JSON.stringify(entry)}`; let existing = 0; try { const stat = await lstat(path); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_AUDIT_BYTES) throw new JobRegistryError('Unsafe detached job audit file.', 'JobRegistryInvalid'); existing = stat.size; } catch (error: any) { if (error?.code !== 'ENOENT') throw error; } if (existing + Buffer.byteLength(line, 'utf8') > MAX_AUDIT_BYTES) throw new JobRegistryError('Detached job audit exceeds its durable limit.', 'JobRegistryInvalid'); await this.auditAppend(path, line); }
+  private async preflightAuditCapacity(event: Omit<z.infer<typeof auditSchema>, 'type'>): Promise<void> {
+    const path = this.auditPath(event.jobId); let existing = 0;
+    try { const stat = await lstat(path); if (!stat.isFile() || stat.isSymbolicLink()) throw new JobRegistryError('Unsafe detached job audit file.', 'JobRegistryInvalid'); existing = stat.size; } catch (error: any) { if (error?.code !== 'ENOENT') throw error; }
+    const bytes = Buffer.byteLength(`\n${JSON.stringify({ ...event, type: 'prepare' })}\n${JSON.stringify({ ...event, type: 'commit' })}`, 'utf8');
+    if (existing + bytes > MAX_AUDIT_BYTES) throw new JobRegistryError('Detached job audit lacks room for an atomic metadata commit.', 'JobRegistryInvalid');
+  }
   private async assertSafeRoot(create: boolean): Promise<void> { try { const stat = await lstat(this.root); if (!stat.isDirectory() || stat.isSymbolicLink()) throw new JobRegistryError('Unsafe detached job registry directory.', 'JobRegistryInvalid'); } catch (error: any) { if (error?.code === 'ENOENT' && create) { await mkdir(this.root, { recursive: true }); const stat = await lstat(this.root); if (!stat.isDirectory() || stat.isSymbolicLink()) throw new JobRegistryError('Unsafe detached job registry directory.', 'JobRegistryInvalid'); return; } if (error?.code === 'ENOENT') return; throw error; } }
   private async loadHighwater(): Promise<number> { try { const stat = await lstat(this.highwaterPath()); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_RECORD_BYTES) throw new Error('unsafe revision fence'); const parsed = highwaterSchema.safeParse(JSON.parse(await readFile(this.highwaterPath(), 'utf8'))); if (!parsed.success) throw new Error('invalid revision fence'); return parsed.data.nextRevision; } catch (error: any) { if (error?.code === 'ENOENT') return 1; this.unavailable = true; throw new JobRegistryError('Detached job revision fence is unreadable; recovery is required.', 'JobRegistryInvalid'); } }
   private async loadAudit(): Promise<Map<string, z.infer<typeof auditSchema>[]>> {
@@ -194,7 +207,15 @@ export class JobRegistry {
   }
   private async reconcileAudit(audit: Map<string, z.infer<typeof auditSchema>[]>): Promise<void> {
     if (this.unavailable) throw new JobRegistryError('Detached job audit is unreadable; recovery is required.', 'JobRegistryInvalid');
-    for (const [id, events] of audit) if (!this.jobs.has(id) && events.some((event) => event.type === 'prepare')) this.note(`Ignored orphan audit preparation for ${id}; its revision remains consumed.`);
+    for (const [id, events] of audit) {
+      const groups = new Map<string, z.infer<typeof auditSchema>[]>();
+      for (const event of events) groups.set(event.eventId, [...(groups.get(event.eventId) ?? []), event]);
+      for (const [eventId, group] of groups) {
+        const first = group[0]!;
+        if (group.some((event) => event.revision !== first.revision || event.jobId !== first.jobId || event.recordHash !== first.recordHash || event.state !== first.state || event.at !== first.at || (event.type === 'prepare' && group.filter((item) => item.type === 'prepare').length > 1) || (event.type === 'commit' && group.filter((item) => item.type === 'commit').length > 1))) { this.writeBlocked = true; this.note(`Conflicting audit entries for ${id}/${eventId}; registry is read-only.`); }
+      }
+      if (!this.jobs.has(id) && events.some((event) => event.type === 'prepare')) this.note(`Ignored orphan audit preparation for ${id}; its revision remains consumed.`);
+    }
     for (const [id, stored] of this.jobs) {
       const event = auditEntry(stored);
       const matching = audit.get(id)?.filter((item) => item.eventId === event.eventId) ?? [];
@@ -204,7 +225,7 @@ export class JobRegistry {
       if (matching.some((item) => item.type === 'commit')) continue;
       if (matching.some((item) => item.type === 'prepare')) {
         if (this.writeBlocked) { this.note(`Audit commit for ${id} remains pending recovery.`); continue; }
-        await this.appendAudit({ ...event, type: 'commit' });
+        try { await this.appendAudit({ ...event, type: 'commit' }); } catch { this.writeBlocked = true; this.note(`Audit recovery append for ${id} failed; registry is read-only.`); }
       } else {
         this.writeBlocked = true; this.note(`Job ${id} has no matching audit preparation; registry is read-only.`);
       }
