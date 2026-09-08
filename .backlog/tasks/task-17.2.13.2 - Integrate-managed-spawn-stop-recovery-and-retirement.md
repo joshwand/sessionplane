@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.13.2
 title: Integrate managed spawn stop recovery and retirement
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 21:18'
-updated_date: '2026-09-08 22:10'
+updated_date: '2026-09-08 22:26'
 labels:
   - m3
   - detached
@@ -26,10 +26,10 @@ Complete the remaining TASK-17.2.13 orchestration after supervised output access
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Spawn and idempotent stop validate requests before side effects, enforce active/retained/concurrent limits and expose verified transitions with approved errors.
-- [ ] #2 Startup reconnects authenticated surviving supervisors; absent/mismatched identity is lost, unavailable verification is unknown, and replacement PIDs are never signalled.
-- [ ] #3 Live managed jobs prevent ordinary or when-idle retirement; forced daemon shutdown leaves output/control recoverable.
-- [ ] #4 Integration tests cover initiating-turn completion, failed launch, concurrent stop, restart with continuing output and retirement behavior.
+- [x] #1 Spawn and idempotent stop validate requests before side effects, enforce active/retained/concurrent limits and expose verified transitions with approved errors.
+- [x] #2 Startup reconnects authenticated surviving supervisors; absent/mismatched identity is lost, unavailable verification is unknown, and replacement PIDs are never signalled.
+- [x] #3 Live managed jobs prevent ordinary or when-idle retirement; forced daemon shutdown leaves output/control recoverable.
+- [x] #4 Integration tests cover initiating-turn completion, failed launch, concurrent stop, restart with continuing output and retirement behavior.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -52,6 +52,10 @@ Complete the remaining TASK-17.2.13 orchestration after supervised output access
 [01a08308-3c5a-76b2-98b8-e9bd21015776] Started two file-partitioned isolated checkpoints: /root/supervisor_lifecycle hardens supervisor status/stop and process evidence; /root/managed_lifecycle adds managed-jobs orchestration component. Root audited server integration: both retirement predicates need managed busy state, output flush must continue using sole supervisor writer, unavailable output must not hide lost/unknown metadata, and current TASK-56 policy remains untouched.
 
 [01a08308-3c5a-76b2-98b8-e9bd21015776] Supervisor checkpoint b98b9bc: lifecycle status validation and process identity distinctions; terminal refresh races corrected. Agent build and 11 supervisor tests passed; root verification ongoing.
+
+[01a08308-3c5a-76b2-98b8-e9bd21015776] Integrated as 3e395b0 with ancestry preserved. Implementation agents /root/supervisor_lifecycle (9c2e7b8), /root/managed_lifecycle (051a48a), /root/server_lifecycle (5272ef3); independent adversarial review /root/lifecycle_review and root. Runtime controls derive only from current authenticated evidence; private per-job owner nonce rejects sibling descriptors; unavailable evidence remains unknown, positive process identity loss becomes lost. Both hasLiveWork and hasRunningWork now block retirement for managed jobs. TASK-56 automatic-upgrade policy remains untouched; flag remains required.
+
+[01a08308-3c5a-76b2-98b8-e9bd21015776] Root independent workspace build passed and integrated package diff exactly matches tested branch. Full workspace validation passed 2276 tests with four existing skips (+16 versus prerequisite baseline), using pnpm -r --workspace-concurrency=1 exec vitest run --maxWorkers=2 --minWorkers=1. Initial fully parallel run had disk/load timeouts plus a stop-completion assertion that was corrected to await verified terminal state. Regression coverage: 11 manager tests, 12 supervisor tests, 3 new RPC acceptance tests including actual runner idle transition, invalid-shebang failed launch, concurrent stop, new output after forced shutdown/restart, output invalidation byte counts and retirement. Test subprocesses cleaned separately; no user daemon restart/deployment.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -67,3 +71,9 @@ created: 2026-09-08 21:59
 executor: codex; session: 01a08308-3c5a-76b2-98b8-e9bd21015776; agent: /root; starting: integrate verified managed lifecycle and retirement in isolated checkpoints.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a08308-3c5a-76b2-98b8-e9bd21015776] Completed managed spawn/stop with validation and limits, authenticated restart reconciliation, recoverable output/control, and daemon retirement protection. Merged 3e395b0; independent build and all 2276 tests passed with four existing skips under bounded test concurrency.
+<!-- SECTION:FINAL_SUMMARY:END -->
