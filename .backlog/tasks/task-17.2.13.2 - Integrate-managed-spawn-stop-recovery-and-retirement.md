@@ -4,7 +4,7 @@ title: Integrate managed spawn stop recovery and retirement
 status: To Do
 assignee: []
 created_date: '2026-09-08 21:18'
-updated_date: '2026-09-08 21:21'
+updated_date: '2026-09-08 21:22'
 labels:
   - m3
   - detached
@@ -35,6 +35,8 @@ Complete the remaining TASK-17.2.13 orchestration after supervised output access
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a082ce-c3d2-7080-951a-3fb9ebd97286] Root integration review notes: use hasLiveWork/IdleGovernor busy seam rather than broad client upgrade changes. Supervisor processIdentity currently conflates absent and temporarily unverifiable; .13.2 must distinguish for lost vs unknown without signalling. Exercise very short-lived successful executables as well as delayed Node children: a child exiting before ps identity lookup must expose truthful terminal outcome and never claim verified running. Derive controls only from authenticated current supervisor evidence; do not persist authority.
+
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Root read-side integration audit: main.ts wires IdleGovernor and RegistrationWatchdog to hasRunningWork (not only hasLiveWork). Managed-job busy semantics must cover both predicates or automatic idle/yield can still retire the daemon. Existing extension restartDaemon already honors DaemonBusy; keep TASK-56 automatic-upgrade policy untouched.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
