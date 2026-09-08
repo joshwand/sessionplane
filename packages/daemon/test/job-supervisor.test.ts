@@ -82,7 +82,7 @@ describe('managed job supervisor (real subprocess)', () => {
     expect(read.hasMore).toBe(true);
   });
 
-  it('rejects malformed and wrong-job authenticated success payloads', async () => {
+  it('rejects malformed status, stop, and output authenticated success payloads', async () => {
     const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-schema-'));
     const identity = await processIdentity(process.pid);
     if (!identity) throw new Error('test process identity unavailable');
@@ -93,6 +93,12 @@ describe('managed job supervisor (real subprocess)', () => {
     const descriptorPath = join(home, 'supervisor.json');
     await writeFile(descriptorPath, JSON.stringify({ version: 1, host: '127.0.0.1', port: address.port, token: 'a'.repeat(43), supervisor: identity }), { mode: 0o600 }); await chmod(descriptorPath, 0o600);
     const connection = await JobSupervisorConnection.fromDescriptor(descriptorPath);
+    response = { state: 'running' };
+    await expect(connection.status()).rejects.toMatchObject({ code: 'Unavailable' });
+    response = { state: 'running', supervisor: { ...identity, procStart: 'replacement-supervisor' }, child: identity };
+    await expect(connection.status()).rejects.toMatchObject({ code: 'Unavailable' });
+    response = { state: 'running', supervisor: identity, child: { pid: 'not-a-pid', procStart: 'x', verifiedAt: 'now' } };
+    await expect(connection.stop()).rejects.toMatchObject({ code: 'Unavailable' });
     await expect(connection.readOutput({ jobId: 'managed-job' })).rejects.toMatchObject({ code: 'Unavailable' });
     response = { jobId: 'managed-job', startCursor: 'x', endCursor: 'x' };
     await expect(connection.projection('managed-job')).rejects.toMatchObject({ code: 'Unavailable' });
@@ -138,6 +144,12 @@ describe('managed job supervisor (real subprocess)', () => {
     expect((await eventually(() => failed.status(), (status) => status.state === 'failed')).exit?.reason).toMatch(/verify|spawn|ENOENT/i);
   });
 
+  it('reports an immediately successful child as exited without claiming verified running', async () => {
+    const { connection } = await launch(['-e', '']);
+    const status = await eventually(() => connection.status(), (value) => value.state === 'exited');
+    expect(status).toMatchObject({ state: 'exited', exit: { code: 0 } });
+  });
+
   it('gracefully stops when possible, escalates when ignored, and repeated stop is idempotent', async () => {
     const graceful = await launch(['-e', 'setInterval(() => {}, 1000)']);
     expect((await graceful.connection.stop()).state).toBe('stopping');
@@ -150,5 +162,9 @@ describe('managed job supervisor (real subprocess)', () => {
     const stopped = await eventually(() => stubborn.connection.status(), (status) => status.state === 'stopped');
     expect(stopped.exit?.signal).toBe('SIGKILL');
     expect((await stubborn.connection.stop()).state).toBe('stopped');
+
+    const forced = await launch(['-e', 'setInterval(() => {}, 1000)']);
+    expect((await forced.connection.stop({ force: true })).state).toBe('stopping');
+    expect((await eventually(() => forced.connection.status(), (status) => status.state === 'stopped')).exit?.signal).toBe('SIGKILL');
   });
 });
