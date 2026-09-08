@@ -35,6 +35,15 @@ describe('JobOutputStore', () => {
     await expect(value.readOutput({ jobId: 'job', after: `joc1.${Buffer.from(JSON.stringify(body)).toString('base64url')}` })).rejects.toMatchObject({ code: 'CursorInvalid' });
   });
 
+  it('rejects cursors inside a complete UTF-8 code point for reads and acknowledgements', async () => {
+    const { value } = await store(); const end = await value.append('job', 'stdout', Buffer.from('é'));
+    const body = JSON.parse(Buffer.from(end.slice(5), 'base64url').toString()); body.o = 1;
+    const middle = `joc1.${Buffer.from(JSON.stringify(body)).toString('base64url')}`;
+    await expect(value.readOutput({ jobId: 'job', after: middle })).rejects.toMatchObject({ code: 'CursorInvalid' });
+    await expect(value.readOutput({ jobId: 'job', before: middle })).rejects.toMatchObject({ code: 'CursorInvalid' });
+    await expect(value.ackAgent({ jobId: 'job', sessionId: 'a', through: middle })).rejects.toMatchObject({ code: 'CursorInvalid' });
+  });
+
   it('does not replace a unicode sequence split between appends, then renders it', async () => {
     const { value } = await store(); const smile = Buffer.from('😀'); await value.append('job', 'stdout', smile.subarray(0, 2));
     const waiting = await value.readOutput({ jobId: 'job' }); expect(waiting.chunks).toEqual([]); expect(waiting.end).toBe(waiting.start);
