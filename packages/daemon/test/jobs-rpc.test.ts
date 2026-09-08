@@ -1,0 +1,94 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { WebSocket } from 'ws';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { JobOutputStore } from '../src/job-output-store.js';
+import { JobRegistry } from '../src/job-registry.js';
+import { DaemonServer } from '../src/server.js';
+
+const dirs: string[] = [];
+const servers: DaemonServer[] = [];
+
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((server) => server.close()));
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+async function seed(dir: string) {
+  const registry = new JobRegistry(join(dir, '.vsagent'));
+  const output = new JobOutputStore(join(dir, '.vsagent'));
+  await registry.load(); await output.load();
+  const end = await output.append('job-one', 'stdout', Buffer.from('hello'));
+  const range = await output.readOutput({ jobId: 'job-one' });
+  await registry.create({
+    jobId: 'job-one', kind: 'shell', ownership: 'managed', label: 'safe label',
+    command: { executable: 'safe-command', args: [], display: 'safe-command' }, cwd: '/safe',
+    provenance: { createdBy: 'agent', sessionId: 'session-a' }, state: 'running',
+  });
+  return { start: range.start, end };
+}
+
+async function start(dir: string, enabled: boolean) {
+  const server = new DaemonServer({ claudeDir: join(dir, '.claude'), claudeStateFile: join(dir, '.claude.json'), vsagentDir: join(dir, '.vsagent') }, undefined, { detachedJobsEnabled: enabled });
+  servers.push(server);
+  return { server, info: await server.listen() };
+}
+
+async function connect(port: number, token: string) {
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/rpc?token=${token}`);
+  await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
+  const notices: { method: string; params: any }[] = [];
+  const replies = new Map<number, (reply: any) => void>(); let id = 0;
+  socket.on('message', (data) => { const message = JSON.parse(String(data)); if (message.method) notices.push(message); else if (message.id !== undefined) replies.get(message.id)?.(message); });
+  return {
+    notices,
+    async call(method: string, params: unknown = {}) { const requestId = ++id; socket.send(JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params })); return await new Promise<any>((resolve, reject) => { const timeout = setTimeout(() => reject(new Error(`timed out: ${method}`)), 2_000); replies.set(requestId, (reply) => { clearTimeout(timeout); replies.delete(requestId); resolve(reply); }); }); },
+    async close() { if (socket.readyState === WebSocket.CLOSED) return; await new Promise<void>((resolve) => { socket.once('close', resolve); socket.close(); }); },
+  };
+}
+
+describe('detached job read-side RPC', () => {
+  it('keeps an unavailable store absent rather than reporting an empty verified list', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir);
+    const { info } = await start(dir, false); const client = await connect(info.port, info.token);
+    expect((await client.call('daemon.status')).result.capabilities).toBeUndefined();
+    expect((await client.call('jobs.list')).error.code).toBe(-32601);
+    await client.close();
+  });
+
+  it('reads bounded durable output, acknowledges with a revisioned event, and recovers after restart', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); const { start: initial, end } = await seed(dir);
+    const first = await start(dir, true); const client = await connect(first.info.port, first.info.token);
+    expect((await client.call('daemon.status')).result.capabilities.detachedJobs).toEqual({ rpcVersion: 1, storeVersion: 1 });
+    const listed = await client.call('jobs.list', { sessionId: 'session-a' });
+    expect(listed.result.jobs).toHaveLength(1); expect(listed.result.jobs[0]).not.toHaveProperty('env');
+    const output = await client.call('jobs.readOutput', { jobId: 'job-one', after: initial, maxBytes: 5 });
+    expect(output.result).toMatchObject({ jobId: 'job-one', end, chunks: [{ text: 'hello' }] });
+    const ack = await client.call('jobs.ackOutput', { jobId: 'job-one', reader: { kind: 'agent', sessionId: 'session-a' }, through: end, expectedPrevious: initial });
+    expect(ack.result.job.output).toMatchObject({ endCursor: end, unreadBytes: 0 });
+    await vi.waitFor(() => expect(client.notices.filter((notice) => notice.method === 'job.updated')).toHaveLength(1));
+    const event = client.notices.find((notice) => notice.method === 'job.updated')!;
+    expect(Number(event.params.revision)).toBeGreaterThan(Number(listed.result.snapshotRevision));
+    const otherReader = await client.call('jobs.ackOutput', { jobId: 'job-one', reader: { kind: 'agent', sessionId: 'session-b' }, through: end, expectedPrevious: initial });
+    expect(otherReader.result.job.output.unreadBytes).toBe(0);
+    expect((await client.call('jobs.get', { jobId: 'job-one' })).result.job.output.unreadBytes).toBe(0);
+    await Promise.all([
+      first.server.appendDetachedJobOutput('job-one', 'stdout', Buffer.from('!')),
+      first.server.appendDetachedJobOutput('job-one', 'stdout', Buffer.from('?')),
+    ]);
+    await vi.waitFor(() => expect(client.notices.filter((notice) => notice.method === 'job.output')).toHaveLength(1));
+    const outputEvent = client.notices.find((notice) => notice.method === 'job.output')!;
+    expect(outputEvent.params).toMatchObject({ jobId: 'job-one', bytes: 2 });
+    expect(JSON.stringify(outputEvent.params)).not.toContain('hello');
+    expect((await client.call('jobs.ackOutput', { jobId: 'job-one', reader: { kind: 'agent', sessionId: 'session-a' }, through: end, expectedPrevious: initial })).error.code).toBe(-32019);
+    expect((await client.call('jobs.readOutput', { jobId: 'missing' })).error.code).toBe(-32014);
+    await client.close(); await first.server.close();
+    const second = await start(dir, true); const recovered = await connect(second.info.port, second.info.token);
+    const afterRestart = await recovered.call('jobs.list', { sessionId: 'session-a' });
+    expect(afterRestart.result.jobs[0]).toMatchObject({ state: 'unknown', output: { unreadBytes: 2 } });
+    expect(Number(afterRestart.result.snapshotRevision)).toBeGreaterThan(Number(listed.result.snapshotRevision));
+    await recovered.close();
+  });
+});

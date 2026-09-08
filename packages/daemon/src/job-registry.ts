@@ -56,6 +56,7 @@ export interface CreateJobInput {
   adoption?: { adoptedAt: string; suppliedPid: number; verifiedProcStart: string; userConfirmed: boolean };
 }
 export interface LifecycleUpdate { state: DetachedJobState; process?: DetachedJob['process']; exit?: DetachedJob['exit']; stale?: DetachedJob['stale']; }
+export interface OutputUpdate { startCursor: string; endCursor: string; retainedBytes: number; truncatedBeforeCursor?: string; unreadBytes: number; unreadLines?: number; lastOutputAt?: string; }
 
 /** Return a safe path for a job record. IDs are deliberately not arbitrary paths. */
 export function jobRegistryDirectory(vsagentDir: string): string { return join(vsagentDir, 'jobs'); }
@@ -145,6 +146,29 @@ export class JobRegistry {
       if (terminal(previous.job.state) && !terminal(captured.state)) throw new JobRegistryError('Terminal detached jobs cannot return to a live state.', 'JobRegistryInvalid');
       const at = this.now().toISOString(); const job = publicJobSchema.parse({ ...previous.job, state: captured.state, process: captured.process ?? previous.job.process, exit: captured.exit ?? previous.job.exit, stale: captured.stale, updatedAt: at, startedAt: previous.job.startedAt ?? (captured.state === 'running' ? at : undefined), finishedAt: terminal(captured.state) ? previous.job.finishedAt ?? at : undefined, revision: String(await this.reserveRevision()) });
       const stored = storedJobSchema.parse({ ...previous, job }); const auditPending = await this.commit(stored); this.jobs.set(jobId, stored); this.recovered.delete(jobId); if (auditPending) this.note(`Job ${jobId} metadata committed; audit commit is pending recovery.`); return publicJob(stored);
+    });
+  }
+
+  /**
+   * The output bytes and reader watermark live in JobOutputStore, but their
+   * public projection is part of the durable job record.  Recording a new
+   * projection advances the registry revision, which makes an acknowledgement
+   * observable to clients after reconnect instead of merely changing a side
+   * file beneath an otherwise identical job.
+   */
+  async recordOutput(jobId: string, output: OutputUpdate): Promise<DetachedJob> {
+    const captured = clone(output); return this.mutate(async () => {
+      this.assertWritable();
+      const previous = this.jobs.get(jobId); if (!previous) throw new JobRegistryError('Detached job not found.', 'JobRegistryNotFound');
+      const at = this.now().toISOString();
+      const job = publicJobSchema.parse({ ...previous.job, output: captured, updatedAt: at, revision: String(await this.reserveRevision()) });
+      const stored = storedJobSchema.parse({ ...previous, job });
+      // Output capture can update many times per second. Its revision fence is
+      // durable through revision.json plus the atomic job record, but it is
+      // intentionally outside the bounded lifecycle audit, whose prepare /
+      // commit pairs are for process identity and state transitions.
+      await this.write(stored); this.jobs.set(jobId, stored);
+      return publicJob(stored);
     });
   }
 

@@ -116,6 +116,9 @@ import type { DaemonEnv } from './env.js';
 import { envInt, resolveSidecarMaxBytes } from './env.js';
 import { TaskRegistry, TaskRegistryError, taskRegistryPath, type TaskRegistryEvent } from './task-registry.js';
 import { TaskService } from './task-service.js';
+import { JobRegistry, JobRegistryError } from './job-registry.js';
+import { JobOutputStore, JobOutputStoreError, type OutputProjection } from './job-output-store.js';
+import type { OutputStream } from './job-output-disk.js';
 import { discoverClaudeTasks } from './claude-task-discovery.js';
 import { discoverCodexTasks } from './codex-task-discovery.js';
 import type { CodexRequest } from './codex-history.js';
@@ -181,6 +184,8 @@ export interface DaemonServerOptions {
   taskTreeEnabled?: boolean;
   /** Test seam for bounded, read-only Codex task discovery. */
   taskCodexRequest?: CodexRequest;
+  /** Test seam for the detached-job read-side feature gate. */
+  detachedJobsEnabled?: boolean;
   /** Overrides the interested-root reconciliation interval. */
   taskRefreshMs?: number;
 }
@@ -504,8 +509,15 @@ export class DaemonServer {
   private taskRefreshTimer: ReturnType<typeof setInterval> | undefined;
   private readonly taskRefreshMs: number;
   private readonly taskTreeEnabled: boolean;
+  private readonly detachedJobsEnabled: boolean;
   private readonly taskCodexRequest: CodexRequest | undefined;
   private taskService: TaskService | undefined;
+  private jobRegistry: JobRegistry | undefined;
+  private jobOutput: JobOutputStore | undefined;
+  /** Timed batches cap visible job invalidations at ten events per second/job. */
+  private readonly pendingJobUpdates = new Set<string>();
+  private readonly pendingJobOutput = new Map<string, { start: string; end: string; bytes: number; lines?: number; at: string; target: string }>();
+  private jobUpdateFlushScheduled = false;
   readonly token: string;
   /** Epoch ms this server object came up; reported in daemon.status. */
   readonly startedAt = Date.now();
@@ -570,6 +582,7 @@ export class DaemonServer {
     this.waitingRefreshMs = options.waitingRefreshMs ?? WAITING_REFRESH_MS;
     this.taskRefreshMs = options.taskRefreshMs ?? TASK_REFRESH_MS;
     this.taskTreeEnabled = options.taskTreeEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
+    this.detachedJobsEnabled = options.detachedJobsEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
     this.taskCodexRequest = options.taskCodexRequest;
     this.coldTasks = new ColdTaskCache(
       options.listSidecars === undefined ? {} : { list: options.listSidecars },
@@ -830,7 +843,10 @@ export class DaemonServer {
     };
     if (authRequired) status.authRequired = true;
     if (this.sessions.codexCatalog !== undefined) status.codex = await this.sessions.codexCatalog.getAvailability();
-    if (this.taskService !== undefined) status.capabilities = { taskTree: { rpcVersion: 1, storeVersion: 1 } };
+    const capabilities: NonNullable<DaemonStatus['capabilities']> = {};
+    if (this.taskService !== undefined) capabilities.taskTree = { rpcVersion: 1, storeVersion: 1 };
+    if (this.jobRegistry !== undefined && this.jobOutput !== undefined) capabilities.detachedJobs = { rpcVersion: 1, storeVersion: 1 };
+    if (Object.keys(capabilities).length) status.capabilities = capabilities;
     return status;
   }
 
@@ -854,6 +870,133 @@ export class DaemonServer {
     });
     service.subscribe((event) => void this.publishTaskEvent(service, event).catch(() => undefined));
     this.taskService = service;
+  }
+
+  /** Feature-gated before listening so an unreadable durable store is inert. */
+  private async initializeDetachedJobs(): Promise<void> {
+    if (!this.detachedJobsEnabled) return;
+    const registry = new JobRegistry(this.env.vsagentDir);
+    const output = new JobOutputStore(this.env.vsagentDir);
+    try {
+      await registry.load();
+      await output.load();
+    } catch (error) {
+      // Do not expose a capability or turn an unavailable store into an empty
+      // list.  The generic daemon diagnostic intentionally excludes paths,
+      // command data, output, and environment values.
+      console.error(`detached job stores unavailable: ${error instanceof Error ? error.name : 'unknown error'}`);
+      return;
+    }
+    this.jobRegistry = registry;
+    this.jobOutput = output;
+  }
+
+  private requireDetachedJobs(): { registry: JobRegistry; output: JobOutputStore } {
+    if (this.jobRegistry === undefined || this.jobOutput === undefined)
+      throw new RpcError(RpcErrorCodes.MethodNotFound, 'detached jobs are unavailable');
+    return { registry: this.jobRegistry, output: this.jobOutput };
+  }
+
+  private async projectedJob(job: import('@vsagent/protocol').DetachedJob, sessionId?: string) {
+    const target = sessionId ?? job.sampling.targetSessionId ?? job.provenance.sessionId;
+    // Jobs without a durable agent target retain their stored generic output
+    // projection. Do not invent a reader identity merely to calculate unread.
+    if (target === undefined) return job;
+    const { output } = this.requireDetachedJobs();
+    const projection = await output.projection(job.jobId, target);
+    return this.withOutputProjection(job, projection);
+  }
+
+  private withOutputProjection(job: import('@vsagent/protocol').DetachedJob, projection: OutputProjection) {
+    return {
+      ...job,
+      output: {
+        startCursor: projection.startCursor,
+        endCursor: projection.endCursor,
+        retainedBytes: projection.retainedBytes,
+        unreadBytes: projection.unreadBytes,
+        ...(projection.removedUnreadBytes > 0 ? { truncatedBeforeCursor: projection.startCursor } : {}),
+        ...(projection.lastOutputAt === undefined ? {} : { lastOutputAt: projection.lastOutputAt }),
+      },
+    };
+  }
+
+  private scheduleJobUpdated(jobId?: string): void {
+    if (jobId !== undefined) this.pendingJobUpdates.add(jobId);
+    if (this.jobUpdateFlushScheduled) return;
+    this.jobUpdateFlushScheduled = true;
+    setTimeout(() => void this.flushJobUpdates(), 100);
+  }
+
+  private async flushJobUpdates(): Promise<void> {
+    this.jobUpdateFlushScheduled = false;
+    const registry = this.jobRegistry; const outputStore = this.jobOutput;
+    const ids = new Set(this.pendingJobUpdates); const outputs = new Map(this.pendingJobOutput);
+    this.pendingJobUpdates.clear(); this.pendingJobOutput.clear();
+    if (registry === undefined || outputStore === undefined) return;
+    try {
+      // Output capture can be very chatty. Persist only the last projection in
+      // this interval, keeping the audit bounded while its revision still
+      // fences every visible coalesced invalidation across daemon restarts.
+      for (const [jobId, pending] of outputs) {
+        const existing = registry.get(jobId); if (existing === undefined) continue;
+        const projection = await outputStore.projection(jobId, pending.target);
+        const next = this.withOutputProjection(existing, projection).output;
+        if (JSON.stringify(existing.output) !== JSON.stringify(next)) await registry.recordOutput(jobId, next);
+        ids.add(jobId);
+      }
+      const snapshotRevision = registry.list().snapshotRevision;
+      for (const jobId of ids) {
+        const job = registry.get(jobId);
+        if (job === undefined) continue;
+        for (const connection of this.connections) this.notify(connection, 'job.updated', { job, revision: snapshotRevision });
+      }
+      for (const [jobId, output] of outputs) {
+        const { target: _target, ...event } = output;
+        for (const connection of this.connections) this.notify(connection, 'job.output', { jobId, ...event, revision: snapshotRevision });
+      }
+    } catch (error) {
+      console.error(`detached job event flush failed: ${error instanceof Error ? error.name : 'unknown error'}`);
+    }
+    if (this.pendingJobUpdates.size || this.pendingJobOutput.size) this.scheduleJobUpdated();
+  }
+
+  /**
+   * Internal seam for the later supervisor. It is deliberately not an RPC:
+   * only daemon-owned process capture may append bytes. Events carry ranges,
+   * never output text, and are coalesced with the projection update above.
+   */
+  async appendDetachedJobOutput(jobId: string, stream: OutputStream, bytes: Uint8Array, at?: string): Promise<string> {
+    try {
+      const { registry, output } = this.requireDetachedJobs();
+      const existing = registry.get(jobId);
+      if (existing === undefined) throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
+      const target = existing.sampling.targetSessionId ?? existing.provenance.sessionId;
+      const before = target === undefined ? undefined : await output.projection(jobId, target);
+      const end = await output.append(jobId, stream, bytes, at);
+      if (target !== undefined) {
+        const prior = before?.endCursor ?? end;
+        const pending = this.pendingJobOutput.get(jobId);
+        this.pendingJobOutput.set(jobId, { start: pending?.start ?? prior, end, bytes: (pending?.bytes ?? 0) + bytes.byteLength, at: at ?? new Date().toISOString(), target });
+        this.scheduleJobUpdated(jobId);
+      }
+      return end;
+    } catch (error) { this.mapJobStoreError(error); }
+  }
+
+  private mapJobStoreError(error: unknown): never {
+    if (error instanceof JobRegistryError) {
+      if (error.code === 'JobRegistryNotFound') throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
+      throw new RpcError(RpcErrorCodes.JobOutputUnavailable, 'detached job store is unavailable');
+    }
+    if (error instanceof JobOutputStoreError) {
+      const code = error.code === 'CursorInvalid' ? RpcErrorCodes.JobCursorInvalid
+        : error.code === 'CursorConflict' ? RpcErrorCodes.JobCursorConflict
+          : error.code === 'LimitExceeded' ? RpcErrorCodes.JobLimitExceeded
+            : error.code === 'Invalid' ? RpcErrorCodes.InvalidParams : RpcErrorCodes.JobOutputUnavailable;
+      throw new RpcError(code, error.message);
+    }
+    throw error;
   }
 
   private async refreshInterestedTaskRoots(): Promise<void> {
@@ -1166,6 +1309,7 @@ export class DaemonServer {
   async listen(port = 0): Promise<DaemonServerInfo> {
     await this.restoreProfileFallbackStore();
     await this.initializeTaskTree();
+    await this.initializeDetachedJobs();
     const http = createServer((req, res) => {
       if (req.url === '/healthz') {
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -1341,6 +1485,68 @@ export class DaemonServer {
       }
       case 'projects.list':
         return this.sessions.listProjects();
+      case 'jobs.list': {
+        const p = params as RpcRequestMap['jobs.list']['params'];
+        if (!p || (p.states !== undefined && (!Array.isArray(p.states) || p.states.some((state) => !['starting', 'running', 'stopping', 'exited', 'failed', 'stopped', 'lost', 'unknown'].includes(state)))) || (p.sessionId !== undefined && (typeof p.sessionId !== 'string' || !p.sessionId || p.sessionId.length > 512)) || (p.includeTerminal !== undefined && typeof p.includeTerminal !== 'boolean'))
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid detached job list filter');
+        try {
+          const { registry } = this.requireDetachedJobs();
+          const listed = registry.list();
+          const terminal = new Set(['exited', 'failed', 'stopped', 'lost']);
+          const filtered = listed.jobs.filter((job) =>
+            (p.states === undefined || p.states.includes(job.state))
+            && (p.sessionId === undefined || job.provenance.sessionId === p.sessionId)
+            && (p.includeTerminal === true || !terminal.has(job.state)),
+          );
+          if (filtered.length > 32)
+            throw new RpcError(RpcErrorCodes.JobLimitExceeded, 'detached job list exceeds the 32-job read limit');
+          const jobs = await Promise.all(filtered.map((job) => this.projectedJob(job, p.sessionId)));
+          return { jobs, snapshotRevision: listed.snapshotRevision };
+        } catch (error) { this.mapJobStoreError(error); }
+      }
+      case 'jobs.get': {
+        const p = params as RpcRequestMap['jobs.get']['params'];
+        if (!p || typeof p.jobId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(p.jobId))
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid detached job id');
+        try {
+          const { registry } = this.requireDetachedJobs();
+          const job = registry.get(p.jobId);
+          if (job === undefined) throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
+          return { job };
+        } catch (error) { this.mapJobStoreError(error); }
+      }
+      case 'jobs.readOutput': {
+        const p = params as RpcRequestMap['jobs.readOutput']['params'];
+        if (!p || typeof p.jobId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(p.jobId) || (p.after !== undefined && (typeof p.after !== 'string' || !p.after)) || (p.before !== undefined && (typeof p.before !== 'string' || !p.before)) || (p.maxBytes !== undefined && (!Number.isSafeInteger(p.maxBytes) || p.maxBytes < 1)) || (p.maxLines !== undefined && (!Number.isSafeInteger(p.maxLines) || p.maxLines < 1)))
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid detached job output request');
+        try {
+          const { registry, output } = this.requireDetachedJobs();
+          if (registry.get(p.jobId) === undefined) throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
+          const read = await output.readOutput(p);
+          const { removedUnread: _removedUnread, ...result } = read;
+          return result;
+        } catch (error) { this.mapJobStoreError(error); }
+      }
+      case 'jobs.ackOutput': {
+        const p = params as RpcRequestMap['jobs.ackOutput']['params'];
+        if (!p || typeof p.jobId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(p.jobId) || !p.reader || p.reader.kind !== 'agent' || typeof p.reader.sessionId !== 'string' || !p.reader.sessionId || p.reader.sessionId.length > 512 || typeof p.through !== 'string' || !p.through || (p.expectedPrevious !== undefined && (typeof p.expectedPrevious !== 'string' || !p.expectedPrevious)))
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid detached job acknowledgement');
+        try {
+          const { registry, output } = this.requireDetachedJobs();
+          const existing = registry.get(p.jobId);
+          if (existing === undefined) throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
+          await output.ackAgent({ jobId: p.jobId, sessionId: p.reader.sessionId, through: p.through, ...(p.expectedPrevious === undefined ? {} : { expectedPrevious: p.expectedPrevious }) });
+          const projected = await output.projection(p.jobId, p.reader.sessionId);
+          const canonicalReader = existing.sampling.targetSessionId ?? existing.provenance.sessionId;
+          // A different agent's watermark is private reader state. It must not
+          // overwrite the job's durable default projection or create a global
+          // update that makes another client look caught up.
+          if (p.reader.sessionId !== canonicalReader) return { job: this.withOutputProjection(existing, projected) };
+          const job = await registry.recordOutput(p.jobId, this.withOutputProjection(existing, projected).output);
+          this.scheduleJobUpdated(p.jobId);
+          return { job: this.withOutputProjection(job, projected) };
+        } catch (error) { this.mapJobStoreError(error); }
+      }
       case 'sessions.list': {
         const p = params as RpcRequestMap['sessions.list']['params'];
         const sessions = await this.sessions.listSessions(p.projectPath);
