@@ -96,6 +96,14 @@ describe('managed job orchestration', () => {
     expect(registry.get(job.jobId)!.state).toBe('stopping'); setStatus({ state: 'stopping', supervisor: identity, child: identity }); await manager.dispose();
   });
 
+  it('does not let a delayed poll transport failure revoke a completed stop', async () => {
+    const { executable, manager, registry, connection } = await fixture(); const job = await manager.spawn(spawn(executable));
+    let reject!: (error: Error) => void; const delayed = new Promise<SupervisorStatus>((_resolve, fail) => { reject = fail; });
+    (connection.status as any).mockImplementationOnce(() => delayed);
+    const polling = manager.poll(); await Promise.resolve(); await manager.stop(job.jobId); reject(new Error('temporary transport failure')); await polling;
+    expect(registry.get(job.jobId)!.state).toBe('stopping'); expect(manager.get(job.jobId)!.control.canStop).toBe(true); await manager.dispose();
+  });
+
   it('reconnects after a temporary control transport failure and preserves terminal evidence', async () => {
     const { home, executable, manager, registry, connection, reconnect } = await fixture(); const job = await manager.spawn(spawn(executable));
     await writeFile(join(home, 'jobs', job.jobId, 'supervisor-owner.json'), '{"version":1}');
