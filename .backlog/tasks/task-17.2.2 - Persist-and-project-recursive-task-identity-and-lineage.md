@@ -1,9 +1,11 @@
 ---
 id: TASK-17.2.2
 title: Persist and project recursive task identity and lineage
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-08 00:19'
+updated_date: '2026-09-08 00:26'
 labels: []
 dependencies:
   - TASK-17.2.1
@@ -26,3 +28,21 @@ Daemon task-tree registry foundation: provider-qualified execution identity, dur
 - [ ] #2 Nested nodes, unresolved parents, invalid edges and retained ancestor stubs preserve honest independent lifecycle states
 - [ ] #3 Bounded snapshot pagination and revisioned updates/removals behave correctly under concurrent changes and restart
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Define provider-qualified observation identity and persisted task-tree store with serialized atomic writes. 2. Reconcile explicit parent edges and independent node state, retaining unresolved references and ancestor stubs. 3. Serve bounded immutable snapshots with opaque expiring cursors and revisioned updates/removals. 4. Test restart identity, retries, invalid graph edges, pagination/concurrency and corruption behavior; review and merge without enabling runtime RPCs.
+<!-- SECTION:PLAN:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @codex
+created: 2026-09-08 00:26
+---
+executor: codex
+session: 01a078fb-e803-7760-88fb-34eaf37d5dce
+starting: Isolated daemon registry foundation; no provider scanning or server wiring in this increment.
+---
+<!-- COMMENTS:END -->

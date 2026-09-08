@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.1
 title: Define the recursive task protocol contract
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:18'
-updated_date: '2026-09-08 00:25'
+updated_date: '2026-09-08 00:26'
 labels: []
 dependencies: []
 documentation:
@@ -23,9 +23,9 @@ First verified increment of the approved recursive task foundation. Define addit
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Task references and nodes represent arbitrary-depth delegation and unknown provider facts without changing existing task fields
-- [ ] #2 Task list/get/stop requests, updates/removals, capability and stable errors match the approved design
-- [ ] #3 Type fixtures and workspace build preserve compatibility for existing clients
+- [x] #1 Task references and nodes represent arbitrary-depth delegation and unknown provider facts without changing existing task fields
+- [x] #2 Task list/get/stop requests, updates/removals, capability and stable errors match the approved design
+- [x] #3 Type fixtures and workspace build preserve compatibility for existing clients
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -53,3 +53,9 @@ session: 01a078fb-e803-7760-88fb-34eaf37d5dce
 starting: Recursive task contract in isolated worktree; implementation delegated to GPT-5.6-Terra.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a078fb-e803-7760-88fb-34eaf37d5dce] Recursive task protocol committed as 0a0a91e and merged to main. Root independently reviewed and ran workspace build plus full test suite: 2,118 passed, 4 skipped; tsc contract fixtures passed. Adversarial source review clean; runtime retry-identity verification belongs to TASK-17.2.2. No runtime support advertised.
+<!-- SECTION:FINAL_SUMMARY:END -->
