@@ -30,8 +30,8 @@ async function seed(dir: string) {
   return { start: range.start, end };
 }
 
-async function start(dir: string, enabled: boolean) {
-  const server = new DaemonServer({ claudeDir: join(dir, '.claude'), claudeStateFile: join(dir, '.claude.json'), vsagentDir: join(dir, '.vsagent') }, undefined, { detachedJobsEnabled: enabled });
+async function start(dir: string, enabled: boolean, options: ConstructorParameters<typeof DaemonServer>[2] = {}) {
+  const server = new DaemonServer({ claudeDir: join(dir, '.claude'), claudeStateFile: join(dir, '.claude.json'), vsagentDir: join(dir, '.vsagent') }, undefined, { ...options, detachedJobsEnabled: enabled });
   servers.push(server);
   return { server, info: await server.listen() };
 }
@@ -106,6 +106,22 @@ describe('detached job read-side RPC', () => {
     await vi.waitFor(() => expect(client.notices.some((notice) => notice.method === 'job.output' && notice.params.jobId === 'untargeted')).toBe(true));
     const job = (await client.call('jobs.get', { jobId: 'untargeted' })).result.job;
     expect(job.output).toMatchObject({ retainedBytes: 1, unreadBytes: 1 });
+    await client.close();
+  });
+
+  it('coalesces repeated output appends into one scheduled ten-Hz flush window', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir);
+    const registry = new JobRegistry(join(dir, '.vsagent')); await registry.load();
+    await registry.create({ jobId: 'paced', kind: 'watcher', ownership: 'managed', label: 'paced', provenance: { createdBy: 'user' }, state: 'running' });
+    let flush: (() => void) | undefined; let schedules = 0;
+    const { server, info } = await start(dir, true, { scheduleJobEventFlush(fn) { schedules++; flush = fn; return undefined; } });
+    const client = await connect(info.port, info.token);
+    await Promise.all([server.appendDetachedJobOutput('paced', 'stdout', Buffer.from('a')), server.appendDetachedJobOutput('paced', 'stdout', Buffer.from('b'))]);
+    expect(schedules).toBe(1);
+    flush!();
+    await vi.waitFor(() => expect(client.notices.filter((notice) => notice.method === 'job.output').reduce((bytes, notice) => bytes + notice.params.bytes, 0)).toBe(2));
+    await server.appendDetachedJobOutput('paced', 'stdout', Buffer.from('c'));
+    expect(schedules).toBe(2);
     await client.close();
   });
 });

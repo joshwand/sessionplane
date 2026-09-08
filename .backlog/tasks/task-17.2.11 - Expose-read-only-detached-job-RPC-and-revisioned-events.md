@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 21:12'
+updated_date: '2026-09-08 21:14'
 labels:
   - m3
   - detached
@@ -52,6 +52,8 @@ Wire the approved durable stores into read-side jobs.list/get/readOutput/ackOutp
 [01a082ce-c3d2-7080-951a-3fb9ebd97286; /root/rpc; 01a082cf-e083-7ed1-bfdf-045751685f2c] Review-fix checkpoint: output revisions now use validated atomic output-projection overlays rather than lifecycle job.json/audit records, so restart reconciliation remains writable; ack responses preserve recovered unknown state; no-target jobs project/invalidate output; close clears queued event timer. Added restart ack/lifecycle, no-target, and list/get projection-coherence coverage. Focused typecheck + 32 daemon tests passed.
 
 [01a082ce-c3d2-7080-951a-3fb9ebd97286; /root/rpc; 01a082cf-e083-7ed1-bfdf-045751685f2c] Final review fixes: output overlay write now asserts safe registry root and leaf directory before atomic write; newer overlay schema makes the feature unavailable rather than yielding a verified empty list; public updatedAt never regresses behind lifecycle metadata; event test accepts lawful multi-window delivery under load. Focused typecheck + 23 registry/RPC tests passed.
+
+[01a082ce-c3d2-7080-951a-3fb9ebd97286; /root/rpc; 01a082cf-e083-7ed1-bfdf-045751685f2c] Final gap fixes: malformed output overlay now disables job capability rather than skipping valid jobs into an empty verified list; added deterministic coalescing scheduler seam proving repeated appends share a single 100ms flush window. Focused typecheck + 25 registry/RPC tests passed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

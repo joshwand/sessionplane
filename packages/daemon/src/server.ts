@@ -186,6 +186,8 @@ export interface DaemonServerOptions {
   taskCodexRequest?: CodexRequest;
   /** Test seam for the detached-job read-side feature gate. */
   detachedJobsEnabled?: boolean;
+  /** Test seam for the ten-Hz job-event coalescing timer. */
+  scheduleJobEventFlush?: (fn: () => void) => ReturnType<typeof setTimeout> | undefined;
   /** Overrides the interested-root reconciliation interval. */
   taskRefreshMs?: number;
 }
@@ -510,6 +512,7 @@ export class DaemonServer {
   private readonly taskRefreshMs: number;
   private readonly taskTreeEnabled: boolean;
   private readonly detachedJobsEnabled: boolean;
+  private readonly scheduleJobEventFlush: (fn: () => void) => ReturnType<typeof setTimeout> | undefined;
   private readonly taskCodexRequest: CodexRequest | undefined;
   private taskService: TaskService | undefined;
   private jobRegistry: JobRegistry | undefined;
@@ -584,6 +587,7 @@ export class DaemonServer {
     this.taskRefreshMs = options.taskRefreshMs ?? TASK_REFRESH_MS;
     this.taskTreeEnabled = options.taskTreeEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
     this.detachedJobsEnabled = options.detachedJobsEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
+    this.scheduleJobEventFlush = options.scheduleJobEventFlush ?? ((fn) => setTimeout(fn, 100));
     this.taskCodexRequest = options.taskCodexRequest;
     this.coldTasks = new ColdTaskCache(
       options.listSidecars === undefined ? {} : { list: options.listSidecars },
@@ -923,7 +927,7 @@ export class DaemonServer {
     if (jobId !== undefined) this.pendingJobUpdates.add(jobId);
     if (this.jobUpdateFlushScheduled) return;
     this.jobUpdateFlushScheduled = true;
-    this.jobUpdateFlushTimer = setTimeout(() => void this.flushJobUpdates(), 100);
+    this.jobUpdateFlushTimer = this.scheduleJobEventFlush(() => void this.flushJobUpdates());
   }
 
   private async flushJobUpdates(): Promise<void> {

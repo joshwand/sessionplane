@@ -122,7 +122,11 @@ export class JobRegistry {
         if (overlay !== undefined) { this.outputOverlays.set(entry.name, overlay); maxRevision = Math.max(maxRevision, revisionNumber(overlay.revision)); }
         this.jobs.set(entry.name, parsed.data); this.recovered.add(entry.name); maxRevision = Math.max(maxRevision, revision);
       } catch (error) {
-        if (error instanceof JobRegistryError && error.code === 'JobRegistrySchemaTooNew') { this.jobs.clear(); throw error; }
+        // A job record can be individually historical/corrupt and safely
+        // skipped, but its separate output overlay changes the projection of
+        // an otherwise valid job. Treat an invalid overlay as store
+        // unavailable: never advertise a verified empty list in that case.
+        if (error instanceof JobRegistryError && (error.code === 'JobRegistrySchemaTooNew' || error.code === 'JobRegistryInvalid')) { this.jobs.clear(); this.unavailable = true; throw error; }
         this.note(`Skipped unreadable job record ${entry.name}.`);
       }
     }

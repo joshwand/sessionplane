@@ -50,6 +50,14 @@ describe('JobRegistry', () => {
     await expect(restarted.load()).rejects.toMatchObject({ code: 'JobRegistrySchemaTooNew' });
   });
 
+  it('makes a corrupt output overlay unavailable instead of hiding its valid job', async () => {
+    const { dir, registry } = await store();
+    await registry.create(input());
+    await writeFile(join(dir, 'jobs', 'job-one', 'output-projection.json'), '{bad');
+    const restarted = new JobRegistry(dir);
+    await expect(restarted.load()).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
+  });
+
   it('validates exact canonical nested-task provenance, then retains it after reload without provider reads', async () => {
     const ref = { rootSessionId: 'root', taskKey: 'canonical' };
     const { dir, registry } = await store(undefined, { provenanceValidator: { hasTask: (root, task) => root === ref.rootSessionId && task.taskKey === ref.taskKey } });
