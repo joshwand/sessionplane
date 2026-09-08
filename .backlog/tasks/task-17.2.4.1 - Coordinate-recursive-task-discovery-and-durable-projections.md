@@ -1,0 +1,44 @@
+---
+id: TASK-17.2.4.1
+title: Coordinate recursive task discovery and durable projections
+status: In Progress
+assignee:
+  - '@codex'
+created_date: '2026-09-08 01:00'
+updated_date: '2026-09-08 01:09'
+labels: []
+dependencies: []
+documentation:
+  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+parent_task_id: TASK-17.2.4
+type: feature
+ordinal: 83000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Read-only task-tree service joining provider discovery to the registry. Serialize per-root refresh, preserve known facts when sources are incomplete, avoid no-op event churn, and expose list/get plus explicit provider removal. No WebSocket/server wiring in this checkpoint.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Concurrent refreshes cannot publish stale or partially applied task snapshots
+- [ ] #2 Partial historical evidence cannot erase verified ancestry or fabricate descendant completion
+- [ ] #3 Repeated unchanged discovery does not churn task revisions and provider removal retains referenced ancestors
+<!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add an injectable discovery coordinator over the initialized registry, with serialized root refresh and snapshot-safe reads. 2. Preserve verified facts on partial history and suppress unchanged observations. 3. Test concurrency, incomplete sources, removal, and persistence failures; independently review and verify before integration.
+<!-- SECTION:PLAN:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-08 01:09
+---
+executor: codex; session: 01a078fb-e803-7760-88fb-34eaf37d5dce; starting: provider-independent read-only task service while Codex adapter review concludes.
+---
+<!-- COMMENTS:END -->
