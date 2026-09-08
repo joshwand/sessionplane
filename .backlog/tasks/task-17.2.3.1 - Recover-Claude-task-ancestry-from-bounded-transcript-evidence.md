@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.3.1
 title: Recover Claude task ancestry from bounded transcript evidence
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:40'
-updated_date: '2026-09-08 00:53'
+updated_date: '2026-09-08 00:57'
 labels: []
 dependencies: []
 documentation:
@@ -23,9 +23,9 @@ Produce task-registry observations from root/sidecar transcript evidence. Match 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Fixtures recover a root and at least three nested subagents, including sidecars without metadata where result evidence names the child
-- [ ] #2 Missing/ambiguous ancestry, truncated reads and unverified completion remain explicitly unknown
-- [ ] #3 Identity does not change when parent evidence arrives or the same task is observed again; legacy task projection remains unchanged
+- [x] #1 Fixtures recover a root and at least three nested subagents, including sidecars without metadata where result evidence names the child
+- [x] #2 Missing/ambiguous ancestry, truncated reads and unverified completion remain explicitly unknown
+- [x] #3 Identity does not change when parent evidence arrives or the same task is observed again; legacy task projection remains unchanged
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -53,3 +53,9 @@ session: 01a078fb-e803-7760-88fb-34eaf37d5dce
 starting: Claude discovery adapter in isolated worktree.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a078fb-e803-7760-88fb-34eaf37d5dce] Claude historical task discovery implemented through 699fb4c. Root reviewed evidence matching and strict byte limits; workspace build/suite passed on 1c04e46 (2,134 passed/4 skipped), and root reran all 6 discovery regressions plus daemon tsc after the final unreadable-directory fix. Root-to-three-level ancestry, metadata fallback, late-parent stable identity and incomplete/ambiguous sources verified. No live runner or server wiring changed.
+<!-- SECTION:FINAL_SUMMARY:END -->
