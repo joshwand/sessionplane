@@ -33,6 +33,18 @@ const job: DetachedJob = {
 // @ts-expect-error DetachedJob public metadata never exposes launch environment values.
 const invalidPublicJob: DetachedJob = { ...job, env: { SECRET: 'never-public' } };
 
+// @ts-expect-error Public command metadata never exposes environment values.
+const invalidPublicCommand: NonNullable<DetachedJob['command']> = { ...job.command!, env: { SECRET: 'never-public' } };
+
+const adoptedJob: DetachedJob = {
+  ...job,
+  jobId: 'job-2',
+  kind: 'adopted-process',
+  ownership: 'observed',
+  label: 'external watcher',
+  control: { canStop: false, canOpenTerminal: false },
+};
+
 const requests = {
   'jobs.spawn': {
     params: {
@@ -53,7 +65,7 @@ const requests = {
   },
   'jobs.ackOutput': { params: { jobId: job.jobId, reader: { kind: 'agent', sessionId: 'root-session' }, through: 'cursor-5', expectedPrevious: 'cursor-0' }, result: { job } },
   'jobs.stop': { params: { jobId: job.jobId, force: false, expectedProcStart: 'opaque-process-start' }, result: { accepted: true, job } },
-  'jobs.adopt': { params: { pid: 91, procStart: 'other-start', label: 'external watcher', logPath: '/work/external.log', provenance: { task: taskRef } }, result: { job } },
+  'jobs.adopt': { params: { pid: 91, procStart: 'other-start', label: 'external watcher', logPath: '/work/external.log', provenance: { task: taskRef } }, result: { job: adoptedJob } },
   'jobs.setSampling': { params: { jobId: job.jobId, mode: 'manual', targetSessionId: 'root-session', intervalMs: 60_000 }, result: { job } },
   'jobs.sample': { params: { jobId: job.jobId, targetSessionId: 'root-session', instruction: 'inspect output', through: 'cursor-5' }, result: { accepted: true, deliveredThrough: 'cursor-5', queued: true, job } },
   'jobs.feedToSession': { params: { jobId: job.jobId, sessionId: 'root-session', after: 'cursor-0', through: 'cursor-5', instruction: 'inspect output', ack: true }, result: { accepted: true, deliveredThrough: 'cursor-5', queued: true, job } },
@@ -76,9 +88,19 @@ const periodicDaemon: RpcRequestMap['daemon.status']['result'] = {
 };
 
 // Job ids never occupy TaskRef/TaskNode identity or task-tree events.
+// @ts-expect-error jobs.get accepts a job id, never a TaskRef.
+const invalidJobRequest: RpcRequestMap['jobs.get']['params'] = { ref: taskRef };
+// @ts-expect-error tasks.get accepts a TaskRef, never a job id.
+const invalidTaskRequest: RpcRequestMap['tasks.get']['params'] = { jobId: job.jobId };
+// @ts-expect-error job.output invalidates a range and cannot carry raw text.
+const invalidOutputEvent: EventMap['job.output'] = { jobId: job.jobId, start: 'cursor-0', end: 'cursor-5', bytes: 5, at: job.updatedAt, revision: '5', text: 'raw output is read separately' };
 declare const task: TaskNode;
 void task.ref.taskKey;
 void invalidPublicJob;
+void invalidPublicCommand;
+void invalidJobRequest;
+void invalidTaskRequest;
+void invalidOutputEvent;
 void requests;
 void events;
 void oldDaemon;
