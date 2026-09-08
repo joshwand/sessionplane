@@ -8,6 +8,14 @@ Durable project context lives in `_memory/` — read `_memory/basicTruths/` befo
 exploratory work. Backlog.md (`.backlog/`, accessed through the `backlog` CLI) is the
 current work queue; `_memory/basicTruths/theBacklog.md` is historical context.
 
+
+# Branching/worktrees
+
+Only memory and design tasks may take place in the main checkout. All implementation tasks must take place in worktrees on short-lived feature branches, which are then merged back to main. 
+
+All implementation tasks should be delegated to subagents (see Delegating Work below)
+
+
 ## Subagent model assignment
 
 Use only models exposed by the active executor. Respect explicit user choices and
@@ -15,10 +23,10 @@ runtime restrictions.
 
 | Role | Claude Code | Codex |
 | --- | --- | --- |
-| Planning | Opus | Inherit parent model and reasoning effort |
-| Implementation | Sonnet | Inherit parent model and reasoning effort |
-| Adversarial review | Sonnet | Inherit parent model and reasoning effort |
-| Mechanical edits / applying fixes | Haiku | Inherit parent model and reasoning effort |
+| Planning | Opus | GPT-6-Astra |
+| Implementation | Sonnet | GPT-5.6-Terra |
+| Adversarial review | Sonnet | GPT-5.6-Terra |
+| Mechanical edits / applying fixes | Haiku | GPT-5.6-Luna |
 
 For Codex, use an explicit user/configured role mapping when one exists; otherwise
 inherit rather than translating Claude aliases into guessed OpenAI model IDs.
