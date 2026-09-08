@@ -1,6 +1,7 @@
 // Bounded, historical Claude subagent discovery.  This has no server or
 // TaskRegistry dependency: callers reconcile these provider sightings later.
-import { agentIdFromToolResult, listSidecars, readHead, readTailLines, type SidecarRef } from '@vsagent/transcript';
+import { readdir } from 'node:fs/promises';
+import { agentIdFromToolResult, listSidecars, readHead, readTailLines, subagentsDirFor, type SidecarRef } from '@vsagent/transcript';
 
 import type { TaskObservation } from './task-registry.js';
 
@@ -43,6 +44,12 @@ export async function discoverClaudeTasks(
   let complete = true;
   let remaining = totalBytes;
   let refs: SidecarRef[];
+  // listSidecars deliberately turns every directory error into an empty list
+  // for old callers. Discovery coverage cannot do that: a missing directory
+  // is a valid empty source, but ENOTDIR/EACCES means the source was unseen.
+  if (options.listSidecars === undefined && !await sidecarDirectoryReadable(transcriptPath)) {
+    return { observations: [], discoveryComplete: false };
+  }
   try { refs = await list(transcriptPath); } catch { return { observations: [], discoveryComplete: false }; }
 
   const sources = [{ path: transcriptPath, agentId: undefined as string | undefined }, ...refs.map((ref) => ({ path: ref.jsonlPath, agentId: ref.agentId }))];
@@ -123,3 +130,7 @@ function object(value: unknown): Record<string, unknown> | undefined { return va
 function string(value: unknown): string | undefined { return typeof value === 'string' ? value : undefined; }
 function text(value: unknown): string { if (typeof value === 'string') return value; if (!Array.isArray(value)) return ''; return value.map((part) => string(object(part)?.text) ?? '').join('\n'); }
 function positive(value: number | undefined, fallback: number): number { return value !== undefined && Number.isSafeInteger(value) && value >= 1 ? value : fallback; }
+async function sidecarDirectoryReadable(transcriptPath: string): Promise<boolean> {
+  try { await readdir(subagentsDirFor(transcriptPath)); return true; }
+  catch (error: unknown) { return (error as { code?: unknown }).code === 'ENOENT'; }
+}
