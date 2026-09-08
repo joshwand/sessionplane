@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.4.1
 title: Coordinate recursive task discovery and durable projections
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 01:00'
-updated_date: '2026-09-08 01:15'
+updated_date: '2026-09-08 01:18'
 labels: []
 dependencies: []
 documentation:
@@ -23,9 +23,9 @@ Read-only task-tree service joining provider discovery to the registry. Serializ
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Concurrent refreshes cannot publish stale or partially applied task snapshots
-- [ ] #2 Partial historical evidence cannot erase verified ancestry or fabricate descendant completion
-- [ ] #3 Repeated unchanged discovery does not churn task revisions and provider removal retains referenced ancestors
+- [x] #1 Concurrent refreshes cannot publish stale or partially applied task snapshots
+- [x] #2 Partial historical evidence cannot erase verified ancestry or fabricate descendant completion
+- [x] #3 Repeated unchanged discovery does not churn task revisions and provider removal retains referenced ancestors
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -40,6 +40,8 @@ Read-only task-tree service joining provider discovery to the registry. Serializ
 [] task_service: verified isolated worktree; implementing injected provider-independent coordinator with root serialization, durable reconciliation, and read gating.
 
 [01a078fb-e803-7760-88fb-34eaf37d5dce] task_service: implemented injected root-serialized coordinator, reload-safe no-op reconciliation, evidence-safe partial merging, cursor-safe reads, explicit removal, committed event subscription, and close/drain. Verified daemon task-service + registry focused suite (19 tests) and TypeScript compile.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] Root review fixed internal snapshot eviction and coverage restoration on changed complete scans. Combined provider/service workspace build and full suite independently pass: 2152 tests, 4 skipped. Reconciliation is serialized/gated, not an atomic rollback across multiple persisted observations.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -50,3 +52,9 @@ created: 2026-09-08 01:09
 executor: codex; session: 01a078fb-e803-7760-88fb-34eaf37d5dce; starting: provider-independent read-only task service while Codex adapter review concludes.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a078fb-e803-7760-88fb-34eaf37d5dce] Implemented read-only task coordinator, provider identity/coverage lookups, stable snapshots, no-op write suppression, partial evidence preservation, explicit removal and close/drain. Nine service regressions and 2152 workspace tests pass.
+<!-- SECTION:FINAL_SUMMARY:END -->
