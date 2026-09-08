@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.6
 title: Resolve canonical nested transcript and permission targets
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:18'
-updated_date: '2026-09-08 04:51'
+updated_date: '2026-09-08 04:58'
 labels:
   - m3
   - detached
@@ -22,6 +22,7 @@ modified_files:
   - packages/daemon/src/server.ts
   - packages/daemon/test/task-service.test.ts
   - packages/daemon/test/task-tree-rpc.test.ts
+  - packages/daemon/test/runner-rpc.test.ts
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17110
@@ -35,9 +36,9 @@ Complete the remaining recursive-task routing foundation from doc-1 sections 2.2
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A task at any known depth resolves to its provider-backed transcript target and root-to-task lineage without client-built filesystem paths or whole-transcript reads.
-- [ ] #2 Permission provenance resolves to a canonical task only when evidence supports the mapping; unresolved provenance stays explicit and replies retain exact owning session/request identity.
-- [ ] #3 Tests cover child-before-parent discovery, missing/retained ancestors, Claude sidecars versus Codex threads, and stale or cross-root references; no inferred child resume/control authority is introduced.
+- [x] #1 A task at any known depth resolves to its provider-backed transcript target and root-to-task lineage without client-built filesystem paths or whole-transcript reads.
+- [x] #2 Permission provenance resolves to a canonical task only when evidence supports the mapping; unresolved provenance stays explicit and replies retain exact owning session/request identity.
+- [x] #3 Tests cover child-before-parent discovery, missing/retained ancestors, Claude sidecars versus Codex threads, and stale or cross-root references; no inferred child resume/control authority is introduced.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -59,6 +60,8 @@ Complete the remaining recursive-task routing foundation from doc-1 sections 2.2
 [01a07f4b-7b1c-7e13-aa66-51c41a4fe5a3; parent=01a07812-63a6-7af0-9697-6335a841bf8c; agent=/root/routing] Added AC-focused regressions: child-before-parent and retained ancestor lineage paging, expired/cross-target cursors, mismatched/stale provider target rejection, plus verified/unresolved permission notices preserving session/request replies and excluding resolved-request replay. Reverified daemon typecheck; task-service 15/15; task-tree RPC 5/5.
 
 [01a07f4b-7b1c-7e13-aa66-51c41a4fe5a3; parent=01a07812-63a6-7af0-9697-6335a841bf8c; agent=/root/routing] Review note: lineage page snapshots are immutable for pagination, while every tasks.resolveTranscript call intentionally revalidates its current provider target; a later page may therefore reject a stale target rather than serve an old route.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c] Root integrated 2f43e0c and 8cab84b via merge 4a5e9b9 after read-only adversarial review by /root/routing_review (codex): no blockers. Root full build passed. First full suite caught two old exact permission-payload fixtures missing new unresolved provenance; /root/permission_test_sync (codex, parent session above; own thread unavailable) updated expectations only in 590dcf5, independently reviewed and merged. Agent backlog CLI was unavailable, so root records its checkpoint here. Final full-suite rerun underway; no acceptance marked complete yet.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -87,3 +90,9 @@ agent: /root
 starting: canonical nested transcript and permission routing; isolated implementation, independent review and root verification. Stop controls and UI remain out of scope.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a07812-63a6-7af0-9697-6335a841bf8c] Implemented canonical read-only tasks.resolveTranscript with bounded lineage paging, current Claude/Codex target revalidation, and evidence-gated arrival-time permission annotations preserving exact session/request routes. Implementation 2f43e0c, regression coverage 8cab84b, expectation sync 590dcf5; integrated with ancestry preserved. Independent adversarial review: no blockers. Root pnpm build passed; full workspace suite passed 2169 tests, 4 existing skips (baseline 2167/4; +2 tests plus expanded assertions, no removed tests). AC coverage includes child-before-parent/retained ancestors, paging and expiry, stale/cross-root targets, verified/unresolved permission replies and resolved-request replay. No live-provider deployment, UI, Stop enablement, child resume or job implementation.
+<!-- SECTION:FINAL_SUMMARY:END -->

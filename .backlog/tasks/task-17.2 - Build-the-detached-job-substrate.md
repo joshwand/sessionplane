@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-08 04:57'
 labels:
   - m3
   - detached
@@ -23,7 +23,7 @@ ordinal: 17010
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Deliver the approved recursive-task and detached process-job substrate. TASK-17.2.1 through TASK-17.2.5 are completed foundations; remaining work is explicitly tracked in TASK-17.2.6 through TASK-17.2.16: canonical nested targets, capability-safe controls, job protocol/storage/output, supervised lifecycle and recovery, observe-only adoption, manual sampling/feed, and end-to-end acceptance. This is the manual-first backend milestone. Periodic sampling remains separately approval-gated in TASK-17.4; dock and composer presentation belong to TASK-17.3 and TASK-17.1.
+Deliver the approved recursive-task and detached process-job substrate. TASK-17.2.1 through TASK-17.2.6 are completed foundations; remaining work is explicitly tracked in TASK-17.2.7 through TASK-17.2.16: capability-safe controls, job protocol/storage/output, supervised lifecycle and recovery, observe-only adoption, manual sampling/feed, and end-to-end acceptance. This is the manual-first backend milestone. Periodic sampling remains separately approval-gated in TASK-17.4; dock and composer presentation belong to TASK-17.3 and TASK-17.1.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -63,6 +63,8 @@ Produced the design-only M3 detached-work specification in doc-1. It covers lane
 [01a07ed3-7265-7fc3-9398-4faa06ccc339] Completed bounded TASK-17.2.5; main integrates 4316377 and 136227c with ancestry preserved. Root build/full suite passed 2167 tests, 4 existing skips. Claude nested permission provenance and concurrent attention are preserved; recursive Stop stays read-only pending provider stop-scope and exact execution evidence. Canonical task/breadcrumb mapping and live acceptance remain owed. Parent substrate stays In Progress; no jobs/UI/deployment added.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c] Added eleven remaining-work children TASK-17.2.6–17.2.16. Completed foundation children stay Done; parent remains In Progress because jobs, canonical target integration and acceptance are not complete. Periodic sampling is tracked separately as TASK-17.4.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c] TASK-17.2.6 completed and integrated: canonical transcript/lineage routing and evidence-only permission mapping. Root build and full suite passed 2169 tests /4 existing skips; independent review found no blockers. Remaining children are TASK-17.2.7–17.2.16; parent remains In Progress. Next is evidence-gated nested Stop capability review, not enabled by this increment.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

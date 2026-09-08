@@ -3,7 +3,7 @@ id: doc-1
 title: M3 Detached Work Design
 type: specification
 created_date: '2026-08-27 20:00'
-updated_date: '2026-09-08 03:25'
+updated_date: '2026-09-08 04:57'
 tags:
   - m3
   - detached
@@ -270,6 +270,17 @@ Names use the existing plural resource convention.
   result: { nodes: TaskNode[]; snapshotRevision: string; nextCursor?: string; discoveryComplete: boolean };
 };
 'tasks.get': { params: { ref: TaskRef }; result: { node: TaskNode } };
+
+// Added in TASK-17.2.6: read-only target resolution, not a transcript load.
+'tasks.resolveTranscript': {
+  params: { ref: TaskRef; lineageCursor?: string; lineageLimit?: number };
+  result: {
+    node: TaskNode;
+    target: { provider: 'claude'; sessionId: string; agentId: string }
+      | { provider: 'codex'; sessionId: string; threadId: string };
+    lineage: { nodes: TaskNode[]; nextCursor?: string };
+  };
+};
 'tasks.stop': {
   params: { ref: TaskRef; expectedExecutionId?: string };
   result: { accepted: true; node: TaskNode };
@@ -530,20 +541,24 @@ Each increment is additive and independently revertible. Store records remain re
 - Architecture: `packages/protocol/src/{types,rpc,events}.ts`; `packages/daemon/src/server.ts`; runner task tracking in `packages/daemon/src/runners/tasks.ts`; external process identity checks in `packages/daemon/src/observer.ts`; extension daemon/bridge code; webview `App`/`Composer` and sidebar projection patterns.
 - Existing observer terminology warning: `~/.claude/jobs/*/state.json` describes Claude Code background-agent session status. M3's detached job registry is vsagent-owned under `VSAGENT_HOME` and must use distinct code/types to avoid conflating the two.
 
-
-
 ## 19. Backlog ownership and remaining-work map
 
 Reconciled on 2026-09-07 (executor: codex; session: 01a07812-63a6-7af0-9697-6335a841bf8c). This maps the approved design to executable tasks; it does not claim new implementation or remove approval gates.
 
 | Owner | Responsibility | Boundary |
 | --- | --- | --- |
-| TASK-17.2 | Manual-first backend substrate | Completed foundation: TASK-17.2.1–17.2.5. Remaining children: TASK-17.2.6–17.2.16. No dock/composer rendering. |
+| TASK-17.2 | Manual-first backend substrate | Completed foundation: TASK-17.2.1–17.2.6. Remaining children: TASK-17.2.7–17.2.16. No dock/composer rendering. |
 | TASK-17.3.1 | Shared client projection, synchronization and selectors | Single data owner consumed by both UI surfaces; no separate composer cache/counting implementation. |
 | TASK-17.3.2–17.3.4 | Detailed background-work dock, targeted controls and terminal log handoff | Jobs and explicit background task links; not a second foreground/blocking work list. |
 | TASK-17.1 | Compact composer summary and navigation to the dock | Reuses TASK-17.3.1; no output tail, lifecycle controls, or independent state reduction. |
 | TASK-17.4 | Periodic sampling enablement | Separate visible-delivery acceptance/approval gate; manual-first substrate and UI do not depend on this task. |
 
-TASK-17.2 remaining slices cover canonical nested targets (.6), evidence-gated nested Stop (.7), job protocol (.8), durable metadata (.9), output/unread cursors (.10), read-only RPC/events (.11), independent supervision (.12), lifecycle/restart integration (.13), observe-only adoption (.14), manual sample/feed delivery (.15), and isolated end-to-end acceptance (.16). Unsupported provider controls are a valid explicit outcome of the capability review, not permission to infer execution identity or stop scope.
+TASK-17.2.6 canonical nested targets are complete. Remaining slices cover evidence-gated nested Stop (.7), job protocol (.8), durable metadata (.9), output/unread cursors (.10), read-only RPC/events (.11), independent supervision (.12), lifecycle/restart integration (.13), observe-only adoption (.14), manual sample/feed delivery (.15), and isolated end-to-end acceptance (.16). Unsupported provider controls are a valid explicit outcome of the capability review, not permission to infer execution identity or stop scope.
 
 The implementation sequence remains substrate → shared projection/dock → composer summary. TASK-17.3 depends on TASK-17.2; TASK-17.1 depends on TASK-17.3. Periodic sampling follows explicit acceptance of visible delivery. Both surfaces use the same facts and definitions, with scope-appropriate counts. Any compact heading inside the collapsed dock is its background-only presentation, not a duplicate of the composer eyebrow.
+
+### TASK-17.2.6 routing implementation boundary
+
+`tasks.resolveTranscript` serves default-200/max-1,000-node lineage pages bound to the selected task reference. Lineage pages are immutable snapshots; each request separately revalidates the current transcript target against Claude sidecar metadata or Codex `thread/read` with `includeTurns: false`. A removed or mismatched target fails rather than becoming a stale read route. No transcript content, client-built path, child resume, or Stop authority is introduced.
+
+Permission events add optional `task` and `taskProvenance` fields. Only an unambiguous, already-cached Claude sidecar identity receives `taskProvenance: 'verified'`; all other cases explicitly remain `unresolved`. This is arrival-time annotation, not asynchronous enrichment after later discovery. Exact owning `sessionId` and `requestId` still drive replies and replay; provider-supplied canonical-task annotations are not trusted.
