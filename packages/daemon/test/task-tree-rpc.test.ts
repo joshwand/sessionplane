@@ -1,76 +1,75 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
 import { WebSocket } from 'ws';
-import { afterEach, describe, expect, it } from 'vitest';
-
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Session } from '@vsagent/protocol';
 import { mangleProjectPath } from '@vsagent/transcript';
-
+import type { CodexCatalog } from '../src/codex-catalog.js';
 import { DaemonServer } from '../src/server.js';
 
-const ROOT = '11111111-1111-1111-1111-111111111111';
-const CWD = '/tmp/task-tree-root';
-const CHILD = 'a1010101010101010';
-const GRANDCHILD = 'a2020202020202020';
-const servers: DaemonServer[] = [];
+const ROOT = '11111111-1111-1111-1111-111111111111'; const CWD = '/tmp/task-tree-root';
+const CHILD = 'a1010101010101010'; const GRANDCHILD = 'a2020202020202020';
+const CODEX_ROOT = 'codex-root'; const CODEX_A = 'codex-a'; const CODEX_B = 'codex-b';
+const servers: DaemonServer[] = []; const dirs: string[] = [];
+type Reply = { result?: any; error?: { code: number; message: string } }; type Notice = { method: string; params: any };
 
-afterEach(async () => { await Promise.all(servers.splice(0).map(server => server.close())); });
+afterEach(async () => { await Promise.all(servers.splice(0).map(server => server.close())); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-async function start(enabled: boolean, corrupt = false) {
-  const dir = mkdtempSync(join(tmpdir(), 'vsagent-task-tree-rpc-'));
-  const claudeDir = join(dir, '.claude');
-  const project = join(claudeDir, 'projects', mangleProjectPath(CWD));
-  mkdirSync(join(project, ROOT, 'subagents'), { recursive: true });
-  const record = (type: string, uuid: string, content: unknown) => JSON.stringify({ type, uuid, parentUuid: null, sessionId: ROOT, cwd: CWD, isSidechain: type === 'user' && uuid !== 'root-user', timestamp: '2026-09-07T00:00:00.000Z', message: { role: type === 'assistant' ? 'assistant' : 'user', content } });
-  writeFileSync(join(project, `${ROOT}.jsonl`), [
-    record('user', 'root-user', 'root'),
-    record('assistant', 'root-call', [{ type: 'tool_use', id: 'spawn-a', name: 'Agent', input: { description: 'A' } }]),
-    record('user', 'root-result', [{ type: 'tool_result', tool_use_id: 'spawn-a', content: `agentId: ${CHILD}` }]),
-  ].join('\n') + '\n');
-  writeFileSync(join(project, ROOT, 'subagents', `agent-${CHILD}.jsonl`), [
-    record('user', 'child-user', 'child'),
-    record('assistant', 'child-call', [{ type: 'tool_use', id: 'spawn-b', name: 'Agent', input: { description: 'B' } }]),
-    record('user', 'child-result', [{ type: 'tool_result', tool_use_id: 'spawn-b', content: `agentId: ${GRANDCHILD}` }]),
-  ].join('\n') + '\n');
-  writeFileSync(join(project, ROOT, 'subagents', `agent-${GRANDCHILD}.jsonl`), record('user', 'grandchild-user', 'grandchild') + '\n');
-  const vsagentDir = join(dir, '.vsagent');
-  if (corrupt) { mkdirSync(vsagentDir, { recursive: true }); writeFileSync(join(vsagentDir, 'task-registry.json'), '{bad'); }
-  const server = new DaemonServer({ claudeDir, claudeStateFile: join(dir, '.claude.json'), vsagentDir }, undefined, { taskTreeEnabled: enabled });
-  servers.push(server);
-  const info = await server.listen();
-  return { server, info, dir };
-}
-
-async function call(port: number, token: string, method: string, params: unknown) {
+async function connect(port: number, token: string) {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/rpc?token=${token}`);
   await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
-  const reply = await new Promise<{ result?: any; error?: { code: number; message: string } }>((resolve) => {
-    socket.once('message', data => resolve(JSON.parse(String(data))));
-    socket.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }));
-  });
-  socket.close();
-  return reply;
+  const notices: Notice[] = []; const replies = new Map<number, (reply: Reply) => void>(); let id = 0;
+  socket.on('message', data => { const message = JSON.parse(String(data)) as Reply & { id?: number; method?: string; params?: unknown }; if (message.method !== undefined) notices.push({ method: message.method, params: message.params }); if (message.id !== undefined) replies.get(message.id)?.(message); });
+  return {
+    notices,
+    async call(method: string, params: unknown = {}): Promise<Reply> { const requestId = ++id; socket.send(JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params })); return await new Promise<Reply>((resolve, reject) => { const timeout = setTimeout(() => { replies.delete(requestId); reject(new Error(`timed out waiting for ${method}`)); }, 2_000); replies.set(requestId, reply => { clearTimeout(timeout); replies.delete(requestId); resolve(reply); }); }); },
+    async close(): Promise<void> { if (socket.readyState === WebSocket.CLOSED) return; await new Promise<void>(resolve => { socket.once('close', () => resolve()); socket.close(); }); },
+  };
 }
 
-describe('task tree RPC feature gate', () => {
-  it('does not advertise or initialize the tree when disabled or corrupt', async () => {
-    const off = await start(false);
-    expect((await call(off.info.port, off.info.token, 'daemon.status', {})).result.capabilities).toBeUndefined();
-    expect((await call(off.info.port, off.info.token, 'tasks.list', { rootSessionId: ROOT })).error?.code).toBe(-32601);
-    const bad = await start(true, true);
-    expect((await call(bad.info.port, bad.info.token, 'daemon.status', {})).result.capabilities).toBeUndefined();
-  });
+function claudeFixture(dir: string): void {
+  const project = join(dir, '.claude', 'projects', mangleProjectPath(CWD)); mkdirSync(join(project, ROOT, 'subagents'), { recursive: true });
+  const record = (type: string, uuid: string, content: unknown) => JSON.stringify({ type, uuid, parentUuid: null, sessionId: ROOT, cwd: CWD, isSidechain: type === 'user' && uuid !== 'root-user', timestamp: '2026-09-07T00:00:00.000Z', message: { role: type === 'assistant' ? 'assistant' : 'user', content } });
+  writeFileSync(join(project, `${ROOT}.jsonl`), [record('user', 'root-user', 'root'), record('assistant', 'root-call', [{ type: 'tool_use', id: 'spawn-a', name: 'Agent', input: { description: 'A' } }]), record('user', 'root-result', [{ type: 'tool_result', tool_use_id: 'spawn-a', content: `agentId: ${CHILD}` }])].join('\n') + '\n');
+  writeFileSync(join(project, ROOT, 'subagents', `agent-${CHILD}.jsonl`), [record('user', 'child-user', 'child'), record('assistant', 'child-call', [{ type: 'tool_use', id: 'spawn-b', name: 'Agent', input: { description: 'B' } }]), record('user', 'child-result', [{ type: 'tool_result', tool_use_id: 'spawn-b', content: `agentId: ${GRANDCHILD}` }])].join('\n') + '\n');
+  writeFileSync(join(project, ROOT, 'subagents', `agent-${GRANDCHILD}.jsonl`), record('user', 'grandchild-user', 'grandchild') + '\n');
+}
+function thread(id: string, parent: string, status: string) { return { id, parentThreadId: parent, source: { subAgent: { thread_spawn: { parent_thread_id: parent, depth: 1 } } }, status: { type: status }, name: id, sessionId: 'task-group' }; }
+function codexFixture(dir: string) {
+  let threads = [thread(CODEX_A, CODEX_ROOT, 'active'), thread(CODEX_B, CODEX_A, 'active')];
+  const session: Session = { sessionId: CODEX_ROOT, provider: 'codex', project: { rootPath: dir, name: 'task-tree' }, title: 'root', status: 'done', liveness: 'cold', lastActivityAt: '2026-09-07T00:00:00.000Z', transcriptPath: `codex:${CODEX_ROOT}` };
+  const catalog = { close() {}, async getAvailability() { return { state: 'available' }; }, async listSessions(projectPath?: string) { return projectPath === undefined || projectPath === dir ? [session] : []; }, async findSession(id: string) { return id === CODEX_ROOT ? session : undefined; } } as unknown as CodexCatalog;
+  const calls: { method: string; params: any }[] = []; const request = async (method: string, params: any) => { calls.push({ method, params }); if (method === 'thread/read') return { thread: { id: CODEX_ROOT, sessionId: 'task-group' } }; if (method === 'thread/list') return { data: threads, nextCursor: null }; throw new Error(`unexpected provider request ${method}`); };
+  return { catalog, calls, request, setThreads: (next: any[]) => { threads = next; } };
+}
+async function start(dir: string, enabled: boolean, options: ConstructorParameters<typeof DaemonServer>[2] = {}) { const server = new DaemonServer({ claudeDir: join(dir, '.claude'), claudeStateFile: join(dir, '.claude.json'), vsagentDir: join(dir, '.vsagent') }, undefined, { ...options, taskTreeEnabled: enabled }); servers.push(server); return { server, info: await server.listen() }; }
 
-  it('projects an actual Claude sidecar and keeps stop read-only', async () => {
-    const { info } = await start(true);
-    const listed = await call(info.port, info.token, 'tasks.list', { rootSessionId: ROOT, limit: 10 });
-    expect(listed.result.nodes).toHaveLength(2);
-    const child = listed.result.nodes.find((node: any) => node.summary.taskId === CHILD);
-    const grandchild = listed.result.nodes.find((node: any) => node.summary.taskId === GRANDCHILD);
-    expect(grandchild.parent.ref).toEqual(child.ref);
-    const ref = child.ref;
-    expect((await call(info.port, info.token, 'tasks.stop', { ref })).error?.code).toBe(-32012);
-    expect((await call(info.port, info.token, 'tasks.list', { rootSessionId: '', limit: 0 })).error?.code).toBe(-32602);
+describe('task tree RPC feature gate and Claude projection', () => {
+  it('does not initialize disabled/corrupt stores, preserves corruption, and validates RPC errors', async () => {
+    const offDir = mkdtempSync(join(tmpdir(), 'vsagent-task-tree-rpc-')); dirs.push(offDir); claudeFixture(offDir); const off = await start(offDir, false); const offClient = await connect(off.info.port, off.info.token);
+    expect((await offClient.call('daemon.status')).result.capabilities).toBeUndefined(); expect((await offClient.call('tasks.list', { rootSessionId: ROOT })).error?.code).toBe(-32601); await offClient.close();
+    const corruptDir = mkdtempSync(join(tmpdir(), 'vsagent-task-tree-rpc-')); dirs.push(corruptDir); claudeFixture(corruptDir); mkdirSync(join(corruptDir, '.vsagent'), { recursive: true }); writeFileSync(join(corruptDir, '.vsagent', 'task-registry.json'), '{bad');
+    const corrupt = await start(corruptDir, true); const corruptClient = await connect(corrupt.info.port, corrupt.info.token); expect((await corruptClient.call('daemon.status')).result.capabilities).toBeUndefined(); expect(readFileSync(join(corruptDir, '.vsagent', 'task-registry.json'), 'utf8')).toBe('{bad'); await corruptClient.close();
+  });
+  it('serves the real Claude A → B projection and rejects malformed, stale, and missing references', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-task-tree-rpc-')); dirs.push(dir); claudeFixture(dir); const { info } = await start(dir, true); const client = await connect(info.port, info.token);
+    const listed = await client.call('tasks.list', { rootSessionId: ROOT, limit: 10 }); expect(listed.result.nodes).toHaveLength(2); const child = listed.result.nodes.find((node: any) => node.summary.taskId === CHILD); const grandchild = listed.result.nodes.find((node: any) => node.summary.taskId === GRANDCHILD); expect(grandchild.parent.ref).toEqual(child.ref);
+    expect((await client.call('tasks.get', { ref: {} })).error?.code).toBe(-32602); expect((await client.call('tasks.get', { ref: { rootSessionId: ROOT, taskKey: 'absent' } })).error?.code).toBe(-32009); expect((await client.call('tasks.list', { rootSessionId: ROOT, cursor: 'not-a-cursor' })).error?.code).toBe(-32011); expect((await client.call('tasks.list', { rootSessionId: 'missing-root' })).error?.code).toBe(-32009); expect((await client.call('tasks.stop', { ref: child.ref })).error?.code).toBe(-32012); await client.close();
+  });
+});
+
+describe('task tree RPC Codex lifecycle', () => {
+  it('uses only read/list metadata, publishes revisions, retains archives, and removes leaf/parent identities', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-task-tree-rpc-')); dirs.push(dir); const codex = codexFixture(dir); const { server, info } = await start(dir, true, { codexCatalog: codex.catalog, taskCodexRequest: codex.request, taskRefreshMs: 60_000 }); const client = await connect(info.port, info.token);
+    const first = await client.call('tasks.list', { rootSessionId: CODEX_ROOT }); const a = first.result.nodes.find((node: any) => node.summary.taskId === CODEX_A); const b = first.result.nodes.find((node: any) => node.summary.taskId === CODEX_B); expect(b.parent.ref).toEqual(a.ref); expect(codex.calls.every(call => call.method === 'thread/read' || call.method === 'thread/list')).toBe(true);
+    codex.setThreads([thread(CODEX_A, CODEX_ROOT, 'idle'), thread(CODEX_B, CODEX_A, 'active')]); await server.handleCodexTaskNotification('thread/statusChanged', { threadId: CODEX_A }); await vi.waitFor(() => expect(client.notices.find(n => n.method === 'tasks.updated' && n.params.node.summary.taskId === CODEX_A)).toBeTruthy()); const changed = client.notices.find(n => n.method === 'tasks.updated' && n.params.node.summary.taskId === CODEX_A)!; expect(changed.params.node.revision).toBe(changed.params.revision);
+    await server.handleCodexTaskNotification('thread/archived', { threadId: CODEX_A }); expect((await client.call('tasks.get', { ref: a.ref })).result.node.summary.taskId).toBe(CODEX_A);
+    codex.setThreads([thread(CODEX_A, CODEX_ROOT, 'idle')]); await server.handleCodexTaskNotification('thread/deleted', { threadId: CODEX_B }); await vi.waitFor(() => expect(client.notices.some(n => n.method === 'tasks.removed' && n.params.ref.taskKey === b.ref.taskKey)).toBe(true)); expect((await client.call('tasks.get', { ref: b.ref })).error?.code).toBe(-32009);
+    codex.setThreads([thread(CODEX_B, CODEX_A, 'active')]); await server.handleCodexTaskNotification('thread/deleted', { threadId: CODEX_A }); await vi.waitFor(() => expect(client.notices.some(n => n.method === 'tasks.removed' && n.params.ref.taskKey === a.ref.taskKey)).toBe(true)); expect((await client.call('tasks.get', { ref: b.ref })).result.node.parent).toBeDefined(); await client.close();
+  });
+  it('persists references across restart/reconnect and never scans a disconnected interested root', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-task-tree-rpc-')); dirs.push(dir); const codex = codexFixture(dir); const one = await start(dir, true, { codexCatalog: codex.catalog, taskCodexRequest: codex.request, taskRefreshMs: 20 }); const firstClient = await connect(one.info.port, one.info.token); const first = await firstClient.call('tasks.list', { rootSessionId: CODEX_ROOT }); const a = first.result.nodes.find((node: any) => node.summary.taskId === CODEX_A); await firstClient.close(); await one.server.close(); servers.splice(servers.indexOf(one.server), 1);
+    const two = await start(dir, true, { codexCatalog: codex.catalog, taskCodexRequest: codex.request, taskRefreshMs: 20 }); const reconnect = await connect(two.info.port, two.info.token); expect((await reconnect.call('tasks.get', { ref: a.ref })).result.node.control.canStop).toBe(false); expect((await reconnect.call('tasks.list', { rootSessionId: CODEX_ROOT })).result.nodes.find((node: any) => node.summary.taskId === CODEX_A).ref).toEqual(a.ref); const beforeClose = codex.calls.length; await reconnect.close(); await new Promise(resolve => setTimeout(resolve, 75)); expect(codex.calls.length).toBe(beforeClose);
   });
 });
