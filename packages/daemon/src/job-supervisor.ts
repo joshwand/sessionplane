@@ -37,6 +37,7 @@ export interface SupervisorLaunch {
 type Descriptor = { version: 1; host: '127.0.0.1'; port: number; token: string; supervisor: ProcessIdentity };
 type LaunchFile = Omit<SupervisorLaunch, 'supervisorScript'>;
 const DESCRIPTOR = 'supervisor.json';
+const OWNER_MARKER = 'supervisor-owner.json';
 const MAX_REQUEST = 64 * 1024;
 // A 64KiB decoded read can expand as HTML/binary escaping and JSON encoding.
 // Keep the API read ceiling while bounding the authenticated wire response.
@@ -50,6 +51,9 @@ export async function launchSupervisor(input: SupervisorLaunch): Promise<JobSupe
   await mkdir(jobDirectory, { recursive: true, mode: 0o700 });
   const stat = await lstat(jobDirectory);
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new JobSupervisorError('Unsafe job supervisor directory.', 'Invalid');
+  // Durable reservation precedes process launch, so a daemon restart never
+  // mistakes a live supervisor's disk for a legacy daemon-owned store.
+  await atomicPrivate(join(jobDirectory, OWNER_MARKER), JSON.stringify({ version: 1 }));
   const { supervisorScript: _supervisorScript, ...launch } = input;
   const child = spawn(process.execPath, [input.supervisorScript, '--job-supervisor'], {
     detached: true,
@@ -85,9 +89,11 @@ export class JobSupervisorConnection {
   private request(method: 'status' | 'stop' | 'readOutput' | 'projection' | 'ackAgent', params?: unknown): Promise<any> {
     return new Promise((resolveRequest, reject) => {
       const socket = connect({ host: this.descriptor.host, port: this.descriptor.port }); let data = '';
+      let settled = false;
+      socket.setEncoding('utf8');
       socket.setTimeout(2_000);
       socket.on('connect', () => socket.write(`${JSON.stringify({ token: this.descriptor.token, method, ...(params === undefined ? {} : { params }) })}\n`));
-      socket.on('data', (chunk) => { data += chunk.toString('utf8'); if (data.length > MAX_RESPONSE) socket.destroy(new Error('Supervisor response too large.')); const newline = data.indexOf('\n'); if (newline < 0) return; try { const response = JSON.parse(data.slice(0, newline)); socket.end(); if (response.ok) resolveRequest(response.result); else reject(new JobSupervisorError(String(response.error ?? 'Supervisor request failed.'), response.code ?? 'Unavailable')); } catch (error) { reject(error); } });
+      socket.on('data', (chunk) => { if (settled) return; data += chunk; if (Buffer.byteLength(data) > MAX_RESPONSE) return socket.destroy(new Error('Supervisor response too large.')); const newline = data.indexOf('\n'); if (newline < 0) return; settled = true; socket.pause(); try { const response = JSON.parse(data.slice(0, newline)); socket.end(); if (response?.ok === true) resolveRequest(response.result); else if (response?.ok === false && typeof response.code === 'string' && typeof response.error === 'string') reject(new JobSupervisorError(response.error, response.code as JobSupervisorError['code'])); else reject(new JobSupervisorError('Invalid supervisor response.', 'Unavailable')); } catch { reject(new JobSupervisorError('Invalid supervisor response.', 'Unavailable')); } });
       socket.on('timeout', () => socket.destroy(new JobSupervisorError('Supervisor request timed out.', 'Unavailable')));
       socket.on('error', reject);
       socket.on('close', () => { if (!data.includes('\n')) reject(new JobSupervisorError('Supervisor closed without a response.', 'Unavailable')); });
@@ -159,7 +165,7 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
 }
 
 function serve(socket: Socket, expectedToken: string, handler: (method: string, params: unknown) => Promise<unknown>) {
-  let input = ''; socket.on('data', async (chunk) => { input += chunk.toString('utf8'); if (input.length > MAX_REQUEST) return socket.destroy(); const newline = input.indexOf('\n'); if (newline < 0) return; try { const request = JSON.parse(input.slice(0, newline)); if (!tokenEqual(expectedToken, request.token)) throw new JobSupervisorError('Supervisor authentication failed.', 'Unauthenticated'); const result = await handler(request.method, request.params); const response = `${JSON.stringify({ ok: true, result })}\n`; if (Buffer.byteLength(response) > MAX_RESPONSE) throw new JobSupervisorError('Supervisor response exceeds limit.', 'Invalid'); socket.end(response); } catch (error) { const e = error instanceof JobSupervisorError ? error : error instanceof JobOutputStoreError ? new JobSupervisorError('Supervisor output request failed.', error.code) : new JobSupervisorError('Invalid supervisor request.', 'Invalid'); socket.end(`${JSON.stringify({ ok: false, error: e.message, code: e.code })}\n`); } });
+  let input = ''; let settled = false; socket.setEncoding('utf8'); socket.on('data', async (chunk) => { if (settled) return; input += chunk; if (Buffer.byteLength(input) > MAX_REQUEST) return socket.destroy(); const newline = input.indexOf('\n'); if (newline < 0) return; settled = true; socket.pause(); try { const request = JSON.parse(input.slice(0, newline)); if (!request || typeof request.method !== 'string' || !tokenEqual(expectedToken, request.token)) throw new JobSupervisorError('Supervisor authentication failed.', 'Unauthenticated'); const result = await handler(request.method, request.params); const response = `${JSON.stringify({ ok: true, result })}\n`; if (Buffer.byteLength(response) > MAX_RESPONSE) throw new JobSupervisorError('Supervisor response exceeds limit.', 'Invalid'); socket.end(response); } catch (error) { const e = error instanceof JobSupervisorError ? error : error instanceof JobOutputStoreError ? new JobSupervisorError(error.message, error.code) : new JobSupervisorError('Invalid supervisor request.', 'Invalid'); socket.end(`${JSON.stringify({ ok: false, error: e.message, code: e.code })}\n`); } });
 }
 function validateOutputRead(value: unknown, jobId: string): ReadOutputRequest { const p = value as ReadOutputRequest; if (!p || p.jobId !== jobId || (p.after !== undefined && (typeof p.after !== 'string' || !p.after)) || (p.before !== undefined && (typeof p.before !== 'string' || !p.before)) || (p.maxBytes !== undefined && (!Number.isSafeInteger(p.maxBytes) || p.maxBytes < 1 || p.maxBytes > 64 * 1024)) || (p.maxLines !== undefined && (!Number.isSafeInteger(p.maxLines) || p.maxLines < 1 || p.maxLines > 1_000))) throw new JobSupervisorError('Invalid output read request.', 'Invalid'); return p; }
 function validateProjection(value: unknown, jobId: string) { const p = value as { jobId?: unknown; sessionId?: unknown }; if (!p || p.jobId !== jobId || (p.sessionId !== undefined && (typeof p.sessionId !== 'string' || !p.sessionId || p.sessionId.length > 512))) throw new JobSupervisorError('Invalid output projection request.', 'Invalid'); return p as { jobId: string; sessionId?: string }; }

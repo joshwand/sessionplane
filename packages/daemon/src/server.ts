@@ -891,7 +891,7 @@ export class DaemonServer {
     try {
       for (const id of readdirSync(jobsRoot, { withFileTypes: true }))
         if (id.isDirectory() && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id.name)
-          && existsSync(join(jobsRoot, id.name, 'supervisor.json')))
+          && (existsSync(join(jobsRoot, id.name, 'supervisor.json')) || existsSync(join(jobsRoot, id.name, 'supervisor-owner.json'))))
           this.supervisorOwnedOutput.add(id.name);
     } catch (error: any) {
       if (error?.code !== 'ENOENT') throw error;
