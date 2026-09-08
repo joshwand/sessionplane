@@ -267,6 +267,55 @@ export interface TaskSummary {
   startedAt?: string;
 }
 
+/**
+ * A daemon-stable reference to delegated work at any depth below one root
+ * session. `taskKey` is deliberately not a provider's bare task id: different
+ * providers (and different owner sessions) may use the same id, and a retry
+ * receives a new key rather than reusing the prior execution's identity.
+ */
+export interface TaskRef {
+  rootSessionId: string;
+  taskKey: string;
+}
+
+/** Where a recursive task was observed to be parented, when that edge is known. */
+export type TaskParent =
+  | { kind: 'session'; sessionId: string }
+  | { kind: 'task'; ref: TaskRef }
+  | null;
+
+/**
+ * The additive, recursive task-tree projection. It complements rather than
+ * replaces `Session.tasks`, whose direct-task shape remains wire-compatible
+ * for existing clients.
+ */
+export interface TaskNode {
+  ref: TaskRef;
+  parent: TaskParent;
+  /** Whether the provider supplied evidence for the parent edge. */
+  parentage: 'verified' | 'unresolved';
+  summary: TaskSummary;
+  /** Provider-defined identifier; intentionally open for future substrates. */
+  provider: string;
+  /** Session or thread that owns the provider control handle, when known. */
+  ownerSessionId?: string;
+  /** Provider execution identity used for routing and stale-control guards. */
+  executionId?: string;
+  turnId?: string;
+  lifetime: 'turn-bound' | 'background' | 'unknown';
+  relationToOwnerTurn: 'blocking' | 'non-blocking' | 'unknown';
+  observation: 'live' | 'historical' | 'unknown';
+  control: {
+    canStop: boolean;
+    canOpenTranscript: boolean;
+    stopScope: 'task' | 'subtree' | 'unknown';
+  };
+  /** Existing transcript routing identifiers, when the provider exposes them. */
+  transcript?: { sessionId: string; agentId?: string; threadId?: string };
+  /** Opaque monotonic revision used to reconcile snapshots and events. */
+  revision: string;
+}
+
 // ---------------------------------------------------------------------------
 // ChatItem: the rendering unit. The daemon reduces transcript lines / SDK
 // events into these; the webview never parses raw JSONL.
@@ -684,6 +733,12 @@ export interface CodexAvailability {
   versionWarning?: string;
 }
 
+/** Optional feature contracts exposed by a daemon that implements them. */
+export interface DaemonCapabilities {
+  /** Recursive task projection and `tasks.*` RPCs. */
+  taskTree?: { rpcVersion: 1; storeVersion: 1 };
+}
+
 export interface DaemonStatus {
   codex?: CodexAvailability;
   version: string;
@@ -698,6 +753,8 @@ export interface DaemonStatus {
   buildId?: string;
   /** Epoch ms when this daemon process started serving. */
   startedAt?: number;
+  /** Absent on older daemons and on implementations without optional features. */
+  capabilities?: DaemonCapabilities;
 }
 
 export interface PermissionRequestPayload {

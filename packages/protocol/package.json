@@ -14,7 +14,7 @@
   "scripts": {
     "build": "tsc -b",
     "watch": "tsc -b --watch",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests && tsc -p test/tsconfig.json"
   },
   "dependencies": {
     "zod": "^3.24.0"

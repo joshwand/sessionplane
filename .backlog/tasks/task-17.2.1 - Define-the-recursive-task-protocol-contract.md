@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:18'
-updated_date: '2026-09-08 00:19'
+updated_date: '2026-09-08 00:25'
 labels: []
 dependencies: []
 documentation:
@@ -33,6 +33,14 @@ First verified increment of the approved recursive task foundation. Define addit
 <!-- SECTION:PLAN:BEGIN -->
 1. Inspect protocol conventions and approved doc-1. 2. Add recursive task types, RPCs/events, optional capability and stable errors without enabling runtime support. 3. Verify type fixtures and full build; review and merge the isolated branch.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; agent: /root/task_protocol; working in /private/tmp/vsagent-m3-task-protocol (codex/m3-task-protocol). Inspected protocol conventions and approved design; implementing protocol-only contract with no daemon capability advertisement.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; agent: /root/task_protocol; implemented additive TaskRef/TaskNode, tasks.list/get/stop, task events, optional DaemonStatus.capabilities.taskTree, and task-specific stable errors while preserving TaskNotFound -32009 and existing direct-task APIs. Added runtime plus separately tsc-checked type fixtures for nested/unresolved provider facts and old-client compatibility. Narrow validation passed before local deps were removed: Vitest task contract 2/2; tsc -p packages/protocol/test/tsconfig.json; tsc -b packages/protocol. Proper offline pnpm install is blocked because local store lacks @types/node@22.20.1; root is provisioning dependencies and will run full validation. Reviewer found no source defects; retry-uniqueness behavior remains intentionally deferred to registry task TASK-17.2.2.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
