@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:41'
-updated_date: '2026-09-08 00:58'
+updated_date: '2026-09-08 01:03'
 labels: []
 dependencies: []
 documentation:
@@ -33,6 +33,14 @@ Produce task-registry observations from provider thread metadata and explicit ag
 <!-- SECTION:PLAN:BEGIN -->
 1. Inspect generated thread/source types and catalog request conventions. 2. Add bounded paginated metadata discovery producing registry observations for proven descendants, explicit unresolved parentage and unknown status. 3. Test current/legacy parent evidence, forks/housekeeping exclusion, pagination/failure and identity stability; review and merge.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[] /root/codex_discovery: verified isolated worktree and began Codex metadata adapter reconnaissance.
+
+[] Added bounded read-only Codex thread metadata discovery plus fixtures for current/legacy nested ancestry, source filtering, incomplete pagination, and TaskRegistry identity stability. Verified daemon-focused Vitest and TypeScript build.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
