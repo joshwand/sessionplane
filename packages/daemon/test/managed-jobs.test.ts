@@ -4,16 +4,19 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JobRegistry } from '../src/job-registry.js';
 import { ManagedJobError, ManagedJobs, MAX_CONCURRENT_MANAGED_LAUNCHES, MAX_MANAGED_JOBS } from '../src/managed-jobs.js';
-import { processIdentity, type JobSupervisorConnection, type SupervisorStatus } from '../src/job-supervisor.js';
+import { type JobSupervisorConnection, type SupervisorStatus } from '../src/job-supervisor.js';
+
+const identity = { pid: 1, procStart: 'test-start', verifiedAt: '2026-01-01T00:00:00.000Z' };
+vi.mock('../src/job-supervisor.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/job-supervisor.js')>()), processIdentity: async () => identity, verifyProcessIdentity: async () => 'matched' }));
 
 const homes: string[] = [];
 afterEach(async () => { await Promise.all(homes.splice(0).map((path) => import('node:fs/promises').then(({ rm }) => rm(path, { recursive: true, force: true })))); });
 
-async function fixture(status: SupervisorStatus = { state: 'running', supervisor: (await processIdentity(process.pid))!, child: (await processIdentity(process.pid))! }) {
+async function fixture(status?: SupervisorStatus) {
   const home = await mkdtemp(join(tmpdir(), 'vsagent-managed-jobs-')); homes.push(home);
   const executable = join(home, 'command'); await writeFile(executable, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   const registry = new JobRegistry(home); await registry.load();
-  let current = status; let stops = 0;
+  let current = status ?? { state: 'running' as const, supervisor: identity, child: identity }; let stops = 0;
   const connection = {
     descriptorPath: join(home, 'descriptor'), status: vi.fn(async () => current), stop: vi.fn(async () => { stops++; current = { ...current, state: 'stopping' }; return current; }), projection: vi.fn(async () => ({ jobId: 'ignored', start: 'g0:0', end: 'g0:0', startCursor: 'g0:0', endCursor: 'g0:0', unreadBytes: 0, retainedBytes: 0, removedUnreadBytes: 0, removedUnread: [], readerCursor: 'g0:0' })),
   } as unknown as JobSupervisorConnection;

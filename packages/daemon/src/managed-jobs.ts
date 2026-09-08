@@ -47,11 +47,15 @@ export class ManagedJobs {
   readonly supervisorOwnedOutput = new Set<string>();
   private readonly live = new Map<string, Live>();
   private readonly launch = new Map<string, Promise<void>>();
-  private pendingLaunches = 0;
+  /** Reservations awaiting registry.create; they are not yet visible in list(). */
+  private pendingCreates = 0;
   private readonly stopping = new Map<string, { force: boolean; promise: Promise<DetachedJob> }>();
   private pollTimer: ReturnType<typeof setInterval> | undefined;
   private disposed = false;
   private polling = false;
+  private pollCompletion: Promise<void> | undefined;
+  private readonly writes = new Map<string, Promise<void>>();
+  private readonly epochs = new Map<string, number>();
 
   constructor(readonly vsagentDir: string, readonly registry: JobRegistry, private readonly hooks: ManagedJobHooks) {
     if (!hooks.supervisorScript) throw new ManagedJobError('A supervisor script is required.', 'Invalid');
@@ -61,11 +65,12 @@ export class ManagedJobs {
   async start(): Promise<void> {
     this.assertOpen();
     for (const job of this.registry.list().jobs) {
-      if (job.ownership !== 'managed' || terminal(job.state)) continue;
+      if (job.ownership !== 'managed') continue;
       const descriptor = join(this.vsagentDir, 'jobs', job.jobId, 'supervisor.json');
       const marker = join(this.vsagentDir, 'jobs', job.jobId, 'supervisor-owner.json');
       if (!await regularFile(marker)) continue; // pre-supervisor/legacy records remain readable.
       this.supervisorOwnedOutput.add(job.jobId);
+      if (terminal(job.state)) continue;
       try { this.live.set(job.jobId, { connection: await (this.hooks.reconnect ?? JobSupervisorConnection.fromDescriptor)(descriptor) }); }
       catch (error) { await this.reconcileUnavailable(job, error); }
     }
@@ -75,30 +80,34 @@ export class ManagedJobs {
     this.pollTimer = setInterval(() => void this.poll().catch(() => undefined), interval); this.pollTimer.unref?.();
   }
 
-  dispose(): void { this.disposed = true; if (this.pollTimer) clearInterval(this.pollTimer); this.pollTimer = undefined; }
+  async dispose(): Promise<void> {
+    this.disposed = true; if (this.pollTimer) clearInterval(this.pollTimer); this.pollTimer = undefined;
+    await Promise.allSettled([...this.launch.values(), ...[...this.stopping.values()].map((entry) => entry.promise), ...(this.pollCompletion ? [this.pollCompletion] : [])]);
+  }
 
   async spawn(input: ManagedJobSpawn): Promise<DetachedJob> {
     this.assertOpen();
     const safe = await this.validateSpawn(input); // all untrusted input before metadata/output/process side effects.
     const jobs = this.registry.list().jobs;
-    if (jobs.length >= MAX_RETAINED_JOBS) throw new ManagedJobError('Detached job retention limit reached.', 'LimitExceeded');
-    if (jobs.filter((job) => job.ownership === 'managed' && potentiallyLive(job.state)).length + this.pendingLaunches >= MAX_MANAGED_JOBS) throw new ManagedJobError('Active managed-job limit reached.', 'LimitExceeded');
-    if (this.pendingLaunches >= MAX_CONCURRENT_MANAGED_LAUNCHES) throw new ManagedJobError('Concurrent managed-job launch limit reached.', 'LimitExceeded');
-    this.pendingLaunches++;
+    if (jobs.length + this.pendingCreates >= MAX_RETAINED_JOBS) throw new ManagedJobError('Detached job retention limit reached.', 'LimitExceeded');
+    if (jobs.filter((job) => job.ownership === 'managed' && potentiallyLive(job.state)).length + this.pendingCreates >= MAX_MANAGED_JOBS) throw new ManagedJobError('Active managed-job limit reached.', 'LimitExceeded');
+    if (this.launch.size + this.pendingCreates >= MAX_CONCURRENT_MANAGED_LAUNCHES) throw new ManagedJobError('Concurrent managed-job launch limit reached.', 'LimitExceeded');
+    this.pendingCreates++; let ownsReservation = true;
     try {
-      const created = await this.registry.create({ jobId: safe.jobId, kind: safe.kind, ownership: 'managed', label: safe.label, command: safe.command, cwd: safe.cwd, provenance: safe.provenance, state: 'starting' });
+      const created = await this.registry.create({ ...(safe.jobId === undefined ? {} : { jobId: safe.jobId }), kind: safe.kind, ownership: 'managed', label: safe.label, command: safe.command, cwd: safe.cwd, provenance: safe.provenance, state: 'starting' });
+      this.pendingCreates--; ownsReservation = false;
       this.supervisorOwnedOutput.add(created.jobId); // reserve before launch; daemon output store must never open this disk.
       const transition = this.launchOne(created, safe); this.launch.set(created.jobId, transition);
       try { await transition; } finally { this.launch.delete(created.jobId); }
       return this.get(created.jobId)!;
-    } finally { this.pendingLaunches--; }
+    } finally { if (ownsReservation) this.pendingCreates--; }
   }
 
   get(jobId: string): DetachedJob | undefined { const job = this.registry.get(jobId); return job && this.decorate(job); }
   list(): { jobs: DetachedJob[]; snapshotRevision: string } { const listed = this.registry.list(); return { ...listed, jobs: listed.jobs.map((job) => this.decorate(job)) }; }
   /** Unknown is potentially live: daemon retirement must remain conservative. */
-  get hasLiveWork(): boolean { return this.registry.list().jobs.some((job) => job.ownership === 'managed' && potentiallyLive(job.state)); }
-  get hasRunningWork(): boolean { return this.registry.list().jobs.some((job) => job.ownership === 'managed' && (job.state === 'starting' || job.state === 'running' || job.state === 'stopping' || job.state === 'unknown')); }
+  get hasLiveWork(): boolean { return this.pendingCreates > 0 || this.registry.list().jobs.some((job) => job.ownership === 'managed' && potentiallyLive(job.state)); }
+  get hasRunningWork(): boolean { return this.pendingCreates > 0 || this.registry.list().jobs.some((job) => job.ownership === 'managed' && (job.state === 'starting' || job.state === 'running' || job.state === 'stopping' || job.state === 'unknown')); }
 
   async stop(jobId: string, options: { expectedProcStart?: string; force?: boolean } = {}): Promise<DetachedJob> {
     this.assertOpen();
@@ -112,13 +121,14 @@ export class ManagedJobs {
   async poll(): Promise<void> {
     if (this.disposed || this.polling) return;
     this.polling = true;
+    let done!: () => void; this.pollCompletion = new Promise<void>((resolve) => { done = resolve; });
     try {
       for (const job of this.registry.list().jobs) if (job.ownership === 'managed' && !terminal(job.state) && !this.live.has(job.jobId) && await regularFile(join(this.vsagentDir, 'jobs', job.jobId, 'supervisor-owner.json'))) {
-        this.supervisorOwnedOutput.add(job.jobId); try { this.live.set(job.jobId, { connection: await (this.hooks.reconnect ?? JobSupervisorConnection.fromDescriptor)(join(this.vsagentDir, 'jobs', job.jobId, 'supervisor.json')) }); } catch { /* status reconciliation below retains unknown */ }
+        this.supervisorOwnedOutput.add(job.jobId); try { this.live.set(job.jobId, { connection: await (this.hooks.reconnect ?? JobSupervisorConnection.fromDescriptor)(join(this.vsagentDir, 'jobs', job.jobId, 'supervisor.json')) }); } catch (error) { await this.reconcileUnavailable(job, error); }
       }
       await Promise.all([...this.live.keys()].map((id) => this.pollOne(id)));
     }
-    finally { this.polling = false; }
+    finally { this.polling = false; done(); this.pollCompletion = undefined; }
   }
 
   private async launchOne(created: DetachedJob, input: ValidSpawn): Promise<void> {
@@ -134,18 +144,21 @@ export class ManagedJobs {
   private async stopOne(jobId: string, options: { expectedProcStart?: string; force?: boolean }): Promise<DetachedJob> {
     const job = this.registry.get(jobId); if (!job) throw new ManagedJobError('Detached job not found.', 'NotFound');
     if (terminal(job.state)) return this.decorate(job);
-    const live = this.live.get(jobId); if (!live || !live.controllable) throw new ManagedJobError('Managed job control is unavailable.', job.state === 'lost' ? 'IdentityMismatch' : 'NotControllable');
+    const live = this.live.get(jobId); if (!live || !live.controllable) throw new ManagedJobError('Managed job control is unavailable.', 'NotControllable');
+    if (job.state !== 'starting' && job.state !== 'running' && job.state !== 'stopping' && job.state !== 'unknown') throw new ManagedJobError('Managed job is not active.', 'NotControllable');
     if (options.expectedProcStart !== undefined && job.process?.procStart !== options.expectedProcStart) throw new ManagedJobError('Managed job process identity changed.', 'IdentityMismatch');
+    this.epochs.set(jobId, (this.epochs.get(jobId) ?? 0) + 1);
     try { live.status = await live.connection.stop({ force: options.force === true }); await this.applyStatus(jobId, live.status); return this.get(jobId)!; }
     catch (error) { if (error instanceof JobSupervisorError && error.code === 'IdentityMismatch') throw new ManagedJobError(error.message, 'IdentityMismatch'); throw new ManagedJobError('Managed job control is unavailable.', 'Unavailable'); }
   }
   private async pollOne(jobId: string): Promise<void> {
     const live = this.live.get(jobId); const job = this.registry.get(jobId); if (!live || !job) return;
+    const epoch = this.epochs.get(jobId) ?? 0;
     try {
       const status = await live.connection.status();
       live.status = status;
-      live.controllable = !!status.child && (status.state === 'starting' || status.state === 'running' || status.state === 'stopping') && await verifyProcessIdentity(status.child) === 'matched';
-      await this.applyStatus(jobId, status);
+      live.controllable = !!status.child && (status.state === 'starting' || status.state === 'running' || status.state === 'stopping' || status.state === 'unknown') && await verifyProcessIdentity(status.child) === 'matched';
+      if ((this.epochs.get(jobId) ?? 0) === epoch) await this.applyStatus(jobId, status);
     } catch (error) { await this.reconcileUnavailable(job, error); }
     // Output transport is intentionally independent from lifecycle control:
     // retain the last durable projection and a verified stop handle if a
@@ -154,6 +167,9 @@ export class ManagedJobs {
     catch { await this.markOutputUnavailable(jobId); }
   }
   private async applyStatus(jobId: string, status: SupervisorStatus): Promise<void> {
+    return this.serial(jobId, () => this.applyStatusNow(jobId, status));
+  }
+  private async applyStatusNow(jobId: string, status: SupervisorStatus): Promise<void> {
     const current = this.registry.get(jobId); if (!current) return;
     const state = status.state === 'lost' ? 'lost' : status.state;
     const process = status.child;
@@ -163,22 +179,34 @@ export class ManagedJobs {
     this.emit(updated);
   }
   private async applyProjection(jobId: string, projection: OutputProjection): Promise<void> {
+    return this.serial(jobId, () => this.applyProjectionNow(jobId, projection));
+  }
+  private async applyProjectionNow(jobId: string, projection: OutputProjection): Promise<void> {
     const current = this.registry.get(jobId); if (!current) return;
     const output: OutputUpdate = { startCursor: projection.startCursor, endCursor: projection.endCursor, retainedBytes: projection.retainedBytes, unreadBytes: projection.unreadBytes, ...(projection.removedUnreadBytes > 0 ? { truncatedBeforeCursor: projection.startCursor } : {}), ...(projection.lastOutputAt ? { lastOutputAt: projection.lastOutputAt } : {}) };
     if (JSON.stringify(current.output) !== JSON.stringify(output)) this.emit(await this.registry.recordOutput(jobId, output));
+    const refreshed = this.registry.get(jobId);
+    if (refreshed?.stale?.reason === 'store-error') this.emit(await this.registry.recordLifecycle(jobId, { state: refreshed.state }));
     this.hooks.onOutput?.(jobId, projection);
   }
   private async reconcileUnavailable(job: DetachedJob, error: unknown): Promise<void> {
+    return this.serial(job.jobId, () => this.reconcileUnavailableNow(job, error));
+  }
+  private async reconcileUnavailableNow(job: DetachedJob, error: unknown): Promise<void> {
     // The supervisor API distinguishes positive absence/mismatch from a
     // temporary unavailable transport. Until that sibling lands, only an
     // explicit identity mismatch is positive evidence of loss.
     const lost = error instanceof JobSupervisorError && error.code === 'IdentityMismatch';
+    if (terminal(job.state)) return;
     const target = lost ? 'lost' : 'unknown';
     const live = this.live.get(job.jobId); if (live) live.controllable = false;
-    if (lost) this.live.delete(job.jobId);
+    this.live.delete(job.jobId); // retry descriptor identity on the next poll; never trust a dead connection forever.
     if (job.state !== target || job.stale?.reason !== (lost ? 'process-unverified' : 'daemon-disconnected')) this.emit(await this.registry.recordLifecycle(job.jobId, { state: target, stale: { since: this.now(), reason: lost ? 'process-unverified' : 'daemon-disconnected' } }));
   }
   private async markOutputUnavailable(jobId: string): Promise<void> {
+    return this.serial(jobId, () => this.markOutputUnavailableNow(jobId));
+  }
+  private async markOutputUnavailableNow(jobId: string): Promise<void> {
     const job = this.registry.get(jobId); if (!job || job.stale?.reason === 'store-error') return;
     this.emit(await this.registry.recordLifecycle(jobId, { state: job.state, stale: { since: this.now(), reason: 'store-error' } }));
   }
@@ -189,15 +217,22 @@ export class ManagedJobs {
     return { ...job, control: { canStop, canOpenTerminal: false } };
   }
   private emit(job: DetachedJob) { this.hooks.onUpdated?.(this.decorate(job)); }
+  private serial<T>(jobId: string, work: () => Promise<T>): Promise<T> {
+    const prior = this.writes.get(jobId) ?? Promise.resolve();
+    const result = prior.then(work, work);
+    const fence = result.then(() => undefined, () => undefined); this.writes.set(jobId, fence);
+    void fence.finally(() => { if (this.writes.get(jobId) === fence) this.writes.delete(jobId); });
+    return result;
+  }
   private now() { return (this.hooks.now ?? (() => new Date()))().toISOString(); }
   private assertOpen() { if (this.disposed) throw new ManagedJobError('Managed jobs are disposed.', 'Unavailable'); }
   private async validateSpawn(input: ManagedJobSpawn): Promise<ValidSpawn> {
-    if (!input || (input.kind !== 'shell' && input.kind !== 'watcher') || !input.command || typeof input.cwd !== 'string' || !input.cwd || !input.provenance) throw new ManagedJobError('Invalid managed job spawn.', 'Invalid');
+    if (!input || (input.kind !== 'shell' && input.kind !== 'watcher') || !input.command || typeof input.cwd !== 'string' || !input.cwd || input.cwd.length > 4096 || !validProvenance(input.provenance)) throw new ManagedJobError('Invalid managed job spawn.', 'Invalid');
     const executable = input.command.executable; const args = input.command.args ?? [];
     if (typeof executable !== 'string' || !executable || executable.length > 4096 || executable.includes('\0') || !Array.isArray(args) || args.length > 256 || args.some((arg) => typeof arg !== 'string' || arg.length > 8192 || arg.includes('\0')) || (input.command.shell !== undefined && typeof input.command.shell !== 'boolean')) throw new ManagedJobError('Invalid managed job command.', 'Invalid');
     const cwd = resolve(input.cwd); if (input.cwd.includes('\0') || cwd !== input.cwd || !(await directory(cwd))) throw new ManagedJobError('Managed job cwd must be an existing absolute directory.', 'Invalid');
-    const resolvedExecutable = await resolveExecutable(executable, input.env?.PATH); if (!resolvedExecutable) throw new ManagedJobError('Managed job executable is unavailable.', 'Invalid');
     const env = input.env ?? {}; if (!plainEnv(env)) throw new ManagedJobError('Invalid managed job environment.', 'Invalid');
+    const resolvedExecutable = await resolveExecutable(executable, cwd, env.PATH); if (!resolvedExecutable) throw new ManagedJobError('Managed job executable is unavailable.', 'Invalid');
     if (this.hooks.validateProvenance && !await this.hooks.validateProvenance(input.provenance)) throw new ManagedJobError('Managed job provenance is not canonical.', 'Invalid');
     const label = input.label ?? executable; if (typeof label !== 'string' || !label || label.length > 512) throw new ManagedJobError('Invalid managed job label.', 'Invalid');
     if (input.jobId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.jobId)) throw new ManagedJobError('Invalid managed job id.', 'Invalid');
@@ -205,20 +240,28 @@ export class ManagedJobs {
     const shell = input.command.shell === true;
     const launchExecutable = shell ? '/bin/sh' : resolvedExecutable; const launchArgs = shell ? ['-lc', command.display] : [...args];
     const persisted = shell ? { executable: launchExecutable, args: [...launchArgs], display: display(launchExecutable, launchArgs) } : command;
-    return { jobId: input.jobId, kind: input.kind, label, cwd, executable, args: [...args], launchExecutable, launchArgs, env: { ...env }, provenance: structuredClone(input.provenance), command: persisted };
+    if (persisted.display.length > 16_384) throw new ManagedJobError('Managed job command display is too long.', 'Invalid');
+    return { ...(input.jobId === undefined ? {} : { jobId: input.jobId }), kind: input.kind, label, cwd, executable, args: [...args], launchExecutable, launchArgs, env: { ...env }, provenance: structuredClone(input.provenance), command: persisted };
   }
 }
 type ValidSpawn = { jobId?: string; kind: Extract<DetachedJobKind, 'shell' | 'watcher'>; label: string; cwd: string; executable: string; args: string[]; launchExecutable: string; launchArgs: string[]; env: Record<string, string>; provenance: DetachedJobProvenance; command: NonNullable<CreateJobInput['command']> };
 function terminal(state: DetachedJob['state']) { return state === 'exited' || state === 'failed' || state === 'stopped' || state === 'lost'; }
-function potentiallyLive(state: DetachedJob['state']) { return !terminal(state) || state === 'unknown'; }
+function potentiallyLive(state: DetachedJob['state']) { return !terminal(state); }
 function sameIdentity(a: ProcessIdentity | undefined, b: ProcessIdentity | undefined) { return a?.pid === b?.pid && a?.procStart === b?.procStart; }
 function safeReason(_error: unknown) { return 'Managed job supervisor launch could not be confirmed.'; }
-function display(executable: string, args: string[]) { return [executable, ...args].map((part) => /^[A-Za-z0-9_./:-]+$/.test(part) ? part : `'${part.replaceAll("'", "'\\\"'\\\"'")}'`).join(' '); }
+function display(executable: string, args: string[]) { return [executable, ...args].map((part) => /^[A-Za-z0-9_./:-]+$/.test(part) ? part : `'${part.replaceAll("'", "'\"'\"'")}'`).join(' '); }
 function plainEnv(value: Record<string, string>) { return !!value && !Array.isArray(value) && Object.entries(value).length <= 128 && JSON.stringify(value).length <= 64 * 1024 && Object.entries(value).every(([key, item]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && !key.startsWith('NODE_') && !key.startsWith('VSCODE_') && typeof item === 'string' && item.length <= 8192 && !item.includes('\0')); }
+function validProvenance(value: unknown): value is DetachedJobProvenance {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const p = value as DetachedJobProvenance;
+  if (p.createdBy !== 'agent' && p.createdBy !== 'user' && p.createdBy !== 'daemon-recovery') return false;
+  if (![p.clientId, p.sessionId, p.turnId, p.provider].every((part) => part === undefined || (typeof part === 'string' && part.length > 0 && part.length <= 512))) return false;
+  return p.task === undefined || (!!p.sessionId && p.task.rootSessionId === p.sessionId && typeof p.task.rootSessionId === 'string' && p.task.rootSessionId.length > 0 && p.task.rootSessionId.length <= 512 && typeof p.task.taskKey === 'string' && p.task.taskKey.length > 0 && p.task.taskKey.length <= 512);
+}
 async function regularFile(path: string) { try { const stat = await lstat(path); return stat.isFile() && !stat.isSymbolicLink(); } catch { return false; } }
 async function directory(path: string) { try { return (await lstat(path)).isDirectory(); } catch { return false; } }
-async function resolveExecutable(value: string, overridePath?: string): Promise<string | undefined> {
-  const candidates = value.includes('/') ? [value] : (overridePath ?? process.env.PATH ?? '').split(':').filter(Boolean).map((entry) => join(entry, value));
+async function resolveExecutable(value: string, cwd: string, overridePath?: string): Promise<string | undefined> {
+  const candidates = value.includes('/') ? [resolve(cwd, value)] : (overridePath ?? process.env.PATH ?? '').split(':').filter(Boolean).map((entry) => join(entry, value));
   for (const path of candidates) try { const stat = await lstat(path); if (stat.isFile() || stat.isSymbolicLink()) { await access(path, constants.X_OK); return path; } } catch { /* try next PATH entry */ }
   return undefined;
 }
