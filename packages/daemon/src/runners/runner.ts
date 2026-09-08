@@ -34,6 +34,10 @@ export interface RunnerPermissionRequest {
   requestId: string;
   toolName: string;
   input: unknown;
+  /** Provider-reported provenance only; this is not a task control handle. */
+  agentId?: string;
+  /** Provider-reported provenance only; this is not a task control handle. */
+  toolUseId?: string;
 }
 
 /** A selectable model as reported by the substrate. */

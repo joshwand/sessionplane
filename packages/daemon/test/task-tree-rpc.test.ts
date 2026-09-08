@@ -57,6 +57,26 @@ describe('task tree RPC feature gate and Claude projection', () => {
     expect((await client.call('daemon.status')).result.capabilities.taskTree).toMatchObject({ rpcVersion: 1, storeVersion: 1 }); const listed = await client.call('tasks.list', { rootSessionId: ROOT, limit: 10 }); expect(listed.result.nodes).toHaveLength(2); const child = listed.result.nodes.find((node: any) => node.summary.taskId === CHILD); const grandchild = listed.result.nodes.find((node: any) => node.summary.taskId === GRANDCHILD); expect(grandchild.parent.ref).toEqual(child.ref);
     expect((await client.call('tasks.get', { ref: {} })).error?.code).toBe(-32602); expect((await client.call('tasks.get', { ref: { rootSessionId: ROOT, taskKey: 'absent' } })).error?.code).toBe(-32009); expect((await client.call('tasks.list', { rootSessionId: ROOT, cursor: 'not-a-cursor' })).error?.code).toBe(-32011); expect((await client.call('tasks.list', { rootSessionId: 'missing-root' })).error?.code).toBe(-32000); expect((await client.call('tasks.stop', { ref: child.ref })).error?.code).toBe(-32012); await client.close();
   });
+  it('keeps recursive nested controls read-only even with a legacy runner attached', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-task-tree-rpc-')); dirs.push(dir); claudeFixture(dir);
+    const { server, info } = await start(dir, true);
+    const stopTaskCalls: string[] = [];
+    server.runnerFactory = ((events: { onStatus(status: string): void }) => ({
+      kind: 'legacy', status: 'idle',
+      async start() { events.onStatus('idle'); }, send() {}, async interrupt() {}, async setPermissionMode() {},
+      respondPermission() { return false; }, async stopTask(taskId: string) { stopTaskCalls.push(taskId); return true; },
+      async stop() {},
+    })) as never;
+    const client = await connect(info.port, info.token);
+    await client.call('sessions.resume', { sessionId: ROOT });
+    const listed = await client.call('tasks.list', { rootSessionId: ROOT });
+    const child = listed.result.nodes.find((node: any) => node.summary.taskId === CHILD);
+    const grandchild = listed.result.nodes.find((node: any) => node.summary.taskId === GRANDCHILD);
+    expect((await client.call('tasks.stop', { ref: child.ref })).error?.code).toBe(-32012);
+    expect((await client.call('tasks.stop', { ref: grandchild.ref })).error?.code).toBe(-32012);
+    expect(stopTaskCalls).toEqual([]);
+    await client.close();
+  });
 });
 
 describe('task tree RPC Codex lifecycle', () => {

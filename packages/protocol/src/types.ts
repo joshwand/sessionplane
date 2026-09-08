@@ -758,10 +758,16 @@ export interface DaemonStatus {
 }
 
 export interface PermissionRequestPayload {
+  /** The owning session owns the permission response route. */
   sessionId: string;
+  /** Handle for this pending request. */
   requestId: string;
   toolName: string;
   input: unknown;
+  /** Provider-reported subagent provenance, when the request has it. */
+  agentId?: string;
+  /** Provider-reported tool-call provenance, when the request has it. */
+  toolUseId?: string;
 }
 
 export type PermissionBehavior = 'allow' | 'deny';

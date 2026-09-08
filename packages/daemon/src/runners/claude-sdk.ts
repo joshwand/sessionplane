@@ -167,6 +167,8 @@ interface PendingPermission {
   resolve: (result: PermissionResult) => void;
   timer: ReturnType<typeof setTimeout>;
   input: Record<string, unknown>;
+  signal: AbortSignal;
+  onAbort: () => void;
 }
 
 export class ClaudeSdkRunner implements Runner {
@@ -202,6 +204,15 @@ export class ClaudeSdkRunner implements Runner {
   }
 
   private setStatus(status: RunnerStatus, detail?: string, error?: RunnerStatusError): void {
+    // A root turn can report running/idle while a nested tool request remains
+    // parked. Keep the runner visibly actionable until every request settles;
+    // transport failures and exit remain authoritative.
+    if (
+      this.pendingPermissions.size > 0 &&
+      (status === 'running' || status === 'idle')
+    ) {
+      status = 'needs-input';
+    }
     if (this.statusValue === status) return;
     this.statusValue = status;
     this.events.onStatus(status, detail, error);
@@ -214,7 +225,8 @@ export class ClaudeSdkRunner implements Runner {
         : { resume: options.sessionId }),
       cwd: options.cwd,
       includePartialMessages: true,
-      canUseTool: (toolName, input, { signal }) => this.onCanUseTool(toolName, input, signal),
+      canUseTool: (toolName, input, { signal, agentID, toolUseID }) =>
+        this.onCanUseTool(toolName, input, signal, agentID, toolUseID),
       // Load the same setting sources the interactive CLI would, so hooks,
       // skills, and permissions behave identically.
       settingSources: ['user', 'project', 'local'],
@@ -379,18 +391,22 @@ export class ClaudeSdkRunner implements Runner {
     toolName: string,
     input: Record<string, unknown>,
     signal: AbortSignal,
+    agentId: string | undefined,
+    toolUseId: string | undefined,
   ): Promise<PermissionResult> {
     const requestId = randomUUID();
     this.setStatus('needs-input');
     return new Promise<PermissionResult>((resolve) => {
+      let pending: PendingPermission;
       const finish = (result: PermissionResult): void => {
-        const pending = this.pendingPermissions.get(requestId);
-        if (pending !== undefined) {
-          clearTimeout(pending.timer);
-          this.pendingPermissions.delete(requestId);
-        }
+        if (this.pendingPermissions.get(requestId) !== pending) return;
+        clearTimeout(pending.timer);
+        pending.signal.removeEventListener('abort', pending.onAbort);
+        this.pendingPermissions.delete(requestId);
         this.events.onPermissionResolved(requestId);
-        if (this.statusValue === 'needs-input') this.setStatus('running');
+        if (this.pendingPermissions.size === 0 && this.statusValue === 'needs-input') {
+          this.setStatus('running');
+        }
         resolve(result);
       };
       const timer = setTimeout(() => {
@@ -399,11 +415,23 @@ export class ClaudeSdkRunner implements Runner {
           message: 'vsagent: permission request timed out with no user response',
         });
       }, PERMISSION_TIMEOUT_MS);
-      this.pendingPermissions.set(requestId, { resolve: finish, timer, input });
-      signal.addEventListener('abort', () =>
-        finish({ behavior: 'deny', message: 'aborted', interrupt: true } as PermissionResult),
-      );
-      this.events.onPermissionRequest({ requestId, toolName, input });
+      const onAbort = (): void => {
+        finish({ behavior: 'deny', message: 'aborted', interrupt: true } as PermissionResult);
+      };
+      pending = { resolve: finish, timer, input, signal, onAbort };
+      this.pendingPermissions.set(requestId, pending);
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.events.onPermissionRequest({
+        requestId,
+        toolName,
+        input,
+        ...(agentId === undefined ? {} : { agentId }),
+        ...(toolUseId === undefined ? {} : { toolUseId }),
+      });
     });
   }
 
@@ -546,12 +574,9 @@ export class ClaudeSdkRunner implements Runner {
   }
 
   async stop(): Promise<void> {
-    for (const [requestId, pending] of this.pendingPermissions) {
-      clearTimeout(pending.timer);
+    for (const pending of [...this.pendingPermissions.values()]) {
       pending.resolve({ behavior: 'deny', message: 'runner stopped' });
-      this.events.onPermissionResolved(requestId);
     }
-    this.pendingPermissions.clear();
     // Task ids belong to the CLI process this runner drove; once it is gone
     // none of them address anything, so the list goes rather than going stale.
     this.taskTracker.reset();

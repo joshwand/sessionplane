@@ -173,6 +173,45 @@ async function eventually(check: () => boolean, timeoutMs = 4000): Promise<void>
 }
 
 describe('runner RPC plumbing', () => {
+  it('preserves nested permission provenance in live delivery and pending replay', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+    });
+    await client.call('sessions.subscribe', { sessionId: session.sessionId });
+    const expected = {
+      sessionId: session.sessionId,
+      requestId: 'nested-request',
+      toolName: 'Bash',
+      input: { command: 'pwd' },
+      agentId: 'agent-nested',
+      toolUseId: 'tool-nested',
+    };
+    lastRunner?.events.onPermissionRequest({
+      requestId: expected.requestId,
+      toolName: expected.toolName,
+      input: expected.input,
+      agentId: expected.agentId,
+      toolUseId: expected.toolUseId,
+    });
+    await eventually(() => client.notifications.some(n => n.method === 'permission.request'));
+    expect(client.notifications.filter(n => n.method === 'permission.request').at(-1)?.params.request)
+      .toEqual(expected);
+
+    await expect(client.call('permissions.respond', {
+      sessionId: `${session.sessionId}-wrong`, requestId: expected.requestId, behavior: 'allow',
+    })).rejects.toThrow(/-32002/);
+    expect(client.notifications.filter(n => n.method === 'permission.resolved')).toEqual([]);
+
+    await client.call('sessions.unsubscribe', { sessionId: session.sessionId });
+    client.notifications.length = 0;
+    await client.call('sessions.subscribe', { sessionId: session.sessionId });
+    expect(client.notifications.filter(n => n.method === 'permission.request').map(n => n.params.request))
+      .toEqual([expected]);
+    lastRunner?.events.onPermissionResolved(expected.requestId);
+    client.close();
+  });
+
   it('replays pending approvals on reopen and reconnect, and stops replaying after resolution', async () => {
     const first = await connect();
     const sessionId = (await first.call<{ session: { sessionId: string } }>('sessions.create', { cwd: fixtureRoot })).session.sessionId;

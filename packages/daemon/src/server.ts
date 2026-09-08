@@ -3077,12 +3077,7 @@ export class DaemonServer {
         pending.set(request.requestId, { ...request, sessionId: activeSessionId });
         for (const connection of this.connections) {
           this.notify(connection, 'permission.request', {
-            request: {
-              sessionId: activeSessionId,
-              requestId: request.requestId,
-              toolName: request.toolName,
-              input: request.input,
-            },
+            request: { ...request, sessionId: activeSessionId },
           });
         }
       },
