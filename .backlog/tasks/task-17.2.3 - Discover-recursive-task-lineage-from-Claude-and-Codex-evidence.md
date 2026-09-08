@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.3
 title: Discover recursive task lineage from Claude and Codex evidence
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:20'
-updated_date: '2026-09-08 00:47'
+updated_date: '2026-09-08 01:12'
 labels: []
 dependencies:
   - TASK-17.2.2
@@ -24,9 +24,9 @@ Populate the task-tree registry from provider-qualified live and historical evid
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Provider fixtures demonstrate direct and nested lineage plus duplicate live and historical sightings
-- [ ] #2 Unknown parentage, lifetime and missing completion remain explicit rather than inferred from timing
-- [ ] #3 Discovery uses bounded transcript reads and does not regress existing Session.tasks projections
+- [x] #1 Provider fixtures demonstrate direct and nested lineage plus duplicate live and historical sightings
+- [x] #2 Unknown parentage, lifetime and missing completion remain explicit rather than inferred from timing
+- [x] #3 Discovery uses bounded transcript reads and does not regress existing Session.tasks projections
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,3 +46,9 @@ session: 01a078fb-e803-7760-88fb-34eaf37d5dce
 starting: Provider evidence adapters after verified registry integration.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a078fb-e803-7760-88fb-34eaf37d5dce] Claude and Codex recursive evidence adapters integrated. Provider-qualified identity, nested ancestry, partial coverage and unknown completion covered by fixtures. Root verified workspace build and 2143 passing tests (4 skipped); legacy Session.tasks unchanged. Live invalidation and RPC wiring follow in TASK-17.2.4.
+<!-- SECTION:FINAL_SUMMARY:END -->
