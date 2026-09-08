@@ -1,12 +1,11 @@
 ---
 id: TASK-17.2
 title: Build the detached-job substrate
-type: feature
 status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-04 06:16'
+updated_date: '2026-09-08 00:17'
 labels:
   - m3
   - detached
@@ -17,6 +16,7 @@ references:
 documentation:
   - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
 parent_task_id: TASK-17
+type: feature
 ordinal: 29000
 ---
 
@@ -28,7 +28,7 @@ Create daemon-owned shells and watchers that survive turns, with spawn/list/stop
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Alex approves the RPC design before incompatible surface changes
+- [x] #1 Alex approves the RPC design before incompatible surface changes
 - [ ] #2 Jobs can be spawned, listed, and stopped
 - [ ] #3 Output is buffered with a durable unread watermark
 - [ ] #4 Agent sampling and user-process adoption have explicit ownership and safety behavior
@@ -59,5 +59,14 @@ session: 5f0c0403-87b4-4294-82f2-a75901c026b3
 Alex approved all ten decisions in doc-1 section 17 as proposed, on 2026-08-30, in this session. Explicitly confirmed after being offered alternatives: (2) the per-job supervisor, accepting the extra process class in exchange for output and control surviving a daemon restart; (4) the agent-only unread watermark, where UI reads do not acknowledge; (5) and (6) samples as visible user-originated transcript messages that never silently wake a turn, with periodic sampling shipping manual-only behind a 30s floor and 3m default. The remaining decisions - sequencing (1), observe-only adoption (3), the jobs.* RPC shape (7), the resource ceilings (8), per-job fan-out stop-all (9), and "Open job log in terminal" as the wording (10) - were approved as written without alternatives being raised. AC1 is met; doc-1 is now the approved design and implementation is unblocked.
 
 Note: this comment was first recorded earlier in the same session and then destroyed by a git reset --hard while moving unpushed commits onto a branch; this is a verbatim re-record of it.
+---
+
+author: @codex
+created: 2026-09-08 00:17
+---
+executor: codex
+session: 01a078fb-e803-7760-88fb-34eaf37d5dce
+cwd: /Users/dev/work/vsagent
+Alex approved the revised doc-1 design, including nested subagent tasks, on 2026-09-07: "design is approved, whats next". Sequencing and RPC approval criterion is satisfied. Next implementation increment is the recursive task foundation; this turn records approval and explains next steps.
 ---
 <!-- COMMENTS:END -->

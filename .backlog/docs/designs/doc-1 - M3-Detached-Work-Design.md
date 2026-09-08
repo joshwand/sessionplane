@@ -3,7 +3,7 @@ id: doc-1
 title: M3 Detached Work Design
 type: specification
 created_date: '2026-08-27 20:00'
-updated_date: '2026-08-27 20:03'
+updated_date: '2026-09-08 00:17'
 tags:
   - m3
   - detached
@@ -12,11 +12,11 @@ tags:
 ---
 # M3 Detached Work Design
 
-Status: proposed for Alex review. This document is the design gate for TASK-17 and TASK-17.2; it does not authorize implementation until the decisions in the final section are approved.
+Status: approved by Alex on 2026-09-07, including the recursive subagent additions. The design gate for TASK-17 and TASK-17.2 is satisfied. Implement in the sequenced, independently verified increments below; periodic sampling retains its separate delivery/UX gate.
 
 ## 1. Context and goals
 
-M3 adds daemon-owned work that continues after the turn that started it. It implements the third lane in mock 5a/5c: detached work blocks nobody, lives in a persistent dock, and is sampled by an agent instead of streamed into the transcript.
+M3 covers subagent tasks, including recursively nested delegation, alongside daemon-owned work that continues after the turn that started it. Delegation describes who assigned work; persistence describes what owns its lifetime. A background subagent may outlive its initiating turn without becoming a detached process job. The process-job portion implements the third lane in mock 5a/5c: detached work blocks nobody, lives in a persistent dock, and is sampled by an agent instead of streamed into the transcript.
 
 Goals:
 
@@ -24,7 +24,8 @@ Goals:
 - Safely observe selected user-owned processes without silently taking ownership of them.
 - Preserve job provenance, lifecycle state, output, and a durable definition of what an agent has or has not read.
 - Give a client enough additive RPC surface to render mock 5c, the composer eyebrow, and accurate stale/disconnected states.
-- Keep delegated, turn-scoped `Session.tasks` semantically and structurally separate from detached jobs.
+- Represent subagent tasks at every depth, with explicit parentage, live state, transcript navigation, and capability-based controls.
+- Distinguish turn-bound and background delegation from durable detached jobs without losing descendants when a parent finishes.
 - Make version skew, resource ceilings, and lifecycle races explicit instead of relying on UI inference.
 
 Non-goals for M3:
@@ -41,19 +42,69 @@ Non-goals for M3:
 | Term | Meaning | Lifetime | Home | Control handle |
 | --- | --- | --- | --- | --- |
 | Blocking work | A permission, approval, or answer that prevents a turn from proceeding | Until answered | Composer edge | Existing permission/request APIs |
-| Delegated task | A subagent or tool run owned by a live session runner | This turn/run; may leave a read-only sidecar record | Transcript fold and sidebar under its session | `sessionId + taskId`; `sessions.stopTask` while `origin=runner` |
+| Delegated task | A subagent or tool run assigned by a session or another subagent | Provider-owned; may outlive the initiating turn; history remains readable | Transcript fold; subagents also nest in the sidebar | Canonical task reference and provider-verified controls |
+| Nested subagent | A delegated subagent whose immediate parent is another task | Its own reported lifecycle, independent of parent completion | Recursive task tree and transcript breadcrumbs | Same task contract at every depth |
+| Background subagent | A delegated agent explicitly reported as non-blocking background work | May survive turns; restart survival depends on its provider | Task tree plus a linked dock row | Session/task APIs, never process-job APIs |
 | Detached job | A daemon registry record for a persistent shell/watcher/process observation | Until stopped or terminal and retained | Detached dock; summarized in composer eyebrow | `jobId`; `jobs.*` |
 | Managed job | A detached process spawned by vsagent with redirected output and a verified process identity | Process lifetime plus retained record | Detached dock | Fully controllable |
 | Adopted job | A record observing an already-running user process | Until observation is removed or the process exits | Detached dock | Observe-only by default |
 | Sampling | Recording that bounded output through a specific cursor was supplied to an agent/session | Independent of process state | Dock sampling line | Durable sample record |
 | Feed | A user-triggered request to insert a bounded job-output excerpt into a target session as a user-visible queued/sendable message | One action | Dock | `jobs.feedToSession` |
 
-`Session.tasks` remains unchanged. A detached job may record the session and turn that created it, but provenance is not containment: ending that turn must not stop or hide the job. Clients must never infer a detached job from task kind, PID, or transcript content.
+`Session.tasks` retains its existing fields and direct-task meaning for older clients. An additive task-tree projection supplies recursive identity, parentage, lifetime, and capabilities; clients must not concatenate both projections and double-count tasks. Detached process jobs remain separate records. A job may record the session, turn, and nested task that created it, but provenance is not containment: ending any ancestor must not stop or hide the job. Clients must never infer detachment from task kind, PID, elapsed time, or a parent returning.
+
+### 2.1 Recursive task model
+
+The same record represents a direct child and any deeper descendant. Proposed types supplement existing `TaskSummary`, `TaskState`, and `TaskOrigin`:
+
+```ts
+interface TaskRef {
+  rootSessionId: string;
+  taskKey: string; // daemon-stable identity within the root, not a bare provider taskId
+}
+
+interface TaskNode {
+  ref: TaskRef;
+  parent: { kind: 'session'; sessionId: string } | { kind: 'task'; ref: TaskRef } | null;
+  parentage: 'verified' | 'unresolved';
+  summary: TaskSummary;
+  provider: string;
+  ownerSessionId?: string; // actual provider session/thread that owns the control handle
+  executionId?: string; // distinguishes successive runs/retries of a provider task
+  turnId?: string;
+  lifetime: 'turn-bound' | 'background' | 'unknown';
+  relationToOwnerTurn: 'blocking' | 'non-blocking' | 'unknown';
+  observation: 'live' | 'historical' | 'unknown';
+  control: { canStop: boolean; canOpenTranscript: boolean; stopScope: 'task' | 'subtree' | 'unknown' };
+  transcript?: { sessionId: string; agentId?: string; threadId?: string };
+  revision: string;
+}
+```
+
+The daemon maps provider identity, owning session/thread, and execution identity to `taskKey`, persists that mapping under `VSAGENT_HOME`, and deduplicates live and historical sightings. Never key children by label, sibling position, or an unqualified `taskId`. A retry creates a new execution record; revisiting a transcript preserves its original key. Provider adapters must supply evidence for parent edges and capabilities. Unknown parentage stays unresolved rather than being guessed from timestamps or directory layout.
+
+There is no product depth limit: traversal is iterative and pages bounded sets of nodes. Reject cycles and cross-root parent edges; preserve the affected node as unresolved with diagnostics. A child seen before its parent remains visible under an unresolved-parent group and moves when the verified edge arrives. Retain ancestor stubs while retained descendants reference them. Tool runs can be represented for transcript/status purposes, but sidebar rows remain sessions and subagents only.
+
+### 2.2 Lifecycle, ownership, and controls
+
+A parent completing, failing, stopping, compacting, being archived, or losing its client does not synthesize terminal states for descendants. Show the parent’s own state separately from a rollup such as “completed · 2 descendants running.” Collapse/archive filters must leave active descendants discoverable. Session replacement or compaction preserves lineage references and must not launch a second driver over live delegated work.
+
+Each node’s state comes from its provider or bounded transcript observation. Missing completion evidence remains `closed`/unknown as appropriate to the existing task contract, never fabricated success. A sidecar may be live and readable without being controllable. Reconnect restores identity and reconciles provider handles before enabling controls; process-job supervisors do not guarantee agent-runner survival. Persisted lineage is recoverable history, not permission to resume a dead agent.
+
+“Stop task” targets exactly the selected execution and routes through its actual owning runner. If the provider inherently cancels descendants, disclose that scope before offering the action; never promise leaf-only cancellation when unsupported. Ancestor stop acceptance does not mark children stopped: reconcile each child independently. An explicit “Stop subtree” may fan out over a reviewed snapshot of controllable descendants, deepest first, with per-node results and a refresh for children discovered during the operation. It cannot claim atomic cancellation and does not include detached jobs created by those tasks. No implicit cascade or wildcard subtree RPC is proposed. If stop scope is unknown, disable Stop until the adapter can describe it. Nested permission/approval requests preserve their owning session and request identity, show the requesting task’s breadcrumb, and use the existing permission response path. They raise root-level attention without claiming that unrelated siblings are blocked.
+
+Open transcript works at every depth and preserves root → ancestor → selected-task breadcrumbs. A Claude sidecar is not automatically a resumable session; a provider-backed child thread is navigable only through its resolved session mapping. Messaging/resuming children needs an independently supported session control contract and is not implied by this design.
+
+### 2.3 Presentation and aggregation
+
+A root → subagent A → subagent B → subagent C chain renders as a recursive tree. If A completes while C runs, A remains completed and the root still reports C as active. If B creates watcher J, J lives in the detached-job dock with provenance linking to B; stopping A does not stop J.
+
+Each task execution contributes once to counts regardless of appearances in transcript, sidebar, or dock. Count a running parent and running child as two tasks, but do not add a parent’s descendant rollup again. Aggregate metrics only when their scope is known: inclusive parent token totals must not be added to child totals; missing metrics remain unknown. Unresolved ancestry or incomplete discovery marks counts as partial. Background status alone neither makes the root composer busy nor proves that an ancestor is waiting for that task.
 
 ## 3. Recommended sequencing
 
 1. Approve this domain model and additive RPC contract.
-2. TASK-17.2a: protocol types, durable registry/output store, list/get/read/ack, and recovery without process spawning.
+2. TASK-17.2 foundation: recursive task projection, provider identity/parentage reconciliation, and nested transcript/control routing as a separate deliverable; then durable registry/output store, list/get/read/ack, and recovery without process spawning. The lettered increments below are proposed slices, not newly created Backlog tasks.
 3. TASK-17.2b: managed spawn/stop and lifecycle events, including daemon restart reconciliation.
 4. TASK-17.2c: observe-only adoption, sampling, and feed-to-session.
 5. TASK-17.3: detached dock using only the public projection and events.
@@ -91,6 +142,7 @@ interface DetachedJob {
     clientId?: string;
     sessionId?: string;
     turnId?: string;
+    task?: TaskRef; // exact creating subagent, at any depth
     provider?: string;
   };
   process?: { pid: number; procStart: string; verifiedAt: string };
@@ -134,7 +186,7 @@ The canonical output cursor is an opaque string encoding a monotonically increas
 
 ### 4.3 Provenance
 
-Every creation records who requested it, the origin session/turn when known, and the daemon build/schema version. Adoption additionally records `adoptedAt`, the supplied PID, verified process-start identity, and whether observation was user-confirmed. Provenance survives deletion of the originating session.
+Every creation records who requested it, the origin session/turn when known, and the daemon build/schema version. Adoption additionally records `adoptedAt`, the supplied PID, verified process-start identity, and whether observation was user-confirmed. Provenance survives deletion of the originating session. A job created by a nested task records that exact `TaskRef` plus its root session; retained task lineage supplies the ancestor breadcrumb. The daemon validates supplied task/session relationships. This link grants no cancellation ownership and does not turn the job into a child task.
 
 ## 5. Ownership, process identity, and restart survival
 
@@ -210,6 +262,30 @@ Periodic sampling and feed must not duplicate a cursor range: watermark advancem
 
 Names use the existing plural resource convention.
 
+### Recursive task projection and routing
+
+```ts
+'tasks.list': {
+  params: { rootSessionId: string; cursor?: string; limit?: number };
+  result: { nodes: TaskNode[]; snapshotRevision: string; nextCursor?: string; discoveryComplete: boolean };
+};
+'tasks.get': { params: { ref: TaskRef }; result: { node: TaskNode } };
+'tasks.stop': {
+  params: { ref: TaskRef; expectedExecutionId?: string };
+  result: { accepted: true; node: TaskNode };
+};
+'tasks.updated': { node: TaskNode; revision: string }; // notification
+'tasks.removed': { ref: TaskRef; revision: string }; // notification
+```
+
+`tasks.list` pages all known depths for one root with a default 200/max 1,000 nodes per page. Opaque cursors bind pages to one snapshot; an expired snapshot returns `TaskSnapshotExpired` and requires a fresh list. `discoveryComplete` describes source coverage, not whether more pages remain. Live events update or invalidate the snapshot with sequence-gap recovery just as jobs do. Clients buffer newer events while assembling pages and apply them by revision after the snapshot; removals have tombstones so late pages cannot resurrect nodes.
+
+`tasks.stop` resolves the canonical reference to the provider’s actual control handle and verifies the execution is still current. Use `TaskNotFound`, `TaskNotControllable`, or `TaskIdentityMismatch` for stale/unavailable handles; acceptance is not completion. Existing `sessions.stopTask` remains compatible for direct tasks. Clients open the resolved transcript through existing session/subagent APIs, with additive bounded paging and nested provider routing where required; no whole-transcript reads or client-built filesystem paths.
+
+`daemon.status.capabilities.taskTree` advertises this projection independently of process jobs. Without it, show existing direct tasks and disclose that nested visibility is unavailable; never present a flat list as a complete tree. Exact provider mappings must be covered by adapter fixtures before enabling their controls.
+
+The following `jobs.*` contract applies to process jobs only. Subagents retain their native transcript/results; they do not use stdout cursors, periodic job sampling, or `jobs.spawn/stop`. Job feed targets remain actual sessions in M3, not arbitrary `TaskRef` values.
+
 ### Requests
 
 ```ts
@@ -218,7 +294,7 @@ Names use the existing plural resource convention.
     kind: 'shell' | 'watcher'; label?: string;
     command: { executable: string; args?: string[]; shell?: boolean };
     cwd: string; env?: Record<string, string>;
-    provenance?: { sessionId?: string; turnId?: string };
+    provenance?: { sessionId?: string; turnId?: string; task?: TaskRef };
   };
   result: { job: DetachedJob };
 };
@@ -249,7 +325,7 @@ Names use the existing plural resource convention.
 };
 
 'jobs.adopt': {
-  params: { pid: number; procStart?: string; label?: string; logPath?: string; provenance?: { sessionId?: string; turnId?: string } };
+  params: { pid: number; procStart?: string; label?: string; logPath?: string; provenance?: { sessionId?: string; turnId?: string; task?: TaskRef } };
   result: { job: DetachedJob };
 };
 
@@ -309,20 +385,21 @@ Older daemons that do not know `jobs.list` return `MethodNotFound`. The client h
 
 ## 10. Dock UX (TASK-17.3)
 
-The dock is persistent at the bottom of the session view, outside transcript and blocking lanes, following mock 5c and the established `--va-*` theme-token policy.
+The dock is persistent at the bottom of the session view, outside transcript and blocking lanes, following mock 5c and the established `--va-*` theme-token policy. It combines distinct typed projections: persistent process jobs and subagent tasks explicitly reported as background. A subagent dock row links to the same task-tree identity rather than creating a duplicate job. Unknown-lifetime tasks stay in the task tree with an unknown-lifetime label.
 
 Collapsed one-line state:
 
-- Chevron, `DETACHED` eyebrow, active/terminal count, attention count, and aggregate unread-by-agent.
+- Chevron, `BACKGROUND WORK` eyebrow, separate subagent/job counts, attention count, and job-output unread-by-agent. Use `DETACHED` when showing only process jobs; background agents must not imply restart durability.
 - Highest-priority summary: failed/attention, then unread, then running, then quiet/terminal.
 - Connection-stale badge when applicable. No destructive aggregate control in collapsed state.
 
 Expanded state:
 
+- Subagent rows use `AGENT`, task label/model, own state, descendant activity, ancestor breadcrumb, Open transcript, and capability-gated Stop task. Expand to inspect nested subagents without a fixed depth limit. Do not show job sampling, log-terminal actions, or invented unread-output counts on agent rows.
 - Rows use `BG` for watchers and `SH` for shells; adopted jobs show `ADOPTED` or an ownership chip rather than pretending to be managed.
-- Primary line: label/command, state/health duration, unread badge, Stop only when `control.canStop`.
-- Secondary: bounded live tail, last sample time/result, runs/bytes behind, provenance, cwd/PID details behind disclosure.
-- Actions: Feed to agent, sampling selector, Open terminal, Stop. Disabled actions explain why through visible text/tooltip and accessible description.
+- Process-job primary line: label/command, state/health duration, unread badge, Stop only when `control.canStop`.
+- Process-job secondary line: bounded live tail, last sample time/result, runs/bytes behind, provenance, cwd/PID details behind disclosure.
+- Process-job actions: Feed to agent, sampling selector, Open terminal, Stop. Disabled actions explain why through visible text/tooltip and accessible description.
 - Terminal failure retains final output and exit reason. `lost`/`unknown` gets neutral warning language, never “failed” unless the process actually reported failure.
 - Keyboard navigation, focus restoration after row removal, `aria-live` only for coarse state changes (not every output chunk), reduced-motion treatment, and theme/high-contrast tokens follow existing session-view conventions.
 
@@ -333,8 +410,8 @@ Unread badge language must say “unread by agent,” not just “unread,” in 
 The eyebrow is a compact projection above the composer, not another task list. It reflects active work in real time from three separate inputs:
 
 - Blocking: existing permission/approval state, amber, first because the turn cannot proceed.
-- Delegated: running `Session.tasks` and runner status, blue, explicitly “this turn.”
-- Detached: count/attention/unread from `jobs.list` projection, neutral detached accent, explicitly “survives turns.”
+- Delegated: unique active subagents across the recursive task projection, blue, with direct/descendant counts and turn-bound/background/unknown lifetime where known. Use “this turn” only when verified. Background tasks also visible in the dock are counted once here.
+- Detached: process-job count/attention/unread from `jobs.list`, neutral detached accent, explicitly “survives turns.” Background agent rows in the dock do not add to this job count.
 
 When one category is active, show its label plus concise count/status. With multiple categories, show three distinguishable chips in priority order and let the detached chip focus/expand the dock. Detached jobs never make the composer busy and never change Send to Queue. Disconnection shows a stale glyph/text on the detached summary without changing last-known counts; unknown data is “—”, not zero.
 
@@ -365,7 +442,10 @@ The registry starts at schema version 1. Readers reject newer major schemas with
 Protocol additions are optional from the client's perspective. Feature detection uses `daemon.status` capabilities in the preferred implementation:
 
 ```ts
-capabilities?: { detachedJobs?: { rpcVersion: 1; storeVersion: 1 } };
+capabilities?: {
+  detachedJobs?: { rpcVersion: 1; storeVersion: 1 };
+  taskTree?: { rpcVersion: 1; storeVersion: 1 };
+};
 ```
 
 This is additive to `DaemonStatus`. A client still tolerates its absence and may probe `jobs.list` once. The extension's existing build-skew retirement must consider live managed jobs: it should request `daemon.shutdown { whenIdle: true }` and continue with the old daemon, or intentionally reconnect after supervisors make handoff safe. It must never force-kill a daemon merely to upgrade while detached control state is being written.
@@ -378,6 +458,15 @@ Protocol tests:
 
 - Type fixtures for every request/result/event and additive `DaemonStatus.capabilities`.
 - Error-code stability and old-client tolerance of extra fields/events.
+
+Recursive task tests:
+
+- Root → A → B → C discovery, equal provider task IDs under different owners, retry identity, live/history deduplication, child-before-parent events, unresolved parents, cycles, and retained ancestor stubs.
+- Parent completion/failure/stop/compaction with live grandchildren; no invented child terminal state or second driver. Verified background work survives the parent turn without being classified as a managed job.
+- Deep transcript navigation and bounded reads; unavailable provider controls; nested stop routes to the correct owner and execution; provider cascade disclosure and partial subtree stop results.
+- Reconnect/restart reconciliation, snapshot paging plus concurrent updates/removals, source coverage gaps, old-daemon fallback, and no fixed-depth truncation.
+- Counts deduplicate cross-surface task rows; nested token totals do not double-count inclusive metrics; active descendants remain discoverable below completed/archived ancestors.
+- Nested task creates job with validated provenance; stopping any task ancestor leaves the job running.
 
 Registry/output unit tests:
 
@@ -409,17 +498,17 @@ Live opt-in test:
 
 ## 16. Rollout increments and gates
 
-1. Read-only registry/capability behind `VSAGENT_DETACHED_JOBS=1`; no process mutation.
-2. Managed spawn/stop with supervisor, tests, and CLI/RPC-only inspection; feature flag remains.
+1. Read-only recursive task projection and provider fixtures, with nested navigation and restart reconciliation. Read-only registry/capability behind `VSAGENT_DETACHED_JOBS=1`; no process mutation.
+2. Capability-gated nested task controls as a separate checkpoint, including permission routing and stop-scope tests. Managed spawn/stop with supervisor, tests, and CLI/RPC-only inspection; feature flag remains.
 3. Adoption + manual sample/feed. Periodic sampling stays off.
-4. Dock, initially read/control only; dogfood output/unread semantics.
+4. Dock, initially read/control only; include background subagents and nested navigation, and dogfood process-job output/unread semantics.
 5. Composer eyebrow.
 6. Enable periodic sampling only after Alex confirms visible transcript behavior and queue semantics.
 7. Remove the flag after restart, PID identity, retention, and version-skew soak tests pass.
 
 Each increment is additive and independently revertible. Store records remain readable if the UI is rolled back.
 
-## 17. Decisions requiring Alex approval
+## 17. Approved decisions
 
 1. **Sequencing:** substrate → dock → eyebrow, with substrate split into persistence, managed control, then adoption/sampling/feed.
 2. **Supervisor requirement:** use a tiny per-job supervisor so process output and control survive daemon restart; accept the added component/process overhead.
@@ -431,10 +520,12 @@ Each increment is additive and independently revertible. Store records remain re
 8. **Resource defaults:** 16 active/32 retained jobs, 8 MiB per job/128 MiB global, 7-day terminal retention, 32 KiB agent delivery cap.
 9. **Stop-all:** keep it as client-confirmed per-job fan-out rather than a wildcard RPC.
 10. **Terminal wording/behavior:** open a fresh terminal to inspect/tail logs, never imply interactive attachment; choose “Open terminal” or the clearer “Open job log in terminal.”
+11. **Recursive task contract:** approve stable task references, additive `tasks.*` projection/control routing, persisted lineage, and capability fallback for both Claude and Codex adapters.
+12. **Nested lifecycle and UX:** own-state versus descendant rollups, background agents linked into the dock, no automatic cancellation cascade, and explicit partial results for subtree stop. These defaults for the requested subagent scope were approved on 2026-09-07.
 
 ## 18. Existing sources and architectural fit
 
 - Mock source of truth: `_memory/knowledgeBase/reference/Agent Hub.dc.html`, especially 5a (lane obligations), 5b (dock placement), and 5c (expanded dock/sampling state).
-- Visual constraints: `_memory/knowledgeBase/designs/sidebar-visual-spec.md` and `session-view-visual-spec.md`; detached jobs do not nest beneath sessions and reuse the centralized theme-token/type-scale rules.
+- Visual constraints: `_memory/knowledgeBase/designs/sidebar-visual-spec.md` and `session-view-visual-spec.md`; detached process jobs do not nest beneath sessions; subagents retain recursive session/task containment and dock links. Both reuse the centralized theme-token/type-scale rules.
 - Architecture: `packages/protocol/src/{types,rpc,events}.ts`; `packages/daemon/src/server.ts`; runner task tracking in `packages/daemon/src/runners/tasks.ts`; external process identity checks in `packages/daemon/src/observer.ts`; extension daemon/bridge code; webview `App`/`Composer` and sidebar projection patterns.
 - Existing observer terminology warning: `~/.claude/jobs/*/state.json` describes Claude Code background-agent session status. M3's detached job registry is vsagent-owned under `VSAGENT_HOME` and must use distinct code/types to avoid conflating the two.
