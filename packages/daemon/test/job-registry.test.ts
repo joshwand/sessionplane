@@ -1,4 +1,4 @@
-import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
@@ -22,6 +22,40 @@ describe('JobRegistry', () => {
     const raw = JSON.parse(await readFile(jobRecordPath(dir, created.jobId), 'utf8'));
     expect(raw.creation).toEqual({ daemonBuild: 'test-build', schemaVersion: 1 });
     expect(raw.job.revision).toBe('2'); expect(raw.job.provenance.sessionId).toBe('root');
+  });
+
+  it('keeps output projection revisions outside lifecycle audit recovery', async () => {
+    const { dir, registry } = await store();
+    await registry.create(input());
+    await registry.recordOutput('job-one', { startCursor: 'start', endCursor: 'end', retainedBytes: 1, unreadBytes: 1 });
+    const restarted = new JobRegistry(dir); await restarted.load();
+    expect(restarted.get('job-one')).toMatchObject({ state: 'unknown', output: { endCursor: 'end' } });
+    await expect(restarted.recordLifecycle('job-one', { state: 'running' })).resolves.toMatchObject({ state: 'running' });
+  });
+
+  it('refuses an output overlay when a loaded job directory is replaced by a symlink', async () => {
+    const { dir, registry } = await store();
+    await registry.create(input());
+    const jobDir = join(dir, 'jobs', 'job-one'); const target = join(dir, 'outside');
+    await rm(jobDir, { recursive: true, force: true }); await mkdir(target); await symlink(target, jobDir);
+    await expect(registry.recordOutput('job-one', { startCursor: 'start', endCursor: 'end', retainedBytes: 1, unreadBytes: 1 })).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
+    await expect(readFile(join(target, 'output-projection.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('makes a newer output overlay schema unavailable instead of listing an empty verified registry', async () => {
+    const { dir, registry } = await store();
+    await registry.create(input());
+    await writeFile(join(dir, 'jobs', 'job-one', 'output-projection.json'), JSON.stringify({ version: 2 }));
+    const restarted = new JobRegistry(dir);
+    await expect(restarted.load()).rejects.toMatchObject({ code: 'JobRegistrySchemaTooNew' });
+  });
+
+  it('makes a corrupt output overlay unavailable instead of hiding its valid job', async () => {
+    const { dir, registry } = await store();
+    await registry.create(input());
+    await writeFile(join(dir, 'jobs', 'job-one', 'output-projection.json'), '{bad');
+    const restarted = new JobRegistry(dir);
+    await expect(restarted.load()).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
   });
 
   it('validates exact canonical nested-task provenance, then retains it after reload without provider reads', async () => {

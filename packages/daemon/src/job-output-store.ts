@@ -313,13 +313,13 @@ export class JobOutputStore {
       };
     });
   }
-  async projection(jobId: string, targetSessionId: string): Promise<OutputProjection> {
+  async projection(jobId: string, targetSessionId?: string): Promise<OutputProjection> {
     return this.serial(async () => {
       this.ready();
       const disk = await this.loadedDisk(jobId);
       const m = disk.snapshot();
       const readers = await this.readReaders(jobId);
-      const reader = readers.readers[`agent:${session(targetSessionId)}`];
+      const reader = targetSessionId === undefined ? undefined : readers.readers[`agent:${session(targetSessionId)}`];
       const watermark = reader ? this.parseCursor(jobId, reader.cursor, m) : 0;
       const retainedAfter = retainedBytesAfter(m, watermark);
       const start = this.cursor(jobId, m.entries[0]?.logicalStart ?? m.logicalEnd);
