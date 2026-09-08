@@ -4,7 +4,7 @@ title: Integrate managed spawn stop recovery and retirement
 status: To Do
 assignee: []
 created_date: '2026-09-08 21:18'
-updated_date: '2026-09-08 21:18'
+updated_date: '2026-09-08 21:21'
 labels:
   - m3
   - detached
@@ -30,6 +30,12 @@ Complete the remaining TASK-17.2.13 orchestration after supervised output access
 - [ ] #3 Live managed jobs prevent ordinary or when-idle retirement; forced daemon shutdown leaves output/control recoverable.
 - [ ] #4 Integration tests cover initiating-turn completion, failed launch, concurrent stop, restart with continuing output and retirement behavior.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Root integration review notes: use hasLiveWork/IdleGovernor busy seam rather than broad client upgrade changes. Supervisor processIdentity currently conflates absent and temporarily unverifiable; .13.2 must distinguish for lost vs unknown without signalling. Exercise very short-lived successful executables as well as delayed Node children: a child exiting before ps identity lookup must expose truthful terminal outcome and never claim verified running. Derive controls only from authenticated current supervisor evidence; do not persist authority.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
