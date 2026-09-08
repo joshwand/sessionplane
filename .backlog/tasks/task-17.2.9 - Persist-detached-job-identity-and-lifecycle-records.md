@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.9
 title: Persist detached-job identity and lifecycle records
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 18:52'
+updated_date: '2026-09-08 18:56'
 labels:
   - m3
   - detached
@@ -13,6 +13,9 @@ dependencies:
   - TASK-17.2.8
 documentation:
   - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+modified_files:
+  - packages/daemon/src/job-registry.ts
+  - packages/daemon/test/job-registry.test.ts
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17140
@@ -26,9 +29,9 @@ Deliver the durable vsagent-owned job registry from doc-1 sections 4, 5.2 and 14
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Stable job identity, ownership, creation provenance and lifecycle revisions persist atomically across reloads; deletion of an originating session does not erase independent job provenance.
-- [ ] #2 Startup handles corrupt/partial records and unknown schema versions without destructive mutation or fabricated live state; revisions and validated task/root relationships remain consistent.
-- [ ] #3 Tests cover interrupted writes, schema recovery, immutable snapshots and retained provenance; environment secret values are not persisted or exposed.
+- [x] #1 Stable job identity, ownership, creation provenance and lifecycle revisions persist atomically across reloads; deletion of an originating session does not erase independent job provenance.
+- [x] #2 Startup handles corrupt/partial records and unknown schema versions without destructive mutation or fabricated live state; revisions and validated task/root relationships remain consistent.
+- [x] #3 Tests cover interrupted writes, schema recovery, immutable snapshots and retained provenance; environment secret values are not persisted or exposed.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -54,6 +57,8 @@ Deliver the durable vsagent-owned job registry from doc-1 sections 4, 5.2 and 14
 [01a0822b-d77e-7d80-9165-92e6293dc31c] Followup commits 2263e77 and e40ca60 preserve ancestry and address recovery/path/audit findings; 12 focused tests/typecheck pass. Last audit-history/capacity/recovery-append fixes were committed without their specifically requested regressions, so acceptance remains pending. A separate isolated agent /root/registry_regressions now owns missing failing-first recovery tests and readable formatting, while /root/review_job_registry continues independent review. No merge or deployment.
 
 [01a0822b-d77e-7d80-9165-92e6293dc31c] /root/registry_regressions verified failing-first in disposable worktree at 2263e77: 17 tests ran, exactly 3 failed (historical audit conflict, prepare-only audit capacity, failed recovery append), 14 passed. Current fixed source passes all17. New tests also cover actual orphan prepare with no job.json and concurrent load/read/write guards. Reviewer confirms test design is meaningful. Final formatting/commit and root integration build/full suite remain.
+
+[01a0822b-d77e-7d80-9165-92e6293dc31c] Final verified checkpoint: independent reviewer /root/review_job_registry approved 2430de1; parent reran registry17/17, then integrated root build and full suite passed2195 tests/4 existing skips (baseline2178/4; +17, none removed). Merge8eabffd preserves ac0aeeb,2263e77,e40ca60,2430de1. Actual prior-version run at2263e77 failed exactly3 of17, proving audit-history/capacity/recovery-append fixes. Temporary worktree dependency gaps were resolved for parent focused test via existing zod link; integrated root build resolves typecheck completely. No RPC/server registration, process supervision, provider-store access or deployment.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -79,3 +84,9 @@ created: 2026-09-08 18:30
 executor: codex; session: 01a0822b-d77e-7d80-9165-92e6293dc31c; agent: /root; starting: durable job identity/lifecycle metadata and recovery, isolated registry increment only.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a0822b-d77e-7d80-9165-92e6293dc31c] Implemented standalone vsagent-owned durable job metadata registry: atomic canonical records, immutable provenance with canonical task validation, durable revision reservations, SHA-256-bound prepare/commit audit, safe reload/read-only recovery and allowlisted immutable projections. Reviewed and merged as 8eabffd; root build passed; full suite 2195 passed/4 skipped (+17), with failing-first evidence for three crash/recovery bugs. Sole-writer metadata component only; no RPC/process/output integration or deployment. Next TASK-17.2.10 remains unstarted.
+<!-- SECTION:FINAL_SUMMARY:END -->

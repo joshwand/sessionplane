@@ -3,7 +3,7 @@ id: doc-1
 title: M3 Detached Work Design
 type: specification
 created_date: '2026-08-27 20:00'
-updated_date: '2026-09-08 18:49'
+updated_date: '2026-09-08 18:55'
 tags:
   - m3
   - detached
@@ -547,13 +547,13 @@ Reconciled on 2026-09-07 (executor: codex; session: 01a07812-63a6-7af0-9697-6335
 
 | Owner | Responsibility | Boundary |
 | --- | --- | --- |
-| TASK-17.2 | Manual-first backend substrate | Completed foundation, capability audit and job protocol: TASK-17.2.1–17.2.8. Remaining children: TASK-17.2.9–17.2.16. No dock/composer rendering. |
+| TASK-17.2 | Manual-first backend substrate | Completed foundation, capability audit, job protocol and metadata registry: TASK-17.2.1–17.2.9. Remaining children: TASK-17.2.10–17.2.16. No dock/composer rendering. |
 | TASK-17.3.1 | Shared client projection, synchronization and selectors | Single data owner consumed by both UI surfaces; no separate composer cache/counting implementation. |
 | TASK-17.3.2–17.3.4 | Detailed background-work dock, targeted controls and terminal log handoff | Jobs and explicit background task links; not a second foreground/blocking work list. |
 | TASK-17.1 | Compact composer summary and navigation to the dock | Reuses TASK-17.3.1; no output tail, lifecycle controls, or independent state reduction. |
 | TASK-17.4 | Periodic sampling enablement | Separate visible-delivery acceptance/approval gate; manual-first substrate and UI do not depend on this task. |
 
-TASK-17.2.6 canonical nested targets and TASK-17.2.7 provider Stop capability audit are complete; recursive Stop is explicitly unsupported for both current adapters. TASK-17.2.8 job protocol is complete. Remaining slices cover durable metadata (.9), output/unread cursors (.10), read-only RPC/events (.11), independent supervision (.12), lifecycle/restart integration (.13), observe-only adoption (.14), manual sample/feed delivery (.15), and isolated end-to-end acceptance (.16). Unsupported provider controls are a valid explicit outcome of the capability review, not permission to infer execution identity or stop scope.
+TASK-17.2.6 canonical nested targets and TASK-17.2.7 provider Stop capability audit are complete; recursive Stop is explicitly unsupported for both current adapters. TASK-17.2.8 job protocol is complete. TASK-17.2.9 durable metadata is complete. Remaining slices cover output/unread cursors (.10), read-only RPC/events (.11), independent supervision (.12), lifecycle/restart integration (.13), observe-only adoption (.14), manual sample/feed delivery (.15), and isolated end-to-end acceptance (.16). Unsupported provider controls are a valid explicit outcome of the capability review, not permission to infer execution identity or stop scope.
 
 The implementation sequence remains substrate → shared projection/dock → composer summary. TASK-17.3 depends on TASK-17.2; TASK-17.1 depends on TASK-17.3. Periodic sampling follows explicit acceptance of visible delivery. Both surfaces use the same facts and definitions, with scope-appropriate counts. Any compact heading inside the collapsed dock is its background-only presentation, not a duplicate of the composer eyebrow.
 
@@ -594,3 +594,5 @@ The metadata registry is a daemon-owned, single-writer component, not yet wired 
 If metadata commits but its audit acknowledgement fails, the committed metadata remains authoritative and further writes stop. Reload may append the missing acknowledgement only when the audit evidence matches. Torn or conflicting audit history, a missing revision fence in a nonempty registry, or failed recovery leaves safe historical reads available with diagnostics and blocks writes. Corrupt records remain untouched and their job IDs remain reserved; unsupported newer schemas make the registry unavailable without mutation. Record and per-job audit reads/writes are bounded to 1 MiB; an audit mutation must have room for both entries before committing metadata.
 
 Loaded nonterminal state projects as unknown until a later verifier supplies current evidence; persisted controls grant no authority, including for terminal/observed records. Creation validates a supplied canonical TaskRef and its root/session relationship; reload checks the retained internal relationship without requiring the originating session/task to still exist. Public projections omit private creation metadata and unknown fields; launch environment fields are never accepted into persisted job metadata. No provider store access, process signal, output-byte store, reader-watermark implementation, RPC handler, or runtime capability advertisement is introduced here.
+
+Verification: TASK-17.2.9 completed 2026-09-08 (Codex session 01a0822b-d77e-7d80-9165-92e6293dc31c), merged as 8eabffd with implementation/fix/test ancestry retained. Independent review approved; root build passed; full suite passed 2,195 tests with four existing skips (+17). Three new recovery regressions demonstrably fail on prior revision 2263e77 and pass on the completed implementation. No deployment or daemon restart. Next is TASK-17.2.10 output and unread cursor storage.
