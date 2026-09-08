@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 18:57'
+updated_date: '2026-09-08 19:03'
 labels:
   - m3
   - detached
@@ -40,6 +40,14 @@ Deliver job output storage, bounded cursor reads, retention and per-agent waterm
 3. Cover byte/line limits, UTF-8/control bytes, invalid cursors, retention gaps, concurrent acknowledgements and restart/partial writes with focused tests.
 4. Independently review, run parent build and full suite, merge preserving ancestry, and finalize this storage-only task.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[; agent=/root/output_store] Design checkpoint: standalone JobOutputStore owns validated job output/index/readers paths; opaque generation+monotonic logical-offset cursors; serialized durable append/CAS/retention. No registry/RPC/UI integration.
+
+[; agent=/root/output_store] Blocked checkpoint: discarded untested initial output-store draft after review found unbounded reads, hard-coded generation, invalid head/tail gap handling, incomplete transaction recovery, and byte/render limit violations. No code commit. Detailed untracked handoff: /private/tmp/TASK-17.2.10-output-store-handoff.md. A successor needs a new transaction/index design before implementation.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
