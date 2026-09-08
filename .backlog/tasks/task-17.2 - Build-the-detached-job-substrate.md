@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-08 00:38'
+updated_date: '2026-09-08 01:36'
 labels:
   - m3
   - detached
@@ -54,6 +54,8 @@ Produced the design-only M3 detached-work specification in doc-1. It covers lane
 [01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex. Initial inspection: Claude SidecarRef exposes toolUseId/spawnDepth but no immediate parent identity; nested ancestry must be recovered from an actual spawning tool call, otherwise unresolved. Codex generated Thread includes parentThreadId and legacy source.subAgent.thread_spawn.parent_thread_id. Existing turn-end TaskTracker.settleRunning synthesizes stopped state; new projection must not inherit that guess as verified completion. These are integration constraints for provider discovery.
 
 [01a078fb-e803-7760-88fb-34eaf37d5dce] Protocol checkpoint TASK-17.2.1 merged (implementation 0a0a91e); root build and workspace suite passed with 2,118 tests and 4 skipped. TASK-17.2.2 registry initial checkpoint 3d9122e remains unmerged pending review fixes: load/write serialization, semantic schema validation, structural identity keys, commit-only visibility, parent tombstone handling and immutable revisioned snapshots. Provider and server integration have not started.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] Completed and merged recursive task foundation checkpoints TASK-17.2.1 through TASK-17.2.4, including Claude/Codex nested discovery and flag-gated read-only tasks RPC. Final independent build/full suite: 2161 passed, 4 existing skips. Nested stop/permission controls and detached-job supervisor/spawn/stop are still future increments; parent substrate remains In Progress. No dock/eyebrow changes or running daemon restart.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

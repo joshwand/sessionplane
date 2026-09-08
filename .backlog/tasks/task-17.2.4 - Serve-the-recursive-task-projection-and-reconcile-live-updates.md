@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.4
 title: Serve the recursive task projection and reconcile live updates
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:20'
-updated_date: '2026-09-08 01:27'
+updated_date: '2026-09-08 01:36'
 labels: []
 dependencies:
   - TASK-17.2.3
@@ -24,9 +24,9 @@ Integrate recursive task discovery and the durable registry with daemon list/get
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Task list/get return provider-backed recursive projections with bounded snapshot pagination
-- [ ] #2 Updates, removals and reconnect reconciliation preserve execution identity and independent descendant state
-- [ ] #3 Capabilities and unsupported controls are honest and existing session APIs remain compatible
+- [x] #1 Task list/get return provider-backed recursive projections with bounded snapshot pagination
+- [x] #2 Updates, removals and reconnect reconciliation preserve execution identity and independent descendant state
+- [x] #3 Capabilities and unsupported controls are honest and existing session APIs remain compatible
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -55,3 +55,9 @@ created: 2026-09-08 01:12
 executor: codex; session: 01a078fb-e803-7760-88fb-34eaf37d5dce; starting: service coordination and flag-gated daemon RPC integration.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a078fb-e803-7760-88fb-34eaf37d5dce] Read-only recursive task foundation integrated into main: durable identity/lineage, bounded provider discovery, serialized reconciliation with stale-observation expiry, paginated list/get, revisioned notifications, exact queued deletion and restart-safe feature capability. Root verified pnpm build and 2161 passing tests with 4 existing skips. Flag VSAGENT_DETACHED_JOBS=1; no UI, mutation controls, supervisor/jobs or live-provider deployment in this checkpoint.
+<!-- SECTION:FINAL_SUMMARY:END -->
