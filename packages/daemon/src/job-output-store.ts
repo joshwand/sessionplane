@@ -125,11 +125,13 @@ export class JobOutputStore {
   readonly maxJobBytes: number;
   readonly maxGlobalBytes: number;
   readonly maxIndexEntries: number;
+  private readonly scopedJobId: string | undefined;
   constructor(
     readonly vsagentDir: string,
     private readonly options: JobOutputStoreOptions = {},
   ) {
     if (options.jobId !== undefined) validJob(options.jobId);
+    this.scopedJobId = options.jobId;
     if (options.excludeJobIds !== undefined) this.excluded = new Set(options.excludeJobIds);
     this.maxJobBytes = limit(
       options.maxJobBytes,
@@ -530,7 +532,7 @@ export class JobOutputStore {
     }
   }
   private disk(id: string) {
-    if ((this.options.jobId !== undefined && id !== this.options.jobId) || this.excluded.has(id))
+    if ((this.scopedJobId !== undefined && id !== this.scopedJobId) || this.excluded.has(id))
       throw new JobOutputStoreError('Output store does not own this job.', 'Unavailable');
     let disk = this.disks.get(id);
     if (!disk) {
@@ -560,7 +562,7 @@ export class JobOutputStore {
         validJob(id);
         const stat = await lstat(join(root, id));
         if (stat.isDirectory() && !stat.isSymbolicLink()
-          && (this.options.jobId === undefined || id === this.options.jobId)
+          && (this.scopedJobId === undefined || id === this.scopedJobId)
           && !this.excluded.has(id)) ids.push(id);
       } catch {
         /* untrusted entries are not jobs */
