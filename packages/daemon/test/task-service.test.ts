@@ -77,6 +77,20 @@ describe('TaskService', () => {
     await expect(service.list(root, { cursor: first.nextCursor! })).resolves.toMatchObject({ nodes: [{ summary: { taskId: 'display-b' } }] });
   });
 
+  it('restores complete coverage after changed complete reconciliation, then stays stable', async () => {
+    const registry = await store();
+    await registry.observe(sighting({ summary: { taskId: 'display-a', kind: 'subagent', label: 'old', state: 'running' } }));
+    await registry.setDiscoveryComplete(root, true);
+    const current = sighting({ summary: { taskId: 'display-a', kind: 'subagent', label: 'new', state: 'running' } });
+    const service = new TaskService(registry, async () => ({ observations: [current], discoveryComplete: true }));
+    await service.refresh(root);
+    expect(registry.discoveryComplete(root)).toBe(true);
+    const revision = registry.find(root, current)!.revision;
+    await service.refresh(root);
+    expect(registry.discoveryComplete(root)).toBe(true);
+    expect(registry.find(root, current)!.revision).toBe(revision);
+  });
+
   it('forwards only committed registry events and retains removed ancestors referenced by children', async () => {
     const registry = await store(); const events: string[] = [];
     const service = new TaskService(registry, async () => ({ observations: [sighting()], discoveryComplete: true }));

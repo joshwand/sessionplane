@@ -68,7 +68,7 @@ export class TaskService {
         // cannot leave an incomplete projection advertised as complete.
         if (changed.length && coverage) await this.registry.setDiscoveryComplete(rootSessionId, false);
         for (const observation of changed) await this.registry.observe(observation);
-        if (coverage !== result.discoveryComplete) await this.registry.setDiscoveryComplete(rootSessionId, result.discoveryComplete);
+        if (this.registry.discoveryComplete(rootSessionId) !== result.discoveryComplete) await this.registry.setDiscoveryComplete(rootSessionId, result.discoveryComplete);
       } catch (error) {
         if (this.registry.discoveryComplete(rootSessionId)) await this.registry.setDiscoveryComplete(rootSessionId, false);
         throw error;
