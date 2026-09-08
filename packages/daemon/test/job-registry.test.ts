@@ -1,4 +1,4 @@
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
@@ -86,5 +86,24 @@ describe('JobRegistry', () => {
   it('rejects a newer schema before requiring old-record fields', async () => {
     const dir = await home(); await mkdir(join(dir, 'jobs', 'job-one'), { recursive: true }); const path = jobRecordPath(dir, 'job-one'); await writeFile(path, JSON.stringify({ version: 2, unrecognized: true }));
     const registry = new JobRegistry(dir); await expect(registry.load()).rejects.toMatchObject({ code: 'JobRegistrySchemaTooNew' }); expect(await readFile(path, 'utf8')).toContain('unrecognized');
+  });
+
+  it('blocks mutation when the revision fence is missing beside retained job records', async () => {
+    const { dir, registry } = await store(); await registry.create(input()); await unlink(join(dir, 'jobs', 'revision.json'));
+    const restarted = new JobRegistry(dir); await restarted.load();
+    await expect(restarted.create(input({ jobId: 'job-two' }))).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
+  });
+
+  it('does not overwrite a malformed retained job record or follow its audit-file symlink', async () => {
+    const { dir, registry } = await store(); await registry.create(input()); const path = jobRecordPath(dir, 'job-one'); await writeFile(path, '{broken');
+    const malformed = new JobRegistry(dir); await malformed.load(); await expect(malformed.create(input())).rejects.toMatchObject({ code: 'JobRegistryInvalid' }); expect(await readFile(path, 'utf8')).toBe('{broken');
+    const audit = join(dir, 'jobs', 'job-one', 'events.jsonl'); const target = join(dir, 'audit-target'); await writeFile(target, 'keep'); await unlink(audit); await symlink(target, audit);
+    const blocked = new JobRegistry(dir); await blocked.load(); await expect(blocked.recordLifecycle('job-one', { state: 'running' })).rejects.toMatchObject({ code: 'JobRegistryInvalid' }); expect(await readFile(target, 'utf8')).toBe('keep');
+  });
+
+  it('skips invalid revisions and cross-root stored provenance without exposing control authority', async () => {
+    const { dir, registry } = await store(); await registry.create(input({ state: 'exited' })); const path = jobRecordPath(dir, 'job-one'); const bad = JSON.parse(await readFile(path, 'utf8')); bad.job.revision = String(Number.MAX_SAFE_INTEGER + 1); await writeFile(path, JSON.stringify(bad));
+    const invalid = new JobRegistry(dir); await invalid.load(); expect(invalid.list().jobs).toEqual([]); await expect(invalid.create(input())).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
+    const fresh = await store(); await fresh.registry.create(input({ state: 'exited', provenance: { createdBy: 'agent', sessionId: 'root' } })); const crossPath = jobRecordPath(fresh.dir, 'job-one'); const cross = JSON.parse(await readFile(crossPath, 'utf8')); cross.job.provenance.task = { rootSessionId: 'other', taskKey: 'bad' }; await writeFile(crossPath, JSON.stringify(cross)); const reloaded = new JobRegistry(fresh.dir); await reloaded.load(); expect(reloaded.list().jobs).toEqual([]);
   });
 });
