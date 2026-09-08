@@ -1,5 +1,5 @@
 // Provider-independent, read-only reconciliation over the durable task registry.
-import type { TaskNode, TaskRef } from '@vsagent/protocol';
+import type { TaskNode, TaskRef, TaskTranscriptResolution } from '@vsagent/protocol';
 
 import { TaskRegistry, type ProviderTaskIdentity, type TaskObservation, type TaskRegistryEvent } from './task-registry.js';
 
@@ -98,6 +98,19 @@ export class TaskService {
     this.assertOpen();
     await this.waitForRoot(ref.rootSessionId);
     return this.registry.get(ref);
+  }
+
+  async resolveTranscript(ref: TaskRef, options: { limit?: number; cursor?: string } = {}): Promise<TaskTranscriptResolution | undefined> {
+    this.assertOpen();
+    await this.waitForRoot(ref.rootSessionId);
+    return this.registry.resolveTranscript(ref, options);
+  }
+
+  /** Cached-only mapping keeps permission delivery synchronous and non-resurrecting. */
+  permissionTask(rootSessionId: string, provider: string, agentId: string | undefined): TaskRef | undefined {
+    this.assertOpen();
+    if (provider !== 'claude' || agentId === undefined) return undefined;
+    return this.registry.findClaudeSidecarTask(rootSessionId, agentId)?.ref;
   }
 
   /** Explicit provider removal shares the root transaction and lets the registry retain ancestor stubs. */

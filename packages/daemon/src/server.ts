@@ -1569,6 +1569,21 @@ export class DaemonServer {
         connection.taskRoots.add(p.ref.rootSessionId);
         return { node };
       }
+      case 'tasks.resolveTranscript': {
+        const p = params as RpcRequestMap['tasks.resolveTranscript']['params'];
+        if (!p || !validTaskRef(p.ref) || (p.lineageCursor !== undefined && (typeof p.lineageCursor !== 'string' || p.lineageCursor.length === 0)) || (p.lineageLimit !== undefined && (!Number.isSafeInteger(p.lineageLimit) || p.lineageLimit < 1))) {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'ref, optional lineageCursor, and optional positive lineageLimit are invalid');
+        }
+        let result: RpcRequestMap['tasks.resolveTranscript']['result'] | undefined;
+        try { result = await this.resolveTaskTranscript(p); }
+        catch (error) {
+          if (error instanceof TaskRegistryError && error.code === 'TaskSnapshotExpired') throw new RpcError(RpcErrorCodes.TaskSnapshotExpired, error.message);
+          throw error;
+        }
+        if (result === undefined) throw new RpcError(RpcErrorCodes.TaskNotFound, 'task has no current provider-backed transcript target');
+        connection.taskRoots.add(p.ref.rootSessionId);
+        return result;
+      }
       case 'tasks.stop': {
         const p = params as RpcRequestMap['tasks.stop']['params'];
         if (!p || !validTaskRef(p.ref) || (p.expectedExecutionId !== undefined && (typeof p.expectedExecutionId !== 'string' || p.expectedExecutionId.length === 0))) {
@@ -2115,6 +2130,30 @@ export class DaemonServer {
     if (ref.description !== undefined) result.description = ref.description;
     if (ref.model !== undefined) result.model = ref.model;
     return result;
+  }
+
+  /** Validate a durable target against the provider without reading its transcript. */
+  private async resolveTaskTranscript(
+    params: RpcRequestMap['tasks.resolveTranscript']['params'],
+  ): Promise<RpcRequestMap['tasks.resolveTranscript']['result'] | undefined> {
+    const result = await this.requireTaskService().resolveTranscript(params.ref, {
+      ...(params.lineageLimit === undefined ? {} : { limit: params.lineageLimit }),
+      ...(params.lineageCursor === undefined ? {} : { cursor: params.lineageCursor }),
+    });
+    if (!result) return undefined;
+    const target = result.target;
+    if (target.provider === 'claude') {
+      const session = await this.findSessionAnywhere(target.sessionId);
+      if (!session || (session.provider !== undefined && session.provider !== 'claude')) return undefined;
+      const sidecars = await listSidecars(session.transcriptPath);
+      return sidecars.some((sidecar) => sidecar.agentId === target.agentId) ? result : undefined;
+    }
+    try {
+      const request = this.taskCodexRequest ?? ((method: string, value: unknown) => this.requestCodex(method, value));
+      const raw = await request('thread/read', { threadId: target.threadId, includeTurns: false });
+      const thread = raw && typeof raw === 'object' ? (raw as { thread?: unknown }).thread : undefined;
+      return thread && typeof thread === 'object' && (thread as { id?: unknown }).id === target.threadId ? result : undefined;
+    } catch { return undefined; }
   }
 
   /**
@@ -3069,15 +3108,25 @@ export class DaemonServer {
       },
       onPermissionRequest: (request) => {
         if (!isLive()) return;
+        // This lookup deliberately never refreshes/discovers: permission
+        // delivery must retain its exact owning session/request route, and a
+        // later observation must not resurrect or rewrite a pending request.
+        const { task: _untrustedTask, taskProvenance: _untrustedProvenance, ...safeRequest } = request as typeof request & { task?: unknown; taskProvenance?: unknown };
+        const task = this.taskService?.permissionTask(activeSessionId, provider, request.agentId);
+        const enriched = {
+          ...safeRequest,
+          sessionId: activeSessionId,
+          ...(task === undefined ? { taskProvenance: 'unresolved' as const } : { task, taskProvenance: 'verified' as const }),
+        };
         let pending = this.pendingPermissions.get(activeSessionId);
         if (pending === undefined) {
           pending = new Map();
           this.pendingPermissions.set(activeSessionId, pending);
         }
-        pending.set(request.requestId, { ...request, sessionId: activeSessionId });
+        pending.set(request.requestId, enriched);
         for (const connection of this.connections) {
           this.notify(connection, 'permission.request', {
-            request: { ...request, sessionId: activeSessionId },
+            request: enriched,
           });
         }
       },

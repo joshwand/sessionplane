@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
-import type { TaskNode, TaskParent, TaskRef, TaskSummary } from '@vsagent/protocol';
+import type { TaskNode, TaskParent, TaskRef, TaskSummary, TaskTranscriptResolution, TaskTranscriptTarget } from '@vsagent/protocol';
 
 const STORE_VERSION = 1;
 const DEFAULT_PAGE_SIZE = 200;
@@ -91,6 +91,7 @@ interface PersistedStore {
   nodes: PersistedNode[];
 }
 interface Snapshot { root: string; expiresAt: number; nodes: TaskNode[]; revision: string; discoveryComplete: boolean; }
+interface LineageSnapshot { ref: TaskRef; expiresAt: number; nodes: TaskNode[]; }
 
 export interface TaskRegistryOptions {
   now?: () => number;
@@ -111,6 +112,7 @@ export class TaskRegistry {
   private readonly persist: (path: string, contents: string) => Promise<void>;
   private store: PersistedStore = { version: STORE_VERSION, nextTaskId: 1, nextRevision: 0, discoveryComplete: safeCoverageMap(), nodes: [] };
   private readonly snapshots = new Map<string, Snapshot>();
+  private readonly lineageSnapshots = new Map<string, LineageSnapshot>();
   private readonly listeners = new Set<(event: TaskRegistryEvent) => void>();
   private serial: Promise<void> = Promise.resolve();
   private loading = false;
@@ -156,6 +158,7 @@ export class TaskRegistry {
     for (const root of Object.keys(this.store.discoveryComplete)) setCoverage(this.store.discoveryComplete, root, false);
     this.nextRevision();
     this.snapshots.clear();
+    this.lineageSnapshots.clear();
     this.initialized = true;
     } finally { this.loading = false; }
   }
@@ -279,6 +282,42 @@ export class TaskRegistry {
     return { nodes: data, snapshotRevision: snapshot.revision, ...(nextOffset < snapshot.nodes.length ? { nextCursor: encodeCursor(id, nextOffset) } : {}), discoveryComplete: snapshot.discoveryComplete };
   }
 
+  /** Resolve a read-only provider route and one bounded page of its ancestry. */
+  resolveTranscript(ref: TaskRef, options: { limit?: number; cursor?: string } = {}): TaskTranscriptResolution | undefined {
+    this.assertReady();
+    if (options.limit !== undefined && (!Number.isFinite(options.limit) || !Number.isInteger(options.limit) || options.limit < 1)) throw new RangeError('Lineage page limit must be a positive finite integer.');
+    const node = this.store.nodes.find((candidate) => sameRef(candidate.ref, ref) && !candidate.removed);
+    if (!node) return undefined;
+    const target = canonicalTranscriptTarget(node);
+    if (!target) return undefined;
+    const limit = Math.min(options.limit ?? DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
+    let snapshot: LineageSnapshot;
+    let offset = 0;
+    let id: string;
+    if (options.cursor) {
+      const cursor = decodeCursor(options.cursor);
+      snapshot = this.lineageSnapshots.get(cursor.id)!;
+      if (!snapshot || !sameRef(snapshot.ref, ref) || snapshot.expiresAt <= this.now() || cursor.offset > snapshot.nodes.length) throw new TaskRegistryError('Task lineage snapshot expired.', 'TaskSnapshotExpired');
+      offset = cursor.offset;
+      id = cursor.id;
+    } else {
+      id = this.newId();
+      snapshot = { ref: clone(ref), expiresAt: this.now() + this.snapshotTtlMs, nodes: this.lineage(node) };
+      this.lineageSnapshots.set(id, snapshot);
+      while (this.lineageSnapshots.size > MAX_SNAPSHOTS) this.lineageSnapshots.delete(this.lineageSnapshots.keys().next().value!);
+    }
+    const nodes = snapshot.nodes.slice(offset, offset + limit).map(clone);
+    const nextOffset = offset + nodes.length;
+    return { node: publicNode(node), target, lineage: { nodes, ...(nextOffset < snapshot.nodes.length ? { nextCursor: encodeCursor(id, nextOffset) } : {}) } };
+  }
+
+  /** Strict cached evidence only; callers must not trigger discovery for a permission. */
+  findClaudeSidecarTask(rootSessionId: string, agentId: string): TaskNode | undefined {
+    this.assertReady();
+    const matches = this.store.nodes.filter((node) => !node.removed && node.ref.rootSessionId === rootSessionId && node.provider === 'claude' && node.ownerSessionId === rootSessionId && node.identity.providerTaskId === agentId && node.transcript?.sessionId === rootSessionId && node.transcript.agentId === agentId);
+    return matches.length === 1 ? publicNode(matches[0]!) : undefined;
+  }
+
   private async mutate<T>(operation: () => { value: T; events: TaskRegistryEvent[]; persist?: boolean }): Promise<T> {
     this.assertReady();
     this.mutated = true;
@@ -308,6 +347,20 @@ export class TaskRegistry {
     return { ref, identity, parent: null, parentage: 'unresolved', summary: clone(summary), provider: identity.provider,
       ...(identity.ownerSessionId ? { ownerSessionId: identity.ownerSessionId } : {}), ...(identity.executionId !== null ? { executionId: identity.executionId } : {}), lifetime: 'unknown', relationToOwnerTurn: 'unknown', observation: 'unknown',
       control: { canStop: false, canOpenTranscript: false, stopScope: 'unknown' }, revision: '0', stub };
+  }
+  private lineage(node: PersistedNode): TaskNode[] {
+    const result: TaskNode[] = [];
+    let current: PersistedNode | undefined = node;
+    const seen = new Set<string>();
+    while (current) {
+      const key = structuralKey(current.ref.rootSessionId, current.ref.taskKey);
+      if (seen.has(key)) break;
+      seen.add(key);
+      result.push(publicNode(current));
+      const parent: TaskParent = current.parent;
+      current = parent?.kind === 'task' ? this.store.nodes.find((candidate) => sameRef(candidate.ref, parent.ref) && !candidate.removed) : undefined;
+    }
+    return result.reverse();
   }
   private findIdentity(root: string, identity: ProviderTaskIdentity): PersistedNode | undefined { return this.store.nodes.find((node) => node.ref.rootSessionId === root && sameIdentity(node.identity, identity)); }
   private bump(node: PersistedNode): void { node.revision = this.nextRevision(); }
@@ -346,6 +399,13 @@ function identityOf(value: ProviderTaskIdentity): ProviderTaskIdentity { return 
 function sameIdentity(a: ProviderTaskIdentity, b: ProviderTaskIdentity): boolean { return a.provider === b.provider && a.ownerSessionId === b.ownerSessionId && a.providerTaskId === b.providerTaskId && a.executionId === b.executionId; }
 function sameRef(a: TaskRef, b: TaskRef): boolean { return a.rootSessionId === b.rootSessionId && a.taskKey === b.taskKey; }
 function publicNode(node: PersistedNode): TaskNode { const { identity: _identity, stub: _stub, diagnostic: _diagnostic, removed: _removed, ...result } = clone(node); return result; }
+function canonicalTranscriptTarget(node: PersistedNode): TaskTranscriptTarget | undefined {
+  const transcript = node.transcript;
+  if (!transcript || !node.control.canOpenTranscript) return undefined;
+  if (node.provider === 'claude' && node.ownerSessionId === node.ref.rootSessionId && transcript.sessionId === node.ref.rootSessionId && transcript.agentId === node.identity.providerTaskId) return { provider: 'claude', sessionId: transcript.sessionId, agentId: transcript.agentId };
+  if (node.provider === 'codex' && node.ownerSessionId === node.ref.rootSessionId && transcript.sessionId === transcript.threadId && transcript.threadId === node.identity.providerTaskId) return { provider: 'codex', sessionId: transcript.sessionId, threadId: transcript.threadId };
+  return undefined;
+}
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
 function stubSummary(taskId: string): TaskSummary { return { taskId, kind: 'subagent', label: 'Unresolved ancestor', state: 'closed', origin: 'transcript' }; }
 function parseObservation(value: TaskObservation): TaskObservation { const parsed = observationSchema.safeParse(value); if (!parsed.success) throw new TypeError('Task observations require valid provider-qualified evidence and explicit nonempty execution identity (null means unknown).'); return parsed.data as TaskObservation; }
