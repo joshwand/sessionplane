@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:20'
-updated_date: '2026-09-08 01:22'
+updated_date: '2026-09-08 01:27'
 labels: []
 dependencies:
   - TASK-17.2.3
@@ -39,6 +39,12 @@ Integrate recursive task discovery and the durable registry with daemon list/get
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a078fb-e803-7760-88fb-34eaf37d5dce] Adversarial cross-layer review found omitted live observations could retain stale live/control claims after partial discovery. Applying a bounded service/registry safety correction in an isolated worktree while RPC wiring proceeds; retain lineage/state, expire observation/control only.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; agent: task_staleness; isolated worktree /private/tmp/vsagent-m3-task-staleness; reviewing bounded stale-observation expiry correction.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; agent: task_staleness; verified stale-claim correction committed c563a2a on codex/m3-task-staleness. Added TaskRegistry.expireUnseen(root, seen) (atomic, identity-private, no-op no persistence) and TaskService calls after successful discovery and source rejection. Expiry preserves summaries/parentage/lifetime/transcript and canOpenTranscript; historical-only omitted nodes stay stable. Verified: daemon task-service/task-registry vitest 23 tests, daemon tsc -b.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] Root independently reviewed stale-claim correction and reran 23 focused registry/service tests plus daemon TypeScript build successfully. Full combined RPC suite will verify final integration.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
