@@ -141,14 +141,15 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
   const childClosed = new Promise<void>((resolve) => { resolveChildClose = resolve; });
   const snapshot = (): SupervisorStatus => ({ state, supervisor, ...(childIdentity ? { child: childIdentity } : {}), ...(exit ? { exit } : {}) });
   const server = createServer((socket) => serve(socket, tokenValue, async (method, params) => {
-    if (method === 'status') { await refreshChildIdentity(); return snapshot(); }
+    if (method === 'status') { if (!terminal(state)) await refreshChildIdentity(); return snapshot(); }
     if (method === 'readOutput') return output.readOutput(validateOutputRead(params, config.jobId));
     if (method === 'projection') { const p = validateProjection(params, config.jobId); return output.projection(p.jobId, p.sessionId); }
     if (method === 'ackAgent') return output.ackAgent(validateAck(params, config.jobId));
     if (method !== 'stop') throw new JobSupervisorError('Unknown supervisor method.', 'Invalid');
     const { force } = validateStop(params);
+    if (terminal(state) || (state === 'unknown' && !outputUnavailable)) return snapshot();
     await refreshChildIdentity();
-    if (state === 'exited' || state === 'failed' || state === 'stopped' || state === 'lost' || (state === 'unknown' && !outputUnavailable)) return snapshot();
+    if (terminal(state) || (state === 'unknown' && !outputUnavailable)) return snapshot();
     // This supervisor owns the ChildProcess handle. Once Node has reaped it,
     // never use a numeric PID again even if an OS probe has ambiguous time
     // precision (notably macOS `ps lstart`).
@@ -173,17 +174,19 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
   }));
   const child = spawn(config.executable, config.args, { cwd: config.cwd, env: childEnv(config.environment), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const refreshChildIdentity = async () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (child.exitCode !== null || child.signalCode !== null) { await childClosed; return; }
     if (childIdentity === undefined) {
       if (!awaitingChildIdentity || child.pid === undefined) return;
       const identity = await processIdentity(child.pid);
-      if (!identity || child.exitCode !== null || child.signalCode !== null) return;
+      if (child.exitCode !== null || child.signalCode !== null) { await childClosed; return; }
+      if (!identity) return;
       childIdentity = identity; awaitingChildIdentity = false; identityUnavailable = false;
-      if (state === 'starting') state = 'running';
+      if (state === 'starting' || (state === 'unknown' && !outputUnavailable)) { state = stopping ? 'stopping' : 'running'; exit = undefined; }
       return;
     }
     const verification = await verifyProcessIdentity(childIdentity);
-    if (verification === 'matched') { if (state === 'unknown' && identityUnavailable) { identityUnavailable = false; state = 'running'; } return; }
+    if (child.exitCode !== null || child.signalCode !== null) { await childClosed; return; }
+    if (verification === 'matched') { if (state === 'unknown' && identityUnavailable && !outputUnavailable) { identityUnavailable = false; state = stopping ? 'stopping' : 'running'; exit = undefined; } return; }
     identityUnavailable = verification === 'unavailable';
     state = verification === 'unavailable' ? 'unknown' : 'lost';
     exit = { reason: verification === 'unavailable' ? 'process identity is unavailable' : 'process identity mismatch' };
@@ -206,7 +209,7 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
     // start evidence. Wait for its close result; never downgrade it to a
     // failed launch or claim it was verified running.
     if (child.exitCode !== null || child.signalCode !== null) await childClosed;
-    else awaitingChildIdentity = true;
+    else { awaitingChildIdentity = true; identityUnavailable = true; state = 'unknown'; exit = { reason: 'process identity is unavailable' }; }
   }
   else if (state === 'starting') state = 'running';
   await new Promise<void>((done, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', () => done()); });
@@ -244,7 +247,8 @@ function supervisorStatus(value: unknown, expectedSupervisor: ProcessIdentity): 
 function readResult(value: unknown, jobId: string): ReadOutputResult { const result = unavailable(readSchema.safeParse(value)); if (result.jobId !== jobId) throw new JobSupervisorError('Supervisor response is unavailable.', 'Unavailable'); return result as unknown as ReadOutputResult; }
 function projectionResult(value: unknown, jobId: string): OutputProjection { const result = unavailable(projectionSchema.safeParse(value)); if (result.jobId !== jobId) throw new JobSupervisorError('Supervisor response is unavailable.', 'Unavailable'); return result as unknown as OutputProjection; }
 function ackResult(value: unknown): string { return unavailable(cursor.safeParse(value)); }
-function validateStop(value: unknown): SupervisorStopOptions { const parsed = z.object({ force: z.boolean().optional() }).strip().safeParse(value ?? {}); if (!parsed.success) throw new JobSupervisorError('Invalid supervisor stop request.', 'Invalid'); return parsed.data; }
+function validateStop(value: unknown): SupervisorStopOptions { const parsed = z.object({ force: z.boolean().optional() }).strip().safeParse(value ?? {}); if (!parsed.success) throw new JobSupervisorError('Invalid supervisor stop request.', 'Invalid'); return parsed.data.force === undefined ? {} : { force: parsed.data.force }; }
+function terminal(state: SupervisorState): boolean { return state === 'exited' || state === 'failed' || state === 'stopped' || state === 'lost'; }
 export async function signalVerifiedGroup(identity: ProcessIdentity, signal: NodeJS.Signals, send: (groupPid: number, signal: NodeJS.Signals) => void = (groupPid, value) => process.kill(groupPid, value)): Promise<boolean> { if (!(await processMatches(identity))) return false; try { send(-identity.pid, signal); return true; } catch { return false; } }
 /** Merge only adjacent chunks: stdout/stderr ordering is durable output data. */
 export function coalesceOutput(chunks: readonly { stream: 'stdout' | 'stderr'; data: Buffer }[]): Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> { const result: Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> = []; for (const chunk of chunks) { const last = result[result.length - 1]; if (last?.stream === chunk.stream) last.data = Buffer.concat([last.data, chunk.data]); else result.push({ stream: chunk.stream, data: Buffer.from(chunk.data) }); } return result; }
