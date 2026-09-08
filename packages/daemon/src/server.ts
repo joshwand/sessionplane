@@ -118,7 +118,7 @@ import { envInt, resolveSidecarMaxBytes } from './env.js';
 import { TaskRegistry, TaskRegistryError, taskRegistryPath, type TaskRegistryEvent } from './task-registry.js';
 import { TaskService } from './task-service.js';
 import { JobRegistry, JobRegistryError } from './job-registry.js';
-import { JobOutputStore, JobOutputStoreError, type OutputProjection } from './job-output-store.js';
+import { JobOutputStore, JobOutputStoreError, cursorDistance, type OutputProjection } from './job-output-store.js';
 import type { OutputStream } from './job-output-disk.js';
 import { JobSupervisorConnection, JobSupervisorError } from './job-supervisor.js';
 import { ManagedJobs, ManagedJobError } from './managed-jobs.js';
@@ -1040,16 +1040,15 @@ export class DaemonServer {
     const previous = this.managedOutputEnds.get(jobId) ?? projection.startCursor;
     this.managedOutputEnds.set(jobId, projection.endCursor);
     if (previous !== projection.endCursor) {
+      const pending = this.pendingJobOutput.get(jobId);
       this.pendingJobOutput.set(jobId, {
-        start: previous,
+        start: pending?.start ?? previous,
         end: projection.endCursor,
-        // Supervisor cursors are opaque, so the range is an invalidation; the
-        // canonical byte count remains in the revisioned job projection.
-        bytes: 0,
+        bytes: cursorDistance(jobId, pending?.start ?? previous, projection.endCursor),
         at: projection.lastOutputAt ?? new Date().toISOString(),
       });
     }
-    this.scheduleJobUpdated(jobId);
+    if (previous !== projection.endCursor) this.scheduleJobUpdated(jobId);
   }
 
   private async flushJobUpdates(): Promise<void> {
@@ -1073,7 +1072,7 @@ export class DaemonServer {
       }
       const snapshotRevision = registry.list().snapshotRevision;
       for (const jobId of ids) {
-        const job = registry.get(jobId);
+        const job = this.managedJobs?.get(jobId) ?? registry.get(jobId);
         if (job === undefined) continue;
         for (const connection of this.connections) this.notify(connection, 'job.updated', { job, revision: snapshotRevision });
       }
