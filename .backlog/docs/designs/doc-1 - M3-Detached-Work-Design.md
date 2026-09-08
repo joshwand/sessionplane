@@ -3,7 +3,7 @@ id: doc-1
 title: M3 Detached Work Design
 type: specification
 created_date: '2026-08-27 20:00'
-updated_date: '2026-09-08 18:07'
+updated_date: '2026-09-08 18:23'
 tags:
   - m3
   - detached
@@ -454,12 +454,12 @@ Protocol additions are optional from the client's perspective. Feature detection
 
 ```ts
 capabilities?: {
-  detachedJobs?: { rpcVersion: 1; storeVersion: 1 };
+  detachedJobs?: { rpcVersion: 1; storeVersion: 1; periodicSampling?: boolean };
   taskTree?: { rpcVersion: 1; storeVersion: 1 };
 };
 ```
 
-This is additive to `DaemonStatus`. A client still tolerates its absence and may probe `jobs.list` once. The extension's existing build-skew retirement must consider live managed jobs: it should request `daemon.shutdown { whenIdle: true }` and continue with the old daemon, or intentionally reconnect after supervisors make handoff safe. It must never force-kill a daemon merely to upgrade while detached control state is being written.
+This is additive to `DaemonStatus`. A client still tolerates its absence and may probe `jobs.list` once. The optional `periodicSampling` field must be explicitly true before a client offers periodic mode; missing/false means unsupported. Advertising `detachedJobs` alone does not enable periodic sampling. The field declares support only after the separate TASK-17.4 acceptance gate; protocol declarations do not advertise any runtime capability. The extension's existing build-skew retirement must consider live managed jobs: it should request `daemon.shutdown { whenIdle: true }` and continue with the old daemon, or intentionally reconnect after supervisors make handoff safe. It must never force-kill a daemon merely to upgrade while detached control state is being written.
 
 If an old daemon is replaced while supervisors run, the new daemon adopts only its own signed/nonce-authenticated supervisor records, not arbitrary sibling processes.
 

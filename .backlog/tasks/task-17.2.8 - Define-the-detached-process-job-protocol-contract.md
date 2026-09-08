@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:18'
-updated_date: '2026-09-08 18:19'
+updated_date: '2026-09-08 18:25'
 labels:
   - m3
   - detached
@@ -43,6 +43,10 @@ Add the process-job types, additive jobs.* requests/events/errors and capability
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0822b-d77e-7d80-9165-92e6293dc31c] executor: codex; implementation agent /root/job_protocol. Research confirms existing error range ends -32013, taskTree capability is optional, and test tsconfig includes only the prior task fixture. New job fixture must be explicitly included. No handlers/storage/process mutation in this increment; periodic sampling remains separately gated.
+
+[01a0822b-d77e-7d80-9165-92e6293dc31c] executor: codex; implementation agent /root/job_protocol. Verified checkpoint: all ten jobs requests, three events, domain types, optional detachedJobs/periodicSampling capability and errors -32014..-32022 added. New fixture explicitly included in compiler config; checks old/manual/periodic capability shapes, rejected public env property and task/job identity separation. Two focused Vitest files/4 tests, fixture tsc and protocol build passed against worktree sources using existing main binaries; no dependency install. Independent review in progress; parent build/full suite pending.
+
+[01a0822b-d77e-7d80-9165-92e6293dc31c] Verified implementation checkpoint committed as ea2e017. Parent review requested compiler-negative task/job identity and output-event payload checks plus an observed adoption fixture; these tighten coverage without changing the contract. Design section14 documents absent/false periodicSampling as unsupported and preserves TASK-17.4 approval gate.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
