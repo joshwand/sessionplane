@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.7
 title: Verify nested stop capabilities and exact execution routing
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:18'
-updated_date: '2026-09-08 18:06'
+updated_date: '2026-09-08 18:07'
 labels:
   - m3
   - detached
@@ -14,6 +14,9 @@ dependencies:
   - TASK-17.2.5
 documentation:
   - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+modified_files:
+  - packages/daemon/test/task-tree-rpc.test.ts
+  - packages/daemon/test/task-registry.test.ts
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17120
@@ -27,9 +30,9 @@ Complete the capability-boundary checkpoint in doc-1 sections 2.2, 8 and 16. Cur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 For each provider, record evidence for owning runner, exact execution identity and task-versus-subtree cancellation scope, or an explicit unsupported result.
-- [ ] #2 Enable tasks.stop only for verified current execution/scope; otherwise return the documented not-controllable/identity error and keep capability disabled. Unsupported providers can satisfy this criterion through explicit evidence and safe fallback.
-- [ ] #3 Tests prove stale executions and wrong owners cannot be stopped, parent completion/stop does not fabricate descendant termination, and detached jobs are outside task cancellation scope.
+- [x] #1 For each provider, record evidence for owning runner, exact execution identity and task-versus-subtree cancellation scope, or an explicit unsupported result.
+- [x] #2 Enable tasks.stop only for verified current execution/scope; otherwise return the documented not-controllable/identity error and keep capability disabled. Unsupported providers can satisfy this criterion through explicit evidence and safe fallback.
+- [x] #3 Tests prove stale executions and wrong owners cannot be stopped, parent completion/stop does not fabricate descendant termination, and detached jobs are outside task cancellation scope.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,6 +49,8 @@ Complete the capability-boundary checkpoint in doc-1 sections 2.2, 8 and 16. Cur
 [01a0822b-d77e-7d80-9165-92e6293dc31c] executor: codex; agent: /root/stop_audit via parent. Research: Claude sidecar discovery has executionId=null and no verified cancellation scope; Codex runner uses turn/interrupt and has no stopTask. Both adapters publish canStop=false/stopScope=unknown. tasks.stop rejects mismatched identity then fails closed without runner routing. Adding objective regression coverage; no provider-control enablement.
 
 [01a0822b-d77e-7d80-9165-92e6293dc31c] executor: codex; implementation agent /root/stop_audit. Verified checkpoint 59f544b: task-tree RPC and registry tests pass 18/18; added stopped-parent regression and strengthened existing RPC assertions for mismatch, cross-root, disabled capabilities, no broad cancellation, and job namespace rejection. Provider evidence recorded in doc-1. Baseline current HEAD is 2175 passed/4 skipped, not prior handoff count 2169. Worktree full-build attempt lacked root dependencies (tsc not found); final build uses main checkout with existing dependencies, no install required. Independent review and integration verification pending.
+
+[01a0822b-d77e-7d80-9165-92e6293dc31c] Independent adversarial reviewer /root/review_stop found no blockers in bccecac..59f544b. Root source review agrees. Root pnpm build passed; merged-tree full suite passed 2176 tests/4 existing skips, versus baseline 2175/4 (one new registry test; existing RPC tests strengthened, none removed). Merge feb59db preserves implementation 59f544b. Claude/Codex recursive Stop explicitly unsupported; safe rejection and lifecycle boundary verified, not live provider cancellation or future job lifecycle. No daemon restarted or deployment performed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -71,3 +76,9 @@ created: 2026-09-08 17:59
 executor: codex; session: 01a0822b-d77e-7d80-9165-92e6293dc31c; agent: /root; cwd: /Users/dev/work/vsagent; starting: audit current provider nested-stop evidence and verify safe unsupported routing in an isolated worktree.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a0822b-d77e-7d80-9165-92e6293dc31c] Completed provider audit and nested-stop safety regression checkpoint; merged as feb59db (implementation 59f544b). Claude SDK 0.3.226/CLI 2.1.259 and Codex CLI/bindings 0.153.3 do not establish exact nested execution and cancellation scope; controls stay disabled with documented errors. Independent review clean; root build passed; full suite 2176 passed/4 skipped (+1 vs current baseline). No deployment; next scoped task TASK-17.2.8 remains unstarted.
+<!-- SECTION:FINAL_SUMMARY:END -->

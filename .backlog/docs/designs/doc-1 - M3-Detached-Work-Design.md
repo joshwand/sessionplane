@@ -3,7 +3,7 @@ id: doc-1
 title: M3 Detached Work Design
 type: specification
 created_date: '2026-08-27 20:00'
-updated_date: '2026-09-08 18:04'
+updated_date: '2026-09-08 18:07'
 tags:
   - m3
   - detached
@@ -547,13 +547,13 @@ Reconciled on 2026-09-07 (executor: codex; session: 01a07812-63a6-7af0-9697-6335
 
 | Owner | Responsibility | Boundary |
 | --- | --- | --- |
-| TASK-17.2 | Manual-first backend substrate | Completed foundation: TASK-17.2.1–17.2.6. Remaining children: TASK-17.2.7–17.2.16. No dock/composer rendering. |
+| TASK-17.2 | Manual-first backend substrate | Completed foundation and capability audit: TASK-17.2.1–17.2.7. Remaining children: TASK-17.2.8–17.2.16. No dock/composer rendering. |
 | TASK-17.3.1 | Shared client projection, synchronization and selectors | Single data owner consumed by both UI surfaces; no separate composer cache/counting implementation. |
 | TASK-17.3.2–17.3.4 | Detailed background-work dock, targeted controls and terminal log handoff | Jobs and explicit background task links; not a second foreground/blocking work list. |
 | TASK-17.1 | Compact composer summary and navigation to the dock | Reuses TASK-17.3.1; no output tail, lifecycle controls, or independent state reduction. |
 | TASK-17.4 | Periodic sampling enablement | Separate visible-delivery acceptance/approval gate; manual-first substrate and UI do not depend on this task. |
 
-TASK-17.2.6 canonical nested targets are complete. Remaining slices cover evidence-gated nested Stop (.7), job protocol (.8), durable metadata (.9), output/unread cursors (.10), read-only RPC/events (.11), independent supervision (.12), lifecycle/restart integration (.13), observe-only adoption (.14), manual sample/feed delivery (.15), and isolated end-to-end acceptance (.16). Unsupported provider controls are a valid explicit outcome of the capability review, not permission to infer execution identity or stop scope.
+TASK-17.2.6 canonical nested targets and TASK-17.2.7 provider Stop capability audit are complete; recursive Stop is explicitly unsupported for both current adapters. Remaining slices cover job protocol (.8), durable metadata (.9), output/unread cursors (.10), read-only RPC/events (.11), independent supervision (.12), lifecycle/restart integration (.13), observe-only adoption (.14), manual sample/feed delivery (.15), and isolated end-to-end acceptance (.16). Unsupported provider controls are a valid explicit outcome of the capability review, not permission to infer execution identity or stop scope.
 
 The implementation sequence remains substrate → shared projection/dock → composer summary. TASK-17.3 depends on TASK-17.2; TASK-17.1 depends on TASK-17.3. Periodic sampling follows explicit acceptance of visible delivery. Both surfaces use the same facts and definitions, with scope-appropriate counts. Any compact heading inside the collapsed dock is its background-only presentation, not a duplicate of the composer eyebrow.
 
@@ -576,3 +576,5 @@ Audited 2026-09-08 (Codex session 01a0822b-d77e-7d80-9165-92e6293dc31c). Recursi
 Evidence lives in daemon runners/claude-sdk.ts and runners/codex.ts, claude-task-discovery.ts and codex-task-discovery.ts, generated/codex/version.ts and generated request bindings, and the installed SDK sdk.d.ts Query.stopTask declaration. The official [Codex App Server documentation](https://learn.chatgpt.com/docs/app-server) describes turn/interrupt with threadId/turnId and eventual interrupted turn status; that contract does not establish descendant cancellation scope.
 
 The tasks.stop boundary resolves the canonical root-qualified ref, returns TaskNotFound for absent/cross-root references, TaskIdentityMismatch for a mismatched expectedExecutionId, and otherwise TaskNotControllable. It invokes no runner or provider cancellation, even if cached capability data claims authority. A jobId is not a TaskRef. Detached-job lifecycle acceptance remains in the later job increments; this checkpoint verifies the task cancellation boundary only.
+
+Verification: TASK-17.2.7 merged as feb59db (test commit 59f544b). Independent review found no blockers; root build passed; integrated suite passed 2,176 tests with four existing skips, up one from the current baseline. Tests cover rejected stale/cross-root Stop, disabled provider controls, absence of broad cancellation, job/task namespace separation, and independent child state after a parent stops. No daemon restart or deployment.
