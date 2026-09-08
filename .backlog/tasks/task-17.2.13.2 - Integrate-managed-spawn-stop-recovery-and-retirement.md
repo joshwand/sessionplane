@@ -4,7 +4,7 @@ title: Integrate managed spawn stop recovery and retirement
 status: To Do
 assignee: []
 created_date: '2026-09-08 21:18'
-updated_date: '2026-09-08 21:38'
+updated_date: '2026-09-08 22:08'
 labels:
   - m3
   - detached
@@ -39,6 +39,8 @@ Complete the remaining TASK-17.2.13 orchestration after supervised output access
 [01a082ce-c3d2-7080-951a-3fb9ebd97286] Root read-side integration audit: main.ts wires IdleGovernor and RegistrationWatchdog to hasRunningWork (not only hasLiveWork). Managed-job busy semantics must cover both predicates or automatic idle/yield can still retire the daemon. Existing extension restartDaemon already honors DaemonBusy; keep TASK-56 automatic-upgrade policy untouched.
 
 [01a082ce-c3d2-7080-951a-3fb9ebd97286] Next verified integration checkpoint after .13.1 is now ready. Supervisor output API and durable owner marker are available. Validate status/stop supervisor response shape before deriving lifecycle or control authority (output responses already runtime-validated). Task remains To Do; implementation has not started.
+
+[01a08308-3c5a-76b2-98b8-e9bd21015776] executor: codex; agent: /root/supervisor_lifecycle. Hardened supervisor lifecycle evidence: explicit matched/absent/mismatched/unavailable verification, authenticated status/stop schema and descriptor identity binding, short-lived-child terminal truthfulness, retryable unknown identity, and verified force stop. Daemon build and 11 focused supervisor subprocess tests pass.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

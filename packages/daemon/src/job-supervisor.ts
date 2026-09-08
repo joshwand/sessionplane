@@ -13,13 +13,14 @@ import { z } from 'zod';
 import { JobOutputStore, JobOutputStoreError, type AckAgentRequest, type ReadOutputRequest, type ReadOutputResult, type OutputProjection } from './job-output-store.js';
 
 export interface ProcessIdentity { pid: number; procStart: string; verifiedAt: string; }
-export type SupervisorState = 'starting' | 'running' | 'stopping' | 'exited' | 'failed' | 'stopped' | 'lost';
+export type SupervisorState = 'starting' | 'running' | 'stopping' | 'exited' | 'failed' | 'stopped' | 'lost' | 'unknown';
 export interface SupervisorStatus {
   state: SupervisorState;
   supervisor: ProcessIdentity;
   child?: ProcessIdentity;
   exit?: { code?: number; signal?: string; reason?: string };
 }
+export interface SupervisorStopOptions { force?: boolean; }
 export interface SupervisorLaunch {
   jobId: string;
   jobDirectory: string;
@@ -79,11 +80,14 @@ export class JobSupervisorConnection {
     try { stat = await lstat(descriptorPath); parsed = JSON.parse(await readFile(descriptorPath, 'utf8')) as Descriptor; }
     catch { throw new JobSupervisorError('Supervisor descriptor is unavailable.', 'Unavailable'); }
     if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0) throw new JobSupervisorError('Unsafe supervisor descriptor.', 'Unavailable');
-    if (parsed.version !== 1 || parsed.host !== '127.0.0.1' || !Number.isInteger(parsed.port) || parsed.port < 1 || parsed.port > 65535 || !token(parsed.token) || !parsed.supervisor || !(await processMatches(parsed.supervisor))) throw new JobSupervisorError('Supervisor identity cannot be verified.', 'IdentityMismatch');
+    if (parsed.version !== 1 || parsed.host !== '127.0.0.1' || !Number.isInteger(parsed.port) || parsed.port < 1 || parsed.port > 65535 || !token(parsed.token) || !identitySchema.safeParse(parsed.supervisor).success) throw new JobSupervisorError('Supervisor descriptor is invalid.', 'Unavailable');
+    const verification = await verifyProcessIdentity(parsed.supervisor);
+    if (verification === 'absent' || verification === 'mismatched') throw new JobSupervisorError('Supervisor identity no longer matches.', 'IdentityMismatch');
+    if (verification === 'unavailable') throw new JobSupervisorError('Supervisor identity cannot currently be verified.', 'Unavailable');
     return new JobSupervisorConnection(descriptorPath, parsed);
   }
-  async status(): Promise<SupervisorStatus> { return this.request('status') as Promise<SupervisorStatus>; }
-  async stop(): Promise<SupervisorStatus> { return this.request('stop') as Promise<SupervisorStatus>; }
+  async status(): Promise<SupervisorStatus> { return supervisorStatus(await this.request('status'), this.descriptor.supervisor); }
+  async stop(options: SupervisorStopOptions = {}): Promise<SupervisorStatus> { return supervisorStatus(await this.request('stop', options), this.descriptor.supervisor); }
   async readOutput(request: ReadOutputRequest): Promise<ReadOutputResult> { return readResult(await this.request('readOutput', request), request.jobId); }
   async projection(jobId: string, sessionId?: string): Promise<OutputProjection> { return projectionResult(await this.request('projection', { jobId, ...(sessionId === undefined ? {} : { sessionId }) }), jobId); }
   async ackAgent(request: AckAgentRequest): Promise<string> { return ackResult(await this.request('ackAgent', request)); }
@@ -104,13 +108,24 @@ export class JobSupervisorConnection {
 
 /** Shared POSIX identity proof. A PID alone is never control authority. */
 export async function processIdentity(pid: number): Promise<ProcessIdentity | undefined> {
-  if (!Number.isInteger(pid) || pid < 1) return undefined;
-  try { process.kill(pid, 0); } catch { return undefined; }
-  const { execFile } = await import('node:child_process');
-  const procStart = await new Promise<string>((done) => execFile('ps', ['-p', String(pid), '-o', 'lstart='], { env: { ...process.env, TZ: 'UTC' } }, (error, stdout) => done(error ? '' : stdout.trim())));
-  return procStart ? { pid, procStart, verifiedAt: new Date().toISOString() } : undefined;
+  const observed = await observeProcessIdentity(pid);
+  return observed.kind === 'verified' ? observed.identity : undefined;
 }
-export async function processMatches(identity: ProcessIdentity): Promise<boolean> { const actual = await processIdentity(identity.pid); return actual?.procStart === identity.procStart; }
+type ProcessIdentityObservation = { kind: 'verified'; identity: ProcessIdentity } | { kind: 'absent' } | { kind: 'unavailable' };
+async function observeProcessIdentity(pid: number): Promise<ProcessIdentityObservation> {
+  if (!Number.isInteger(pid) || pid < 1) return { kind: 'absent' };
+  try { process.kill(pid, 0); } catch (error: any) { return error?.code === 'ESRCH' ? { kind: 'absent' } : { kind: 'unavailable' }; }
+  const { execFile } = await import('node:child_process');
+  const procStart = await new Promise<string | undefined>((done) => execFile('ps', ['-p', String(pid), '-o', 'lstart='], { env: { ...process.env, TZ: 'UTC' } }, (error, stdout) => done(error ? undefined : stdout.trim())));
+  return procStart ? { kind: 'verified', identity: { pid, procStart, verifiedAt: new Date().toISOString() } } : { kind: 'unavailable' };
+}
+/** Distinguishes a proven stale identity from an observation that could not run. */
+export async function verifyProcessIdentity(identity: ProcessIdentity): Promise<'matched' | 'absent' | 'mismatched' | 'unavailable'> {
+  const observed = await observeProcessIdentity(identity.pid);
+  if (observed.kind !== 'verified') return observed.kind;
+  return observed.identity.procStart === identity.procStart ? 'matched' : 'mismatched';
+}
+export async function processMatches(identity: ProcessIdentity): Promise<boolean> { return (await verifyProcessIdentity(identity)) === 'matched'; }
 
 export async function runJobSupervisor(config: LaunchFile): Promise<void> {
   validateLaunch({ ...config, supervisorScript: process.argv[1] ?? '' });
@@ -121,33 +136,64 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
   // supervisor to read output; it must never load/compact this disk concurrently.
   const output = new JobOutputStore(dirname(dirname(config.jobDirectory)), { jobId: config.jobId, ...(config.maxOutputIndexEntries === undefined ? {} : { maxIndexEntries: config.maxOutputIndexEntries }) });
   await output.load();
-  let state: SupervisorState = 'starting'; let childIdentity: ProcessIdentity | undefined; let exit: SupervisorStatus['exit']; let stopping = false; let appendQueue: Promise<void> = Promise.resolve();
+  let state: SupervisorState = 'starting'; let childIdentity: ProcessIdentity | undefined; let exit: SupervisorStatus['exit']; let stopping = false; let awaitingChildIdentity = false; let identityUnavailable = false; let outputUnavailable = false; let appendQueue: Promise<void> = Promise.resolve();
+  let resolveChildClose: (() => void) | undefined;
+  const childClosed = new Promise<void>((resolve) => { resolveChildClose = resolve; });
   const snapshot = (): SupervisorStatus => ({ state, supervisor, ...(childIdentity ? { child: childIdentity } : {}), ...(exit ? { exit } : {}) });
   const server = createServer((socket) => serve(socket, tokenValue, async (method, params) => {
-    if (method === 'status') return snapshot();
+    if (method === 'status') { if (!terminal(state)) await refreshChildIdentity(); return snapshot(); }
     if (method === 'readOutput') return output.readOutput(validateOutputRead(params, config.jobId));
     if (method === 'projection') { const p = validateProjection(params, config.jobId); return output.projection(p.jobId, p.sessionId); }
     if (method === 'ackAgent') return output.ackAgent(validateAck(params, config.jobId));
     if (method !== 'stop') throw new JobSupervisorError('Unknown supervisor method.', 'Invalid');
-    if (state === 'exited' || state === 'failed' || state === 'stopped' || state === 'lost') return snapshot();
+    const { force } = validateStop(params);
+    if (terminal(state) || (state === 'unknown' && !outputUnavailable)) return snapshot();
+    await refreshChildIdentity();
+    if (terminal(state) || (state === 'unknown' && !outputUnavailable)) return snapshot();
     // This supervisor owns the ChildProcess handle. Once Node has reaped it,
     // never use a numeric PID again even if an OS probe has ambiguous time
     // precision (notably macOS `ps lstart`).
-    if (child.exitCode !== null || child.signalCode !== null || !childIdentity || !(await processMatches(childIdentity))) { state = 'lost'; exit = { reason: 'process identity mismatch' }; return snapshot(); }
-    if (!stopping) {
+    if (child.exitCode !== null || child.signalCode !== null) { await childClosed; return snapshot(); }
+    if (!childIdentity) { state = 'unknown'; exit = { reason: 'process identity is unavailable' }; return snapshot(); }
+    const verification = await verifyProcessIdentity(childIdentity);
+    if (verification !== 'matched') { state = verification === 'unavailable' ? 'unknown' : 'lost'; exit = { reason: verification === 'unavailable' ? 'process identity is unavailable' : 'process identity mismatch' }; return snapshot(); }
+    if (!stopping || force) {
+      const wasStopping = stopping;
       stopping = true; state = 'stopping';
-      if (!(await signalVerifiedGroup(childIdentity, 'SIGTERM'))) { state = 'lost'; exit = { reason: 'process identity changed before graceful stop' }; return snapshot(); }
-      void delay(config.graceMs ?? 5_000).then(async () => {
-        if (state !== 'stopping' || child.exitCode !== null || child.signalCode !== null || !childIdentity || !(await processMatches(childIdentity))) return;
-        if (!(await signalVerifiedGroup(childIdentity, 'SIGKILL'))) { state = 'lost'; exit = { reason: 'process identity changed before escalation' }; }
+      const signal = force ? 'SIGKILL' : 'SIGTERM';
+      if (!(await signalVerifiedGroup(childIdentity, signal))) { state = 'unknown'; exit = { reason: 'process identity could not be verified before stop' }; return snapshot(); }
+      if (force) return snapshot();
+      if (!wasStopping) void delay(config.graceMs ?? 5_000).then(async () => {
+        if (state !== 'stopping' || child.exitCode !== null || child.signalCode !== null || !childIdentity) return;
+        const escalation = await verifyProcessIdentity(childIdentity);
+        if (escalation !== 'matched') { state = escalation === 'unavailable' ? 'unknown' : 'lost'; exit = { reason: escalation === 'unavailable' ? 'process identity is unavailable before escalation' : 'process identity changed before escalation' }; return; }
+        if (!(await signalVerifiedGroup(childIdentity, 'SIGKILL'))) { state = 'unknown'; exit = { reason: 'process identity could not be verified before escalation' }; }
       });
     }
     return snapshot();
   }));
   const child = spawn(config.executable, config.args, { cwd: config.cwd, env: childEnv(config.environment), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const refreshChildIdentity = async () => {
+    if (child.exitCode !== null || child.signalCode !== null) { await childClosed; return; }
+    if (childIdentity === undefined) {
+      if (!awaitingChildIdentity || child.pid === undefined) return;
+      const identity = await processIdentity(child.pid);
+      if (child.exitCode !== null || child.signalCode !== null) { await childClosed; return; }
+      if (!identity) return;
+      childIdentity = identity; awaitingChildIdentity = false; identityUnavailable = false;
+      if (state === 'starting' || (state === 'unknown' && !outputUnavailable)) { state = stopping ? 'stopping' : 'running'; exit = undefined; }
+      return;
+    }
+    const verification = await verifyProcessIdentity(childIdentity);
+    if (child.exitCode !== null || child.signalCode !== null) { await childClosed; return; }
+    if (verification === 'matched') { if (state === 'unknown' && identityUnavailable && !outputUnavailable) { identityUnavailable = false; state = stopping ? 'stopping' : 'running'; exit = undefined; } return; }
+    identityUnavailable = verification === 'unavailable';
+    state = verification === 'unavailable' ? 'unknown' : 'lost';
+    exit = { reason: verification === 'unavailable' ? 'process identity is unavailable' : 'process identity mismatch' };
+  };
   let queuedBytes = 0; const highWaterBytes = 512 * 1024; const lowWaterBytes = 256 * 1024;
   const resumeIfDrained = () => { if (queuedBytes <= lowWaterBytes) { child.stdout?.resume(); child.stderr?.resume(); } };
-  const enqueue = (stream: 'stdout' | 'stderr', data: Buffer) => { appendQueue = appendQueue.then(async () => { await output.append(config.jobId, stream, data); }).catch(() => { state = 'failed'; exit = { reason: 'durable output write failed' }; child.stdout?.pause(); child.stderr?.pause(); }).finally(() => { queuedBytes -= data.length; resumeIfDrained(); }); };
+  const enqueue = (stream: 'stdout' | 'stderr', data: Buffer) => { appendQueue = appendQueue.then(async () => { await output.append(config.jobId, stream, data); }).catch(() => { outputUnavailable = true; if (state === 'running' || state === 'starting' || state === 'stopping') { state = 'unknown'; exit = { reason: 'durable output write failed' }; } child.stdout?.pause(); child.stderr?.pause(); }).finally(() => { queuedBytes -= data.length; resumeIfDrained(); }); };
   const pending: Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> = []; let flushTimer: ReturnType<typeof setTimeout> | undefined;
   const flush = () => { if (flushTimer) { clearTimeout(flushTimer); flushTimer = undefined; } for (const batch of coalesceOutput(pending.splice(0))) enqueue(batch.stream, batch.data); };
   const write = (stream: 'stdout' | 'stderr', data: Buffer) => { queuedBytes += data.length; pending.push({ stream, data }); if (queuedBytes > highWaterBytes) { child.stdout?.pause(); child.stderr?.pause(); } if (!flushTimer) flushTimer = setTimeout(flush, config.outputFlushMs ?? 25); };
@@ -156,9 +202,15 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
   // `close` follows stdio closure, unlike `exit`; publishing terminal state
   // only then makes reconnect status truthful about every final output byte.
   // Keep the endpoint alive after close so a daemon down at exit can reconnect.
-  child.once('close', async (code, signal) => { flush(); await appendQueue; await output.setTerminal(config.jobId); if (state !== 'failed') { state = stopping ? 'stopped' : code === 0 ? 'exited' : 'failed'; exit = { ...(code === null ? {} : { code }), ...(signal ? { signal } : {}) }; } });
+  child.once('close', async (code, signal) => { try { flush(); await appendQueue; await output.setTerminal(config.jobId); } catch { /* The child result remains authoritative even if final output storage fails. */ } if (state !== 'failed') { state = stopping ? 'stopped' : code === 0 ? 'exited' : 'failed'; exit = { ...(code === null ? {} : { code }), ...(signal ? { signal } : {}) }; } resolveChildClose?.(); });
   childIdentity = child.pid === undefined ? undefined : await processIdentity(child.pid);
-  if (!childIdentity) { state = 'failed'; exit = { reason: 'could not verify spawned child identity' }; }
+  if (!childIdentity) {
+    // A very short-lived successful child can be reaped before `ps` supplies
+    // start evidence. Wait for its close result; never downgrade it to a
+    // failed launch or claim it was verified running.
+    if (child.exitCode !== null || child.signalCode !== null) await childClosed;
+    else { awaitingChildIdentity = true; identityUnavailable = true; state = 'unknown'; exit = { reason: 'process identity is unavailable' }; }
+  }
   else if (state === 'starting') state = 'running';
   await new Promise<void>((done, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', () => done()); });
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('No supervisor control address.');
@@ -172,13 +224,31 @@ function validateOutputRead(value: unknown, jobId: string): ReadOutputRequest { 
 function validateProjection(value: unknown, jobId: string) { const p = value as { jobId?: unknown; sessionId?: unknown }; if (!p || p.jobId !== jobId || (p.sessionId !== undefined && (typeof p.sessionId !== 'string' || !p.sessionId || p.sessionId.length > 512))) throw new JobSupervisorError('Invalid output projection request.', 'Invalid'); return p as { jobId: string; sessionId?: string }; }
 function validateAck(value: unknown, jobId: string): AckAgentRequest { const p = value as AckAgentRequest; if (!p || p.jobId !== jobId || typeof p.sessionId !== 'string' || !p.sessionId || p.sessionId.length > 512 || typeof p.through !== 'string' || !p.through || (p.expectedPrevious !== undefined && (typeof p.expectedPrevious !== 'string' || !p.expectedPrevious))) throw new JobSupervisorError('Invalid output acknowledgement.', 'Invalid'); return p; }
 const cursor = z.string().min(1).max(512);
+const identitySchema = z.object({ pid: z.number().int().positive(), procStart: z.string().min(1).max(512), verifiedAt: z.string().min(1).max(128) }).strip();
+const supervisorStatusSchema = z.object({
+  state: z.enum(['starting', 'running', 'stopping', 'exited', 'failed', 'stopped', 'lost', 'unknown']),
+  supervisor: identitySchema,
+  child: identitySchema.optional(),
+  exit: z.object({ code: z.number().int().optional(), signal: z.string().min(1).max(128).optional(), reason: z.string().min(1).max(1024).optional() }).strip().optional(),
+}).strip().superRefine((value, context) => {
+  if ((value.state === 'running' || value.state === 'stopping') && value.child === undefined)
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Live supervisor status requires child identity.' });
+});
 const chunk = z.object({ stream: z.enum(['stdout', 'stderr', 'combined']), text: z.string(), start: cursor, end: cursor, at: z.string().max(128), binary: z.boolean().optional(), controls: z.boolean().optional() }).strip();
 const readSchema = z.object({ jobId: z.string().min(1).max(128), chunks: z.array(chunk).max(1000), start: cursor, end: cursor, hasMore: z.boolean(), truncated: z.boolean(), removedUnread: z.array(z.object({ start: cursor, end: cursor }).strip()) }).strip();
 const projectionSchema = z.object({ jobId: z.string().min(1).max(128), start: z.string(), end: z.string(), startCursor: cursor, endCursor: cursor, unreadBytes: z.number().int().nonnegative(), retainedBytes: z.number().int().nonnegative(), removedUnreadBytes: z.number().int().nonnegative(), removedUnread: z.array(z.object({ start: cursor, end: cursor }).strip()), readerCursor: cursor, lastOutputAt: z.string().optional(), terminalAt: z.string().optional() }).strip();
 function unavailable<T>(parsed: z.SafeParseReturnType<unknown, T>): T { if (!parsed.success) throw new JobSupervisorError('Supervisor response is unavailable.', 'Unavailable'); return parsed.data; }
+function supervisorStatus(value: unknown, expectedSupervisor: ProcessIdentity): SupervisorStatus {
+  const result = unavailable(supervisorStatusSchema.safeParse(value));
+  if (result.supervisor.pid !== expectedSupervisor.pid || result.supervisor.procStart !== expectedSupervisor.procStart)
+    throw new JobSupervisorError('Supervisor response is unavailable.', 'Unavailable');
+  return result as SupervisorStatus;
+}
 function readResult(value: unknown, jobId: string): ReadOutputResult { const result = unavailable(readSchema.safeParse(value)); if (result.jobId !== jobId) throw new JobSupervisorError('Supervisor response is unavailable.', 'Unavailable'); return result as unknown as ReadOutputResult; }
 function projectionResult(value: unknown, jobId: string): OutputProjection { const result = unavailable(projectionSchema.safeParse(value)); if (result.jobId !== jobId) throw new JobSupervisorError('Supervisor response is unavailable.', 'Unavailable'); return result as unknown as OutputProjection; }
 function ackResult(value: unknown): string { return unavailable(cursor.safeParse(value)); }
+function validateStop(value: unknown): SupervisorStopOptions { const parsed = z.object({ force: z.boolean().optional() }).strip().safeParse(value ?? {}); if (!parsed.success) throw new JobSupervisorError('Invalid supervisor stop request.', 'Invalid'); return parsed.data.force === undefined ? {} : { force: parsed.data.force }; }
+function terminal(state: SupervisorState): boolean { return state === 'exited' || state === 'failed' || state === 'stopped' || state === 'lost'; }
 export async function signalVerifiedGroup(identity: ProcessIdentity, signal: NodeJS.Signals, send: (groupPid: number, signal: NodeJS.Signals) => void = (groupPid, value) => process.kill(groupPid, value)): Promise<boolean> { if (!(await processMatches(identity))) return false; try { send(-identity.pid, signal); return true; } catch { return false; } }
 /** Merge only adjacent chunks: stdout/stderr ordering is durable output data. */
 export function coalesceOutput(chunks: readonly { stream: 'stdout' | 'stderr'; data: Buffer }[]): Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> { const result: Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> = []; for (const chunk of chunks) { const last = result[result.length - 1]; if (last?.stream === chunk.stream) last.data = Buffer.concat([last.data, chunk.data]); else result.push({ stream: chunk.stream, data: Buffer.from(chunk.data) }); } return result; }
