@@ -1,4 +1,5 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -20,9 +21,9 @@ async function fixture(status?: SupervisorStatus) {
   const connection = {
     descriptorPath: join(home, 'descriptor'), status: vi.fn(async () => current), stop: vi.fn(async () => { stops++; current = { ...current, state: 'stopping' }; return current; }), projection: vi.fn(async () => ({ jobId: 'ignored', start: 'g0:0', end: 'g0:0', startCursor: 'g0:0', endCursor: 'g0:0', unreadBytes: 0, retainedBytes: 0, removedUnreadBytes: 0, removedUnread: [], readerCursor: 'g0:0' })),
   } as unknown as JobSupervisorConnection;
-  const launch = vi.fn(async () => connection);
-  const manager = new ManagedJobs(home, registry, { supervisorScript: 'test-script', launch, pollMs: 60_000 });
-  return { home, executable, registry, manager, launch, connection, stops: () => stops };
+  const launch = vi.fn(async () => connection); const reconnect = vi.fn(async () => connection);
+  const manager = new ManagedJobs(home, registry, { supervisorScript: 'test-script', launch, reconnect, pollMs: 60_000 });
+  return { home, executable, registry, manager, launch, reconnect, connection, stops: () => stops, setStatus: (next: SupervisorStatus) => { current = next; } };
 }
 function spawn(executable: string) { return { kind: 'shell' as const, command: { executable, args: ['hello'] }, cwd: process.cwd(), provenance: { createdBy: 'user' as const } }; }
 
@@ -35,7 +36,7 @@ describe('managed job orchestration', () => {
   });
 
   it('reserves supervisor output, records trusted status/projection, and never persists env values', async () => {
-    const { executable, registry, manager } = await fixture();
+    const { executable, registry, manager, connection } = await fixture();
     const job = await manager.spawn({ ...spawn(executable), env: { SAFE: 'secret-value' } });
     expect(manager.supervisorOwnedOutput).toContain(job.jobId);
     expect(job).toMatchObject({ state: 'running', control: { canStop: true }, output: { endCursor: 'g0:0' } });
@@ -64,5 +65,52 @@ describe('managed job orchestration', () => {
     for (let index = 0; index < MAX_MANAGED_JOBS; index++) await manager.spawn({ ...spawn(executable), label: `job-${index}` });
     await expect(manager.spawn(spawn(executable))).rejects.toMatchObject({ code: 'LimitExceeded' }); manager.dispose();
     expect(MAX_CONCURRENT_MANAGED_LAUNCHES).toBe(4);
+  });
+
+  it('atomically reserves the final retained slot across concurrent spawns', async () => {
+    const { executable, registry, manager } = await fixture();
+    for (let index = 0; index < 31; index++) await registry.create({ jobId: `retained-${index}`, kind: 'shell', ownership: 'observed', label: `retained ${index}`, provenance: { createdBy: 'user' }, state: 'exited' });
+    const results = await Promise.allSettled([manager.spawn(spawn(executable)), manager.spawn(spawn(executable))]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    expect(registry.list().jobs).toHaveLength(32); await manager.dispose();
+  });
+
+  it('reports a pending spawn as busy and dispose waits for its launch transition', async () => {
+    const { executable, registry, manager } = await fixture();
+    let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; });
+    const delayed = new ManagedJobs((manager as any).vsagentDir, registry, { supervisorScript: 'test-script', launch: async () => { await held; return connection; }, pollMs: 60_000 });
+    // Validation is asynchronous; wait until the registry has the starting record.
+    const creating = delayed.spawn(spawn(executable)); await vi.waitFor(() => expect(registry.list().jobs.length).toBe(1));
+    expect(delayed.hasLiveWork).toBe(true); let disposed = false; const closing = delayed.dispose().then(() => { disposed = true; });
+    await Promise.resolve(); expect(disposed).toBe(false); release(); await creating; await closing; expect(disposed).toBe(true);
+    await manager.dispose();
+  });
+
+  it('does not let a delayed poll regress a completed stop', async () => {
+    const { executable, manager, registry, connection, setStatus } = await fixture(); const job = await manager.spawn(spawn(executable));
+    let release!: (value: SupervisorStatus) => void; const delayed = new Promise<SupervisorStatus>((resolve) => { release = resolve; });
+    (connection.status as any).mockImplementationOnce(() => delayed);
+    const polling = manager.poll(); await Promise.resolve();
+    await manager.stop(job.jobId); release({ state: 'running', supervisor: identity, child: identity }); await polling;
+    expect(registry.get(job.jobId)!.state).toBe('stopping'); setStatus({ state: 'stopping', supervisor: identity, child: identity }); await manager.dispose();
+  });
+
+  it('reconnects after a temporary control transport failure and preserves terminal evidence', async () => {
+    const { home, executable, manager, registry, connection, reconnect } = await fixture(); const job = await manager.spawn(spawn(executable));
+    await writeFile(join(home, 'jobs', job.jobId, 'supervisor-owner.json'), '{"version":1}');
+    (connection.status as any).mockRejectedValueOnce(new Error('temporary'));
+    await manager.poll(); expect(registry.get(job.jobId)!.state).toBe('unknown');
+    await manager.poll(); expect(reconnect).toHaveBeenCalled(); expect(manager.get(job.jobId)!.control.canStop).toBe(true);
+    await registry.recordLifecycle(job.jobId, { state: 'exited', exit: { code: 0 } });
+    (connection.status as any).mockRejectedValueOnce(new Error('gone')); await manager.poll();
+    expect(registry.get(job.jobId)).toMatchObject({ state: 'exited', exit: { code: 0 } }); await manager.dispose();
+  });
+
+  it('passes shell-wrapped apostrophes and metacharacters as the original argv', async () => {
+    const { executable, manager, launch } = await fixture(); const payload = "O'Hara; $(printf not-expanded)";
+    await manager.spawn({ ...spawn('/usr/bin/printf'), command: { executable: '/usr/bin/printf', args: ['%s', payload], shell: true } });
+    const launched = launch.mock.calls[0]![0]; const result = spawnSync(launched.executable, launched.args, { encoding: 'utf8' });
+    expect(result.status).toBe(0); expect(result.stdout).toBe(payload); await manager.dispose();
   });
 });

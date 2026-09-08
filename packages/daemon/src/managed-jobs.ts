@@ -56,6 +56,7 @@ export class ManagedJobs {
   private pollCompletion: Promise<void> | undefined;
   private readonly writes = new Map<string, Promise<void>>();
   private readonly epochs = new Map<string, number>();
+  private readonly spawnTasks = new Set<Promise<DetachedJob>>();
 
   constructor(readonly vsagentDir: string, readonly registry: JobRegistry, private readonly hooks: ManagedJobHooks) {
     if (!hooks.supervisorScript) throw new ManagedJobError('A supervisor script is required.', 'Invalid');
@@ -82,12 +83,16 @@ export class ManagedJobs {
 
   async dispose(): Promise<void> {
     this.disposed = true; if (this.pollTimer) clearInterval(this.pollTimer); this.pollTimer = undefined;
-    await Promise.allSettled([...this.launch.values(), ...[...this.stopping.values()].map((entry) => entry.promise), ...(this.pollCompletion ? [this.pollCompletion] : [])]);
+    await Promise.allSettled([...this.spawnTasks, ...this.launch.values(), ...[...this.stopping.values()].map((entry) => entry.promise), ...(this.pollCompletion ? [this.pollCompletion] : [])]);
   }
 
-  async spawn(input: ManagedJobSpawn): Promise<DetachedJob> {
+  spawn(input: ManagedJobSpawn): Promise<DetachedJob> {
+    const task = this.spawnNow(input); this.spawnTasks.add(task); void task.then(() => this.spawnTasks.delete(task), () => this.spawnTasks.delete(task)); return task;
+  }
+  private async spawnNow(input: ManagedJobSpawn): Promise<DetachedJob> {
     this.assertOpen();
     const safe = await this.validateSpawn(input); // all untrusted input before metadata/output/process side effects.
+    this.assertOpen();
     const jobs = this.registry.list().jobs;
     if (jobs.length + this.pendingCreates >= MAX_RETAINED_JOBS) throw new ManagedJobError('Detached job retention limit reached.', 'LimitExceeded');
     if (jobs.filter((job) => job.ownership === 'managed' && potentiallyLive(job.state)).length + this.pendingCreates >= MAX_MANAGED_JOBS) throw new ManagedJobError('Active managed-job limit reached.', 'LimitExceeded');
@@ -156,9 +161,8 @@ export class ManagedJobs {
     const epoch = this.epochs.get(jobId) ?? 0;
     try {
       const status = await live.connection.status();
-      live.status = status;
-      live.controllable = !!status.child && (status.state === 'starting' || status.state === 'running' || status.state === 'stopping' || status.state === 'unknown') && await verifyProcessIdentity(status.child) === 'matched';
-      if ((this.epochs.get(jobId) ?? 0) === epoch) await this.applyStatus(jobId, status);
+      const controllable = !!status.child && (status.state === 'starting' || status.state === 'running' || status.state === 'stopping' || status.state === 'unknown') && await verifyProcessIdentity(status.child) === 'matched';
+      if ((this.epochs.get(jobId) ?? 0) === epoch) { live.status = status; live.controllable = controllable; await this.applyStatus(jobId, status, epoch); }
     } catch (error) { await this.reconcileUnavailable(job, error); }
     // Output transport is intentionally independent from lifecycle control:
     // retain the last durable projection and a verified stop handle if a
@@ -166,10 +170,11 @@ export class ManagedJobs {
     try { const projection = await live.connection.projection(jobId, job.provenance.sessionId); live.projection = projection; await this.applyProjection(jobId, projection); }
     catch { await this.markOutputUnavailable(jobId); }
   }
-  private async applyStatus(jobId: string, status: SupervisorStatus): Promise<void> {
-    return this.serial(jobId, () => this.applyStatusNow(jobId, status));
+  private async applyStatus(jobId: string, status: SupervisorStatus, epoch?: number): Promise<void> {
+    return this.serial(jobId, () => this.applyStatusNow(jobId, status, epoch));
   }
-  private async applyStatusNow(jobId: string, status: SupervisorStatus): Promise<void> {
+  private async applyStatusNow(jobId: string, status: SupervisorStatus, epoch?: number): Promise<void> {
+    if (epoch !== undefined && (this.epochs.get(jobId) ?? 0) !== epoch) return;
     const current = this.registry.get(jobId); if (!current) return;
     const state = status.state === 'lost' ? 'lost' : status.state;
     const process = status.child;
@@ -197,11 +202,11 @@ export class ManagedJobs {
     // temporary unavailable transport. Until that sibling lands, only an
     // explicit identity mismatch is positive evidence of loss.
     const lost = error instanceof JobSupervisorError && error.code === 'IdentityMismatch';
-    if (terminal(job.state)) return;
+    const current = this.registry.get(job.jobId); if (!current || terminal(current.state)) return;
     const target = lost ? 'lost' : 'unknown';
     const live = this.live.get(job.jobId); if (live) live.controllable = false;
     this.live.delete(job.jobId); // retry descriptor identity on the next poll; never trust a dead connection forever.
-    if (job.state !== target || job.stale?.reason !== (lost ? 'process-unverified' : 'daemon-disconnected')) this.emit(await this.registry.recordLifecycle(job.jobId, { state: target, stale: { since: this.now(), reason: lost ? 'process-unverified' : 'daemon-disconnected' } }));
+    if (current.state !== target || current.stale?.reason !== (lost ? 'process-unverified' : 'daemon-disconnected')) this.emit(await this.registry.recordLifecycle(job.jobId, { state: target, stale: { since: this.now(), reason: lost ? 'process-unverified' : 'daemon-disconnected' } }));
   }
   private async markOutputUnavailable(jobId: string): Promise<void> {
     return this.serial(jobId, () => this.markOutputUnavailableNow(jobId));
@@ -213,7 +218,7 @@ export class ManagedJobs {
   private decorate(job: DetachedJob): DetachedJob {
     const live = this.live.get(job.jobId);
     const status = live?.status;
-    const canStop = job.ownership === 'managed' && live?.controllable === true;
+    const canStop = job.ownership === 'managed' && !terminal(job.state) && live?.controllable === true;
     return { ...job, control: { canStop, canOpenTerminal: false } };
   }
   private emit(job: DetachedJob) { this.hooks.onUpdated?.(this.decorate(job)); }
