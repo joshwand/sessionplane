@@ -186,6 +186,7 @@ describe('runner RPC plumbing', () => {
       input: { command: 'pwd' },
       agentId: 'agent-nested',
       toolUseId: 'tool-nested',
+      taskProvenance: 'unresolved',
     };
     lastRunner?.events.onPermissionRequest({
       requestId: expected.requestId,
@@ -218,7 +219,13 @@ describe('runner RPC plumbing', () => {
     await first.call('sessions.subscribe', { sessionId });
     await first.call('sessions.send', { sessionId, text: 'needs approval' });
     await eventually(() => first.notifications.some(n => n.method === 'permission.request'));
-    const expected = { sessionId, requestId: 'req-1', toolName: 'Bash', input: { command: 'ls' } };
+    const expected = {
+      sessionId,
+      requestId: 'req-1',
+      toolName: 'Bash',
+      input: { command: 'ls' },
+      taskProvenance: 'unresolved',
+    };
     await first.call('sessions.unsubscribe', { sessionId });
     first.notifications.length = 0;
     await first.call('sessions.subscribe', { sessionId });
