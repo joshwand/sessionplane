@@ -4,7 +4,7 @@ title: Wire managed job spawn stop and daemon restart recovery
 status: To Do
 assignee: []
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-08 21:18'
 labels:
   - m3
   - detached
@@ -31,6 +31,12 @@ Integrate managed supervisors with jobs.spawn/stop and daemon lifecycle under do
 - [ ] #3 Live managed jobs count as busy for ordinary/when-idle daemon retirement; forced daemon shutdown leaves supervisors recoverable.
 - [ ] #4 Integration tests cover turn completion, concurrent/idempotent stop, failed launch, restart with continuing output, and authenticated supervisor reconnection.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] executor codex; agent /root. Split existing integration scope into TASK-17.2.13.1 supervisor-owned output access and TASK-17.2.13.2 lifecycle RPC/recovery/retirement. Review of .12 established that daemon JobOutputStore must not load/compact live supervisor-owned output; this requires its own verified checkpoint before spawn integration. Scope and parent acceptance unchanged.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

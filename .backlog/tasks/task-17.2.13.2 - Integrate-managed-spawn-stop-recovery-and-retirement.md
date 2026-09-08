@@ -1,0 +1,41 @@
+---
+id: TASK-17.2.13.2
+title: Integrate managed spawn stop recovery and retirement
+status: To Do
+assignee: []
+created_date: '2026-09-08 21:18'
+updated_date: '2026-09-08 21:18'
+labels:
+  - m3
+  - detached
+dependencies:
+  - TASK-17.2.13.1
+documentation:
+  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+parent_task_id: TASK-17.2.13
+type: feature
+ordinal: 17182
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Complete the remaining TASK-17.2.13 orchestration after supervised output access is safe. Wire managed jobs.spawn/stop with limits, verified lifecycle reconciliation and daemon busy/retirement handling. Coordinate TASK-56 without broadening automatic-upgrade policy. No adoption or sampling scope.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Spawn and idempotent stop validate requests before side effects, enforce active/retained/concurrent limits and expose verified transitions with approved errors.
+- [ ] #2 Startup reconnects authenticated surviving supervisors; absent/mismatched identity is lost, unavailable verification is unknown, and replacement PIDs are never signalled.
+- [ ] #3 Live managed jobs prevent ordinary or when-idle retirement; forced daemon shutdown leaves output/control recoverable.
+- [ ] #4 Integration tests cover initiating-turn completion, failed launch, concurrent stop, restart with continuing output and retirement behavior.
+<!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-08 21:18
+---
+executor: codex; session: 01a082ce-c3d2-7080-951a-3fb9ebd97286; agent: /root. Created as the remaining deliverable inside already-authorized TASK-17.2.13. Implementation not started.
+---
+<!-- COMMENTS:END -->
