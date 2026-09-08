@@ -3,7 +3,7 @@ id: doc-1
 title: M3 Detached Work Design
 type: specification
 created_date: '2026-08-27 20:00'
-updated_date: '2026-09-08 04:57'
+updated_date: '2026-09-08 18:04'
 tags:
   - m3
   - detached
@@ -562,3 +562,17 @@ The implementation sequence remains substrate → shared projection/dock → com
 `tasks.resolveTranscript` serves default-200/max-1,000-node lineage pages bound to the selected task reference. Lineage pages are immutable snapshots; each request separately revalidates the current transcript target against Claude sidecar metadata or Codex `thread/read` with `includeTurns: false`. A removed or mismatched target fails rather than becoming a stale read route. No transcript content, client-built path, child resume, or Stop authority is introduced.
 
 Permission events add optional `task` and `taskProvenance` fields. Only an unambiguous, already-cached Claude sidecar identity receives `taskProvenance: 'verified'`; all other cases explicitly remain `unresolved`. This is arrival-time annotation, not asynchronous enrichment after later discovery. Exact owning `sessionId` and `requestId` still drive replies and replay; provider-supplied canonical-task annotations are not trusted.
+
+
+### TASK-17.2.7 provider cancellation evidence
+
+Audited 2026-09-08 (Codex session 01a0822b-d77e-7d80-9165-92e6293dc31c). Recursive Stop remains unsupported for both current adapters; this is an explicit capability result, not a promise of later provider support.
+
+| Provider | Owning runner and execution evidence | Cancellation scope and result |
+| --- | --- | --- |
+| Claude Code 2.1.259; installed Agent SDK 0.3.226 | The legacy attached ClaudeSdkRunner owns its query handle and accepts only task IDs currently running in its TaskTracker. The SDK exposes stopTask(taskId), with a subsequent stopped task notification. Recursive sidecar discovery uses root ownerSessionId, sidecar agentId and executionId=null; these transcript identities do not establish the exact current nested runner execution. | SDK declarations do not guarantee task-only versus descendant cancellation. Recursive canStop=false, stopScope=unknown. Legacy sessions.stopTask compatibility remains unchanged. |
+| Codex CLI and vendored protocol 0.153.3 | CodexRunner has no stopTask. Its interrupt names the attached threadId and turnId. Recursive discovery identifies child threads but records executionId=null and does not establish an owning control runner/current turn for the selected task. | No verified nested-task cancellation scope. Recursive canStop=false, stopScope=unknown; never substitute parent turn interruption or process cancellation. |
+
+Evidence lives in daemon runners/claude-sdk.ts and runners/codex.ts, claude-task-discovery.ts and codex-task-discovery.ts, generated/codex/version.ts and generated request bindings, and the installed SDK sdk.d.ts Query.stopTask declaration. The official [Codex App Server documentation](https://learn.chatgpt.com/docs/app-server) describes turn/interrupt with threadId/turnId and eventual interrupted turn status; that contract does not establish descendant cancellation scope.
+
+The tasks.stop boundary resolves the canonical root-qualified ref, returns TaskNotFound for absent/cross-root references, TaskIdentityMismatch for a mismatched expectedExecutionId, and otherwise TaskNotControllable. It invokes no runner or provider cancellation, even if cached capability data claims authority. A jobId is not a TaskRef. Detached-job lifecycle acceptance remains in the later job increments; this checkpoint verifies the task cancellation boundary only.

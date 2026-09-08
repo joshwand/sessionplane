@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:18'
-updated_date: '2026-09-08 18:01'
+updated_date: '2026-09-08 18:06'
 labels:
   - m3
   - detached
@@ -44,6 +44,8 @@ Complete the capability-boundary checkpoint in doc-1 sections 2.2, 8 and 16. Cur
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0822b-d77e-7d80-9165-92e6293dc31c] executor: codex; agent: /root/stop_audit via parent. Research: Claude sidecar discovery has executionId=null and no verified cancellation scope; Codex runner uses turn/interrupt and has no stopTask. Both adapters publish canStop=false/stopScope=unknown. tasks.stop rejects mismatched identity then fails closed without runner routing. Adding objective regression coverage; no provider-control enablement.
+
+[01a0822b-d77e-7d80-9165-92e6293dc31c] executor: codex; implementation agent /root/stop_audit. Verified checkpoint 59f544b: task-tree RPC and registry tests pass 18/18; added stopped-parent regression and strengthened existing RPC assertions for mismatch, cross-root, disabled capabilities, no broad cancellation, and job namespace rejection. Provider evidence recorded in doc-1. Baseline current HEAD is 2175 passed/4 skipped, not prior handoff count 2169. Worktree full-build attempt lacked root dependencies (tsc not found); final build uses main checkout with existing dependencies, no install required. Independent review and integration verification pending.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
