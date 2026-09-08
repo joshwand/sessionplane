@@ -4,6 +4,7 @@ title: Expose the recursive task service over daemon RPC
 status: To Do
 assignee: []
 created_date: '2026-09-08 01:01'
+updated_date: '2026-09-08 01:16'
 labels: []
 dependencies:
   - TASK-17.2.4.1
@@ -26,3 +27,9 @@ Wire the read-only recursive task service into daemon startup, tasks.list/get/st
 - [ ] #2 Invalid requests and cursors yield actionable errors, and stop cannot mutate read-only tasks
 - [ ] #3 Provider changes refresh interested clients and reconnect recovers stable identities without reviving stale controls; existing session tests remain green
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Initialize a feature-flagged registry/service before listening; suppress capabilities on initialization failure. 2. Resolve roots through existing session storage and read-only Claude/Codex adapters; validate tasks.list/get/stop with explicit errors. 3. Track per-connection queried roots, refresh only interested roots on provider signals and bounded periodic checks, publish revisioned events, and drain on close. 4. Exercise real WebSocket RPC with isolated Claude fixtures and injected Codex metadata, flag/startup errors, cursor/reconnect stability, no mutation, and compatibility.
+<!-- SECTION:PLAN:END -->
