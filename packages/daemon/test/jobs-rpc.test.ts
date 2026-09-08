@@ -112,10 +112,28 @@ describe('detached job read-side RPC', () => {
       await vi.waitFor(async () => expect((await recovered.call('jobs.readOutput', { jobId: 'managed-proxy', after: initial })).result.chunks.map((chunk: any) => chunk.text).join('')).toContain('two'));
       const read = await recovered.call('jobs.readOutput', { jobId: 'managed-proxy' });
       await expect(recovered.call('jobs.ackOutput', { jobId: 'managed-proxy', reader: { kind: 'agent', sessionId: 'session-a' }, through: read.result.end, expectedPrevious: initial })).resolves.toMatchObject({ result: { job: { jobId: 'managed-proxy' } } });
+      expect((await recovered.call('jobs.ackOutput', { jobId: 'managed-proxy', reader: { kind: 'agent', sessionId: 'session-a' }, through: read.result.end, expectedPrevious: initial })).error.code).toBe(-32019);
+      expect((await recovered.call('jobs.get', { jobId: 'managed-proxy' })).result.job.output.unreadBytes).toBe(0);
+      expect((await recovered.call('jobs.list', { sessionId: 'session-a' })).result.jobs[0].output.unreadBytes).toBe(0);
       await recovered.close();
     } finally {
       try { process.kill(JSON.parse(await (await import('node:fs/promises')).readFile(supervisor.descriptorPath, 'utf8')).supervisor.pid, 'SIGKILL'); } catch {}
     }
+  });
+
+  it('fails closed when a durable supervisor marker survives a missing descriptor', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-supervised-marker-')); dirs.push(dir);
+    const home = join(dir, '.vsagent'); const registry = new JobRegistry(home); await registry.load();
+    await registry.create({ jobId: 'marked-proxy', kind: 'shell', ownership: 'managed', label: 'marked', provenance: { createdBy: 'daemon-recovery' }, state: 'running' });
+    const supervisor = await launchSupervisor({ jobId: 'marked-proxy', jobDirectory: join(home, 'jobs', 'marked-proxy'), executable: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: dir, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js') });
+    try {
+      const descriptor = JSON.parse(await (await import('node:fs/promises')).readFile(supervisor.descriptorPath, 'utf8'));
+      process.kill(descriptor.supervisor.pid, 'SIGKILL');
+      await (await import('node:fs/promises')).rm(supervisor.descriptorPath);
+      const { info } = await start(dir, true); const client = await connect(info.port, info.token);
+      expect((await client.call('jobs.readOutput', { jobId: 'marked-proxy' })).error.code).toBe(-32020);
+      await client.close();
+    } catch (error) { throw error; }
   });
 
   it('projects and invalidates output for a valid job without an agent target', async () => {

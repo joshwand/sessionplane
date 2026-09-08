@@ -74,6 +74,14 @@ describe('managed job supervisor (real subprocess)', () => {
     expect((await reconnected.readOutput({ jobId: 'managed-job', after: initial })).end).toBe(end);
   });
 
+  it('returns a bounded escaped read through the authenticated wire envelope', async () => {
+    const { connection } = await launch(['-e', "process.stdout.write(Buffer.alloc(65536)); setTimeout(() => process.exit(0), 30)"]);
+    const read = await eventually(() => connection.readOutput({ jobId: 'managed-job', maxBytes: 64 * 1024 }), (value) => value.chunks.length > 0);
+    expect(Buffer.byteLength(JSON.stringify(read))).toBeLessThan(512 * 1024);
+    expect(read.chunks[0].binary).toBe(true);
+    expect(read.hasMore).toBe(true);
+  });
+
   it('rolls a tiny-chunk index and continues capturing later output', async () => {
     const script = "let count = 0; const write = () => { process.stdout.write('x'); if (++count < 12) setTimeout(write, 2); else process.stdout.write('tail'); }; write();";
     const { home, connection } = await launch(['-e', script], 100, { maxOutputIndexEntries: 4, outputFlushMs: 0 });
