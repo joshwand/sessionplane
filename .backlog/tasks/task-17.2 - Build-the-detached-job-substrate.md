@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-08 01:36'
+updated_date: '2026-09-08 02:36'
 labels:
   - m3
   - detached
@@ -56,6 +56,10 @@ Produced the design-only M3 detached-work specification in doc-1. It covers lane
 [01a078fb-e803-7760-88fb-34eaf37d5dce] Protocol checkpoint TASK-17.2.1 merged (implementation 0a0a91e); root build and workspace suite passed with 2,118 tests and 4 skipped. TASK-17.2.2 registry initial checkpoint 3d9122e remains unmerged pending review fixes: load/write serialization, semantic schema validation, structural identity keys, commit-only visibility, parent tombstone handling and immutable revisioned snapshots. Provider and server integration have not started.
 
 [01a078fb-e803-7760-88fb-34eaf37d5dce] Completed and merged recursive task foundation checkpoints TASK-17.2.1 through TASK-17.2.4, including Claude/Codex nested discovery and flag-gated read-only tasks RPC. Final independent build/full suite: 2161 passed, 4 existing skips. Nested stop/permission controls and detached-job supervisor/spawn/stop are still future increments; parent substrate remains In Progress. No dock/eyebrow changes or running daemon restart.
+
+[01a07ed3-7265-7fc3-9398-4faa06ccc339] executor: codex; resumed handoff. Evidence review confirms neither provider can currently advertise nested stop scope: Claude SDK has no descendant-scope guarantee or durable task execution identity; Codex runner lacks stopTask. Bounded TASK-17.2.5 preserves Claude nested permission provenance and exact routing with safety regressions, retaining recursive Stop disabled. No job/UI/live-provider work.
+
+[01a07ed3-7265-7fc3-9398-4faa06ccc339] Completed bounded TASK-17.2.5; main integrates 4316377 and 136227c with ancestry preserved. Root build/full suite passed 2167 tests, 4 existing skips. Claude nested permission provenance and concurrent attention are preserved; recursive Stop stays read-only pending provider stop-scope and exact execution evidence. Canonical task/breadcrumb mapping and live acceptance remain owed. Parent substrate stays In Progress; no jobs/UI/deployment added.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
