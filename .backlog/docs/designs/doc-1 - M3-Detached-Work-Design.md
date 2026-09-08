@@ -3,7 +3,7 @@ id: doc-1
 title: M3 Detached Work Design
 type: specification
 created_date: '2026-08-27 20:00'
-updated_date: '2026-09-08 00:17'
+updated_date: '2026-09-08 03:25'
 tags:
   - m3
   - detached
@@ -104,7 +104,7 @@ Each task execution contributes once to counts regardless of appearances in tran
 ## 3. Recommended sequencing
 
 1. Approve this domain model and additive RPC contract.
-2. TASK-17.2 foundation: recursive task projection, provider identity/parentage reconciliation, and nested transcript/control routing as a separate deliverable; then durable registry/output store, list/get/read/ack, and recovery without process spawning. The lettered increments below are proposed slices, not newly created Backlog tasks.
+2. TASK-17.2 foundation: recursive task projection, provider identity/parentage reconciliation, and nested transcript/control routing as a separate deliverable; then durable registry/output store, list/get/read/ack, and recovery without process spawning. The lettered increments below describe the rollout; section 19 maps them to the current Backlog tasks.
 3. TASK-17.2b: managed spawn/stop and lifecycle events, including daemon restart reconciliation.
 4. TASK-17.2c: observe-only adoption, sampling, and feed-to-session.
 5. TASK-17.3: detached dock using only the public projection and events.
@@ -529,3 +529,21 @@ Each increment is additive and independently revertible. Store records remain re
 - Visual constraints: `_memory/knowledgeBase/designs/sidebar-visual-spec.md` and `session-view-visual-spec.md`; detached process jobs do not nest beneath sessions; subagents retain recursive session/task containment and dock links. Both reuse the centralized theme-token/type-scale rules.
 - Architecture: `packages/protocol/src/{types,rpc,events}.ts`; `packages/daemon/src/server.ts`; runner task tracking in `packages/daemon/src/runners/tasks.ts`; external process identity checks in `packages/daemon/src/observer.ts`; extension daemon/bridge code; webview `App`/`Composer` and sidebar projection patterns.
 - Existing observer terminology warning: `~/.claude/jobs/*/state.json` describes Claude Code background-agent session status. M3's detached job registry is vsagent-owned under `VSAGENT_HOME` and must use distinct code/types to avoid conflating the two.
+
+
+
+## 19. Backlog ownership and remaining-work map
+
+Reconciled on 2026-09-07 (executor: codex; session: 01a07812-63a6-7af0-9697-6335a841bf8c). This maps the approved design to executable tasks; it does not claim new implementation or remove approval gates.
+
+| Owner | Responsibility | Boundary |
+| --- | --- | --- |
+| TASK-17.2 | Manual-first backend substrate | Completed foundation: TASK-17.2.1–17.2.5. Remaining children: TASK-17.2.6–17.2.16. No dock/composer rendering. |
+| TASK-17.3.1 | Shared client projection, synchronization and selectors | Single data owner consumed by both UI surfaces; no separate composer cache/counting implementation. |
+| TASK-17.3.2–17.3.4 | Detailed background-work dock, targeted controls and terminal log handoff | Jobs and explicit background task links; not a second foreground/blocking work list. |
+| TASK-17.1 | Compact composer summary and navigation to the dock | Reuses TASK-17.3.1; no output tail, lifecycle controls, or independent state reduction. |
+| TASK-17.4 | Periodic sampling enablement | Separate visible-delivery acceptance/approval gate; manual-first substrate and UI do not depend on this task. |
+
+TASK-17.2 remaining slices cover canonical nested targets (.6), evidence-gated nested Stop (.7), job protocol (.8), durable metadata (.9), output/unread cursors (.10), read-only RPC/events (.11), independent supervision (.12), lifecycle/restart integration (.13), observe-only adoption (.14), manual sample/feed delivery (.15), and isolated end-to-end acceptance (.16). Unsupported provider controls are a valid explicit outcome of the capability review, not permission to infer execution identity or stop scope.
+
+The implementation sequence remains substrate → shared projection/dock → composer summary. TASK-17.3 depends on TASK-17.2; TASK-17.1 depends on TASK-17.3. Periodic sampling follows explicit acceptance of visible delivery. Both surfaces use the same facts and definitions, with scope-appropriate counts. Any compact heading inside the collapsed dock is its background-only presentation, not a duplicate of the composer eyebrow.

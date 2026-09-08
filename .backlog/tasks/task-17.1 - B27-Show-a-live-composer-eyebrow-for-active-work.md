@@ -4,11 +4,15 @@ title: B27 Show a live composer eyebrow for active work
 status: To Do
 assignee: []
 created_date: '2026-08-24 06:06'
+updated_date: '2026-09-08 03:24'
 labels:
   - m3
   - detached
   - composer
-dependencies: []
+dependencies:
+  - TASK-17.3
+documentation:
+  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
 parent_task_id: TASK-17
 type: enhancement
 ordinal: 28000
@@ -17,12 +21,30 @@ ordinal: 28000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Add a live, real-time composer eyebrow for running agents, shells, background tasks, and detached work. Scope the presentation with the detached substrate.
+Render a compact live summary above the composer using the shared projection and selectors owned by TASK-17.3.1. Distinguish blocking work, delegated/provider tasks and detached jobs without creating another detailed task list. Activating the background-work summary expands/focuses the dock built by TASK-17.3.
+
+This task owns composer presentation, prioritization, accessibility and navigation only. It does not own a second RPC subscription/cache/reducer, output tail, sampling or lifecycle controls. Detached jobs and background agents must not independently make the composer busy or change Send into Queue. Detailed inspection and actions belong exclusively to TASK-17.3.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The eyebrow reflects active work in real time
-- [ ] #2 Different work types are distinguishable without overwhelming the composer
-- [ ] #3 Stale or disconnected state is communicated accurately
+- [ ] #1 The composer summary updates from TASK-17.3.1 shared selectors without independent polling or duplicated work-state reduction; counts agree with the dock for the same scope.
+- [ ] #2 Blocking work, delegated tasks and detached jobs remain distinguishable in a compact prioritized summary; duplicate references and descendant rollups are not presented as additional tasks.
+- [ ] #3 Partial, unknown, stale and disconnected information is represented explicitly rather than as zero active work or verified completion.
+- [ ] #4 Keyboard and pointer activation of the background-work summary expands and focuses the corresponding dock surface without recreating its inspection or controls.
+- [ ] #5 Background agents and detached jobs do not independently alter composer busy/send/queue semantics.
+- [ ] #6 Focused tests cover live transitions, cross-surface consistency, stale/partial state, accessible dock navigation and unchanged composer submission behavior.
 <!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-08 03:24
+---
+executor: codex
+session: 01a07812-63a6-7af0-9697-6335a841bf8c
+agent: /root
+Backlog decomposition and scope reconciliation only; no implementation or completion claimed.
+Scope boundary: compact summary and dock navigation only; depends on TASK-17.3 and reuses its shared projection.
+---
+<!-- COMMENTS:END -->

@@ -1,0 +1,48 @@
+---
+id: TASK-17.2.16
+title: Verify detached substrate recovery and nested-task safety end to end
+status: To Do
+assignee: []
+created_date: '2026-09-08 03:19'
+updated_date: '2026-09-08 03:19'
+labels:
+  - m3
+  - detached
+dependencies:
+  - TASK-17.2.6
+  - TASK-17.2.7
+  - TASK-17.2.14
+  - TASK-17.2.15
+documentation:
+  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+parent_task_id: TASK-17.2
+type: feature
+ordinal: 96000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Close TASK-17.2 against objective substrate evidence from doc-1 sections 15 and 16. This is the final daemon/provider acceptance checkpoint, not dock/composer UI acceptance or permission to enable unsupported nested controls.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Using an isolated VSAGENT_HOME and the built daemon, start a tiny job, end the initiating turn, restart the daemon, read continuing output, manually deliver/ack a sample, stop the job and verify its durable terminal record.
+- [ ] #2 Record provider-specific nested routing/permission and stop capability evidence, including supported/unsupported outcomes; live descendants and independent jobs are not terminated or relabelled by ancestor completion.
+- [ ] #3 Verify restart, PID-identity, retention and version-skew/resource-limit scenarios, plus independent build/full-suite results with test-count accounting; record remaining platform/provider limits explicitly.
+- [ ] #4 No production daemon or user-owned process is stopped for acceptance; any live-provider test uses an explicitly authorized isolated fixture and its actual result is recorded.
+<!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @codex
+created: 2026-09-08 03:19
+---
+executor: codex
+session: 01a07812-63a6-7af0-9697-6335a841bf8c
+agent: /root
+created: approved remaining M3 scope decomposed at user request. To Do; implementation not started. One deliverable per isolated worktree/brief, sized for roughly 40 calls; split further if research shows more is required.
+---
+<!-- COMMENTS:END -->

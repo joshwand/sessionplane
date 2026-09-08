@@ -4,11 +4,15 @@ title: Build the detached-work dock
 status: To Do
 assignee: []
 created_date: '2026-08-24 06:06'
+updated_date: '2026-09-08 03:24'
 labels:
   - m3
   - detached
   - webview
-dependencies: []
+dependencies:
+  - TASK-17.2
+documentation:
+  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
 parent_task_id: TASK-17
 type: feature
 ordinal: 30000
@@ -17,13 +21,30 @@ ordinal: 30000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Create a collapsed and expanded UI for detached work: status chips, unread badge, live tail, sampling state, feed-to-agent, stop/open-terminal actions, and provenance.
+Own the shared client work projection and the detailed background-work dock described in doc-1. TASK-17.3.1 owns the single extension/webview cache, reconnect reconciliation and count/state selectors consumed by both dock and composer. TASK-17.3.2 owns collapsed/expanded inspection; TASK-17.3.3 owns target-specific controls and failures; TASK-17.3.4 owns safe job-log terminal handoff.
+
+The dock shows managed/observed jobs and explicitly backgrounded provider tasks, with distinct provenance and capabilities. It does not duplicate the composer summary, foreground blocking-card presentation or daemon lifecycle implementation. TASK-17.1 consumes this projection and the dock focus/expand interface; it does not build a second store or detailed task list. Manual-first sampling only; periodic enablement belongs to TASK-17.4.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Collapsed state shows status and unread information
-- [ ] #2 Expanded state provides live tail and sampling state
-- [ ] #3 Feed, stop, and terminal actions have clear targets and failure states
-- [ ] #4 Provenance identifies who or what owns each detached item
+- [ ] #1 One shared client projection owns snapshots, revisions, reconnect/gap reconciliation and work selectors for dock and composer; duplicated task references are not double-counted.
+- [ ] #2 Collapsed background-only state shows accurate status and agent-unread information without including foreground blocking work.
+- [ ] #3 Expanded inspection distinguishes jobs from provider tasks, exposes appropriate output/transcript navigation and sampling state, and preserves provenance, nested breadcrumbs and own-state versus descendant rollups.
+- [ ] #4 Manual feed/sample, stop and terminal actions use exact target identities, advertised capabilities and explicit failure feedback; unsupported and stale controls remain unavailable.
+- [ ] #5 UI output reads never acknowledge agent unread cursors; periodic sampling stays unavailable until TASK-17.4 approval and implementation.
+- [ ] #6 Keyboard-accessible expand/focus behavior is exposed to TASK-17.1; reconnect, stale state, targeted controls and safe fresh-terminal job-log handoff have automated coverage and applicable live acceptance.
 <!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-08 03:24
+---
+executor: codex
+session: 01a07812-63a6-7af0-9697-6335a841bf8c
+agent: /root
+Backlog decomposition and scope reconciliation only; no implementation or completion claimed.
+Scope boundary: detailed background inspection/actions plus shared client data ownership; not the composer summary. Four To Do children added.
+---
+<!-- COMMENTS:END -->

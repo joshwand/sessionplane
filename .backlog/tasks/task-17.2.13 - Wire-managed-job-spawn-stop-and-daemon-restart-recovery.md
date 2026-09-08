@@ -1,0 +1,46 @@
+---
+id: TASK-17.2.13
+title: Wire managed job spawn stop and daemon restart recovery
+status: To Do
+assignee: []
+created_date: '2026-09-08 03:19'
+updated_date: '2026-09-08 03:19'
+labels:
+  - m3
+  - detached
+dependencies:
+  - TASK-17.2.11
+  - TASK-17.2.12
+documentation:
+  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+parent_task_id: TASK-17.2
+type: feature
+ordinal: 93000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Integrate managed supervisors with jobs.spawn/stop and daemon lifecycle under doc-1 sections 5, 8, 13 and 14. Own RPC orchestration and daemon retirement; supervisor internals belong to the preceding task. Coordinate with TASK-56 without broadening its automatic-upgrade policy.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Spawn/list/get/stop exposes verified transitions and errors, enforces resource ceilings and rejects invalid requests before process side effects.
+- [ ] #2 Startup reconciles surviving supervisors; absent or mismatched identity becomes lost, temporarily unverifiable identity remains unknown, and no replacement PID is signalled.
+- [ ] #3 Live managed jobs count as busy for ordinary/when-idle daemon retirement; forced daemon shutdown leaves supervisors recoverable.
+- [ ] #4 Integration tests cover turn completion, concurrent/idempotent stop, failed launch, restart with continuing output, and authenticated supervisor reconnection.
+<!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @codex
+created: 2026-09-08 03:19
+---
+executor: codex
+session: 01a07812-63a6-7af0-9697-6335a841bf8c
+agent: /root
+created: approved remaining M3 scope decomposed at user request. To Do; implementation not started. One deliverable per isolated worktree/brief, sized for roughly 40 calls; split further if research shows more is required.
+---
+<!-- COMMENTS:END -->

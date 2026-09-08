@@ -1,0 +1,46 @@
+---
+id: TASK-17.3.1
+title: Share work projection and reconnect state across dock and composer
+status: To Do
+assignee: []
+created_date: '2026-09-08 03:21'
+updated_date: '2026-09-08 03:21'
+labels:
+  - m3
+  - detached
+  - webview
+dependencies:
+  - TASK-17.2
+documentation:
+  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+parent_task_id: TASK-17.3
+type: feature
+ordinal: 97000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Single owner for extension/webview synchronization and reusable work-summary selectors described in doc-1 sections 2.3, 9 and 11. TASK-17.1 consumes this state; it must not fetch or aggregate an independent copy. This deliverable is client data/bridge behavior, not dock layout or composer markup.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 One typed client projection reconciles tasks/jobs snapshots, revisioned updates, removals and sequence gaps; stale/unknown/unsupported states stay distinct from empty.
+- [ ] #2 Selectors count each TaskRef execution once, keep jobs distinct from background agents, preserve partial discovery and avoid double-counting inclusive metrics.
+- [ ] #3 Reconnect freezes stale facts and disables unavailable controls until refreshed; old-daemon capability fallback is explicit.
+- [ ] #4 Shared tests cover snapshot/event races, duplicate appearances, completed ancestors with running descendants, and matching counts/state across dock and composer consumers.
+<!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @codex
+created: 2026-09-08 03:21
+---
+executor: codex
+session: 01a07812-63a6-7af0-9697-6335a841bf8c
+agent: /root
+created: requested M3 reconciliation; preserves approved UX and delivery gates. To Do, no implementation started. One deliverable per isolated worktree/roughly 40-call brief; shared data ownership is explicit to avoid duplicate implementations.
+---
+<!-- COMMENTS:END -->
