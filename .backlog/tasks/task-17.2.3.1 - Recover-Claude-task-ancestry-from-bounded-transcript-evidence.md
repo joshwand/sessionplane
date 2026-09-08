@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:40'
-updated_date: '2026-09-08 00:47'
+updated_date: '2026-09-08 00:53'
 labels: []
 dependencies: []
 documentation:
@@ -33,6 +33,14 @@ Produce task-registry observations from root/sidecar transcript evidence. Match 
 <!-- SECTION:PLAN:BEGIN -->
 1. Inspect existing sidecar readers and spawn-result fixtures. 2. Add bounded Claude discovery adapter yielding provider-qualified TaskObservation records and truthful source coverage. 3. Test nested ancestry, missing metadata, ambiguity/truncation and registry identity stability; review and merge.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[/root/claude_discovery; parent 01a078fb-e803-7760-88fb-34eaf37d5dce] Implementing bounded standalone adapter in codex/m3-task-claude; no server or legacy task projection changes.
+
+[/root/claude_discovery; parent 01a078fb-e803-7760-88fb-34eaf37d5dce] Checkpoint: standalone bounded Claude evidence adapter compiled; focused tests cover recursive root→A→B→C, result-only child identity, ambiguity/missing source, cross-source result rejection, strict tiny-budget unterminated source, and registry late-parent stability. Verified daemon tsc -b and focused Vitest (5 passing).
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
