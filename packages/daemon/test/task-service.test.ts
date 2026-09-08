@@ -13,6 +13,17 @@ function sighting(overrides: Partial<TaskObservation> = {}): TaskObservation {
 async function store(path?: string) { const directory = path ? undefined : await mkdtemp(join(tmpdir(), 'vsagent-task-service-')); const registry = new TaskRegistry(path ?? taskRegistryPath(directory!)); await registry.load(); return registry; }
 
 describe('TaskService', () => {
+  it('maps permission provenance only from an exact cached Claude sidecar identity', async () => {
+    const registry = await store();
+    const task = await registry.observe(sighting({ provider: 'claude', ownerSessionId: root, providerTaskId: 'agent-a', executionId: null, transcript: { sessionId: root, agentId: 'agent-a' } }));
+    const service = new TaskService(registry, async () => ({ observations: [], discoveryComplete: false }));
+    expect(service.permissionTask(root, 'claude', 'agent-a')).toEqual(task.ref);
+    expect(service.permissionTask(root, 'codex', 'agent-a')).toBeUndefined();
+    expect(service.permissionTask('other-root', 'claude', 'agent-a')).toBeUndefined();
+    await service.remove(task.ref);
+    expect(service.permissionTask(root, 'claude', 'agent-a')).toBeUndefined();
+  });
+
   it('coalesces same-root refreshes, serializes removal, and allows other roots to proceed', async () => {
     const registry = await store(); let calls = 0; let release!: () => void;
     const blocked = new Promise<void>((resolve) => { release = resolve; });

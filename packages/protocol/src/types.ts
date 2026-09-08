@@ -316,6 +316,18 @@ export interface TaskNode {
   revision: string;
 }
 
+/** A provider-owned, read-only transcript route for one canonical task. */
+export type TaskTranscriptTarget =
+  | { provider: 'claude'; sessionId: string; agentId: string }
+  | { provider: 'codex'; sessionId: string; threadId: string };
+
+/** A bounded page of the root-to-task breadcrumb. Cursors are daemon-opaque. */
+export interface TaskTranscriptResolution {
+  node: TaskNode;
+  target: TaskTranscriptTarget;
+  lineage: { nodes: TaskNode[]; nextCursor?: string };
+}
+
 // ---------------------------------------------------------------------------
 // ChatItem: the rendering unit. The daemon reduces transcript lines / SDK
 // events into these; the webview never parses raw JSONL.
@@ -768,6 +780,10 @@ export interface PermissionRequestPayload {
   agentId?: string;
   /** Provider-reported tool-call provenance, when the request has it. */
   toolUseId?: string;
+  /** Canonical task only when provider evidence was already available. */
+  task?: TaskRef;
+  /** Explicitly distinguishes no verified task mapping from an omitted old field. */
+  taskProvenance?: 'verified' | 'unresolved';
 }
 
 export type PermissionBehavior = 'allow' | 'deny';

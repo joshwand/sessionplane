@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:18'
-updated_date: '2026-09-08 04:33'
+updated_date: '2026-09-08 04:46'
 labels:
   - m3
   - detached
@@ -14,6 +14,14 @@ dependencies:
   - TASK-17.2.5
 documentation:
   - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+modified_files:
+  - packages/protocol/src/types.ts
+  - packages/protocol/src/rpc.ts
+  - packages/daemon/src/task-registry.ts
+  - packages/daemon/src/task-service.ts
+  - packages/daemon/src/server.ts
+  - packages/daemon/test/task-service.test.ts
+  - packages/daemon/test/task-tree-rpc.test.ts
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17110
@@ -31,6 +39,23 @@ Complete the remaining recursive-task routing foundation from doc-1 sections 2.2
 - [ ] #2 Permission provenance resolves to a canonical task only when evidence supports the mapping; unresolved provenance stays explicit and replies retain exact owning session/request identity.
 - [ ] #3 Tests cover child-before-parent discovery, missing/retained ancestors, Claude sidecars versus Codex threads, and stale or cross-root references; no inferred child resume/control authority is introduced.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Extend the recursive-task registry/service with a provider-backed, bounded transcript-target resolver that returns canonical root-to-task lineage and rejects stale/cross-root/unopenable references.
+2. Add an evidence-only permission provenance resolver that preserves the owning session/request route and never invents child control or resume authority.
+3. Wire no UI or stop behavior; cover Claude sidecars, Codex child threads, missing/retained parents, child-before-parent, and stale/cross-root cases with focused daemon tests.
+4. Run focused tests and daemon type/build checks; record verified findings.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a07f4b-7b1c-7e13-aa66-51c41a4fe5a3; parent=01a07812-63a6-7af0-9697-6335a841bf8c; agent=/root/routing] Research: TASK-17.2.1–.5 already provide TaskRegistry/TaskService, bounded Claude and Codex discovery, TaskNode transcript IDs, and exact pending permission storage keyed by session/request. Implementing only canonical target/lineage and evidence-gated enrichment; Stop/UI/resume remain excluded.
+
+[01a07f4b-7b1c-7e13-aa66-51c41a4fe5a3; parent=01a07812-63a6-7af0-9697-6335a841bf8c; agent=/root/routing] Implemented additive tasks.resolveTranscript with opaque bounded lineage pages, strict canonical Claude/Codex targets and provider revalidation; added arrival-only cached permission task provenance that preserves exact session/request routing and strips untrusted task fields. Verified daemon typecheck; task-service 14/14; task-tree RPC 5/5 (loopback permission). No Stop/UI/resume/job changes.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

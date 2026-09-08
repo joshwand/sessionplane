@@ -15,6 +15,7 @@ import type {
   Session,
   TaskNode,
   TaskRef,
+  TaskTranscriptResolution,
 } from './types.js';
 
 /**
@@ -220,6 +221,14 @@ export interface RpcRequestMap {
     };
   };
   'tasks.get': { params: { ref: TaskRef }; result: { node: TaskNode } };
+  /**
+   * Resolve a task to a provider-backed read route and a bounded breadcrumb.
+   * This neither reads a transcript nor implies child resume/control authority.
+   */
+  'tasks.resolveTranscript': {
+    params: { ref: TaskRef; lineageCursor?: string; lineageLimit?: number };
+    result: TaskTranscriptResolution;
+  };
   /** Acceptance means the provider accepted the request, not that it completed. */
   'tasks.stop': {
     params: { ref: TaskRef; expectedExecutionId?: string };
