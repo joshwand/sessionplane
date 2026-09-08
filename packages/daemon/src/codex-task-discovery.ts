@@ -25,6 +25,7 @@ interface Evidence {
   thread: Json;
   parents: string[];
   conflicting: boolean;
+  statusConflict: boolean;
   housekeeping: boolean;
   ordinaryFork: boolean;
 }
@@ -48,8 +49,8 @@ export async function discoverCodexTasks(
   try {
     const rootRead = object(await request('thread/read', { threadId: rootThreadId, includeTurns: false }));
     const rootThread = rootRead && threadFromEntry(rootRead.thread);
-    rootSessionGroup = rootThread && string(rootThread.sessionId);
-    if (!rootThread) complete = false;
+    if (!rootThread || string(rootThread.id) !== rootThreadId) complete = false;
+    else rootSessionGroup = string(rootThread.sessionId);
   } catch { complete = false; }
 
   for (const archived of archivedPolicies) {
@@ -86,22 +87,15 @@ export async function discoverCodexTasks(
   }
   if (options.includeArchived === false) complete = false;
 
-  // Mark all records with a possible explicit path to the root.  A conflicting
-  // edge is useful only for deciding relevance; it is never emitted as fact.
+  // Reverse parent edges make this linear even for a long reversed chain.
   const relevant = new Set<string>();
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const node of evidence.values()) {
-      if (node.id === rootThreadId || node.housekeeping || node.ordinaryFork || relevant.has(node.id)) continue;
-      // sessionId is app-server metadata for a thread tree, so it is explicit
-      // association evidence when a parent page has not arrived yet.  It does
-      // not prove an immediate edge and is consequently emitted unresolved.
-      if ((rootSessionGroup !== undefined && string(node.thread.sessionId) === rootSessionGroup) || node.parents.includes(rootThreadId) || node.parents.some(parent => relevant.has(parent))) {
-        relevant.add(node.id); changed = true;
-      }
-    }
+  const children = new Map<string, string[]>(); const queue: string[] = [];
+  for (const node of evidence.values()) {
+    if (node.id === rootThreadId || node.housekeeping || node.ordinaryFork) continue;
+    for (const parent of node.parents) { const list = children.get(parent) ?? []; list.push(node.id); children.set(parent, list); }
+    if ((rootSessionGroup !== undefined && string(node.thread.sessionId) === rootSessionGroup) || node.parents.includes(rootThreadId)) { relevant.add(node.id); queue.push(node.id); }
   }
+  for (let index = 0; index < queue.length; index++) for (const child of children.get(queue[index]!) ?? []) if (!relevant.has(child)) { relevant.add(child); queue.push(child); }
 
   const cyclic = cyclicIds(relevant, evidence, rootThreadId);
   if (cyclic.size > 0) complete = false;
@@ -109,9 +103,10 @@ export async function discoverCodexTasks(
   for (const node of evidence.values()) {
     if (node.id === rootThreadId || !relevant.has(node.id) || node.housekeeping || node.ordinaryFork) continue;
     const missingAncestor = node.parents.length === 1 && node.parents[0] !== rootThreadId && !evidence.has(node.parents[0]!);
+    const filteredAncestor = node.parents.length === 1 && node.parents[0] !== rootThreadId && evidence.has(node.parents[0]!) && !relevant.has(node.parents[0]!);
     const parent = node.conflicting || node.parents.length !== 1 || cyclic.has(node.id) ? undefined : parentObservation(rootThreadId, node.parents[0]!);
-    if (node.conflicting || node.parents.length !== 1 || missingAncestor) complete = false;
-    observations.push(codexThreadToTaskObservation(rootThreadId, node.thread, parent));
+    if (node.conflicting || node.parents.length !== 1 || missingAncestor || filteredAncestor) complete = false;
+    observations.push(codexThreadToTaskObservation(rootThreadId, node.statusConflict ? { ...node.thread, status: { type: 'unknown' } } : node.thread, parent));
   }
   observations.sort((a, b) => a.providerTaskId.localeCompare(b.providerTaskId));
   return { observations, discoveryComplete: complete };
@@ -146,7 +141,7 @@ function parseEvidence(thread: Json): Evidence | undefined {
   const current = nullableString(thread.parentThreadId);
   const legacy = legacyParent(thread.source);
   const parents = [...new Set([current, legacy].filter((value): value is string => value !== undefined))];
-  return { id, thread, parents, conflicting: parents.length > 1, housekeeping: isHousekeeping(thread), ordinaryFork: !!string(thread.forkedFromId) && parents.length === 0 };
+  return { id, thread, parents, conflicting: parents.length > 1, statusConflict: false, housekeeping: isHousekeeping(thread), ordinaryFork: !!string(thread.forkedFromId) && parents.length === 0 };
 }
 
 function mergeEvidence(target: Evidence, incoming: Evidence, incomplete: () => void): void {
@@ -158,28 +153,27 @@ function mergeEvidence(target: Evidence, incoming: Evidence, incomplete: () => v
   target.ordinaryFork &&= incoming.ordinaryFork;
   // Prefer metadata that actually names a parent; this lets a later page
   // complete a previously sparse listing without changing provider identity.
-  if (statusKey(target.thread) !== statusKey(incoming.thread)) incomplete();
+  if (statusKey(target.thread) !== statusKey(incoming.thread)) { target.statusConflict = true; incomplete(); }
   if ((!hadParents && incoming.parents.length > 0) || compareThread(incoming.thread, target.thread) > 0) target.thread = incoming.thread;
 }
 
 function cyclicIds(relevant: Set<string>, evidence: Map<string, Evidence>, root: string): Set<string> {
-  const cyclic = new Set<string>(); const state = new Map<string, 'visiting' | 'done'>(); const path: string[] = [];
-  const visit = (id: string): void => {
-    if (!relevant.has(id) || id === root) return;
-    const mark = state.get(id);
-    if (mark === 'visiting') { const start = path.indexOf(id); for (const member of path.slice(start)) cyclic.add(member); return; }
-    if (mark === 'done') return;
-    state.set(id, 'visiting'); path.push(id);
-    const node = evidence.get(id);
-    if (node && !node.conflicting && node.parents.length === 1) visit(node.parents[0]!);
-    path.pop(); state.set(id, 'done');
-  };
-  for (const id of relevant) visit(id);
+  const cyclic = new Set<string>(); const state = new Map<string, 'visiting' | 'done'>();
+  for (const start of relevant) {
+    if (state.has(start)) continue;
+    const path: string[] = []; const positions = new Map<string, number>(); let current: string | undefined = start;
+    while (current && current !== root && relevant.has(current) && !state.has(current)) {
+      state.set(current, 'visiting'); positions.set(current, path.length); path.push(current);
+      const node = evidence.get(current); current = node && !node.conflicting && node.parents.length === 1 ? node.parents[0] : undefined;
+    }
+    if (current && state.get(current) === 'visiting') for (const member of path.slice(positions.get(current)!)) cyclic.add(member);
+    for (const id of path) state.set(id, 'done');
+  }
   return cyclic;
 }
 function statusKey(thread: Json): string { return string(object(thread.status)?.type) ?? string(thread.status) ?? 'unknown'; }
 function compareThread(a: Json, b: Json): number {
-  const score = (thread: Json) => (string(thread.name) ? 2 : 0) + (string(thread.preview) ? 1 : 0) + (statusKey(thread) === 'active' ? 4 : 0);
+  const score = (thread: Json) => (string(thread.name) ? 2 : 0) + (string(thread.preview) ? 1 : 0);
   const diff = score(a) - score(b); if (diff !== 0) return diff;
   return JSON.stringify(a).localeCompare(JSON.stringify(b));
 }

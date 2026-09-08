@@ -52,6 +52,32 @@ describe('discoverCodexTasks', () => {
     expect(found.observations.find(item => item.providerTaskId === 'b')!.parent).toBeUndefined();
   });
 
+  it('does not trust a mismatched root read, treats filtered ancestors as incomplete, and projects duplicate statuses conservatively', async () => {
+    let list = 0;
+    const wrongRoot = async (method: string) => method === 'thread/read'
+      ? { thread: { id: 'other-root', sessionId: 'group' } }
+      : [{ data: [thread('group-only', null, { sessionId: 'group' })] }, { data: [] }][list++]!;
+    expect(await discoverCodexTasks(root, wrongRoot)).toEqual({ observations: [], discoveryComplete: false });
+
+    const child = thread('child', 'review', { sessionId: 'group' });
+    const review = thread('review', root, { sessionId: 'group', source: { subAgent: 'review' } });
+    const filtered = await discoverCodexTasks(root, pages({ data: [child, review] }, { data: [] }));
+    expect(filtered).toMatchObject({ discoveryComplete: false, observations: [{ providerTaskId: 'child' }] });
+
+    const active = thread('duplicate', root, { status: { type: 'active' } });
+    const idle = thread('duplicate', root, { status: { type: 'idle' } });
+    const conflict = await discoverCodexTasks(root, pages({ data: [active] }, { data: [idle] }));
+    expect(conflict).toMatchObject({ discoveryComplete: false, observations: [{ summary: { state: 'closed' }, observation: 'unknown' }] });
+  });
+
+  it('walks deep ancestry iteratively', async () => {
+    const depth = 2_000;
+    const chain = Array.from({ length: depth }, (_, index) => thread(`node-${index}`, index === 0 ? root : `node-${index - 1}`));
+    const found = await discoverCodexTasks(root, pages({ data: chain }, { data: [] }));
+    expect(found).toMatchObject({ discoveryComplete: true });
+    expect(found.observations).toHaveLength(depth);
+  });
+
   it('marks bounded, repeated, malformed, and failed pagination incomplete while preserving sightings', async () => {
     const bounded = await discoverCodexTasks(root, pages({ data: [thread('a', root)], nextCursor: 'next' }), { maxPages: 1 });
     expect(bounded).toMatchObject({ discoveryComplete: false, observations: [{ providerTaskId: 'a' }] });
@@ -67,11 +93,17 @@ describe('discoverCodexTasks', () => {
     const first = await discoverCodexTasks(root, pages({ data: [thread('b', 'a', { sessionId: 'group' })] }, { data: [] }));
     // TaskRegistry's strict schema is also the adapter's identity contract.
     expect(first.observations[0]).toMatchObject({ rootSessionId: root, provider: 'codex', ownerSessionId: root, providerTaskId: 'b', executionId: null });
-    const registry = new TaskRegistry(taskRegistryPath('/tmp/codex-task-discovery-registry')); await registry.load();
-    const before = await registry.observe(first.observations[0]!);
-    const later = await discoverCodexTasks(root, pages({ data: [thread('a', root), thread('b', 'a', { sessionId: 'group' })] }, { data: [] }));
-    for (const observation of later.observations) await registry.observe(observation);
-    expect(registry.get(before.ref)?.ref).toEqual(before.ref);
-    expect(registry.get(before.ref)?.parentage).toBe('verified');
+    const directory = mkdtempSync(join(tmpdir(), 'vsagent-codex-task-discovery-'));
+    try {
+      const registry = new TaskRegistry(taskRegistryPath(directory)); await registry.load();
+      const before = await registry.observe(first.observations[0]!);
+      const later = await discoverCodexTasks(root, pages({ data: [thread('a', root), thread('b', 'a', { sessionId: 'group' })] }, { data: [] }));
+      for (const observation of later.observations) await registry.observe(observation);
+      expect(registry.get(before.ref)?.ref).toEqual(before.ref);
+      expect(registry.get(before.ref)?.parentage).toBe('verified');
+    } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 });
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
