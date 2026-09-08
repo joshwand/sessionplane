@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:20'
-updated_date: '2026-09-08 01:12'
+updated_date: '2026-09-08 01:22'
 labels: []
 dependencies:
   - TASK-17.2.3
@@ -34,6 +34,12 @@ Integrate recursive task discovery and the durable registry with daemon list/get
 <!-- SECTION:PLAN:BEGIN -->
 1. Complete provider-independent task service in TASK-17.2.4.1. 2. Wire initialized service and actual provider adapters into gated RPC/events in TASK-17.2.4.2. 3. Review and verify complete workspace without enabling stop controls or modifying legacy task APIs.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a078fb-e803-7760-88fb-34eaf37d5dce] Adversarial cross-layer review found omitted live observations could retain stale live/control claims after partial discovery. Applying a bounded service/registry safety correction in an isolated worktree while RPC wiring proceeds; retain lineage/state, expire observation/control only.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
