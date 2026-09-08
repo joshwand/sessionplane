@@ -48,6 +48,20 @@ await esbuild.build({
   logLevel: 'info',
 });
 
+// Managed jobs survive their initiating daemon. This is deliberately a second
+// executable artifact rather than code hidden inside daemon.js.
+await esbuild.build({
+  entryPoints: ['src/job-supervisor-main.ts'],
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node20',
+  outfile: 'dist/job-supervisor.js',
+  sourcemap: true,
+  banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+  logLevel: 'info',
+});
+
 // Sidecar so a client can read the stamp of the bundle it would spawn without
 // parsing or executing it.
 mkdirSync('dist', { recursive: true });
