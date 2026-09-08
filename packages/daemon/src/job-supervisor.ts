@@ -7,7 +7,7 @@ import { createServer, connect, type Socket } from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { chmod, lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { JobOutputStore, JobOutputStoreError, type AckAgentRequest, type ReadOutputRequest, type ReadOutputResult, type OutputProjection } from './job-output-store.js';
@@ -15,6 +15,7 @@ import { JobOutputStore, JobOutputStoreError, type AckAgentRequest, type ReadOut
 export interface ProcessIdentity { pid: number; procStart: string; verifiedAt: string; }
 export type SupervisorState = 'starting' | 'running' | 'stopping' | 'exited' | 'failed' | 'stopped' | 'lost' | 'unknown';
 export interface SupervisorStatus {
+  jobId: string;
   state: SupervisorState;
   supervisor: ProcessIdentity;
   child?: ProcessIdentity;
@@ -36,8 +37,9 @@ export interface SupervisorLaunch {
   outputFlushMs?: number;
   supervisorScript: string;
 }
-type Descriptor = { version: 1; host: '127.0.0.1'; port: number; token: string; supervisor: ProcessIdentity };
-type LaunchFile = Omit<SupervisorLaunch, 'supervisorScript'>;
+type Descriptor = { version: 1; jobId: string; nonce: string; host: '127.0.0.1'; port: number; token: string; supervisor: ProcessIdentity };
+type OwnerMarker = { version: 2; jobId: string; nonce: string };
+export type SupervisorLaunchConfig = Omit<SupervisorLaunch, 'supervisorScript'> & { supervisorNonce: string };
 const DESCRIPTOR = 'supervisor.json';
 const OWNER_MARKER = 'supervisor-owner.json';
 const MAX_REQUEST = 64 * 1024;
@@ -55,14 +57,15 @@ export async function launchSupervisor(input: SupervisorLaunch): Promise<JobSupe
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new JobSupervisorError('Unsafe job supervisor directory.', 'Invalid');
   // Durable reservation precedes process launch, so a daemon restart never
   // mistakes a live supervisor's disk for a legacy daemon-owned store.
-  await atomicPrivate(join(jobDirectory, OWNER_MARKER), JSON.stringify({ version: 1 }));
+  const supervisorNonce = randomBytes(32).toString('base64url');
+  await atomicPrivate(join(jobDirectory, OWNER_MARKER), JSON.stringify({ version: 2, jobId: input.jobId, nonce: supervisorNonce } satisfies OwnerMarker));
   const { supervisorScript: _supervisorScript, ...launch } = input;
   const child = spawn(process.execPath, [input.supervisorScript, '--job-supervisor'], {
     detached: true,
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     env: scrubSupervisorEnv(process.env),
   });
-  child.send(launch satisfies LaunchFile);
+  child.send({ ...launch, supervisorNonce } satisfies SupervisorLaunchConfig);
   child.disconnect();
   child.unref();
   const descriptorPath = join(jobDirectory, DESCRIPTOR);
@@ -80,14 +83,16 @@ export class JobSupervisorConnection {
     try { stat = await lstat(descriptorPath); parsed = JSON.parse(await readFile(descriptorPath, 'utf8')) as Descriptor; }
     catch { throw new JobSupervisorError('Supervisor descriptor is unavailable.', 'Unavailable'); }
     if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0) throw new JobSupervisorError('Unsafe supervisor descriptor.', 'Unavailable');
-    if (parsed.version !== 1 || parsed.host !== '127.0.0.1' || !Number.isInteger(parsed.port) || parsed.port < 1 || parsed.port > 65535 || !token(parsed.token) || !identitySchema.safeParse(parsed.supervisor).success) throw new JobSupervisorError('Supervisor descriptor is invalid.', 'Unavailable');
+    if (parsed.version !== 1 || parsed.jobId !== basename(dirname(resolve(descriptorPath))) || !nonce(parsed.nonce) || parsed.host !== '127.0.0.1' || !Number.isInteger(parsed.port) || parsed.port < 1 || parsed.port > 65535 || !token(parsed.token) || !identitySchema.safeParse(parsed.supervisor).success) throw new JobSupervisorError('Supervisor descriptor is invalid.', 'Unavailable');
+    const marker = await ownerMarker(dirname(descriptorPath));
+    if (marker?.jobId !== parsed.jobId || marker.nonce !== parsed.nonce) throw new JobSupervisorError('Supervisor descriptor is not bound to this job.', 'Unavailable');
     const verification = await verifyProcessIdentity(parsed.supervisor);
     if (verification === 'absent' || verification === 'mismatched') throw new JobSupervisorError('Supervisor identity no longer matches.', 'IdentityMismatch');
     if (verification === 'unavailable') throw new JobSupervisorError('Supervisor identity cannot currently be verified.', 'Unavailable');
     return new JobSupervisorConnection(descriptorPath, parsed);
   }
-  async status(): Promise<SupervisorStatus> { return supervisorStatus(await this.request('status'), this.descriptor.supervisor); }
-  async stop(options: SupervisorStopOptions = {}): Promise<SupervisorStatus> { return supervisorStatus(await this.request('stop', options), this.descriptor.supervisor); }
+  async status(): Promise<SupervisorStatus> { return supervisorStatus(await this.request('status'), this.descriptor); }
+  async stop(options: SupervisorStopOptions = {}): Promise<SupervisorStatus> { return supervisorStatus(await this.request('stop', options), this.descriptor); }
   async readOutput(request: ReadOutputRequest): Promise<ReadOutputResult> { return readResult(await this.request('readOutput', request), request.jobId); }
   async projection(jobId: string, sessionId?: string): Promise<OutputProjection> { return projectionResult(await this.request('projection', { jobId, ...(sessionId === undefined ? {} : { sessionId }) }), jobId); }
   async ackAgent(request: AckAgentRequest): Promise<string> { return ackResult(await this.request('ackAgent', request)); }
@@ -127,8 +132,9 @@ export async function verifyProcessIdentity(identity: ProcessIdentity): Promise<
 }
 export async function processMatches(identity: ProcessIdentity): Promise<boolean> { return (await verifyProcessIdentity(identity)) === 'matched'; }
 
-export async function runJobSupervisor(config: LaunchFile): Promise<void> {
+export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<void> {
   validateLaunch({ ...config, supervisorScript: process.argv[1] ?? '' });
+  if (!nonce(config.supervisorNonce)) throw new JobSupervisorError('Invalid supervisor launch binding.', 'Invalid');
   const supervisor = await processIdentity(process.pid);
   if (!supervisor) throw new Error('Could not verify supervisor identity.');
   const tokenValue = randomBytes(32).toString('base64url');
@@ -139,7 +145,7 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
   let state: SupervisorState = 'starting'; let childIdentity: ProcessIdentity | undefined; let exit: SupervisorStatus['exit']; let stopping = false; let awaitingChildIdentity = false; let identityUnavailable = false; let outputUnavailable = false; let appendQueue: Promise<void> = Promise.resolve();
   let resolveChildClose: (() => void) | undefined;
   const childClosed = new Promise<void>((resolve) => { resolveChildClose = resolve; });
-  const snapshot = (): SupervisorStatus => ({ state, supervisor, ...(childIdentity ? { child: childIdentity } : {}), ...(exit ? { exit } : {}) });
+  const snapshot = (): SupervisorStatus => ({ jobId: config.jobId, state, supervisor, ...(childIdentity ? { child: childIdentity } : {}), ...(exit ? { exit } : {}) });
   const server = createServer((socket) => serve(socket, tokenValue, async (method, params) => {
     if (method === 'status') { if (!terminal(state)) await refreshChildIdentity(); return snapshot(); }
     if (method === 'readOutput') return output.readOutput(validateOutputRead(params, config.jobId));
@@ -214,7 +220,7 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
   else if (state === 'starting') state = 'running';
   await new Promise<void>((done, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', () => done()); });
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('No supervisor control address.');
-  await atomicPrivate(join(config.jobDirectory, DESCRIPTOR), JSON.stringify({ version: 1, host: '127.0.0.1', port: address.port, token: tokenValue, supervisor } satisfies Descriptor));
+  await atomicPrivate(join(config.jobDirectory, DESCRIPTOR), JSON.stringify({ version: 1, jobId: config.jobId, nonce: config.supervisorNonce, host: '127.0.0.1', port: address.port, token: tokenValue, supervisor } satisfies Descriptor));
 }
 
 function serve(socket: Socket, expectedToken: string, handler: (method: string, params: unknown) => Promise<unknown>) {
@@ -226,6 +232,7 @@ function validateAck(value: unknown, jobId: string): AckAgentRequest { const p =
 const cursor = z.string().min(1).max(512);
 const identitySchema = z.object({ pid: z.number().int().positive(), procStart: z.string().min(1).max(512), verifiedAt: z.string().min(1).max(128) }).strip();
 const supervisorStatusSchema = z.object({
+  jobId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/),
   state: z.enum(['starting', 'running', 'stopping', 'exited', 'failed', 'stopped', 'lost', 'unknown']),
   supervisor: identitySchema,
   child: identitySchema.optional(),
@@ -238,9 +245,9 @@ const chunk = z.object({ stream: z.enum(['stdout', 'stderr', 'combined']), text:
 const readSchema = z.object({ jobId: z.string().min(1).max(128), chunks: z.array(chunk).max(1000), start: cursor, end: cursor, hasMore: z.boolean(), truncated: z.boolean(), removedUnread: z.array(z.object({ start: cursor, end: cursor }).strip()) }).strip();
 const projectionSchema = z.object({ jobId: z.string().min(1).max(128), start: z.string(), end: z.string(), startCursor: cursor, endCursor: cursor, unreadBytes: z.number().int().nonnegative(), retainedBytes: z.number().int().nonnegative(), removedUnreadBytes: z.number().int().nonnegative(), removedUnread: z.array(z.object({ start: cursor, end: cursor }).strip()), readerCursor: cursor, lastOutputAt: z.string().optional(), terminalAt: z.string().optional() }).strip();
 function unavailable<T>(parsed: z.SafeParseReturnType<unknown, T>): T { if (!parsed.success) throw new JobSupervisorError('Supervisor response is unavailable.', 'Unavailable'); return parsed.data; }
-function supervisorStatus(value: unknown, expectedSupervisor: ProcessIdentity): SupervisorStatus {
+function supervisorStatus(value: unknown, expected: Descriptor): SupervisorStatus {
   const result = unavailable(supervisorStatusSchema.safeParse(value));
-  if (result.supervisor.pid !== expectedSupervisor.pid || result.supervisor.procStart !== expectedSupervisor.procStart)
+  if (result.jobId !== expected.jobId || result.supervisor.pid !== expected.supervisor.pid || result.supervisor.procStart !== expected.supervisor.procStart)
     throw new JobSupervisorError('Supervisor response is unavailable.', 'Unavailable');
   return result as SupervisorStatus;
 }
@@ -256,6 +263,16 @@ function childEnv(extra: Record<string, string> | undefined): NodeJS.ProcessEnv 
 function scrubSupervisorEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv { const result: NodeJS.ProcessEnv = {}; for (const key of ['PATH', 'HOME', 'TMPDIR', 'LANG']) if (source[key]) result[key] = source[key]; for (const [key, value] of Object.entries(source)) if (key.startsWith('LC_') && value) result[key] = value; return result; }
 function validateLaunch(input: SupervisorLaunch) { if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.jobId) || !input.executable || input.executable.length > 4_096 || !Array.isArray(input.args) || input.args.length > 256 || input.args.some((arg) => typeof arg !== 'string' || arg.length > 8_192) || !input.cwd || input.cwd.length > 4_096 || !input.supervisorScript || input.supervisorScript.length > 4_096 || JSON.stringify(input.environment ?? {}).length > 64 * 1024 || (input.maxOutputIndexEntries !== undefined && (!Number.isInteger(input.maxOutputIndexEntries) || input.maxOutputIndexEntries < 2 || input.maxOutputIndexEntries > 4096)) || (input.outputFlushMs !== undefined && (!Number.isInteger(input.outputFlushMs) || input.outputFlushMs < 0 || input.outputFlushMs > 1_000))) throw new JobSupervisorError('Invalid managed job launch.', 'Invalid'); }
 function token(value: unknown): value is string { return typeof value === 'string' && /^[A-Za-z0-9_-]{40,}$/.test(value); }
+function nonce(value: unknown): value is string { return token(value); }
 function errorCode(value: unknown): value is JobSupervisorError['code'] { return typeof value === 'string' && ['Invalid', 'Unavailable', 'Unauthenticated', 'IdentityMismatch', 'CursorInvalid', 'CursorConflict', 'LimitExceeded', 'Corrupt'].includes(value); }
 function tokenEqual(expected: string, supplied: unknown) { if (!token(supplied)) return false; const a = Buffer.from(expected); const b = Buffer.from(supplied); return a.length === b.length && timingSafeEqual(a, b); }
 async function atomicPrivate(path: string, contents: string) { const temp = `${path}.${randomBytes(8).toString('hex')}.tmp`; await writeFile(temp, contents, { mode: 0o600 }); await chmod(temp, 0o600); await rename(temp, path); await chmod(path, 0o600); }
+async function ownerMarker(jobDirectory: string): Promise<OwnerMarker | undefined> {
+  const path = join(jobDirectory, OWNER_MARKER);
+  try {
+    const stat = await lstat(path);
+    if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0) return undefined;
+    const parsed = JSON.parse(await readFile(path, 'utf8')) as OwnerMarker;
+    return parsed.version === 2 && typeof parsed.jobId === 'string' && nonce(parsed.nonce) ? parsed : undefined;
+  } catch { return undefined; }
+}
