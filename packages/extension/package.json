@@ -2,7 +2,7 @@
   "name": "vsagent",
   "displayName": "vsagent",
   "description": "Manage coding-agent sessions (Claude Code and friends) from VS Code",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "publisher": "joshwand",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
@@ -23,7 +23,11 @@
       {
         "viewType": "vsagent.chat",
         "displayName": "Agent Chat",
-        "selector": [{ "filenamePattern": "*.vsagent-session" }],
+        "selector": [
+          {
+            "filenamePattern": "*.vsagent-session"
+          }
+        ],
         "priority": "option"
       }
     ],
