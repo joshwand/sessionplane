@@ -4,7 +4,7 @@ title: Enable periodic sampling after visible-delivery acceptance
 status: To Do
 assignee: []
 created_date: '2026-09-08 03:21'
-updated_date: '2026-09-08 03:21'
+updated_date: '2026-09-08 04:32'
 labels:
   - m3
   - detached
@@ -17,7 +17,7 @@ documentation:
   - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
 parent_task_id: TASK-17
 type: feature
-ordinal: 101000
+ordinal: 17280
 ---
 
 ## Description
@@ -44,5 +44,11 @@ executor: codex
 session: 01a07812-63a6-7af0-9697-6335a841bf8c
 agent: /root
 created: requested M3 reconciliation; preserves approved UX and delivery gates. To Do, no implementation started. One deliverable per isolated worktree/roughly 40-call brief; shared data ownership is explicit to avoid duplicate implementations.
+---
+
+author: @codex
+created: 2026-09-08 04:32
+---
+[01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
 ---
 <!-- COMMENTS:END -->

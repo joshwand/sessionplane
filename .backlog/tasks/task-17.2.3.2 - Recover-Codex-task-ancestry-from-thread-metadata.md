@@ -5,14 +5,14 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:41'
-updated_date: '2026-09-08 01:12'
+updated_date: '2026-09-08 04:32'
 labels: []
 dependencies: []
 documentation:
   - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
 parent_task_id: TASK-17.2.3
 type: feature
-ordinal: 82000
+ordinal: 17060
 ---
 
 ## Description
@@ -57,6 +57,12 @@ created: 2026-09-08 00:58
 executor: codex
 session: 01a078fb-e803-7760-88fb-34eaf37d5dce
 starting: Isolated Codex metadata adapter after Claude discovery merged.
+---
+
+author: @codex
+created: 2026-09-08 04:32
+---
+[01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
 ---
 <!-- COMMENTS:END -->
 

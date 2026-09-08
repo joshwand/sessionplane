@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 01:01'
-updated_date: '2026-09-08 01:36'
+updated_date: '2026-09-08 04:32'
 labels: []
 dependencies:
   - TASK-17.2.4.1
@@ -13,7 +13,7 @@ documentation:
   - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
 parent_task_id: TASK-17.2.4
 type: feature
-ordinal: 84000
+ordinal: 17090
 ---
 
 ## Description
@@ -59,6 +59,12 @@ Wire the read-only recursive task service into daemon startup, tasks.list/get/st
 created: 2026-09-08 01:18
 ---
 executor: codex; session: 01a078fb-e803-7760-88fb-34eaf37d5dce; starting: isolated flag-gated task RPC integration after service passed full suite.
+---
+
+author: @codex
+created: 2026-09-08 04:32
+---
+[01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
 ---
 <!-- COMMENTS:END -->
 
