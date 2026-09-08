@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 01:01'
-updated_date: '2026-09-08 01:31'
+updated_date: '2026-09-08 01:33'
 labels: []
 dependencies:
   - TASK-17.2.4.1
@@ -47,6 +47,8 @@ Wire the read-only recursive task service into daemon startup, tasks.list/get/st
 [01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex agent: task_rpc; repaired Codex lifecycle regression and replaced transient deletion cache with TaskService.removeByIdentity queued behind refresh; focused daemon tsc and task-service (13 tests) pass.
 
 [] executor: codex agent: task_rpc_acceptance; starting isolated WS acceptance harness/tests only in codex/m3-task-rpc-tests.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex agent: task_rpc_acceptance; merged production checkpoint e07dc73 for WS acceptance verification. Focused tests currently expose error-code and lifecycle regressions pending test diagnosis/source follow-up.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
