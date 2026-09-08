@@ -497,16 +497,24 @@ export class JobOutputDisk {
     afterRename?: () => void | Promise<void>,
   ) {
     const temp = `${path}.tmp-${randomUUID()}`;
-    const file = await open(temp, "wx");
+    let file: Awaited<ReturnType<typeof open>> | undefined;
+    let renamed = false;
     try {
+      file = await open(temp, "wx");
       await file.writeFile(value, "utf8");
       await file.sync();
-    } finally {
       await file.close();
+      file = undefined;
+      await rename(temp, path);
+      renamed = true;
+      await afterRename?.();
+      await syncDirectory(this.directory);
+    } catch (error) {
+      if (!renamed) await removeIfPresent(temp);
+      throw error;
+    } finally {
+      await file?.close();
     }
-    await rename(temp, path);
-    await afterRename?.();
-    await syncDirectory(this.directory);
   }
   private async fault(
     boundary: Parameters<NonNullable<OutputFaults["after"]>>[0],
@@ -518,7 +526,7 @@ export class JobOutputDisk {
       if (
         entry.isFile() &&
         !entry.isSymbolicLink() &&
-        /^(output\.log|output\.index)\.stage-[A-Za-z0-9-]{8,128}$/.test(
+        /^(output\.(?:log|index\.jsonl|journal\.json)(?:\.stage-[A-Za-z0-9-]{8,128})?|output\.index\.stage-[A-Za-z0-9-]{8,128})\.tmp-[A-Za-z0-9-]{8,128}$|^(output\.log|output\.index)\.stage-[A-Za-z0-9-]{8,128}$/.test(
           entry.name,
         )
       )

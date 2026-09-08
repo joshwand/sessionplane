@@ -207,6 +207,34 @@ describe("JobOutputDisk", () => {
     });
   });
 
+  it("removes only abandoned output stage and atomic-write temporary files on restart", async () => {
+    const directory = await home();
+    await writeFile(join(directory, "output.log.stage-11111111"), "staged");
+    await writeFile(
+      join(directory, "output.index.stage-11111111.tmp-22222222"),
+      "temp",
+    );
+    await writeFile(
+      join(directory, "output.journal.json.tmp-33333333"),
+      "temp",
+    );
+    await writeFile(join(directory, "unrelated.tmp-44444444"), "keep");
+    const disk = new JobOutputDisk(directory, {
+      generation: () => "11111111-1111-1111-1111-111111111111",
+    });
+    await disk.load();
+    expect(await readdir(directory)).not.toContain("output.log.stage-11111111");
+    expect(await readdir(directory)).not.toContain(
+      "output.index.stage-11111111.tmp-22222222",
+    );
+    expect(await readdir(directory)).not.toContain(
+      "output.journal.json.tmp-33333333",
+    );
+    expect(
+      await readFile(join(directory, "unrelated.tmp-44444444"), "utf8"),
+    ).toBe("keep");
+  });
+
   it("rejects forged or unknown journal records", async () => {
     const directory = await home();
     await writeFile(
