@@ -112,7 +112,7 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
   const tokenValue = randomBytes(32).toString('base64url');
   // This is the sole writer for this job. A reconnecting daemon must ask this
   // supervisor to read output; it must never load/compact this disk concurrently.
-  const output = new JobOutputStore(dirname(dirname(config.jobDirectory)), { jobId: config.jobId });
+  const output = new JobOutputStore(dirname(dirname(config.jobDirectory)), { jobId: config.jobId, ...(config.maxOutputIndexEntries === undefined ? {} : { maxIndexEntries: config.maxOutputIndexEntries }) });
   await output.load();
   let state: SupervisorState = 'starting'; let childIdentity: ProcessIdentity | undefined; let exit: SupervisorStatus['exit']; let stopping = false; let appendQueue: Promise<void> = Promise.resolve();
   const snapshot = (): SupervisorStatus => ({ state, supervisor, ...(childIdentity ? { child: childIdentity } : {}), ...(exit ? { exit } : {}) });
@@ -149,7 +149,7 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
   // `close` follows stdio closure, unlike `exit`; publishing terminal state
   // only then makes reconnect status truthful about every final output byte.
   // Keep the endpoint alive after close so a daemon down at exit can reconnect.
-  child.once('close', async (code, signal) => { flush(); await appendQueue; if (state !== 'failed') { state = stopping ? 'stopped' : code === 0 ? 'exited' : 'failed'; exit = { ...(code === null ? {} : { code }), ...(signal ? { signal } : {}) }; } });
+  child.once('close', async (code, signal) => { flush(); await appendQueue; await output.setTerminal(config.jobId); if (state !== 'failed') { state = stopping ? 'stopped' : code === 0 ? 'exited' : 'failed'; exit = { ...(code === null ? {} : { code }), ...(signal ? { signal } : {}) }; } });
   childIdentity = child.pid === undefined ? undefined : await processIdentity(child.pid);
   if (!childIdentity) { state = 'failed'; exit = { reason: 'could not verify spawned child identity' }; }
   else if (state === 'starting') state = 'running';

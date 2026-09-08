@@ -52,6 +52,8 @@ export interface JobOutputStoreOptions {
   jobId?: string;
   /** Jobs owned by a live supervisor.  A daemon must not load these disks. */
   excludeJobIds?: ReadonlySet<string>;
+  /** Supervisor test seam; production retains the disk default. */
+  maxIndexEntries?: number;
 }
 export interface OutputCursorRange {
   start: string;
@@ -122,6 +124,7 @@ export class JobOutputStore {
   private loaded = false;
   readonly maxJobBytes: number;
   readonly maxGlobalBytes: number;
+  readonly maxIndexEntries: number;
   constructor(
     readonly vsagentDir: string,
     private readonly options: JobOutputStoreOptions = {},
@@ -140,6 +143,7 @@ export class JobOutputStore {
       DEFAULT_GLOBAL_OUTPUT_BYTES,
       'maxGlobalBytes',
     );
+    this.maxIndexEntries = limit(options.maxIndexEntries, MAX_INDEX_ENTRIES, MAX_INDEX_ENTRIES, 'maxIndexEntries');
   }
   private readonly excluded = new Set<string>();
   async load() {
@@ -410,7 +414,7 @@ export class JobOutputStore {
     const disk = await this.loadedDisk(id);
     while (
       disk.snapshot().physicalEnd + incoming > this.maxJobBytes ||
-      disk.snapshot().entries.length >= MAX_INDEX_ENTRIES
+      disk.snapshot().entries.length >= this.maxIndexEntries
     ) {
       const m = disk.snapshot();
       if (!m.entries.length)

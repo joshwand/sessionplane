@@ -1567,7 +1567,7 @@ export class DaemonServer {
           const { registry } = this.requireDetachedJobs();
           const job = registry.get(p.jobId);
           if (job === undefined) throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
-          return { job };
+          return { job: await this.projectedJob(job) };
         } catch (error) { this.mapJobStoreError(error); }
       }
       case 'jobs.readOutput': {
