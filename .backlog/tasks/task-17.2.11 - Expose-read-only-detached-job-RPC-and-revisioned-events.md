@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.11
 title: Expose read-only detached-job RPC and revisioned events
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 21:14'
+updated_date: '2026-09-08 21:15'
 labels:
   - m3
   - detached
@@ -28,9 +28,9 @@ Wire the approved durable stores into read-side jobs.list/get/readOutput/ackOutp
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 RPC returns bounded store-backed job/output data and durable acknowledgement results with approved errors and validated provenance.
-- [ ] #2 Capability/version-skew behavior is explicit; unavailable jobs support is not represented as a verified empty list.
-- [ ] #3 Tests cover event coalescing, revisions, stale reads, acknowledgement conflicts and daemon restart recovery without leaking output/env values through diagnostic logs.
+- [x] #1 RPC returns bounded store-backed job/output data and durable acknowledgement results with approved errors and validated provenance.
+- [x] #2 Capability/version-skew behavior is explicit; unavailable jobs support is not represented as a verified empty list.
+- [x] #3 Tests cover event coalescing, revisions, stale reads, acknowledgement conflicts and daemon restart recovery without leaking output/env values through diagnostic logs.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -54,6 +54,8 @@ Wire the approved durable stores into read-side jobs.list/get/readOutput/ackOutp
 [01a082ce-c3d2-7080-951a-3fb9ebd97286; /root/rpc; 01a082cf-e083-7ed1-bfdf-045751685f2c] Final review fixes: output overlay write now asserts safe registry root and leaf directory before atomic write; newer overlay schema makes the feature unavailable rather than yielding a verified empty list; public updatedAt never regresses behind lifecycle metadata; event test accepts lawful multi-window delivery under load. Focused typecheck + 23 registry/RPC tests passed.
 
 [01a082ce-c3d2-7080-951a-3fb9ebd97286; /root/rpc; 01a082cf-e083-7ed1-bfdf-045751685f2c] Final gap fixes: malformed output overlay now disables job capability rather than skipping valid jobs into an empty verified list; added deterministic coalescing scheduler seam proving repeated appends share a single 100ms flush window. Focused typecheck + 25 registry/RPC tests passed.
+
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] executor codex; agent /root. Independently reviewed and ran workspace build and full suite: 2248 passed, 4 existing skipped (+8 vs 2240 baseline). Reviewer /root/rpc_review and root identified recovery/audit, unknown-state, absent-reader events, overlay safety/version/corruption, and timing-test issues; all corrected and regression-covered before ancestry-preserving merge. No production daemon restart.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -83,3 +85,9 @@ agent_session: 01a082cf-e083-7ed1-bfdf-045751685f2c
 starting: Add feature-gated store-backed read-only jobs RPC, durable acknowledgement projection revisions, and bounded events.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Completed gated store-backed jobs.list/get/readOutput/ackOutput with durable per-reader acknowledgement, bounded coalesced revisioned events, safe unavailable/version-skew behavior, and recoverable output-projection overlays. Independent build and full suite passed 2248 tests with four existing skips. Integrated commits 589b241 through 5e396ba via merge; supervisor/lifecycle follow in TASK-17.2.12/13.
+<!-- SECTION:FINAL_SUMMARY:END -->
