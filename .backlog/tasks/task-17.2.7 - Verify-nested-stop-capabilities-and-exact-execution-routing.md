@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.7
 title: Verify nested stop capabilities and exact execution routing
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-08 03:18'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-08 18:01'
 labels:
   - m3
   - detached
@@ -31,6 +32,20 @@ Complete the capability-boundary checkpoint in doc-1 sections 2.2, 8 and 16. Cur
 - [ ] #3 Tests prove stale executions and wrong owners cannot be stopped, parent completion/stop does not fabricate descendant termination, and detached jobs are outside task cancellation scope.
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Audit installed Claude SDK/CLI and vendored/current Codex cancellation contracts for owner, execution identity, and descendant scope.
+2. Retain disabled recursive Stop where evidence is insufficient; add focused RPC regressions for stale identities, wrong roots/owners, independent descendant state and detached-job exclusion.
+3. Independently review the evidence and diff, run root build/full suite against current baseline, merge with ancestry preserved, and record the provider result.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a0822b-d77e-7d80-9165-92e6293dc31c] executor: codex; agent: /root/stop_audit via parent. Research: Claude sidecar discovery has executionId=null and no verified cancellation scope; Codex runner uses turn/interrupt and has no stopTask. Both adapters publish canStop=false/stopScope=unknown. tasks.stop rejects mismatched identity then fails closed without runner routing. Adding objective regression coverage; no provider-control enablement.
+<!-- SECTION:NOTES:END -->
+
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
@@ -47,5 +62,10 @@ author: @codex
 created: 2026-09-08 04:32
 ---
 [01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
+---
+
+created: 2026-09-08 17:59
+---
+executor: codex; session: 01a0822b-d77e-7d80-9165-92e6293dc31c; agent: /root; cwd: /Users/dev/work/vsagent; starting: audit current provider nested-stop evidence and verify safe unsupported routing in an isolated worktree.
 ---
 <!-- COMMENTS:END -->
