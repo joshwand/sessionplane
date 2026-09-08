@@ -1,12 +1,13 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { JobOutputStore } from '../src/job-output-store.js';
 import { JobRegistry } from '../src/job-registry.js';
 import { DaemonServer } from '../src/server.js';
+import { launchSupervisor } from '../src/job-supervisor.js';
 
 const dirs: string[] = [];
 const servers: DaemonServer[] = [];
@@ -95,6 +96,45 @@ describe('detached job read-side RPC', () => {
     const recoveredAck = await recovered.call('jobs.ackOutput', { jobId: 'job-one', reader: { kind: 'agent', sessionId: 'session-a' }, through: afterRestart.result.jobs[0].output.endCursor, expectedPrevious: end });
     expect(recoveredAck.result.job.state).toBe('unknown');
     await recovered.close();
+  });
+
+  it('routes managed output through its surviving supervisor across daemon restart', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-supervised-rpc-')); dirs.push(dir);
+    const home = join(dir, '.vsagent'); const registry = new JobRegistry(home); await registry.load();
+    await registry.create({ jobId: 'managed-proxy', kind: 'shell', ownership: 'managed', label: 'managed', provenance: { createdBy: 'daemon-recovery', sessionId: 'session-a' }, state: 'running' });
+    const supervisor = await launchSupervisor({ jobId: 'managed-proxy', jobDirectory: join(home, 'jobs', 'managed-proxy'), executable: process.execPath, args: ['-e', "process.stdout.write('one\\n'); setTimeout(() => process.stdout.write('two\\n'), 60); setTimeout(() => process.exit(0), 120)"], cwd: dir, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js') });
+    try {
+      const first = await start(dir, true); const client = await connect(first.info.port, first.info.token);
+      await vi.waitFor(async () => expect((await client.call('jobs.readOutput', { jobId: 'managed-proxy' })).result.chunks.map((chunk: any) => chunk.text).join('')).toContain('one'));
+      const initial = (await client.call('jobs.readOutput', { jobId: 'managed-proxy' })).result.start;
+      await first.server.close(); await client.close();
+      const second = await start(dir, true); const recovered = await connect(second.info.port, second.info.token);
+      await vi.waitFor(async () => expect((await recovered.call('jobs.readOutput', { jobId: 'managed-proxy', after: initial })).result.chunks.map((chunk: any) => chunk.text).join('')).toContain('two'));
+      const read = await recovered.call('jobs.readOutput', { jobId: 'managed-proxy' });
+      await expect(recovered.call('jobs.ackOutput', { jobId: 'managed-proxy', reader: { kind: 'agent', sessionId: 'session-a' }, through: read.result.end, expectedPrevious: initial })).resolves.toMatchObject({ result: { job: { jobId: 'managed-proxy' } } });
+      expect((await recovered.call('jobs.ackOutput', { jobId: 'managed-proxy', reader: { kind: 'agent', sessionId: 'session-a' }, through: read.result.end, expectedPrevious: initial })).error.code).toBe(-32019);
+      expect((await recovered.call('jobs.get', { jobId: 'managed-proxy' })).result.job.output.unreadBytes).toBe(0);
+      expect((await recovered.call('jobs.list', { sessionId: 'session-a' })).result.jobs[0].output.unreadBytes).toBe(0);
+      await recovered.close();
+    } finally {
+      try { process.kill(JSON.parse(await (await import('node:fs/promises')).readFile(supervisor.descriptorPath, 'utf8')).supervisor.pid, 'SIGKILL'); } catch {}
+    }
+  });
+
+  it('fails closed when a durable supervisor marker survives a missing descriptor', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-supervised-marker-')); dirs.push(dir);
+    const home = join(dir, '.vsagent'); const registry = new JobRegistry(home); await registry.load();
+    await registry.create({ jobId: 'marked-proxy', kind: 'shell', ownership: 'managed', label: 'marked', provenance: { createdBy: 'daemon-recovery' }, state: 'running' });
+    const supervisor = await launchSupervisor({ jobId: 'marked-proxy', jobDirectory: join(home, 'jobs', 'marked-proxy'), executable: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: dir, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js') });
+    try {
+      const descriptor = JSON.parse(await (await import('node:fs/promises')).readFile(supervisor.descriptorPath, 'utf8'));
+      await (await import('node:fs/promises')).rm(supervisor.descriptorPath);
+      const { server, info } = await start(dir, true); const client = await connect(info.port, info.token);
+      expect((await client.call('jobs.readOutput', { jobId: 'marked-proxy' })).error.code).toBe(-32020);
+      await expect(server.appendDetachedJobOutput('marked-proxy', 'stdout', Buffer.from('must-not-write'))).rejects.toMatchObject({ code: -32020 });
+      await client.close();
+      process.kill(descriptor.supervisor.pid, 'SIGKILL');
+    } catch (error) { throw error; }
   });
 
   it('projects and invalidates output for a valid job without an agent target', async () => {

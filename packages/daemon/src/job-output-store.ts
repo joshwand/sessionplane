@@ -47,6 +47,13 @@ export interface JobOutputStoreOptions {
   faults?: {
     beforeReadersRename?: () => void | Promise<void>;
   };
+  /** Limit this instance to one job.  A supervisor uses this so it never
+   * discovers or compacts another job's store. */
+  jobId?: string;
+  /** Jobs owned by a live supervisor.  A daemon must not load these disks. */
+  excludeJobIds?: ReadonlySet<string>;
+  /** Supervisor test seam; production retains the disk default. */
+  maxIndexEntries?: number;
 }
 export interface OutputCursorRange {
   start: string;
@@ -117,10 +124,15 @@ export class JobOutputStore {
   private loaded = false;
   readonly maxJobBytes: number;
   readonly maxGlobalBytes: number;
+  readonly maxIndexEntries: number;
+  private readonly scopedJobId: string | undefined;
   constructor(
     readonly vsagentDir: string,
     private readonly options: JobOutputStoreOptions = {},
   ) {
+    if (options.jobId !== undefined) validJob(options.jobId);
+    this.scopedJobId = options.jobId;
+    if (options.excludeJobIds !== undefined) this.excluded = new Set(options.excludeJobIds);
     this.maxJobBytes = limit(
       options.maxJobBytes,
       DEFAULT_JOB_OUTPUT_BYTES,
@@ -133,7 +145,9 @@ export class JobOutputStore {
       DEFAULT_GLOBAL_OUTPUT_BYTES,
       'maxGlobalBytes',
     );
+    this.maxIndexEntries = limit(options.maxIndexEntries, MAX_INDEX_ENTRIES, MAX_INDEX_ENTRIES, 'maxIndexEntries');
   }
+  private readonly excluded = new Set<string>();
   async load() {
     return this.serial(async () => {
       if (this.loaded) return this.discoverLoaded();
@@ -402,7 +416,7 @@ export class JobOutputStore {
     const disk = await this.loadedDisk(id);
     while (
       disk.snapshot().physicalEnd + incoming > this.maxJobBytes ||
-      disk.snapshot().entries.length >= MAX_INDEX_ENTRIES
+      disk.snapshot().entries.length >= this.maxIndexEntries
     ) {
       const m = disk.snapshot();
       if (!m.entries.length)
@@ -518,6 +532,8 @@ export class JobOutputStore {
     }
   }
   private disk(id: string) {
+    if ((this.scopedJobId !== undefined && id !== this.scopedJobId) || this.excluded.has(id))
+      throw new JobOutputStoreError('Output store does not own this job.', 'Unavailable');
     let disk = this.disks.get(id);
     if (!disk) {
       disk = JobOutputDisk.forJob(this.vsagentDir, id);
@@ -545,7 +561,9 @@ export class JobOutputStore {
       try {
         validJob(id);
         const stat = await lstat(join(root, id));
-        if (stat.isDirectory() && !stat.isSymbolicLink()) ids.push(id);
+        if (stat.isDirectory() && !stat.isSymbolicLink()
+          && (this.scopedJobId === undefined || id === this.scopedJobId)
+          && !this.excluded.has(id)) ids.push(id);
       } catch {
         /* untrusted entries are not jobs */
       }
