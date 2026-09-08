@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 01:01'
-updated_date: '2026-09-08 01:18'
+updated_date: '2026-09-08 01:24'
 labels: []
 dependencies:
   - TASK-17.2.4.1
@@ -34,6 +34,14 @@ Wire the read-only recursive task service into daemon startup, tasks.list/get/st
 <!-- SECTION:PLAN:BEGIN -->
 1. Initialize a feature-flagged registry/service before listening; suppress capabilities on initialization failure. 2. Resolve roots through existing session storage and read-only Claude/Codex adapters; validate tasks.list/get/stop with explicit errors. 3. Track per-connection queried roots, refresh only interested roots on provider signals and bounded periodic checks, publish revisioned events, and drain on close. 4. Exercise real WebSocket RPC with isolated Claude fixtures and injected Codex metadata, flag/startup errors, cursor/reconnect stability, no mutation, and compatibility.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex agent: task_rpc; plan confirmed: feature-gate startup, resolve roots against session storage, expose validated read-only RPC with interested-root refresh/event wiring, then verify WS fixture coverage and daemon types.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex agent: task_rpc; verified daemon task-tree boundary checkpoint: flag/startup failure capability suppression, actual Claude sidecar list, strict list/get/stop validation, read-only stop rejection, per-connection interests and coalesced lifecycle/poll refresh. pnpm -r build passed; focused task-tree/task-service/task-registry Vitest: 22 passing.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

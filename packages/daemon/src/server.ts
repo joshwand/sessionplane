@@ -114,6 +114,11 @@ import type {
 } from './runners/runner.js';
 import type { DaemonEnv } from './env.js';
 import { envInt, resolveSidecarMaxBytes } from './env.js';
+import { TaskRegistry, TaskRegistryError, taskRegistryPath, type TaskRegistryEvent } from './task-registry.js';
+import { TaskService } from './task-service.js';
+import { discoverClaudeTasks } from './claude-task-discovery.js';
+import { discoverCodexTasks } from './codex-task-discovery.js';
+import type { CodexRequest } from './codex-history.js';
 
 export interface DaemonServerInfo {
   port: number;
@@ -131,6 +136,8 @@ interface Connection {
    * once its query is stale, so the newer request cancels it.
    */
   search: AbortController | undefined;
+  /** Roots explicitly requested by this client; task scans are never global. */
+  taskRoots: Set<string>;
 }
 
 export interface RunnerFactory {
@@ -170,6 +177,12 @@ export interface DaemonServerOptions {
    * count how often the directory is actually read.
    */
   listSidecars?: typeof listSidecars;
+  /** Test seam for the approved feature flag; avoids process.env races. */
+  taskTreeEnabled?: boolean;
+  /** Test seam for bounded, read-only Codex task discovery. */
+  taskCodexRequest?: CodexRequest;
+  /** Overrides the interested-root reconciliation interval. */
+  taskRefreshMs?: number;
 }
 
 /** Placeholder rootPath for sessions whose transcript never recorded a cwd. */
@@ -203,6 +216,7 @@ const HISTORY_DEFAULT_LIMIT = 50;
  * at least one session needs revisiting, both of which are in-memory checks.
  */
 const WAITING_REFRESH_MS = 15_000;
+const TASK_REFRESH_MS = 15_000;
 
 /**
  * How long handleQuotaFailure waits for the superseded runner's stop() to
@@ -487,6 +501,11 @@ export class DaemonServer {
   /** Drives the periodic re-publish of blocked sessions; see WAITING_REFRESH_MS. */
   private waitingRefreshTimer: ReturnType<typeof setInterval> | undefined;
   private readonly waitingRefreshMs: number;
+  private taskRefreshTimer: ReturnType<typeof setInterval> | undefined;
+  private readonly taskRefreshMs: number;
+  private readonly taskTreeEnabled: boolean;
+  private readonly taskCodexRequest: CodexRequest | undefined;
+  private taskService: TaskService | undefined;
   readonly token: string;
   /** Epoch ms this server object came up; reported in daemon.status. */
   readonly startedAt = Date.now();
@@ -547,6 +566,9 @@ export class DaemonServer {
     this.forkFn = options.forkFn ?? ((sessionId, forkOptions) => this.sdkFork(sessionId, forkOptions));
     this.scheduleTeardown = options.scheduleTeardown ?? ((fn) => setTimeout(fn, 0));
     this.waitingRefreshMs = options.waitingRefreshMs ?? WAITING_REFRESH_MS;
+    this.taskRefreshMs = options.taskRefreshMs ?? TASK_REFRESH_MS;
+    this.taskTreeEnabled = options.taskTreeEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
+    this.taskCodexRequest = options.taskCodexRequest;
     this.coldTasks = new ColdTaskCache(
       options.listSidecars === undefined ? {} : { list: options.listSidecars },
     );
@@ -594,6 +616,7 @@ export class DaemonServer {
     for (const state of this.observer.snapshot().values()) republish.add(state.sessionId);
     for (const sessionId of republish) {
       await this.pushSessionUpdate(sessionId);
+      this.refreshTaskRootIfInterested(sessionId);
     }
   }
 
@@ -776,7 +799,64 @@ export class DaemonServer {
     };
     if (authRequired) status.authRequired = true;
     if (this.sessions.codexCatalog !== undefined) status.codex = await this.sessions.codexCatalog.getAvailability();
+    if (this.taskService !== undefined) status.capabilities = { taskTree: { rpcVersion: 1, storeVersion: 1 } };
     return status;
+  }
+
+  /** Feature-gated, and deliberately before listen: a corrupt store is inert. */
+  private async initializeTaskTree(): Promise<void> {
+    if (!this.taskTreeEnabled) return;
+    const registry = new TaskRegistry(taskRegistryPath(this.env.vsagentDir));
+    try {
+      await registry.load();
+    } catch (error) {
+      console.error(`task registry unavailable: ${String(error)}`);
+      return;
+    }
+    const service = new TaskService(registry, async (rootSessionId) => {
+      const root = await this.findSessionAnywhere(rootSessionId);
+      if (root === undefined) throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${rootSessionId} not found`);
+      if (root.provider === 'codex') {
+        return discoverCodexTasks(rootSessionId, this.taskCodexRequest ?? ((method, params) => this.requestCodex(method, params)));
+      }
+      return discoverClaudeTasks(rootSessionId, root.transcriptPath);
+    });
+    service.subscribe((event) => void this.publishTaskEvent(service, event).catch(() => undefined));
+    this.taskService = service;
+  }
+
+  private async refreshInterestedTaskRoots(): Promise<void> {
+    const service = this.taskService;
+    if (service === undefined) return;
+    const roots = new Set<string>();
+    for (const connection of this.connections) for (const root of connection.taskRoots) roots.add(root);
+    await Promise.all([...roots].map(async (root) => { await service.refresh(root).catch(() => undefined); }));
+  }
+
+  /** Lifecycle signals only; stream deltas are deliberately not discovery triggers. */
+  private refreshTaskRootIfInterested(rootSessionId: string): void {
+    const service = this.taskService;
+    if (service === undefined || ![...this.connections].some((connection) => connection.taskRoots.has(rootSessionId))) return;
+    void service.refresh(rootSessionId).catch(() => undefined);
+  }
+
+  private async publishTaskEvent(service: TaskService, event: TaskRegistryEvent): Promise<void> {
+    const interested = [...this.connections].filter((connection) => connection.taskRoots.has(event.ref.rootSessionId));
+    if (interested.length === 0) return;
+    if (event.type === 'removed') {
+      for (const connection of interested) this.notify(connection, 'tasks.removed', { ref: event.ref, revision: event.revision });
+      return;
+    }
+    // Registry events name a ref, but a later transaction may have advanced it;
+    // read after its root tail to publish the node and its actual revision.
+    const node = await service.get(event.ref);
+    if (node === undefined) return;
+    for (const connection of interested) this.notify(connection, 'tasks.updated', { node, revision: node.revision });
+  }
+
+  private requireTaskService(): TaskService {
+    if (this.taskService === undefined) throw new RpcError(RpcErrorCodes.MethodNotFound, 'recursive task tree is unavailable');
+    return this.taskService;
   }
 
   /** Push the daemon's status to every client, on a real change of it. */
@@ -1053,6 +1133,7 @@ export class DaemonServer {
 
   async listen(port = 0): Promise<DaemonServerInfo> {
     await this.restoreProfileFallbackStore();
+    await this.initializeTaskTree();
     const http = createServer((req, res) => {
       if (req.url === '/healthz') {
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -1090,6 +1171,10 @@ export class DaemonServer {
       this.waitingRefreshMs,
     );
     this.waitingRefreshTimer.unref?.();
+    if (this.taskService !== undefined) {
+      this.taskRefreshTimer = setInterval(() => void this.refreshInterestedTaskRoots(), this.taskRefreshMs);
+      this.taskRefreshTimer.unref?.();
+    }
     await this.observer.start();
     const address = http.address();
     if (address === null || typeof address === 'string') {
@@ -1112,6 +1197,7 @@ export class DaemonServer {
       seq: 0,
       subscriptions: new Map(),
       search: undefined,
+      taskRoots: new Set(),
     };
     this.connections.add(connection);
     socket.on('message', (data) => void this.onMessage(connection, data));
@@ -1121,6 +1207,7 @@ export class DaemonServer {
       // Nobody is left to receive the answer; stop scanning for it.
       connection.search?.abort();
       connection.search = undefined;
+      connection.taskRoots.clear();
       this.connections.delete(connection);
       this.reapFeeds();
     });
@@ -1408,6 +1495,63 @@ export class DaemonServer {
           );
         }
         return { stopped: true };
+      }
+      case 'tasks.list': {
+        const p = params as RpcRequestMap['tasks.list']['params'];
+        if (!p || typeof p.rootSessionId !== 'string' || p.rootSessionId.length === 0) {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'rootSessionId must be a nonempty string');
+        }
+        if (p.cursor !== undefined && (typeof p.cursor !== 'string' || p.cursor.length === 0)) {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'cursor must be a nonempty string when provided');
+        }
+        if (p.limit !== undefined && (!Number.isInteger(p.limit) || p.limit < 1 || p.limit > 1_000)) {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'limit must be a positive integer no greater than 1000');
+        }
+        const service = this.requireTaskService();
+        // A cursor is a retained historical snapshot and remains readable after
+        // its root is deleted; a first page must prove the root still exists.
+        if (p.cursor === undefined && await this.findSessionAnywhere(p.rootSessionId) === undefined) {
+          throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${p.rootSessionId} not found`);
+        }
+        try {
+          const result = await service.list(p.rootSessionId, {
+            ...(p.limit === undefined ? {} : { limit: p.limit }),
+            ...(p.cursor === undefined ? {} : { cursor: p.cursor }),
+          });
+          connection.taskRoots.add(p.rootSessionId);
+          return result;
+        }
+        catch (error) {
+          if (error instanceof TaskRegistryError && error.code === 'TaskSnapshotExpired') {
+            throw new RpcError(RpcErrorCodes.TaskSnapshotExpired, error.message);
+          }
+          throw error;
+        }
+      }
+      case 'tasks.get': {
+        const p = params as RpcRequestMap['tasks.get']['params'];
+        if (!p || !validTaskRef(p.ref)) throw new RpcError(RpcErrorCodes.InvalidParams, 'ref must contain nonempty rootSessionId and taskKey');
+        const service = this.requireTaskService();
+        const node = await service.get(p.ref);
+        if (node === undefined) throw new RpcError(RpcErrorCodes.TaskNotFound, 'task not found');
+        connection.taskRoots.add(p.ref.rootSessionId);
+        return { node };
+      }
+      case 'tasks.stop': {
+        const p = params as RpcRequestMap['tasks.stop']['params'];
+        if (!p || !validTaskRef(p.ref) || (p.expectedExecutionId !== undefined && (typeof p.expectedExecutionId !== 'string' || p.expectedExecutionId.length === 0))) {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'ref and optional expectedExecutionId must be nonempty strings');
+        }
+        const service = this.requireTaskService();
+        const node = await service.get(p.ref);
+        if (node === undefined) throw new RpcError(RpcErrorCodes.TaskNotFound, 'task not found');
+        connection.taskRoots.add(p.ref.rootSessionId);
+        if (p.expectedExecutionId !== undefined && node.executionId !== p.expectedExecutionId) {
+          throw new RpcError(RpcErrorCodes.TaskIdentityMismatch, 'task execution identity no longer matches');
+        }
+        // This increment is deliberately observational.  Do not route to a
+        // runner/provider even if a stale node happened to claim authority.
+        throw new RpcError(RpcErrorCodes.TaskNotControllable, 'recursive task stop is not available in read-only mode');
       }
       case 'sessions.subagentTranscript': {
         const p = params as RpcRequestMap['sessions.subagentTranscript']['params'];
@@ -2875,7 +3019,12 @@ export class DaemonServer {
         if (isLive()) this.updateRunnerState(activeSessionId, { contextUsage: usage });
       },
       onTasksChanged: (tasks) => {
-        if (isLive()) this.updateRunnerState(activeSessionId, { tasks });
+        if (isLive()) {
+          this.updateRunnerState(activeSessionId, { tasks });
+          // The direct-task tracker is an invalidation trigger only; it cannot
+          // authoritatively settle recursive provider identities.
+          this.refreshTaskRootIfInterested(activeSessionId);
+        }
       },
       onCostUsd: (costUsd) => {
         if (isLive()) this.noteSessionCost(activeSessionId, costUsd);
@@ -3356,10 +3505,16 @@ export class DaemonServer {
     if (this.quotaFailureInFlight.size > 0) {
       await Promise.all([...this.quotaFailureInFlight].map((id) => this.waitForQuotaSwitch(id)));
     }
+    const taskService = this.taskService;
+    this.taskService = undefined;
     if (this.deltaFlushTimer !== undefined) clearTimeout(this.deltaFlushTimer);
     if (this.waitingRefreshTimer !== undefined) {
       clearInterval(this.waitingRefreshTimer);
       this.waitingRefreshTimer = undefined;
+    }
+    if (this.taskRefreshTimer !== undefined) {
+      clearInterval(this.taskRefreshTimer);
+      this.taskRefreshTimer = undefined;
     }
     this.observer.dispose();
     for (const runner of this.runners.values()) {
@@ -3389,6 +3544,7 @@ export class DaemonServer {
     for (const feed of this.feeds.values()) feed.dispose();
     this.feeds.clear();
     this.sessions.codexCatalog?.close();
+    await taskService?.close();
     this.codexPool.close();
     for (const connection of this.connections) connection.socket.close();
     this.wss?.close();
@@ -3421,6 +3577,14 @@ function applyExistingWorktree(session: Session, cwd: string): void {
   if (existing === undefined) return;
   session.worktreePath = existing.worktreePath;
   session.repoRootPath = existing.repoRootPath;
+}
+
+function validTaskRef(value: unknown): value is { rootSessionId: string; taskKey: string } {
+  return !!value && typeof value === 'object'
+    && typeof (value as { rootSessionId?: unknown }).rootSessionId === 'string'
+    && (value as { rootSessionId: string }).rootSessionId.length > 0
+    && typeof (value as { taskKey?: unknown }).taskKey === 'string'
+    && (value as { taskKey: string }).taskKey.length > 0;
 }
 
 /** Record kinds the SDK's fork slices over; sidechain records are excluded. */
