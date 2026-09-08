@@ -1,9 +1,11 @@
 ---
 id: TASK-17.2.3
 title: Discover recursive task lineage from Claude and Codex evidence
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-08 00:20'
+updated_date: '2026-09-08 00:47'
 labels: []
 dependencies:
   - TASK-17.2.2
@@ -26,3 +28,21 @@ Populate the task-tree registry from provider-qualified live and historical evid
 - [ ] #2 Unknown parentage, lifetime and missing completion remain explicit rather than inferred from timing
 - [ ] #3 Discovery uses bounded transcript reads and does not regress existing Session.tasks projections
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Complete TASK-17.2.3.1 Claude bounded transcript evidence. 2. Complete TASK-17.2.3.2 Codex metadata evidence. 3. Verify both registry observation adapters and compatibility before daemon integration.
+<!-- SECTION:PLAN:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @codex
+created: 2026-09-08 00:47
+---
+executor: codex
+session: 01a078fb-e803-7760-88fb-34eaf37d5dce
+starting: Provider evidence adapters after verified registry integration.
+---
+<!-- COMMENTS:END -->
