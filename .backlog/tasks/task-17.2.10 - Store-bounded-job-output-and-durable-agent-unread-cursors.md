@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 18:57'
+updated_date: '2026-09-08 19:19'
 labels:
   - m3
   - detached
@@ -35,11 +35,27 @@ Deliver job output storage, bounded cursor reads, retention and per-agent waterm
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Implement a standalone daemon output/reader store using the approved protocol and vsagent-owned per-job paths, with bounded append chunks, generation-aware reads and atomic durable state.
-2. Implement serialized per-session compare-and-set watermarks and retention with explicit removed-range reporting; UI reads remain side-effect free.
-3. Cover byte/line limits, UTF-8/control bytes, invalid cursors, retention gaps, concurrent acknowledgements and restart/partial writes with focused tests.
-4. Independently review, run parent build and full suite, merge preserving ancestry, and finalize this storage-only task.
+1. Implement and verify the durable disk core: unique persisted generation, bounded framed index/slice IO, journaled log/index replacement and crash recovery.
+2. Implement and verify a pure bounded UTF-8 decoder with escaped control/binary/HTML output and explicit too-small-limit handling.
+3. Build the output/reader facade atop those checkpoints: bounded cursor pagination, atomic per-session CAS watermarks, rolling per-job/global and terminal retention with explicit lost ranges.
+4. Independently review, run parent build/full suite, merge preserving ancestry, and finalize storage-only task.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[; agent=/root/output_store] Design checkpoint: standalone JobOutputStore owns validated job output/index/readers paths; opaque generation+monotonic logical-offset cursors; serialized durable append/CAS/retention. No registry/RPC/UI integration.
+
+[; agent=/root/output_store] Blocked checkpoint: discarded untested initial output-store draft after review found unbounded reads, hard-coded generation, invalid head/tail gap handling, incomplete transaction recovery, and byte/render limit violations. No code commit. Detailed untracked handoff: /private/tmp/TASK-17.2.10-output-store-handoff.md. A successor needs a new transaction/index design before implementation.
+
+[01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root. Continuing after rejected draft in smaller verified briefs: output_core owns disk transaction/index, output_decode owns pure rendering in separate worktree, then facade/retention. No task scope expansion; all original criteria remain required.
+
+[01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root/output_facade. Facade increment started in /private/tmp/vsagent-task-17-2-10 at core 3106198 + decoder 45719a4; owns job-output-store.ts and its tests only.
+
+[01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root/output_facade. Facade verified checkpoint: global serialized store, opaque cursor paging, non-ack reads, persisted CAS readers, bounded decode, rolling/global/terminal retention. Focused disk+decoder+facade tests: 25 passed.
+
+[01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root/output_facade. Merged approved core fixes ffe461c/cccf467 preserving ancestry. Final focused verification: 32 tests passed (15 disk, 9 decoder, 8 facade); tsc emitted no output-store/disk/decode diagnostics (workspace dependency resolution remains unavailable in this worktree). Facade commit 32fe64e; merge d5a9083.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
