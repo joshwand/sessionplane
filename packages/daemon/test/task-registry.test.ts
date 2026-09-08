@@ -118,12 +118,28 @@ describe('TaskRegistry', () => {
   it('rejects corrupt or newer stores without overwriting them', async () => {
     const store = await registry();
     await writeFile(store.path, '{ bad');
-    await expect(store.load()).rejects.toMatchObject({ code: 'TaskRegistryCorrupt' });
+    const corrupt = new TaskRegistry(store.path);
+    await expect(corrupt.load()).rejects.toMatchObject({ code: 'TaskRegistryCorrupt' });
+    await expect(corrupt.observe(observation())).rejects.toThrow('must load successfully');
     expect(await readFile(store.path, 'utf8')).toBe('{ bad');
     await writeFile(store.path, JSON.stringify({ version: 99, nextTaskId: 1, nextRevision: 0, discoveryComplete: {}, nodes: [] }));
     const blocked = new TaskRegistry(store.path);
     await expect(blocked.load()).rejects.toMatchObject({ code: 'TaskRegistrySchemaTooNew' });
     await expect(blocked.observe(observation())).rejects.toThrow('must load successfully');
+    await expect(store.load()).rejects.toThrow('exactly once');
+  });
+
+  it('rejects unpersistable observation evidence and exhausted durable counters', async () => {
+    const store = await registry();
+    await expect(store.observe(observation({ executionId: '' }))).rejects.toThrow('valid provider-qualified evidence');
+    await expect(store.observe(observation({ summary: { taskId: 'bad', kind: 'subagent', label: 'bad', state: 'invented' as never } }))).rejects.toThrow('valid provider-qualified evidence');
+    await store.observe(observation());
+    const contents = JSON.parse(await readFile(store.path, 'utf8')) as { nextRevision: number };
+    contents.nextRevision = Number.MAX_SAFE_INTEGER;
+    await writeFile(store.path, JSON.stringify(contents));
+    const exhausted = new TaskRegistry(store.path);
+    await expect(exhausted.load()).rejects.toThrow('revision counter exhausted');
+    await expect(exhausted.observe(observation())).rejects.toThrow('must load successfully');
   });
 
   it('retains parentage when a routine observation omits parent, and restores a tombstoned ancestor stub', async () => {

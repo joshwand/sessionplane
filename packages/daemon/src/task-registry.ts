@@ -15,15 +15,17 @@ const DEFAULT_SNAPSHOT_TTL_MS = 60_000;
 const MAX_SNAPSHOTS = 16;
 
 const taskRefSchema = z.object({ rootSessionId: z.string().min(1), taskKey: z.string().min(1) }).strict();
+const providerIdentitySchema = z.object({ provider: z.string().min(1), ownerSessionId: z.string().min(1).optional(), providerTaskId: z.string().min(1), executionId: z.string().min(1).nullable() }).strict();
+const taskSummarySchema = z.object({ taskId: z.string(), kind: z.enum(['subagent', 'tool-run']), label: z.string(), state: z.enum(['running', 'ok', 'error', 'stopped', 'closed']) }).passthrough();
 const parentSchema = z.union([
   z.object({ kind: z.literal('session'), sessionId: z.string().min(1) }).strict(),
   z.object({ kind: z.literal('task'), ref: taskRefSchema }).strict(),
   z.null(),
 ]);
 const persistedNodeSchema = z.object({
-  ref: taskRefSchema, identity: z.object({ provider: z.string().min(1), ownerSessionId: z.string().min(1).optional(), providerTaskId: z.string().min(1), executionId: z.string().nullable() }).strict(),
+  ref: taskRefSchema, identity: providerIdentitySchema,
   parent: parentSchema, parentage: z.enum(['verified', 'unresolved']),
-  summary: z.object({ taskId: z.string(), kind: z.enum(['subagent', 'tool-run']), label: z.string(), state: z.enum(['running', 'ok', 'error', 'stopped', 'closed']) }).passthrough(),
+  summary: taskSummarySchema,
   provider: z.string().min(1), ownerSessionId: z.string().min(1).optional(), executionId: z.string().min(1).optional(), turnId: z.string().min(1).optional(),
   lifetime: z.enum(['turn-bound', 'background', 'unknown']), relationToOwnerTurn: z.enum(['blocking', 'non-blocking', 'unknown']), observation: z.enum(['live', 'historical', 'unknown']),
   control: z.object({ canStop: z.boolean(), canOpenTranscript: z.boolean(), stopScope: z.enum(['task', 'subtree', 'unknown']) }).strict(),
@@ -31,6 +33,8 @@ const persistedNodeSchema = z.object({
   revision: z.string().regex(/^\d+$/), stub: z.boolean().optional(), diagnostic: z.enum(['unresolved-parent', 'cross-root-parent', 'cycle']).optional(), removed: z.boolean().optional(),
 }).strict();
 const persistedStoreSchema = z.object({ version: z.number().int(), nextTaskId: z.number().int().positive(), nextRevision: z.number().int().nonnegative(), discoveryComplete: z.record(z.string(), z.boolean()), nodes: z.array(persistedNodeSchema) }).strict();
+const observationParentSchema = z.union([z.object({ kind: z.literal('session'), sessionId: z.string().min(1) }).strict(), z.object({ kind: z.literal('task'), rootSessionId: z.string().min(1), identity: providerIdentitySchema }).strict(), z.null()]);
+const observationSchema = z.object({ rootSessionId: z.string().min(1), provider: z.string().min(1), ownerSessionId: z.string().min(1).optional(), providerTaskId: z.string().min(1), executionId: z.string().min(1).nullable(), summary: taskSummarySchema, parent: observationParentSchema.optional(), turnId: z.string().min(1).optional(), lifetime: z.enum(['turn-bound', 'background', 'unknown']).optional(), relationToOwnerTurn: z.enum(['blocking', 'non-blocking', 'unknown']).optional(), observation: z.enum(['live', 'historical', 'unknown']).optional(), control: z.object({ canStop: z.boolean(), canOpenTranscript: z.boolean(), stopScope: z.enum(['task', 'subtree', 'unknown']) }).strict().optional(), transcript: z.object({ sessionId: z.string().min(1), agentId: z.string().min(1).optional(), threadId: z.string().min(1).optional() }).strict().optional() }).strict();
 
 export type ExecutionIdentity = string | null; // null is an explicit, persisted "unknown" sentinel.
 
@@ -121,7 +125,7 @@ export class TaskRegistry {
   }
 
   async load(): Promise<void> {
-    if (this.loading || this.mutated) throw new Error('Task registry load must finish before reads or mutations begin.');
+    if (this.loading || this.mutated || this.initialized) throw new Error('Task registry load must happen exactly once before reads or mutations begin.');
     this.loading = true;
     try {
     let raw: string;
@@ -141,12 +145,15 @@ export class TaskRegistry {
     // A persisted control handle and a last-seen live indication are history,
     // not proof that a provider process survived this daemon restart.
     for (const node of this.store.nodes) {
+      let changed = false;
+      if (node.control.canStop || node.control.stopScope !== 'unknown') changed = true;
       node.control = { ...node.control, canStop: false, stopScope: 'unknown' };
-      if (node.observation === 'live') node.observation = 'unknown';
+      if (node.observation === 'live') { node.observation = 'unknown'; changed = true; }
+      if (changed) this.bump(node);
     }
     // Discovery must be re-established by provider evidence after a restart.
     for (const root of Object.keys(this.store.discoveryComplete)) this.store.discoveryComplete[root] = false;
-    this.store.nextRevision++;
+    this.nextRevision();
     this.snapshots.clear();
     this.initialized = true;
     } finally { this.loading = false; }
@@ -175,7 +182,7 @@ export class TaskRegistry {
         control: clone(observation.control ?? { canStop: false, canOpenTranscript: false, stopScope: 'unknown' }),
         transcript: observation.transcript && clone(observation.transcript), stub: false, diagnostic: undefined, removed: false,
       });
-      const parentEvents = hasOwn(observation, 'parent') ? this.reconcileParent(node, observation.parent ?? null) : [];
+      const parentEvents = hasOwn(observation, 'parent') && observation.parent !== undefined ? this.reconcileParent(node, observation.parent) : [];
       const promoted = wasStub ? this.reconcileWaitingChildren(node.ref) : [];
       this.bump(node);
       return { value: publicNode(node), events: [...parentEvents, ...promoted, { type: 'updated' as const, ref: node.ref, revision: node.revision }] };
@@ -187,7 +194,7 @@ export class TaskRegistry {
 
   /** Coverage is source evidence, never inferred from the number of retained nodes. */
   async setDiscoveryComplete(rootSessionId: string, complete: boolean): Promise<void> {
-    await this.mutate(() => { if (this.store.discoveryComplete[rootSessionId] !== complete) { this.store.discoveryComplete[rootSessionId] = complete; this.store.nextRevision++; } return { value: undefined, events: [] }; });
+    await this.mutate(() => { if (this.store.discoveryComplete[rootSessionId] !== complete) { this.store.discoveryComplete[rootSessionId] = complete; this.nextRevision(); } return { value: undefined, events: [] }; });
   }
 
   async remove(ref: TaskRef): Promise<boolean> {
@@ -201,7 +208,7 @@ export class TaskRegistry {
         return { value: true, events: [{ type: 'updated' as const, ref, revision: node.revision }] };
       }
       node.removed = true;
-      const revision = String(++this.store.nextRevision);
+      const revision = this.nextRevision();
       return { value: true, events: [{ type: 'removed' as const, ref, revision }] };
     });
   }
@@ -256,13 +263,15 @@ export class TaskRegistry {
   }
 
   private newNode(root: string, identity: ProviderTaskIdentity, summary: TaskSummary, stub: boolean): PersistedNode {
+    if (!Number.isSafeInteger(this.store.nextTaskId) || this.store.nextTaskId >= Number.MAX_SAFE_INTEGER) throw new RangeError('Task registry task-key counter exhausted.');
     const ref = { rootSessionId: root, taskKey: `task-${this.store.nextTaskId++}` };
     return { ref, identity, parent: null, parentage: 'unresolved', summary: clone(summary), provider: identity.provider,
       ...(identity.ownerSessionId ? { ownerSessionId: identity.ownerSessionId } : {}), ...(identity.executionId !== null ? { executionId: identity.executionId } : {}), lifetime: 'unknown', relationToOwnerTurn: 'unknown', observation: 'unknown',
       control: { canStop: false, canOpenTranscript: false, stopScope: 'unknown' }, revision: '0', stub };
   }
   private findIdentity(root: string, identity: ProviderTaskIdentity): PersistedNode | undefined { return this.store.nodes.find((node) => node.ref.rootSessionId === root && sameIdentity(node.identity, identity)); }
-  private bump(node: PersistedNode): void { node.revision = String(++this.store.nextRevision); }
+  private bump(node: PersistedNode): void { node.revision = this.nextRevision(); }
+  private nextRevision(): string { if (!Number.isSafeInteger(this.store.nextRevision) || this.store.nextRevision >= Number.MAX_SAFE_INTEGER) throw new RangeError('Task registry revision counter exhausted.'); return String(++this.store.nextRevision); }
   private reconcileParent(node: PersistedNode, parent: ObservedTaskParent): TaskRegistryEvent[] {
     node.parent = null; node.parentage = 'unresolved'; delete node.diagnostic;
     if (!parent) return [];
@@ -278,7 +287,7 @@ export class TaskRegistry {
   }
   private wouldCycle(parent: TaskRef, child: TaskRef): boolean {
     let current: TaskRef | undefined = parent; const seen = new Set<string>();
-    while (current) { const key = `${current.rootSessionId}\u0000${current.taskKey}`; if (key === `${child.rootSessionId}\u0000${child.taskKey}`) return true; if (seen.has(key)) return true; seen.add(key); const currentRef: TaskRef = current; const node = this.store.nodes.find((candidate) => sameRef(candidate.ref, currentRef)); current = node?.parent?.kind === 'task' ? node.parent.ref : undefined; }
+    while (current) { const key = structuralKey(current.rootSessionId, current.taskKey); if (key === structuralKey(child.rootSessionId, child.taskKey)) return true; if (seen.has(key)) return true; seen.add(key); const currentRef: TaskRef = current; const node = this.store.nodes.find((candidate) => sameRef(candidate.ref, currentRef)); current = node?.parent?.kind === 'task' ? node.parent.ref : undefined; }
     return false;
   }
   private reconcileWaitingChildren(parent: TaskRef): TaskRegistryEvent[] {
@@ -299,7 +308,7 @@ function sameRef(a: TaskRef, b: TaskRef): boolean { return a.rootSessionId === b
 function publicNode(node: PersistedNode): TaskNode { const { identity: _identity, stub: _stub, diagnostic: _diagnostic, removed: _removed, ...result } = clone(node); return result; }
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
 function stubSummary(taskId: string): TaskSummary { return { taskId, kind: 'subagent', label: 'Unresolved ancestor', state: 'closed', origin: 'transcript' }; }
-function validateObservation(value: TaskObservation): void { if (!value.rootSessionId || !value.provider || !value.providerTaskId || value.executionId === undefined) throw new TypeError('Task observations require root, provider, provider task id, and explicit execution identity (null means unknown).'); }
+function validateObservation(value: TaskObservation): void { if (!observationSchema.safeParse(value).success) throw new TypeError('Task observations require valid provider-qualified evidence and explicit nonempty execution identity (null means unknown).'); }
 function encodeCursor(id: string, offset: number): string { return Buffer.from(JSON.stringify({ id, offset })).toString('base64url'); }
 function decodeCursor(cursor: string): { id: string; offset: number } { try { const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')); if (typeof value.id !== 'string' || !Number.isSafeInteger(value.offset) || value.offset < 0) throw new Error(); return value; } catch { throw new TaskRegistryError('Task snapshot expired.', 'TaskSnapshotExpired'); } }
 function validGraph(store: PersistedStore): boolean {
@@ -314,7 +323,7 @@ function validGraph(store: PersistedStore): boolean {
   if (!Number.isSafeInteger(store.nextTaskId) || !Number.isSafeInteger(store.nextRevision) || !Number.isSafeInteger(maxRevision) || store.nextTaskId <= maxTaskId || store.nextRevision < maxRevision) return false;
   for (const node of store.nodes) {
     if (node.parent?.kind === 'session' && node.parent.sessionId !== node.ref.rootSessionId) return false;
-    if (node.parent?.kind === 'task' && (node.parent.ref.rootSessionId !== node.ref.rootSessionId || !refs.has(structuralKey(node.parent.ref.rootSessionId, node.parent.ref.taskKey)))) return false;
+    if (node.parent?.kind === 'task' && (node.parent.ref.rootSessionId !== node.ref.rootSessionId || !refs.has(structuralKey(node.parent.ref.rootSessionId, node.parent.ref.taskKey)) || store.nodes.some((candidate) => sameRef(candidate.ref, node.parent!.kind === 'task' ? node.parent!.ref : node.ref) && candidate.removed))) return false;
     const seen = new Set<string>(); let current: PersistedNode | undefined = node;
     while (current?.parent?.kind === 'task') {
       const parent: TaskParent = current.parent; if (parent.kind !== 'task') break; const ref: TaskRef = parent.ref; const key = structuralKey(ref.rootSessionId, ref.taskKey);
