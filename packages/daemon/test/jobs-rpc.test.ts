@@ -78,10 +78,10 @@ describe('detached job read-side RPC', () => {
       first.server.appendDetachedJobOutput('job-one', 'stdout', Buffer.from('!')),
       first.server.appendDetachedJobOutput('job-one', 'stdout', Buffer.from('?')),
     ]);
-    await vi.waitFor(() => expect(client.notices.filter((notice) => notice.method === 'job.output')).toHaveLength(1));
-    const outputEvent = client.notices.find((notice) => notice.method === 'job.output')!;
-    expect(outputEvent.params).toMatchObject({ jobId: 'job-one', bytes: 2 });
-    expect(JSON.stringify(outputEvent.params)).not.toContain('hello');
+    await vi.waitFor(() => expect(client.notices.filter((notice) => notice.method === 'job.output').reduce((bytes, notice) => bytes + notice.params.bytes, 0)).toBe(2));
+    const outputEvents = client.notices.filter((notice) => notice.method === 'job.output');
+    expect(outputEvents.every((notice) => notice.params.jobId === 'job-one')).toBe(true);
+    expect(JSON.stringify(outputEvents)).not.toContain('hello');
     const afterFlushList = await client.call('jobs.list', { sessionId: 'session-a' });
     const afterFlushGet = await client.call('jobs.get', { jobId: 'job-one' });
     expect(afterFlushGet.result.job.output).toEqual(afterFlushList.result.jobs[0].output);

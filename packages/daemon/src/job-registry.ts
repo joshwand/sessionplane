@@ -173,7 +173,10 @@ export class JobRegistry {
       // projection in a separate atomic overlay so it advances the shared
       // revision fence without manufacturing lifecycle-audit entries.
       const overlay = outputOverlaySchema.parse({ version: STORE_VERSION, revision: job.revision, updatedAt: at, output: captured });
-      await atomicWrite(outputOverlayPath(dirname(this.root), jobId), JSON.stringify(overlay));
+      const path = outputOverlayPath(dirname(this.root), jobId);
+      await this.assertSafeRoot(true);
+      await ensureSafeJobDirectory(dirname(path));
+      await atomicWrite(path, JSON.stringify(overlay));
       this.outputOverlays.set(jobId, overlay);
       return publicJob(previous, this.recovered.has(jobId), overlay);
     });
@@ -199,8 +202,8 @@ export class JobRegistry {
   private async appendAudit(entry: z.infer<typeof auditSchema>): Promise<void> { await this.assertSafeRoot(true); const path = this.auditPath(entry.jobId); await ensureSafeJobDirectory(dirname(path)); const line = `\n${JSON.stringify(entry)}`; let existing = 0; try { const stat = await lstat(path); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_AUDIT_BYTES) throw new JobRegistryError('Unsafe detached job audit file.', 'JobRegistryInvalid'); existing = stat.size; } catch (error: any) { if (error?.code !== 'ENOENT') throw error; } if (existing + Buffer.byteLength(line, 'utf8') > MAX_AUDIT_BYTES) throw new JobRegistryError('Detached job audit exceeds its durable limit.', 'JobRegistryInvalid'); await this.auditAppend(path, line); }
   private async readOutputOverlay(jobId: string): Promise<OutputOverlay | undefined> {
     const path = outputOverlayPath(dirname(this.root), jobId);
-    try { const stat = await lstat(path); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_RECORD_BYTES) throw new Error(); const parsed = outputOverlaySchema.safeParse(JSON.parse(await readFile(path, 'utf8'))); if (!parsed.success) throw new Error(); return parsed.data; }
-    catch (error: any) { if (error?.code === 'ENOENT') return undefined; throw new JobRegistryError('Detached job output projection is invalid.', 'JobRegistryInvalid'); }
+    try { const stat = await lstat(path); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_RECORD_BYTES) throw new Error(); const decoded: unknown = JSON.parse(await readFile(path, 'utf8')); if (typeof decoded === 'object' && decoded !== null && 'version' in decoded && typeof (decoded as { version: unknown }).version === 'number' && (decoded as { version: number }).version > STORE_VERSION) throw new JobRegistryError('Detached job output projection schema is newer than this daemon.', 'JobRegistrySchemaTooNew'); const parsed = outputOverlaySchema.safeParse(decoded); if (!parsed.success) throw new Error(); return parsed.data; }
+    catch (error: any) { if (error?.code === 'ENOENT') return undefined; if (error instanceof JobRegistryError) throw error; throw new JobRegistryError('Detached job output projection is invalid.', 'JobRegistryInvalid'); }
   }
   private async preflightAuditCapacity(event: Omit<z.infer<typeof auditSchema>, 'type'>): Promise<void> {
     const path = this.auditPath(event.jobId); let existing = 0;
@@ -303,7 +306,7 @@ function checkedNext(value: number): number { if (!Number.isSafeInteger(value) |
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
 /** Parse strips unknown fields. JSON serialization then permanently excludes secrets/additive private fields. */
 function encode(stored: StoredJob): StoredJob { return storedJobSchema.parse(stored); }
-function publicJob(stored: StoredJob, recovered = false, overlay?: OutputOverlay): DetachedJob { const parsed = publicJobSchema.parse(stored.job); const { revision: _revision, ...job } = parsed; if (overlay !== undefined) { job.output = overlay.output; job.updatedAt = overlay.updatedAt; } if (recovered) { job.control = { canStop: false, canOpenTerminal: false }; if (!terminal(job.state)) { job.state = 'unknown'; job.stale = { since: job.updatedAt, reason: 'process-unverified' }; } } return clone(job) as DetachedJob; }
+function publicJob(stored: StoredJob, recovered = false, overlay?: OutputOverlay): DetachedJob { const parsed = publicJobSchema.parse(stored.job); const { revision: _revision, ...job } = parsed; if (overlay !== undefined) { job.output = overlay.output; if (overlay.updatedAt > job.updatedAt) job.updatedAt = overlay.updatedAt; } if (recovered) { job.control = { canStop: false, canOpenTerminal: false }; if (!terminal(job.state)) { job.state = 'unknown'; job.stale = { since: job.updatedAt, reason: 'process-unverified' }; } } return clone(job) as DetachedJob; }
 async function ensureSafeJobDirectory(path: string): Promise<void> { await mkdir(path, { recursive: true }); const stat = await lstat(path); if (!stat.isDirectory() || stat.isSymbolicLink()) throw new JobRegistryError('Unsafe detached job directory.', 'JobRegistryInvalid'); }
 async function atomicWrite(path: string, contents: string): Promise<void> { await mkdir(dirname(path), { recursive: true }); const temp = `${path}.${randomUUID()}.tmp`; try { await writeFile(temp, contents, 'utf8'); await rename(temp, path); } catch (error) { await unlink(temp).catch(() => {}); throw error; } }
 async function appendAudit(path: string, line: string): Promise<void> { await appendFile(path, line, 'utf8'); }
