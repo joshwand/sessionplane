@@ -27,6 +27,10 @@ export interface SupervisorLaunch {
   /** Values are never written into the descriptor or status response. */
   environment?: Record<string, string>;
   graceMs?: number;
+  /** Test seam; production uses the durable disk's fixed entry ceiling. */
+  maxOutputIndexEntries?: number;
+  /** Test seam; production batches output for 25ms before durable append. */
+  outputFlushMs?: number;
   supervisorScript: string;
 }
 type Descriptor = { version: 1; host: '127.0.0.1'; port: number; token: string; supervisor: ProcessIdentity };
@@ -101,7 +105,7 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
   const tokenValue = randomBytes(32).toString('base64url');
   // This is the sole writer for this job. A reconnecting daemon must ask this
   // supervisor to read output; it must never load/compact this disk concurrently.
-  const output = await import('./job-output-disk.js').then(async ({ JobOutputDisk, MAX_OUTPUT_BYTES, MAX_CHUNK_BYTES }) => ({ disk: JobOutputDisk.forJob(dirname(dirname(config.jobDirectory)), config.jobId), MAX_OUTPUT_BYTES, MAX_CHUNK_BYTES }));
+  const output = await import('./job-output-disk.js').then(async ({ JobOutputDisk, MAX_OUTPUT_BYTES, MAX_CHUNK_BYTES, MAX_INDEX_ENTRIES }) => ({ disk: JobOutputDisk.forJob(dirname(dirname(config.jobDirectory)), config.jobId), MAX_OUTPUT_BYTES, MAX_CHUNK_BYTES, MAX_INDEX_ENTRIES }));
   await output.disk.load();
   let state: SupervisorState = 'starting'; let childIdentity: ProcessIdentity | undefined; let exit: SupervisorStatus['exit']; let stopping = false; let appendQueue: Promise<void> = Promise.resolve();
   const snapshot = (): SupervisorStatus => ({ state, supervisor, ...(childIdentity ? { child: childIdentity } : {}), ...(exit ? { exit } : {}) });
@@ -124,13 +128,19 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
     return snapshot();
   }));
   const child = spawn(config.executable, config.args, { cwd: config.cwd, env: childEnv(config.environment), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  const write = (stream: 'stdout' | 'stderr', data: Buffer) => { appendQueue = appendQueue.then(async () => { for (let offset = 0; offset < data.length; offset += output.MAX_CHUNK_BYTES) { const part = data.subarray(offset, Math.min(data.length, offset + output.MAX_CHUNK_BYTES)); const manifest = output.disk.snapshot(); if (manifest.physicalEnd + part.length > output.MAX_OUTPUT_BYTES) { const keepFrom = Math.max(0, manifest.logicalEnd - 1024 * 1024); await output.disk.rewriteKeepLogicalRanges([{ start: keepFrom, end: manifest.logicalEnd }]); } await output.disk.append(stream, part); } }); appendQueue.catch(() => { state = 'failed'; exit = { reason: 'durable output write failed' }; }); };
+  let queuedBytes = 0; const highWaterBytes = 512 * 1024; const lowWaterBytes = 256 * 1024;
+  const resumeIfDrained = () => { if (queuedBytes <= lowWaterBytes) { child.stdout?.resume(); child.stderr?.resume(); } };
+  const indexLimit = config.maxOutputIndexEntries ?? output.MAX_INDEX_ENTRIES;
+  const enqueue = (stream: 'stdout' | 'stderr', data: Buffer) => { appendQueue = appendQueue.then(async () => { for (let offset = 0; offset < data.length; offset += output.MAX_CHUNK_BYTES) { const part = data.subarray(offset, Math.min(data.length, offset + output.MAX_CHUNK_BYTES)); const manifest = output.disk.snapshot(); if (manifest.physicalEnd + part.length > output.MAX_OUTPUT_BYTES || manifest.entries.length >= indexLimit) { const entryStart = manifest.entries[Math.max(0, manifest.entries.length - Math.min(1024, Math.max(1, Math.floor(indexLimit / 2))))]?.logicalStart ?? manifest.logicalEnd; const keepFrom = Math.max(entryStart, manifest.logicalEnd - 1024 * 1024); await output.disk.rewriteKeepLogicalRanges([{ start: keepFrom, end: manifest.logicalEnd }]); } await output.disk.append(stream, part); } }).catch(() => { state = 'failed'; exit = { reason: 'durable output write failed' }; child.stdout?.pause(); child.stderr?.pause(); }).finally(() => { queuedBytes -= data.length; resumeIfDrained(); }); };
+  const pending: Record<'stdout' | 'stderr', Buffer[]> = { stdout: [], stderr: [] }; let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  const flush = () => { if (flushTimer) { clearTimeout(flushTimer); flushTimer = undefined; } for (const stream of ['stdout', 'stderr'] as const) { const chunks = pending[stream]; if (chunks.length) { pending[stream] = []; enqueue(stream, Buffer.concat(chunks)); } } };
+  const write = (stream: 'stdout' | 'stderr', data: Buffer) => { queuedBytes += data.length; pending[stream].push(data); if (queuedBytes > highWaterBytes) { child.stdout?.pause(); child.stderr?.pause(); } if (!flushTimer) flushTimer = setTimeout(flush, config.outputFlushMs ?? 25); };
   child.stdout?.on('data', (data: Buffer) => write('stdout', data)); child.stderr?.on('data', (data: Buffer) => write('stderr', data));
   child.once('error', (error) => { state = 'failed'; exit = { reason: error.message }; });
   // `close` follows stdio closure, unlike `exit`; publishing terminal state
   // only then makes reconnect status truthful about every final output byte.
   // Keep the endpoint alive after close so a daemon down at exit can reconnect.
-  child.once('close', async (code, signal) => { await appendQueue; if (state !== 'failed') { state = stopping ? 'stopped' : code === 0 ? 'exited' : 'failed'; exit = { ...(code === null ? {} : { code }), ...(signal ? { signal } : {}) }; } });
+  child.once('close', async (code, signal) => { flush(); await appendQueue; if (state !== 'failed') { state = stopping ? 'stopped' : code === 0 ? 'exited' : 'failed'; exit = { ...(code === null ? {} : { code }), ...(signal ? { signal } : {}) }; } });
   childIdentity = child.pid === undefined ? undefined : await processIdentity(child.pid);
   if (!childIdentity) { state = 'failed'; exit = { reason: 'could not verify spawned child identity' }; }
   else if (state === 'starting') state = 'running';
@@ -145,7 +155,7 @@ function serve(socket: Socket, expectedToken: string, handler: (method: string) 
 export async function signalVerifiedGroup(identity: ProcessIdentity, signal: NodeJS.Signals, send: (groupPid: number, signal: NodeJS.Signals) => void = (groupPid, value) => process.kill(groupPid, value)): Promise<boolean> { if (!(await processMatches(identity))) return false; try { send(-identity.pid, signal); return true; } catch { return false; } }
 function childEnv(extra: Record<string, string> | undefined): NodeJS.ProcessEnv { const safe = scrubSupervisorEnv(process.env); for (const [key, value] of Object.entries(extra ?? {})) { if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || key === 'NODE_OPTIONS' || key.startsWith('NODE_') || key.startsWith('VSCODE_') || typeof value !== 'string') throw new JobSupervisorError('Unsafe managed-job environment.', 'Invalid'); safe[key] = value; } return safe; }
 function scrubSupervisorEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv { const result: NodeJS.ProcessEnv = {}; for (const key of ['PATH', 'HOME', 'TMPDIR', 'LANG']) if (source[key]) result[key] = source[key]; for (const [key, value] of Object.entries(source)) if (key.startsWith('LC_') && value) result[key] = value; return result; }
-function validateLaunch(input: SupervisorLaunch) { if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.jobId) || !input.executable || input.executable.length > 4_096 || !Array.isArray(input.args) || input.args.length > 256 || input.args.some((arg) => typeof arg !== 'string' || arg.length > 8_192) || !input.cwd || input.cwd.length > 4_096 || !input.supervisorScript || input.supervisorScript.length > 4_096 || JSON.stringify(input.environment ?? {}).length > 64 * 1024) throw new JobSupervisorError('Invalid managed job launch.', 'Invalid'); }
+function validateLaunch(input: SupervisorLaunch) { if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.jobId) || !input.executable || input.executable.length > 4_096 || !Array.isArray(input.args) || input.args.length > 256 || input.args.some((arg) => typeof arg !== 'string' || arg.length > 8_192) || !input.cwd || input.cwd.length > 4_096 || !input.supervisorScript || input.supervisorScript.length > 4_096 || JSON.stringify(input.environment ?? {}).length > 64 * 1024 || (input.maxOutputIndexEntries !== undefined && (!Number.isInteger(input.maxOutputIndexEntries) || input.maxOutputIndexEntries < 2 || input.maxOutputIndexEntries > 4096)) || (input.outputFlushMs !== undefined && (!Number.isInteger(input.outputFlushMs) || input.outputFlushMs < 0 || input.outputFlushMs > 1_000))) throw new JobSupervisorError('Invalid managed job launch.', 'Invalid'); }
 function token(value: unknown): value is string { return typeof value === 'string' && /^[A-Za-z0-9_-]{40,}$/.test(value); }
 function tokenEqual(expected: string, supplied: unknown) { if (!token(supplied)) return false; const a = Buffer.from(expected); const b = Buffer.from(supplied); return a.length === b.length && timingSafeEqual(a, b); }
 async function atomicPrivate(path: string, contents: string) { const temp = `${path}.${randomBytes(8).toString('hex')}.tmp`; await writeFile(temp, contents, { mode: 0o600 }); await chmod(temp, 0o600); await rename(temp, path); await chmod(path, 0o600); }

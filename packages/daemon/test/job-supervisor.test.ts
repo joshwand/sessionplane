@@ -10,17 +10,17 @@ import { JobSupervisorConnection, launchSupervisor, processIdentity, signalVerif
 const fixtures: Array<{ home: string; connection: JobSupervisorConnection }> = [];
 afterEach(async () => { await Promise.all(fixtures.splice(0).map(async ({ home, connection }) => { try { const status = await connection.status(); if (status.state === 'running' || status.state === 'stopping') await connection.stop(); } catch {} try { const raw = JSON.parse(await readFile(join(home, 'jobs', 'managed-job', 'supervisor.json'), 'utf8')); process.kill(raw.supervisor.pid, 'SIGKILL'); } catch {} await rm(home, { recursive: true, force: true }); })); });
 
-async function launch(args: string[], graceMs = 100) {
+async function launch(args: string[], graceMs = 100, limits: Pick<import('../src/job-supervisor.js').SupervisorLaunch, 'maxOutputIndexEntries' | 'outputFlushMs'> = {}) {
   const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-'));
   const connection = await launchSupervisor({
     jobId: 'managed-job', jobDirectory: join(home, 'jobs', 'managed-job'), executable: process.execPath, args,
     cwd: home, graceMs, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js'),
-    environment: { SUPERVISOR_VISIBLE: 'yes' },
+    environment: { SUPERVISOR_VISIBLE: 'yes' }, ...limits,
   });
   fixtures.push({ home, connection }); return { home, connection };
 }
-async function eventually<T>(read: () => Promise<T>, test: (value: T) => boolean): Promise<T> {
-  for (let attempt = 0; attempt < 100; attempt++) { const value = await read(); if (test(value)) return value; await new Promise((done) => setTimeout(done, 20)); }
+async function eventually<T>(read: () => Promise<T>, test: (value: T) => boolean, attempts = 100): Promise<T> {
+  for (let attempt = 0; attempt < attempts; attempt++) { const value = await read(); if (test(value)) return value; await new Promise((done) => setTimeout(done, 20)); }
   throw new Error('timed out waiting for supervisor');
 }
 
@@ -50,6 +50,15 @@ describe('managed job supervisor (real subprocess)', () => {
     const log = await readFile(join(home, 'jobs', 'managed-job', 'output.log'), 'utf8');
     expect(log).toContain('out');
     expect(log).toContain('err');
+  });
+
+  it('rolls a tiny-chunk index and continues capturing later output', async () => {
+    const script = "let count = 0; const write = () => { process.stdout.write('x'); if (++count < 12) setTimeout(write, 2); else process.stdout.write('tail'); }; write();";
+    const { home, connection } = await launch(['-e', script], 100, { maxOutputIndexEntries: 4, outputFlushMs: 0 });
+    expect((await eventually(() => connection.status(), (status) => status.state === 'exited')).state).toBe('exited');
+    const log = await readFile(join(home, 'jobs', 'managed-job', 'output.log'), 'utf8');
+    expect(log).toContain('tail');
+    expect(log.length).toBeGreaterThan(4);
   });
 
   it('rejects an unauthenticated local connection and a descriptor whose supervisor identity changed', async () => {
