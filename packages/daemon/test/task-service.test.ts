@@ -77,6 +77,46 @@ describe('TaskService', () => {
     await expect(service.list(root, { cursor: first.nextCursor! })).resolves.toMatchObject({ nodes: [{ summary: { taskId: 'display-b' } }] });
   });
 
+  it('expires omitted live claims without inferring removal or closure', async () => {
+    const registry = await store();
+    const omitted = await registry.observe(sighting({ lifetime: 'background', transcript: { sessionId: 'transcript-a' } }));
+    const returned = await registry.observe(sighting({ providerTaskId: 'task-b', executionId: 'run-b', summary: { taskId: 'display-b', kind: 'subagent', label: 'B', state: 'running' } }));
+    const other = await registry.observe(sighting({ rootSessionId: 'root-b', providerTaskId: 'task-other', executionId: 'run-other', parent: { kind: 'session', sessionId: 'root-b' } }));
+    let complete = false;
+    const service = new TaskService(registry, async () => ({ observations: [sighting({ providerTaskId: 'task-b', executionId: 'run-b', summary: { taskId: 'display-b', kind: 'subagent', label: 'B', state: 'running' } })], discoveryComplete: complete }));
+
+    await service.refresh(root);
+    const stale = registry.get(omitted.ref)!;
+    expect(stale.summary.state).toBe('running');
+    expect(stale.parent).toEqual({ kind: 'session', sessionId: root });
+    expect(stale.lifetime).toBe('background');
+    expect(stale.transcript).toEqual({ sessionId: 'transcript-a' });
+    expect(stale.observation).toBe('unknown');
+    expect(stale.control).toEqual({ canStop: false, canOpenTranscript: true, stopScope: 'unknown' });
+    expect(registry.get(returned.ref)?.observation).toBe('live');
+    expect(registry.get(returned.ref)?.control.canStop).toBe(true);
+    expect(registry.get(other.ref)?.observation).toBe('live');
+
+    const revision = stale.revision;
+    complete = true;
+    await service.refresh(root);
+    expect(registry.get(omitted.ref)?.revision).toBe(revision);
+    expect(registry.get(omitted.ref)?.summary.state).toBe('running');
+  });
+
+  it('expires live claims after a source rejection but keeps historical omissions stable', async () => {
+    const registry = await store();
+    const live = await registry.observe(sighting());
+    const historical = await registry.observe(sighting({ providerTaskId: 'historical', executionId: 'historical', observation: 'historical', control: { canStop: false, canOpenTranscript: true, stopScope: 'unknown' } }));
+    const historicalRevision = historical.revision;
+    const service = new TaskService(registry, async () => { throw new Error('source unavailable'); });
+    await expect(service.refresh(root)).rejects.toThrow('source unavailable');
+    expect(registry.get(live.ref)?.observation).toBe('unknown');
+    expect(registry.get(live.ref)?.control).toEqual({ canStop: false, canOpenTranscript: true, stopScope: 'unknown' });
+    expect(registry.get(historical.ref)?.observation).toBe('historical');
+    expect(registry.get(historical.ref)?.revision).toBe(historicalRevision);
+  });
+
   it('restores complete coverage after changed complete reconciliation, then stays stable', async () => {
     const registry = await store();
     await registry.observe(sighting({ summary: { taskId: 'display-a', kind: 'subagent', label: 'old', state: 'running' } }));

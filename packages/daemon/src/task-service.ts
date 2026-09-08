@@ -52,6 +52,9 @@ export class TaskService {
       let result: TaskDiscoveryResult;
       try { result = await this.discover(rootSessionId); }
       catch (error) {
+        // A source failure is also absence of current liveness evidence. It
+        // never infers removal or closure, but it must withdraw stop authority.
+        await this.registry.expireUnseen(rootSessionId, []);
         // A failed source never leaves future fresh reads labelled complete.
         if (this.registry.discoveryComplete(rootSessionId)) await this.registry.setDiscoveryComplete(rootSessionId, false);
         throw error;
@@ -61,6 +64,9 @@ export class TaskService {
           if (raw.rootSessionId !== rootSessionId) throw new TypeError('Task discovery returned an observation for a different root.');
           return this.reconcileEvidence(raw, result.discoveryComplete);
         });
+        // A missing row is not removal or terminal evidence. It is, however,
+        // insufficient evidence to retain a live observation or stop handle.
+        await this.registry.expireUnseen(rootSessionId, observations);
         const changed = observations.filter((observation) => !this.isNoop(observation));
         const coverage = this.registry.discoveryComplete(rootSessionId);
         // Avoid a durable false→true coverage churn for an unchanged complete scan.

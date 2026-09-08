@@ -115,6 +115,31 @@ describe('TaskRegistry', () => {
     expect(failing.list(root).nodes).toEqual([]);
   });
 
+  it('expires unseen live claims atomically without changing retained task history', async () => {
+    let fail = false;
+    const events: string[] = [];
+    const store = await registry({ persist: async (path, contents) => { if (fail) throw new Error('disk full'); await writeFile(path, contents); } });
+    store.subscribe((event) => events.push(`${event.type}:${event.ref.taskKey}`));
+    const live = await store.observe(observation({ observation: 'live', control: { canStop: true, canOpenTranscript: true, stopScope: 'task' } }));
+    const historical = await store.observe(observation({ providerTaskId: 'history', executionId: 'history', observation: 'historical', control: { canStop: false, canOpenTranscript: true, stopScope: 'unknown' } }));
+    events.length = 0;
+    fail = true;
+    await expect(store.expireUnseen(root, [])).rejects.toThrow('disk full');
+    expect(store.get(live.ref)?.observation).toBe('live');
+    expect(store.get(live.ref)?.control.canStop).toBe(true);
+    expect(events).toEqual([]);
+
+    fail = false;
+    await expect(store.expireUnseen(root, [])).resolves.toBe(true);
+    expect(store.get(live.ref)?.summary.state).toBe('running');
+    expect(store.get(live.ref)?.observation).toBe('unknown');
+    expect(store.get(live.ref)?.control).toEqual({ canStop: false, canOpenTranscript: true, stopScope: 'unknown' });
+    expect(store.get(historical.ref)?.observation).toBe('historical');
+    const revision = store.get(live.ref)!.revision;
+    await expect(store.expireUnseen(root, [])).resolves.toBe(false);
+    expect(store.get(live.ref)?.revision).toBe(revision);
+  });
+
   it('rejects corrupt or newer stores without overwriting them', async () => {
     const store = await registry();
     await writeFile(store.path, '{ bad');
