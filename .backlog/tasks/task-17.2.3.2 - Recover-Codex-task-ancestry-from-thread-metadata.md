@@ -1,9 +1,11 @@
 ---
 id: TASK-17.2.3.2
 title: Recover Codex task ancestry from thread metadata
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-08 00:41'
+updated_date: '2026-09-08 00:58'
 labels: []
 dependencies: []
 documentation:
@@ -25,3 +27,21 @@ Produce task-registry observations from provider thread metadata and explicit ag
 - [ ] #2 Unknown status or missing ancestors remain honest and retries/live-history sightings have stable qualified identity
 - [ ] #3 Pagination is bounded, missing/unsupported sources mark coverage incomplete, and legacy task projection remains unchanged
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Inspect generated thread/source types and catalog request conventions. 2. Add bounded paginated metadata discovery producing registry observations for proven descendants, explicit unresolved parentage and unknown status. 3. Test current/legacy parent evidence, forks/housekeeping exclusion, pagination/failure and identity stability; review and merge.
+<!-- SECTION:PLAN:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @codex
+created: 2026-09-08 00:58
+---
+executor: codex
+session: 01a078fb-e803-7760-88fb-34eaf37d5dce
+starting: Isolated Codex metadata adapter after Claude discovery merged.
+---
+<!-- COMMENTS:END -->
