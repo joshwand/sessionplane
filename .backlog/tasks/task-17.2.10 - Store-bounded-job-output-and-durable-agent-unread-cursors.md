@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.10
 title: Store bounded job output and durable agent unread cursors
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 19:19'
+updated_date: '2026-09-08 19:34'
 labels:
   - m3
   - detached
@@ -14,6 +14,14 @@ dependencies:
   - TASK-17.2.9
 documentation:
   - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+modified_files:
+  - packages/daemon/src/job-output-disk.ts
+  - packages/daemon/src/job-output-decode.ts
+  - packages/daemon/src/job-output-store.ts
+  - packages/daemon/test/job-output-disk.test.ts
+  - packages/daemon/test/job-output-decode.test.ts
+  - packages/daemon/test/job-output-store.test.ts
+  - packages/daemon/test/job-output-store-regressions.test.ts
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17150
@@ -27,9 +35,9 @@ Deliver job output storage, bounded cursor reads, retention and per-agent waterm
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Output reads enforce byte/line limits, generation-aware cursors, UTF-8 boundaries and explicit truncation; control/binary output is safely represented.
-- [ ] #2 Agent watermarks persist per target session and use compare-and-set; reading output for the UI never acknowledges it.
-- [ ] #3 Retention obeys per-job/global ceilings and reports removed unread ranges; tests cover cursor conflicts, restart, invalid cursors and partial writes.
+- [x] #1 Output reads enforce byte/line limits, generation-aware cursors, UTF-8 boundaries and explicit truncation; control/binary output is safely represented.
+- [x] #2 Agent watermarks persist per target session and use compare-and-set; reading output for the UI never acknowledges it.
+- [x] #3 Retention obeys per-job/global ceilings and reports removed unread ranges; tests cover cursor conflicts, restart, invalid cursors and partial writes.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -55,6 +63,8 @@ Deliver job output storage, bounded cursor reads, retention and per-agent waterm
 [01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root/output_facade. Facade verified checkpoint: global serialized store, opaque cursor paging, non-ack reads, persisted CAS readers, bounded decode, rolling/global/terminal retention. Focused disk+decoder+facade tests: 25 passed.
 
 [01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root/output_facade. Merged approved core fixes ffe461c/cccf467 preserving ancestry. Final focused verification: 32 tests passed (15 disk, 9 decoder, 8 facade); tsc emitted no output-store/disk/decode diagnostics (workspace dependency resolution remains unavailable in this worktree). Facade commit 32fe64e; merge d5a9083.
+
+[01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root. Reviewed by /root/review_output and merged preserving all implementation/test/fix ancestry as e36cbf7. Parent independently passed 45 focused tests, verified formatting AST equivalence and 11 facade tests, then integrated root build and full suite: 2240 passed/4 existing skips versus2195/4 baseline (+45, none removed). Build/test used pnpm_config_verify_deps_before_run=false to preserve existing dependencies. Initial sandbox full-suite run was blocked by loopback sockets/ps permissions; authorized unrestricted rerun passed. Independent regression checkpoint ba82b29 failed two real cases at700894b (malformed readers JSON error and expired-output empty pagination); both fixed by8a89644 and all45 passed. Core faults cover staged/journal/rename boundaries, compaction and cleanup. Store is a sole-writer component; append currently stages/copies retained log (bounded IO but write amplification). No RPC, registry projection wiring, supervision, scheduler, UI, deployment or daemon restart.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -80,3 +90,9 @@ created: 2026-09-08 18:57
 executor: codex; session: 01a08261-4f14-71c0-930b-894d560302e6; agent: /root; starting: isolated output/reader store implementation and recovery verification.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a08261-4f14-71c0-930b-894d560302e6] Completed standalone bounded output/reader storage: journaled durable log/index with unique generation and monotonic offsets; UTF-8-safe bounded escaped reads; per-session atomic CAS watermarks and explicit retention-loss ranges; per-job/global rolling budgets, terminal head/tail retention and7-day output expiry. Independent review approved; merged e36cbf7. Root build passed; full suite2240 passed/4 existing skips (+45). Append copy-write cost remains a documented performance limitation; later tasks own runtime integration.
+<!-- SECTION:FINAL_SUMMARY:END -->
