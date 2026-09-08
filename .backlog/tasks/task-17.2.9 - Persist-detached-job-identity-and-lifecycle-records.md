@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 18:33'
+updated_date: '2026-09-08 18:44'
 labels:
   - m3
   - detached
@@ -44,6 +44,12 @@ Deliver the durable vsagent-owned job registry from doc-1 sections 4, 5.2 and 14
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0822b-d77e-7d80-9165-92e6293dc31c] executor: codex; agent /root/job_registry. Design review retained events.jsonl in metadata scope rather than deferring it. job.json is canonical lifecycle authority; revision.json reserves globally unique revisions; prepare/commit audit evidence is reconciled against canonical record hash and event identity. Failed reservations leave gaps. Persisted running/control claims are not current authority after reload. Runtime process verification, outputs, RPC handlers and supervision remain later tasks.
+
+[01a0822b-d77e-7d80-9165-92e6293dc31c] Implementation checkpoint 1eed4e6 from /root/job_registry compiles and passes six focused tests, but is NOT accepted for integration. Parent source review found truncated-base64 audit fingerprint does not bind full lifecycle record; post-rename audit failure permits further queued writes; root-symlink checks occur too late; future-schema detection occurs after v1 shape validation. Requested SHA-256 full-record binding, read-only queued-write fencing, pre-I/O path checks, version-first detection and targeted regressions. Independent review remains active.
+
+[01a0822b-d77e-7d80-9165-92e6293dc31c] Agent amended its checkpoint to ac0aeeb (supersedes 1eed4e6) with SHA-256 record binding, queued-write fence after audit failure, root symlink rejection and version-first parsing; focused suite now 9/9 and daemon typecheck passed. Continued source review is not yet complete; no merge/acceptance claimed. Parent requested future fix commits preserve checkpoint ancestry rather than amend.
+
+[01a0822b-d77e-7d80-9165-92e6293dc31c] Adversarial reviewer /root/review_job_registry confirmed recovery blockers in ac0aeeb: missing reservation fence permits reuse, leaf audit symlink follows target, same-ID create can overwrite skipped corrupt record, invalid revision is inserted before validation, and loaded provenance can contradict root/session identity. Parent added concurrent-load/control-authority checks and write-size ceilings so records cannot exceed their own read limits. Agent is adding failing-first regressions and a separate fix commit; no integration yet.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
