@@ -329,6 +329,100 @@ export interface TaskTranscriptResolution {
 }
 
 // ---------------------------------------------------------------------------
+// Detached process jobs
+// ---------------------------------------------------------------------------
+
+/** A daemon-owned process job, distinct from provider-native TaskNode work. */
+export type DetachedJobKind = 'shell' | 'watcher' | 'adopted-process';
+export type DetachedJobOwnership = 'managed' | 'observed';
+export type DetachedJobState =
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'exited'
+  | 'failed'
+  | 'stopped'
+  | 'lost'
+  | 'unknown';
+
+/** Public argv metadata. Environment values never cross this boundary. */
+export interface DetachedJobCommand {
+  executable: string;
+  args: string[];
+  /** Escaped display form supplied by the daemon; clients must not execute it. */
+  display: string;
+}
+
+export interface DetachedJobProvenance {
+  createdBy: 'agent' | 'user' | 'daemon-recovery';
+  clientId?: string;
+  sessionId?: string;
+  turnId?: string;
+  /** Exact creating subagent, if known. This does not make the job a TaskNode. */
+  task?: TaskRef;
+  provider?: string;
+}
+
+export interface DetachedJobOutput {
+  /** Opaque daemon cursor: clients compare it only for equality and return it unchanged. */
+  startCursor: string;
+  endCursor: string;
+  retainedBytes: number;
+  truncatedBeforeCursor?: string;
+  /** Bytes after the target agent's durable watermark; UI reads do not acknowledge them. */
+  unreadBytes: number;
+  unreadLines?: number;
+  lastOutputAt?: string;
+}
+
+/**
+ * Periodic sampling is represented for durable forward compatibility, but is
+ * disabled until TASK-17.4 proves visible delivery and queue semantics. The
+ * detachedJobs capability alone never authorizes periodic sampling.
+ */
+export interface DetachedJobSampling {
+  mode: 'off' | 'manual' | 'periodic';
+  intervalMs?: number;
+  targetSessionId?: string;
+  /** Opaque durable target-agent watermark. */
+  sampledCursor: string;
+  lastSampledAt?: string;
+  lastSampleResult?: 'ok' | 'target-unavailable' | 'truncated' | 'error';
+}
+
+/** Public durable projection of a process job. It intentionally has no env field. */
+export interface DetachedJob {
+  jobId: string;
+  kind: DetachedJobKind;
+  ownership: DetachedJobOwnership;
+  label: string;
+  command?: DetachedJobCommand;
+  cwd?: string;
+  createdAt: string;
+  updatedAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  provenance: DetachedJobProvenance;
+  process?: { pid: number; procStart: string; verifiedAt: string };
+  state: DetachedJobState;
+  exit?: { code?: number; signal?: string; reason?: string };
+  /** Runtime contract: daemon implementations report adopted observed jobs with `canStop: false`. */
+  control: { canStop: boolean; canOpenTerminal: boolean };
+  output: DetachedJobOutput;
+  sampling: DetachedJobSampling;
+  stale?: { since: string; reason: 'daemon-disconnected' | 'process-unverified' | 'store-error' };
+}
+
+/** A bounded, decoded range of detached job output. */
+export interface DetachedJobOutputChunk {
+  stream: 'stdout' | 'stderr' | 'combined';
+  text: string;
+  start: string;
+  end: string;
+  at: string;
+}
+
+// ---------------------------------------------------------------------------
 // ChatItem: the rendering unit. The daemon reduces transcript lines / SDK
 // events into these; the webview never parses raw JSONL.
 // ---------------------------------------------------------------------------
@@ -749,6 +843,12 @@ export interface CodexAvailability {
 export interface DaemonCapabilities {
   /** Recursive task projection and `tasks.*` RPCs. */
   taskTree?: { rpcVersion: 1; storeVersion: 1 };
+  /**
+   * Detached process-job RPCs. Periodic sampling is enabled only when
+   * `periodicSampling === true`; absent or false means disabled. This flag
+   * advertises support and never starts runtime sampling by itself.
+   */
+  detachedJobs?: { rpcVersion: 1; storeVersion: 1; periodicSampling?: boolean };
 }
 
 export interface DaemonStatus {
