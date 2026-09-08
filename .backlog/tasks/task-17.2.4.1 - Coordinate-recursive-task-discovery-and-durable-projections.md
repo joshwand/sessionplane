@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 01:00'
-updated_date: '2026-09-08 01:09'
+updated_date: '2026-09-08 01:15'
 labels: []
 dependencies: []
 documentation:
@@ -33,6 +33,14 @@ Read-only task-tree service joining provider discovery to the registry. Serializ
 <!-- SECTION:PLAN:BEGIN -->
 1. Add an injectable discovery coordinator over the initialized registry, with serialized root refresh and snapshot-safe reads. 2. Preserve verified facts on partial history and suppress unchanged observations. 3. Test concurrency, incomplete sources, removal, and persistence failures; independently review and verify before integration.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[] task_service: verified isolated worktree; implementing injected provider-independent coordinator with root serialization, durable reconciliation, and read gating.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] task_service: implemented injected root-serialized coordinator, reload-safe no-op reconciliation, evidence-safe partial merging, cursor-safe reads, explicit removal, committed event subscription, and close/drain. Verified daemon task-service + registry focused suite (19 tests) and TypeScript compile.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

@@ -220,6 +220,19 @@ export class TaskRegistry {
     return node && publicNode(node);
   }
 
+  /** Resolve provider-qualified durable identity without exposing registry internals. */
+  find(rootSessionId: string, identity: ProviderTaskIdentity): TaskNode | undefined {
+    this.assertReady();
+    const node = this.findIdentity(rootSessionId, identityOf(identity));
+    return node && !node.removed ? publicNode(node) : undefined;
+  }
+
+  /** Current source-coverage truth without allocating a client pagination snapshot. */
+  discoveryComplete(rootSessionId: string): boolean {
+    this.assertReady();
+    return getCoverage(this.store.discoveryComplete, rootSessionId) ?? false;
+  }
+
   list(rootSessionId: string, options: { limit?: number; cursor?: string } = {}): { nodes: TaskNode[]; snapshotRevision: string; nextCursor?: string; discoveryComplete: boolean } {
     this.assertReady();
     if (options.limit !== undefined && (!Number.isFinite(options.limit) || !Number.isInteger(options.limit) || options.limit < 1)) throw new RangeError('Task page limit must be a positive finite integer.');
