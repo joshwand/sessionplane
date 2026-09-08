@@ -1,17 +1,24 @@
 ---
 id: TASK-17.2.8
 title: Define the detached process-job protocol contract
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:18'
-updated_date: '2026-09-08 18:25'
+updated_date: '2026-09-08 18:28'
 labels:
   - m3
   - detached
 dependencies: []
 documentation:
   - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+modified_files:
+  - packages/protocol/src/types.ts
+  - packages/protocol/src/rpc.ts
+  - packages/protocol/src/events.ts
+  - packages/protocol/test/job-protocol.types.ts
+  - packages/protocol/test/job-protocol-contract.test.ts
+  - packages/protocol/test/tsconfig.json
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17130
@@ -25,9 +32,9 @@ Add the process-job types, additive jobs.* requests/events/errors and capability
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Contract includes job identity, verified ownership, provenance including optional TaskRef, lifecycle, output cursors, reader/sampling state and capability flags.
-- [ ] #2 Approved spawn/list/get/read/ack/stop/adopt/manual delivery operations and lightweight revisioned events are represented; unsupported periodic mode stays explicitly gated.
-- [ ] #3 Type/contract fixtures cover additive compatibility and job-specific errors; public metadata contains no environment values or secrets.
+- [x] #1 Contract includes job identity, verified ownership, provenance including optional TaskRef, lifecycle, output cursors, reader/sampling state and capability flags.
+- [x] #2 Approved spawn/list/get/read/ack/stop/adopt/manual delivery operations and lightweight revisioned events are represented; unsupported periodic mode stays explicitly gated.
+- [x] #3 Type/contract fixtures cover additive compatibility and job-specific errors; public metadata contains no environment values or secrets.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -47,6 +54,8 @@ Add the process-job types, additive jobs.* requests/events/errors and capability
 [01a0822b-d77e-7d80-9165-92e6293dc31c] executor: codex; implementation agent /root/job_protocol. Verified checkpoint: all ten jobs requests, three events, domain types, optional detachedJobs/periodicSampling capability and errors -32014..-32022 added. New fixture explicitly included in compiler config; checks old/manual/periodic capability shapes, rejected public env property and task/job identity separation. Two focused Vitest files/4 tests, fixture tsc and protocol build passed against worktree sources using existing main binaries; no dependency install. Independent review in progress; parent build/full suite pending.
 
 [01a0822b-d77e-7d80-9165-92e6293dc31c] Verified implementation checkpoint committed as ea2e017. Parent review requested compiler-negative task/job identity and output-event payload checks plus an observed adoption fixture; these tighten coverage without changing the contract. Design section14 documents absent/false periodicSampling as unsupported and preserves TASK-17.4 approval gate.
+
+[01a0822b-d77e-7d80-9165-92e6293dc31c] Final verified checkpoint: implementation ea2e017 and fixture fixes 552ea76 merged with ancestry as 064120c. Independent reviewer /root/review_job_protocol found no blockers; parent reran worktree focused tests (4/4), fixture compiler and protocol build, then integrated root build and full suite. Full suite 2178 passed/4 existing skips versus baseline 2176/4: two new protocol tests, no removed tests. All ten requests/three events compiled; negative fixtures reject env fields, cross-namespace IDs and raw output invalidation payloads. Protocol declares requirements; runtime validation/redaction, job handlers and periodic enablement remain later tasks. No deployment or daemon restart.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -72,3 +81,9 @@ created: 2026-09-08 18:17
 executor: codex; session: 01a0822b-d77e-7d80-9165-92e6293dc31c; agent: /root; starting: protocol-only detached-job contract in isolated worktree, following approved doc-1.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a0822b-d77e-7d80-9165-92e6293dc31c] Defined the approved detached-process-job protocol: domain/provenance/process identity/output/sampling metadata, ten jobs RPCs, three revisioned events, nine stable errors and optional capabilities with separate periodic gate. Compiler fixtures preserve old-client shapes and reject public env fields and task/job identity mixups. Reviewed and merged as 064120c; root build passed, full suite 2178 passed/4 skipped (+2). Protocol-only: no handlers/storage or deployed behavior. Next TASK-17.2.9 remains unstarted.
+<!-- SECTION:FINAL_SUMMARY:END -->

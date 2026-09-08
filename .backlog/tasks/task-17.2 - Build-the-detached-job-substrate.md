@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-08 18:07'
+updated_date: '2026-09-08 18:28'
 labels:
   - m3
   - detached
@@ -67,6 +67,8 @@ Produced the design-only M3 detached-work specification in doc-1. It covers lane
 [01a07812-63a6-7af0-9697-6335a841bf8c] TASK-17.2.6 completed and integrated: canonical transcript/lineage routing and evidence-only permission mapping. Root build and full suite passed 2169 tests /4 existing skips; independent review found no blockers. Remaining children are TASK-17.2.7–17.2.16; parent remains In Progress. Next is evidence-gated nested Stop capability review, not enabled by this increment.
 
 [01a0822b-d77e-7d80-9165-92e6293dc31c] TASK-17.2.7 completed in merge feb59db: both current providers explicitly unsupported for recursive Stop, safety regressions and independent review complete. Root build/full suite passed 2176 tests/4 skips. Remaining work TASK-17.2.8–17.2.16; parent stays In Progress. No deployment.
+
+[01a0822b-d77e-7d80-9165-92e6293dc31c] TASK-17.2.8 protocol-only checkpoint completed in merge 064120c (ea2e017 + 552ea76). Root build/full suite passed 2178 tests/4 skips; independent review clean. No job handlers, persistence or periodic enablement. Remaining TASK-17.2.9–17.2.16; parent remains In Progress; no deployment.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
