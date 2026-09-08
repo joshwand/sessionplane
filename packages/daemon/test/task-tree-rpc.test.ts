@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
@@ -61,16 +61,19 @@ describe('task tree RPC feature gate and Claude projection', () => {
     expect(next.result.lineage.nodes).toMatchObject([{ ref: grandchild.ref }]);
     expect((await client.call('tasks.resolveTranscript', { ref: grandchild.ref, lineageCursor: 'not-a-cursor' })).error?.code).toBe(-32011);
     expect((await client.call('tasks.resolveTranscript', { ref: { rootSessionId: 'wrong-root', taskKey: grandchild.ref.taskKey } })).error?.code).toBe(-32009);
+    unlinkSync(join(dir, '.claude', 'projects', mangleProjectPath(CWD), ROOT, 'subagents', `agent-${GRANDCHILD}.jsonl`));
+    expect((await client.call('tasks.resolveTranscript', { ref: grandchild.ref })).error?.code).toBe(-32009);
     expect((await client.call('tasks.get', { ref: {} })).error?.code).toBe(-32602); expect((await client.call('tasks.get', { ref: { rootSessionId: ROOT, taskKey: 'absent' } })).error?.code).toBe(-32009); expect((await client.call('tasks.list', { rootSessionId: ROOT, cursor: 'not-a-cursor' })).error?.code).toBe(-32011); expect((await client.call('tasks.list', { rootSessionId: 'missing-root' })).error?.code).toBe(-32000); expect((await client.call('tasks.stop', { ref: child.ref })).error?.code).toBe(-32012); await client.close();
   });
   it('keeps recursive nested controls read-only even with a legacy runner attached', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vsagent-task-tree-rpc-')); dirs.push(dir); claudeFixture(dir);
     const { server, info } = await start(dir, true);
     const stopTaskCalls: string[] = [];
-    server.runnerFactory = ((events: { onStatus(status: string): void }) => ({
+    const permissionReplies: string[] = []; let runnerEvents: any;
+    server.runnerFactory = ((events: any) => ({
       kind: 'legacy', status: 'idle',
-      async start() { events.onStatus('idle'); }, send() {}, async interrupt() {}, async setPermissionMode() {},
-      respondPermission() { return false; }, async stopTask(taskId: string) { stopTaskCalls.push(taskId); return true; },
+      async start() { runnerEvents = events; events.onStatus('idle'); }, send() {}, async interrupt() {}, async setPermissionMode() {},
+      respondPermission(requestId: string) { permissionReplies.push(requestId); events.onPermissionResolved(requestId); return true; }, async stopTask(taskId: string) { stopTaskCalls.push(taskId); return true; },
       async stop() {},
     })) as never;
     const client = await connect(info.port, info.token);
@@ -81,6 +84,23 @@ describe('task tree RPC feature gate and Claude projection', () => {
     expect((await client.call('tasks.stop', { ref: child.ref })).error?.code).toBe(-32012);
     expect((await client.call('tasks.stop', { ref: grandchild.ref })).error?.code).toBe(-32012);
     expect(stopTaskCalls).toEqual([]);
+    runnerEvents.onPermissionRequest({ requestId: 'verified-request', toolName: 'Bash', input: {}, agentId: CHILD, task: { rootSessionId: 'forged', taskKey: 'forged' }, taskProvenance: 'verified' });
+    await vi.waitFor(() => expect(client.notices.some(n => n.method === 'permission.request' && n.params.request.requestId === 'verified-request')).toBe(true));
+    const verified = client.notices.find(n => n.method === 'permission.request' && n.params.request.requestId === 'verified-request')!.params.request;
+    expect(verified).toMatchObject({ sessionId: ROOT, requestId: 'verified-request', task: child.ref, taskProvenance: 'verified' });
+    await client.call('permissions.respond', { sessionId: ROOT, requestId: 'verified-request', behavior: 'allow' });
+    expect(permissionReplies).toEqual(['verified-request']);
+    await vi.waitFor(() => expect(client.notices.some(n => n.method === 'permission.resolved' && n.params.requestId === 'verified-request' && n.params.sessionId === ROOT)).toBe(true));
+    runnerEvents.onPermissionRequest({ requestId: 'unresolved-request', toolName: 'Read', input: {}, agentId: 'unknown-agent' });
+    await vi.waitFor(() => expect(client.notices.some(n => n.method === 'permission.request' && n.params.request.requestId === 'unresolved-request')).toBe(true));
+    const unresolved = client.notices.find(n => n.method === 'permission.request' && n.params.request.requestId === 'unresolved-request')!.params.request;
+    expect(unresolved).toMatchObject({ sessionId: ROOT, requestId: 'unresolved-request', taskProvenance: 'unresolved' });
+    expect(unresolved).not.toHaveProperty('task');
+    await client.call('permissions.respond', { sessionId: ROOT, requestId: 'unresolved-request', behavior: 'deny' });
+    expect(permissionReplies).toEqual(['verified-request', 'unresolved-request']);
+    const replay = await connect(info.port, info.token); await replay.call('sessions.subscribe', { sessionId: ROOT });
+    expect(replay.notices.some(n => n.method === 'permission.request' && ['verified-request', 'unresolved-request'].includes(n.params.request.requestId))).toBe(false);
+    await replay.close();
     await client.close();
   });
 });

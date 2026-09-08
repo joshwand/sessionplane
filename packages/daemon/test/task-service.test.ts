@@ -24,6 +24,26 @@ describe('TaskService', () => {
     expect(service.permissionTask(root, 'claude', 'agent-a')).toBeUndefined();
   });
 
+  it('pages child-before-parent lineage, retains removed ancestors, and rejects stale or cross-target cursors', async () => {
+    let now = 10;
+    const directory = await mkdtemp(join(tmpdir(), 'vsagent-task-lineage-'));
+    const registry = new TaskRegistry(taskRegistryPath(directory), { now: () => now, snapshotTtlMs: 5 }); await registry.load();
+    const parentIdentity = { provider: 'claude', ownerSessionId: root, providerTaskId: 'parent', executionId: null } as const;
+    const child = await registry.observe(sighting({ ...parentIdentity, providerTaskId: 'child', summary: { taskId: 'child', kind: 'subagent', label: 'Child', state: 'running' }, parent: { kind: 'task', rootSessionId: root, identity: parentIdentity }, transcript: { sessionId: root, agentId: 'child' } }));
+    const first = registry.resolveTranscript(child.ref, { limit: 1 })!;
+    expect(first.lineage.nodes).toHaveLength(1);
+    expect(first.lineage.nodes[0]!.summary.label).toBe('Unresolved ancestor');
+    const other = await registry.observe(sighting({ provider: 'claude', ownerSessionId: root, providerTaskId: 'other', executionId: null, transcript: { sessionId: root, agentId: 'other' } }));
+    expect(() => registry.resolveTranscript(other.ref, { cursor: first.lineage.nextCursor! })).toThrow(/snapshot expired/i);
+    now += 6;
+    expect(() => registry.resolveTranscript(child.ref, { cursor: first.lineage.nextCursor! })).toThrow(/snapshot expired/i);
+    const parent = await registry.observe(sighting({ ...parentIdentity, summary: { taskId: 'parent', kind: 'subagent', label: 'Parent', state: 'closed' }, parent: { kind: 'session', sessionId: root }, transcript: { sessionId: root, agentId: 'parent' } }));
+    await registry.remove(parent.ref);
+    expect(registry.resolveTranscript(child.ref)!.lineage.nodes.map((node) => node.ref)).toEqual([parent.ref, child.ref]);
+    const mismatched = await registry.observe(sighting({ provider: 'claude', ownerSessionId: root, providerTaskId: 'mismatch', executionId: null, transcript: { sessionId: root, agentId: 'different-agent' } }));
+    expect(registry.resolveTranscript(mismatched.ref)).toBeUndefined();
+  });
+
   it('coalesces same-root refreshes, serializes removal, and allows other roots to proceed', async () => {
     const registry = await store(); let calls = 0; let release!: () => void;
     const blocked = new Promise<void>((resolve) => { release = resolve; });

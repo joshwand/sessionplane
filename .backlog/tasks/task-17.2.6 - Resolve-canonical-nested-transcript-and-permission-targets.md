@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:18'
-updated_date: '2026-09-08 04:46'
+updated_date: '2026-09-08 04:51'
 labels:
   - m3
   - detached
@@ -55,6 +55,10 @@ Complete the remaining recursive-task routing foundation from doc-1 sections 2.2
 [01a07f4b-7b1c-7e13-aa66-51c41a4fe5a3; parent=01a07812-63a6-7af0-9697-6335a841bf8c; agent=/root/routing] Research: TASK-17.2.1–.5 already provide TaskRegistry/TaskService, bounded Claude and Codex discovery, TaskNode transcript IDs, and exact pending permission storage keyed by session/request. Implementing only canonical target/lineage and evidence-gated enrichment; Stop/UI/resume remain excluded.
 
 [01a07f4b-7b1c-7e13-aa66-51c41a4fe5a3; parent=01a07812-63a6-7af0-9697-6335a841bf8c; agent=/root/routing] Implemented additive tasks.resolveTranscript with opaque bounded lineage pages, strict canonical Claude/Codex targets and provider revalidation; added arrival-only cached permission task provenance that preserves exact session/request routing and strips untrusted task fields. Verified daemon typecheck; task-service 14/14; task-tree RPC 5/5 (loopback permission). No Stop/UI/resume/job changes.
+
+[01a07f4b-7b1c-7e13-aa66-51c41a4fe5a3; parent=01a07812-63a6-7af0-9697-6335a841bf8c; agent=/root/routing] Added AC-focused regressions: child-before-parent and retained ancestor lineage paging, expired/cross-target cursors, mismatched/stale provider target rejection, plus verified/unresolved permission notices preserving session/request replies and excluding resolved-request replay. Reverified daemon typecheck; task-service 15/15; task-tree RPC 5/5.
+
+[01a07f4b-7b1c-7e13-aa66-51c41a4fe5a3; parent=01a07812-63a6-7af0-9697-6335a841bf8c; agent=/root/routing] Review note: lineage page snapshots are immutable for pagination, while every tasks.resolveTranscript call intentionally revalidates its current provider target; a later page may therefore reject a stale target rather than serve an old route.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
