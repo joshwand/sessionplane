@@ -24,6 +24,15 @@ describe('JobRegistry', () => {
     expect(raw.job.revision).toBe('2'); expect(raw.job.provenance.sessionId).toBe('root');
   });
 
+  it('keeps output projection revisions outside lifecycle audit recovery', async () => {
+    const { dir, registry } = await store();
+    await registry.create(input());
+    await registry.recordOutput('job-one', { startCursor: 'start', endCursor: 'end', retainedBytes: 1, unreadBytes: 1 });
+    const restarted = new JobRegistry(dir); await restarted.load();
+    expect(restarted.get('job-one')).toMatchObject({ state: 'unknown', output: { endCursor: 'end' } });
+    await expect(restarted.recordLifecycle('job-one', { state: 'running' })).resolves.toMatchObject({ state: 'running' });
+  });
+
   it('validates exact canonical nested-task provenance, then retains it after reload without provider reads', async () => {
     const ref = { rootSessionId: 'root', taskKey: 'canonical' };
     const { dir, registry } = await store(undefined, { provenanceValidator: { hasTask: (root, task) => root === ref.rootSessionId && task.taskKey === ref.taskKey } });

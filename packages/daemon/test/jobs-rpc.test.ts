@@ -82,6 +82,9 @@ describe('detached job read-side RPC', () => {
     const outputEvent = client.notices.find((notice) => notice.method === 'job.output')!;
     expect(outputEvent.params).toMatchObject({ jobId: 'job-one', bytes: 2 });
     expect(JSON.stringify(outputEvent.params)).not.toContain('hello');
+    const afterFlushList = await client.call('jobs.list', { sessionId: 'session-a' });
+    const afterFlushGet = await client.call('jobs.get', { jobId: 'job-one' });
+    expect(afterFlushGet.result.job.output).toEqual(afterFlushList.result.jobs[0].output);
     expect((await client.call('jobs.ackOutput', { jobId: 'job-one', reader: { kind: 'agent', sessionId: 'session-a' }, through: end, expectedPrevious: initial })).error.code).toBe(-32019);
     expect((await client.call('jobs.readOutput', { jobId: 'missing' })).error.code).toBe(-32014);
     await client.close(); await first.server.close();
@@ -89,6 +92,20 @@ describe('detached job read-side RPC', () => {
     const afterRestart = await recovered.call('jobs.list', { sessionId: 'session-a' });
     expect(afterRestart.result.jobs[0]).toMatchObject({ state: 'unknown', output: { unreadBytes: 2 } });
     expect(Number(afterRestart.result.snapshotRevision)).toBeGreaterThan(Number(listed.result.snapshotRevision));
+    const recoveredAck = await recovered.call('jobs.ackOutput', { jobId: 'job-one', reader: { kind: 'agent', sessionId: 'session-a' }, through: afterRestart.result.jobs[0].output.endCursor, expectedPrevious: end });
+    expect(recoveredAck.result.job.state).toBe('unknown');
     await recovered.close();
+  });
+
+  it('projects and invalidates output for a valid job without an agent target', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir);
+    const registry = new JobRegistry(join(dir, '.vsagent')); await registry.load();
+    await registry.create({ jobId: 'untargeted', kind: 'watcher', ownership: 'managed', label: 'watch', provenance: { createdBy: 'user' }, state: 'running' });
+    const { server, info } = await start(dir, true); const client = await connect(info.port, info.token);
+    await server.appendDetachedJobOutput('untargeted', 'stderr', Buffer.from('x'));
+    await vi.waitFor(() => expect(client.notices.some((notice) => notice.method === 'job.output' && notice.params.jobId === 'untargeted')).toBe(true));
+    const job = (await client.call('jobs.get', { jobId: 'untargeted' })).result.job;
+    expect(job.output).toMatchObject({ retainedBytes: 1, unreadBytes: 1 });
+    await client.close();
   });
 });

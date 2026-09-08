@@ -516,8 +516,9 @@ export class DaemonServer {
   private jobOutput: JobOutputStore | undefined;
   /** Timed batches cap visible job invalidations at ten events per second/job. */
   private readonly pendingJobUpdates = new Set<string>();
-  private readonly pendingJobOutput = new Map<string, { start: string; end: string; bytes: number; lines?: number; at: string; target: string }>();
+  private readonly pendingJobOutput = new Map<string, { start: string; end: string; bytes: number; lines?: number; at: string; target?: string }>();
   private jobUpdateFlushScheduled = false;
+  private jobUpdateFlushTimer: ReturnType<typeof setTimeout> | undefined;
   readonly token: string;
   /** Epoch ms this server object came up; reported in daemon.status. */
   readonly startedAt = Date.now();
@@ -899,9 +900,6 @@ export class DaemonServer {
 
   private async projectedJob(job: import('@vsagent/protocol').DetachedJob, sessionId?: string) {
     const target = sessionId ?? job.sampling.targetSessionId ?? job.provenance.sessionId;
-    // Jobs without a durable agent target retain their stored generic output
-    // projection. Do not invent a reader identity merely to calculate unread.
-    if (target === undefined) return job;
     const { output } = this.requireDetachedJobs();
     const projection = await output.projection(job.jobId, target);
     return this.withOutputProjection(job, projection);
@@ -925,11 +923,12 @@ export class DaemonServer {
     if (jobId !== undefined) this.pendingJobUpdates.add(jobId);
     if (this.jobUpdateFlushScheduled) return;
     this.jobUpdateFlushScheduled = true;
-    setTimeout(() => void this.flushJobUpdates(), 100);
+    this.jobUpdateFlushTimer = setTimeout(() => void this.flushJobUpdates(), 100);
   }
 
   private async flushJobUpdates(): Promise<void> {
     this.jobUpdateFlushScheduled = false;
+    this.jobUpdateFlushTimer = undefined;
     const registry = this.jobRegistry; const outputStore = this.jobOutput;
     const ids = new Set(this.pendingJobUpdates); const outputs = new Map(this.pendingJobOutput);
     this.pendingJobUpdates.clear(); this.pendingJobOutput.clear();
@@ -972,14 +971,12 @@ export class DaemonServer {
       const existing = registry.get(jobId);
       if (existing === undefined) throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
       const target = existing.sampling.targetSessionId ?? existing.provenance.sessionId;
-      const before = target === undefined ? undefined : await output.projection(jobId, target);
+      const before = await output.projection(jobId, target);
       const end = await output.append(jobId, stream, bytes, at);
-      if (target !== undefined) {
-        const prior = before?.endCursor ?? end;
-        const pending = this.pendingJobOutput.get(jobId);
-        this.pendingJobOutput.set(jobId, { start: pending?.start ?? prior, end, bytes: (pending?.bytes ?? 0) + bytes.byteLength, at: at ?? new Date().toISOString(), target });
-        this.scheduleJobUpdated(jobId);
-      }
+      const prior = before.endCursor;
+      const pending = this.pendingJobOutput.get(jobId);
+      this.pendingJobOutput.set(jobId, { start: pending?.start ?? prior, end, bytes: (pending?.bytes ?? 0) + bytes.byteLength, at: at ?? new Date().toISOString(), ...(target === undefined ? {} : { target }) });
+      this.scheduleJobUpdated(jobId);
       return end;
     } catch (error) { this.mapJobStoreError(error); }
   }
@@ -3790,6 +3787,11 @@ export class DaemonServer {
     const taskService = this.taskService;
     this.taskService = undefined;
     if (this.deltaFlushTimer !== undefined) clearTimeout(this.deltaFlushTimer);
+    if (this.jobUpdateFlushTimer !== undefined) clearTimeout(this.jobUpdateFlushTimer);
+    this.jobUpdateFlushTimer = undefined;
+    this.jobUpdateFlushScheduled = false;
+    this.pendingJobUpdates.clear();
+    this.pendingJobOutput.clear();
     if (this.waitingRefreshTimer !== undefined) {
       clearInterval(this.waitingRefreshTimer);
       this.waitingRefreshTimer = undefined;

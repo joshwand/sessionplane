@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 21:05'
+updated_date: '2026-09-08 21:09'
 labels:
   - m3
   - detached
@@ -48,6 +48,8 @@ Wire the approved durable stores into read-side jobs.list/get/readOutput/ackOutp
 [01a082ce-c3d2-7080-951a-3fb9ebd97286; /root/rpc; 01a082cf-e083-7ed1-bfdf-045751685f2c] Plan: initialize registry/output only behind detachedJobs gate; expose list/get/readOutput/ackOutput with validation/error mapping; persist ack projection revisions and coalesce notifications; cover gate, durable read/ack/restart behavior.
 
 [01a082ce-c3d2-7080-951a-3fb9ebd97286; /root/rpc; 01a082cf-e083-7ed1-bfdf-045751685f2c] Verified checkpoint: added gated registry/output initialization and capabilities; bounded list/get/readOutput/ackOutput; canonical-reader durable projection with per-reader isolation; durable revision fence, 10Hz coalesced job.updated/job.output invalidations, no raw output diagnostics; recovered jobs remain unknown. Focused daemon typecheck and 30 tests passed (job-registry, job-output-store, jobs-rpc). Root will run final workspace suite/review.
+
+[01a082ce-c3d2-7080-951a-3fb9ebd97286; /root/rpc; 01a082cf-e083-7ed1-bfdf-045751685f2c] Review-fix checkpoint: output revisions now use validated atomic output-projection overlays rather than lifecycle job.json/audit records, so restart reconciliation remains writable; ack responses preserve recovered unknown state; no-target jobs project/invalidate output; close clears queued event timer. Added restart ack/lifecycle, no-target, and list/get projection-coherence coverage. Focused typecheck + 32 daemon tests passed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
