@@ -1,6 +1,6 @@
-import { connect } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -80,6 +80,23 @@ describe('managed job supervisor (real subprocess)', () => {
     expect(Buffer.byteLength(JSON.stringify(read))).toBeLessThan(512 * 1024);
     expect(read.chunks[0].binary).toBe(true);
     expect(read.hasMore).toBe(true);
+  });
+
+  it('rejects malformed and wrong-job authenticated success payloads', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-schema-'));
+    const identity = await processIdentity(process.pid);
+    if (!identity) throw new Error('test process identity unavailable');
+    let response: unknown = { jobId: 'wrong-job', chunks: [], start: 'x', end: 'x', hasMore: false, truncated: false, removedUnread: [] };
+    const server = createServer((socket) => socket.once('data', () => socket.end(`${JSON.stringify({ ok: true, result: response })}\n`)));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address(); if (!address || typeof address === 'string') throw new Error('no address');
+    const descriptorPath = join(home, 'supervisor.json');
+    await writeFile(descriptorPath, JSON.stringify({ version: 1, host: '127.0.0.1', port: address.port, token: 'a'.repeat(43), supervisor: identity }), { mode: 0o600 }); await chmod(descriptorPath, 0o600);
+    const connection = await JobSupervisorConnection.fromDescriptor(descriptorPath);
+    await expect(connection.readOutput({ jobId: 'managed-job' })).rejects.toMatchObject({ code: 'Unavailable' });
+    response = { jobId: 'managed-job', startCursor: 'x', endCursor: 'x' };
+    await expect(connection.projection('managed-job')).rejects.toMatchObject({ code: 'Unavailable' });
+    server.close(); await rm(home, { recursive: true, force: true });
   });
 
   it('rolls a tiny-chunk index and continues capturing later output', async () => {

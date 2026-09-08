@@ -128,11 +128,12 @@ describe('detached job read-side RPC', () => {
     const supervisor = await launchSupervisor({ jobId: 'marked-proxy', jobDirectory: join(home, 'jobs', 'marked-proxy'), executable: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: dir, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js') });
     try {
       const descriptor = JSON.parse(await (await import('node:fs/promises')).readFile(supervisor.descriptorPath, 'utf8'));
-      process.kill(descriptor.supervisor.pid, 'SIGKILL');
       await (await import('node:fs/promises')).rm(supervisor.descriptorPath);
-      const { info } = await start(dir, true); const client = await connect(info.port, info.token);
+      const { server, info } = await start(dir, true); const client = await connect(info.port, info.token);
       expect((await client.call('jobs.readOutput', { jobId: 'marked-proxy' })).error.code).toBe(-32020);
+      await expect(server.appendDetachedJobOutput('marked-proxy', 'stdout', Buffer.from('must-not-write'))).rejects.toMatchObject({ code: -32020 });
       await client.close();
+      process.kill(descriptor.supervisor.pid, 'SIGKILL');
     } catch (error) { throw error; }
   });
 
