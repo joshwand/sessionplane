@@ -50,6 +50,15 @@ describe('TaskRegistry', () => {
     expect(store.get(actualParent.ref)?.control.canStop).toBe(false);
   });
 
+  it('does not infer a running child stopped when its parent reports stopped', async () => {
+    const store = await registry();
+    const parent = await store.observe(observation({ providerTaskId: 'parent', executionId: 'parent-run', parent: { kind: 'session', sessionId: root } }));
+    const child = await store.observe(observation({ providerTaskId: 'child', executionId: 'child-run', parent: { kind: 'task', rootSessionId: root, identity: { provider: 'claude', ownerSessionId: 'owner-a', providerTaskId: 'parent', executionId: 'parent-run' } } }));
+    await store.observe(observation({ providerTaskId: 'parent', executionId: 'parent-run', summary: { taskId: 'parent', kind: 'subagent', label: 'parent', state: 'stopped' } }));
+    expect(store.get(parent.ref)?.summary.state).toBe('stopped');
+    expect(store.get(child.ref)?.summary.state).toBe('running');
+  });
+
   it('rejects cross-root and cyclic edges without changing either task lifecycle', async () => {
     const store = await registry();
     const a = await store.observe(observation({ providerTaskId: 'a', parent: { kind: 'session', sessionId: root } }));

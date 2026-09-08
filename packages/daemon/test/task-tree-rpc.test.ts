@@ -68,22 +68,36 @@ describe('task tree RPC feature gate and Claude projection', () => {
   it('keeps recursive nested controls read-only even with a legacy runner attached', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vsagent-task-tree-rpc-')); dirs.push(dir); claudeFixture(dir);
     const { server, info } = await start(dir, true);
-    const stopTaskCalls: string[] = [];
+    const stopTaskCalls: string[] = []; const interruptCalls: string[] = []; const stopCalls: string[] = [];
     const permissionReplies: string[] = []; let runnerEvents: any;
     server.runnerFactory = ((events: any) => ({
       kind: 'legacy', status: 'idle',
-      async start() { runnerEvents = events; events.onStatus('idle'); }, send() {}, async interrupt() {}, async setPermissionMode() {},
+      async start() { runnerEvents = events; events.onStatus('idle'); }, send() {}, async interrupt() { interruptCalls.push('interrupt'); }, async setPermissionMode() {},
       respondPermission(requestId: string) { permissionReplies.push(requestId); events.onPermissionResolved(requestId); return true; }, async stopTask(taskId: string) { stopTaskCalls.push(taskId); return true; },
-      async stop() {},
+      async stop() { stopCalls.push('stop'); },
     })) as never;
     const client = await connect(info.port, info.token);
     await client.call('sessions.resume', { sessionId: ROOT });
     const listed = await client.call('tasks.list', { rootSessionId: ROOT });
     const child = listed.result.nodes.find((node: any) => node.summary.taskId === CHILD);
     const grandchild = listed.result.nodes.find((node: any) => node.summary.taskId === GRANDCHILD);
+    expect(child.control).toEqual({ canStop: false, canOpenTranscript: true, stopScope: 'unknown' });
+    expect(grandchild.control).toEqual({ canStop: false, canOpenTranscript: true, stopScope: 'unknown' });
+    // The recursive projection has neither a current execution id nor a
+    // provider-owned nested stop scope. A caller cannot turn an old handle
+    // into a cancellation request merely by supplying a new expected id.
+    expect((await client.call('tasks.stop', { ref: child.ref, expectedExecutionId: 'replacement-execution' })).error?.code).toBe(-32013);
+    // A ref is root-qualified, so a task observed under another root cannot
+    // route through this root's attached runner.
+    expect((await client.call('tasks.stop', { ref: { ...child.ref, rootSessionId: 'other-owner-root' } })).error?.code).toBe(-32009);
     expect((await client.call('tasks.stop', { ref: child.ref })).error?.code).toBe(-32012);
     expect((await client.call('tasks.stop', { ref: grandchild.ref })).error?.code).toBe(-32012);
+    // A job identifier is not a TaskRef, so task stop cannot be repurposed as
+    // a detached-job control path.
+    expect((await client.call('tasks.stop', { jobId: 'detached-job' })).error?.code).toBe(-32602);
     expect(stopTaskCalls).toEqual([]);
+    expect(interruptCalls).toEqual([]);
+    expect(stopCalls).toEqual([]);
     runnerEvents.onPermissionRequest({ requestId: 'verified-request', toolName: 'Bash', input: {}, agentId: CHILD, task: { rootSessionId: 'forged', taskKey: 'forged' }, taskProvenance: 'verified' });
     await vi.waitFor(() => expect(client.notices.some(n => n.method === 'permission.request' && n.params.request.requestId === 'verified-request')).toBe(true));
     const verified = client.notices.find(n => n.method === 'permission.request' && n.params.request.requestId === 'verified-request')!.params.request;
@@ -108,9 +122,14 @@ describe('task tree RPC feature gate and Claude projection', () => {
 describe('task tree RPC Codex lifecycle', () => {
   it('uses only read/list metadata, publishes revisions, retains archives, and removes leaf/parent identities', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vsagent-task-tree-rpc-')); dirs.push(dir); const codex = codexFixture(dir); const { server, info } = await start(dir, true, { codexCatalog: codex.catalog, taskCodexRequest: codex.request, taskRefreshMs: 60_000 }); const client = await connect(info.port, info.token);
-    const first = await client.call('tasks.list', { rootSessionId: CODEX_ROOT }); const a = first.result.nodes.find((node: any) => node.summary.taskId === CODEX_A); const b = first.result.nodes.find((node: any) => node.summary.taskId === CODEX_B); expect(b.parent.ref).toEqual(a.ref); const target = await client.call('tasks.resolveTranscript', { ref: b.ref }); expect(target.result).toMatchObject({ target: { provider: 'codex', sessionId: CODEX_B, threadId: CODEX_B } }); expect(codex.calls.some(call => call.method === 'thread/read' && call.params.threadId === CODEX_B && call.params.includeTurns === false)).toBe(true); expect(codex.calls.every(call => call.method === 'thread/read' || call.method === 'thread/list')).toBe(true);
+    const first = await client.call('tasks.list', { rootSessionId: CODEX_ROOT }); const a = first.result.nodes.find((node: any) => node.summary.taskId === CODEX_A); const b = first.result.nodes.find((node: any) => node.summary.taskId === CODEX_B); expect(b.parent.ref).toEqual(a.ref); expect(a.control).toEqual({ canStop: false, canOpenTranscript: true, stopScope: 'unknown' }); expect(b.control).toEqual({ canStop: false, canOpenTranscript: true, stopScope: 'unknown' }); const target = await client.call('tasks.resolveTranscript', { ref: b.ref }); expect(target.result).toMatchObject({ target: { provider: 'codex', sessionId: CODEX_B, threadId: CODEX_B } }); expect(codex.calls.some(call => call.method === 'thread/read' && call.params.threadId === CODEX_B && call.params.includeTurns === false)).toBe(true);
     codex.setThreads([thread(CODEX_A, CODEX_ROOT, 'idle'), thread(CODEX_B, CODEX_A, 'active')]); await server.handleCodexTaskNotification('thread/statusChanged', { threadId: CODEX_A }); await vi.waitFor(() => expect(client.notices.find(n => n.method === 'tasks.updated' && n.params.node.summary.taskId === CODEX_A)).toBeTruthy()); const changed = client.notices.find(n => n.method === 'tasks.updated' && n.params.node.summary.taskId === CODEX_A)!; expect(changed.params.node.revision).toBe(changed.params.revision);
-    await server.handleCodexTaskNotification('thread/archived', { threadId: CODEX_A }); expect((await client.call('tasks.get', { ref: a.ref })).result.node.summary.taskId).toBe(CODEX_A);
+    // Parent completion and a rejected parent stop are not evidence that B
+    // stopped; B stays independently provider-reported as active.
+    expect((await client.call('tasks.stop', { ref: a.ref })).error?.code).toBe(-32012);
+    expect(codex.calls.every(call => call.method === 'thread/read' || call.method === 'thread/list')).toBe(true);
+    expect((await client.call('tasks.get', { ref: b.ref })).result.node.summary.state).toBe('running');
+    await server.handleCodexTaskNotification('thread/archived', { threadId: CODEX_A }); expect((await client.call('tasks.get', { ref: a.ref })).result.node.summary.taskId).toBe(CODEX_A); expect((await client.call('tasks.get', { ref: b.ref })).result.node.summary.state).toBe('running');
     codex.setThreads([thread(CODEX_A, CODEX_ROOT, 'idle')]); await server.handleCodexTaskNotification('thread/deleted', { threadId: CODEX_B }); await vi.waitFor(() => expect(client.notices.some(n => n.method === 'tasks.removed' && n.params.ref.taskKey === b.ref.taskKey)).toBe(true)); expect((await client.call('tasks.get', { ref: b.ref })).error?.code).toBe(-32009);
     codex.setThreads([thread(CODEX_B, CODEX_A, 'active')]); await server.handleCodexTaskNotification('thread/statusChanged', { threadId: CODEX_B }); await server.handleCodexTaskNotification('thread/deleted', { threadId: CODEX_A }); await vi.waitFor(() => expect(client.notices.some(n => n.method === 'tasks.updated' && n.params.node.ref.taskKey === a.ref.taskKey)).toBe(true)); expect((await client.call('tasks.get', { ref: a.ref })).result.node.summary.state).toBe('closed'); expect((await client.call('tasks.get', { ref: b.ref })).result.node.parent).toBeDefined(); await client.close();
   });
