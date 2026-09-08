@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:41'
-updated_date: '2026-09-08 01:03'
+updated_date: '2026-09-08 01:04'
 labels: []
 dependencies: []
 documentation:
@@ -40,6 +40,8 @@ Produce task-registry observations from provider thread metadata and explicit ag
 [] /root/codex_discovery: verified isolated worktree and began Codex metadata adapter reconnaissance.
 
 [] Added bounded read-only Codex thread metadata discovery plus fixtures for current/legacy nested ancestry, source filtering, incomplete pagination, and TaskRegistry identity stability. Verified daemon-focused Vitest and TypeScript build.
+
+[] Root review follow-up: added root metadata grouping read, cycle/root-self exclusion, missing-ancestor incomplete coverage, and deterministic duplicate metadata reconciliation. Focused tests now include these cases; Vitest and daemon tsc pass.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

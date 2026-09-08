@@ -6,7 +6,7 @@ const root = 'root';
 function thread(id: string, parent: string | null, extra: Record<string, unknown> = {}) {
   return { id, parentThreadId: parent, source: { subAgent: { thread_spawn: { parent_thread_id: parent, depth: 1 } } }, status: { type: 'notLoaded' }, name: id, ...extra };
 }
-function pages(...responses: unknown[]) { let index = 0; return async (_method: string, _params: unknown) => responses[index++] ?? { data: [] }; }
+function pages(...responses: unknown[]) { let index = 0; return async (method: string, _params: unknown) => method === 'thread/read' ? { thread: { id: root, sessionId: 'group' } } : responses[index++] ?? { data: [] }; }
 
 describe('discoverCodexTasks', () => {
   it('recovers current and legacy root → A → B → C metadata, including a late parent page', async () => {
@@ -39,6 +39,19 @@ describe('discoverCodexTasks', () => {
     expect(found.observations[1]!.parent).toMatchObject({ kind: 'task', identity: { providerTaskId: 'bad' } });
   });
 
+  it('uses the root session group only as explicit unresolved association, and rejects cycles and root records', async () => {
+    const missing = thread('missing-parent', 'not-listed', { sessionId: 'group' });
+    const a = thread('a', 'b', { sessionId: 'group' });
+    const b = thread('b', 'a', { sessionId: 'group' });
+    const returnedRoot = thread(root, root, { sessionId: 'group' });
+    const found = await discoverCodexTasks(root, pages({ data: [missing, a, b, returnedRoot] }, { data: [] }));
+    expect(found.discoveryComplete).toBe(false);
+    expect(found.observations.map(item => item.providerTaskId)).toEqual(['a', 'b', 'missing-parent']);
+    expect(found.observations.find(item => item.providerTaskId === 'missing-parent')!.parent).toMatchObject({ kind: 'task' });
+    expect(found.observations.find(item => item.providerTaskId === 'a')!.parent).toBeUndefined();
+    expect(found.observations.find(item => item.providerTaskId === 'b')!.parent).toBeUndefined();
+  });
+
   it('marks bounded, repeated, malformed, and failed pagination incomplete while preserving sightings', async () => {
     const bounded = await discoverCodexTasks(root, pages({ data: [thread('a', root)], nextCursor: 'next' }), { maxPages: 1 });
     expect(bounded).toMatchObject({ discoveryComplete: false, observations: [{ providerTaskId: 'a' }] });
@@ -51,12 +64,12 @@ describe('discoverCodexTasks', () => {
   });
 
   it('has stable provider-qualified identity when a parent appears later', async () => {
-    const first = await discoverCodexTasks(root, pages({ data: [thread('b', 'a', { sessionId: root })] }, { data: [] }));
+    const first = await discoverCodexTasks(root, pages({ data: [thread('b', 'a', { sessionId: 'group' })] }, { data: [] }));
     // TaskRegistry's strict schema is also the adapter's identity contract.
     expect(first.observations[0]).toMatchObject({ rootSessionId: root, provider: 'codex', ownerSessionId: root, providerTaskId: 'b', executionId: null });
     const registry = new TaskRegistry(taskRegistryPath('/tmp/codex-task-discovery-registry')); await registry.load();
     const before = await registry.observe(first.observations[0]!);
-    const later = await discoverCodexTasks(root, pages({ data: [thread('a', root), thread('b', 'a', { sessionId: root })] }, { data: [] }));
+    const later = await discoverCodexTasks(root, pages({ data: [thread('a', root), thread('b', 'a', { sessionId: 'group' })] }, { data: [] }));
     for (const observation of later.observations) await registry.observe(observation);
     expect(registry.get(before.ref)?.ref).toEqual(before.ref);
     expect(registry.get(before.ref)?.parentage).toBe('verified');
