@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { chmod, lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { JobOutputStore, JobOutputStoreError, type AckAgentRequest, type ReadOutputRequest } from './job-output-store.js';
 
 export interface ProcessIdentity { pid: number; procStart: string; verifiedAt: string; }
 export type SupervisorState = 'starting' | 'running' | 'stopping' | 'exited' | 'failed' | 'stopped' | 'lost';
@@ -36,9 +37,12 @@ export interface SupervisorLaunch {
 type Descriptor = { version: 1; host: '127.0.0.1'; port: number; token: string; supervisor: ProcessIdentity };
 type LaunchFile = Omit<SupervisorLaunch, 'supervisorScript'>;
 const DESCRIPTOR = 'supervisor.json';
-const MAX_MESSAGE = 64 * 1024;
+const MAX_REQUEST = 64 * 1024;
+// A 64KiB decoded read can expand as HTML/binary escaping and JSON encoding.
+// Keep the API read ceiling while bounding the authenticated wire response.
+const MAX_RESPONSE = 512 * 1024;
 
-export class JobSupervisorError extends Error { constructor(message: string, readonly code: 'Invalid' | 'Unavailable' | 'Unauthenticated' | 'IdentityMismatch') { super(message); this.name = 'JobSupervisorError'; } }
+export class JobSupervisorError extends Error { constructor(message: string, readonly code: 'Invalid' | 'Unavailable' | 'Unauthenticated' | 'IdentityMismatch' | 'CursorInvalid' | 'CursorConflict' | 'LimitExceeded' | 'Corrupt') { super(message); this.name = 'JobSupervisorError'; } }
 
 export async function launchSupervisor(input: SupervisorLaunch): Promise<JobSupervisorConnection> {
   validateLaunch(input);
@@ -75,12 +79,15 @@ export class JobSupervisorConnection {
   }
   async status(): Promise<SupervisorStatus> { return this.request('status') as Promise<SupervisorStatus>; }
   async stop(): Promise<SupervisorStatus> { return this.request('stop') as Promise<SupervisorStatus>; }
-  private request(method: 'status' | 'stop'): Promise<unknown> {
+  async readOutput(request: ReadOutputRequest) { return this.request('readOutput', request); }
+  async projection(jobId: string, sessionId?: string) { return this.request('projection', { jobId, ...(sessionId === undefined ? {} : { sessionId }) }); }
+  async ackAgent(request: AckAgentRequest) { return this.request('ackAgent', request); }
+  private request(method: 'status' | 'stop' | 'readOutput' | 'projection' | 'ackAgent', params?: unknown): Promise<any> {
     return new Promise((resolveRequest, reject) => {
       const socket = connect({ host: this.descriptor.host, port: this.descriptor.port }); let data = '';
       socket.setTimeout(2_000);
-      socket.on('connect', () => socket.write(`${JSON.stringify({ token: this.descriptor.token, method })}\n`));
-      socket.on('data', (chunk) => { data += chunk.toString('utf8'); if (data.length > MAX_MESSAGE) socket.destroy(new Error('Supervisor response too large.')); const newline = data.indexOf('\n'); if (newline < 0) return; try { const response = JSON.parse(data.slice(0, newline)); socket.end(); if (response.ok) resolveRequest(response.result); else reject(new JobSupervisorError(String(response.error ?? 'Supervisor request failed.'), response.code ?? 'Unavailable')); } catch (error) { reject(error); } });
+      socket.on('connect', () => socket.write(`${JSON.stringify({ token: this.descriptor.token, method, ...(params === undefined ? {} : { params }) })}\n`));
+      socket.on('data', (chunk) => { data += chunk.toString('utf8'); if (data.length > MAX_RESPONSE) socket.destroy(new Error('Supervisor response too large.')); const newline = data.indexOf('\n'); if (newline < 0) return; try { const response = JSON.parse(data.slice(0, newline)); socket.end(); if (response.ok) resolveRequest(response.result); else reject(new JobSupervisorError(String(response.error ?? 'Supervisor request failed.'), response.code ?? 'Unavailable')); } catch (error) { reject(error); } });
       socket.on('timeout', () => socket.destroy(new JobSupervisorError('Supervisor request timed out.', 'Unavailable')));
       socket.on('error', reject);
       socket.on('close', () => { if (!data.includes('\n')) reject(new JobSupervisorError('Supervisor closed without a response.', 'Unavailable')); });
@@ -105,12 +112,15 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
   const tokenValue = randomBytes(32).toString('base64url');
   // This is the sole writer for this job. A reconnecting daemon must ask this
   // supervisor to read output; it must never load/compact this disk concurrently.
-  const output = await import('./job-output-disk.js').then(async ({ JobOutputDisk, MAX_OUTPUT_BYTES, MAX_CHUNK_BYTES, MAX_INDEX_ENTRIES }) => ({ disk: JobOutputDisk.forJob(dirname(dirname(config.jobDirectory)), config.jobId), MAX_OUTPUT_BYTES, MAX_CHUNK_BYTES, MAX_INDEX_ENTRIES }));
-  await output.disk.load();
+  const output = new JobOutputStore(dirname(dirname(config.jobDirectory)), { jobId: config.jobId });
+  await output.load();
   let state: SupervisorState = 'starting'; let childIdentity: ProcessIdentity | undefined; let exit: SupervisorStatus['exit']; let stopping = false; let appendQueue: Promise<void> = Promise.resolve();
   const snapshot = (): SupervisorStatus => ({ state, supervisor, ...(childIdentity ? { child: childIdentity } : {}), ...(exit ? { exit } : {}) });
-  const server = createServer((socket) => serve(socket, tokenValue, async (method) => {
+  const server = createServer((socket) => serve(socket, tokenValue, async (method, params) => {
     if (method === 'status') return snapshot();
+    if (method === 'readOutput') return output.readOutput(validateOutputRead(params, config.jobId));
+    if (method === 'projection') { const p = validateProjection(params, config.jobId); return output.projection(p.jobId, p.sessionId); }
+    if (method === 'ackAgent') return output.ackAgent(validateAck(params, config.jobId));
     if (method !== 'stop') throw new JobSupervisorError('Unknown supervisor method.', 'Invalid');
     if (state === 'exited' || state === 'failed' || state === 'stopped' || state === 'lost') return snapshot();
     // This supervisor owns the ChildProcess handle. Once Node has reaped it,
@@ -130,8 +140,7 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
   const child = spawn(config.executable, config.args, { cwd: config.cwd, env: childEnv(config.environment), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let queuedBytes = 0; const highWaterBytes = 512 * 1024; const lowWaterBytes = 256 * 1024;
   const resumeIfDrained = () => { if (queuedBytes <= lowWaterBytes) { child.stdout?.resume(); child.stderr?.resume(); } };
-  const indexLimit = config.maxOutputIndexEntries ?? output.MAX_INDEX_ENTRIES;
-  const enqueue = (stream: 'stdout' | 'stderr', data: Buffer) => { appendQueue = appendQueue.then(async () => { for (let offset = 0; offset < data.length; offset += output.MAX_CHUNK_BYTES) { const part = data.subarray(offset, Math.min(data.length, offset + output.MAX_CHUNK_BYTES)); const manifest = output.disk.snapshot(); if (manifest.physicalEnd + part.length > output.MAX_OUTPUT_BYTES || manifest.entries.length >= indexLimit) { const entryStart = manifest.entries[Math.max(0, manifest.entries.length - Math.min(1024, Math.max(1, Math.floor(indexLimit / 2))))]?.logicalStart ?? manifest.logicalEnd; const keepFrom = Math.max(entryStart, manifest.logicalEnd - 1024 * 1024); await output.disk.rewriteKeepLogicalRanges([{ start: keepFrom, end: manifest.logicalEnd }]); } await output.disk.append(stream, part); } }).catch(() => { state = 'failed'; exit = { reason: 'durable output write failed' }; child.stdout?.pause(); child.stderr?.pause(); }).finally(() => { queuedBytes -= data.length; resumeIfDrained(); }); };
+  const enqueue = (stream: 'stdout' | 'stderr', data: Buffer) => { appendQueue = appendQueue.then(async () => { await output.append(config.jobId, stream, data); }).catch(() => { state = 'failed'; exit = { reason: 'durable output write failed' }; child.stdout?.pause(); child.stderr?.pause(); }).finally(() => { queuedBytes -= data.length; resumeIfDrained(); }); };
   const pending: Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> = []; let flushTimer: ReturnType<typeof setTimeout> | undefined;
   const flush = () => { if (flushTimer) { clearTimeout(flushTimer); flushTimer = undefined; } for (const batch of coalesceOutput(pending.splice(0))) enqueue(batch.stream, batch.data); };
   const write = (stream: 'stdout' | 'stderr', data: Buffer) => { queuedBytes += data.length; pending.push({ stream, data }); if (queuedBytes > highWaterBytes) { child.stdout?.pause(); child.stderr?.pause(); } if (!flushTimer) flushTimer = setTimeout(flush, config.outputFlushMs ?? 25); };
@@ -149,9 +158,12 @@ export async function runJobSupervisor(config: LaunchFile): Promise<void> {
   await atomicPrivate(join(config.jobDirectory, DESCRIPTOR), JSON.stringify({ version: 1, host: '127.0.0.1', port: address.port, token: tokenValue, supervisor } satisfies Descriptor));
 }
 
-function serve(socket: Socket, expectedToken: string, handler: (method: string) => Promise<unknown>) {
-  let input = ''; socket.on('data', async (chunk) => { input += chunk.toString('utf8'); if (input.length > MAX_MESSAGE) return socket.destroy(); const newline = input.indexOf('\n'); if (newline < 0) return; try { const request = JSON.parse(input.slice(0, newline)); if (!tokenEqual(expectedToken, request.token)) throw new JobSupervisorError('Supervisor authentication failed.', 'Unauthenticated'); const result = await handler(request.method); socket.end(`${JSON.stringify({ ok: true, result })}\n`); } catch (error) { const e = error instanceof JobSupervisorError ? error : new JobSupervisorError('Invalid supervisor request.', 'Invalid'); socket.end(`${JSON.stringify({ ok: false, error: e.message, code: e.code })}\n`); } });
+function serve(socket: Socket, expectedToken: string, handler: (method: string, params: unknown) => Promise<unknown>) {
+  let input = ''; socket.on('data', async (chunk) => { input += chunk.toString('utf8'); if (input.length > MAX_REQUEST) return socket.destroy(); const newline = input.indexOf('\n'); if (newline < 0) return; try { const request = JSON.parse(input.slice(0, newline)); if (!tokenEqual(expectedToken, request.token)) throw new JobSupervisorError('Supervisor authentication failed.', 'Unauthenticated'); const result = await handler(request.method, request.params); const response = `${JSON.stringify({ ok: true, result })}\n`; if (Buffer.byteLength(response) > MAX_RESPONSE) throw new JobSupervisorError('Supervisor response exceeds limit.', 'Invalid'); socket.end(response); } catch (error) { const e = error instanceof JobSupervisorError ? error : error instanceof JobOutputStoreError ? new JobSupervisorError('Supervisor output request failed.', error.code) : new JobSupervisorError('Invalid supervisor request.', 'Invalid'); socket.end(`${JSON.stringify({ ok: false, error: e.message, code: e.code })}\n`); } });
 }
+function validateOutputRead(value: unknown, jobId: string): ReadOutputRequest { const p = value as ReadOutputRequest; if (!p || p.jobId !== jobId || (p.after !== undefined && (typeof p.after !== 'string' || !p.after)) || (p.before !== undefined && (typeof p.before !== 'string' || !p.before)) || (p.maxBytes !== undefined && (!Number.isSafeInteger(p.maxBytes) || p.maxBytes < 1 || p.maxBytes > 64 * 1024)) || (p.maxLines !== undefined && (!Number.isSafeInteger(p.maxLines) || p.maxLines < 1 || p.maxLines > 1_000))) throw new JobSupervisorError('Invalid output read request.', 'Invalid'); return p; }
+function validateProjection(value: unknown, jobId: string) { const p = value as { jobId?: unknown; sessionId?: unknown }; if (!p || p.jobId !== jobId || (p.sessionId !== undefined && (typeof p.sessionId !== 'string' || !p.sessionId || p.sessionId.length > 512))) throw new JobSupervisorError('Invalid output projection request.', 'Invalid'); return p as { jobId: string; sessionId?: string }; }
+function validateAck(value: unknown, jobId: string): AckAgentRequest { const p = value as AckAgentRequest; if (!p || p.jobId !== jobId || typeof p.sessionId !== 'string' || !p.sessionId || p.sessionId.length > 512 || typeof p.through !== 'string' || !p.through || (p.expectedPrevious !== undefined && (typeof p.expectedPrevious !== 'string' || !p.expectedPrevious))) throw new JobSupervisorError('Invalid output acknowledgement.', 'Invalid'); return p; }
 export async function signalVerifiedGroup(identity: ProcessIdentity, signal: NodeJS.Signals, send: (groupPid: number, signal: NodeJS.Signals) => void = (groupPid, value) => process.kill(groupPid, value)): Promise<boolean> { if (!(await processMatches(identity))) return false; try { send(-identity.pid, signal); return true; } catch { return false; } }
 /** Merge only adjacent chunks: stdout/stderr ordering is durable output data. */
 export function coalesceOutput(chunks: readonly { stream: 'stdout' | 'stderr'; data: Buffer }[]): Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> { const result: Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> = []; for (const chunk of chunks) { const last = result[result.length - 1]; if (last?.stream === chunk.stream) last.data = Buffer.concat([last.data, chunk.data]); else result.push({ stream: chunk.stream, data: Buffer.from(chunk.data) }); } return result; }

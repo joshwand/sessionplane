@@ -58,6 +58,22 @@ describe('managed job supervisor (real subprocess)', () => {
     expect(log).toContain('err');
   });
 
+  it('proxies bounded reads, independent durable reader acknowledgements, and reconnect cursors', async () => {
+    const { connection } = await launch(['-e', "process.stdout.write('first\\n'); setTimeout(() => process.stdout.write('second\\n'), 40); setTimeout(() => process.exit(0), 100)"]);
+    const first = await eventually(() => connection.readOutput({ jobId: 'managed-job' }), (read) => read.chunks.some((chunk: any) => chunk.text.includes('first')));
+    const initial = first.start;
+    await eventually(() => connection.readOutput({ jobId: 'managed-job', after: initial }), (read) => read.chunks.some((chunk: any) => chunk.text.includes('second')));
+    const all = await connection.readOutput({ jobId: 'managed-job' });
+    const end = all.end;
+    const noTarget = await connection.projection('managed-job');
+    expect(noTarget.readerCursor).toBe(noTarget.startCursor);
+    await connection.ackAgent({ jobId: 'managed-job', sessionId: 'session-a', through: end, expectedPrevious: initial });
+    await expect(connection.ackAgent({ jobId: 'managed-job', sessionId: 'session-a', through: end, expectedPrevious: initial })).rejects.toMatchObject({ code: 'CursorConflict' });
+    expect((await connection.projection('managed-job', 'session-b')).unreadBytes).toBeGreaterThan(0);
+    const reconnected = await JobSupervisorConnection.fromDescriptor(connection.descriptorPath);
+    expect((await reconnected.readOutput({ jobId: 'managed-job', after: initial })).end).toBe(end);
+  });
+
   it('rolls a tiny-chunk index and continues capturing later output', async () => {
     const script = "let count = 0; const write = () => { process.stdout.write('x'); if (++count < 12) setTimeout(write, 2); else process.stdout.write('tail'); }; write();";
     const { home, connection } = await launch(['-e', script], 100, { maxOutputIndexEntries: 4, outputFlushMs: 0 });

@@ -47,6 +47,11 @@ export interface JobOutputStoreOptions {
   faults?: {
     beforeReadersRename?: () => void | Promise<void>;
   };
+  /** Limit this instance to one job.  A supervisor uses this so it never
+   * discovers or compacts another job's store. */
+  jobId?: string;
+  /** Jobs owned by a live supervisor.  A daemon must not load these disks. */
+  excludeJobIds?: ReadonlySet<string>;
 }
 export interface OutputCursorRange {
   start: string;
@@ -121,6 +126,8 @@ export class JobOutputStore {
     readonly vsagentDir: string,
     private readonly options: JobOutputStoreOptions = {},
   ) {
+    if (options.jobId !== undefined) validJob(options.jobId);
+    if (options.excludeJobIds !== undefined) this.excluded = new Set(options.excludeJobIds);
     this.maxJobBytes = limit(
       options.maxJobBytes,
       DEFAULT_JOB_OUTPUT_BYTES,
@@ -134,6 +141,7 @@ export class JobOutputStore {
       'maxGlobalBytes',
     );
   }
+  private readonly excluded = new Set<string>();
   async load() {
     return this.serial(async () => {
       if (this.loaded) return this.discoverLoaded();
@@ -518,6 +526,8 @@ export class JobOutputStore {
     }
   }
   private disk(id: string) {
+    if ((this.options.jobId !== undefined && id !== this.options.jobId) || this.excluded.has(id))
+      throw new JobOutputStoreError('Output store does not own this job.', 'Unavailable');
     let disk = this.disks.get(id);
     if (!disk) {
       disk = JobOutputDisk.forJob(this.vsagentDir, id);
@@ -545,7 +555,9 @@ export class JobOutputStore {
       try {
         validJob(id);
         const stat = await lstat(join(root, id));
-        if (stat.isDirectory() && !stat.isSymbolicLink()) ids.push(id);
+        if (stat.isDirectory() && !stat.isSymbolicLink()
+          && (this.options.jobId === undefined || id === this.options.jobId)
+          && !this.excluded.has(id)) ids.push(id);
       } catch {
         /* untrusted entries are not jobs */
       }
