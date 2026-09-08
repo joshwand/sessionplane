@@ -50,7 +50,7 @@ For built-ins, prefill endpoint and agent support. Put less common fields under
 present an editable field that the resolver would ignore.
 
 Custom profiles have display name, supported agents, base URL, credential environment
-variable, primary model, and optional subagent model. Generate a stable profile ID
+variable, primary model, and a subagent model defaulting to **Same as primary**. Generate a stable profile ID
 from the name on creation, validate uniqueness, and keep it stable when the display
 name changes. Advanced shows per-agent endpoint overrides, the Claude credential
 variable choice, and a model catalog table (provider model ID, canonical model ID,
@@ -187,6 +187,252 @@ resolution and launch behavior remain governed by TASK-44.
 The implementation must decide and test the host surface needed for dirty-close
 protection. Keep settings messages separate from per-session chat state. Reuse
 existing profile and environment resolvers so displayed and launched values agree.
+
+## Data model
+
+The persisted configuration below describes the existing format. Panel snapshots,
+drafts, and commands are proposed extension/webview contracts, not new daemon RPCs.
+Types are illustrative; implementation should import existing protocol types for
+agents, permission modes, catalog entries, and resolved profiles.
+
+### Persisted configuration
+
+Each supported VS Code target stores only its own overrides. Absence means inherit;
+an explicit empty string has the meaning of its setting (CLI login for primary
+profile, provider default for default model, a real empty value for plain env).
+
+```ts
+type Agent = 'claude' | 'codex';
+type ProfileId = string;
+type SecretReference = string; // name only, never credential bytes
+type EnvironmentMap = Record<string, string>;
+
+interface ModelCatalogEntry {
+  id: string;          // endpoint-specific model ID
+  canonical: string;   // cross-provider identity used for fallback matching
+  displayName?: string;
+}
+
+// Partial for built-in overrides and inherited custom-profile definitions.
+// The effective custom profile must satisfy all required ProviderProfile fields.
+interface StoredProfileFields {
+  displayName?: string;
+  baseUrl?: string;
+  harnessBaseUrl?: Partial<Record<Agent, string>>;
+  harnesses?: Agent[];
+  credentialEnvVar?: string;
+  anthropicCredentialVar?: 'ANTHROPIC_API_KEY' | 'ANTHROPIC_AUTH_TOKEN';
+  catalog?: ModelCatalogEntry[];
+  primaryModel?: string;
+  subagentModel?: string;
+  env?: EnvironmentMap;
+  envSecrets?: Record<string, SecretReference>;
+}
+
+// Actual keys in settings.json, not a new enclosing JSON object.
+interface StoredSettings {
+  'vsagent.providerProfiles'?: Record<ProfileId, StoredProfileFields>;
+  'vsagent.env'?: EnvironmentMap;
+  'vsagent.envSecrets'?: Record<string, SecretReference>;
+  'vsagent.claude.primaryProfile'?: ProfileId | '';
+  'vsagent.codex.primaryProfile'?: ProfileId | '';
+  'vsagent.claude.fallbackProfiles'?: ProfileId[];
+  'vsagent.codex.fallbackProfiles'?: ProfileId[];
+  'vsagent.claude.defaultModel'?: string;
+  'vsagent.codex.defaultModel'?: string;
+  'vsagent.defaultPermissionMode'?: PermissionMode; // existing protocol enum
+}
+```
+
+The profile ID is the map key; it is not duplicated in the stored definition.
+Built-in identity comes from the preset catalog. Renaming a display name does not
+change identity or credential lookup. The host retains the raw configuration object
+including unknown fields; these types describe editable fields, not permission to
+rewrite the whole object from a typed subset.
+
+Resolved `ProviderProfile` requires `id`, `displayName`, `baseUrl`, nonempty `harnesses`,
+`credentialEnvVar`, nonempty `catalog`, `primaryModel`, and `subagentModel`.
+Both selected model IDs must exist in the catalog; model IDs and canonical IDs are
+unique within it. The custom form supplies an explicit subagent ID when the user
+chooses Same as primary. That is a saved value, not a new persistent linkage: the
+form must make a later primary-model change's effect on subagent selection explicit.
+For a manually entered model, propose its ID as the canonical ID and expose it for
+editing; do not infer equivalence with differently named models on other providers.
+
+Configuration resolution uses VS Code's object inheritance, followed by the existing
+preset override/catalog merge and profile validation. Arrays are not merged by the
+panel. Saving a field edits its target-layer path, never copies the entire effective
+profile into that scope. Profile removal at a higher scope may expose a lower-scope
+profile; Reset/Delete must preview that result.
+
+### Secret storage and identity
+
+| Kind | Settings value | Existing SecretStorage key | Stored bytes |
+| --- | --- | --- | --- |
+| Provider API key | Profile ID identifies the credential | `profileId` | Trimmed, nonempty API key |
+| Environment secret | `envSecrets[variable] = reference` | `vsagent.environment.` + reference | Exact value, nonempty, no NUL |
+
+New environment references are opaque host-generated UUID-based names. Allocate a
+fresh name for each new mapping or replacement, so two scopes/profiles do not share
+a key accidentally. The settings path supplies scope/owner identity; no separate
+reference registry or embedded filesystem path is necessary. Accept existing human
+reference names without rewriting them on read. Retain an existing reference when
+the mapping is unchanged. Unlinking removes only the selected configuration entry.
+
+Provider credentials remain shared by profile ID under the existing contract.
+Generated custom IDs must avoid both existing profile IDs and the reserved
+`vsagent.environment.` key prefix. Existing IDs that collide with the environment
+secret namespace require a visible diagnostic and an explicit repair path rather
+than automatic credential overwriting.
+
+The host may resolve secret bytes only for a write/compensation or launch operation;
+ordinary panel snapshots expose status only. No hashes of secret values are used
+as browser-visible versions. Actual launch overlays remain ephemeral and never
+become settings snapshots or saved session configuration.
+
+### Scope and display state
+
+```ts
+type EditTarget =
+  | { kind: 'user' }
+  | { kind: 'workspace'; workspaceId: string }
+  | { kind: 'folder'; workspaceId: string; folderUri: string };
+
+type Origin = EditTarget | { kind: 'default' } | { kind: 'preset'; profileId: string };
+type LocalValue<T> = { present: false } | { present: true; value: T };
+
+interface FieldView<T> {
+  local: LocalValue<T>;
+  effective: T;
+  origin: Origin;
+  editable: boolean;
+  explanation?: string; // e.g. permission clamp or model precedence
+}
+
+type CredentialView =
+  | { state: 'stored'; shared: boolean }
+  | { state: 'environment'; variable: string; availability: 'verified' | 'unknown' }
+  | { state: 'missing' };
+
+type EnvironmentValueView =
+  | { kind: 'plain'; value: string }
+  | { kind: 'secret'; state: 'stored' | 'missing' };
+
+interface EnvironmentRowView {
+  rowId: string; // opaque host handle, resolves owner/path on the host
+  variable: string;
+  value: FieldView<EnvironmentValueView>;
+  shadowedPlainEntry: boolean;
+  overriddenByProfile: boolean;
+}
+
+type FormTarget =
+  | { section: 'provider'; scope: EditTarget; profileId: ProfileId }
+  | { section: 'environment'; scope: EditTarget; profileId?: ProfileId }
+  | { section: 'defaults'; scope: EditTarget };
+```
+
+Snapshots contain a form target, an opaque revision, field views, environment rows,
+credential status, and structured diagnostics. Profile fields retain provenance
+individually; merged maps need per-entry provenance. A profile has no single origin
+that can honestly describe all its fields. Also include a read-only effective launch
+preview (agent, profile/CLI login, model, permission mode, and safe warnings) produced
+by the existing resolvers. Never put resolved secret environment values in it.
+
+`workspaceId` and folder URI are host-issued identities, validated against the open
+window at every operation. User scope maps to the current VS Code user configuration
+target. A profile form rejects folder targets. The host retains both the selected
+target-layer baseline and relevant inherited configuration for conflict detection.
+
+### Drafts and save contract
+
+```ts
+type FieldEdit<T> =
+  | { action: 'keep' }
+  | { action: 'set'; value: T }
+  | { action: 'reset' }; // delete selected override, then inherit
+
+type SecretEdit =
+  | { action: 'keep' }
+  | { action: 'replace'; value: string } // submission only; transient
+  | { action: 'remove' };
+
+type EnvironmentEdit =
+  | { action: 'setPlain'; variable: string; value: string }
+  | { action: 'setSecret'; variable: string; secret: SecretEdit }
+  | { action: 'reset'; variable: string };
+
+interface SaveEnvelope<TChanges> {
+  requestId: string;
+  form: FormTarget;
+  expectedRevision: string;
+  changes: TChanges;
+}
+
+type SaveResult =
+  | { requestId: string; status: 'saved'; revision: string }
+  | { requestId: string; status: 'conflict'; message: string }
+  | { requestId: string; status: 'invalid'; errors: FieldError[] }
+  | { requestId: string; status: 'failed'; message: string;
+      recovery: 'unchanged' | 'partial'; refreshRequired: boolean };
+
+interface FieldError {
+  fieldId: string;
+  code: string;
+  message: string; // host-authored; never echoes submitted secret values
+}
+```
+
+Provider changes use a typed field-edit map over supported `StoredProfileFields`,
+plus `SecretEdit` for the API key and environment operations. Defaults use typed
+field edits for the existing default keys. Raw arbitrary settings paths and arbitrary
+SecretStorage keys are never accepted from the webview. Create/delete/reset-profile
+are explicit operations with the same revision check; a profile creation and its
+optional default selection are one logical save with the same failure handling.
+
+Environment operations target one variable within the declared owner and scope.
+`setSecret/keep` preserves an existing reference and is invalid without one;
+`setSecret/replace` allocates a new reference. `setSecret/remove` unlinks the selected
+secret mapping; `reset` removes both local plain and secret entries, revealing any
+inheritance. Set-plain and set-secret remove the opposite local representation on
+successful save. Renaming a variable is a paired remove/add in one logical save;
+the host can retain its old secret reference without exposing the value.
+
+Draft state consists of baseline revision, typed changes, dirty field IDs, errors,
+and save status. Draft secrets stay only in transient input/submission memory; do
+not use webview persistence, localStorage, workspace state, or restoration backups
+for them. A failed save may require re-entry of a secret after the input is cleared.
+Other draft fields can remain for retry. Discard reloads the host snapshot.
+
+Host-to-panel messages are snapshot, invalidation, and save-result; panel-to-host
+messages are load and typed mutations with request IDs. A revision is an opaque
+host token for the form's relevant configuration and credential event generation.
+Before writing, reread the target and relevant inherited layers; stale revisions
+return conflict. Credential changes invalidate status even when presence remains
+unchanged. Serialize this host's saves and check external changes, but do not claim
+cross-process atomicity: VS Code configuration and SecretStorage provide no shared
+transaction. Recovery must follow the partial-save rules above and refresh actual
+state rather than overwriting a concurrent edit during compensation.
+
+### Example stored representation
+
+After entering a plain region and a secret token, only this appears in settings:
+
+```json
+{
+  "vsagent.env": { "REGION": "us-east-1" },
+  "vsagent.envSecrets": { "GITHUB_TOKEN": "managed-<uuid>" },
+  "vsagent.claude.primaryProfile": "openrouter"
+}
+```
+
+The token lives under `vsagent.environment.managed-<uuid>` in SecretStorage. An
+OpenRouter API key, if supplied, lives separately under `openrouter`. These keys
+illustrate host persistence; the user only sees variable names and credential state.
+
+Source anchors for implementation: `packages/protocol/src/providers.ts`,
+`packages/extension/src/profile-preferences.ts`, `environment-settings.ts`,
+`profile-secrets.ts`, `preferences.ts`, and the extension configuration schema.
 
 ## Deferred
 
