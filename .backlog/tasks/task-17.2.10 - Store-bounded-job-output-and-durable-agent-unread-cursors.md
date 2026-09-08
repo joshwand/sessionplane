@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 19:05'
+updated_date: '2026-09-08 19:19'
 labels:
   - m3
   - detached
@@ -49,6 +49,10 @@ Deliver job output storage, bounded cursor reads, retention and per-agent waterm
 [; agent=/root/output_store] Blocked checkpoint: discarded untested initial output-store draft after review found unbounded reads, hard-coded generation, invalid head/tail gap handling, incomplete transaction recovery, and byte/render limit violations. No code commit. Detailed untracked handoff: /private/tmp/TASK-17.2.10-output-store-handoff.md. A successor needs a new transaction/index design before implementation.
 
 [01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root. Continuing after rejected draft in smaller verified briefs: output_core owns disk transaction/index, output_decode owns pure rendering in separate worktree, then facade/retention. No task scope expansion; all original criteria remain required.
+
+[01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root/output_facade. Facade increment started in /private/tmp/vsagent-task-17-2-10 at core 3106198 + decoder 45719a4; owns job-output-store.ts and its tests only.
+
+[01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root/output_facade. Facade verified checkpoint: global serialized store, opaque cursor paging, non-ack reads, persisted CAS readers, bounded decode, rolling/global/terminal retention. Focused disk+decoder+facade tests: 25 passed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
