@@ -946,7 +946,8 @@ export class DaemonServer {
       this.jobRegistry = registry;
       this.jobOutput = output;
     } catch (error) {
-      this.managedJobs?.dispose();
+      await this.managedJobs?.dispose();
+      this.managedJobs = undefined;
       // Do not expose a capability or turn an unavailable store into an empty
       // list.  The generic daemon diagnostic intentionally excludes paths,
       // command data, output, and environment values.
@@ -977,7 +978,9 @@ export class DaemonServer {
       // Metadata remains useful after a supervisor output endpoint drops. The
       // managed projection has already withdrawn control authority; an
       // explicit jobs.readOutput still fails closed through its own route.
-      if ((error instanceof RpcError && error.code === RpcErrorCodes.JobOutputUnavailable) || error instanceof JobSupervisorError) return job;
+      if ((error instanceof RpcError && error.code === RpcErrorCodes.JobOutputUnavailable)
+        || error instanceof JobSupervisorError || this.supervisorOwnedOutput.has(job.jobId))
+        return { ...job, control: { canStop: false, canOpenTerminal: false }, stale: { since: job.updatedAt, reason: 'store-error' } };
       throw error;
     }
   }
