@@ -60,6 +60,110 @@ describe('JobRegistry', () => {
     expect((await readFile(join(dir, 'jobs', 'job-one', 'events.jsonl'), 'utf8')).match(/"type":"commit"/g)).toHaveLength(1);
   });
 
+  it('makes the registry read-only for a conflicting historical audit tuple, even when the latest record matches', async () => {
+    const { dir, registry } = await store();
+    await registry.create(input());
+    await registry.recordLifecycle('job-one', { state: 'running' });
+
+    const auditPath = join(dir, 'jobs', 'job-one', 'events.jsonl');
+    const [first] = (await readFile(auditPath, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    await writeFile(auditPath, `\n${JSON.stringify({ ...first, state: 'failed' })}`, { flag: 'a' });
+
+    const restarted = new JobRegistry(dir);
+    await restarted.load();
+
+    expect(restarted.get('job-one')).toMatchObject({ state: 'unknown' });
+    await expect(restarted.create(input({ jobId: 'job-two' })))
+      .rejects.toMatchObject({ code: 'JobRegistryInvalid' });
+  });
+
+  it('rejects an audit with room for prepare but not commit before changing job metadata', async () => {
+    const { dir, registry } = await store();
+    await registry.create(input());
+
+    const auditPath = join(dir, 'jobs', 'job-one', 'events.jsonl');
+    const beforeAudit = await readFile(auditPath, 'utf8');
+    const beforeRecord = await readFile(jobRecordPath(dir, 'job-one'), 'utf8');
+    const [first] = beforeAudit.trim().split('\n').map((line) => JSON.parse(line));
+    const nextPrepareBytes = Buffer.byteLength(`\n${JSON.stringify({
+      ...first,
+      eventId: 'job-one:2',
+      revision: '2',
+      state: 'running',
+    })}`);
+    await writeFile(auditPath, `${beforeAudit}${'\n'.repeat(1_048_576 - Buffer.byteLength(beforeAudit) - nextPrepareBytes)}`);
+
+    await expect(registry.recordLifecycle('job-one', { state: 'running' }))
+      .rejects.toMatchObject({ code: 'JobRegistryInvalid' });
+    expect(await readFile(jobRecordPath(dir, 'job-one'), 'utf8')).toBe(beforeRecord);
+
+    const restarted = new JobRegistry(dir);
+    await restarted.load();
+    expect(restarted.get('job-one')).toMatchObject({ state: 'unknown' });
+  });
+
+  it('keeps post-rename metadata readable when recovery cannot append its missing commit, then rejects writes', async () => {
+    const dir = await home();
+    let appends = 0;
+    const interrupted = new JobRegistry(dir, {
+      appendAudit: async (path, line) => {
+        appends++;
+        if (appends === 2) throw new Error('interrupted audit');
+        await writeFile(path, line, { flag: 'a' });
+      },
+    });
+    await interrupted.load();
+    await interrupted.create(input());
+
+    const recovering = new JobRegistry(dir, {
+      appendAudit: async () => { throw new Error('audit still unavailable'); },
+    });
+    await recovering.load();
+
+    expect(recovering.get('job-one')).toMatchObject({ state: 'unknown' });
+    await expect(recovering.create(input({ jobId: 'job-two' })))
+      .rejects.toMatchObject({ code: 'JobRegistryInvalid' });
+  });
+
+  it('retains a genuine orphan prepare without a job record and does not reuse its revision', async () => {
+    const dir = await home();
+    const orphanPath = join(dir, 'jobs', 'orphan-one', 'events.jsonl');
+    await mkdir(join(dir, 'jobs', 'orphan-one'), { recursive: true });
+    await writeFile(join(dir, 'jobs', 'revision.json'), JSON.stringify({ version: 1, nextRevision: 2 }));
+    await writeFile(orphanPath, `${JSON.stringify({
+      version: 1,
+      type: 'prepare',
+      eventId: 'orphan-one:1',
+      revision: '1',
+      jobId: 'orphan-one',
+      recordHash: 'a'.repeat(64),
+      state: 'starting',
+      at: '2026-01-01T00:00:00.000Z',
+    })}\n`);
+
+    const registry = new JobRegistry(dir);
+    await registry.load();
+
+    expect(registry.list().jobs).toEqual([]);
+    expect(registry.diagnostics).toContain('Ignored orphan audit preparation for orphan-one; its revision remains consumed.');
+    await registry.create(input());
+    expect(JSON.parse(await readFile(jobRecordPath(dir, 'job-one'), 'utf8')).job.revision).toBe('2');
+  });
+
+  it('does not expose reads or accept writes while load is still in progress', async () => {
+    const dir = await home();
+    const registry = new JobRegistry(dir);
+    const loading = registry.load();
+
+    expect(() => registry.list()).toThrow(JobRegistryError);
+    await expect(registry.create(input())).rejects.toMatchObject({ code: 'JobRegistryNotLoaded' });
+    await loading;
+    await expect(registry.create(input())).resolves.toMatchObject({ jobId: 'job-one' });
+  });
+
   it('retains an orphan prepare and a torn final audit tail without allowing writes', async () => {
     const { dir, registry } = await store();
     await registry.create(input()); const audit = join(dir, 'jobs', 'job-one', 'events.jsonl');

@@ -209,12 +209,28 @@ export class JobRegistry {
     if (this.unavailable) throw new JobRegistryError('Detached job audit is unreadable; recovery is required.', 'JobRegistryInvalid');
     for (const [id, events] of audit) {
       const groups = new Map<string, z.infer<typeof auditSchema>[]>();
-      for (const event of events) groups.set(event.eventId, [...(groups.get(event.eventId) ?? []), event]);
+      for (const event of events) {
+        groups.set(event.eventId, [...(groups.get(event.eventId) ?? []), event]);
+      }
       for (const [eventId, group] of groups) {
         const first = group[0]!;
-        if (group.some((event) => event.revision !== first.revision || event.jobId !== first.jobId || event.recordHash !== first.recordHash || event.state !== first.state || event.at !== first.at || (event.type === 'prepare' && group.filter((item) => item.type === 'prepare').length > 1) || (event.type === 'commit' && group.filter((item) => item.type === 'commit').length > 1))) { this.writeBlocked = true; this.note(`Conflicting audit entries for ${id}/${eventId}; registry is read-only.`); }
+        const conflict = group.some((event) => (
+          event.revision !== first.revision
+          || event.jobId !== first.jobId
+          || event.recordHash !== first.recordHash
+          || event.state !== first.state
+          || event.at !== first.at
+          || (event.type === 'prepare' && group.filter((item) => item.type === 'prepare').length > 1)
+          || (event.type === 'commit' && group.filter((item) => item.type === 'commit').length > 1)
+        ));
+        if (conflict) {
+          this.writeBlocked = true;
+          this.note(`Conflicting audit entries for ${id}/${eventId}; registry is read-only.`);
+        }
       }
-      if (!this.jobs.has(id) && events.some((event) => event.type === 'prepare')) this.note(`Ignored orphan audit preparation for ${id}; its revision remains consumed.`);
+      if (!this.jobs.has(id) && events.some((event) => event.type === 'prepare')) {
+        this.note(`Ignored orphan audit preparation for ${id}; its revision remains consumed.`);
+      }
     }
     for (const [id, stored] of this.jobs) {
       const event = auditEntry(stored);
@@ -224,8 +240,16 @@ export class JobRegistry {
       }
       if (matching.some((item) => item.type === 'commit')) continue;
       if (matching.some((item) => item.type === 'prepare')) {
-        if (this.writeBlocked) { this.note(`Audit commit for ${id} remains pending recovery.`); continue; }
-        try { await this.appendAudit({ ...event, type: 'commit' }); } catch { this.writeBlocked = true; this.note(`Audit recovery append for ${id} failed; registry is read-only.`); }
+        if (this.writeBlocked) {
+          this.note(`Audit commit for ${id} remains pending recovery.`);
+          continue;
+        }
+        try {
+          await this.appendAudit({ ...event, type: 'commit' });
+        } catch {
+          this.writeBlocked = true;
+          this.note(`Audit recovery append for ${id} failed; registry is read-only.`);
+        }
       } else {
         this.writeBlocked = true; this.note(`Job ${id} has no matching audit preparation; registry is read-only.`);
       }
