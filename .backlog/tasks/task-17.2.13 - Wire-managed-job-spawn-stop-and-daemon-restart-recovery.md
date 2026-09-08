@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 21:20'
+updated_date: '2026-09-08 21:38'
 labels:
   - m3
   - detached
@@ -43,6 +43,8 @@ Integrate managed supervisors with jobs.spawn/stop and daemon lifecycle under do
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a082ce-c3d2-7080-951a-3fb9ebd97286] executor codex; agent /root. Split existing integration scope into TASK-17.2.13.1 supervisor-owned output access and TASK-17.2.13.2 lifecycle RPC/recovery/retirement. Review of .12 established that daemon JobOutputStore must not load/compact live supervisor-owned output; this requires its own verified checkpoint before spawn integration. Scope and parent acceptance unchanged.
+
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Verified session checkpoint: .11, .12 and .13.1 are Done and merged; full workspace build/tests passed 2260 with four existing skips. Stopping this session at the completed .13.1 boundary for context preservation. Parent remains In Progress because .13.2 public spawn/stop/startup reconciliation/retirement is not started. No uncommitted implementation or active worktree will remain. Continue with .13.2, then .14/.15 and .16; no further permission required by the original user instruction, subject to explicit existing acceptance gates.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
