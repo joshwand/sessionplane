@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:01'
-updated_date: '2026-09-02 03:36'
+updated_date: '2026-09-08 02:58'
 labels: []
 dependencies:
   - TASK-31.3
@@ -19,19 +19,19 @@ ordinal: 62000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-A session takes its provider profile only from vsagent.claude.primaryProfile / vsagent.codex.primaryProfile, read at creation in packages/extension/src/extension.ts:607. Running one session on OpenRouter and the next on the Anthropic API means editing settings between them.
+Implemented on main: one agent/profile picker shared by normal, other-workspace, and sidebar project session creation. Selection is per-session and does not update settings. TASK-53 makes CLI authentication the initial default; TASK-44 resolves cwd before the picker and recognizes scoped environment credentials.
 
-Fold the profile choice into the agent quick-pick that createSession already shows. pickAgentProvider (extension.ts:947) offers two hardcoded items today; it becomes a single pick over agent and profile, with separator rows per agent so each item stays one line, the settings-configured profile first and marked as the default so the flow stays one keystroke for anyone who does not care, and a row for running on the CLI existing auth. The choice applies to that session only and does not write back to settings.
+Remaining: AC3 requires the model on every selectable row, but the CLI-auth row currently shows only its authentication description. AC6 still needs an integration test proving the actual creation path records the explicitly picked profile, then re-resolves it after restart. Existing tests cover profile-id storage/re-resolution primitives, not the complete createSession closure.
 
-Design and rationale: _memory/knowledgeBase/designs/session-profile-selection.md (creation section). Downstream wiring already exists - createSession sets params.profile, params.profileSecret, params.model and records the mapping through sessionProfiles.set - so the change is where those values come from.
+Historical design and implementation notes below are retained; the configured-profile-first requirement is superseded by TASK-53.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 The agent quick-pick at session creation lists each profile that serves that agent, plus a row for the CLI existing auth
-- [x] #2 The profile configured in settings sorts first for its agent and is marked as the default, so accepting the pick unchanged reproduces current behaviour
-- [x] #3 Each row shows the model the choice would run on
-- [x] #4 Selecting a profile with no stored key and no ambient env var prompts for the key and stores it in SecretStorage before the session starts; cancelling returns to the pick rather than starting a doomed session
+- [x] #2 CLI authentication is the initial selectable default for each agent; configured profiles remain explicit choices (TASK-53 supersedes the original configured-profile-first default).
+- [ ] #3 Each row shows the model the choice would run on
+- [x] #4 Selecting a profile without a stored or usable ambient/configured environment credential prompts for an API key and stores it in SecretStorage; cancelling returns to the pick. Scoped env/envSecrets credentials avoid a redundant prompt (TASK-44).
 - [x] #5 The picked profile applies to that session only and nothing is written to settings.json
 - [ ] #6 The session records the picked profile so a restart re-resolves the same one
 - [x] #7 vsagent.newSessionInProject gets the same pick
@@ -67,6 +67,8 @@ Left AC checkboxes and task status untouched per instructions, for review.
 [5f0c0403-87b4-4294-82f2-a75901c026b3] AC5 checked. packages/extension/test/profile-pick-settings-write.test.ts drives pickAgentAndProfile and resolvePickedProfile for both an explicit non-default pick and the default row, asserting the vscode stub records no configuration update. The negative assertion was proven to bite: temporarily adding a getConfiguration().update() call inside resolvePickedProfile made it fail, and the src diff is empty again afterwards. Verified independently: git diff main..test-31.5-ac5-ac6 touches only test files, extension suite 303 passed, up from 299 by exactly the 4 added tests.
 
 AC6 still NOT checked. packages/extension/test/session-profiles-restart.test.ts proves the second half of the criterion - a recorded id round-trips through a persisting store into a fresh SessionProfiles instance and re-resolves to the same definition, with the missing-id case covered - but not the first half, that createSession records the PICKED profile rather than the settings primary. That single line is the thing the original defect was about, and it remains covered only by the adversarial reviewer hand-trace. It cannot be tested without exporting a seam from the activate() closure, which was deliberately out of scope for a test-only brief.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c /root; executor: codex] Reconciled with TASK-53/TASK-44: AC2 now reflects the requested CLI-first default; AC4 includes configured environment credentials. Reopened AC3 because the CLI-auth row has no model display; AC6 remains unchecked because the creation closure is not exercised by the store-primitive tests. Retained In Progress and existing assignee; this is a metadata audit, not an implementation claim. Fresh direct Vitest run: agent-profile-picker 12 + session-profiles-restart 2 = 14 passing. The pnpm wrapper attempted dependency reinstall and aborted for no TTY; direct existing Vitest binary ran successfully without reinstalling dependencies.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

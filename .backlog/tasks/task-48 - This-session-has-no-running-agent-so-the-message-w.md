@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-03 13:56'
-updated_date: '2026-09-06 19:22'
+updated_date: '2026-09-08 02:57'
 labels: []
 dependencies: []
 type: bug
@@ -17,7 +17,9 @@ ordinal: 8000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-this error should not come; retry should be automatic
+Implemented and merged: when sessions.send returns NotAttached, clear the stale resumed marker, resume, and retry the same text/attachments once automatically. Preserve attached-token feedback on success.
+
+The retry is deliberately bounded and only applies to a known-unsent message. Resume refusal for an external live driver, repeated NotAttached, and other failures still surface an error. This is not general quota/backoff handling (TASK-32) or the separate runner lifecycle controls (TASK-46).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Implementation Plan
@@ -38,6 +40,8 @@ this error should not come; retry should be automatic
 [01a07812-63a6-7af0-9697-6335a841bf8c; /root/task48] Follow-up after parent integration: updated attachment regression for each turn's bounded NotAttached retry (eight calls across two persistent failures) and added attachedTokens coverage for a successful retry. Verified `pnpm build`; all 23 extension test files passed after the build generated webview assets.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c /root] Reviewed and merged with ancestry preserved. Parent independently ran targeted regressions, pnpm build, and pnpm -r test on integrated main: 2109 passed, 4 existing skips. No material findings remain after integration review.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c /root; executor: codex] Backlog reconciliation: replaced stale/placeholder description with implemented behavior and explicit limits. Status remains Done. The recorded pnpm build / 2109 passed, 4 skipped result is the 2026-09-06 integrated checkpoint, not a fresh full-suite run on today's later commits. No live multi-window/keyboard/real-runner environment acceptance is claimed by this reconciliation. Related unfinished work remains on its own existing tasks.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

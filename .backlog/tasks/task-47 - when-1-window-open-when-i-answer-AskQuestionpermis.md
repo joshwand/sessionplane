@@ -8,7 +8,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-03 03:56'
-updated_date: '2026-09-06 19:22'
+updated_date: '2026-09-08 02:57'
 labels: []
 dependencies: []
 modified_files:
@@ -25,7 +25,9 @@ ordinal: 9000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-<!-- SECTION:DESCRIPTION:BEGIN -->
+Implemented and merged: inactive VS Code windows do not enqueue permission/AskUserQuestion notifications. The notification controller deduplicates pending requests and makes their actions inert when the daemon reports resolution in another window.
+
+Platform limitation: VS Code showInformationMessage provides no dismissal handle, so an already-visible toast cannot be programmatically removed; resolved actions are ignored. Automated helper/panel coverage exists; this conversation did not record a live two-window Extension Host acceptance run.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Implementation Plan
@@ -45,6 +47,8 @@ ordinal: 9000
 [01a07812-63a6-7af0-9697-6335a841bf8c /root/task47] Review follow-up: deduplicate an already-pending request and release its controller entry when a toast is dismissed. Re-ran focused tests (37 passing) and extension build.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c /root] Reviewed and merged with ancestry preserved. Parent independently ran targeted regressions, pnpm build, and pnpm -r test on integrated main: 2109 passed, 4 existing skips. No material findings remain after integration review.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c /root; executor: codex] Backlog reconciliation: replaced stale/placeholder description with implemented behavior and explicit limits. Status remains Done. The recorded pnpm build / 2109 passed, 4 skipped result is the 2026-09-06 integrated checkpoint, not a fresh full-suite run on today's later commits. No live multi-window/keyboard/real-runner environment acceptance is claimed by this reconciliation. Related unfinished work remains on its own existing tasks.
 <!-- SECTION:NOTES:END -->
 
 <!-- SECTION:DESCRIPTION:END -->

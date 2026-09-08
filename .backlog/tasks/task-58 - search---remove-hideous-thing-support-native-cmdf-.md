@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-05 04:37'
-updated_date: '2026-09-06 19:22'
+updated_date: '2026-09-08 02:57'
 labels: []
 dependencies: []
 modified_files:
@@ -26,7 +26,9 @@ ordinal: 12000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-<!-- SECTION:DESCRIPTION:BEGIN -->
+Implemented and merged: removed the custom in-session search bar and its routing; enabled the VS Code native Cmd/Ctrl+F widget. Retained sidebar search across full persisted transcripts and jump-to-hit behavior.
+
+Native find searches only currently rendered content in the virtualized chat. It does not search unloaded history or collapsed content. Use sidebar search for full transcript history. TASK-20 remains the queue for existing full-transcript search decisions; replacing the in-session bar does not resolve them.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Implementation Plan
@@ -44,6 +46,8 @@ ordinal: 12000
 [01a07812-63a6-7af0-9697-6335a841bf8c /root/task47] Removed only the session-local SessionSearch UI, host routing, bridge variants, styles, and its three dedicated tests. Enabled WebviewPanel native find widget and retained sidebar full-transcript search/jump. Documented that native find sees only the virtualized rendered window. Restored unrelated Codex diff-card and subagent-lane coverage after review. Focused test count: 40 now versus 43 before (-3: remove 3 retired-search tests; add custom-bar-absent and native-widget tests). Verified session-view/protocol builds, webview+extension focused tests, webview build, and extension build.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c /root] Reviewed and merged with ancestry preserved. Parent independently ran targeted regressions, pnpm build, and pnpm -r test on integrated main: 2109 passed, 4 existing skips. No material findings remain after integration review.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c /root; executor: codex] Backlog reconciliation: replaced stale/placeholder description with implemented behavior and explicit limits. Status remains Done. The recorded pnpm build / 2109 passed, 4 skipped result is the 2026-09-06 integrated checkpoint, not a fresh full-suite run on today's later commits. No live multi-window/keyboard/real-runner environment acceptance is claimed by this reconciliation. Related unfinished work remains on its own existing tasks.
 <!-- SECTION:NOTES:END -->
 
 <!-- SECTION:DESCRIPTION:END -->

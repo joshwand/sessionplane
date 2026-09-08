@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-26 05:14'
-updated_date: '2026-08-30 01:24'
+updated_date: '2026-09-08 02:57'
 labels: []
 dependencies: []
 ---
@@ -58,4 +58,6 @@ NOT checked:
 - AC4 (a run failing with a quota or usage-limit error is automatically retried on the next profile) — the fallback mechanism is built and fully tested, but the 2026-08-29 live probe showed a real exhausted OpenRouter key answers with HTTP 403 'Key limit exceeded', which classifies as 'other' and does not trigger the retry. The gap is recorded on TASK-32. This is the same reason TASK-31.4's AC2 is unchecked, and the two should be checked together.
 
 ACs 1, 2, 3, 7, 9 and 10 belong to TASK-31.1, TASK-31.2 and TASK-31.3, all three Done with their own acceptance criteria checked. They are left unchecked here only because this pass verified TASK-31.4's surface and did not re-verify theirs; they need a short confirmation pass before TASK-31 itself moves to a terminal status.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c /root; executor: codex] Current completion/remaining reconciliation: TASK-44/53/63 are Done and integrated (environment/SecretStorage overlays, CLI-first picker, workspace command split). TASK-31 remains unfinished. Confirmed in current extension sources: fallbackProfiles is parsed in profile-preferences.ts, but create/resume do not send profileFallbacks to the daemon. AC4 therefore still lacks extension-to-daemon fallback-chain wiring and per-entry credential/environment resolution, independently of the TASK-32 quota-classification gap. TASK-31.5 still needs CLI-row model display (AC3) and creation-to-restart persistence coverage (AC6). TASK-31.7 remains the separate running-session profile switch feature. No parent acceptance boxes were inferred from the six completed tasks.
 <!-- SECTION:NOTES:END -->

@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-04 06:13'
-updated_date: '2026-09-06 19:22'
+updated_date: '2026-09-08 02:57'
 labels: []
 dependencies: []
 type: bug
@@ -15,7 +15,9 @@ ordinal: 11000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-<!-- SECTION:DESCRIPTION:BEGIN -->
+Implemented and merged: CLI authentication is the first selectable row in each agent section of the new-session picker; pressing Enter initially selects Claude CLI authentication even when profiles are configured. Profiles remain explicit per-session choices.
+
+This supersedes TASK-31.5's original requirement that the configured profile be the initial default. Environment credentials from TASK-44 are recognized when a profile is explicitly selected.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Implementation Plan
@@ -32,6 +34,8 @@ ordinal: 11000
 [01a07814-98e6-7b13-b78e-fce023e364f6] Implemented: moved each agent section's CLI-auth row ahead of profile rows, making Claude CLI auth the real single-select Enter default while preserving explicit profile choices. Added regression coverage with configured Claude primary profile. Verified `pnpm --filter @vsagent/protocol build` and `pnpm --filter vsagent exec vitest run test/agent-profile-picker.test.ts` (11 passed).
 
 [01a07812-63a6-7af0-9697-6335a841bf8c /root] Reviewed and merged with ancestry preserved. Parent independently ran targeted regressions, pnpm build, and pnpm -r test on integrated main: 2109 passed, 4 existing skips. No material findings remain after integration review.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c /root; executor: codex] Backlog reconciliation: replaced stale/placeholder description with implemented behavior and explicit limits. Status remains Done. The recorded pnpm build / 2109 passed, 4 skipped result is the 2026-09-06 integrated checkpoint, not a fresh full-suite run on today's later commits. No live multi-window/keyboard/real-runner environment acceptance is claimed by this reconciliation. Related unfinished work remains on its own existing tasks.
 <!-- SECTION:NOTES:END -->
 
 <!-- SECTION:DESCRIPTION:END -->

@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-06 18:53'
-updated_date: '2026-09-06 19:22'
+updated_date: '2026-09-08 02:57'
 labels: []
 dependencies: []
 ---
@@ -13,7 +13,9 @@ dependencies: []
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-and create a new "create session in another workspace" as a separate command
+Implemented and merged: New Session uses the current workspace. A single open folder is used directly; multi-root uses the active editor's workspace folder or asks among open folders. Cancelling stops creation. Only an empty window falls back to recents/browse.
+
+Added vsagent.newSessionInAnotherWorkspace (New Session in Another Workspace) for the explicit recent-project/browse flow. Sidebar New Session Here still uses its selected project. TASK-44 resolves cwd before the profile picker so folder environment settings are available.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Implementation Plan
@@ -32,6 +34,8 @@ and create a new "create session in another workspace" as a separate command
 [01a07814-98e6-7b13-b78e-fce023e364f6] Implemented: normal New Session now uses a sole workspace folder directly; for multi-root it uses the active editor's matching folder or prompts among open folders; an empty window alone falls back to recent/browse. Cancelled multi-root selection stops creation. Added `vsagent.newSessionInAnotherWorkspace`, which always opens the existing recent/browse picker, without changing sidebar project creation. Registered the manifest command and added four chooser tests. Verified `pnpm --filter @vsagent/protocol build`, `pnpm --filter @vsagent/session-view build`, `pnpm --filter vsagent exec vitest run test/workspace-session-cwd.test.ts` (4 passed), and `pnpm --filter vsagent build`. Packaging test was not a valid clean-worktree check because its required generated `dist/webview` is absent.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c /root] Reviewed and merged with ancestry preserved. Parent independently ran targeted regressions, pnpm build, and pnpm -r test on integrated main: 2109 passed, 4 existing skips. No material findings remain after integration review.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c /root; executor: codex] Backlog reconciliation: replaced stale/placeholder description with implemented behavior and explicit limits. Status remains Done. The recorded pnpm build / 2109 passed, 4 skipped result is the 2026-09-06 integrated checkpoint, not a fresh full-suite run on today's later commits. No live multi-window/keyboard/real-runner environment acceptance is claimed by this reconciliation. Related unfinished work remains on its own existing tasks.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

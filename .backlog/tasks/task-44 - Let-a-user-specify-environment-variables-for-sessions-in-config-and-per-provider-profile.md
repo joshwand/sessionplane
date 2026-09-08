@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-08-31 00:02'
-updated_date: '2026-09-06 19:22'
+updated_date: '2026-09-08 02:57'
 labels: []
 dependencies: []
 type: feature
@@ -17,16 +17,11 @@ ordinal: 10000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-A session inherits whatever environment the daemon happens to have. The only variables vsagent sets deliberately are the ones provider profiles derive: ANTHROPIC_BASE_URL, the credential var named by anthropicCredentialVar, CLAUDE_CODE_SUBAGENT_MODEL, and the Codex model_providers overrides (packages/daemon/src/provider-profile.ts). There is no way to say "sessions in this workspace run with these variables set", and no way for a profile to carry endpoint-specific variables beyond its credential.
+Implemented and merged: window/folder-scoped vsagent.env and vsagent.envSecrets, plus providerProfiles.<id>.env and envSecrets. Environment secret values are stored through the Set/Clear Environment Secret commands; settings contain references only.
 
-Both are wanted:
+Settled behavior: ambient environment < session configuration < provider environment < vsagent-derived profile values. Secret references override literals within their own layer. Resolve configuration using the session cwd at runner startup/resume; do not modify already-running processes. Missing/invalid secret references fail launch. No configuration preserves the original launch behavior.
 
-- Config-level: a settings key holding a map of variables applied to every session started from that window or folder, so a project needing a proxy, a region, a tool path, or a harness feature flag does not need those exported into the shell that launched VS Code. Should honour the same window/folder scoping the existing vsagent settings use.
-- Profile-level: an env map on a provider profile, merged when that profile is resolved, so an endpoint needing extra headers-via-env or a routing variable (an OpenRouter referer, a Z.ai region) is described once in the profile rather than in every users shell.
-
-Open questions to settle when the task is picked up: the precedence order between ambient environment, config-level, and profile-level maps; whether a value may reference a SecretStorage key rather than sitting in plaintext settings, given that profile credentials are deliberately kept out of settings.json today; and whether an env change should apply to already-running sessions or only new ones.
-
-Related: TASK-31 and its subtasks own the profile mechanism this extends.
+Daemon fallback launches preserve the supplied session environment. This does not complete the extension fallback-chain wiring or quota-classification work tracked in TASK-31/TASK-31.4/TASK-32.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -61,6 +56,8 @@ Frontend increment 1 (/root/task48): resource-scoped vsagent.env/envSecrets maps
 [01a07812-63a6-7af0-9697-6335a841bf8c /root] Backend commits 3e04fb2 and 75c7cac reviewed and merged; independently ran provider-profile tests (24) and real local WebSocket profile/fallback RPC tests (34), all passed. Read-only adversarial review by /root/task47 found no material defects. Frontend implementation delegated to /root/task48 in /private/tmp/vsagent-up-next-44-ui: resource-scoped env/envSecrets, profile env and secret refs resolved before RPC; secret values never stored in task logs/settings. Frontend task logging consolidated here to avoid concurrent edits of TASK-44 across branches.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c /root; frontend /root/task48] Frontend commits 698a553 and 961c638 merged: resource-scoped env/envSecrets, per-profile maps and secret references, cwd-aware create/resume, secure set/clear commands, picker credential awareness, README. Secret bytes preserved; __proto__ variables retained safely; env-only model lookup supported. Independent review /root/task47 findings fixed. Parent independently verified 37 focused frontend tests, 24 composition tests, 34 RPC tests, pnpm build, and integrated pnpm -r test: 2109 passed, 4 existing skips. Acceptance evidence: settings scope and cwd propagation tests, profile parser and precedence/RPC tests, no-config regression, SecretStorage helper/picker tests, and README examples. No secret values persisted in session metadata.
+
+[01a07812-63a6-7af0-9697-6335a841bf8c /root; executor: codex] Backlog reconciliation: replaced stale/placeholder description with implemented behavior and explicit limits. Status remains Done. The recorded pnpm build / 2109 passed, 4 skipped result is the 2026-09-06 integrated checkpoint, not a fresh full-suite run on today's later commits. No live multi-window/keyboard/real-runner environment acceptance is claimed by this reconciliation. Related unfinished work remains on its own existing tasks.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

@@ -4,6 +4,7 @@ title: B43 Review transcript-search follow-up decisions
 status: To Do
 assignee: []
 created_date: '2026-08-24 06:08'
+updated_date: '2026-09-08 02:57'
 labels:
   - decision
   - search
@@ -27,3 +28,9 @@ Review five choices left after B43 shipped: workspace scope uses sessionIds rath
 - [ ] #4 SidebarSearch.fields retention or removal is decided
 - [ ] #5 The maxHitsPerSession cap-note behavior is decided
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a07812-63a6-7af0-9697-6335a841bf8c /root; executor: codex] TASK-58 is Done only for native in-session find and retirement of the custom session bar. Sidebar/full-transcript search remains. Its existing scope, paging, readiness-race, fields, and cap-note criteria are not resolved by native find; keep this task open. Native find only covers rendered virtualized content.
+<!-- SECTION:NOTES:END -->
