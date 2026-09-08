@@ -163,12 +163,12 @@ export class ManagedJobs {
       const status = await live.connection.status();
       const controllable = !!status.child && (status.state === 'starting' || status.state === 'running' || status.state === 'stopping' || status.state === 'unknown') && await verifyProcessIdentity(status.child) === 'matched';
       if ((this.epochs.get(jobId) ?? 0) === epoch) { live.status = status; live.controllable = controllable; await this.applyStatus(jobId, status, epoch); }
-    } catch (error) { await this.reconcileUnavailable(job, error); }
+    } catch (error) { await this.reconcileUnavailable(job, error, epoch); }
     // Output transport is intentionally independent from lifecycle control:
     // retain the last durable projection and a verified stop handle if a
     // supervisor output endpoint is temporarily unavailable.
     try { const projection = await live.connection.projection(jobId, job.provenance.sessionId); live.projection = projection; await this.applyProjection(jobId, projection); }
-    catch { await this.markOutputUnavailable(jobId); }
+    catch { await this.markOutputUnavailable(jobId, epoch); }
   }
   private async applyStatus(jobId: string, status: SupervisorStatus, epoch?: number): Promise<void> {
     return this.serial(jobId, () => this.applyStatusNow(jobId, status, epoch));
@@ -194,24 +194,26 @@ export class ManagedJobs {
     if (refreshed?.stale?.reason === 'store-error') this.emit(await this.registry.recordLifecycle(jobId, { state: refreshed.state }));
     this.hooks.onOutput?.(jobId, projection);
   }
-  private async reconcileUnavailable(job: DetachedJob, error: unknown): Promise<void> {
-    return this.serial(job.jobId, () => this.reconcileUnavailableNow(job, error));
+  private async reconcileUnavailable(job: DetachedJob, error: unknown, epoch?: number): Promise<void> {
+    return this.serial(job.jobId, () => this.reconcileUnavailableNow(job, error, epoch));
   }
-  private async reconcileUnavailableNow(job: DetachedJob, error: unknown): Promise<void> {
+  private async reconcileUnavailableNow(job: DetachedJob, error: unknown, epoch?: number): Promise<void> {
     // The supervisor API distinguishes positive absence/mismatch from a
     // temporary unavailable transport. Until that sibling lands, only an
     // explicit identity mismatch is positive evidence of loss.
     const lost = error instanceof JobSupervisorError && error.code === 'IdentityMismatch';
+    if (epoch !== undefined && (this.epochs.get(job.jobId) ?? 0) !== epoch) return;
     const current = this.registry.get(job.jobId); if (!current || terminal(current.state)) return;
     const target = lost ? 'lost' : 'unknown';
     const live = this.live.get(job.jobId); if (live) live.controllable = false;
     this.live.delete(job.jobId); // retry descriptor identity on the next poll; never trust a dead connection forever.
     if (current.state !== target || current.stale?.reason !== (lost ? 'process-unverified' : 'daemon-disconnected')) this.emit(await this.registry.recordLifecycle(job.jobId, { state: target, stale: { since: this.now(), reason: lost ? 'process-unverified' : 'daemon-disconnected' } }));
   }
-  private async markOutputUnavailable(jobId: string): Promise<void> {
-    return this.serial(jobId, () => this.markOutputUnavailableNow(jobId));
+  private async markOutputUnavailable(jobId: string, epoch?: number): Promise<void> {
+    return this.serial(jobId, () => this.markOutputUnavailableNow(jobId, epoch));
   }
-  private async markOutputUnavailableNow(jobId: string): Promise<void> {
+  private async markOutputUnavailableNow(jobId: string, epoch?: number): Promise<void> {
+    if (epoch !== undefined && (this.epochs.get(jobId) ?? 0) !== epoch) return;
     const job = this.registry.get(jobId); if (!job || job.stale?.reason === 'store-error') return;
     this.emit(await this.registry.recordLifecycle(jobId, { state: job.state, stale: { since: this.now(), reason: 'store-error' } }));
   }
