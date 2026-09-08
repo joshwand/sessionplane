@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.2
 title: Persist and project recursive task identity and lineage
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:19'
-updated_date: '2026-09-08 00:26'
+updated_date: '2026-09-08 00:47'
 labels: []
 dependencies:
   - TASK-17.2.1
@@ -24,9 +24,9 @@ Daemon task-tree registry foundation: provider-qualified execution identity, dur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Duplicate sightings retain a stable identity across restart while distinct owners and retries remain separate
-- [ ] #2 Nested nodes, unresolved parents, invalid edges and retained ancestor stubs preserve honest independent lifecycle states
-- [ ] #3 Bounded snapshot pagination and revisioned updates/removals behave correctly under concurrent changes and restart
+- [x] #1 Duplicate sightings retain a stable identity across restart while distinct owners and retries remain separate
+- [x] #2 Nested nodes, unresolved parents, invalid edges and retained ancestor stubs preserve honest independent lifecycle states
+- [x] #3 Bounded snapshot pagination and revisioned updates/removals behave correctly under concurrent changes and restart
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -34,6 +34,20 @@ Daemon task-tree registry foundation: provider-qualified execution identity, dur
 <!-- SECTION:PLAN:BEGIN -->
 1. Define provider-qualified observation identity and persisted task-tree store with serialized atomic writes. 2. Reconcile explicit parent edges and independent node state, retaining unresolved references and ancestor stubs. 3. Serve bounded immutable snapshots with opaque expiring cursors and revisioned updates/removals. 4. Test restart identity, retries, invalid graph edges, pagination/concurrency and corruption behavior; review and merge without enabling runtime RPCs.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; agent: /root/task_registry; isolated worktree /private/tmp/vsagent-m3-task-registry; implementing durable registry only.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; agent: /root/task_registry; durable task registry implemented and focused validation passed: 7 Vitest tests (restart identity/retry/owner/unknown, stubs/invalid edges/deep tree, snapshots, serialized persistence/events, corrupt/newer store) plus daemon tsc -b. No server/provider wiring.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] review hardening: strict Zod store schema plus semantic graph/counter validation; load-before-use lifecycle; root-bound immutable snapshot revision/coverage and cursor guard; cloned post-persist events; tombstone and omitted-parent reconciliation. Focused Vitest 8/8 and daemon tsc -b pass.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] final correctness pass: write-compatible observation Zod validation; one-shot successful load lifecycle blocks accidental overwrite after failed init; recovery bumps changed node revisions; safe counter exhaustion guards; graph rejects removed parents under live children; structural cycle keys. Focused Vitest 9/9 plus daemon tsc -b pass.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] correctness checkpoint: hardened discovery coverage map with null-prototype own-key writes/reads for opaque roots (constructor/__proto__), and capture Zod-parsed cloned observations before serialized mutation. Added focused regressions; task-registry Vitest 11/11 and daemon tsc -b pass. Branch codex/m3-task-registry in /private/tmp/vsagent-m3-task-registry; parent session to merge.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
@@ -46,3 +60,9 @@ session: 01a078fb-e803-7760-88fb-34eaf37d5dce
 starting: Isolated daemon registry foundation; no provider scanning or server wiring in this increment.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a078fb-e803-7760-88fb-34eaf37d5dce] Registry foundation verified through 2646261 after independent adversarial review and root boundary checks. Stable provider/execution identity, retained parent stubs, safe restart, validated atomic writes, snapshot pagination and revisioned events implemented. Root workspace build and suite pass: 2,129 tests, 4 skipped (11 new registry tests). Provider discovery/server wiring remain separate tasks.
+<!-- SECTION:FINAL_SUMMARY:END -->
