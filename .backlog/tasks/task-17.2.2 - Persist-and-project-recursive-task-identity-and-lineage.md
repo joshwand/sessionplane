@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:19'
-updated_date: '2026-09-08 00:34'
+updated_date: '2026-09-08 00:39'
 labels: []
 dependencies:
   - TASK-17.2.1
@@ -41,6 +41,8 @@ Daemon task-tree registry foundation: provider-qualified execution identity, dur
 [01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; agent: /root/task_registry; isolated worktree /private/tmp/vsagent-m3-task-registry; implementing durable registry only.
 
 [01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; agent: /root/task_registry; durable task registry implemented and focused validation passed: 7 Vitest tests (restart identity/retry/owner/unknown, stubs/invalid edges/deep tree, snapshots, serialized persistence/events, corrupt/newer store) plus daemon tsc -b. No server/provider wiring.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] review hardening: strict Zod store schema plus semantic graph/counter validation; load-before-use lifecycle; root-bound immutable snapshot revision/coverage and cursor guard; cloned post-persist events; tombstone and omitted-parent reconciliation. Focused Vitest 8/8 and daemon tsc -b pass.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

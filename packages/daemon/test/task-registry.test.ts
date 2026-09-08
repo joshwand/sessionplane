@@ -15,7 +15,9 @@ function observation(overrides: Partial<TaskObservation> = {}): TaskObservation 
 }
 async function registry(options: ConstructorParameters<typeof TaskRegistry>[1] = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'vsagent-task-registry-'));
-  return new TaskRegistry(taskRegistryPath(dir), options);
+  const result = new TaskRegistry(taskRegistryPath(dir), options);
+  await result.load();
+  return result;
 }
 
 describe('TaskRegistry', () => {
@@ -84,6 +86,9 @@ describe('TaskRegistry', () => {
     expect(second.nodes).toHaveLength(1);
     expect(second.snapshotRevision).toBe(first.snapshotRevision);
     expect(second.discoveryComplete).toBe(true);
+    expect(Number(store.list(root).snapshotRevision)).toBeGreaterThan(Number(first.snapshotRevision));
+    const tampered = Buffer.from(JSON.stringify({ id: JSON.parse(Buffer.from(first.nextCursor!, 'base64url').toString('utf8')).id, offset: 999 }), 'utf8').toString('base64url');
+    expect(() => store.list(root, { cursor: tampered })).toThrow(TaskRegistryError);
     expect(() => store.list('other', { cursor: first.nextCursor! })).toThrow(TaskRegistryError);
     clock = 11;
     expect(() => store.list(root, { cursor: first.nextCursor! })).toThrow(TaskRegistryError);
@@ -98,11 +103,13 @@ describe('TaskRegistry', () => {
     const store = await registry({ persist: async (path, contents) => { writes++; if (writes === 1) await gate; await writeFile(path, contents); } });
     store.subscribe((event) => events.push(`${event.type}:${event.revision}`));
     store.subscribe(() => { throw new Error('consumer failed'); });
+    store.subscribe((event) => { event.ref.taskKey = 'tampered-by-consumer'; });
     const one = store.observe(observation({ providerTaskId: '1', executionId: '1' }));
     const two = store.observe(observation({ providerTaskId: '2', executionId: '2' }));
     await Promise.resolve(); expect(events).toEqual([]); expect(store.list(root).nodes).toEqual([]); release();
     const [a, b] = await Promise.all([one, two]);
     expect(Number(b.revision)).toBeGreaterThan(Number(a.revision)); expect(events).toEqual(['updated:1', 'updated:2']);
+    expect(store.get(a.ref)?.ref.taskKey).toBe(a.ref.taskKey);
     const failing = await registry({ persist: async () => { throw new Error('disk full'); } });
     await expect(failing.observe(observation())).rejects.toThrow('disk full');
     expect(failing.list(root).nodes).toEqual([]);
@@ -114,6 +121,21 @@ describe('TaskRegistry', () => {
     await expect(store.load()).rejects.toMatchObject({ code: 'TaskRegistryCorrupt' });
     expect(await readFile(store.path, 'utf8')).toBe('{ bad');
     await writeFile(store.path, JSON.stringify({ version: 99, nextTaskId: 1, nextRevision: 0, discoveryComplete: {}, nodes: [] }));
-    await expect(store.load()).rejects.toMatchObject({ code: 'TaskRegistrySchemaTooNew' });
+    const blocked = new TaskRegistry(store.path);
+    await expect(blocked.load()).rejects.toMatchObject({ code: 'TaskRegistrySchemaTooNew' });
+    await expect(blocked.observe(observation())).rejects.toThrow('must load successfully');
+  });
+
+  it('retains parentage when a routine observation omits parent, and restores a tombstoned ancestor stub', async () => {
+    const store = await registry();
+    const parent = await store.observe(observation({ providerTaskId: 'parent', executionId: 'parent', parent: { kind: 'session', sessionId: root } }));
+    const child = await store.observe(observation({ providerTaskId: 'child', executionId: 'child', parent: { kind: 'task', rootSessionId: root, identity: { provider: 'claude', ownerSessionId: 'owner-a', providerTaskId: 'parent', executionId: 'parent' } } }));
+    await store.observe(observation({ providerTaskId: 'child', executionId: 'child', summary: { taskId: 'child', kind: 'subagent', label: 'child', state: 'ok' } }));
+    expect(store.get(child.ref)?.parent).toEqual({ kind: 'task', ref: parent.ref });
+    await store.remove(parent.ref);
+    const independent = await store.observe(observation({ providerTaskId: 'independent', executionId: 'independent' }));
+    await store.remove(independent.ref);
+    await store.observe(observation({ providerTaskId: 'new-child', executionId: 'new-child', parent: { kind: 'task', rootSessionId: root, identity: { provider: 'claude', ownerSessionId: 'owner-a', providerTaskId: 'independent', executionId: 'independent' } } }));
+    expect(store.list(root).nodes.some((node) => node.ref.taskKey === independent.ref.taskKey)).toBe(true);
   });
 });
