@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   agentIdFromToolResult,
@@ -117,9 +118,10 @@ import { envInt, resolveSidecarMaxBytes } from './env.js';
 import { TaskRegistry, TaskRegistryError, taskRegistryPath, type TaskRegistryEvent } from './task-registry.js';
 import { TaskService } from './task-service.js';
 import { JobRegistry, JobRegistryError } from './job-registry.js';
-import { JobOutputStore, JobOutputStoreError, type OutputProjection } from './job-output-store.js';
+import { JobOutputStore, JobOutputStoreError, cursorDistance, type OutputProjection } from './job-output-store.js';
 import type { OutputStream } from './job-output-disk.js';
 import { JobSupervisorConnection, JobSupervisorError } from './job-supervisor.js';
+import { ManagedJobs, ManagedJobError } from './managed-jobs.js';
 import { discoverClaudeTasks } from './claude-task-discovery.js';
 import { discoverCodexTasks } from './codex-task-discovery.js';
 import type { CodexRequest } from './codex-history.js';
@@ -189,6 +191,8 @@ export interface DaemonServerOptions {
   detachedJobsEnabled?: boolean;
   /** Test seam for the ten-Hz job-event coalescing timer. */
   scheduleJobEventFlush?: (fn: () => void) => ReturnType<typeof setTimeout> | undefined;
+  /** Test seam for the per-job supervisor entry point. */
+  supervisorScript?: string;
   /** Overrides the interested-root reconciliation interval. */
   taskRefreshMs?: number;
 }
@@ -198,6 +202,29 @@ const UNKNOWN_PROJECT_ROOT = '(unknown)';
 
 /** Appended to the source title when the store has not yet titled the fork. */
 const FORK_TITLE_SUFFIX = ' (fork)';
+
+/** The standalone daemon ships .js; the extension copies it beside daemon.mjs. */
+function defaultSupervisorScript(): string {
+  const directory = dirname(fileURLToPath(import.meta.url));
+  const extension = join(directory, 'job-supervisor.mjs');
+  return existsSync(extension) ? extension : join(directory, 'job-supervisor.js');
+}
+
+function plainManagedProvenance(value: unknown): value is { sessionId?: string; turnId?: string; task?: { rootSessionId: string; taskKey: string } } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).some((key) => key !== 'sessionId' && key !== 'turnId' && key !== 'task')) return false;
+  if (record.sessionId !== undefined && (typeof record.sessionId !== 'string' || !record.sessionId || record.sessionId.length > 512)) return false;
+  if (record.turnId !== undefined && (typeof record.turnId !== 'string' || !record.turnId || record.turnId.length > 512)) return false;
+  if (record.task !== undefined) {
+    if (!record.task || typeof record.task !== 'object' || Array.isArray(record.task)) return false;
+    const task = record.task as Record<string, unknown>;
+    if (Object.keys(task).some((key) => key !== 'rootSessionId' && key !== 'taskKey')
+      || typeof task.rootSessionId !== 'string' || !task.rootSessionId || task.rootSessionId.length > 512
+      || typeof task.taskKey !== 'string' || !task.taskKey || task.taskKey.length > 512) return false;
+  }
+  return true;
+}
 
 /** ~/.claude/history.jsonl is read tail-only within this byte budget. */
 const HISTORY_READ_BUDGET_BYTES = 512 * 1024;
@@ -514,16 +541,19 @@ export class DaemonServer {
   private readonly taskTreeEnabled: boolean;
   private readonly detachedJobsEnabled: boolean;
   private readonly scheduleJobEventFlush: (fn: () => void) => ReturnType<typeof setTimeout> | undefined;
+  private readonly supervisorScript: string;
   private readonly taskCodexRequest: CodexRequest | undefined;
   private taskService: TaskService | undefined;
   private jobRegistry: JobRegistry | undefined;
   private jobOutput: JobOutputStore | undefined;
+  private managedJobs: ManagedJobs | undefined;
   /** Once a job directory advertises a supervisor, never reclaim its disk in
    * this daemon lifetime merely because a descriptor later disappears. */
-  private readonly supervisorOwnedOutput = new Set<string>();
+  private supervisorOwnedOutput = new Set<string>();
   /** Timed batches cap visible job invalidations at ten events per second/job. */
   private readonly pendingJobUpdates = new Set<string>();
   private readonly pendingJobOutput = new Map<string, { start: string; end: string; bytes: number; lines?: number; at: string; target?: string }>();
+  private readonly managedOutputEnds = new Map<string, string>();
   private jobUpdateFlushScheduled = false;
   private jobUpdateFlushTimer: ReturnType<typeof setTimeout> | undefined;
   readonly token: string;
@@ -592,6 +622,7 @@ export class DaemonServer {
     this.taskTreeEnabled = options.taskTreeEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
     this.detachedJobsEnabled = options.detachedJobsEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
     this.scheduleJobEventFlush = options.scheduleJobEventFlush ?? ((fn) => setTimeout(fn, 100));
+    this.supervisorScript = options.supervisorScript ?? defaultSupervisorScript();
     this.taskCodexRequest = options.taskCodexRequest;
     this.coldTasks = new ColdTaskCache(
       options.listSidecars === undefined ? {} : { list: options.listSidecars },
@@ -885,42 +916,73 @@ export class DaemonServer {
   private async initializeDetachedJobs(): Promise<void> {
     if (!this.detachedJobsEnabled) return;
     const registry = new JobRegistry(this.env.vsagentDir);
-    // A supervisor is the sole writer/compactor for its job.  Exclude its
-    // directory before load: JobOutputStore.load() otherwise scans every job.
-    const jobsRoot = join(this.env.vsagentDir, 'jobs');
-    try {
-      for (const id of readdirSync(jobsRoot, { withFileTypes: true }))
-        if (id.isDirectory() && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id.name)
-          && (existsSync(join(jobsRoot, id.name, 'supervisor.json')) || existsSync(join(jobsRoot, id.name, 'supervisor-owner.json'))))
-          this.supervisorOwnedOutput.add(id.name);
-    } catch (error: any) {
-      if (error?.code !== 'ENOENT') throw error;
-    }
-    const output = new JobOutputStore(this.env.vsagentDir, { excludeJobIds: this.supervisorOwnedOutput });
     try {
       await registry.load();
+      const manager = new ManagedJobs(this.env.vsagentDir, registry, {
+        supervisorScript: this.supervisorScript,
+        validateProvenance: (provenance) => this.validateManagedJobProvenance(provenance),
+        onUpdated: (job) => this.scheduleJobUpdated(job.jobId),
+        onOutput: (jobId, projection) => this.onManagedJobOutput(jobId, projection),
+      });
+      // Reserve every durable supervisor directory, even terminal/orphaned
+      // records the manager does not reconnect. The daemon store must never
+      // open a supervisor-owned log merely because registry metadata changed.
+      const jobsRoot = join(this.env.vsagentDir, 'jobs');
+      try {
+        for (const id of readdirSync(jobsRoot, { withFileTypes: true })) {
+          if (id.isDirectory() && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id.name)
+            && (existsSync(join(jobsRoot, id.name, 'supervisor.json')) || existsSync(join(jobsRoot, id.name, 'supervisor-owner.json'))))
+            manager.supervisorOwnedOutput.add(id.name);
+        }
+      } catch (error: any) { if (error?.code !== 'ENOENT') throw error; }
+      this.managedJobs = manager;
+      // The manager discovers durable supervisor-owner markers before the
+      // daemon store opens anything.  It is the exact exclusion set, so a
+      // recovered supervisor remains the sole output writer.
+      await manager.start();
+      const output = new JobOutputStore(this.env.vsagentDir, { excludeJobIds: manager.supervisorOwnedOutput });
       await output.load();
+      this.supervisorOwnedOutput = manager.supervisorOwnedOutput;
+      this.jobRegistry = registry;
+      this.jobOutput = output;
     } catch (error) {
+      await this.managedJobs?.dispose();
+      this.managedJobs = undefined;
       // Do not expose a capability or turn an unavailable store into an empty
       // list.  The generic daemon diagnostic intentionally excludes paths,
       // command data, output, and environment values.
       console.error(`detached job stores unavailable: ${error instanceof Error ? error.name : 'unknown error'}`);
       return;
     }
-    this.jobRegistry = registry;
-    this.jobOutput = output;
   }
 
   private requireDetachedJobs(): { registry: JobRegistry; output: JobOutputStore } {
-    if (this.jobRegistry === undefined || this.jobOutput === undefined)
+    if (this.jobRegistry === undefined || this.jobOutput === undefined || this.managedJobs === undefined)
       throw new RpcError(RpcErrorCodes.MethodNotFound, 'detached jobs are unavailable');
     return { registry: this.jobRegistry, output: this.jobOutput };
   }
 
+  private async validateManagedJobProvenance(provenance: import('@vsagent/protocol').DetachedJobProvenance): Promise<boolean> {
+    const task = provenance.task;
+    if (task === undefined) return true;
+    if (provenance.sessionId !== task.rootSessionId || await this.findSessionAnywhere(task.rootSessionId) === undefined) return false;
+    return (await this.taskService?.get(task)) !== undefined;
+  }
+
   private async projectedJob(job: import('@vsagent/protocol').DetachedJob, sessionId?: string) {
     const target = sessionId ?? job.sampling.targetSessionId ?? job.provenance.sessionId;
-    const projection = await this.jobOutputProjection(job.jobId, target);
-    return this.withOutputProjection(job, projection);
+    try {
+      const projection = await this.jobOutputProjection(job.jobId, target);
+      return this.withOutputProjection(job, projection);
+    } catch (error) {
+      // Metadata remains useful after a supervisor output endpoint drops. The
+      // managed projection has already withdrawn control authority; an
+      // explicit jobs.readOutput still fails closed through its own route.
+      if ((error instanceof RpcError && error.code === RpcErrorCodes.JobOutputUnavailable)
+        || error instanceof JobSupervisorError || this.supervisorOwnedOutput.has(job.jobId))
+        return { ...job, control: { canStop: false, canOpenTerminal: false }, stale: { since: job.updatedAt, reason: 'store-error' } };
+      throw error;
+    }
   }
 
   /** A descriptor presence reserves the disk for its verified supervisor.
@@ -977,6 +1039,21 @@ export class DaemonServer {
     this.jobUpdateFlushTimer = this.scheduleJobEventFlush(() => void this.flushJobUpdates());
   }
 
+  private onManagedJobOutput(jobId: string, projection: OutputProjection): void {
+    const previous = this.managedOutputEnds.get(jobId) ?? projection.startCursor;
+    this.managedOutputEnds.set(jobId, projection.endCursor);
+    if (previous !== projection.endCursor) {
+      const pending = this.pendingJobOutput.get(jobId);
+      this.pendingJobOutput.set(jobId, {
+        start: pending?.start ?? previous,
+        end: projection.endCursor,
+        bytes: cursorDistance(jobId, pending?.start ?? previous, projection.endCursor),
+        at: projection.lastOutputAt ?? new Date().toISOString(),
+      });
+    }
+    if (previous !== projection.endCursor) this.scheduleJobUpdated(jobId);
+  }
+
   private async flushJobUpdates(): Promise<void> {
     this.jobUpdateFlushScheduled = false;
     this.jobUpdateFlushTimer = undefined;
@@ -990,6 +1067,7 @@ export class DaemonServer {
       // fences every visible coalesced invalidation across daemon restarts.
       for (const [jobId, pending] of outputs) {
         const existing = registry.get(jobId); if (existing === undefined) continue;
+        if (this.supervisorOwnedOutput.has(jobId)) { ids.add(jobId); continue; }
         const projection = await outputStore.projection(jobId, pending.target);
         const next = this.withOutputProjection(existing, projection).output;
         if (JSON.stringify(existing.output) !== JSON.stringify(next)) await registry.recordOutput(jobId, next);
@@ -997,7 +1075,7 @@ export class DaemonServer {
       }
       const snapshotRevision = registry.list().snapshotRevision;
       for (const jobId of ids) {
-        const job = registry.get(jobId);
+        const job = this.managedJobs?.get(jobId) ?? registry.get(jobId);
         if (job === undefined) continue;
         for (const connection of this.connections) this.notify(connection, 'job.updated', { job, revision: snapshotRevision });
       }
@@ -1052,6 +1130,19 @@ export class DaemonServer {
       throw new RpcError(code, code === RpcErrorCodes.JobOutputUnavailable ? 'managed job supervisor output is unavailable' : error.message);
     }
     throw error;
+  }
+
+  private mapManagedJobError(error: unknown): never {
+    if (error instanceof ManagedJobError) {
+      const code = error.code === 'Invalid' ? RpcErrorCodes.InvalidParams
+        : error.code === 'LimitExceeded' ? RpcErrorCodes.JobLimitExceeded
+          : error.code === 'NotFound' ? RpcErrorCodes.JobNotFound
+            : error.code === 'NotControllable' ? RpcErrorCodes.JobNotControllable
+              : error.code === 'IdentityMismatch' ? RpcErrorCodes.JobIdentityMismatch
+                : RpcErrorCodes.JobOutputUnavailable;
+      throw new RpcError(code, error.message);
+    }
+    this.mapJobStoreError(error);
   }
 
   private async refreshInterestedTaskRoots(): Promise<void> {
@@ -1337,7 +1428,7 @@ export class DaemonServer {
     for (const runner of this.runners.values()) {
       if (BUSY_RUNNER_STATUSES.has(runner.status)) return true;
     }
-    return false;
+    return this.managedJobs?.hasLiveWork === true;
   }
 
   /** True while any attached runner is starting or actively running a turn. */
@@ -1345,7 +1436,7 @@ export class DaemonServer {
     for (const runner of this.runners.values()) {
       if (runner.status === 'starting' || runner.status === 'running') return true;
     }
-    return false;
+    return this.managedJobs?.hasRunningWork === true;
   }
 
   /** True while any attached runner is parked waiting on a permission decision. */
@@ -1515,7 +1606,7 @@ export class DaemonServer {
         if (p.force !== true && this.hasLiveWork) {
           throw new RpcError(
             RpcErrorCodes.DaemonBusy,
-            'daemon has sessions mid-turn; pass force to shut down anyway',
+            'daemon has live work; pass force to shut down anyway',
           );
         }
         // Reply first: the hook closes every socket, so the response has to be
@@ -1545,8 +1636,8 @@ export class DaemonServer {
         if (!p || (p.states !== undefined && (!Array.isArray(p.states) || p.states.some((state) => !['starting', 'running', 'stopping', 'exited', 'failed', 'stopped', 'lost', 'unknown'].includes(state)))) || (p.sessionId !== undefined && (typeof p.sessionId !== 'string' || !p.sessionId || p.sessionId.length > 512)) || (p.includeTerminal !== undefined && typeof p.includeTerminal !== 'boolean'))
           throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid detached job list filter');
         try {
-          const { registry } = this.requireDetachedJobs();
-          const listed = registry.list();
+          this.requireDetachedJobs();
+          const listed = this.managedJobs!.list();
           const terminal = new Set(['exited', 'failed', 'stopped', 'lost']);
           const filtered = listed.jobs.filter((job) =>
             (p.states === undefined || p.states.includes(job.state))
@@ -1564,11 +1655,45 @@ export class DaemonServer {
         if (!p || typeof p.jobId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(p.jobId))
           throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid detached job id');
         try {
-          const { registry } = this.requireDetachedJobs();
-          const job = registry.get(p.jobId);
+          this.requireDetachedJobs();
+          const job = this.managedJobs!.get(p.jobId);
           if (job === undefined) throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
           return { job: await this.projectedJob(job) };
         } catch (error) { this.mapJobStoreError(error); }
+      }
+      case 'jobs.spawn': {
+        const p = params as RpcRequestMap['jobs.spawn']['params'];
+        if (!p || (p.kind !== 'shell' && p.kind !== 'watcher') || !p.command || typeof p.command !== 'object'
+          || typeof p.command.executable !== 'string' || typeof p.cwd !== 'string'
+          || (p.label !== undefined && typeof p.label !== 'string')
+          || (p.command.args !== undefined && (!Array.isArray(p.command.args) || p.command.args.some((arg) => typeof arg !== 'string'))))
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid managed job spawn request');
+        try {
+          this.requireDetachedJobs();
+          const provenance = p.provenance;
+          if (provenance !== undefined && (!plainManagedProvenance(provenance)
+            || (provenance.task !== undefined && provenance.sessionId !== provenance.task.rootSessionId)))
+            throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid managed job provenance');
+          return { job: await this.managedJobs!.spawn({
+            kind: p.kind,
+            ...(p.label === undefined ? {} : { label: p.label }),
+            command: { executable: p.command.executable, ...(p.command.args === undefined ? {} : { args: p.command.args }), ...(p.command.shell === undefined ? {} : { shell: p.command.shell }) },
+            cwd: p.cwd,
+            ...(p.env === undefined ? {} : { env: p.env }),
+            provenance: { createdBy: 'agent', ...(provenance?.sessionId === undefined ? {} : { sessionId: provenance.sessionId }), ...(provenance?.turnId === undefined ? {} : { turnId: provenance.turnId }), ...(provenance?.task === undefined ? {} : { task: provenance.task }) },
+          }) };
+        } catch (error) { this.mapManagedJobError(error); }
+      }
+      case 'jobs.stop': {
+        const p = params as RpcRequestMap['jobs.stop']['params'];
+        if (!p || typeof p.jobId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(p.jobId)
+          || (p.force !== undefined && typeof p.force !== 'boolean')
+          || (p.expectedProcStart !== undefined && (typeof p.expectedProcStart !== 'string' || !p.expectedProcStart)))
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid managed job stop request');
+        try {
+          this.requireDetachedJobs();
+          return { accepted: true, job: await this.managedJobs!.stop(p.jobId, p) };
+        } catch (error) { this.mapManagedJobError(error); }
       }
       case 'jobs.readOutput': {
         const p = params as RpcRequestMap['jobs.readOutput']['params'];
@@ -3843,7 +3968,9 @@ export class DaemonServer {
       await Promise.all([...this.quotaFailureInFlight].map((id) => this.waitForQuotaSwitch(id)));
     }
     const taskService = this.taskService;
+    const managedJobs = this.managedJobs;
     this.taskService = undefined;
+    this.managedJobs = undefined;
     if (this.deltaFlushTimer !== undefined) clearTimeout(this.deltaFlushTimer);
     if (this.jobUpdateFlushTimer !== undefined) clearTimeout(this.jobUpdateFlushTimer);
     this.jobUpdateFlushTimer = undefined;
@@ -3859,6 +3986,10 @@ export class DaemonServer {
       this.taskRefreshTimer = undefined;
     }
     this.observer.dispose();
+    // Forced daemon closure deliberately only stops local polling.  Each
+    // supervisor owns its child and output descriptors, so it stays available
+    // to the next daemon instance for recovery and explicit stop control.
+    await managedJobs?.dispose();
     for (const runner of this.runners.values()) {
       await runner.stop().catch(() => undefined);
     }

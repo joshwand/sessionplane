@@ -114,7 +114,7 @@ describe('detached job read-side RPC', () => {
       await expect(recovered.call('jobs.ackOutput', { jobId: 'managed-proxy', reader: { kind: 'agent', sessionId: 'session-a' }, through: read.result.end, expectedPrevious: initial })).resolves.toMatchObject({ result: { job: { jobId: 'managed-proxy' } } });
       expect((await recovered.call('jobs.ackOutput', { jobId: 'managed-proxy', reader: { kind: 'agent', sessionId: 'session-a' }, through: read.result.end, expectedPrevious: initial })).error.code).toBe(-32019);
       expect((await recovered.call('jobs.get', { jobId: 'managed-proxy' })).result.job.output.unreadBytes).toBe(0);
-      expect((await recovered.call('jobs.list', { sessionId: 'session-a' })).result.jobs[0].output.unreadBytes).toBe(0);
+      expect((await recovered.call('jobs.list', { sessionId: 'session-a', includeTerminal: true })).result.jobs[0].output.unreadBytes).toBe(0);
       await recovered.close();
     } finally {
       try { process.kill(JSON.parse(await (await import('node:fs/promises')).readFile(supervisor.descriptorPath, 'utf8')).supervisor.pid, 'SIGKILL'); } catch {}

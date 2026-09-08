@@ -39,6 +39,21 @@ export class JobOutputStoreError extends Error {
     this.name = 'JobOutputStoreError';
   }
 }
+
+/** Computes a byte delta only for two canonical cursors in one job/generation. */
+export function cursorDistance(jobId: string, start: string, end: string): number {
+  try {
+    const parse = (cursor: string) => {
+      if (!cursor.startsWith('joc1.')) throw new Error();
+      const value = JSON.parse(Buffer.from(cursor.slice(5), 'base64url').toString('utf8'));
+      if (!value || value.j !== jobId || typeof value.g !== 'string' || !value.g || !Number.isSafeInteger(value.o) || value.o < 0) throw new Error();
+      return value as { g: string; o: number };
+    };
+    const a = parse(start); const b = parse(end);
+    if (a.g !== b.g || b.o < a.o) throw new Error();
+    return b.o - a.o;
+  } catch { throw new JobOutputStoreError('Output cursor is invalid.', 'CursorInvalid'); }
+}
 export interface JobOutputStoreOptions {
   maxJobBytes?: number;
   maxGlobalBytes?: number;

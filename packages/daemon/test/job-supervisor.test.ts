@@ -1,6 +1,6 @@
 import { connect, createServer } from 'node:net';
 import { spawn } from 'node:child_process';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -82,17 +82,26 @@ describe('managed job supervisor (real subprocess)', () => {
     expect(read.hasMore).toBe(true);
   });
 
-  it('rejects malformed and wrong-job authenticated success payloads', async () => {
+  it('rejects malformed status, stop, and output authenticated success payloads', async () => {
     const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-schema-'));
     const identity = await processIdentity(process.pid);
     if (!identity) throw new Error('test process identity unavailable');
+    const jobDirectory = join(home, 'jobs', 'managed-job'); const nonce = 'b'.repeat(43);
+    await mkdir(jobDirectory, { recursive: true });
     let response: unknown = { jobId: 'wrong-job', chunks: [], start: 'x', end: 'x', hasMore: false, truncated: false, removedUnread: [] };
     const server = createServer((socket) => socket.once('data', () => socket.end(`${JSON.stringify({ ok: true, result: response })}\n`)));
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('no address');
-    const descriptorPath = join(home, 'supervisor.json');
-    await writeFile(descriptorPath, JSON.stringify({ version: 1, host: '127.0.0.1', port: address.port, token: 'a'.repeat(43), supervisor: identity }), { mode: 0o600 }); await chmod(descriptorPath, 0o600);
+    const descriptorPath = join(jobDirectory, 'supervisor.json');
+    await writeFile(join(jobDirectory, 'supervisor-owner.json'), JSON.stringify({ version: 2, jobId: 'managed-job', nonce }), { mode: 0o600 });
+    await writeFile(descriptorPath, JSON.stringify({ version: 1, jobId: 'managed-job', nonce, host: '127.0.0.1', port: address.port, token: 'a'.repeat(43), supervisor: identity }), { mode: 0o600 }); await chmod(descriptorPath, 0o600);
     const connection = await JobSupervisorConnection.fromDescriptor(descriptorPath);
+    response = { state: 'running' };
+    await expect(connection.status()).rejects.toMatchObject({ code: 'Unavailable' });
+    response = { jobId: 'managed-job', state: 'running', supervisor: { ...identity, procStart: 'replacement-supervisor' }, child: identity };
+    await expect(connection.status()).rejects.toMatchObject({ code: 'Unavailable' });
+    response = { jobId: 'managed-job', state: 'running', supervisor: identity, child: { pid: 'not-a-pid', procStart: 'x', verifiedAt: 'now' } };
+    await expect(connection.stop()).rejects.toMatchObject({ code: 'Unavailable' });
     await expect(connection.readOutput({ jobId: 'managed-job' })).rejects.toMatchObject({ code: 'Unavailable' });
     response = { jobId: 'managed-job', startCursor: 'x', endCursor: 'x' };
     await expect(connection.projection('managed-job')).rejects.toMatchObject({ code: 'Unavailable' });
@@ -131,11 +140,34 @@ describe('managed job supervisor (real subprocess)', () => {
     expect(signals).toBe(0);
   });
 
+  it('refuses a sibling supervisor descriptor copied into another job directory without touching either child', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-binding-'));
+    const launchBound = (jobId: string) => launchSupervisor({ jobId, jobDirectory: join(home, 'jobs', jobId), executable: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: home, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js') });
+    const left = await launchBound('left-job'); const right = await launchBound('right-job');
+    const leftDescriptor = await readFile(left.descriptorPath, 'utf8');
+    const rightDescriptor = await readFile(right.descriptorPath, 'utf8');
+    try {
+      await writeFile(right.descriptorPath, leftDescriptor, { mode: 0o600 });
+      await expect(JobSupervisorConnection.fromDescriptor(right.descriptorPath)).rejects.toMatchObject({ code: 'Unavailable' });
+      expect((await left.status()).state).toBe('running');
+      expect((await right.status()).state).toBe('running');
+    } finally {
+      for (const raw of [leftDescriptor, rightDescriptor]) try { process.kill(JSON.parse(raw).supervisor.pid, 'SIGKILL'); } catch {}
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it('publishes a reconnectable terminal failure when the child cannot launch', async () => {
     const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-failure-'));
     const failed = await launchSupervisor({ jobId: 'managed-job', jobDirectory: join(home, 'jobs', 'managed-job'), executable: join(home, 'missing-command'), args: [], cwd: home, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js') });
     fixtures.push({ home, connection: failed });
     expect((await eventually(() => failed.status(), (status) => status.state === 'failed')).exit?.reason).toMatch(/verify|spawn|ENOENT/i);
+  });
+
+  it('reports an immediately successful child as exited without claiming verified running', async () => {
+    const { connection } = await launch(['-e', '']);
+    const status = await eventually(() => connection.status(), (value) => value.state === 'exited');
+    expect(status).toMatchObject({ state: 'exited', exit: { code: 0 } });
   });
 
   it('gracefully stops when possible, escalates when ignored, and repeated stop is idempotent', async () => {
@@ -150,5 +182,9 @@ describe('managed job supervisor (real subprocess)', () => {
     const stopped = await eventually(() => stubborn.connection.status(), (status) => status.state === 'stopped');
     expect(stopped.exit?.signal).toBe('SIGKILL');
     expect((await stubborn.connection.stop()).state).toBe('stopped');
+
+    const forced = await launch(['-e', 'setInterval(() => {}, 1000)']);
+    expect((await forced.connection.stop({ force: true })).state).toBe('stopping');
+    expect((await eventually(() => forced.connection.status(), (status) => status.state === 'stopped')).exit?.signal).toBe('SIGKILL');
   });
 });

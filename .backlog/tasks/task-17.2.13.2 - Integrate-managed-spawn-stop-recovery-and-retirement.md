@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 21:18'
-updated_date: '2026-09-08 22:01'
+updated_date: '2026-09-08 22:10'
 labels:
   - m3
   - detached
@@ -50,6 +50,8 @@ Complete the remaining TASK-17.2.13 orchestration after supervised output access
 [01a082ce-c3d2-7080-951a-3fb9ebd97286] Next verified integration checkpoint after .13.1 is now ready. Supervisor output API and durable owner marker are available. Validate status/stop supervisor response shape before deriving lifecycle or control authority (output responses already runtime-validated). Task remains To Do; implementation has not started.
 
 [01a08308-3c5a-76b2-98b8-e9bd21015776] Started two file-partitioned isolated checkpoints: /root/supervisor_lifecycle hardens supervisor status/stop and process evidence; /root/managed_lifecycle adds managed-jobs orchestration component. Root audited server integration: both retirement predicates need managed busy state, output flush must continue using sole supervisor writer, unavailable output must not hide lost/unknown metadata, and current TASK-56 policy remains untouched.
+
+[01a08308-3c5a-76b2-98b8-e9bd21015776] Supervisor checkpoint b98b9bc: lifecycle status validation and process identity distinctions; terminal refresh races corrected. Agent build and 11 supervisor tests passed; root verification ongoing.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
