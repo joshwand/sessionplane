@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:19'
-updated_date: '2026-09-08 00:26'
+updated_date: '2026-09-08 00:34'
 labels: []
 dependencies:
   - TASK-17.2.1
@@ -34,6 +34,14 @@ Daemon task-tree registry foundation: provider-qualified execution identity, dur
 <!-- SECTION:PLAN:BEGIN -->
 1. Define provider-qualified observation identity and persisted task-tree store with serialized atomic writes. 2. Reconcile explicit parent edges and independent node state, retaining unresolved references and ancestor stubs. 3. Serve bounded immutable snapshots with opaque expiring cursors and revisioned updates/removals. 4. Test restart identity, retries, invalid graph edges, pagination/concurrency and corruption behavior; review and merge without enabling runtime RPCs.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; agent: /root/task_registry; isolated worktree /private/tmp/vsagent-m3-task-registry; implementing durable registry only.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; agent: /root/task_registry; durable task registry implemented and focused validation passed: 7 Vitest tests (restart identity/retry/owner/unknown, stubs/invalid edges/deep tree, snapshots, serialized persistence/events, corrupt/newer store) plus daemon tsc -b. No server/provider wiring.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
