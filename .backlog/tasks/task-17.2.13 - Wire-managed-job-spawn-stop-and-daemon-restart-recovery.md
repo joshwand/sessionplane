@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.13
 title: Wire managed job spawn stop and daemon restart recovery
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 21:18'
+updated_date: '2026-09-08 21:20'
 labels:
   - m3
   - detached
@@ -32,6 +33,12 @@ Integrate managed supervisors with jobs.spawn/stop and daemon lifecycle under do
 - [ ] #4 Integration tests cover turn completion, concurrent/idempotent stop, failed launch, restart with continuing output, and authenticated supervisor reconnection.
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Complete TASK-17.2.13.1: authenticated supervisor-owned output access and safe daemon read routing. 2. Complete TASK-17.2.13.2: managed spawn/stop, startup reconciliation and busy/forced retirement. 3. Independently verify integration and each parent acceptance criterion before finalization.
+<!-- SECTION:PLAN:END -->
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
@@ -54,5 +61,10 @@ author: @codex
 created: 2026-09-08 04:32
 ---
 [01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
+---
+
+created: 2026-09-08 21:20
+---
+executor: codex; session: 01a082ce-c3d2-7080-951a-3fb9ebd97286; agent: /root. Starting supervised output access checkpoint .13.1 after verified .11 and .12 integration.
 ---
 <!-- COMMENTS:END -->

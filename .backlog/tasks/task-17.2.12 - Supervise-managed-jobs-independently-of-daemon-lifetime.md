@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.12
 title: Supervise managed jobs independently of daemon lifetime
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 21:17'
+updated_date: '2026-09-08 21:20'
 labels:
   - m3
   - detached
@@ -27,9 +27,9 @@ Deliver the approved per-job supervisor and verified managed-process lifecycle i
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A managed child has explicit argv/cwd/environment handling and verified process identity; stdout/stderr reach the durable writer while the initiating turn or daemon exits.
-- [ ] #2 The daemon can authenticate/reconnect to its own surviving supervisor and observe normal exit or failure; arbitrary processes cannot impersonate a supervisor.
-- [ ] #3 Graceful stop and escalation reverify identity, remain idempotent, and never signal a reused PID; focused real subprocess tests prove output and control survive loss of the daemon-side connection.
+- [x] #1 A managed child has explicit argv/cwd/environment handling and verified process identity; stdout/stderr reach the durable writer while the initiating turn or daemon exits.
+- [x] #2 The daemon can authenticate/reconnect to its own surviving supervisor and observe normal exit or failure; arbitrary processes cannot impersonate a supervisor.
+- [x] #3 Graceful stop and escalation reverify identity, remain idempotent, and never signal a reused PID; focused real subprocess tests prove output and control survive loss of the daemon-side connection.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -51,6 +51,8 @@ Deliver the approved per-job supervisor and verified managed-process lifecycle i
 [01a082ce-c3d2-7080-951a-3fb9ebd97286] Final supervisor output fix: output data now batches for 25ms before durable appends and pauses both streams above a 512 KiB pending-byte high water mark, resuming below 256 KiB. Before each append, retention compacts for either the byte ceiling or index-entry ceiling; the real-subprocess regression forces a four-entry index ceiling with separate tiny chunks and proves later tail output remains captured. Focused daemon build and six supervisor subprocess tests pass.
 
 [01a082ce-c3d2-7080-951a-3fb9ebd97286] Final ordering correction: output batching now retains one arrival-ordered chunk list and merges only adjacent chunks from the same stream. It never groups all stdout before stderr. Added deterministic stream-order regression; focused daemon build and seven supervisor tests pass.
+
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] executor codex; agent /root. Independent reviewer /root/rpc_review approved final fixes for terminal output drain, index rollover, queue backpressure and ordered stream batching. Root branch build/full suite passed 2247 tests; after ancestry-preserving integration with .11, main build/full suite passed 2255 tests with four existing skips (+15 baseline). Seven supervisor tests cover real launcher exit, reconnect/authentication, launch failure, safe stop/escalation and output limits/order. vsce ls --no-dependencies confirms dist/job-supervisor.mjs ships. No production daemon/process intervention.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -79,3 +81,9 @@ agent: /root/supervisor
 starting: Implement per-job supervisor spawn, authenticated reconnect/status, durable output handoff, and PID/start-identity checked graceful/escalating stop with isolated real subprocess tests.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Completed independent per-job supervisors with private IPC launch environment, nonce-authenticated reconnect, identity-checked direct-child stop, bounded durable ordered output, and packaged runtime. Integrated b5430f3/0ef8377/2b88525; main build and 2255 tests pass, four existing skips. Darwin identity uses ps start plus surviving direct-child handle; supervisor replacement recovery is not supported. Safe daemon output routing follows in TASK-17.2.13.1.
+<!-- SECTION:FINAL_SUMMARY:END -->
