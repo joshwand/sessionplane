@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { JobSupervisorConnection, launchSupervisor, processIdentity, signalVerifiedGroup } from '../src/job-supervisor.js';
+import { JobSupervisorConnection, coalesceOutput, launchSupervisor, processIdentity, signalVerifiedGroup } from '../src/job-supervisor.js';
 
 const fixtures: Array<{ home: string; connection: JobSupervisorConnection }> = [];
 afterEach(async () => { await Promise.all(fixtures.splice(0).map(async ({ home, connection }) => { try { const status = await connection.status(); if (status.state === 'running' || status.state === 'stopping') await connection.stop(); } catch {} try { const raw = JSON.parse(await readFile(join(home, 'jobs', 'managed-job', 'supervisor.json'), 'utf8')); process.kill(raw.supervisor.pid, 'SIGKILL'); } catch {} await rm(home, { recursive: true, force: true }); })); });
@@ -25,6 +25,12 @@ async function eventually<T>(read: () => Promise<T>, test: (value: T) => boolean
 }
 
 describe('managed job supervisor (real subprocess)', () => {
+  it('preserves stream arrival order while batching adjacent chunks', () => {
+    expect(coalesceOutput([
+      { stream: 'stdout', data: Buffer.from('A') }, { stream: 'stderr', data: Buffer.from('B') }, { stream: 'stdout', data: Buffer.from('C') }, { stream: 'stdout', data: Buffer.from('D') },
+    ]).map((chunk) => `${chunk.stream}:${chunk.data.toString()}`)).toEqual(['stdout:A', 'stderr:B', 'stdout:CD']);
+  });
+
   it('continues durable output after the process that launched it exits', async () => {
     const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-parent-'));
     const modulePath = resolve(process.cwd(), 'out/job-supervisor.js');

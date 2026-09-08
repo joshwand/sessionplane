@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 21:16'
+updated_date: '2026-09-08 21:17'
 labels:
   - m3
   - detached
@@ -49,6 +49,8 @@ Deliver the approved per-job supervisor and verified managed-process lifecycle i
 [01a082ce-c3d2-7080-951a-3fb9ebd97286] Follow-up review fixes: terminal status now publishes only after child stdio close and its append queue drains; failed launch still publishes authenticated terminal failure; fixture teardown stops only its verified children before ending supervisors; extension packaging deletes stale supervisor output when daemon source is absent. macOS stock ps start evidence is second-granularity, so supervisor control additionally requires its still-live direct ChildProcess handle (exit/signal fields must remain null) before every signal; it never falls back to a PID-only signal. A true restart identity with subsecond Darwin evidence needs a future native/libproc implementation; this increment reconnects to the surviving supervisor and does not reparent/restart it.
 
 [01a082ce-c3d2-7080-951a-3fb9ebd97286] Final supervisor output fix: output data now batches for 25ms before durable appends and pauses both streams above a 512 KiB pending-byte high water mark, resuming below 256 KiB. Before each append, retention compacts for either the byte ceiling or index-entry ceiling; the real-subprocess regression forces a four-entry index ceiling with separate tiny chunks and proves later tail output remains captured. Focused daemon build and six supervisor subprocess tests pass.
+
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Final ordering correction: output batching now retains one arrival-ordered chunk list and merges only adjacent chunks from the same stream. It never groups all stdout before stderr. Added deterministic stream-order regression; focused daemon build and seven supervisor tests pass.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
