@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-08 00:17'
+updated_date: '2026-09-08 00:21'
 labels:
   - m3
   - detached
@@ -42,12 +42,16 @@ Create daemon-owned shells and watchers that survive turns, with spawn/list/stop
 3. Implement durable job metadata/output, process lifecycle, adoption safety, and sampling/feed behavior in the daemon.
 4. Add focused protocol and daemon tests, including initiating-turn completion and daemon restart recovery.
 5. Verify and finalize TASK-17.2 before starting TASK-17.3.
+
+Approved foundation sequence: TASK-17.2.1 protocol contract; TASK-17.2.2 durable identity/lineage registry; TASK-17.2.3 provider evidence; then daemon projection integration. Each merges after independent review and verification before dependent work starts.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 Produced the design-only M3 detached-work specification in doc-1. It covers lane terminology, sequencing, durable job/output/watermark records, a per-job supervisor for restart survival, observe-only adoption and PID reuse safety, sampling/feed semantics, additive RPC and events/errors, stale/version-skew behavior, dock/composer UX, terminal handoff, security/limits, testing, rollout, and ten explicit Alex approval decisions. No product code was changed.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex. Initial inspection: Claude SidecarRef exposes toolUseId/spawnDepth but no immediate parent identity; nested ancestry must be recovered from an actual spawning tool call, otherwise unresolved. Codex generated Thread includes parentThreadId and legacy source.subAgent.thread_spawn.parent_thread_id. Existing turn-end TaskTracker.settleRunning synthesizes stopped state; new projection must not inherit that guess as verified completion. These are integration constraints for provider discovery.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
