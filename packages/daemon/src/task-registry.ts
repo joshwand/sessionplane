@@ -109,7 +109,7 @@ export class TaskRegistry {
   private readonly newId: () => string;
   private readonly snapshotTtlMs: number;
   private readonly persist: (path: string, contents: string) => Promise<void>;
-  private store: PersistedStore = { version: STORE_VERSION, nextTaskId: 1, nextRevision: 0, discoveryComplete: {}, nodes: [] };
+  private store: PersistedStore = { version: STORE_VERSION, nextTaskId: 1, nextRevision: 0, discoveryComplete: safeCoverageMap(), nodes: [] };
   private readonly snapshots = new Map<string, Snapshot>();
   private readonly listeners = new Set<(event: TaskRegistryEvent) => void>();
   private serial: Promise<void> = Promise.resolve();
@@ -141,6 +141,7 @@ export class TaskRegistry {
     const loaded = validated.success ? clone(validated.data) as PersistedStore : undefined;
     if (!loaded || !validGraph(loaded)) throw new TaskRegistryError('Task registry shape is malformed; left untouched.', 'TaskRegistryCorrupt');
     if (loaded.version !== STORE_VERSION) throw new TaskRegistryError('Unsupported task registry schema; left untouched.', 'TaskRegistryCorrupt');
+    loaded.discoveryComplete = safeCoverageMap(loaded.discoveryComplete);
     this.store = loaded;
     // A persisted control handle and a last-seen live indication are history,
     // not proof that a provider process survived this daemon restart.
@@ -152,7 +153,7 @@ export class TaskRegistry {
       if (changed) this.bump(node);
     }
     // Discovery must be re-established by provider evidence after a restart.
-    for (const root of Object.keys(this.store.discoveryComplete)) this.store.discoveryComplete[root] = false;
+    for (const root of Object.keys(this.store.discoveryComplete)) setCoverage(this.store.discoveryComplete, root, false);
     this.nextRevision();
     this.snapshots.clear();
     this.initialized = true;
@@ -165,24 +166,24 @@ export class TaskRegistry {
   }
 
   async upsert(observation: TaskObservation): Promise<TaskNode> {
-    validateObservation(observation);
+    const parsed = parseObservation(observation);
     return this.mutate(() => {
-      const identity = identityOf(observation);
-      let node = this.findIdentity(observation.rootSessionId, identity);
+      const identity = identityOf(parsed);
+      let node = this.findIdentity(parsed.rootSessionId, identity);
       if (!node) {
-        node = this.newNode(observation.rootSessionId, identity, observation.summary, false);
+        node = this.newNode(parsed.rootSessionId, identity, parsed.summary, false);
         this.store.nodes.push(node);
       }
       const wasStub = node.stub;
       Object.assign(node, {
-        summary: clone(observation.summary), provider: observation.provider,
-        ownerSessionId: observation.ownerSessionId, executionId: observation.executionId ?? undefined,
-        turnId: observation.turnId, lifetime: observation.lifetime ?? 'unknown',
-        relationToOwnerTurn: observation.relationToOwnerTurn ?? 'unknown', observation: observation.observation ?? 'unknown',
-        control: clone(observation.control ?? { canStop: false, canOpenTranscript: false, stopScope: 'unknown' }),
-        transcript: observation.transcript && clone(observation.transcript), stub: false, diagnostic: undefined, removed: false,
+        summary: clone(parsed.summary), provider: parsed.provider,
+        ownerSessionId: parsed.ownerSessionId, executionId: parsed.executionId ?? undefined,
+        turnId: parsed.turnId, lifetime: parsed.lifetime ?? 'unknown',
+        relationToOwnerTurn: parsed.relationToOwnerTurn ?? 'unknown', observation: parsed.observation ?? 'unknown',
+        control: clone(parsed.control ?? { canStop: false, canOpenTranscript: false, stopScope: 'unknown' }),
+        transcript: parsed.transcript && clone(parsed.transcript), stub: false, diagnostic: undefined, removed: false,
       });
-      const parentEvents = hasOwn(observation, 'parent') && observation.parent !== undefined ? this.reconcileParent(node, observation.parent) : [];
+      const parentEvents = hasOwn(parsed, 'parent') && parsed.parent !== undefined ? this.reconcileParent(node, parsed.parent) : [];
       const promoted = wasStub ? this.reconcileWaitingChildren(node.ref) : [];
       this.bump(node);
       return { value: publicNode(node), events: [...parentEvents, ...promoted, { type: 'updated' as const, ref: node.ref, revision: node.revision }] };
@@ -194,7 +195,7 @@ export class TaskRegistry {
 
   /** Coverage is source evidence, never inferred from the number of retained nodes. */
   async setDiscoveryComplete(rootSessionId: string, complete: boolean): Promise<void> {
-    await this.mutate(() => { if (this.store.discoveryComplete[rootSessionId] !== complete) { this.store.discoveryComplete[rootSessionId] = complete; this.nextRevision(); } return { value: undefined, events: [] }; });
+    await this.mutate(() => { if (getCoverage(this.store.discoveryComplete, rootSessionId) !== complete) { setCoverage(this.store.discoveryComplete, rootSessionId, complete); this.nextRevision(); } return { value: undefined, events: [] }; });
   }
 
   async remove(ref: TaskRef): Promise<boolean> {
@@ -231,7 +232,7 @@ export class TaskRegistry {
       offset = cursor.offset; id = cursor.id;
     } else {
       id = this.newId();
-      snapshot = { root: rootSessionId, expiresAt: this.now() + this.snapshotTtlMs, nodes: this.store.nodes.filter((node) => node.ref.rootSessionId === rootSessionId && !node.removed).map(publicNode), revision: String(this.store.nextRevision), discoveryComplete: this.store.discoveryComplete[rootSessionId] ?? false };
+      snapshot = { root: rootSessionId, expiresAt: this.now() + this.snapshotTtlMs, nodes: this.store.nodes.filter((node) => node.ref.rootSessionId === rootSessionId && !node.removed).map(publicNode), revision: String(this.store.nextRevision), discoveryComplete: getCoverage(this.store.discoveryComplete, rootSessionId) ?? false };
       this.snapshots.set(id, snapshot);
       while (this.snapshots.size > MAX_SNAPSHOTS) this.snapshots.delete(this.snapshots.keys().next().value!);
     }
@@ -308,7 +309,10 @@ function sameRef(a: TaskRef, b: TaskRef): boolean { return a.rootSessionId === b
 function publicNode(node: PersistedNode): TaskNode { const { identity: _identity, stub: _stub, diagnostic: _diagnostic, removed: _removed, ...result } = clone(node); return result; }
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
 function stubSummary(taskId: string): TaskSummary { return { taskId, kind: 'subagent', label: 'Unresolved ancestor', state: 'closed', origin: 'transcript' }; }
-function validateObservation(value: TaskObservation): void { if (!observationSchema.safeParse(value).success) throw new TypeError('Task observations require valid provider-qualified evidence and explicit nonempty execution identity (null means unknown).'); }
+function parseObservation(value: TaskObservation): TaskObservation { const parsed = observationSchema.safeParse(value); if (!parsed.success) throw new TypeError('Task observations require valid provider-qualified evidence and explicit nonempty execution identity (null means unknown).'); return parsed.data as TaskObservation; }
+function safeCoverageMap(source?: Record<string, boolean>): Record<string, boolean> { const result: Record<string, boolean> = Object.create(null) as Record<string, boolean>; for (const key of Object.keys(source ?? {})) setCoverage(result, key, source![key]!); return result; }
+function getCoverage(source: Record<string, boolean>, root: string): boolean | undefined { return hasOwn(source, root) ? source[root] : undefined; }
+function setCoverage(source: Record<string, boolean>, root: string, complete: boolean): void { Object.defineProperty(source, root, { value: complete, writable: true, enumerable: true, configurable: true }); }
 function encodeCursor(id: string, offset: number): string { return Buffer.from(JSON.stringify({ id, offset })).toString('base64url'); }
 function decodeCursor(cursor: string): { id: string; offset: number } { try { const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')); if (typeof value.id !== 'string' || !Number.isSafeInteger(value.offset) || value.offset < 0) throw new Error(); return value; } catch { throw new TaskRegistryError('Task snapshot expired.', 'TaskSnapshotExpired'); } }
 function validGraph(store: PersistedStore): boolean {

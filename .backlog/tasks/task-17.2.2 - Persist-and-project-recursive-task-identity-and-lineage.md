@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:19'
-updated_date: '2026-09-08 00:42'
+updated_date: '2026-09-08 00:45'
 labels: []
 dependencies:
   - TASK-17.2.1
@@ -45,6 +45,8 @@ Daemon task-tree registry foundation: provider-qualified execution identity, dur
 [01a078fb-e803-7760-88fb-34eaf37d5dce] review hardening: strict Zod store schema plus semantic graph/counter validation; load-before-use lifecycle; root-bound immutable snapshot revision/coverage and cursor guard; cloned post-persist events; tombstone and omitted-parent reconciliation. Focused Vitest 8/8 and daemon tsc -b pass.
 
 [01a078fb-e803-7760-88fb-34eaf37d5dce] final correctness pass: write-compatible observation Zod validation; one-shot successful load lifecycle blocks accidental overwrite after failed init; recovery bumps changed node revisions; safe counter exhaustion guards; graph rejects removed parents under live children; structural cycle keys. Focused Vitest 9/9 plus daemon tsc -b pass.
+
+[01a078fb-e803-7760-88fb-34eaf37d5dce] correctness checkpoint: hardened discovery coverage map with null-prototype own-key writes/reads for opaque roots (constructor/__proto__), and capture Zod-parsed cloned observations before serialized mutation. Added focused regressions; task-registry Vitest 11/11 and daemon tsc -b pass. Branch codex/m3-task-registry in /private/tmp/vsagent-m3-task-registry; parent session to merge.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

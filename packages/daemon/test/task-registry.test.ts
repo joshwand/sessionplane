@@ -142,6 +142,29 @@ describe('TaskRegistry', () => {
     await expect(exhausted.observe(observation())).rejects.toThrow('must load successfully');
   });
 
+  it('treats opaque root names as own coverage keys', async () => {
+    const store = await registry();
+    await store.setDiscoveryComplete('constructor', true);
+    await store.setDiscoveryComplete('__proto__', true);
+    expect(store.list('constructor').discoveryComplete).toBe(true);
+    expect(store.list('__proto__').discoveryComplete).toBe(true);
+    expect(store.list('toString').discoveryComplete).toBe(false);
+  });
+
+  it('captures the validated observation before queued callers can mutate it', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const store = await registry({ persist: async (path, contents) => { await gate; await writeFile(path, contents); } });
+    const sighting = observation();
+    const pending = store.upsert(sighting);
+    await Promise.resolve();
+    sighting.executionId = '';
+    release();
+    const stored = await pending;
+    expect(stored.executionId).toBe('run-1');
+    expect(store.get(stored.ref)?.executionId).toBe('run-1');
+  });
+
   it('retains parentage when a routine observation omits parent, and restores a tombstoned ancestor stub', async () => {
     const store = await registry();
     const parent = await store.observe(observation({ providerTaskId: 'parent', executionId: 'parent', parent: { kind: 'session', sessionId: root } }));
