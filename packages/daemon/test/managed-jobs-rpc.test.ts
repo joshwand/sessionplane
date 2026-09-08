@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { WebSocket } from 'ws';
@@ -6,13 +6,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RpcErrorCodes } from '@vsagent/protocol';
 import { DaemonServer } from '../src/server.js';
 import { IdleGovernor } from '../src/idle.js';
+import { JobSupervisorConnection } from '../src/job-supervisor.js';
 
 const homes: string[] = [];
 const servers: DaemonServer[] = [];
-afterEach(async () => { await Promise.all(servers.splice(0).map((server) => server.close())); await new Promise((resolve) => setTimeout(resolve, 120)); for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); });
+afterEach(async () => { await Promise.all(servers.splice(0).map((server) => server.close())); for (const home of homes.splice(0)) { const root = join(home, '.vsagent', 'jobs'); for (const entry of (() => { try { return readdirSync(root); } catch { return []; } })()) { const descriptor = join(root, entry, 'supervisor.json'); try { const connection = await JobSupervisorConnection.fromDescriptor(descriptor); await connection.stop({ force: true }); } catch {} try { process.kill(JSON.parse(readFileSync(descriptor, 'utf8')).supervisor.pid, 'SIGKILL'); } catch {} } await new Promise((resolve) => setTimeout(resolve, 80)); rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); } });
 
-async function start(home: string, options: ConstructorParameters<typeof DaemonServer>[2] = {}) {
+async function start(home: string, options: ConstructorParameters<typeof DaemonServer>[2] = {}, configure?: (server: DaemonServer) => void) {
   const server = new DaemonServer({ claudeDir: join(home, '.claude'), claudeStateFile: join(home, '.claude.json'), vsagentDir: join(home, '.vsagent') }, undefined, { detachedJobsEnabled: true, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js'), ...options });
+  configure?.(server);
   servers.push(server); const info = await server.listen(); return { server, info };
 }
 async function connect(info: { port: number; token: string }) {
@@ -26,6 +28,20 @@ async function connect(info: { port: number; token: string }) {
 function spawnParams(code: string) { return { kind: 'shell', label: 'tiny child', command: { executable: process.execPath, args: ['-e', code] }, cwd: process.cwd() }; }
 
 describe('managed job lifecycle RPC', () => {
+  it('leaves a managed job alive after its initiating runner turn completes', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vsagent-managed-rpc-')); homes.push(home); const sessionId = '11111111-2222-3333-4444-555555555555';
+    const project = join(home, '.claude', 'projects', '-managed-rpc'); mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, `${sessionId}.jsonl`), JSON.stringify({ type: 'user', uuid: 'u', parentUuid: null, sessionId, cwd: process.cwd(), timestamp: new Date().toISOString(), message: { role: 'user', content: 'hi' } }) + '\n');
+    let events: any; let runner: any;
+    const { server, info } = await start(home, {}, (value) => { value.runnerFactory = (next: any) => (events = next, runner = { kind: 'fake', status: 'idle', async start() {}, async setPermissionMode() {}, async setModel() {}, async listModels() { return []; }, async getContextUsage() { return { usedTokens: 0 }; }, send() {}, respondPermission() { return false; }, async interrupt() {}, async stop() {}, } as any); });
+    const client = await connect(info); await client.call('sessions.resume', { sessionId }); runner.status = 'running'; events.onStatus('running');
+    const spawned = await client.call('jobs.spawn', { ...spawnParams("let n=0; setInterval(() => process.stdout.write('turn'+(++n)+'\\n'), 30)"), provenance: { sessionId } });
+    runner.status = 'idle'; events.onStatus('idle');
+    await vi.waitFor(async () => expect((await client.call('jobs.readOutput', { jobId: spawned.result.job.jobId })).result.chunks.length).toBeGreaterThan(0));
+    expect(server.hasLiveWork).toBe(true); expect(server.hasRunningWork).toBe(true);
+    const job = await client.call('jobs.get', { jobId: spawned.result.job.jobId }); await client.call('jobs.stop', { jobId: job.result.job.jobId, expectedProcStart: job.result.job.process.procStart, force: true });
+    await vi.waitFor(() => { expect(server.hasLiveWork).toBe(false); expect(server.hasRunningWork).toBe(false); }); client.close();
+  });
   it('spawns independently of the initiating RPC, rejects a failed launch truthfully, and serializes stop', async () => {
     const home = mkdtempSync(join(tmpdir(), 'vsagent-managed-rpc-')); homes.push(home);
     const { info } = await start(home); const client = await connect(info);
