@@ -67,6 +67,29 @@ describe('TaskService', () => {
     expect(restarted.find(root, stable)!.revision).toBe(before);
   });
 
+  it('removes a provider identity after reload without depending on a fresh update event', async () => {
+    const first = await store();
+    await first.observe(sighting({ provider: 'codex', ownerSessionId: root, providerTaskId: 'child', executionId: null }));
+    const restarted = await store(first.path);
+    const service = new TaskService(restarted, async () => ({ observations: [], discoveryComplete: false }));
+    await expect(service.removeByIdentity(root, { provider: 'codex', ownerSessionId: root, providerTaskId: 'child', executionId: null })).resolves.toBe(true);
+    expect(restarted.list(root).nodes).toHaveLength(0);
+  });
+
+  it('queues identity deletion behind an in-flight refresh', async () => {
+    const registry = await store(); let release!: () => void;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const service = new TaskService(registry, async () => {
+      await blocked;
+      return { observations: [sighting({ provider: 'codex', ownerSessionId: root, providerTaskId: 'child', executionId: null })], discoveryComplete: true };
+    });
+    const refresh = service.refresh(root);
+    const remove = service.removeByIdentity(root, { provider: 'codex', ownerSessionId: root, providerTaskId: 'child', executionId: null });
+    release(); await refresh;
+    await expect(remove).resolves.toBe(true);
+    expect(registry.list(root).nodes).toHaveLength(0);
+  });
+
   it('does not evict a client cursor or write coverage for repeated unchanged refreshes', async () => {
     let writes = 0; const directory = await mkdtemp(join(tmpdir(), 'vsagent-task-service-noop-'));
     const registry = new TaskRegistry(taskRegistryPath(directory), { persist: async (path, contents) => { writes++; await writeFile(path, contents); } }); await registry.load();

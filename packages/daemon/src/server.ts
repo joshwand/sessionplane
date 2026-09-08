@@ -485,8 +485,6 @@ export class DaemonServer {
   private readonly runnerNotices = new Map<string, ChatItem[]>();
   private readonly created = new Map<string, Session>();
   private readonly connections = new Set<Connection>();
-  /** Provider identities learned from the registry, indexed only by interested roots. */
-  private readonly taskRefsByRoot = new Map<string, Map<string, { rootSessionId: string; taskKey: string }>>();
   /** Swappable for tests. */
   runnerFactory: RunnerFactory = (events) => new ClaudeSdkRunner(events);
   /** Codex counterpart, separate so existing Claude-focused tests can keep replacing runnerFactory. */
@@ -554,7 +552,13 @@ export class DaemonServer {
       // costs the search nothing in freshness.
       listSessions: () => this.sessions.listSessionsForSearch(),
     });
-    this.codexPool.subscribe(notification => void this.handleCodexTaskNotification(notification.method, notification.params));
+    this.codexPool.subscribe(notification => {
+      if (notification.method === 'thread/deleted' || notification.method === 'thread/archived') {
+        const threadId = codexNotificationThreadId(notification.params);
+        if (threadId !== undefined) this.onCodexRemoved(threadId);
+      }
+      void this.handleCodexTaskNotification(notification.method, notification.params).catch(() => undefined);
+    });
     this.token = token ?? randomBytes(32).toString('hex');
     this.observer = new Observer(
       env,
@@ -603,20 +607,23 @@ export class DaemonServer {
    * source. Public for fixture tests; production calls it from the shared pool.
    */
   async handleCodexTaskNotification(method: string, params: unknown): Promise<void> {
-    const threadId = (params && typeof params === 'object' ? (params as { threadId?: unknown }).threadId : undefined);
-    if (typeof threadId !== 'string' || threadId.length === 0) return;
-    if (method === 'thread/archived') return; // archive is historical retention, never deletion
+    const threadId = codexNotificationThreadId(params);
+    if (threadId === undefined) return;
+    if (method === 'thread/archived') {
+      await this.refreshInterestedTaskRoots();
+      return; // archive is historical retention, never deletion
+    }
     if (method === 'thread/deleted') {
       const service = this.taskService;
       if (service !== undefined) {
-        for (const [root, refs] of this.taskRefsByRoot) {
-          if (![...this.connections].some((connection) => connection.taskRoots.has(root))) continue;
-          const ref = refs.get(`codex:${threadId}`);
-          if (ref !== undefined) await service.remove(ref).catch(() => undefined);
+        const roots = new Set<string>();
+        for (const connection of this.connections) for (const root of connection.taskRoots) roots.add(root);
+        for (const root of roots) {
+          await service.removeByIdentity(root, {
+            provider: 'codex', ownerSessionId: root, providerTaskId: threadId, executionId: null,
+          }).catch(() => undefined);
         }
       }
-      const session = await this.findSessionAnywhere(threadId);
-      if (session?.provider === 'codex') this.onCodexRemoved(threadId);
       return;
     }
     if (method === 'thread/updated' || method === 'thread/statusChanged' || method === 'thread/started') {
@@ -866,7 +873,6 @@ export class DaemonServer {
 
   private async publishTaskEvent(service: TaskService, event: TaskRegistryEvent): Promise<void> {
     if (event.type === 'removed') {
-      this.taskRefsByRoot.get(event.ref.rootSessionId)?.forEach((ref, key, refs) => { if (ref.taskKey === event.ref.taskKey) refs.delete(key); });
       const interested = [...this.connections].filter((connection) => connection.taskRoots.has(event.ref.rootSessionId));
       for (const connection of interested) this.notify(connection, 'tasks.removed', { ref: event.ref, revision: event.revision });
       return;
@@ -875,9 +881,6 @@ export class DaemonServer {
     // read after its root tail to publish the node and its actual revision.
     const node = await service.get(event.ref);
     if (node === undefined) return;
-    let refs = this.taskRefsByRoot.get(node.ref.rootSessionId);
-    if (refs === undefined) { refs = new Map(); this.taskRefsByRoot.set(node.ref.rootSessionId, refs); }
-    refs.set(`${node.provider}:${node.summary.taskId}`, node.ref);
     const interested = [...this.connections].filter((connection) => connection.taskRoots.has(event.ref.rootSessionId));
     if (interested.length === 0) return;
     for (const connection of interested) this.notify(connection, 'tasks.updated', { node, revision: node.revision });
@@ -3614,6 +3617,14 @@ function validTaskRef(value: unknown): value is { rootSessionId: string; taskKey
     && (value as { rootSessionId: string }).rootSessionId.length > 0
     && typeof (value as { taskKey?: unknown }).taskKey === 'string'
     && (value as { taskKey: string }).taskKey.length > 0;
+}
+
+/** Codex emits threadId for most lifecycle notifications and thread.id on started. */
+function codexNotificationThreadId(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const params = value as { threadId?: unknown; thread?: { id?: unknown } };
+  if (typeof params.threadId === 'string' && params.threadId.length > 0) return params.threadId;
+  return typeof params.thread?.id === 'string' && params.thread.id.length > 0 ? params.thread.id : undefined;
 }
 
 /** Record kinds the SDK's fork slices over; sidechain records are excluded. */
