@@ -225,6 +225,10 @@ export class ClaudeSdkRunner implements Runner {
         : { resume: options.sessionId }),
       cwd: options.cwd,
       includePartialMessages: true,
+      // The SDK requires this launch capability before a running session can
+      // switch to bypassPermissions. The selected initial mode remains
+      // independent below, so normal starts keep their requested mode.
+      allowDangerouslySkipPermissions: true,
       canUseTool: (toolName, input, { signal, agentID, toolUseID }) =>
         this.onCanUseTool(toolName, input, signal, agentID, toolUseID),
       // Load the same setting sources the interactive CLI would, so hooks,

@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { RunnerEvents } from '../src/runners/runner.js';
 
 const queryCalls: Array<{ options: Record<string, unknown> }> = [];
+const permissionModeChanges: string[] = [];
 
 vi.mock('@anthropic-ai/claude-agent-sdk', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -19,6 +20,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', async (importOriginal) => {
       const finished = new Promise<void>((resolve) => { finish = resolve; });
       return {
         async interrupt() { finish(); },
+        async setPermissionMode(mode: string) { permissionModeChanges.push(mode); },
         async *[Symbol.asyncIterator]() { await finished; },
       };
     },
@@ -63,6 +65,39 @@ async function consumeParentResult(runner: ClaudeSdkRunner): Promise<void> {
 }
 
 describe('ClaudeSdkRunner SDK permission callback', () => {
+  it.each([
+    { fresh: true, initialMode: 'plan' },
+    { fresh: true, initialMode: 'bypassPermissions' },
+    { fresh: true, initialMode: undefined },
+    { fresh: false, initialMode: 'plan' },
+    { fresh: false, initialMode: 'bypassPermissions' },
+    { fresh: false, initialMode: undefined },
+  ])('enables a runtime bypass switch for $fresh fresh and resumed runners while preserving $initialMode', async ({ fresh, initialMode }) => {
+    queryCalls.length = 0;
+    permissionModeChanges.length = 0;
+    const { runner } = setup();
+
+    await runner.start({
+      sessionId: 'permission-mode-session',
+      cwd: '/tmp',
+      fresh,
+      ...(initialMode === undefined ? {} : { permissionMode: initialMode }),
+    });
+
+    expect(queryCalls[0]?.options).toMatchObject({
+      allowDangerouslySkipPermissions: true,
+      ...(initialMode === undefined ? {} : { permissionMode: initialMode }),
+    });
+    expect(queryCalls[0]?.options).toHaveProperty(fresh ? 'sessionId' : 'resume', 'permission-mode-session');
+    if (initialMode === undefined) {
+      expect(queryCalls[0]?.options).not.toHaveProperty('permissionMode');
+    }
+
+    await runner.setPermissionMode('bypassPermissions');
+    expect(permissionModeChanges).toEqual(['bypassPermissions']);
+    await runner.stop();
+  });
+
   it('preserves SDK-reported nested and root provenance without inventing an agent id', async () => {
     const { runner, requests } = setup();
     const canUseTool = await callback(runner);
