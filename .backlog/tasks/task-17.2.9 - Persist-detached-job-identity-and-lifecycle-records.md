@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.9
 title: Persist detached-job identity and lifecycle records
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-08 18:33'
 labels:
   - m3
   - detached
@@ -30,6 +31,21 @@ Deliver the durable vsagent-owned job registry from doc-1 sections 4, 5.2 and 14
 - [ ] #3 Tests cover interrupted writes, schema recovery, immutable snapshots and retained provenance; environment secret values are not persisted or exposed.
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add daemon-only job registry with canonical per-job schema-v1 job.json, immutable creation/provenance, validated task/root linkage, allowlisted projection and bounded filesystem reads.
+2. Serialize mutations; reserve revisions in an atomic global revision fence, append prepare audit evidence, atomically commit job.json, then append commit audit evidence. Define recovery and read-only behavior for each interrupted boundary without reusing revisions.
+3. Recover retained metadata safely: reject newer schemas, preserve corruption/partial records, reconcile audit evidence, and project loaded nonterminal jobs unknown/noncontrollable until later verification.
+4. Test crash boundaries, concurrency, provenance retention, immutable snapshots, schema handling, secret-field exclusion and path safety. Independently review, root-build/full-suite verify, merge and finalize metadata-only increment.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a0822b-d77e-7d80-9165-92e6293dc31c] executor: codex; agent /root/job_registry. Design review retained events.jsonl in metadata scope rather than deferring it. job.json is canonical lifecycle authority; revision.json reserves globally unique revisions; prepare/commit audit evidence is reconciled against canonical record hash and event identity. Failed reservations leave gaps. Persisted running/control claims are not current authority after reload. Runtime process verification, outputs, RPC handlers and supervision remain later tasks.
+<!-- SECTION:NOTES:END -->
+
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
@@ -46,5 +62,10 @@ author: @codex
 created: 2026-09-08 04:32
 ---
 [01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
+---
+
+created: 2026-09-08 18:30
+---
+executor: codex; session: 01a0822b-d77e-7d80-9165-92e6293dc31c; agent: /root; starting: durable job identity/lifecycle metadata and recovery, isolated registry increment only.
 ---
 <!-- COMMENTS:END -->
