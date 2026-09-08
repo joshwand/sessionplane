@@ -106,6 +106,8 @@ describe('ClaudeSdkRunner SDK permission callback', () => {
       signal: new AbortController().signal, toolUseID: 'tool-two', requestId: 'sdk-two',
     });
 
+    expect(runner.respondPermission('not-a-pending-request', { behavior: 'allow' })).toBe(false);
+    expect(resolved).toEqual([]);
     runner.respondPermission(requests[0]!.requestId, { behavior: 'allow' });
     await expect(first).resolves.toMatchObject({ behavior: 'allow' });
     expect(resolved).toEqual([requests[0]!.requestId]);
@@ -149,11 +151,12 @@ describe('ClaudeSdkRunner SDK permission callback', () => {
     const pending = canUseTool('Bash', {}, {
       signal: new AbortController().signal, agentID: 'agent-nested', toolUseID: 'tool-nested', requestId: 'sdk-nested',
     });
+    const statusesAfterPrompt = statuses.length;
 
     runner.send('parent turn continues');
     expect(runner.status).toBe('needs-input');
     await consumeParentResult(runner);
-    expect(statuses).toContain('needs-input');
+    expect(statuses.slice(statusesAfterPrompt)).toEqual(['exited']);
     expect(runner.status).toBe('exited');
 
     runner.respondPermission(requests[0]!.requestId, { behavior: 'allow' });
