@@ -13,6 +13,8 @@ import type {
   ProjectRef,
   SearchHit,
   Session,
+  TaskNode,
+  TaskRef,
 } from './types.js';
 
 /**
@@ -202,6 +204,26 @@ export interface RpcRequestMap {
   'sessions.stopTask': {
     params: { sessionId: string; taskId: string };
     result: { stopped: true };
+  };
+  /**
+   * Page the additive recursive task projection for one root session. This is
+   * feature-detected through daemon.status.capabilities.taskTree; direct
+   * `Session.tasks` remains the compatibility path when it is absent.
+   */
+  'tasks.list': {
+    params: { rootSessionId: string; cursor?: string; limit?: number };
+    result: {
+      nodes: TaskNode[];
+      snapshotRevision: string;
+      nextCursor?: string;
+      discoveryComplete: boolean;
+    };
+  };
+  'tasks.get': { params: { ref: TaskRef }; result: { node: TaskNode } };
+  /** Acceptance means the provider accepted the request, not that it completed. */
+  'tasks.stop': {
+    params: { ref: TaskRef; expectedExecutionId?: string };
+    result: { accepted: true; node: TaskNode };
   };
   /**
    * Read a subagent's sidecar transcript. Sidecars live beside the session at
@@ -455,4 +477,7 @@ export const RpcErrorCodes = {
   DaemonBusy: -32008, // shutdown refused; a runner is mid-turn. Pass force or whenIdle
   TaskNotFound: -32009, // no live task under that id, or no sidecar transcript for it
   SearchSuperseded: -32010, // a newer sessions.search on this connection replaced this one
+  TaskSnapshotExpired: -32011, // tasks.list cursor is no longer bound to a retained snapshot
+  TaskNotControllable: -32012, // task exists but its provider exposes no current stop handle
+  TaskIdentityMismatch: -32013, // expected execution no longer matches the canonical task
 } as const;

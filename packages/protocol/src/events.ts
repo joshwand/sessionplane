@@ -1,7 +1,7 @@
 // Server -> client notifications. Every event carries a monotonically increasing
 // per-connection seq so clients can detect gaps and resubscribe.
 
-import type { ChatItem, DaemonStatus, PermissionRequestPayload, Session } from './types.js';
+import type { ChatItem, DaemonStatus, PermissionRequestPayload, Session, TaskNode, TaskRef } from './types.js';
 
 export interface EventEnvelope<T extends EventName = EventName> {
   jsonrpc: '2.0';
@@ -12,6 +12,9 @@ export interface EventEnvelope<T extends EventName = EventName> {
 export interface EventMap {
   'session.updated': { session: Session };
   'session.removed': { sessionId: string };
+  /** Recursive task-tree changes; only emitted when taskTree is advertised. */
+  'tasks.updated': { node: TaskNode; revision: string };
+  'tasks.removed': { ref: TaskRef; revision: string };
   /** A complete new item appended to the conversation. */
   'chat.append': { sessionId: string; item: ChatItem; cursor: string };
   /** Streaming text growth on an existing item (assistant text or thinking). */
