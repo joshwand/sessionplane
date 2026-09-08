@@ -53,6 +53,8 @@ Deliver job output storage, bounded cursor reads, retention and per-agent waterm
 [01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root/output_facade. Facade increment started in /private/tmp/vsagent-task-17-2-10 at core 3106198 + decoder 45719a4; owns job-output-store.ts and its tests only.
 
 [01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root/output_facade. Facade verified checkpoint: global serialized store, opaque cursor paging, non-ack reads, persisted CAS readers, bounded decode, rolling/global/terminal retention. Focused disk+decoder+facade tests: 25 passed.
+
+[01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root/output_facade. Merged approved core fixes ffe461c/cccf467 preserving ancestry. Final focused verification: 32 tests passed (15 disk, 9 decoder, 8 facade); tsc emitted no output-store/disk/decode diagnostics (workspace dependency resolution remains unavailable in this worktree). Facade commit 32fe64e; merge d5a9083.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
