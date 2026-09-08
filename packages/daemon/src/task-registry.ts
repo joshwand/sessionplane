@@ -198,6 +198,31 @@ export class TaskRegistry {
     await this.mutate(() => { if (getCoverage(this.store.discoveryComplete, rootSessionId) !== complete) { setCoverage(this.store.discoveryComplete, rootSessionId, complete); this.nextRevision(); } return { value: undefined, events: [] }; });
   }
 
+  /**
+   * Withdraw current liveness and stop authority not re-confirmed by one source
+   * read. Retained nodes remain historical structure: identity, summary,
+   * parentage, lifetime, and transcript navigation are deliberately untouched.
+   */
+  async expireUnseen(rootSessionId: string, seen: readonly ProviderTaskIdentity[]): Promise<boolean> {
+    const identities = new Set(seen.map((identity) => structuralKey(identity.provider, identity.ownerSessionId, identity.providerTaskId, identity.executionId)));
+    return this.mutate(() => {
+      const events: TaskRegistryEvent[] = [];
+      for (const node of this.store.nodes) {
+        if (node.ref.rootSessionId !== rootSessionId || node.removed) continue;
+        const identity = structuralKey(node.identity.provider, node.identity.ownerSessionId, node.identity.providerTaskId, node.identity.executionId);
+        if (identities.has(identity)) continue;
+        const live = node.observation === 'live';
+        const stopCapable = node.control.canStop || node.control.stopScope !== 'unknown';
+        if (!live && !stopCapable) continue;
+        if (live) node.observation = 'unknown';
+        node.control = { canStop: false, canOpenTranscript: node.control.canOpenTranscript, stopScope: 'unknown' };
+        this.bump(node);
+        events.push({ type: 'updated', ref: node.ref, revision: node.revision });
+      }
+      return { value: events.length > 0, events, persist: events.length > 0 };
+    });
+  }
+
   async remove(ref: TaskRef): Promise<boolean> {
     return this.mutate(() => {
       const index = this.store.nodes.findIndex((node) => sameRef(node.ref, ref) && !node.removed);
@@ -254,7 +279,7 @@ export class TaskRegistry {
     return { nodes: data, snapshotRevision: snapshot.revision, ...(nextOffset < snapshot.nodes.length ? { nextCursor: encodeCursor(id, nextOffset) } : {}), discoveryComplete: snapshot.discoveryComplete };
   }
 
-  private async mutate<T>(operation: () => { value: T; events: TaskRegistryEvent[] }): Promise<T> {
+  private async mutate<T>(operation: () => { value: T; events: TaskRegistryEvent[]; persist?: boolean }): Promise<T> {
     this.assertReady();
     this.mutated = true;
     let resolve!: (value: T) => void; let reject!: (reason?: unknown) => void;
@@ -263,9 +288,10 @@ export class TaskRegistry {
       const before = clone(this.store);
       this.store = clone(before);
       try {
-        const { value, events } = operation();
+        const { value, events, persist = true } = operation();
         const working = this.store;
         this.store = before; // callers cannot observe an uncommitted mutation.
+        if (!persist) { resolve(value); return; }
         await this.persist(this.path, JSON.stringify(working));
         this.store = working;
         for (const event of events) for (const listener of this.listeners) { try { listener(clone(event)); } catch { /* listeners cannot undo durable publication */ } }
