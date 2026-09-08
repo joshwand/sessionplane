@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-09-05 04:40'
-updated_date: '2026-09-05 04:56'
+updated_date: '2026-09-05 05:00'
 labels: []
 dependencies: []
 parent_task_id: TASK-59
@@ -35,6 +35,8 @@ sessionRowTooltip (packages/webview/src/sidebar/model.ts around line 485) emits 
 
 <!-- SECTION:NOTES:BEGIN -->
 [786630eb-ad36-44e8-8b27-43b47376cfad] Added provider, model, permissionMode, contextUsage, activeProfileId to SidebarSessionRow; sessionRowTooltip now appends runner/model/auth/mode/context lines after the session id, reusing contextMeterText from ComposerToolbar.tsx rather than a second context formatter. Runner and auth lines are always present (absent provider reads as Claude, absent activeProfileId reads as local CLI credentials, per Session's own field comments); model/mode/context are omitted when unknown. activeProfileId is shown as its raw id since no ProviderProfile list reaches the webview yet (no RPC change made, per brief's stop-and-report instruction). Updated two pre-existing tooltip fixtures in sidebar-view.test.tsx and one in sidebar-model.test.ts for the new always-present lines; added two new tests covering all-fields-present and all-optional-fields-absent. Verified: pnpm --filter @vsagent/webview exec vitest run test/sidebar-model.test.ts (105 passed), full webview suite (825 passed), pnpm -r build (clean), pnpm -r test (2070 passed, 4 skipped, 0 failed).
+
+[786630eb-ad36-44e8-8b27-43b47376cfad] orchestrator review: extracted contextMeterText/formatTokens into packages/webview/src/context-meter.ts so sidebar/model.ts no longer imports the ComposerToolbar component module; ComposerToolbar re-exports both for existing callers. Full workspace suite green (2070 passed). Merged to main.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

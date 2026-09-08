@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-05 04:39'
-updated_date: '2026-09-05 05:01'
+updated_date: '2026-09-05 06:06'
 labels: []
 dependencies: []
 ordinal: 69000
@@ -23,6 +23,12 @@ The sidebar status marks and the row tooltip do not let a user tell what state a
 - [ ] #2 Every session row tooltip states a concrete status
 - [ ] #3 Session row tooltip carries runner, model, auth, context usage, and permission mode when known
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[786630eb-ad36-44e8-8b27-43b47376cfad] TASK-59.3 and TASK-59.4 merged to main. Full workspace suite after both merges: 2077 passed, 4 skipped, 0 failed. Still unverified visually: the unknown dashed ring against the now-hollow done ring at 8px.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

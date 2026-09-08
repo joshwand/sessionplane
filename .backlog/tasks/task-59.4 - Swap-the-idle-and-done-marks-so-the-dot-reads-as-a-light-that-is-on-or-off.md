@@ -1,11 +1,11 @@
 ---
 id: TASK-59.4
 title: Swap the idle and done marks so the dot reads as a light that is on or off
-status: Pending Review
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-09-05 05:57'
-updated_date: '2026-09-05 06:05'
+updated_date: '2026-09-06 18:33'
 labels: []
 dependencies: []
 parent_task_id: TASK-59

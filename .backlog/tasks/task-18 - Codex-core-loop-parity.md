@@ -5,7 +5,7 @@ status: Pending Review
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:05'
-updated_date: '2026-09-05 01:08'
+updated_date: '2026-09-05 02:46'
 labels:
   - codex
   - parity
@@ -40,6 +40,10 @@ Reach core-loop parity for Codex with graceful absence rather than feature-for-f
 [01a06efc-c24a-7091-ad1f-6dbda33c35c0] User explicitly requested subagents/worktrees. Four isolated worktrees active: foundations, turn-loop, session-features, UI/acceptance. Integrating in dependency order. Foundation landed and full build/regression tests passed.
 
 [01a06efc-c24a-7091-ad1f-6dbda33c35c0] Final verification complete: pnpm -r build && pnpm test passed all 2,014 tests; VSAGENT_CODEX_LIVE=1 pnpm --filter @vsagent/daemon exec vitest run test/codex-live.test.ts passed against final production build in 52.0s. No implementation or automated verification work remains. Parent and human-gated subtasks stay Pending Review awaiting requested explicit presentation and Extension Host acceptance.
+
+session: Codex acceptance-checklist conversation, 2026-09-04 (session ID variables unavailable). Alex completed his chosen manual review in docs/codex-acceptance.md and explicitly made all unannotated checks deferred/non-gating. TASK-18.4 records verified outcomes and exceptions. Prior statements that human checklist coverage alone blocks completion are superseded. Raw fileChange rendering, raw subAgentActivity rendering, and search availability are still open reports; no overall completion asserted.
+
+session: Codex acceptance bug-fix conversation 2026-09-04 (session ID environment variables unavailable). TASK-18.4 is Done: all three inline acceptance bugs fixed and verified by full production build and 2054 standard tests. New session-scoped Codex search returns message IDs through paged history; UI navigation tested for both providers. Alex manual deferrals remain non-gating. No new manual recheck claimed; acceptance doc records fixes separately from original reports.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
