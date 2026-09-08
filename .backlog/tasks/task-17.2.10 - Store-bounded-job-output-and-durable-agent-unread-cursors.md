@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.10
 title: Store bounded job output and durable agent unread cursors
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-08 18:57'
 labels:
   - m3
   - detached
@@ -31,6 +32,15 @@ Deliver job output storage, bounded cursor reads, retention and per-agent waterm
 - [ ] #3 Retention obeys per-job/global ceilings and reports removed unread ranges; tests cover cursor conflicts, restart, invalid cursors and partial writes.
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Implement a standalone daemon output/reader store using the approved protocol and vsagent-owned per-job paths, with bounded append chunks, generation-aware reads and atomic durable state.
+2. Implement serialized per-session compare-and-set watermarks and retention with explicit removed-range reporting; UI reads remain side-effect free.
+3. Cover byte/line limits, UTF-8/control bytes, invalid cursors, retention gaps, concurrent acknowledgements and restart/partial writes with focused tests.
+4. Independently review, run parent build and full suite, merge preserving ancestry, and finalize this storage-only task.
+<!-- SECTION:PLAN:END -->
+
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
@@ -47,5 +57,10 @@ author: @codex
 created: 2026-09-08 04:32
 ---
 [01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
+---
+
+created: 2026-09-08 18:57
+---
+executor: codex; session: 01a08261-4f14-71c0-930b-894d560302e6; agent: /root; starting: isolated output/reader store implementation and recovery verification.
 ---
 <!-- COMMENTS:END -->
