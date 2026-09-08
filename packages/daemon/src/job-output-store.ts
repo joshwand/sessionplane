@@ -193,6 +193,11 @@ export class JobOutputStore {
                 if (decoded.needsMoreBytes || decoded.consumedBytes < raw.length || !remainingBytes || !remainingLines)
                     break;
             }
+            // A fully expired requested interval has no retained tail to wait
+            // for. Return its logical end once so clients do not poll an empty
+            // page forever. Retained incomplete UTF-8 remains at its start.
+            if (!chunks.length && truncated && !manifest.entries.some(entry => entry.logicalEnd > after && entry.logicalStart < before))
+                position = before;
             const end = this.cursor(captured.jobId, position);
             const removedUnread = missingRanges(manifest, after).filter(range => range.start < before).map(range => ({ start: this.cursor(captured.jobId, range.start), end: this.cursor(captured.jobId, Math.min(range.end, before)) }));
             return { jobId: captured.jobId, chunks, start: this.cursor(captured.jobId, after), end, truncated, hasMore: position < before, removedUnread };
@@ -316,7 +321,13 @@ export class JobOutputStore {
         const stat = await lstat(path);
         if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024)
             throw new JobOutputStoreError('Output metadata is unsafe.', 'Unavailable');
-        const parsed = JSON.parse(await readFile(path, 'utf8'));
+            let parsed: unknown;
+            try {
+                parsed = JSON.parse(await readFile(path, 'utf8'));
+            }
+            catch {
+                throw new JobOutputStoreError('Output metadata is corrupt.', 'Corrupt');
+            }
         if (!valid(parsed))
             throw new JobOutputStoreError('Output metadata has an unsupported schema.', 'Corrupt');
         return parsed;
