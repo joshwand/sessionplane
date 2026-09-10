@@ -1205,7 +1205,7 @@ function storeTranscript(
 function LiveItem({ live }: { live: LiveText | undefined }): JSX.Element | null {
   if (live === undefined) return null;
   return (
-    <div className="item live-item">
+    <div className={live.text.length > 0 ? 'item assistant live-item' : 'item live-item'}>
       {live.thinking.length > 0 && live.text.length === 0 && (
         <div className="thinking-body live-thinking">{live.thinking}</div>
       )}
