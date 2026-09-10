@@ -38,6 +38,12 @@ describe('observe-only adopted processes', () => {
     expect(registry.get(job.jobId)).toMatchObject({ state: 'lost', stale: { reason: 'process-unverified' }, control: { canStop: false } });
   });
 
+  it('keeps unavailable identity explicit instead of fabricating an exit', async () => {
+    const { service, registry, setIdentity } = await fixture(); const job = await service.adopt(request());
+    setIdentity({ kind: 'unavailable' }); await service.poll();
+    expect(registry.get(job.jobId)).toMatchObject({ state: 'unknown', stale: { reason: 'process-unverified' } });
+  });
+
   it('captures only newly appended bytes from an explicit, allowlisted regular log', async () => {
     const { home, service, output } = await fixture(); const logs = join(home, 'logs'); await mkdir(logs);
     const log = join(logs, 'service.log'); await writeFile(log, 'historical\n');
@@ -54,8 +60,20 @@ describe('observe-only adopted processes', () => {
     await expect(service.adopt(request({ logPath: other, allowedLogRoots: [logs] }))).rejects.toMatchObject({ code: 'OutputUnavailable' });
     const linked = join(logs, 'linked.log'); await symlink(other, linked);
     await expect(service.adopt(request({ logPath: linked, allowedLogRoots: [logs] }))).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    await expect(service.adopt(request({ logPath: logs, allowedLogRoots: [logs] }))).rejects.toMatchObject({ code: 'OutputUnavailable' });
     const job = await service.adopt(request({ logPath: log, allowedLogRoots: [logs] }));
     await rename(log, `${log}.old`); await writeFile(log, 'replacement'); await service.poll();
     expect(service.get(job.jobId)).toMatchObject({ stale: { reason: 'store-error' } });
+  });
+
+  it('restores a durable EOF offset on restart without replaying prior output', async () => {
+    const { home, service, output } = await fixture(); const logs = join(home, 'logs'); await mkdir(logs);
+    const log = join(logs, 'service.log'); await writeFile(log, 'old\n'); const job = await service.adopt(request({ logPath: log, allowedLogRoots: [logs] }));
+    await writeFile(log, 'one\n', { flag: 'a' }); await service.poll();
+    const registry = new JobRegistry(home); await registry.load(); const restartedOutput = new JobOutputStore(home); await restartedOutput.load();
+    const restarted = new AdoptedJobs(home, registry, restartedOutput, { identity: async () => ({ kind: 'matched', identity: { pid: 42, procStart: 'start-a', verifiedAt: '2026-01-01T00:00:00.000Z' } }) });
+    await writeFile(log, 'two\n', { flag: 'a' }); await restarted.poll();
+    expect((await restartedOutput.readOutput({ jobId: job.jobId })).chunks.map((chunk) => chunk.text).join('')).toBe('one\ntwo\n');
+    await output.maintain();
   });
 });

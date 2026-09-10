@@ -10,6 +10,7 @@ import type { DetachedJob, DetachedJobKind, DetachedJobOwnership, DetachedJobPro
 const STORE_VERSION = 1;
 const MAX_RECORD_BYTES = 1_048_576;
 const MAX_AUDIT_BYTES = 1_048_576;
+export const MAX_RETAINED_JOBS = 32;
 const jobIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const text = (maximum: number) => z.string().min(1).max(maximum);
 const taskRefSchema = z.object({ rootSessionId: text(512), taskKey: text(512) });
@@ -30,7 +31,7 @@ const auditSchema = z.object({ version: z.literal(STORE_VERSION), type: z.enum([
 
 type StoredJob = z.infer<typeof storedJobSchema>;
 type OutputOverlay = z.infer<typeof outputOverlaySchema>;
-export type JobRegistryErrorCode = 'JobRegistryNotLoaded' | 'JobRegistrySchemaTooNew' | 'JobRegistryInvalid' | 'JobRegistryNotFound' | 'JobRegistryProvenanceInvalid';
+export type JobRegistryErrorCode = 'JobRegistryNotLoaded' | 'JobRegistrySchemaTooNew' | 'JobRegistryInvalid' | 'JobRegistryNotFound' | 'JobRegistryProvenanceInvalid' | 'JobRegistryLimitExceeded';
 export class JobRegistryError extends Error {
   constructor(message: string, readonly code: JobRegistryErrorCode) { super(message); this.name = 'JobRegistryError'; }
 }
@@ -140,6 +141,7 @@ export class JobRegistry {
   async create(input: CreateJobInput): Promise<DetachedJob> {
     const captured = clone(input); return this.mutate(async () => {
       this.assertWritable();
+      if (this.jobs.size >= MAX_RETAINED_JOBS) throw new JobRegistryError('Detached job retention limit reached.', 'JobRegistryLimitExceeded');
       const jobId = captured.jobId ?? this.newId(); if (!jobIdSchema.safeParse(jobId).success || this.reservedIds.has(jobId)) throw new JobRegistryError('Invalid or duplicate detached job id.', 'JobRegistryInvalid');
       await this.validateProvenance(captured.provenance);
       const at = this.now().toISOString(); const state = captured.state ?? 'starting'; const revision = String(await this.reserveRevision());
