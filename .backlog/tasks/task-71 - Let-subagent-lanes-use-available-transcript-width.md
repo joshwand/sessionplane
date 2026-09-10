@@ -5,7 +5,7 @@ status: Pending Review
 assignee:
   - '@codex'
 created_date: '2026-09-10 23:43'
-updated_date: '2026-09-10 23:51'
+updated_date: '2026-09-10 23:53'
 labels: []
 dependencies: []
 type: bug
@@ -35,6 +35,8 @@ ordinal: 79000
 [01a08db1-6d11-75e0-8a0b-2068e0762430] Parent /root integrated 7c91051 and cc579fd with merges; adversarial review by /root/review_visuals identified obsolete nested-width assertion, corrected with unchanged 8-test count. Build passes. Browser layout attempts stalled even with escalated headless Chrome; wide/narrow visual acceptance remains unchecked. Full suite rerun with reduced concurrency pending.
 
 [01a08db1-6d11-75e0-8a0b-2068e0762430] Final verification: integrated build passed; webview 41 files / 829 tests passed, including all 8 lane-scroll tests. Protocol 49, session-view 73, transcript 213 passed. Reduced-concurrency daemon run passed 777 with 1 timeout / 4 skipped; isolated rerun of the affected job-output-store-regressions file passed all 10. Browser visual acceptance remains pending; no AC checked based on stylesheet-source tests.
+
+[01a08db1-6d11-75e0-8a0b-2068e0762430] Extension verification also passed: 26 files / 336 tests with local sockets allowed. All packages checked; only live visual review remains.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
