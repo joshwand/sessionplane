@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-08 18:55'
+updated_date: '2026-09-10 23:48'
 labels:
   - m3
   - detached
@@ -71,6 +71,8 @@ Produced the design-only M3 detached-work specification in doc-1. It covers lane
 [01a0822b-d77e-7d80-9165-92e6293dc31c] TASK-17.2.8 protocol-only checkpoint completed in merge 064120c (ea2e017 + 552ea76). Root build/full suite passed 2178 tests/4 skips; independent review clean. No job handlers, persistence or periodic enablement. Remaining TASK-17.2.9–17.2.16; parent remains In Progress; no deployment.
 
 [01a0822b-d77e-7d80-9165-92e6293dc31c] TASK-17.2.9 metadata registry/recovery completed in merge8eabffd. Independent review approved; root build and full suite2195 passed/4 skipped. Runtime integration/output/supervision remain separate; remaining children TASK-17.2.10–17.2.16. Parent stays In Progress; nothing deployed.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Resumed from current child state, not obsolete root handoff: .1–.13 are Done; .14 observe-only adoption is underway in isolated service/RPC worktrees. Remaining .15 manual delivery and .16 acceptance follow. Initial unrestricted full-suite baseline encountered timing/load failures; reduced-concurrency daemon rerun is underway before change verification.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
