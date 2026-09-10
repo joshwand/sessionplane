@@ -1,11 +1,11 @@
 ---
 id: TASK-71
 title: Let subagent lanes use available transcript width
-status: In Progress
+status: Pending Review
 assignee:
   - '@codex'
 created_date: '2026-09-10 23:43'
-updated_date: '2026-09-10 23:49'
+updated_date: '2026-09-10 23:51'
 labels: []
 dependencies: []
 type: bug
@@ -31,6 +31,10 @@ ordinal: 79000
 [01a08db4-4711-7490-bb63-2c43ae51205e] Removed the subagent 76ch lane cap and obsolete nested override; retained `.subagent-scroll { overflow: auto; }` as the horizontal containment boundary. `git diff --check` passed. Focused webview build was attempted but could not resolve uncached dependencies because npm DNS is unavailable in this sandbox; parent will run the headless Chrome layout check.
 
 [01a08db4-4711-7490-bb63-2c43ae51205e] Reviewer found the lane-scroll test required the deleted nested max-width reset. Replaced that stale assertion with a contract assertion that no selector containing `.item.subagent` declares `max-width`, preserving wide lanes at every nesting level. Test count unchanged at 8 cases. Focused Vitest was not rerun here because the failed dependency install left this worktree without executable package links; parent already reports App regression 2/2 and integrated build passing.
+
+[01a08db1-6d11-75e0-8a0b-2068e0762430] Parent /root integrated 7c91051 and cc579fd with merges; adversarial review by /root/review_visuals identified obsolete nested-width assertion, corrected with unchanged 8-test count. Build passes. Browser layout attempts stalled even with escalated headless Chrome; wide/narrow visual acceptance remains unchecked. Full suite rerun with reduced concurrency pending.
+
+[01a08db1-6d11-75e0-8a0b-2068e0762430] Final verification: integrated build passed; webview 41 files / 829 tests passed, including all 8 lane-scroll tests. Protocol 49, session-view 73, transcript 213 passed. Reduced-concurrency daemon run passed 777 with 1 timeout / 4 skipped; isolated rerun of the affected job-output-store-regressions file passed all 10. Browser visual acceptance remains pending; no AC checked based on stylesheet-source tests.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
