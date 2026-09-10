@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-10 23:44'
+updated_date: '2026-09-10 23:46'
 labels:
   - m3
   - detached
@@ -34,8 +34,16 @@ Deliver jobs.adopt as observe-only under doc-1 section 5.3. Own adoption/observa
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Audit current identity, registry and output integration contracts. 2. Implement an isolated observe-only adoption service with validated optional log tailing and focused safety tests. 3. Integrate jobs.adopt and lifecycle polling with RPC regressions. 4. Independently review, run root build/full suite, merge and log verified results.
+1. Implement an isolated observe-only adoption service that validates same-user PID/start identity and persists only private optional-log source metadata.
+2. Poll lifecycle and tail explicit allowlisted logs through the shared output store without signals, provider reads, or control attachment.
+3. Add focused injected-fixture regressions, commit a verified checkpoint, and hand off server wiring.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; parent session: 01a08db4-b63a-77c1-acfd-031a000dc684; agent: /root/adopt_service; researched registry/supervisor/output contracts and doc-1 §5.3. Starting isolated service; server integration remains with /root.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
