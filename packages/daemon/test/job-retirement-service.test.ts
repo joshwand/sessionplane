@@ -64,6 +64,7 @@ describe('JobRetirementService', () => {
     const f = await fixture(); const interrupted: any = new JobRetirementService(f.root, f.registry, f.ports);
     interrupted.remove = async () => { throw new Error('coordinator remove'); };
     await expect(interrupted.runOne()).rejects.toThrow('coordinator remove');
+    await expect(f.registry.create({ jobId: 'expired', kind: 'shell', ownership: 'managed', label: 'same-process', provenance: { createdBy: 'user', sessionId: 'root' } })).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
     const restarted = new JobRegistry(f.root); await restarted.load();
     await expect(restarted.create({ jobId: 'expired', kind: 'shell', ownership: 'managed', label: 'new', provenance: { createdBy: 'user', sessionId: 'root' } })).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
     await expect(new JobRetirementService(f.root, restarted, f.ports).runOne()).resolves.toBe(true);

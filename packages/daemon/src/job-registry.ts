@@ -222,7 +222,7 @@ export class JobRegistry {
       catch (error: any) { if (error?.code !== 'ENOENT') throw error; }
       // If a prior unlink committed but its directory fsync reported an error,
       // a retry must be able to finish the same validated cleanup.
-      await syncDirectory(this.retirementDirectory()); this.retirements.delete(jobId); this.reservedIds.delete(jobId);
+      await syncDirectory(this.retirementDirectory()); this.retirements.delete(jobId); if (!this.externalRetirements.has(jobId)) this.reservedIds.delete(jobId);
     });
   }
 
