@@ -125,7 +125,7 @@ function compact(value: string, max: number): string {
 function safeMetadata(value: string): string { return value.replace(/[\u0000-\u001F\u007F]/g, (c) => `\\x${c.codePointAt(0)!.toString(16).padStart(2, '0').toUpperCase()}`); }
 function render(head: Segment[], tail: Segment[], omitted: number, hasRetainedGap: boolean): string {
   const lines = head.map(renderSegment);
-  if (omitted) lines.push(`[${omitted} raw output bytes omitted between retained head and tail]`);
+  if (omitted) lines.push(`[${omitted} raw output bytes omitted from this excerpt]`);
   if (hasRetainedGap) lines.push('[retained-output gap encountered]');
   lines.push(...tail.map(renderSegment));
   return lines.length ? lines.join('\n') : '[no retained output in the requested range]';

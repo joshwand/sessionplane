@@ -1,12 +1,15 @@
 import type { DetachedJob } from '@vsagent/protocol';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { JobSampleContextBuilder, JobSampleContextError, JOB_SAMPLE_BRIDGE_RESERVE_BYTES, JOB_SAMPLE_BRIDGE_RESERVE_LINES, JOB_SAMPLE_MESSAGE_BYTES, JOB_SAMPLE_MESSAGE_LINES } from '../src/job-sample-context.js';
 import { JobOutputStore, type OutputProjection, type ReadOutputRequest, type ReadOutputResult } from '../src/job-output-store.js';
 
 const cursor = (offset: number) => `joc1.${Buffer.from(JSON.stringify({ j: 'job', g: 'g', o: offset })).toString('base64url')}`;
+const homes: string[] = [];
+afterEach(async () => { await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true }))); });
+async function temp(prefix: string) { const home = await mkdtemp(join(tmpdir(), prefix)); homes.push(home); return home; }
 const job: DetachedJob = { jobId: 'job', kind: 'shell', ownership: 'managed', label: 'build', createdAt: '2026-09-10T00:00:00.000Z', updatedAt: '2026-09-10T00:00:00.000Z', provenance: { createdBy: 'agent', sessionId: 's' }, state: 'running', control: { canStop: true, canOpenTerminal: false }, output: { startCursor: cursor(0), endCursor: cursor(0), retainedBytes: 0, unreadBytes: 0 }, sampling: { mode: 'manual', sampledCursor: cursor(0) } };
 const projection = (end: number, reader = 0): OutputProjection => ({ jobId: 'job', start: cursor(0), end: cursor(end), startCursor: cursor(0), endCursor: cursor(end), readerCursor: cursor(reader), unreadBytes: end - reader, retainedBytes: end, removedUnreadBytes: 0, removedUnread: [] });
 function fake(pages: ReadOutputResult[], end: number) {
@@ -48,7 +51,7 @@ describe('job sample context', () => {
     expect(result.truncation).toBe(true); expect(result.text).toContain('label\\x0Anext'); expect(result.text).toContain('\\x01'); expect(result.text).not.toMatch(/\u0001/);
   });
   it('keeps real head and tail chunks within the complete delivery limit', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'vsagent-sample-context-')); const output = new JobOutputStore(home); await output.load();
+    const home = await temp('vsagent-sample-context-'); const output = new JobOutputStore(home); await output.load();
     const nl = String.fromCharCode(10);
     await output.append('job', 'stdout', Buffer.from(`start${nl}${'x'.repeat(180_000)}${nl}end${nl}`));
     const builder = new JobSampleContextBuilder({ projection: (id, target) => output.projection(id, target), readOutput: (request) => output.readOutput(request), readOutputTail: (request) => output.readOutputTail(request) });
@@ -57,7 +60,7 @@ describe('job sample context', () => {
     expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
   });
   it('reads real retained gaps and permits a large logical gap when retained bytes stay bounded', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'vsagent-sample-context-gap-')); const output = new JobOutputStore(home, { maxJobBytes: 64 }); await output.load();
+    const home = await temp('vsagent-sample-context-gap-'); const output = new JobOutputStore(home, { maxJobBytes: 64 }); await output.load();
     await output.append('job', 'stdout', Buffer.alloc(1024, 0x61)); await output.append('job', 'stdout', Buffer.from('tail'));
     const real = new JobSampleContextBuilder({ projection: (id, target) => output.projection(id, target), readOutput: (request) => output.readOutput(request), readOutputTail: (request) => output.readOutputTail(request) });
     await expect(real.build({ job, instruction: 'summarize retained output' })).resolves.toMatchObject({ truncation: true });
@@ -65,12 +68,19 @@ describe('job sample context', () => {
     await expect(logicalGap.builder.build({ job, instruction: 'summarize retained output' })).resolves.toMatchObject({ truncation: true });
   });
   it('samples a dense real log with one head and one tail read inside the complete delivery budget', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'vsagent-sample-context-dense-')); const output = new JobOutputStore(home); await output.load();
+    const home = await temp('vsagent-sample-context-dense-'); const output = new JobOutputStore(home); await output.load();
     await output.append('job', 'stdout', Buffer.from(`HEAD\n${'middle\n'.repeat(149_000)}TAIL\n`));
     let headCalls = 0; let tailCalls = 0;
     const builder = new JobSampleContextBuilder({ projection: (id, target) => output.projection(id, target), readOutput: async (request) => { headCalls++; return output.readOutput(request); }, readOutputTail: async (request) => { tailCalls++; return output.readOutputTail(request); } });
     const result = await builder.build({ job, instruction: 'summarize output' });
     expect(headCalls).toBe(1); expect(tailCalls).toBe(1); expect(result.text).toContain('HEAD'); expect(result.text).toContain('TAIL');
     expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
+  });
+  it('stops at a pending UTF-8 boundary and reports that actual delivered cursor', async () => {
+    const home = await temp('vsagent-sample-context-utf8-'); const output = new JobOutputStore(home); await output.load();
+    await output.append('job', 'stdout', Buffer.from('safe\n')); await output.append('job', 'stdout', Buffer.from([0xf0, 0x9f]));
+    const builder = new JobSampleContextBuilder({ projection: (id, target) => output.projection(id, target), readOutput: (request) => output.readOutput(request), readOutputTail: (request) => output.readOutputTail(request) });
+    const result = await builder.build({ job, instruction: 'inspect' });
+    expect(result.text).toContain('safe'); expect(result.text).toContain(`outputThrough=${result.through}`); expect(result.through).not.toBe((await output.projection('job')).endCursor);
   });
 });
