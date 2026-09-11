@@ -213,6 +213,19 @@ export class JobOutputDisk {
       return this.snapshot();
     });
   }
+  /** Atomically advances the logical stream without committing raw retained bytes. */
+  async discard(stream: OutputStream, bytes: Uint8Array, at = new Date().toISOString()): Promise<OutputManifest> {
+    const captured = Buffer.from(bytes);
+    return this.serial(async () => {
+      this.ready();
+      if ((stream !== 'stdout' && stream !== 'stderr') || !validTime(at) || captured.byteLength > MAX_CHUNK_BYTES) throw new JobOutputDiskError('Invalid output chunk.', 'Invalid');
+      if (!captured.byteLength) return this.snapshot();
+      if (this.manifest.logicalEnd > Number.MAX_SAFE_INTEGER - captured.byteLength) throw new JobOutputDiskError('Logical output offset overflow.', 'TooLarge');
+      if (this.manifest.entries.length || this.manifest.physicalEnd) throw new JobOutputDiskError('Discard requires an empty retained owner.', 'Invalid');
+      await this.replace([], this.manifest.logicalEnd + captured.byteLength, async () => {});
+      return this.snapshot();
+    });
+  }
   /** Keep raw logical half-open ranges. Gaps are intentional; logicalEnd never decreases. */
   async rewriteKeepLogicalRanges(
     ranges: readonly { start: number; end: number }[],

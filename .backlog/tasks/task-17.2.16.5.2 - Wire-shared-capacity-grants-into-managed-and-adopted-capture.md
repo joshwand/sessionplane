@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.16.5.2
 title: Wire shared capacity grants into managed and adopted capture
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-11 01:18'
-updated_date: '2026-09-11 01:18'
+updated_date: '2026-09-11 07:21'
 labels:
   - m3
   - detached
@@ -27,11 +28,26 @@ Integrate the resource service and owner maintenance with server, managed launch
 - [ ] #2 Tests verify conservative launch failure, no-log observations, legacy reconciliation and capture within grants while the daemon is absent.
 <!-- AC:END -->
 
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; adopt_service unmerged managed checkpoints7a51811/a415d3e/a1990fd forward reserved nonce/cap; real-ledger tests prove pre-effect create rollback and ambiguous launch charge retention (14focused pass). Adopted fixture/cap wiring underway; server resource inventory/admission still owed. Fail-closed manager changes will not merge without initialized runtime service.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root relaunched /root/resource_runtime from50d6546 to finish bounded runtime owner inventory before server wiring. Managed14/adopted11 focused tests were last worker checkpoints; root verification pending.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] Root reran managed14/adopted11 focused tests:25passed. Runtime adapterb233d92 compiles; root review requires bounded directory scan, explicit unclassified-owner gate and durable legacy observed identity migration before approval; server still unwired.
+<!-- SECTION:NOTES:END -->
+
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
 created: 2026-09-11 01:18
 ---
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Capture wiring planned after coordinator and maintenance primitives; not implemented.
+---
+
+created: 2026-09-11 06:40
+---
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Starting isolated manager capture admission wiring; server wiring sequenced after manual RPC and authenticated owner maintenance.
 ---
 <!-- COMMENTS:END -->

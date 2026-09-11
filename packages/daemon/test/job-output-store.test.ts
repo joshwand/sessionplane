@@ -10,6 +10,39 @@ async function store(options: ConstructorParameters<typeof JobOutputStore>[1] = 
   return { home, value };
 }
 describe('JobOutputStore', () => {
+  it('persists isolated per-job owner caps without changing other jobs', async () => {
+    const { home, value } = await store();
+    await value.append('a', 'stdout', Buffer.from('abcd')); await value.append('a', 'stdout', Buffer.from('efgh'));
+    await value.append('b', 'stdout', Buffer.from('abcdefgh'));
+    await expect(value.maintainOwner('a', 4)).resolves.toMatchObject({ capBytes: 4, retainedBytes: 4, generation: 1 });
+    await value.append('b', 'stdout', Buffer.from('ijklmnop'));
+    expect((await value.projection('a')).retainedBytes).toBe(4);
+    expect((await value.projection('b')).retainedBytes).toBe(16);
+    const restarted = new JobOutputStore(home); await restarted.load();
+    await restarted.append('a', 'stdout', Buffer.from('zzzz'));
+    expect((await restarted.projection('a')).retainedBytes).toBe(4);
+    expect((await restarted.projection('b')).retainedBytes).toBe(16);
+  });
+
+  it('cap zero advances logical cursors while retaining no bytes', async () => {
+    const { value } = await store();
+    await value.maintainOwner('job', 0);
+    const before = (await value.projection('job')).endCursor; const end = await value.append('job', 'stdout', Buffer.from('still-running'));
+    expect(cursorDistance('job', before, end)).toBeGreaterThan(0);
+    expect((await value.projection('job')).retainedBytes).toBe(0);
+  });
+
+  it('rejects foreign scoped maintenance and does not claim a lower cap when state persistence fails', async () => {
+    const { home, value } = await store(); await value.append('job', 'stdout', Buffer.from('abcdefgh'));
+    let fail = true;
+    const failing = new JobOutputStore(home, { jobId: 'job', faults: { beforeStateWrite: () => { if (fail) throw new Error('disk'); } } }); await failing.load();
+    await expect(failing.maintainOwner('job', 4)).rejects.toThrow('disk');
+    const restarted = new JobOutputStore(home, { jobId: 'job' }); await restarted.load();
+    await expect(restarted.maintainOwner('job')).resolves.toMatchObject({ capBytes: 8 * 1024 * 1024 });
+    fail = false;
+    await expect(new JobOutputStore(home, { jobId: 'other' }).load()).resolves.toBeDefined();
+    await expect(new JobOutputStore(home, { jobId: 'other' }).maintainOwner('job', 4)).rejects.toMatchObject({ code: 'Invalid' });
+  });
   it('reads bounded escaped output without acknowledging a reader', async () => {
     const { value } = await store();
     await value.append('job', 'stdout', Buffer.from('<one>\nsecond'));
