@@ -63,7 +63,7 @@ export class JobSampleContextBuilder {
 
     let { text: metadata, truncated: metadataTruncated } = this.metadata(request.job, request.provenance ?? request.job.provenance, after, requestedThrough);
     const instruction = `Instruction:\n${request.instruction}\n\nOutput:`;
-    const fallback = `[output elided: ${requestedBytes} raw bytes]`;
+    let fallback = `[output elided: ${requestedBytes} raw bytes]`;
     if (!fits(`${metadata}\n\n${instruction}\n${fallback}`, CONTENT_BYTES, CONTENT_LINES))
       throw new JobSampleContextError('Sampling instruction does not fit the delivered-message budget.', 'InstructionTooLarge');
     const headRead = await this.ports.readOutput({ jobId: request.job.jobId, after, before: requestedThrough, maxBytes: 8 * 1024, maxLines: 80 });
@@ -74,6 +74,7 @@ export class JobSampleContextBuilder {
     const tail = (tailRead?.chunks ?? []).map((chunk) => segment(request.job.jobId, chunk));
     const through = tailRead?.end ?? headRead.end;
     requestedBytes = distance(request.job.jobId, after, through);
+    fallback = `[output elided: ${requestedBytes} raw bytes]`;
     ({ text: metadata, truncated: metadataTruncated } = this.metadata(request.job, request.provenance ?? request.job.provenance, after, through));
     const shown = [...head, ...tail];
     const shownRaw = shown.reduce((sum, item) => sum + item.rawBytes, 0);
@@ -93,11 +94,11 @@ export class JobSampleContextBuilder {
   private metadata(job: DetachedJob, provenance: DetachedJobProvenance, after: string, through: string): { text: string; truncated: boolean } {
     const rawOrigin = safeMetadata(`createdBy=${provenance.createdBy}${provenance.sessionId ? ` session=${provenance.sessionId}` : ''}${provenance.turnId ? ` turn=${provenance.turnId}` : ''}${provenance.provider ? ` provider=${provenance.provider}` : ''}`);
     const origin = compact(rawOrigin, 1024);
-    const label = compact(job.label, 512);
+    const safeLabel = safeMetadata(job.label); const label = compact(safeLabel, 512);
     const task = safeMetadata(provenance.task ? `${provenance.task.rootSessionId}/${provenance.task.taskKey}` : 'unavailable');
     const command = safeMetadata(job.command?.display ?? 'unavailable'); const cwd = safeMetadata(job.cwd ?? 'unavailable');
     const compactTask = compact(task, 512); const compactCommand = compact(command, 1024); const compactCwd = compact(cwd, 1024);
-    return { truncated: origin !== rawOrigin || label !== safeMetadata(job.label) || compactTask !== task || compactCommand !== command || compactCwd !== cwd, text: [
+    return { truncated: origin !== rawOrigin || label !== safeLabel || compactTask !== task || compactCommand !== command || compactCwd !== cwd, text: [
       'VSAgent job output sample',
       `job=${label} id=${job.jobId} state=${job.state} ownership=${job.ownership}`,
       `origin=${origin} task=${compactTask}`,
