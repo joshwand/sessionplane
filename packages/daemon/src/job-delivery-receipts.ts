@@ -43,10 +43,12 @@ export class JobDeliveryReceipts {
       if (state.active !== undefined) throw new JobDeliveryReceiptError('A prior accepted message still needs acknowledgement.', 'OutputUnavailable');
       const projection = await this.ports.projection(request.jobId, request.sessionId);
       const built = await request.build(projection);
-      this.validateBuild(built);
+      this.validateBuild(built, projection);
       let prepared: PreparedSend | undefined;
       try { prepared = await this.ports.prepare(request.jobId, request.sessionId, built.text); }
       catch { throw new JobDeliveryReceiptError('Sampling target is unavailable.', 'Unavailable'); }
+      try {
+      this.validateText(prepared.text);
       const active: ActiveReceipt = { deliveryId: prepared.deliveryId, createdAt: this.now(), previousReader: projection.readerCursor, after: built.after, through: built.through, ack: built.ack, payloadHash: hash(prepared.text), phase: 'intent' };
       state.active = active; await this.save(state);
       let receipt: JobMessageReceipt;
@@ -62,14 +64,15 @@ export class JobDeliveryReceipts {
       try { await this.reconcileState(state); } catch (error) { throw this.outputFailure(error); }
       await this.publishResolved(state);
       return receipt;
+      } finally { prepared.dispose(); }
     }); } finally { this.admissions.delete(key); }
   }
 
   async reconcile(jobId: string, sessionId: string): Promise<void> { await this.serial(jobId, sessionId, async () => { const state = await this.load(jobId, sessionId); try { await this.reconcileState(state); } catch (error) { throw this.outputFailure(error); } await this.publishResolved(state); }); }
   async acknowledgeExplicit(request: { jobId: string; sessionId: string; through: string; expectedPrevious?: string }): Promise<void> {
     await this.serial(request.jobId, request.sessionId, async () => {
-      await this.ports.acknowledge(request);
       const state = await this.load(request.jobId, request.sessionId);
+      await this.ports.acknowledge(request);
       if (state.active === undefined) return;
       const projection = await this.ports.projection(request.jobId, request.sessionId);
       if (this.compare(request.jobId, projection.readerCursor, state.active.through) >= 0) {
@@ -127,7 +130,8 @@ export class JobDeliveryReceipts {
     if (s.lastResolved !== undefined && (!s.lastResolved || !text(s.lastResolved.deliveryId, 128) || !text(s.lastResolved.through) || !text(s.lastResolved.resolvedAt, 64) || !outcome(s.lastResolved.outcome))) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
     return s;
   }
-  private validateBuild(value: DeliveryBuild): void { if (!value || typeof value.text !== 'string' || !value.text || Buffer.byteLength(value.text) > 32 * 1024 || value.text.split('\n').length > 400 || typeof value.after !== 'string' || !value.after || typeof value.through !== 'string' || !value.through || typeof value.ack !== 'boolean') throw new JobDeliveryReceiptError('Delivery payload is invalid.', 'OutputUnavailable'); }
+  private validateBuild(value: DeliveryBuild, projection: OutputProjection): void { this.validateText(value?.text); if (!value || typeof value.after !== 'string' || !value.after || typeof value.through !== 'string' || !value.through || typeof value.ack !== 'boolean' || this.compare(projection.jobId, value.after, value.through) > 0 || this.compare(projection.jobId, projection.startCursor, value.after) > 0 || this.compare(projection.jobId, value.through, projection.endCursor) > 0) throw new JobDeliveryReceiptError('Delivery payload is invalid.', 'OutputUnavailable'); }
+  private validateText(text: unknown): asserts text is string { if (typeof text !== 'string' || !text || Buffer.byteLength(text) > 32 * 1024 || text.split('\n').length > 400) throw new JobDeliveryReceiptError('Delivery payload is invalid.', 'OutputUnavailable'); }
   private compare(jobId: string, a: string, b: string): number { try { const result = this.ports.compare(jobId, a, b); if (!Number.isFinite(result)) throw new Error(); return Math.sign(result); } catch { throw new JobDeliveryReceiptError('Reader cursor is invalid.', 'Conflict'); } }
   private path(jobId: string, sessionId: string): string { return join(this.root, 'delivery-receipts', `${hash(`${jobId}\0${sessionId}`)}.json`); }
   private now(): string { return (this.ports.now ?? (() => new Date()))().toISOString(); }
