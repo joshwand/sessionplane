@@ -84,6 +84,13 @@ describe('JobRetirementService', () => {
     expect(f.calls).toEqual([]);
   });
 
+  it('does not quiesce a forged released journal before its registry cleanup is rejected', async () => {
+    const f = await fixture(); const first: any = new JobRetirementService(f.root, f.registry, { ...f.ports, quiesce: async () => { throw new Error('pause'); } });
+    await expect(first.runOne()).rejects.toThrow('pause'); const path = join(f.root, 'job-retirement-service', 'expired.json'); const forged = JSON.parse(await readFile(path, 'utf8')); forged.phase = 'released'; await writeFile(path, JSON.stringify(forged));
+    await expect(new JobRetirementService(f.root, f.registry, f.ports).runOne()).resolves.toBe(false);
+    expect(f.calls).toEqual([]);
+  });
+
   it('re-quiesces before replaying a quarantined journal and safely repeats delete after its phase save fails', async () => {
     const f = await fixture(); const service: any = new JobRetirementService(f.root, f.registry, f.ports); const save = service.save.bind(service); let fail = true;
     service.save = async (journal: unknown) => { if ((journal as any).phase === 'cleaned' && fail) { fail = false; throw new Error('clean phase'); } return save(journal); };

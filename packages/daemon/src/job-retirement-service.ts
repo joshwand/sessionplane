@@ -68,7 +68,7 @@ export class JobRetirementService {
       if (proof.kind !== 'retired') throw new Error('Owner retirement was not proven.');
       journal.phase = 'owner-retired'; await this.save(journal);
     }
-    else await this.ports.quiesce(journal.jobId);
+    else if (journal.phase !== 'released') await this.ports.quiesce(journal.jobId);
     if (journal.phase === 'owner-retired') {
       const removed = await this.registry.completeRetirement(journal.intent, { kind: 'owner-retired', verifiedAt: new Date().toISOString() });
       if (removed.quarantinePath !== this.quarantinePath(journal.intent)) throw new Error('Registry returned an unexpected quarantine path.');
