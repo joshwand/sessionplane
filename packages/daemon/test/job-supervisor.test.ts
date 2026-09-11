@@ -1,8 +1,9 @@
 import { connect, createServer } from 'node:net';
 import { spawn } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { JobSupervisorConnection, coalesceOutput, launchSupervisor, processIdentity, signalVerifiedGroup } from '../src/job-supervisor.js';
@@ -10,14 +11,40 @@ import { JobSupervisorConnection, coalesceOutput, launchSupervisor, processIdent
 const fixtures: Array<{ home: string; connection: JobSupervisorConnection }> = [];
 afterEach(async () => { await Promise.all(fixtures.splice(0).map(async ({ home, connection }) => { try { const status = await connection.status(); if (status.state === 'running' || status.state === 'stopping') await connection.stop(); } catch {} try { const raw = JSON.parse(await readFile(join(home, 'jobs', 'managed-job', 'supervisor.json'), 'utf8')); process.kill(raw.supervisor.pid, 'SIGKILL'); } catch {} await rm(home, { recursive: true, force: true }); })); });
 
-async function launch(args: string[], graceMs = 100, limits: Pick<import('../src/job-supervisor.js').SupervisorLaunch, 'maxOutputIndexEntries' | 'outputFlushMs'> = {}) {
+async function launch(args: string[], graceMs = 100, limits: Pick<import('../src/job-supervisor.js').SupervisorLaunch, 'maxOutputIndexEntries' | 'outputFlushMs'> = {}, supervisorScript = resolve(process.cwd(), 'dist/job-supervisor.js')) {
   const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-'));
   const connection = await launchSupervisor({
     jobId: 'managed-job', jobDirectory: join(home, 'jobs', 'managed-job'), executable: process.execPath, args,
-    cwd: home, graceMs, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js'),
+    cwd: home, graceMs, supervisorScript,
     environment: { SUPERVISOR_VISIBLE: 'yes' }, ...limits,
   });
   fixtures.push({ home, connection }); return { home, connection };
+}
+async function pausedTerminalSupervisor(home: string) {
+  const entry = join(home, 'paused-terminal-supervisor.mjs');
+  const supervisor = pathToFileURL(resolve(process.cwd(), 'out/job-supervisor.js')).href;
+  const output = pathToFileURL(resolve(process.cwd(), 'out/job-output-store.js')).href;
+  await writeFile(entry, `
+import { access, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { JobOutputStore } from ${JSON.stringify(output)};
+import { runJobSupervisor } from ${JSON.stringify(supervisor)};
+const config = await new Promise((resolve, reject) => {
+  process.once('message', resolve);
+  process.once('disconnect', () => reject(new Error('missing launch configuration')));
+});
+const ready = join(config.cwd, 'terminal-persistence-ready');
+const release = join(config.cwd, 'terminal-persistence-release');
+const original = JobOutputStore.prototype.setTerminal;
+JobOutputStore.prototype.setTerminal = async function (...args) {
+  await writeFile(ready, 'ready');
+  for (;;) { try { await access(release); break; } catch { await delay(5); } }
+  return original.apply(this, args);
+};
+await runJobSupervisor(config);
+`);
+  return entry;
 }
 async function eventually<T>(read: () => Promise<T>, test: (value: T) => boolean, attempts = 100): Promise<T> {
   for (let attempt = 0; attempt < attempts; attempt++) { const value = await read(); if (test(value)) return value; await new Promise((done) => setTimeout(done, 20)); }
@@ -115,6 +142,19 @@ describe('managed job supervisor (real subprocess)', () => {
     const log = await readFile(join(home, 'jobs', 'managed-job', 'output.log'), 'utf8');
     expect(log).toContain('tail');
     expect(log.length).toBeGreaterThan(4);
+  });
+
+  it('reports unknown while final output persistence is pending, then publishes terminal output', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-paused-terminal-'));
+    const entry = await pausedTerminalSupervisor(home);
+    const connection = await launchSupervisor({ jobId: 'managed-job', jobDirectory: join(home, 'jobs', 'managed-job'), executable: process.execPath, args: ['-e', "process.stdout.write('tail')"], cwd: home, supervisorScript: entry });
+    fixtures.push({ home, connection });
+    await eventually(async () => { try { await access(join(home, 'terminal-persistence-ready')); return true; } catch { return false; } }, Boolean);
+    const status = await Promise.race([connection.status(), new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('status waited for terminal persistence')), 200))]);
+    expect(status).toMatchObject({ state: 'unknown', exit: { reason: 'final output is still being persisted' } });
+    await writeFile(join(home, 'terminal-persistence-release'), 'release');
+    expect((await eventually(() => connection.status(), (value) => value.state === 'exited')).state).toBe('exited');
+    expect(await readFile(join(home, 'jobs', 'managed-job', 'output.log'), 'utf8')).toContain('tail');
   });
 
   it('rejects an unauthenticated local connection and a descriptor whose supervisor identity changed', async () => {

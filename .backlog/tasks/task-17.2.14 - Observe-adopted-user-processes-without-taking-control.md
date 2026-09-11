@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-10 23:50'
+updated_date: '2026-09-11 00:12'
 labels:
   - m3
   - detached
@@ -34,13 +34,21 @@ Deliver jobs.adopt as observe-only under doc-1 section 5.3. Own adoption/observa
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Audit current identity, registry and output integration contracts. 2. Implement an isolated observe-only adoption service with validated optional log tailing and focused safety tests. 3. Integrate jobs.adopt and lifecycle polling with RPC regressions. 4. Independently review, run root build/full suite, merge and log verified results.
+1. Implement an isolated observe-only adoption service that validates same-user PID/start identity and persists only private optional-log source metadata.
+2. Poll lifecycle and tail explicit allowlisted logs through the shared output store without signals, provider reads, or control attachment.
+3. Add focused injected-fixture regressions, commit a verified checkpoint, and hand off server wiring.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[01a08db4-b63a-77c1-acfd-031a000dc684] Root baseline verified across all six packages: 2276 passed/4 existing skips. Initial default-concurrency daemon run failed 12 timing/load cases; rerun of unchanged full daemon package with --maxWorkers=4 --minWorkers=1 passed778/4. Other packages passed1498 tests, including separately completing extension336 after recursive abort. Use bounded workers for final verification; do not remove tests or relax assertions.
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; parent session: 01a08db4-b63a-77c1-acfd-031a000dc684; agent: /root/adopt_service; researched registry/supervisor/output contracts and doc-1 §5.3. Starting isolated service; server integration remains with /root.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; parent session: 01a08db4-b63a-77c1-acfd-031a000dc684; agent: /root/adopt_service. Checkpoint 3517345: added adopted-jobs service and injected-fixture safety tests. The isolated worktree has no node_modules, so tsc/Vitest are unavailable here; server integration worktree must run the focused test. Private source offsets resume tail capture at EOF; at-least-once replay remains possible across a crash between output append and source-offset persistence.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; parent session: 01a08db4-b63a-77c1-acfd-031a000dc684; agent: /root/adopt_service. Verified service hardening checkpoint ffab839 after 0fdaa41: `tsc -p packages/daemon/tsconfig.json --noEmit`; focused adopted-jobs + job-registry suites, 29 passed. Added serialized registry retained-32 fence, unavailable/lost lifecycle tests, tail-at-EOF restart regression, and safe log-file checks. Server/RPC integration remains in /root/adopt_rpc.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] Root baseline preserved while reconciling the task-note merge:2276 passed/4 existing skips before adoption. Default concurrency had12 timing/load failures; unchanged baseline daemon rerun with4 workers passed778/4. Adoption branch root build passed; root verified actual same-user observation against its own fixture PID and rejected Stop/stale identity. Full changed daemon suite passed791/4 with one worker after two subprocess timing failures at4 workers. Independent service/RPC cross-reviews approved. Current main visual/release commits through e233450 were merged preserving ancestry; final combined verification follows.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

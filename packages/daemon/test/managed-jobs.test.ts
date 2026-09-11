@@ -60,6 +60,13 @@ describe('managed job orchestration', () => {
     expect(stops()).toBe(1); expect(connection.stop).toHaveBeenCalledWith({ force: false }); manager.dispose();
   });
 
+  it('rejects observed jobs before terminal-stop idempotency', async () => {
+    const { registry, manager } = await fixture();
+    const observed = await registry.create({ jobId: 'observed-terminal', kind: 'adopted-process', ownership: 'observed', label: 'user process', provenance: { createdBy: 'user' }, state: 'exited' });
+    await expect(manager.stop(observed.jobId)).rejects.toMatchObject({ code: 'NotControllable' });
+    await manager.dispose();
+  });
+
   it('enforces active and launch transition ceilings', async () => {
     const { executable, manager } = await fixture();
     for (let index = 0; index < MAX_MANAGED_JOBS; index++) await manager.spawn({ ...spawn(executable), label: `job-${index}` });

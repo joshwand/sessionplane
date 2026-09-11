@@ -117,6 +117,10 @@ export class ManagedJobs {
   async stop(jobId: string, options: { expectedProcStart?: string; force?: boolean } = {}): Promise<DetachedJob> {
     this.assertOpen();
     const current = this.registry.get(jobId); if (!current) throw new ManagedJobError('Detached job not found.', 'NotFound');
+    // Observed processes never acquire signal authority.  This guard belongs
+    // before the terminal/idempotency path in stopOne(), so a retained exited
+    // adopted record cannot be used to make `jobs.stop` look accepted.
+    if (current.ownership === 'observed') throw new ManagedJobError('Observed jobs cannot be stopped.', 'NotControllable');
     if (options.expectedProcStart !== undefined && current.process?.procStart !== options.expectedProcStart) throw new ManagedJobError('Managed job process identity changed.', 'IdentityMismatch');
     const existing = this.stopping.get(jobId); if (existing) { if (options.force && !existing.force) throw new ManagedJobError('A graceful stop is already pending.', 'Invalid'); return existing.promise; }
     const promise = this.stopOne(jobId, options); this.stopping.set(jobId, { force: options.force === true, promise });

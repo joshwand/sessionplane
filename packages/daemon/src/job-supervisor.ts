@@ -147,7 +147,7 @@ export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<
   const childClosed = new Promise<void>((resolve) => { resolveChildClose = resolve; });
   const snapshot = (): SupervisorStatus => ({ jobId: config.jobId, state, supervisor, ...(childIdentity ? { child: childIdentity } : {}), ...(exit ? { exit } : {}) });
   const server = createServer((socket) => serve(socket, tokenValue, async (method, params) => {
-    if (method === 'status') { if (!terminal(state)) await refreshChildIdentity(); return snapshot(); }
+    if (method === 'status') { if (!terminal(state)) await refreshChildIdentity(false); return snapshot(); }
     if (method === 'readOutput') return output.readOutput(validateOutputRead(params, config.jobId));
     if (method === 'projection') { const p = validateProjection(params, config.jobId); return output.projection(p.jobId, p.sessionId); }
     if (method === 'ackAgent') return output.ackAgent(validateAck(params, config.jobId));
@@ -179,8 +179,19 @@ export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<
     return snapshot();
   }));
   const child = spawn(config.executable, config.args, { cwd: config.cwd, env: childEnv(config.environment), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  const refreshChildIdentity = async () => {
-    if (child.exitCode !== null || child.signalCode !== null) { await childClosed; return; }
+  const refreshChildIdentity = async (awaitClose = true) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      // A child can be reaped while its final stdout/stderr bytes still wait
+      // behind durable output compaction. Status must keep answering during
+      // that interval, but cannot claim the terminal projection is complete.
+      if (!awaitClose) {
+        state = 'unknown';
+        exit = { reason: 'final output is still being persisted' };
+        return;
+      }
+      await childClosed;
+      return;
+    }
     if (childIdentity === undefined) {
       if (!awaitingChildIdentity || child.pid === undefined) return;
       const identity = await processIdentity(child.pid);
