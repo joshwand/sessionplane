@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.16.3
 title: Maintain supervisor output through authenticated owner operations
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:51'
-updated_date: '2026-09-11 06:42'
+updated_date: '2026-09-11 06:51'
 labels:
   - m3
   - detached
@@ -23,8 +23,8 @@ Add authenticated owner-only maintenance, durable output cap lowering and draine
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Owner maintenance serializes with append and proves durable cap, retained bytes and drained terminal state before releasing capacity.
-- [ ] #2 Tests cover final-output races, failed compaction and authenticated retirement without cross-owner disk writes.
+- [x] #1 Owner maintenance serializes with append and proves durable cap, retained bytes and drained terminal state before releasing capacity.
+- [x] #2 Tests cover final-output races, failed compaction and authenticated retirement without cross-owner disk writes.
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -48,3 +48,9 @@ created: 2026-09-11 01:16
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Starting authenticated output-owner maintenance/cap/retirement primitive in isolated worktree, after tail helper integration.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root integrated f63f2fd as2c31439 after independent adopt_service approval. Root built fixture37tests pass; integrated workspace build and daemon869passed/4skips (862+3store+4supervisor). Durable per-owner caps including crash-safe cap0, lazy recovery, single-flight trusted expiry timer and drain-failure retirement refusal verified; successful authenticated retirement reply/endpoint close/process exit proven. Runtime aggregate reservation/expiry integration remains separate.
+<!-- SECTION:FINAL_SUMMARY:END -->

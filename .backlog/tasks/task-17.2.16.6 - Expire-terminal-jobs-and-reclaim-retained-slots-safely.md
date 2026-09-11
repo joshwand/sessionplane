@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.16.6
 title: Expire terminal jobs and reclaim retained slots safely
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-11 00:51'
-updated_date: '2026-09-11 00:52'
+updated_date: '2026-09-11 07:21'
 labels:
   - m3
   - detached
@@ -26,11 +27,24 @@ Implement seven-day terminal record expiry after proven owner retirement, safe q
 - [ ] #2 Restart/fault tests cover retirement, quarantine, revision and quota release; job.removed and list snapshots stay consistent.
 <!-- AC:END -->
 
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root relaunched /root/retirement_finish preserving uncommitted registry retirement draft. Required review fixes include final removal revision ordering, binding validation, durable journal/fault fencing and cleanup preconditions; not approved.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] Registry-only5a7e6ff passes root36tests but remains unapproved: output-overlay binding, failed-rename revision retry and durable highwater findings need fixes. External receipt/quota/process retirement orchestration not implemented yet.
+<!-- SECTION:NOTES:END -->
+
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
 created: 2026-09-11 00:52
 ---
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; read-only audit /root/delivery_audit, planning /root. Bounded fix for verified approved-scope resource gap; implementation not started. Plan: /private/tmp/vsagent-job-resource-gaps.md.
+---
+
+created: 2026-09-11 06:49
+---
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root starts isolated registry-only retirement/quarantine primitives while runtime capacity integration proceeds. Owner drain/quota/receipt integration remains dependent on17.2.16.5; no expiry runtime enabled by this checkpoint.
 ---
 <!-- COMMENTS:END -->
