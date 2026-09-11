@@ -216,7 +216,9 @@ export class JobOutputStore {
   }
   async readOutput(request: ReadOutputRequest): Promise<ReadOutputResult> {
     const captured = { ...request };
-    return this.serial(async () => {
+    return this.serial(() => this.readOutputInner(captured));
+  }
+  private async readOutputInner(captured: ReadOutputRequest): Promise<ReadOutputResult> {
       this.ready();
       const disk = await this.loadedDisk(captured.jobId);
       const manifest = disk.snapshot();
@@ -342,7 +344,6 @@ export class JobOutputStore {
         hasMore: position < before,
         removedUnread,
       };
-    });
   }
   /**
    * Finds a suffix start from no more than 64KiB of the final contiguous
@@ -351,11 +352,12 @@ export class JobOutputStore {
    */
   async readOutputTail(request: ReadOutputTailRequest): Promise<ReadOutputResult> {
     const captured = { ...request };
-    const start = await this.serial(async () => {
+    return this.serial(async () => {
       this.ready();
       const disk = await this.loadedDisk(captured.jobId); const manifest = disk.snapshot();
       const before = captured.before === undefined ? manifest.logicalEnd : this.parseCursor(captured.jobId, captured.before, manifest);
       const after = captured.after === undefined ? 0 : this.parseCursor(captured.jobId, captured.after, manifest);
+      await this.assertUtf8Boundary(disk, manifest, after); await this.assertUtf8Boundary(disk, manifest, before);
       if (before < after) throw new JobOutputStoreError('before precedes after.', 'CursorInvalid');
       const maxBytes = limit(captured.maxBytes, MAX_READ_BYTES, MAX_READ_BYTES, 'maxBytes');
       const maxLines = limit(captured.maxLines, MAX_READ_LINES, MAX_READ_LINES, 'maxLines');
@@ -363,14 +365,14 @@ export class JobOutputStore {
       for (let i = manifest.entries.length - 1; i >= 0 && wanted > 0; i--) {
         const entry = manifest.entries[i]!;
         if (entry.logicalStart >= before) continue;
-        if (entry.logicalEnd < expected) break; // a retained gap: do not bridge it
+        if (entry.logicalEnd < expected) expected = entry.logicalEnd; // select the last retained run below a trailing gap
         const end = Math.min(entry.logicalEnd, expected); const startAt = Math.max(entry.logicalStart, after, end - wanted);
         if (startAt >= end) continue;
         entries.unshift({ ...entry, logicalStart: startAt, logicalEnd: end, physicalStart: entry.physicalStart + startAt - entry.logicalStart, physicalEnd: entry.physicalStart + end - entry.logicalStart });
         wanted -= end - startAt; expected = startAt;
         if (startAt > entry.logicalStart) break;
       }
-      if (!entries.length) return this.cursor(captured.jobId, before);
+      if (!entries.length) return this.readOutputInner({ ...captured, after: this.cursor(captured.jobId, before), before: this.cursor(captured.jobId, before) });
       const raw = await this.readRun(disk, entries, MAX_READ_BYTES);
       // Every raw byte can expand to four rendered bytes (for example invalid
       // binary becomes `\\xFF`). Reserve that worst case before using the
@@ -383,9 +385,8 @@ export class JobOutputStore {
         try { await this.assertUtf8Boundary(disk, manifest, logical); break; }
         catch (error) { if (!(error instanceof JobOutputStoreError) || error.code !== 'CursorInvalid' || logical >= before) throw error; }
       }
-      return this.cursor(captured.jobId, logical);
+      return this.readOutputInner({ ...captured, after: this.cursor(captured.jobId, logical), before: this.cursor(captured.jobId, before) });
     });
-    return this.readOutput({ ...captured, after: start });
   }
   async projection(jobId: string, targetSessionId?: string): Promise<OutputProjection> {
     return this.serial(async () => {
