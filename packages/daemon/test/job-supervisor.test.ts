@@ -109,6 +109,15 @@ describe('managed job supervisor (real subprocess)', () => {
     expect(read.hasMore).toBe(true);
   });
 
+  it('authenticates bounded tail reads and preserves the final output text', async () => {
+    const { connection } = await launch(['-e', "process.stdout.write('first\\n' + 'middle\\n'.repeat(400) + 'FINAL'); setTimeout(() => process.exit(0), 40)"]);
+    const tail = await eventually(() => connection.readOutputTail({ jobId: 'managed-job', maxBytes: 512, maxLines: 4 }), (value) => value.chunks.some((chunk) => chunk.text.includes('FINAL')));
+    expect(tail.chunks.map((chunk) => chunk.text).join('')).toContain('FINAL');
+    expect(tail.chunks.reduce((total, chunk) => total + Buffer.byteLength(chunk.text), 0)).toBeLessThanOrEqual(512);
+    await expect(connection.readOutputTail({ jobId: 'other-job', maxBytes: 64, maxLines: 1 })).rejects.toMatchObject({ code: 'Invalid' });
+    await expect(connection.readOutputTail({ jobId: 'managed-job', maxBytes: 65 * 1024, maxLines: 1 })).rejects.toMatchObject({ code: 'LimitExceeded' });
+  });
+
   it('rejects malformed status, stop, and output authenticated success payloads', async () => {
     const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-schema-'));
     const identity = await processIdentity(process.pid);
