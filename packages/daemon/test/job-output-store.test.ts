@@ -2,7 +2,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { JobOutputStore, JobOutputStoreError } from '../src/job-output-store.js';
+import { cursorDistance, JobOutputStore, JobOutputStoreError } from '../src/job-output-store.js';
 async function store(options: ConstructorParameters<typeof JobOutputStore>[1] = {}) {
   const home = await mkdtemp(join(tmpdir(), 'vsagent-output-store-'));
   const value = new JobOutputStore(home, options);
@@ -28,6 +28,15 @@ describe('JobOutputStore', () => {
     expect(tail.chunks.map((chunk) => chunk.text).join('')).toContain('last 😀');
     expect(tail.chunks.map((chunk) => chunk.text).join('')).not.toContain('first');
     await expect(value.readOutput({ jobId: 'job', after: tail.start, before: tail.end })).resolves.toMatchObject({ end: tail.end });
+  });
+  it('includes the final escaped binary byte and honors a custom before cursor', async () => {
+    const { value } = await store();
+    const before = await value.append('job', 'stdout', Buffer.concat([Buffer.alloc(8_000, 0xff), Buffer.from('END')]));
+    await value.append('job', 'stdout', Buffer.from(' later'));
+    const tail = await value.readOutputTail({ jobId: 'job', before, maxBytes: 64, maxLines: 10 });
+    const text = tail.chunks.map((chunk) => chunk.text).join('');
+    expect(text).toContain('END'); expect(text).not.toContain('later');
+    expect(cursorDistance('job', tail.start, tail.end)).toBeLessThanOrEqual(16);
   });
   it('keeps agent watermarks separate, CAS-protected, and durable', async () => {
     const { home, value } = await store();

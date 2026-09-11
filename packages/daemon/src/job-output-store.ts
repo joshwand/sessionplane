@@ -372,7 +372,10 @@ export class JobOutputStore {
       }
       if (!entries.length) return this.cursor(captured.jobId, before);
       const raw = await this.readRun(disk, entries, MAX_READ_BYTES);
-      let index = Math.max(0, raw.length - maxBytes); let lines = 0;
+      // Every raw byte can expand to four rendered bytes (for example invalid
+      // binary becomes `\\xFF`). Reserve that worst case before using the
+      // ordinary decoded-byte limit, so a tail read reaches the final byte.
+      let index = Math.max(0, raw.length - Math.max(1, Math.floor(maxBytes / 4))); let lines = 0;
       for (let i = raw.length - 1; i >= index; i--) if (raw[i] === 0x0a && ++lines > maxLines) { index = i + 1; break; }
       let logical = logicalAt(entries, index);
       // Advance at most three bytes if this scan cut a valid code point.
