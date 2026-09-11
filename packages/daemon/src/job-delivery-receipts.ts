@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { OutputProjection } from './job-output-store.js';
 import type { JobMessageReceipt } from './job-session-delivery.js';
@@ -8,6 +8,7 @@ export type PreparedSend = { deliveryId: string; text: string; dispatch(): Promi
 export type DeliveryBuild = { text: string; after: string; through: string; ack: boolean };
 export type ActiveReceipt = { deliveryId: string; createdAt: string; previousReader: string; after: string; through: string; ack: boolean; payloadHash: string; phase: 'intent' | 'accepted'; evidence?: Pick<JobMessageReceipt, 'itemId' | 'observedAt' | 'provider'> };
 type ReceiptState = { version: 1; jobId: string; sessionId: string; revision: number; active?: ActiveReceipt; lastResolved?: { deliveryId: string; through: string; resolvedAt: string; outcome: 'acknowledged' | 'accepted-without-ack' | 'superseded-by-explicit-ack' | 'not-dispatched' } };
+const MAX_RECEIPT_BYTES = 64 * 1024;
 
 export class JobDeliveryReceiptError extends Error {
   constructor(message: string, readonly code: 'Unavailable' | 'Conflict' | 'OutputUnavailable') { super(message); this.name = 'JobDeliveryReceiptError'; }
@@ -100,7 +101,12 @@ export class JobDeliveryReceipts {
 
   private async load(jobId: string, sessionId: string): Promise<ReceiptState> {
     const path = this.path(jobId, sessionId);
-    try { const value = JSON.parse(await readFile(path, 'utf8')); return this.validate(value, jobId, sessionId); }
+    try {
+      const info = await lstat(path);
+      if (!info.isFile() || info.size > MAX_RECEIPT_BYTES) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
+      const value = JSON.parse(await readFile(path, 'utf8'));
+      return this.validate(value, jobId, sessionId);
+    }
     catch (error: any) { if (error?.code === 'ENOENT') return { version: 1, jobId, sessionId, revision: 0 }; if (error instanceof JobDeliveryReceiptError) throw error; throw new JobDeliveryReceiptError('Delivery receipt is unavailable or corrupt.', 'OutputUnavailable'); }
   }
   private async save(state: ReceiptState): Promise<void> {
@@ -111,10 +117,17 @@ export class JobDeliveryReceipts {
   }
   private validate(value: unknown, jobId: string, sessionId: string): ReceiptState {
     const s = value as ReceiptState;
-    if (!s || s.version !== 1 || s.jobId !== jobId || s.sessionId !== sessionId || !Number.isSafeInteger(s.revision) || s.revision < 0 || (s.active !== undefined && (!s.active.deliveryId || !s.active.previousReader || !s.active.through || !s.active.payloadHash || !['intent', 'accepted'].includes(s.active.phase)))) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
+    const text = (v: unknown, max = 4096) => typeof v === 'string' && v.length > 0 && v.length <= max;
+    const outcome = (v: unknown) => v === 'acknowledged' || v === 'accepted-without-ack' || v === 'superseded-by-explicit-ack' || v === 'not-dispatched';
+    if (!s || typeof s !== 'object' || s.version !== 1 || !text(s.jobId, 128) || !text(s.sessionId, 512) || s.jobId !== jobId || s.sessionId !== sessionId || !Number.isSafeInteger(s.revision) || s.revision < 0) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
+    if (s.active !== undefined) {
+      const a = s.active;
+      if (!a || typeof a !== 'object' || !text(a.deliveryId, 128) || !text(a.createdAt, 64) || !text(a.previousReader) || !text(a.after) || !text(a.through) || typeof a.ack !== 'boolean' || !/^[a-f0-9]{64}$/.test(a.payloadHash) || (a.phase !== 'intent' && a.phase !== 'accepted') || (a.phase === 'accepted' && (!a.evidence || !text(a.evidence.itemId, 512) || !text(a.evidence.observedAt, 64) || (a.evidence.provider !== 'claude' && a.evidence.provider !== 'codex')))) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
+    }
+    if (s.lastResolved !== undefined && (!s.lastResolved || !text(s.lastResolved.deliveryId, 128) || !text(s.lastResolved.through) || !text(s.lastResolved.resolvedAt, 64) || !outcome(s.lastResolved.outcome))) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
     return s;
   }
-  private validateBuild(value: DeliveryBuild): void { if (!value || typeof value.text !== 'string' || !value.text || value.text.length > 32 * 1024 || typeof value.after !== 'string' || !value.after || typeof value.through !== 'string' || !value.through || typeof value.ack !== 'boolean') throw new JobDeliveryReceiptError('Delivery payload is invalid.', 'OutputUnavailable'); }
+  private validateBuild(value: DeliveryBuild): void { if (!value || typeof value.text !== 'string' || !value.text || Buffer.byteLength(value.text) > 32 * 1024 || value.text.split('\n').length > 400 || typeof value.after !== 'string' || !value.after || typeof value.through !== 'string' || !value.through || typeof value.ack !== 'boolean') throw new JobDeliveryReceiptError('Delivery payload is invalid.', 'OutputUnavailable'); }
   private compare(jobId: string, a: string, b: string): number { try { const result = this.ports.compare(jobId, a, b); if (!Number.isFinite(result)) throw new Error(); return Math.sign(result); } catch { throw new JobDeliveryReceiptError('Reader cursor is invalid.', 'Conflict'); } }
   private path(jobId: string, sessionId: string): string { return join(this.root, 'delivery-receipts', `${hash(`${jobId}\0${sessionId}`)}.json`); }
   private now(): string { return (this.ports.now ?? (() => new Date()))().toISOString(); }
