@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:20'
-updated_date: '2026-09-11 00:58'
+updated_date: '2026-09-11 06:32'
 labels:
   - m3
   - detached
@@ -34,6 +34,8 @@ Deliver bounded manual sample/feed text with job provenance, cursor ranges, time
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; implementation /root/adopt_service. Unmerged formatter456c334 compiles and4 focused tests pass. Root review found head/tail could be fully elided on ordinary large pages, logical retention gaps incorrectly counted against scan cap, repeated gap counting and missing command/cwd. Fixes and real-output-store regressions are underway; not approved or integrated.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] Review of1bdf1de confirms efficient bounded tail primitive required. Added .15.3.1 helper deliverable; formatter remains compiling but unapproved, with exact render budget/Unicode metadata fixes and real dense-line tests still owed.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] Resumed after executor quota interruption; /root/adopt_service preserved formatter work and reached325874f. Now bounded head+tail owner reads with actual delivered cursor metadata and safe attribution; focused8 tests and typecheck pass in agent run. Root build/testing and independent /root/acceptance_provider review underway. Not yet integrated.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

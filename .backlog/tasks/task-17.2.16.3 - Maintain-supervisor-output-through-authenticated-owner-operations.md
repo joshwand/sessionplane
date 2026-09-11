@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:51'
-updated_date: '2026-09-11 01:16'
+updated_date: '2026-09-11 06:32'
 labels:
   - m3
   - detached
@@ -26,6 +26,12 @@ Add authenticated owner-only maintenance, durable output cap lowering and draine
 - [ ] #1 Owner maintenance serializes with append and proves durable cap, retained bytes and drained terminal state before releasing capacity.
 - [ ] #2 Tests cover final-output races, failed compaction and authenticated retirement without cross-owner disk writes.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] /root/adopt_rpc resumed to8cdeeb9: per-job caps and atomic logical discard at cap0;19 focused output-store tests pass. Preliminary supervisor maintenance API is present, but proven drain/retirement/timer and dedicated supervisor tests still owed. Unmerged, no completion claimed.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
