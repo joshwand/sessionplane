@@ -1,0 +1,150 @@
+#!/usr/bin/env node
+// Deliberately small, disk-backed Codex app-server for isolated daemon tests.
+// It never reads CODEX_HOME or credentials: VSAGENT_FAKE_CODEX_ROOT is mandatory.
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import readline from 'node:readline';
+
+const root = process.env.VSAGENT_FAKE_CODEX_ROOT;
+if (!root) {
+  process.stderr.write('VSAGENT_FAKE_CODEX_ROOT is required for the fake Codex app-server\n');
+  process.exitCode = 2;
+  process.exit();
+}
+mkdirSync(root, { recursive: true });
+const statePath = join(root, 'threads.json');
+
+function load() {
+  try {
+    const parsed = JSON.parse(readFileSync(statePath, 'utf8'));
+    return Array.isArray(parsed.threads) ? parsed : { threads: [], sequence: 0 };
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return { threads: [], sequence: 0 };
+    throw error;
+  }
+}
+let state = load();
+function save() {
+  const temporary = `${statePath}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify(state));
+  renameSync(temporary, statePath);
+}
+function now() { return Math.floor(Date.now() / 1000); }
+function send(message) { process.stdout.write(`${JSON.stringify(message)}\n`); }
+function response(id, result) { send({ id, result }); }
+function error(id, code, message) { send({ id, error: { code, message } }); }
+function notification(method, params) { send({ method, params }); }
+function findThread(threadId) { return state.threads.find((thread) => thread.id === threadId); }
+function threadView(thread, includeTurns = false) {
+  return {
+    id: thread.id, sessionId: thread.id, forkedFromId: null, parentThreadId: null,
+    preview: thread.preview, ephemeral: false, section: null, sectionEnteredAt: null,
+    projectId: null, historyMode: 'saveAll', modelProvider: 'fake', model: thread.model,
+    reasoningEffort: null, createdAt: thread.createdAt, updatedAt: thread.updatedAt,
+    recencyAt: thread.updatedAt, status: thread.activeTurnId
+      ? { type: 'active', activeFlags: [] } : { type: 'idle' },
+    path: join(root, `${thread.id}.json`), cwd: thread.cwd, cliVersion: 'fake',
+    source: 'appServer', canAcceptDirectInput: true, threadSource: null,
+    agentNickname: null, agentRole: null, gitInfo: null, name: null,
+    turns: includeTurns ? thread.turns : [],
+  };
+}
+function textFromInput(input) {
+  if (typeof input === 'string') return input;
+  if (!Array.isArray(input)) return '';
+  return input.filter((part) => part && part.type === 'text' && typeof part.text === 'string')
+    .map((part) => part.text).join('\n');
+}
+function complete(thread, turn, status = 'completed') {
+  if (thread.activeTurnId !== turn.id) return false;
+  thread.activeTurnId = undefined;
+  turn.status = status;
+  thread.updatedAt = now();
+  save();
+  notification('turn/completed', { threadId: thread.id, turn: { id: turn.id, status } });
+  return true;
+}
+function startThread(params) {
+  const createdAt = now();
+  const thread = {
+    id: `fake-thread-${++state.sequence}-${randomUUID()}`, cwd: typeof params.cwd === 'string' ? params.cwd : process.cwd(),
+    model: typeof params.model === 'string' ? params.model : 'fake-model', preview: '', createdAt, updatedAt: createdAt,
+    turns: [], activeTurnId: undefined,
+  };
+  state.threads.push(thread); save();
+  return thread;
+}
+function itemsPage(thread, params) {
+  const entries = thread.turns.flatMap((turn) => turn.items.map((item) => ({ turnId: turn.id, item })));
+  const newest = [...entries].reverse();
+  const limit = Number.isInteger(params.limit) && params.limit > 0 ? params.limit : 200;
+  const offset = typeof params.cursor === 'string' && /^fake:(\d+)$/.test(params.cursor)
+    ? Number(/^fake:(\d+)$/.exec(params.cursor)[1]) : 0;
+  const data = newest.slice(offset, offset + limit);
+  const nextOffset = offset + data.length;
+  return { data, nextCursor: nextOffset < newest.length ? `fake:${nextOffset}` : null };
+}
+function handle(message) {
+  if (!message || typeof message !== 'object' || typeof message.method !== 'string') return;
+  if (!Object.hasOwn(message, 'id')) return; // initialized is a client notification.
+  const { id, method } = message;
+  const params = message.params && typeof message.params === 'object' ? message.params : {};
+  if (method === 'initialize') return response(id, { userAgent: 'codex/0.153.3' });
+  if (method === 'account/read') return response(id, { account: { type: 'chatgpt', email: 'user@example.invalid' }, requiresOpenaiAuth: false });
+  if (method === 'model/list') return response(id, { data: [{ id: 'fake-model', displayName: 'Fake model', description: 'Isolated acceptance fixture' }] });
+  if (method === 'thread/list') {
+    const limit = Number.isInteger(params.limit) && params.limit > 0 ? params.limit : 100;
+    const offset = typeof params.cursor === 'string' && /^fake-thread-page:(\d+)$/.test(params.cursor)
+      ? Number(/^fake-thread-page:(\d+)$/.exec(params.cursor)[1]) : 0;
+    const threads = [...state.threads].sort((a, b) => b.updatedAt - a.updatedAt);
+    const data = threads.slice(offset, offset + limit).map((thread) => threadView(thread));
+    const next = offset + data.length;
+    return response(id, { data, nextCursor: next < threads.length ? `fake-thread-page:${next}` : null });
+  }
+  if (method === 'thread/start') return response(id, { thread: threadView(startThread(params)) });
+  if (method === 'thread/read' || method === 'thread/resume') {
+    const thread = findThread(params.threadId);
+    if (!thread) return error(id, -32600, `unknown fake thread ${String(params.threadId)}`);
+    return response(id, { thread: threadView(thread, method === 'thread/read' && params.includeTurns === true) });
+  }
+  if (method === 'thread/items/list') {
+    const thread = findThread(params.threadId);
+    if (!thread) return error(id, -32600, `unknown fake thread ${String(params.threadId)}`);
+    return response(id, itemsPage(thread, params));
+  }
+  if (method === 'turn/start') {
+    const thread = findThread(params.threadId);
+    if (!thread) return error(id, -32600, `unknown fake thread ${String(params.threadId)}`);
+    if (thread.activeTurnId) return error(id, -32000, 'fake thread already has an active turn');
+    const turn = { id: `fake-turn-${++state.sequence}-${randomUUID()}`, status: 'inProgress', items: [] };
+    const item = { id: `fake-user-${++state.sequence}-${randomUUID()}`, type: 'userMessage', content: [{ type: 'text', text: textFromInput(params.input) }] };
+    turn.items.push(item); thread.turns.push(turn); thread.activeTurnId = turn.id;
+    thread.preview ||= textFromInput(params.input); thread.updatedAt = now(); save();
+    response(id, { turn: { id: turn.id, status: turn.status } });
+    notification('turn/started', { threadId: thread.id, turn: { id: turn.id } });
+    notification('item/started', { threadId: thread.id, turnId: turn.id, item });
+    if (process.env.VSAGENT_FAKE_CODEX_TURN_MODE === 'auto') complete(thread, turn);
+    return;
+  }
+  if (method === 'fake/completeTurn') {
+    const thread = findThread(params.threadId);
+    const turn = thread?.turns.find((candidate) => candidate.id === (params.turnId ?? thread.activeTurnId));
+    if (!thread || !turn) return error(id, -32600, 'no matching fake turn');
+    const status = params.status === 'interrupted' ? 'interrupted' : 'completed';
+    if (!complete(thread, turn, status)) return error(id, -32000, 'fake turn is not active');
+    return response(id, {});
+  }
+  if (method === 'turn/interrupt') {
+    const thread = findThread(params.threadId);
+    const turn = thread?.turns.find((candidate) => candidate.id === params.turnId);
+    if (!thread || !turn) return error(id, -32600, 'no matching fake turn');
+    complete(thread, turn, 'interrupted'); return response(id, {});
+  }
+  if (method === 'thread/settings/update' || method === 'turn/settings/update') return response(id, {});
+  return error(id, -32601, `method not found: ${method}`);
+}
+
+readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
+  try { handle(JSON.parse(line)); } catch (cause) { process.stderr.write(`invalid fake app-server input: ${String(cause)}\n`); }
+});
