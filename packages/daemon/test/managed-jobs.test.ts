@@ -7,6 +7,8 @@ import { JobRegistry } from '../src/job-registry.js';
 import { ManagedJobError, ManagedJobs, MAX_CONCURRENT_MANAGED_LAUNCHES, MAX_MANAGED_JOBS } from '../src/managed-jobs.js';
 import { type JobSupervisorConnection, type SupervisorStatus } from '../src/job-supervisor.js';
 import type { JobResourceService } from '../src/job-resource-service.js';
+import { JobResourceService as ResourceService } from '../src/job-resource-service.js';
+import { JobOutputBudget } from '../src/job-output-budget.js';
 
 const identity = { pid: 1, procStart: 'test-start', verifiedAt: '2026-01-01T00:00:00.000Z' };
 vi.mock('../src/job-supervisor.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/job-supervisor.js')>()), processIdentity: async () => identity, verifyProcessIdentity: async () => 'matched' }));
@@ -37,18 +39,17 @@ describe('managed job orchestration', () => {
     expect(registry.list().jobs).toEqual([]); expect(manager.supervisorOwnedOutput.size).toBe(0); expect(launch).not.toHaveBeenCalled();
     manager.dispose();
   });
-  it('reserves before launch, rolls back a pre-effect create refusal, and retains an ambiguous launch grant', async () => {
-    const { executable, registry, manager, launch } = await fixture();
-    const resources = (manager as any).hooks.resources as { reserveCapture: ReturnType<typeof vi.fn> };
-    const reservation = { jobId: 'reserved-order', ownerId: 'job:reserved-order', identity: 'managed:nonce-1234567890123456789012345678901234567890123', grant: { bytes: 8 * 1024 * 1024 }, effectBoundary: 'before-effect' as const, markEffectBoundary: vi.fn(), rollbackProvablyNotStarted: vi.fn(async () => {}) };
-    resources.reserveCapture.mockResolvedValueOnce(reservation);
-    await manager.spawn({ ...spawn(executable), jobId: 'reserved-order' });
-    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ jobId: 'reserved-order', supervisorNonce: reservation.identity.slice(8) }));
-    const denied = new ManagedJobs((manager as any).vsagentDir, registry, { ...(manager as any).hooks, resources: { reserveCapture: vi.fn(async () => reservation) } as any });
+  it('durably reserves before launch, retains an ambiguous launch, and releases a pre-effect create failure', async () => {
+    const { home, executable, registry, manager } = await fixture();
+    const budget = new JobOutputBudget(home); const resources = new ResourceService(home, { ledger: budget, inventory: async () => ({ complete: true, ledgerPresent: true, owners: [] }), maintain: async () => ({ durableCapBytes: 0, retainedBytes: 0 }) }); await resources.initialize();
+    const launch = vi.fn(async (input: any) => { expect(await budget.get(`job:${(await import('node:crypto')).createHash('sha256').update(input.jobId).digest('hex')}`)).toMatchObject({ identity: `managed:${input.supervisorNonce}`, bytes: input.initialOutputCapBytes }); throw new Error('launch lost'); });
+    const managed = new ManagedJobs(home, registry, { ...(manager as any).hooks, resources, launch });
+    const job = await managed.spawn({ ...spawn(executable), jobId: 'ambiguous' });
+    expect(job.state).toBe('unknown'); expect(await budget.get(`job:${(await import('node:crypto')).createHash('sha256').update('ambiguous').digest('hex')}`)).toBeDefined();
     vi.spyOn(registry, 'create').mockRejectedValueOnce(new Error('disk'));
-    await expect(denied.spawn({ ...spawn(executable), jobId: 'denied' })).rejects.toThrow('disk');
-    expect(reservation.rollbackProvablyNotStarted).toHaveBeenCalled();
-    await manager.dispose(); await denied.dispose();
+    await expect(managed.spawn({ ...spawn(executable), jobId: 'pre-effect' })).rejects.toThrow('disk');
+    expect(launch).toHaveBeenCalledTimes(1); expect(await budget.get(`job:${(await import('node:crypto')).createHash('sha256').update('pre-effect').digest('hex')}`)).toBeUndefined();
+    await manager.dispose(); await managed.dispose();
   });
 
   it('fails closed without resource admission', async () => {
