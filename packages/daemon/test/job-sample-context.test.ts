@@ -44,11 +44,12 @@ describe('job sample context', () => {
   });
   it('keeps real head and tail chunks within the complete delivery limit', async () => {
     const home = await mkdtemp(join(tmpdir(), 'vsagent-sample-context-')); const output = new JobOutputStore(home); await output.load();
-    await output.append('job', 'stdout', Buffer.from('start\\n' + 'x'.repeat(180_000) + '\\nend\\n'));
+    const nl = String.fromCharCode(10);
+    await output.append('job', 'stdout', Buffer.from(`start${nl}${'x'.repeat(180_000)}${nl}end${nl}`));
     const builder = new JobSampleContextBuilder({ projection: (id, target) => output.projection(id, target), readOutput: (request) => output.readOutput(request), readOutputTail: (request) => output.readOutputTail(request) });
     const result = await builder.build({ job, instruction: 'summarize all output' });
     expect(result.text).toContain('start'); expect(result.text).toContain('end'); expect(result.text).toContain('raw output bytes omitted');
-    expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
+    expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
   });
   it('reads real retained gaps and permits a large logical gap when retained bytes stay bounded', async () => {
     const home = await mkdtemp(join(tmpdir(), 'vsagent-sample-context-gap-')); const output = new JobOutputStore(home, { maxJobBytes: 64 }); await output.load();
@@ -57,5 +58,14 @@ describe('job sample context', () => {
     await expect(real.build({ job, instruction: 'summarize retained output' })).resolves.toMatchObject({ truncation: true });
     const logicalGap = fake([{ ...page(0, 8 * 1024 * 1024 + 1, 't', false, [{ start: cursor(0), end: cursor(8 * 1024 * 1024) }]), chunks: [{ stream: 'stdout', text: 't', start: cursor(8 * 1024 * 1024), end: cursor(8 * 1024 * 1024 + 1), at: '2026-09-10T01:02:03.000Z' }] }], 8 * 1024 * 1024 + 1);
     await expect(logicalGap.builder.build({ job, instruction: 'summarize retained output' })).resolves.toMatchObject({ truncation: true });
+  });
+  it('samples a dense real log with one head and one tail read inside the complete delivery budget', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'vsagent-sample-context-dense-')); const output = new JobOutputStore(home); await output.load();
+    await output.append('job', 'stdout', Buffer.from(`HEAD\n${'middle\n'.repeat(149_000)}TAIL\n`));
+    let headCalls = 0; let tailCalls = 0;
+    const builder = new JobSampleContextBuilder({ projection: (id, target) => output.projection(id, target), readOutput: async (request) => { headCalls++; return output.readOutput(request); }, readOutputTail: async (request) => { tailCalls++; return output.readOutputTail(request); } });
+    const result = await builder.build({ job, instruction: 'summarize output' });
+    expect(headCalls).toBe(1); expect(tailCalls).toBe(1); expect(result.text).toContain('HEAD'); expect(result.text).toContain('TAIL');
+    expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
   });
 });
