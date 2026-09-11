@@ -97,6 +97,8 @@ export interface ReadOutputResult extends OutputCursorRange {
   truncated: boolean;
   removedUnread: OutputCursorRange[];
 }
+/** Owner-only bounded suffix view. Its cursors are ordinary validated output cursors. */
+export interface ReadOutputTailRequest extends ReadOutputRequest {}
 export interface OutputProjection {
   jobId: string;
   start: string;
@@ -214,7 +216,9 @@ export class JobOutputStore {
   }
   async readOutput(request: ReadOutputRequest): Promise<ReadOutputResult> {
     const captured = { ...request };
-    return this.serial(async () => {
+    return this.serial(() => this.readOutputInner(captured));
+  }
+  private async readOutputInner(captured: ReadOutputRequest): Promise<ReadOutputResult> {
       this.ready();
       const disk = await this.loadedDisk(captured.jobId);
       const manifest = disk.snapshot();
@@ -340,6 +344,54 @@ export class JobOutputStore {
         hasMore: position < before,
         removedUnread,
       };
+  }
+  /**
+   * Finds a suffix start from no more than 64KiB of the final contiguous
+   * retained run.  The ordinary reader then performs all UTF-8 validation and
+   * rendering, so this never manufactures a cursor from decoded text.
+   */
+  async readOutputTail(request: ReadOutputTailRequest): Promise<ReadOutputResult> {
+    const captured = { ...request };
+    return this.serial(async () => {
+      this.ready();
+      const disk = await this.loadedDisk(captured.jobId); const manifest = disk.snapshot();
+      const before = captured.before === undefined ? manifest.logicalEnd : this.parseCursor(captured.jobId, captured.before, manifest);
+      const after = captured.after === undefined ? 0 : this.parseCursor(captured.jobId, captured.after, manifest);
+      await this.assertUtf8Boundary(disk, manifest, after); await this.assertUtf8Boundary(disk, manifest, before);
+      if (before < after) throw new JobOutputStoreError('before precedes after.', 'CursorInvalid');
+      const maxBytes = limit(captured.maxBytes, MAX_READ_BYTES, MAX_READ_BYTES, 'maxBytes');
+      const maxLines = limit(captured.maxLines, MAX_READ_LINES, MAX_READ_LINES, 'maxLines');
+      const originalGaps = missingRanges(manifest, after).filter((range) => range.start < before).map((range) => ({ start: this.cursor(captured.jobId, range.start), end: this.cursor(captured.jobId, Math.min(range.end, before)) }));
+      if (maxBytes < 6) throw new JobOutputStoreError('Tail read limit is too small for safely escaped output.', 'LimitExceeded');
+      const entries: OutputEntry[] = []; let wanted = MAX_READ_BYTES; let expected = before; let trailingGap: { start: number; end: number } | undefined;
+      for (let i = manifest.entries.length - 1; i >= 0 && wanted > 0; i--) {
+        const entry = manifest.entries[i]!;
+        if (entry.logicalStart >= before) continue;
+        if (entry.logicalEnd < expected) {
+          if (entries.length) break; // never concatenate raw bytes across an interior gap
+          trailingGap = { start: entry.logicalEnd, end: expected }; expected = entry.logicalEnd;
+        }
+        const end = Math.min(entry.logicalEnd, expected); const startAt = Math.max(entry.logicalStart, after, end - wanted);
+        if (startAt >= end) continue;
+        entries.unshift({ ...entry, logicalStart: startAt, logicalEnd: end, physicalStart: entry.physicalStart + startAt - entry.logicalStart, physicalEnd: entry.physicalStart + end - entry.logicalStart });
+        wanted -= end - startAt; expected = startAt;
+        if (startAt > entry.logicalStart) break;
+      }
+      if (!entries.length) return this.readOutputInner({ ...captured, after: this.cursor(captured.jobId, before), before: this.cursor(captured.jobId, before) });
+      const raw = await this.readRun(disk, entries, MAX_READ_BYTES);
+      // Every raw byte can expand to six rendered bytes (`&quot;`). Reserve that
+      // worst case before using the
+      // ordinary decoded-byte limit, so a tail read reaches the final byte.
+      let index = Math.max(0, raw.length - Math.floor(maxBytes / 6)); let lines = raw.length && raw.at(-1) !== 0x0a ? 1 : 0;
+      for (let i = raw.length - 1; i >= index; i--) if (raw[i] === 0x0a && ++lines > maxLines) { index = i + 1; break; }
+      let logical = logicalAt(entries, index);
+      // Advance at most three bytes if this scan cut a valid code point.
+      for (let count = 0; count < 4; count++, logical++) {
+        try { await this.assertUtf8Boundary(disk, manifest, logical); break; }
+        catch (error) { if (!(error instanceof JobOutputStoreError) || error.code !== 'CursorInvalid' || logical >= before) throw error; }
+      }
+      const result = await this.readOutputInner({ ...captured, after: this.cursor(captured.jobId, logical), before: this.cursor(captured.jobId, before) });
+      return originalGaps.length ? { ...result, truncated: true, removedUnread: originalGaps } : result;
     });
   }
   async projection(jobId: string, targetSessionId?: string): Promise<OutputProjection> {
@@ -737,6 +789,15 @@ function missingRanges(m: OutputManifest, offset: number) {
   }
   if (at < m.logicalEnd) ranges.push({ start: at, end: m.logicalEnd });
   return ranges;
+}
+function logicalAt(entries: readonly OutputEntry[], physicalOffset: number): number {
+  let remaining = physicalOffset;
+  for (const entry of entries) {
+    const length = entry.physicalEnd - entry.physicalStart;
+    if (remaining <= length) return entry.logicalStart + remaining;
+    remaining -= length;
+  }
+  return entries.at(-1)!.logicalEnd;
 }
 function removedBytesAfter(m: OutputManifest, offset: number) {
   return missingRanges(m, offset).reduce((n, x) => n + x.end - x.start, 0);

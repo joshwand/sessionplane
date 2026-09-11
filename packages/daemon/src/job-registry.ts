@@ -60,6 +60,13 @@ export interface CreateJobInput {
 }
 export interface LifecycleUpdate { state: DetachedJobState; process?: DetachedJob['process']; exit?: DetachedJob['exit']; stale?: DetachedJob['stale']; }
 export interface OutputUpdate { startCursor: string; endCursor: string; retainedBytes: number; truncatedBeforeCursor?: string; unreadBytes: number; unreadLines?: number; lastOutputAt?: string; }
+export interface SamplingUpdate {
+  mode?: 'off' | 'manual';
+  targetSessionId?: string;
+  sampledCursor?: string;
+  lastSampledAt?: string;
+  lastSampleResult?: 'ok' | 'target-unavailable' | 'truncated' | 'error';
+}
 
 /** Return a safe path for a job record. IDs are deliberately not arbitrary paths. */
 export function jobRegistryDirectory(vsagentDir: string): string { return join(vsagentDir, 'jobs'); }
@@ -185,6 +192,34 @@ export class JobRegistry {
       await atomicWrite(path, JSON.stringify(overlay));
       this.outputOverlays.set(jobId, overlay);
       return publicJob(previous, this.recovered.has(jobId), overlay);
+    });
+  }
+
+  /** Updates sampling metadata only. Reader cursors remain owned by JobOutputStore. */
+  async recordSampling(jobId: string, update: SamplingUpdate): Promise<DetachedJob> {
+    const captured = clone(update); return this.mutate(async () => {
+      this.assertWritable();
+      const previous = this.jobs.get(jobId); if (!previous) throw new JobRegistryError('Detached job not found.', 'JobRegistryNotFound');
+      const parsed = z.object({ mode: z.enum(['off', 'manual']).optional(), targetSessionId: text(512).optional(), sampledCursor: text(512).optional(), lastSampledAt: text(128).optional(), lastSampleResult: z.enum(['ok', 'target-unavailable', 'truncated', 'error']).optional() }).safeParse(captured);
+      if (!parsed.success) throw new JobRegistryError('Invalid detached job sampling update.', 'JobRegistryInvalid');
+      const current = previous.job.sampling;
+      const targetChanged = parsed.data.targetSessionId !== undefined && parsed.data.targetSessionId !== current.targetSessionId;
+      if (targetChanged && parsed.data.sampledCursor === undefined) throw new JobRegistryError('Sampling target switch requires its current reader cursor.', 'JobRegistryInvalid');
+      const sampling = {
+        ...current,
+        ...(parsed.data.mode === undefined ? {} : { mode: parsed.data.mode }),
+        ...(parsed.data.targetSessionId === undefined ? {} : { targetSessionId: parsed.data.targetSessionId }),
+        ...(parsed.data.sampledCursor === undefined ? {} : { sampledCursor: parsed.data.sampledCursor }),
+        ...(targetChanged ? { lastSampledAt: undefined, lastSampleResult: undefined } : {}),
+        ...(parsed.data.lastSampledAt === undefined ? {} : { lastSampledAt: parsed.data.lastSampledAt }),
+        ...(parsed.data.lastSampleResult === undefined ? {} : { lastSampleResult: parsed.data.lastSampleResult }),
+      };
+      if (parsed.data.mode === 'manual' || parsed.data.mode === 'off') delete sampling.intervalMs;
+      const at = this.now().toISOString();
+      const job = publicJobSchema.parse({ ...previous.job, sampling, updatedAt: at, revision: String(await this.reserveRevision()) });
+      const stored = storedJobSchema.parse({ ...previous, job }); const auditPending = await this.commit(stored); this.jobs.set(jobId, stored);
+      if (auditPending) this.note(`Job ${jobId} metadata committed; audit commit is pending recovery.`);
+      return publicJob(stored, this.recovered.has(jobId), this.outputOverlays.get(jobId));
     });
   }
 
