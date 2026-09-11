@@ -12,6 +12,12 @@ async function store(dir?: string, options: ConstructorParameters<typeof JobRegi
 const input = (extra: Record<string, unknown> = {}) => ({ jobId: 'job-one', kind: 'shell' as const, ownership: 'managed' as const, label: 'Compile', provenance: { createdBy: 'user' as const, sessionId: 'root' }, ...extra });
 
 describe('JobRegistry', () => {
+  it('serializes the shared retained-job ceiling across every creator', async () => {
+    const { registry } = await store();
+    for (let index = 0; index < 32; index++) await registry.create(input({ jobId: `job-${index}` }));
+    await expect(registry.create(input({ jobId: 'job-over-limit' }))).rejects.toMatchObject({ code: 'JobRegistryLimitExceeded' });
+  });
+
   it('persists immutable creation provenance, lifecycle revisions, and isolated snapshots', async () => {
     let now = 0; const { dir, registry } = await store(undefined, { now: () => new Date(++now * 1_000) });
     const created = await registry.create(input()); const snapshot = registry.list();
