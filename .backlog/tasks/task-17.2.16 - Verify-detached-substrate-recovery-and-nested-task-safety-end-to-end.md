@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.16
 title: Verify detached substrate recovery and nested-task safety end to end
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-11 00:48'
+updated_date: '2026-09-11 00:50'
 labels:
   - m3
   - detached
@@ -56,5 +57,10 @@ author: @codex
 created: 2026-09-08 04:32
 ---
 [01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
+---
+
+created: 2026-09-11 00:50
+---
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Beginning isolated fixture preparation and acceptance-gap fixes while manual delivery finishes; final acceptance remains dependent on .15.
 ---
 <!-- COMMENTS:END -->

@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.16.1
 title: Provide an isolated executable fake provider for substrate acceptance
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-11 00:46'
-updated_date: '2026-09-11 00:46'
+updated_date: '2026-09-11 00:50'
 labels:
   - m3
   - detached
@@ -31,5 +32,10 @@ Supply a deterministic executable Codex app-server fixture with isolated persist
 created: 2026-09-11 00:46
 ---
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Decomposed existing acceptance scope into executable provider fixture and built-daemon scenario; not yet implemented.
+---
+
+created: 2026-09-11 00:50
+---
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Starting executable fake provider fixture in an isolated worktree, with no real accounts or stores.
 ---
 <!-- COMMENTS:END -->
