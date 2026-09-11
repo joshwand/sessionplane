@@ -119,4 +119,32 @@ describe('job resource runtime', () => {
     await Promise.all(Array.from({ length: 129 }, (_, index) => mkdir(join(root, `!ignored-${index}`))));
     expect((await new JobResourceRuntime(home, registry, output).inventory()).complete).toBe(false);
   });
+
+  it('shrinks a managed terminal grant only after final drain and durable owner cap', async () => {
+    const { home, registry, output } = await fixture(); await managed(registry, 'terminal-cap', 'lost'); const managedNonce = nonce('terminal-cap');
+    await marker(home, 'terminal-cap', { version: 2, jobId: 'terminal-cap', nonce: managedNonce }, 'supervisor-owner.json');
+    let drained = false; let cap = 8 * 1024 * 1024; const calls: Array<number | undefined> = [];
+    const connect = async () => ({ maintainOwner: async (next?: number) => { calls.push(next); if (next !== undefined) cap = next; return { jobId: 'terminal-cap', nonce: managedNonce, capBytes: cap, retainedBytes: 0, generation: 1, terminalAt: '2026-01-01T00:00:00.000Z', drained }; } });
+    const runtime = new JobResourceRuntime(home, registry, output, { connectManaged: connect }); await runtime.initialize(); const grant = await runtime.ledger.get(ownerIdFor('terminal-cap'));
+    await runtime.maintainTerminalGrants(); expect((await runtime.ledger.get(ownerIdFor('terminal-cap')))?.bytes).toBe(grant!.bytes);
+    drained = true; await runtime.maintainTerminalGrants(); expect(cap).toBe(64 * 1024 + 1024 * 1024); expect((await runtime.ledger.get(ownerIdFor('terminal-cap')))?.bytes).toBe(cap);
+    expect(calls.filter((value) => value !== undefined).at(-1)).toBe(cap);
+  });
+
+  it('defers an observed terminal until adopted capture proves it drained', async () => {
+    const { home, registry, output } = await fixture(); await observed(registry, 'observed-cap', 'lost'); const observedNonce = nonce('observed-cap');
+    await marker(home, 'observed-cap', { version: 1, owner: { identity: `observed:${observedNonce}`, pid: 42, procStart: 'observed-start' } }, 'observed-source.json'); await output.setTerminal('observed-cap', '2026-01-01T00:00:00.000Z');
+    let drained = false; const runtime = new JobResourceRuntime(home, registry, output, { observedDrain: async () => ({ drained, terminalAt: '2026-01-01T00:00:00.000Z' }) }); await runtime.initialize(); const before = await runtime.ledger.get(ownerIdFor('observed-cap'));
+    await runtime.maintainTerminalGrants(); expect((await runtime.ledger.get(ownerIdFor('observed-cap')))?.bytes).toBe(before!.bytes);
+    drained = true; await runtime.maintainTerminalGrants(); expect((await runtime.ledger.get(ownerIdFor('observed-cap')))?.bytes).toBe(64 * 1024 + 1024 * 1024);
+  });
+
+  it('restarts safely when a terminal shrink reports after its durable rename', async () => {
+    const { home, registry, output } = await fixture(); await managed(registry, 'shrink-restart', 'lost'); const managedNonce = nonce('shrink-restart');
+    await marker(home, 'shrink-restart', { version: 2, jobId: 'shrink-restart', nonce: managedNonce }, 'supervisor-owner.json');
+    const connect = async () => ({ maintainOwner: async (cap?: number) => ({ jobId: 'shrink-restart', nonce: managedNonce, capBytes: cap ?? 8 * 1024 * 1024, retainedBytes: 0, generation: 1, terminalAt: '2026-01-01T00:00:00.000Z', drained: true }) });
+    let fail = false; const budget = new JobOutputBudget(home, { faults: { afterRename: () => { if (fail) throw new Error('late ledger failure'); } } }); const runtime = new JobResourceRuntime(home, registry, output, { ledger: budget, connectManaged: connect }); await runtime.initialize();
+    fail = true; await runtime.maintainTerminalGrants(); const restarted = new JobOutputBudget(home);
+    expect((await restarted.get(ownerIdFor('shrink-restart')))?.bytes).toBe(64 * 1024 + 1024 * 1024);
+  });
 });

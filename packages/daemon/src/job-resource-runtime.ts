@@ -8,16 +8,17 @@ import { lstat, mkdir, open, opendir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 
-import { JobOutputBudget, MAX_OWNER_OUTPUT_GRANT_BYTES } from './job-output-budget.js';
+import { JobOutputBudget, MAX_OWNER_OUTPUT_GRANT_BYTES, type OutputGrant } from './job-output-budget.js';
 import { JobOutputStore } from './job-output-store.js';
 import { JobRegistry } from './job-registry.js';
 import { JobSupervisorConnection, type SupervisorMaintenance } from './job-supervisor.js';
-import { JobResourceService, type JobResourceOptions, type ResourceInventory, type ResourceOwner } from './job-resource-service.js';
+import { JobResourceService, ownerIdFor, type JobResourceOptions, type ResourceInventory, type ResourceOwner } from './job-resource-service.js';
 
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const OWNER_MARKER_MAX_BYTES = 8_192;
 const SOURCE_MAX_BYTES = 8_192;
 const MAX_JOB_DIRECTORY_ENTRIES = 128;
+const TERMINAL_CAP_BYTES = 64 * 1024 + 1024 * 1024;
 
 type ManagedMarker = { version: 2; jobId: string; nonce: string };
 type ObservedSource = { version: 1; owner?: { identity: string; pid: number; procStart: string }; log?: { path: string; roots: string[]; dev: number; ino: number; offset: number } };
@@ -27,6 +28,8 @@ export interface JobResourceRuntimeOptions {
   connectManaged?: (descriptorPath: string) => Promise<ManagedOwnerConnection>;
   service?: JobResourceOptions;
   faults?: { afterObservedSourceRename?(): void | Promise<void> };
+  /** Adopted polling supplies this only after its final tail is quiescent. */
+  observedDrain?: (jobId: string) => Promise<{ drained: boolean; terminalAt?: string }>;
 }
 
 /** Owns the one ledger writer and exposes an initialized admission service. */
@@ -35,11 +38,14 @@ export class JobResourceRuntime {
   readonly service: JobResourceService;
   private readonly connectManaged: (descriptorPath: string) => Promise<ManagedOwnerConnection>;
   private readonly faults: JobResourceRuntimeOptions['faults'];
+  private readonly observedDrain: JobResourceRuntimeOptions['observedDrain'];
+  private terminalMaintenance: Promise<void> | undefined;
 
   constructor(readonly vsagentDir: string, private readonly registry: JobRegistry, private readonly output: JobOutputStore, options: JobResourceRuntimeOptions = {}) {
     this.ledger = options.ledger ?? new JobOutputBudget(vsagentDir);
     this.connectManaged = options.connectManaged ?? JobSupervisorConnection.fromDescriptor;
     this.faults = options.faults;
+    this.observedDrain = options.observedDrain;
     this.service = new JobResourceService(vsagentDir, {
       ledger: this.ledger,
       inventory: () => this.inventory(),
@@ -48,6 +54,49 @@ export class JobResourceRuntime {
   }
 
   async initialize(): Promise<void> { await this.service.initialize(); }
+
+  /** Best-effort capacity recovery; uncertain owners and failed writes stay charged. */
+  maintainTerminalGrants(): Promise<void> {
+    if (!this.terminalMaintenance) this.terminalMaintenance = this.maintainTerminalGrantsNow().finally(() => { this.terminalMaintenance = undefined; });
+    return this.terminalMaintenance;
+  }
+  private async maintainTerminalGrantsNow(): Promise<void> {
+    const inventory = await this.inventory(); if (!inventory.complete) return;
+    for (const owner of inventory.owners) {
+      const grant = await this.ledger.get(ownerIdFor(owner.jobId)).catch(() => undefined);
+      if (!grant || grant.identity !== owner.identity || grant.bytes <= TERMINAL_CAP_BYTES) continue;
+      try {
+        const proof = await this.terminalProof(owner, grant);
+        if (!proof) continue;
+        const current = await this.ledger.get(grant.ownerId); if (!current || current.identity !== owner.identity || current.token !== grant.token || current.generation !== grant.generation) continue;
+        const target = Math.min(current.bytes, TERMINAL_CAP_BYTES);
+        if (target < current.bytes) await this.ledger.shrink({ grant: current, bytes: target, proof });
+      } catch {
+        // A durable cap may already have changed if ledger persistence threw.
+        // Reloading is sufficient: never assume that permits a new grant.
+        await this.ledger.get(grant.ownerId).catch(() => undefined);
+      }
+    }
+  }
+  private async terminalProof(owner: ResourceOwner, grant: OutputGrant): Promise<{ durableCapBytes: number; retainedBytes: number } | undefined> {
+    const target = Math.min(grant.bytes, TERMINAL_CAP_BYTES);
+    if (owner.kind === 'managed') {
+      const marker = await readPrivateJson<ManagedMarker>(join(this.vsagentDir, 'jobs', owner.jobId, 'supervisor-owner.json'), OWNER_MARKER_MAX_BYTES, managedMarker);
+      if (marker.kind !== 'value' || owner.identity !== `managed:${marker.value.nonce}`) return undefined;
+      const connection = await this.connectManaged(join(this.vsagentDir, 'jobs', owner.jobId, 'supervisor.json'));
+      const before = await connection.maintainOwner();
+      if (before.jobId !== owner.jobId || before.nonce !== marker.value.nonce || !before.drained || !validTime(before.terminalAt)) return undefined;
+      const after = await connection.maintainOwner(target);
+      if (after.jobId !== owner.jobId || after.nonce !== marker.value.nonce || !after.drained || !validTime(after.terminalAt) || !proofOf(after, target)) return undefined;
+      return { durableCapBytes: after.capBytes, retainedBytes: after.retainedBytes };
+    }
+    const job = this.registry.get(owner.jobId); if (!job || !terminal(job.state) || !this.observedDrain) return undefined;
+    const drained = await this.observedDrain(owner.jobId); if (!drained.drained || !validTime(drained.terminalAt)) return undefined;
+    await this.maintain(owner, owner.durableCapBytes); // revalidate source/PID binding before lowering.
+    const after = await this.output.maintainOwner(owner.jobId, target);
+    if (!proofOf(after, target) || !validTime(after.terminalAt)) return undefined;
+    return { durableCapBytes: after.capBytes, retainedBytes: after.retainedBytes };
+  }
 
   /** Safe while adopted polling is paused. Any unknown durable owner closes admission. */
   async inventory(): Promise<ResourceInventory> {
@@ -162,6 +211,8 @@ function proofOf(proof: { capBytes: unknown; retainedBytes: unknown }, cap: numb
   const durableCapBytes = proof.capBytes; const retainedBytes = proof.retainedBytes;
   return typeof durableCapBytes === 'number' && typeof retainedBytes === 'number' && Number.isSafeInteger(durableCapBytes) && Number.isSafeInteger(retainedBytes) && durableCapBytes >= 0 && retainedBytes >= 0 && durableCapBytes <= cap && retainedBytes <= cap;
 }
+function terminal(state: string): boolean { return state === 'exited' || state === 'failed' || state === 'stopped' || state === 'lost'; }
+function validTime(value: unknown): value is string { return typeof value === 'string' && Number.isFinite(Date.parse(value)); }
 function managedMarker(value: unknown): value is ManagedMarker { const item = value as ManagedMarker; return !!item && item.version === 2 && typeof item.jobId === 'string' && JOB_ID.test(item.jobId) && typeof item.nonce === 'string' && /^[A-Za-z0-9_-]{40,}$/.test(item.nonce); }
 function observedSource(value: unknown): value is ObservedSource { const item = value as ObservedSource; const owner = item?.owner; const log = item?.log; return !!item && item.version === 1 && (owner === undefined || (typeof owner.identity === 'string' && /^observed:[A-Za-z0-9_-]{40,}$/.test(owner.identity) && Number.isInteger(owner.pid) && owner.pid > 0 && typeof owner.procStart === 'string' && owner.procStart.length > 0)) && (log === undefined || (typeof log.path === 'string' && Array.isArray(log.roots) && log.roots.every((root) => typeof root === 'string') && Number.isSafeInteger(log.dev) && Number.isSafeInteger(log.ino) && Number.isSafeInteger(log.offset) && log.offset >= 0)); }
 async function regularFile(path: string): Promise<boolean> { try { const stat = await lstat(path); return stat.isFile() && !stat.isSymbolicLink(); } catch { return false; } }
