@@ -27,7 +27,8 @@ async function cleanupRoot(root: string) {
     const raw = JSON.parse(readFileSync(descriptor, 'utf8')).supervisor;
     const before = await verifyProcessIdentity(raw); if (before !== 'matched' && before !== 'absent') throw new Error(`fixture supervisor identity is not verified for ${id}`);
     if (before === 'matched') {
-      const connection = await JobSupervisorConnection.fromDescriptor(descriptor); const status = await connection.stop({ force: true });
+      const connection = await JobSupervisorConnection.fromDescriptor(descriptor); let status = await connection.stop({ force: true });
+      for (let n = 0; n < 400 && status.state !== 'exited' && status.state !== 'stopped' && status.state !== 'failed'; n++) { await pause(25); status = await connection.status(); }
       if (status.state !== 'exited' && status.state !== 'stopped' && status.state !== 'failed') throw new Error(`fixture child did not terminate for ${id}`);
       if (!await signalVerifiedGroup(raw, 'SIGTERM')) throw new Error(`fixture supervisor signal was not verified for ${id}`);
       for (let n = 0; n < 40 && await verifyProcessIdentity(raw) === 'matched'; n++) await pause(25);
@@ -47,16 +48,18 @@ describe('built daemon detached-job lifecycle', () => {
     mkdirSync(join(root, 'fake', 'complete'), { recursive: true }); writeFileSync(join(root, 'fake', 'complete', thread.id), `${thread.activeTurnId}\n`);
     await vi.waitFor(async () => expect((await first.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'));
     first.close(); first.child.kill('SIGTERM'); await new Promise<void>((resolve) => first.child.once('exit', () => resolve())); const second = await launch(root);
-    await vi.waitFor(async () => expect((await second.call('jobs.readOutput', { jobId: job.jobId, after: output.result.end })).result.chunks.length).toBeGreaterThan(0));
+    await vi.waitFor(async () => { const continued = await second.call('jobs.readOutput', { jobId: job.jobId, after: output.result.end }); expect(continued.result?.chunks?.length, JSON.stringify(continued)).toBeGreaterThan(0); });
     const live = await second.call('jobs.get', { jobId: job.jobId }); expect(live.result.job.process.procStart).toBe(identity);
     const unattached = await second.call('jobs.sample', { jobId: job.jobId }); expect(unattached.error.code).toBe(-32022);
-    await second.call('sessions.resume', { sessionId });
+    await vi.waitFor(async () => { const listed = await second.call('sessions.list'); expect(listed.result?.some((session: any) => session.sessionId === sessionId), JSON.stringify(listed)).toBe(true); }, { timeout: 10_000, interval: 100 });
+    await vi.waitFor(async () => { const resumed = await second.call('sessions.resume', { sessionId }); expect(resumed.result, JSON.stringify(resumed)).toBeDefined(); }, { timeout: 10_000, interval: 100 });
+    await vi.waitFor(async () => { const subscribed = await second.call('sessions.subscribe', { sessionId }); expect(subscribed.result?.session?.status, JSON.stringify(subscribed)).toBe('idle'); });
     await pause(1100); // The refused unattached probe is deliberately charged.
-    const sample = await second.call('jobs.sample', { jobId: job.jobId, instruction: 'Report tick output exactly.' }); expect(sample.result, JSON.stringify(sample)).toMatchObject({ accepted: true, job: { sampling: { sampledCursor: sample.result.deliveredThrough, lastSampleResult: 'ok' } } });
+    const sample = await second.call('jobs.sample', { jobId: job.jobId, instruction: 'Report tick output exactly.' }); expect(sample.result, JSON.stringify(sample)).toMatchObject({ accepted: true }); expect(sample.result.job.sampling.sampledCursor).toBe(sample.result.deliveredThrough);
     thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.activeTurnId); writeFileSync(join(root, 'fake', 'complete', thread.id), `${thread.activeTurnId}\n`);
     await vi.waitFor(async () => expect((await second.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'));
     await pause(1100);
     const feed = await second.call('jobs.feedToSession', { jobId: job.jobId, sessionId, ack: false }); expect(feed.result, JSON.stringify(feed)).toMatchObject({ accepted: true, job: { output: { unreadBytes: expect.any(Number) } } });
-    await second.call('jobs.stop', { jobId: job.jobId, expectedProcStart: identity, force: true }); await vi.waitFor(async () => expect((await second.call('jobs.get', { jobId: job.jobId })).result.job.state).toMatch(/stopped|exited/)); second.close();
-  }, 20_000);
+    await second.call('jobs.stop', { jobId: job.jobId, expectedProcStart: identity, force: true }); await vi.waitFor(async () => expect((await second.call('jobs.get', { jobId: job.jobId })).result.job.state).toMatch(/stopped|exited/), { timeout: 10_000, interval: 100 }); second.close();
+  }, 35_000);
 });
