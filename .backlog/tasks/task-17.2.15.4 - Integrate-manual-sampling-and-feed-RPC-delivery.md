@@ -1,0 +1,39 @@
+---
+id: TASK-17.2.15.4
+title: Integrate manual sampling and feed RPC delivery
+status: To Do
+assignee: []
+created_date: '2026-09-11 00:20'
+updated_date: '2026-09-11 00:21'
+labels:
+  - m3
+  - detached
+dependencies:
+  - TASK-17.2.15.1
+  - TASK-17.2.15.2
+  - TASK-17.2.15.3
+parent_task_id: TASK-17.2.15
+type: feature
+ordinal: 17204
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Complete TASK-17.2.15 by wiring manual/off sampling state, jobs.sample and jobs.feedToSession through observable delivery and durable reader coordination. Periodic sampling remains disabled.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 RPC tests prove visible accepted sends, cursor advancement only after success, concurrent-request safety and restart reconciliation.
+- [ ] #2 Missing/unattached/busy targets are never silently resumed or queued; periodic mode is rejected and failures preserve unread output.
+<!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-11 00:21
+---
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Integrates the three verified manual-delivery components; periodic sampling remains outside this approved manual-first milestone.
+---
+<!-- COMMENTS:END -->
