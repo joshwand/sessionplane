@@ -633,7 +633,7 @@ export class JobOutputStore {
     const d = this.disk(id);
     try {
       await d.load();
-      if (!this.terminal.has(id)) this.terminal.set(id, (await this.readState(id)).terminalAt);
+      if (!this.terminal.has(id)) { const state = await this.readState(id); this.terminal.set(id, state.terminalAt); if (state.capBytes !== undefined) this.caps.set(id, { bytes: state.capBytes, generation: state.capGeneration ?? 0 }); }
       return d;
     } catch (error) {
       this.disks.delete(id);

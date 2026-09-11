@@ -50,6 +50,13 @@ async function eventually<T>(read: () => Promise<T>, test: (value: T) => boolean
   for (let attempt = 0; attempt < attempts; attempt++) { const value = await read(); if (test(value)) return value; await new Promise((done) => setTimeout(done, 20)); }
   throw new Error('timed out waiting for supervisor');
 }
+async function eventuallyRejects(read: () => Promise<unknown>, attempts = 100): Promise<void> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try { await read(); } catch { return; }
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  throw new Error('supervisor endpoint remained reachable');
+}
 
 describe('managed job supervisor (real subprocess)', () => {
   it('preserves stream arrival order while batching adjacent chunks', () => {
@@ -221,12 +228,32 @@ describe('managed job supervisor (real subprocess)', () => {
 
   it('authenticates durable owner maintenance only after final output drain', async () => {
     const { connection } = await launch(['-e', 'process.stdout.write("final");']);
-    await eventually(() => connection.status(), (status) => status.state === 'exited');
+    const terminal = await eventually(() => connection.status(), (status) => status.state === 'exited');
     await expect(connection.maintainOwner(0)).resolves.toMatchObject({ jobId: 'managed-job', capBytes: 0, retainedBytes: 0, drained: true });
   });
 
   it('refuses retirement while its child is active', async () => {
     const { connection } = await launch(['-e', 'setInterval(() => {}, 1000)']);
+    await expect(connection.retireOwner()).rejects.toMatchObject({ code: 'Invalid' });
+  });
+
+  it('expires terminal bytes on its trusted maintenance clock and replies before retirement closes', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-expiry-'));
+    const connection = await launchSupervisor({ jobId: 'managed-job', jobDirectory: join(home, 'jobs', 'managed-job'), executable: process.execPath, args: ['-e', 'process.stdout.write("old")'], cwd: home, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js'), maintenanceIntervalMs: 10, maintenanceNowMs: Date.now() + 8 * 24 * 60 * 60 * 1000 });
+    fixtures.push({ home, connection });
+    const terminal = await eventually(() => connection.status(), (status) => status.state === 'exited');
+    await eventually(() => connection.projection('managed-job'), (projection) => projection.retainedBytes === 0);
+    await expect(connection.retireOwner()).resolves.toMatchObject({ capBytes: 0, retainedBytes: 0, drained: true });
+    await eventuallyRejects(() => connection.status());
+    await eventually(() => processIdentity(terminal.supervisor.pid), (identity) => identity === undefined);
+  });
+
+  it('never claims drain or permits retirement when terminal persistence fails', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-terminal-fail-'));
+    const connection = await launchSupervisor({ jobId: 'managed-job', jobDirectory: join(home, 'jobs', 'managed-job'), executable: process.execPath, args: ['-e', ''], cwd: home, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js'), failTerminalPersistence: true, maintenanceNowMs: Date.now() + 8 * 24 * 60 * 60 * 1000 });
+    fixtures.push({ home, connection });
+    await eventually(() => connection.status(), (status) => status.state === 'exited');
+    await expect(connection.maintainOwner()).resolves.toMatchObject({ drained: false });
     await expect(connection.retireOwner()).rejects.toMatchObject({ code: 'Invalid' });
   });
 

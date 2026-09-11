@@ -40,6 +40,9 @@ export interface SupervisorLaunch {
   supervisorNonce?: string;
   initialOutputCapBytes?: number;
   maintenanceIntervalMs?: number;
+  /** Internal test seams; never accepted from RPC clients. */
+  maintenanceNowMs?: number;
+  failTerminalPersistence?: boolean;
   supervisorScript: string;
 }
 type Descriptor = { version: 1; jobId: string; nonce: string; host: '127.0.0.1'; port: number; token: string; supervisor: ProcessIdentity };
@@ -155,7 +158,7 @@ export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<
   let resolveChildClose: (() => void) | undefined; let finalOutputDrained = false;
   const childClosed = new Promise<void>((resolve) => { resolveChildClose = resolve; });
   const snapshot = (): SupervisorStatus => ({ jobId: config.jobId, state, supervisor, ...(childIdentity ? { child: childIdentity } : {}), ...(exit ? { exit } : {}) });
-  const server = createServer((socket) => serve(socket, tokenValue, async (method, params) => {
+  const server = createServer((socket) => serve(socket, tokenValue, async (method, params, afterReply) => {
     if (method === 'status') { if (!terminal(state)) await refreshChildIdentity(false); return snapshot(); }
     if (method === 'readOutput') return output.readOutput(validateOutputRead(params, config.jobId));
     if (method === 'readOutputTail') return output.readOutputTail(validateOutputRead(params, config.jobId));
@@ -164,15 +167,17 @@ export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<
     if (method === 'maintainOwner') {
       const p = params as { capBytes?: unknown }; if (!p || (p.capBytes !== undefined && (typeof p.capBytes !== 'number' || !Number.isSafeInteger(p.capBytes) || p.capBytes < 0 || p.capBytes > 8 * 1024 * 1024))) throw new JobSupervisorError('Invalid owner maintenance request.', 'Invalid');
       const result = await output.maintainOwner(config.jobId, p.capBytes as number | undefined);
-      return { ...result, nonce: config.supervisorNonce, drained: finalOutputDrained } satisfies SupervisorMaintenance;
+      return { ...result, nonce: config.supervisorNonce, drained: finalOutputDrained && !outputUnavailable } satisfies SupervisorMaintenance;
     }
     if (method === 'retireOwner') {
-      if (!terminal(state) || !finalOutputDrained) throw new JobSupervisorError('Owner output is not finally drained.', 'Invalid');
+      if (!terminal(state) || !finalOutputDrained || outputUnavailable) throw new JobSupervisorError('Owner output is not finally drained.', 'Invalid');
       const proof = await output.maintainOwner(config.jobId);
-      if (!proof.terminalAt || Date.now() - Date.parse(proof.terminalAt) < 7 * 24 * 60 * 60 * 1000) throw new JobSupervisorError('Owner output has not reached expiry.', 'Invalid');
-      await output.maintain();
+      if (!proof.terminalAt || (config.maintenanceNowMs ?? Date.now()) - Date.parse(proof.terminalAt) < 7 * 24 * 60 * 60 * 1000) throw new JobSupervisorError('Owner output has not reached expiry.', 'Invalid');
       const retired = await output.maintainOwner(config.jobId, 0);
-      setTimeout(() => server.close(), 0);
+      // Closing the listener during the request can leave its connection in
+      // server.close()'s active-connection set. Run it only after this reply
+      // has flushed; do not await the close from the request handler.
+      afterReply(() => { void new Promise<void>((done) => server.close(() => done())); });
       return { ...retired, nonce: config.supervisorNonce, drained: true } satisfies SupervisorMaintenance;
     }
     if (method !== 'stop') throw new JobSupervisorError('Unknown supervisor method.', 'Invalid');
@@ -243,7 +248,7 @@ export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<
   // `close` follows stdio closure, unlike `exit`; publishing terminal state
   // only then makes reconnect status truthful about every final output byte.
   // Keep the endpoint alive after close so a daemon down at exit can reconnect.
-  child.once('close', async (code, signal) => { try { flush(); await appendQueue; await output.setTerminal(config.jobId); finalOutputDrained = true; } catch { outputUnavailable = true; } if (state !== 'failed') { state = stopping ? 'stopped' : code === 0 ? 'exited' : 'failed'; exit = { ...(code === null ? {} : { code }), ...(signal ? { signal } : {}) }; } resolveChildClose?.(); });
+  child.once('close', async (code, signal) => { try { flush(); await appendQueue; if (config.failTerminalPersistence) throw new Error('injected terminal persistence failure'); await output.setTerminal(config.jobId); finalOutputDrained = true; } catch { outputUnavailable = true; } if (state !== 'failed') { state = stopping ? 'stopped' : code === 0 ? 'exited' : 'failed'; exit = { ...(code === null ? {} : { code }), ...(signal ? { signal } : {}) }; } resolveChildClose?.(); });
   childIdentity = child.pid === undefined ? undefined : await processIdentity(child.pid);
   if (!childIdentity) {
     // A very short-lived successful child can be reaped before `ps` supplies
@@ -256,12 +261,20 @@ export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<
   await new Promise<void>((done, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', () => done()); });
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('No supervisor control address.');
   await atomicPrivate(join(config.jobDirectory, DESCRIPTOR), JSON.stringify({ version: 1, jobId: config.jobId, nonce: config.supervisorNonce, host: '127.0.0.1', port: address.port, token: tokenValue, supervisor } satisfies Descriptor));
-  const interval = setInterval(() => { void output.maintain().catch(() => { outputUnavailable = true; }); }, config.maintenanceIntervalMs ?? 60 * 60 * 1000);
+  let maintenanceInFlight = false;
+  const runMaintenance = () => {
+    if (maintenanceInFlight) return;
+    maintenanceInFlight = true;
+    void output.maintain(new Date(config.maintenanceNowMs ?? Date.now()))
+      .catch(() => { outputUnavailable = true; })
+      .finally(() => { maintenanceInFlight = false; });
+  };
+  const interval = setInterval(runMaintenance, config.maintenanceIntervalMs ?? 60 * 60 * 1000);
   interval.unref(); server.once('close', () => clearInterval(interval));
 }
 
-function serve(socket: Socket, expectedToken: string, handler: (method: string, params: unknown) => Promise<unknown>) {
-  let input = ''; let settled = false; socket.setEncoding('utf8'); socket.on('data', async (chunk) => { if (settled) return; input += chunk; if (Buffer.byteLength(input) > MAX_REQUEST) return socket.destroy(); const newline = input.indexOf('\n'); if (newline < 0) return; settled = true; socket.pause(); try { const request = JSON.parse(input.slice(0, newline)); if (!request || typeof request.method !== 'string' || !tokenEqual(expectedToken, request.token)) throw new JobSupervisorError('Supervisor authentication failed.', 'Unauthenticated'); const result = await handler(request.method, request.params); const response = `${JSON.stringify({ ok: true, result })}\n`; if (Buffer.byteLength(response) > MAX_RESPONSE) throw new JobSupervisorError('Supervisor response exceeds limit.', 'Invalid'); socket.end(response); } catch (error) { const e = error instanceof JobSupervisorError ? error : error instanceof JobOutputStoreError ? new JobSupervisorError(error.message, error.code) : new JobSupervisorError('Invalid supervisor request.', 'Invalid'); socket.end(`${JSON.stringify({ ok: false, error: e.message, code: e.code })}\n`); } });
+function serve(socket: Socket, expectedToken: string, handler: (method: string, params: unknown, afterReply: (callback: () => void) => void) => Promise<unknown>) {
+  let input = ''; let settled = false; socket.setEncoding('utf8'); socket.on('data', async (chunk) => { if (settled) return; input += chunk; if (Buffer.byteLength(input) > MAX_REQUEST) return socket.destroy(); const newline = input.indexOf('\n'); if (newline < 0) return; settled = true; socket.pause(); try { const request = JSON.parse(input.slice(0, newline)); if (!request || typeof request.method !== 'string' || !tokenEqual(expectedToken, request.token)) throw new JobSupervisorError('Supervisor authentication failed.', 'Unauthenticated'); let afterReply: (() => void) | undefined; const result = await handler(request.method, request.params, (callback) => { afterReply = callback; }); const response = `${JSON.stringify({ ok: true, result })}\n`; if (Buffer.byteLength(response) > MAX_RESPONSE) throw new JobSupervisorError('Supervisor response exceeds limit.', 'Invalid'); socket.end(response, () => afterReply?.()); } catch (error) { const e = error instanceof JobSupervisorError ? error : error instanceof JobOutputStoreError ? new JobSupervisorError(error.message, error.code) : new JobSupervisorError('Invalid supervisor request.', 'Invalid'); socket.end(`${JSON.stringify({ ok: false, error: e.message, code: e.code })}\n`); } });
 }
 function validateOutputRead(value: unknown, jobId: string): ReadOutputRequest { const p = value as ReadOutputRequest; if (!p || p.jobId !== jobId || (p.after !== undefined && (typeof p.after !== 'string' || !p.after)) || (p.before !== undefined && (typeof p.before !== 'string' || !p.before)) || (p.maxBytes !== undefined && (!Number.isSafeInteger(p.maxBytes) || p.maxBytes < 1)) || (p.maxLines !== undefined && (!Number.isSafeInteger(p.maxLines) || p.maxLines < 1))) throw new JobSupervisorError('Invalid output read request.', 'Invalid'); if ((p.maxBytes !== undefined && p.maxBytes > 64 * 1024) || (p.maxLines !== undefined && p.maxLines > 1_000)) throw new JobSupervisorError('Output read exceeds limit.', 'LimitExceeded'); return p; }
 function validateProjection(value: unknown, jobId: string) { const p = value as { jobId?: unknown; sessionId?: unknown }; if (!p || p.jobId !== jobId || (p.sessionId !== undefined && (typeof p.sessionId !== 'string' || !p.sessionId || p.sessionId.length > 512))) throw new JobSupervisorError('Invalid output projection request.', 'Invalid'); return p as { jobId: string; sessionId?: string }; }
@@ -303,7 +316,7 @@ export async function signalVerifiedGroup(identity: ProcessIdentity, signal: Nod
 export function coalesceOutput(chunks: readonly { stream: 'stdout' | 'stderr'; data: Buffer }[]): Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> { const result: Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> = []; for (const chunk of chunks) { const last = result[result.length - 1]; if (last?.stream === chunk.stream) last.data = Buffer.concat([last.data, chunk.data]); else result.push({ stream: chunk.stream, data: Buffer.from(chunk.data) }); } return result; }
 function childEnv(extra: Record<string, string> | undefined): NodeJS.ProcessEnv { const safe = scrubSupervisorEnv(process.env); for (const [key, value] of Object.entries(extra ?? {})) { if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || key === 'NODE_OPTIONS' || key.startsWith('NODE_') || key.startsWith('VSCODE_') || typeof value !== 'string') throw new JobSupervisorError('Unsafe managed-job environment.', 'Invalid'); safe[key] = value; } return safe; }
 function scrubSupervisorEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv { const result: NodeJS.ProcessEnv = {}; for (const key of ['PATH', 'HOME', 'TMPDIR', 'LANG']) if (source[key]) result[key] = source[key]; for (const [key, value] of Object.entries(source)) if (key.startsWith('LC_') && value) result[key] = value; return result; }
-function validateLaunch(input: SupervisorLaunch) { if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.jobId) || !input.executable || input.executable.length > 4_096 || !Array.isArray(input.args) || input.args.length > 256 || input.args.some((arg) => typeof arg !== 'string' || arg.length > 8_192) || !input.cwd || input.cwd.length > 4_096 || !input.supervisorScript || input.supervisorScript.length > 4_096 || JSON.stringify(input.environment ?? {}).length > 64 * 1024 || (input.maxOutputIndexEntries !== undefined && (!Number.isInteger(input.maxOutputIndexEntries) || input.maxOutputIndexEntries < 2 || input.maxOutputIndexEntries > 4096)) || (input.outputFlushMs !== undefined && (!Number.isInteger(input.outputFlushMs) || input.outputFlushMs < 0 || input.outputFlushMs > 1_000)) || (input.supervisorNonce !== undefined && !nonce(input.supervisorNonce)) || (input.initialOutputCapBytes !== undefined && (!Number.isSafeInteger(input.initialOutputCapBytes) || input.initialOutputCapBytes < 0 || input.initialOutputCapBytes > 8 * 1024 * 1024))) throw new JobSupervisorError('Invalid managed job launch.', 'Invalid'); }
+function validateLaunch(input: SupervisorLaunch) { if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.jobId) || !input.executable || input.executable.length > 4_096 || !Array.isArray(input.args) || input.args.length > 256 || input.args.some((arg) => typeof arg !== 'string' || arg.length > 8_192) || !input.cwd || input.cwd.length > 4_096 || !input.supervisorScript || input.supervisorScript.length > 4_096 || JSON.stringify(input.environment ?? {}).length > 64 * 1024 || (input.maxOutputIndexEntries !== undefined && (!Number.isInteger(input.maxOutputIndexEntries) || input.maxOutputIndexEntries < 2 || input.maxOutputIndexEntries > 4096)) || (input.outputFlushMs !== undefined && (!Number.isInteger(input.outputFlushMs) || input.outputFlushMs < 0 || input.outputFlushMs > 1_000)) || (input.maintenanceIntervalMs !== undefined && (!Number.isSafeInteger(input.maintenanceIntervalMs) || input.maintenanceIntervalMs < 1 || input.maintenanceIntervalMs > 24 * 60 * 60 * 1000)) || (input.supervisorNonce !== undefined && !nonce(input.supervisorNonce)) || (input.initialOutputCapBytes !== undefined && (!Number.isSafeInteger(input.initialOutputCapBytes) || input.initialOutputCapBytes < 0 || input.initialOutputCapBytes > 8 * 1024 * 1024))) throw new JobSupervisorError('Invalid managed job launch.', 'Invalid'); }
 function token(value: unknown): value is string { return typeof value === 'string' && /^[A-Za-z0-9_-]{40,}$/.test(value); }
 function nonce(value: unknown): value is string { return token(value); }
 function errorCode(value: unknown): value is JobSupervisorError['code'] { return typeof value === 'string' && ['Invalid', 'Unavailable', 'Unauthenticated', 'IdentityMismatch', 'CursorInvalid', 'CursorConflict', 'LimitExceeded', 'Corrupt'].includes(value); }
