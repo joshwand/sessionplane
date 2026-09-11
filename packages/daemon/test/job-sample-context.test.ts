@@ -42,6 +42,11 @@ describe('job sample context', () => {
     expect(result.truncation).toBe(true); expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
     await expect(f.builder.build({ job, instruction: 'x'.repeat(JOB_SAMPLE_MESSAGE_BYTES) })).rejects.toBeInstanceOf(JobSampleContextError);
   });
+  it('sanitizes and flags elided command, cwd, and task attribution', async () => {
+    const f = fake([page(0, 1, 'x')], 1);
+    const result = await f.builder.build({ job: { ...job, cwd: `cwd\n${'😀'.repeat(800)}`, command: { executable: 'x', args: [], display: `cmd\u0001${'x'.repeat(2000)}` }, provenance: { createdBy: 'agent', task: { rootSessionId: 'root', taskKey: 'task'.repeat(400) } } }, instruction: 'inspect' });
+    expect(result.truncation).toBe(true); expect(result.text).toContain('\\x0A'); expect(result.text).toContain('\\x01'); expect(result.text).not.toMatch(/\u0001/);
+  });
   it('keeps real head and tail chunks within the complete delivery limit', async () => {
     const home = await mkdtemp(join(tmpdir(), 'vsagent-sample-context-')); const output = new JobOutputStore(home); await output.load();
     const nl = String.fromCharCode(10);

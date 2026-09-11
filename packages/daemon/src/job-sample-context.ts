@@ -61,7 +61,7 @@ export class JobSampleContextBuilder {
     try { requestedBytes = cursorDistance(request.job.jobId, after, requestedThrough); }
     catch { throw new JobSampleContextError('Sampling range is invalid.', 'InvalidRange'); }
 
-    const { text: metadata, truncated: metadataTruncated } = this.metadata(request.job, request.provenance ?? request.job.provenance, after, requestedThrough);
+    let { text: metadata, truncated: metadataTruncated } = this.metadata(request.job, request.provenance ?? request.job.provenance, after, requestedThrough);
     const instruction = `Instruction:\n${request.instruction}\n\nOutput:`;
     const fallback = `[output elided: ${requestedBytes} raw bytes]`;
     if (!fits(`${metadata}\n\n${instruction}\n${fallback}`, CONTENT_BYTES, CONTENT_LINES))
@@ -72,6 +72,9 @@ export class JobSampleContextBuilder {
     if (tailRead !== undefined) { try { distance(request.job.jobId, headRead.end, tailRead.start); } catch { throw new JobSampleContextError('Output endpoint returned an invalid tail cursor.', 'InvalidRange'); } }
     const head = headRead.chunks.map((chunk) => segment(request.job.jobId, chunk));
     const tail = (tailRead?.chunks ?? []).map((chunk) => segment(request.job.jobId, chunk));
+    const through = tailRead?.end ?? headRead.end;
+    requestedBytes = distance(request.job.jobId, after, through);
+    ({ text: metadata, truncated: metadataTruncated } = this.metadata(request.job, request.provenance ?? request.job.provenance, after, through));
     const shown = [...head, ...tail];
     const shownRaw = shown.reduce((sum, item) => sum + item.rawBytes, 0);
     const omitted = Math.max(0, requestedBytes - shownRaw);
@@ -84,7 +87,6 @@ export class JobSampleContextBuilder {
       text = `${metadata}\n\n${instruction}\n${fallback}`;
       fallbackUsed = true;
     }
-    const through = tailRead?.end ?? headRead.end;
     return { text, after, through, truncation: fallbackUsed || metadataTruncated || omitted > 0 || headRead.truncated || Boolean(tailRead?.truncated) };
   }
 
@@ -92,11 +94,14 @@ export class JobSampleContextBuilder {
     const rawOrigin = safeMetadata(`createdBy=${provenance.createdBy}${provenance.sessionId ? ` session=${provenance.sessionId}` : ''}${provenance.turnId ? ` turn=${provenance.turnId}` : ''}${provenance.provider ? ` provider=${provenance.provider}` : ''}`);
     const origin = compact(rawOrigin, 1024);
     const label = compact(job.label, 512);
-    return { truncated: origin !== rawOrigin || label !== job.label, text: [
+    const task = safeMetadata(provenance.task ? `${provenance.task.rootSessionId}/${provenance.task.taskKey}` : 'unavailable');
+    const command = safeMetadata(job.command?.display ?? 'unavailable'); const cwd = safeMetadata(job.cwd ?? 'unavailable');
+    const compactTask = compact(task, 512); const compactCommand = compact(command, 1024); const compactCwd = compact(cwd, 1024);
+    return { truncated: origin !== rawOrigin || label !== safeMetadata(job.label) || compactTask !== task || compactCommand !== command || compactCwd !== cwd, text: [
       'VSAgent job output sample',
       `job=${label} id=${job.jobId} state=${job.state} ownership=${job.ownership}`,
-      `origin=${compact(`${origin}${provenance.task ? ` task=${provenance.task.rootSessionId}/${provenance.task.taskKey}` : ''}`, 1400)}`,
-      `command=${job.command ? compact(job.command.display, 1024) : 'unavailable'} cwd=${job.cwd ? compact(job.cwd, 1024) : 'unavailable'}`,
+      `origin=${origin} task=${compactTask}`,
+      `command=${compactCommand} cwd=${compactCwd}`,
       `capturedAt=${new Date().toISOString()} outputAfter=${after} outputThrough=${through}`,
     ].join('\n') };
   }
@@ -117,8 +122,6 @@ function compact(value: string, max: number): string {
   return `${kept}… [metadata bytes omitted]`;
 }
 function safeMetadata(value: string): string { return value.replace(/[\u0000-\u001F\u007F]/g, (c) => `\\x${c.codePointAt(0)!.toString(16).padStart(2, '0').toUpperCase()}`); }
-function renderedBytes(segment: Segment): number { return Buffer.byteLength(`[${segment.at} ${segment.start}..${segment.end}]\n${segment.text}\n`); }
-function renderedLines(segment: Segment): number { return 1 + segment.text.split('\n').length; }
 function render(head: Segment[], tail: Segment[], omitted: number, hasRetainedGap: boolean): string {
   const lines = head.map(renderSegment);
   if (omitted) lines.push(`[${omitted} raw output bytes omitted between retained head and tail]`);
