@@ -80,6 +80,18 @@ export class JobDeliveryReceipts {
       await this.ports.validatePrepared?.(request.jobId);
       const active: ActiveReceipt = { deliveryId: prepared.deliveryId, createdAt: this.now(), previousReader: projection.readerCursor, after: built.after, through: built.through, ack: built.ack, ...(built.truncation ? { truncation: true as const } : {}), payloadHash: hash(prepared.text), phase: 'intent' };
       state.active = active; await this.save(state);
+      // The intent write is awaited I/O. Authority can change while it is in
+      // flight, but no provider effect has occurred yet, so retire it as a
+      // proven non-dispatch instead of turning a stale log into a send fence.
+      try {
+        if (this.disposed) throw new JobDeliveryReceiptError('Job delivery receipts are unavailable.', 'OutputUnavailable');
+        await this.ports.validatePrepared?.(request.jobId);
+      } catch (error) {
+        delete state.active;
+        state.lastResolved = { deliveryId: active.deliveryId, through: active.through, resolvedAt: this.now(), outcome: 'not-dispatched' };
+        await this.save(state);
+        throw error;
+      }
       let receipt: JobMessageReceipt;
       try { receipt = await prepared.dispatch(); }
       catch (error: any) {

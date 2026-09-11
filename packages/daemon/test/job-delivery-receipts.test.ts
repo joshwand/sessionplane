@@ -137,6 +137,15 @@ describe('job delivery receipt coordinator', () => {
     expect(disposed).toBe(2);
   });
 
+  it('rechecks authority after the durable intent write and retires a proven non-dispatch', async () => {
+    const f = fixture(); let stale = false;
+    f.ports.validatePrepared = async () => { if (stale) throw new JobDeliveryReceiptError('output unavailable', 'OutputUnavailable'); };
+    await expect(f.coordinator({ faults: { beforeSave: (phase) => { if (phase === 'intent') stale = true; } } }).deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    expect(f.counts()).toMatchObject({ dispatches: 0, acks: 0, cursor: 0 });
+    stale = false;
+    await expect(f.coordinator().deliver(f.request)).resolves.toMatchObject({ itemId: 'i-1' });
+  });
+
   it('recovers an accepted receipt after the supervisor commits an acknowledgement but loses its response', async () => {
     const f = fixture(); const acknowledge = f.ports.acknowledge; let lost = true;
     f.ports.acknowledge = async (request) => { await acknowledge(request); if (lost) throw new Error('response lost'); };
