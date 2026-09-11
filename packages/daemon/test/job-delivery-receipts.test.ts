@@ -241,4 +241,16 @@ describe('job delivery receipt coordinator', () => {
     await second.coordinator().deliver(second.request);
     expect(seen[0]).toMatchObject({ jobId: 'job', sessionId: 'session', through: '5', outcome: 'acknowledged', ack: true });
   });
+
+  it('retires only validated receipts for one job and permanently fences its delivery operations', async () => {
+    const f = fixture(); const receipts = f.coordinator();
+    await receipts.deliver(f.request);
+    await receipts.deliver({ jobId: 'other', sessionId: 'session', build: () => ({ text: 'output', after: '0', through: '5', ack: false }) });
+    await receipts.retireJob('job');
+    expect(readdirSync(join(f.root, 'delivery-receipts')).filter((name) => name.endsWith('.json'))).toHaveLength(1);
+    await expect(receipts.deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    await expect(receipts.reconcile('job', 'session')).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    await expect(receipts.acknowledgeExplicit({ jobId: 'job', sessionId: 'session', through: '5' })).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    await expect(receipts.deliver({ jobId: 'other', sessionId: 'session', build: () => ({ text: 'output', after: '0', through: '5', ack: false }) })).resolves.toBeDefined();
+  });
 });
