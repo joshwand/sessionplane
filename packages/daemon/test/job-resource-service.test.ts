@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -54,6 +54,24 @@ describe('job resource service', () => {
     await expect(new JobResourceService(root(), inconsistent.ports).initialize()).rejects.toMatchObject({ code: 'Conflict' });
   });
 
+  it('recloses the gate after failed reinitialization and validates every granted owner', async () => {
+    const inventory: ResourceInventory = { complete: true, ledgerPresent: true, owners: [legacy('a')] };
+    const f = fixture(inventory); await f.ports.ledger.reserve({ ownerId: ownerIdFor('a'), identity: 'managed:a', bytes: MAX_OWNER_OUTPUT_GRANT_BYTES });
+    const service = new JobResourceService(root(), f.ports); await service.initialize();
+    inventory.owners[0]!.reachable = false;
+    await expect(service.initialize()).rejects.toMatchObject({ code: 'Unavailable' });
+    await expect(service.reserveCapture({ kind: 'managed', logs: true })).rejects.toMatchObject({ code: 'Unavailable' });
+  });
+
+  it('rejects corrupt plans before a consistent-ledger fast path and non-finite maintenance proof', async () => {
+    const directory = root(); writeFileSync(join(directory, 'job-output-migration.json'), '{bad');
+    const f = fixture({ complete: true, ledgerPresent: true, owners: [] });
+    await expect(new JobResourceService(directory, f.ports).initialize()).rejects.toMatchObject({ code: 'Unavailable' });
+    const migration = fixture({ complete: true, ledgerPresent: false, owners: [legacy('a')] });
+    migration.ports.maintain = async () => ({ durableCapBytes: Number.NaN, retainedBytes: 0 });
+    await expect(new JobResourceService(root(), migration.ports).initialize()).rejects.toMatchObject({ code: 'Conflict' });
+  });
+
   it('recovers a migration plan committed before its directory sync without changing its share', async () => {
     const inventory: ResourceInventory = { complete: true, ledgerPresent: false, owners: [legacy('a'), legacy('b')] };
     const f = fixture(inventory); const directory = root(); let fault = true;
@@ -77,5 +95,22 @@ describe('job resource service', () => {
     const empty = await service.reserveCapture({ kind: 'observed', logs: false, jobId: 'no-log' });
     expect(empty.grant.bytes).toBe(0); await empty.rollbackProvablyNotStarted();
     expect(await f.ports.ledger.get(empty.ownerId)).toBeUndefined();
+  });
+
+  it('makes rollback terminal before its asynchronous release so an effect cannot race it', async () => {
+    const f = fixture({ complete: true, ledgerPresent: true, owners: [] }); const service = new JobResourceService(root(), f.ports); await service.initialize();
+    const reservation = await service.reserveCapture({ kind: 'managed', logs: true }); let release!: () => void;
+    f.ports.ledger.release = async () => new Promise<void>((resolve) => { release = resolve; });
+    const rollback = reservation.rollbackProvablyNotStarted();
+    expect(() => reservation.markEffectBoundary()).toThrow(JobResourceError);
+    release(); await rollback;
+  });
+
+  it('keeps an exact grant charged when reserve reports an uncertain post-write failure', async () => {
+    const f = fixture({ complete: true, ledgerPresent: true, owners: [] }); const reserve = f.ports.ledger.reserve;
+    f.ports.ledger.reserve = async (request) => { await reserve(request); throw new Error('after rename'); };
+    const service = new JobResourceService(root(), f.ports); await service.initialize();
+    await expect(service.reserveCapture({ kind: 'observed', logs: true, jobId: 'uncertain' })).rejects.toThrow('after rename');
+    expect(await f.ports.ledger.get(ownerIdFor('uncertain'))).toMatchObject({ identity: 'observed:nonce-1' });
   });
 });
