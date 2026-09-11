@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { OutputProjection } from './job-output-store.js';
@@ -13,6 +14,7 @@ const MAX_RECEIPT_BYTES = 64 * 1024;
 export class JobDeliveryReceiptError extends Error {
   constructor(message: string, readonly code: 'Unavailable' | 'Conflict' | 'OutputUnavailable') { super(message); this.name = 'JobDeliveryReceiptError'; }
 }
+export type ResolvedDeliveryMetadata = { jobId: string; sessionId: string; deliveryId: string; through: string; resolvedAt: string; outcome: 'acknowledged' | 'accepted-without-ack' | 'superseded-by-explicit-ack' | 'not-dispatched'; ack: boolean };
 export interface DeliveryPorts {
   projection(jobId: string, sessionId: string): Promise<OutputProjection>;
   acknowledge(request: { jobId: string; sessionId: string; through: string; expectedPrevious?: string }): Promise<void>;
@@ -20,7 +22,7 @@ export interface DeliveryPorts {
   /** Returns negative/equal/positive only for validated, same-generation cursors. */
   compare(jobId: string, left: string, right: string): number;
   /** Called only after the receipt transition is durable; a later layer may persist sampling metadata. */
-  onResolved?(receipt: NonNullable<ReceiptState['lastResolved']>): Promise<void>;
+  onResolved?(receipt: ResolvedDeliveryMetadata): Promise<void>;
   now?: () => Date;
 }
 export interface JobDeliveryReceiptOptions { faults?: { beforeSave?(phase: 'intent' | 'accepted' | 'resolved'): void | Promise<void> } }
@@ -115,7 +117,7 @@ export class JobDeliveryReceipts {
   }
   private async publishResolved(state: ReceiptState): Promise<void> {
     if (state.lastResolved === undefined || state.lastResolved.metadataPending !== true || this.ports.onResolved === undefined) return;
-    try { await this.ports.onResolved(state.lastResolved); delete state.lastResolved.metadataPending; await this.save(state); }
+    try { await this.ports.onResolved({ jobId: state.jobId, sessionId: state.sessionId, ...state.lastResolved, ack: state.lastResolved.outcome === 'acknowledged' }); delete state.lastResolved.metadataPending; await this.save(state); }
     catch { /* receipt remains durable and pending; metadata cannot invalidate delivery */ }
   }
   private outputFailure(error: unknown): JobDeliveryReceiptError { return error instanceof JobDeliveryReceiptError ? error : new JobDeliveryReceiptError('Output acknowledgement is unavailable.', 'OutputUnavailable'); }
@@ -131,9 +133,10 @@ export class JobDeliveryReceipts {
     catch (error: any) { if (error?.code === 'ENOENT') return { version: 1, jobId, sessionId, revision: 0 }; if (error instanceof JobDeliveryReceiptError) throw error; throw new JobDeliveryReceiptError('Delivery receipt is unavailable or corrupt.', 'OutputUnavailable'); }
   }
   private async save(state: ReceiptState): Promise<void> {
-    const path = this.path(state.jobId, state.sessionId); const temp = `${path}.${randomUUID()}.tmp`; let file;
-    try { await this.options.faults?.beforeSave?.(state.active?.phase ?? 'resolved'); state.revision++; await mkdir(dirname(path), { recursive: true }); file = await open(temp, 'w', 0o600); await file.writeFile(JSON.stringify(state)); await file.sync(); await file.close(); await rename(temp, path); const dir = await open(dirname(path), 'r'); await dir.sync(); await dir.close(); }
-    catch { await file?.close().catch(() => undefined); await unlink(temp).catch(() => undefined); throw new JobDeliveryReceiptError('Delivery receipt could not be persisted.', 'OutputUnavailable'); }
+    const path = this.path(state.jobId, state.sessionId); const directory = dirname(path); const temp = `${path}.${randomUUID()}.tmp`; let file; let dir;
+    try { await this.options.faults?.beforeSave?.(state.active?.phase ?? 'resolved'); state.revision++; await mkdir(directory, { recursive: true }); const info = await lstat(directory); if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('unsafe receipt directory'); file = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); await file.writeFile(JSON.stringify(state)); await file.sync(); await file.close(); file = undefined; await rename(temp, path); dir = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); await dir.sync(); }
+    catch { await unlink(temp).catch(() => undefined); throw new JobDeliveryReceiptError('Delivery receipt could not be persisted.', 'OutputUnavailable'); }
+    finally { await file?.close().catch(() => undefined); await dir?.close().catch(() => undefined); }
   }
   private validate(value: unknown, jobId: string, sessionId: string): ReceiptState {
     const s = value as ReceiptState;

@@ -120,6 +120,14 @@ describe('job delivery receipt coordinator', () => {
     expect(f.counts()).toMatchObject({ dispatches: 1, cursor: 5 });
   });
 
+  it('keeps the persisted intent and does not acknowledge or resend when accepted persistence fails', async () => {
+    const f = fixture();
+    await expect(f.coordinator({ faults: { beforeSave: (phase) => { if (phase === 'accepted') throw new Error('disk'); } } }).deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    expect(f.counts()).toMatchObject({ dispatches: 1, acks: 0, cursor: 0 });
+    await expect(f.coordinator().deliver(f.request)).rejects.toMatchObject({ code: 'Conflict' });
+    expect(f.counts().dispatches).toBe(1);
+  });
+
   it('validates stored accepted evidence before explicit acknowledgement and rejects symlink state', async () => {
     const f = fixture(); let ackCalls = 0; const acknowledge = f.ports.acknowledge;
     f.ports.acknowledge = async (request) => { ackCalls++; await acknowledge(request); };
@@ -132,5 +140,19 @@ describe('job delivery receipt coordinator', () => {
     expect(ackCalls).toBe(1);
     rmSync(file); symlinkSync('/dev/null', file);
     await expect(f.coordinator().reconcile('job', 'session')).rejects.toMatchObject({ code: 'OutputUnavailable' });
+  });
+
+  it('rejects a symlink receipt directory and supplies durable identity to metadata hooks', async () => {
+    const f = fixture(); const seen: unknown[] = [];
+    await f.coordinator({ }).deliver(f.request);
+    const directory = join(f.root, 'delivery-receipts');
+    rmSync(directory, { recursive: true, force: true });
+    const elsewhere = mkdtempSync(join(tmpdir(), 'vsagent-receipt-target-')); roots.push(elsewhere);
+    symlinkSync(elsewhere, directory);
+    await expect(f.coordinator().deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    const second = fixture();
+    second.ports.onResolved = async (metadata) => { seen.push(metadata); };
+    await second.coordinator().deliver(second.request);
+    expect(seen[0]).toMatchObject({ jobId: 'job', sessionId: 'session', through: '5', outcome: 'acknowledged', ack: true });
   });
 });
