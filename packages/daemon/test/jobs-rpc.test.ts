@@ -112,6 +112,38 @@ describe('detached job read-side RPC', () => {
     expect(target.sends()).toBe(0); expect(await (await import('node:fs/promises')).readdir(join(dir, '.vsagent', 'delivery-receipts')).catch(() => [])).toEqual([]);
     await client.close();
   });
+
+  it('keeps an accepted delivery successful when metadata is pending and reconciles it after restart without resending', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir);
+    const first = await start(dir, true); const target = attachDeliveryTarget(first.server, dir, 'session-a'); const state = first.server as any;
+    const recordSampling = state.jobRegistry.recordSampling.bind(state.jobRegistry); state.jobRegistry.recordSampling = async () => { throw new Error('metadata disk fault'); };
+    const client = await connect(first.info.port, first.info.token);
+    expect((await client.call('jobs.sample', { jobId: 'job-one' })).result).toMatchObject({ accepted: true }); expect(target.sends()).toBe(1);
+    await client.close(); await first.server.close();
+    const second = await start(dir, true); const afterRestart = attachDeliveryTarget(second.server, dir, 'session-a');
+    const recovered = await connect(second.info.port, second.info.token);
+    await expect(recovered.call('jobs.get', { jobId: 'job-one' })).resolves.toMatchObject({ result: { job: { sampling: { lastSampleResult: 'ok' } } } });
+    expect(afterRestart.sends()).toBe(0); state.jobRegistry.recordSampling = recordSampling;
+    await recovered.close();
+  });
+
+  it('enforces per-job, global, and preparation ceilings while reconciliation does not consume admission', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir); const { server } = await start(dir, true); const state = server as any;
+    const release = state.admitJobSample('job-one'); expect(() => state.admitJobSample('job-one')).toThrow(); release();
+    for (const id of ['job-a', 'job-b', 'job-c']) { const done = state.admitJobSample(id); done(); }
+    expect(() => state.admitJobSample('job-d')).toThrow();
+    const before = state.globalSampleAdmissions.length; await state.jobDeliveryReceipts.reconcile('job-one', 'session-a').catch(() => undefined);
+    expect(state.globalSampleAdmissions).toHaveLength(before);
+  });
+
+  it('does not let a delayed old-target sample revert a newly configured canonical target', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); const initial = await seed(dir); const { server, info } = await start(dir, true); const a = attachDeliveryTarget(server, dir, 'session-a');
+    let release!: () => void; const gate = new Promise<void>((resolve) => { release = resolve; }); const state = server as any; const projection = state.jobOutputProjection.bind(server); let first = true;
+    state.jobOutputProjection = async (...args: any[]) => { if (first) { first = false; await gate; } return await projection(...args); };
+    const client = await connect(info.port, info.token); const pending = client.call('jobs.sample', { jobId: 'job-one' });
+    await new Promise((resolve) => setTimeout(resolve, 0)); await state.jobRegistry.recordSampling('job-one', { mode: 'manual', targetSessionId: 'session-b', sampledCursor: initial.start }); release(); await pending;
+    expect(a.sends()).toBe(1); expect((await client.call('jobs.get', { jobId: 'job-one' })).result.job.sampling.targetSessionId).toBe('session-b'); await client.close();
+  });
   it('keeps an unavailable store absent rather than reporting an empty verified list', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir);
     const { info } = await start(dir, false); const client = await connect(info.port, info.token);
