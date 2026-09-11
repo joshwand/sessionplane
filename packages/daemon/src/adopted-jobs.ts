@@ -54,6 +54,15 @@ export class AdoptedJobs {
     this.identity = hooks.identity ?? inspectSameUser;
     this.now = hooks.now ?? (() => new Date());
   }
+  setResources(resources: JobResourceService | undefined): void { if (resources === undefined) delete this.hooks.resources; else this.hooks.resources = resources; }
+  /** Polls to the final bounded tail without signalling the observed process. */
+  async terminalDrainState(jobId: string): Promise<{ drained: boolean; terminalAt?: string }> {
+    if (this.disposed) return { drained: false };
+    await this.poll(); const job = this.registry.get(jobId);
+    if (!job || !terminal(job.state) || job.stale?.reason === 'store-error') return { drained: false };
+    try { const proof = await this.output.maintainOwner(jobId); return { drained: true, ...(proof.terminalAt === undefined ? {} : { terminalAt: proof.terminalAt }) }; }
+    catch { return { drained: false }; }
+  }
   async start(): Promise<void> {
     this.assertOpen(); await this.poll();
     const ms = this.hooks.pollMs ?? 1_000;

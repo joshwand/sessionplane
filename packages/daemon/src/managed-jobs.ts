@@ -63,6 +63,7 @@ export class ManagedJobs {
   constructor(readonly vsagentDir: string, readonly registry: JobRegistry, private readonly hooks: ManagedJobHooks) {
     if (!hooks.supervisorScript) throw new ManagedJobError('A supervisor script is required.', 'Invalid');
   }
+  setResources(resources: JobResourceService | undefined): void { if (resources === undefined) delete this.hooks.resources; else this.hooks.resources = resources; }
 
   /** Reconnect all supervisor-owned records and begin bounded status polling. */
   async start(): Promise<void> {

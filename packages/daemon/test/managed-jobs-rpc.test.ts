@@ -40,7 +40,8 @@ describe('managed job lifecycle RPC', () => {
     await vi.waitFor(async () => expect((await client.call('jobs.readOutput', { jobId: spawned.result.job.jobId })).result.chunks.length).toBeGreaterThan(0));
     expect(server.hasLiveWork).toBe(true); expect(server.hasRunningWork).toBe(true);
     const job = await client.call('jobs.get', { jobId: spawned.result.job.jobId }); await client.call('jobs.stop', { jobId: job.result.job.jobId, expectedProcStart: job.result.job.process.procStart, force: true });
-    await vi.waitFor(() => { expect(server.hasLiveWork).toBe(false); expect(server.hasRunningWork).toBe(false); }); client.close();
+    // Terminal persistence and the manager poll both run on bounded timers.
+    await vi.waitFor(() => { expect(server.hasLiveWork).toBe(false); expect(server.hasRunningWork).toBe(false); }, { timeout: 4_000 }); client.close();
   });
   it('spawns independently of the initiating RPC, rejects a failed launch truthfully, and serializes stop', async () => {
     const home = mkdtempSync(join(tmpdir(), 'vsagent-managed-rpc-')); homes.push(home);
