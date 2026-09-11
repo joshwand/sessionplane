@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.15.4
 title: Integrate manual sampling and feed RPC delivery
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:20'
-updated_date: '2026-09-11 07:21'
+updated_date: '2026-09-11 07:32'
 labels:
   - m3
   - detached
@@ -26,8 +26,8 @@ Complete TASK-17.2.15 by wiring manual/off sampling state, jobs.sample and jobs.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 RPC tests prove visible accepted sends, cursor advancement only after success, concurrent-request safety and restart reconciliation.
-- [ ] #2 Missing/unattached/busy targets are never silently resumed or queued; periodic mode is rejected and failures preserve unread output.
+- [x] #1 RPC tests prove visible accepted sends, cursor advancement only after success, concurrent-request safety and restart reconciliation.
+- [x] #2 Missing/unattached/busy targets are never silently resumed or queued; periodic mode is rejected and failures preserve unread output.
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -55,3 +55,9 @@ created: 2026-09-11 01:05
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Starting independent registry-only sampling mutation .15.4.1; server integration still waits for approved formatter/tail.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root integrated cf89ab0 preserving ancestry after independent resource_runtime approval. Root daemon build and75focused RPC/receipt/registry tests pass. Visible no-UI accepted messages, refusal/noauto-resume, defaultack/ackfalse, canonicaltarget guard, durable truncation and receipt recovery, bounded rate/pair admission and post-intent authority revalidation verified. Intentional historical replay and lost-response retries lack public idempotency keys; no exactly-once claim for those.
+<!-- SECTION:FINAL_SUMMARY:END -->

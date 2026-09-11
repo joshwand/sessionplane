@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.16.2
 title: Verify built daemon job recovery and manual delivery end to end
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-11 00:46'
-updated_date: '2026-09-11 00:46'
+updated_date: '2026-09-11 07:29'
 labels:
   - m3
   - detached
@@ -33,5 +34,10 @@ Use the built daemon and supervisor with the isolated fake provider to prove tur
 created: 2026-09-11 00:46
 ---
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Final acceptance deliverable planned; waiting on manual delivery and executable fake-provider fixture.
+---
+
+created: 2026-09-11 07:29
+---
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root starts built-daemon/fake-provider lifecycle acceptance in isolated worktree. First checkpoint proves initiating-turn independence and daemon restart survival; manual delivery assertion added after reviewed RPC integration.
 ---
 <!-- COMMENTS:END -->
