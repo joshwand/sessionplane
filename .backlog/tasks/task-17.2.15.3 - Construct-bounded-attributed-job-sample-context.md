@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.15.3
 title: Construct bounded attributed job sample context
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-11 00:20'
-updated_date: '2026-09-11 00:21'
+updated_date: '2026-09-11 00:44'
 labels:
   - m3
   - detached
@@ -33,5 +34,10 @@ Deliver bounded manual sample/feed text with job provenance, cursor ranges, time
 created: 2026-09-11 00:21
 ---
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Split existing bounded manual-message construction scope; implementation not started.
+---
+
+created: 2026-09-11 00:44
+---
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Starting independently isolated bounded message formatter; files partitioned from receipt coordinator.
 ---
 <!-- COMMENTS:END -->
