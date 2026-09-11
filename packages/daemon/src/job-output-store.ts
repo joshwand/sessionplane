@@ -132,14 +132,17 @@ type Readers = {
 type State = {
   version: 1;
   terminalAt?: string;
+  capBytes?: number;
+  capGeneration?: number;
 };
+export interface OwnerMaintenance { jobId: string; capBytes: number; retainedBytes: number; generation: number; terminalAt?: string; }
 /** A single daemon-wide instance must own all calls, including discovery. */
 export class JobOutputStore {
   private queue = Promise.resolve();
   private readonly disks = new Map<string, JobOutputDisk>();
   private readonly terminal = new Map<string, string | undefined>();
   private loaded = false;
-  readonly maxJobBytes: number;
+  maxJobBytes: number;
   readonly maxGlobalBytes: number;
   readonly maxIndexEntries: number;
   private readonly scopedJobId: string | undefined;
@@ -172,7 +175,7 @@ export class JobOutputStore {
       for (const id of await this.discoverIds()) {
         const disk = this.disk(id);
         await disk.load();
-        this.terminal.set(id, await this.readState(id));
+        const state = await this.readState(id); this.terminal.set(id, state.terminalAt); if (this.scopedJobId === id && state.capBytes !== undefined) this.maxJobBytes = state.capBytes;
       }
       this.loaded = true;
       await this.maintainInner(this.options.now?.() ?? new Date());
@@ -185,7 +188,7 @@ export class JobOutputStore {
       for (const id of await this.discoverIds())
         if (!this.disks.has(id)) {
           await this.disk(id).load();
-          this.terminal.set(id, await this.readState(id));
+          this.terminal.set(id, (await this.readState(id)).terminalAt);
         }
       return this.discoverLoaded();
     });
@@ -196,7 +199,7 @@ export class JobOutputStore {
     input: Uint8Array,
     at = (this.options.now?.() ?? new Date()).toISOString(),
   ) {
-    const bytes = Buffer.from(input);
+      const bytes = Buffer.from(input);
     return this.serial(async () => {
       this.ready();
       validJob(jobId);
@@ -205,6 +208,7 @@ export class JobOutputStore {
       if (typeof at !== 'string' || at.length > 128 || Number.isNaN(Date.parse(at)))
         throw new JobOutputStoreError('Invalid output timestamp.', 'Invalid');
       const disk = await this.loadedDisk(jobId);
+      if (this.maxJobBytes === 0 && bytes.length) throw new JobOutputStoreError('Output capacity is zero.', 'LimitExceeded');
       const chunk = Math.min(MAX_CHUNK_BYTES, this.maxJobBytes, this.maxGlobalBytes);
       for (let offset = 0; offset < bytes.length; offset += chunk) {
         const part = bytes.subarray(offset, Math.min(bytes.length, offset + chunk));
@@ -460,9 +464,24 @@ export class JobOutputStore {
       const disk = await this.loadedDisk(jobId);
       if (Number.isNaN(Date.parse(at)))
         throw new JobOutputStoreError('Invalid terminal timestamp.', 'Invalid');
-      await this.writeState(jobId, { version: 1, terminalAt: at });
+      const prior = await this.readState(jobId);
+      await this.writeState(jobId, { version: 1, ...(prior?.capBytes === undefined ? {} : { capBytes: prior.capBytes, capGeneration: prior.capGeneration }), terminalAt: at });
       await this.retain(jobId, terminalRanges(disk.snapshot()));
       this.terminal.set(jobId, at);
+    });
+  }
+  /** Owner-only maintenance: compacts before durably lowering its append cap. */
+  async maintainOwner(jobId: string, capBytes?: number): Promise<OwnerMaintenance> {
+    return this.serial(async () => {
+      this.ready(); validJob(jobId); if (this.scopedJobId !== jobId) throw new JobOutputStoreError('Owner maintenance requires a scoped store.', 'Invalid'); const disk = await this.loadedDisk(jobId); const prior = await this.readState(jobId);
+      const current = prior?.capBytes ?? this.maxJobBytes; const next = capBytes ?? current;
+      if (!Number.isSafeInteger(next) || next < 0 || next > current || next > DEFAULT_JOB_OUTPUT_BYTES) throw new JobOutputStoreError('Output cap is invalid.', 'Invalid');
+      while (disk.snapshot().physicalEnd > next) await this.dropOldest(jobId);
+      const generation = (prior?.capGeneration ?? 0) + (next === current ? 0 : 1);
+      if (next !== current || prior === undefined) await this.writeState(jobId, { version: 1, ...(prior?.terminalAt === undefined ? {} : { terminalAt: prior.terminalAt }), capBytes: next, capGeneration: generation });
+      this.maxJobBytes = next;
+      const state = await this.readState(jobId);
+      return { jobId, capBytes: next, retainedBytes: disk.snapshot().physicalEnd, generation: state?.capGeneration ?? generation, ...(state?.terminalAt === undefined ? {} : { terminalAt: state.terminalAt }) };
     });
   }
   async maintain(now = this.options.now?.() ?? new Date()) {
@@ -612,7 +631,7 @@ export class JobOutputStore {
     const d = this.disk(id);
     try {
       await d.load();
-      if (!this.terminal.has(id)) this.terminal.set(id, await this.readState(id));
+      if (!this.terminal.has(id)) this.terminal.set(id, (await this.readState(id)).terminalAt);
       return d;
     } catch (error) {
       this.disks.delete(id);
@@ -666,16 +685,17 @@ export class JobOutputStore {
         ),
     );
   }
-  private async readState(id: string): Promise<string | undefined> {
+  private async readState(id: string): Promise<State> {
     const v = await this.readJson(
       this.statePath(id),
       { version: STATE_VERSION },
       (x): x is State =>
         x?.version === 1 &&
-        (x.terminalAt === undefined ||
-          (typeof x.terminalAt === 'string' && !Number.isNaN(Date.parse(x.terminalAt)))),
+        (x.terminalAt === undefined || (typeof x.terminalAt === 'string' && !Number.isNaN(Date.parse(x.terminalAt)))) &&
+        (x.capBytes === undefined || (Number.isSafeInteger(x.capBytes) && x.capBytes >= 0 && x.capBytes <= DEFAULT_JOB_OUTPUT_BYTES)) &&
+        (x.capGeneration === undefined || (Number.isSafeInteger(x.capGeneration) && x.capGeneration >= 0)),
     );
-    return v.terminalAt;
+    return v;
   }
   private async writeReaders(id: string, readers: Readers) {
     await this.writeJson(this.readersPath(id), readers, true);
