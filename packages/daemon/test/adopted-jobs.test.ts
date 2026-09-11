@@ -44,6 +44,14 @@ describe('observe-only adopted processes', () => {
     expect(registry.get(job.jobId)).toMatchObject({ state: 'unknown', stale: { reason: 'process-unverified' } });
   });
 
+  it('captures a bounded final tail before an absent process becomes terminal', async () => {
+    const { home, service, output, setIdentity } = await fixture(); const logs = join(home, 'logs'); await mkdir(logs);
+    const log = join(logs, 'service.log'); await writeFile(log, 'old\n'); const job = await service.adopt(request({ logPath: log, allowedLogRoots: [logs] }));
+    await writeFile(log, 'final\n', { flag: 'a' }); setIdentity({ kind: 'absent' }); await service.poll();
+    expect((await output.readOutput({ jobId: job.jobId })).chunks.map((chunk) => chunk.text).join('')).toBe('final\n');
+    expect((await output.projection(job.jobId)).terminalAt).toBeDefined();
+  });
+
   it('uses only read-only liveness probes for the default identity inspector', async () => {
     const home = await mkdtemp(join(tmpdir(), 'vsagent-adopted-default-')); homes.push(home);
     const registry = new JobRegistry(home); await registry.load(); const output = new JobOutputStore(home); await output.load();
