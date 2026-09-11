@@ -1152,12 +1152,13 @@ export class DaemonServer {
     let projected: OutputProjection;
     try { projected = await this.jobOutputProjection(job.jobId, sessionId); }
     catch { return { accepted: true as const, deliveredThrough: through, queued: false, job: latest }; }
-    return { accepted: true as const, deliveredThrough: through, queued: false, job: this.withOutputProjection(latest, projected) };
+    return { accepted: true as const, deliveredThrough: through, queued: false, job: this.withOutputProjection(latest, projected, sessionId) };
   }
 
-  private withOutputProjection(job: import('@vsagent/protocol').DetachedJob, projection: OutputProjection) {
+  private withOutputProjection(job: import('@vsagent/protocol').DetachedJob, projection: OutputProjection, responseTarget?: string) {
     return {
       ...job,
+      sampling: { ...job.sampling, sampledCursor: projection.readerCursor, ...(responseTarget === undefined ? {} : { targetSessionId: responseTarget }) },
       output: {
         startCursor: projection.startCursor,
         endCursor: projection.endCursor,

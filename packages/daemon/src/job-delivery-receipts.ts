@@ -34,6 +34,7 @@ export type ReconciledDelivery = { deliveryId: string; through: string; evidence
 export class JobDeliveryReceipts {
   private readonly locks = new Map<string, Promise<void>>();
   private readonly admissions = new Set<string>();
+  private newPairWrites = Promise.resolve();
   constructor(private readonly root: string, private readonly ports: DeliveryPorts, private readonly options: JobDeliveryReceiptOptions = {}) {}
 
   async deliver(request: DeliverRequest): Promise<(JobMessageReceipt & { through: string }) | ReconciledDelivery> {
@@ -165,10 +166,30 @@ export class JobDeliveryReceipts {
     catch (error: any) { if (error?.code === 'ENOENT') return { version: 1, jobId, sessionId, revision: 0 }; if (error instanceof JobDeliveryReceiptError) throw error; throw new JobDeliveryReceiptError('Delivery receipt is unavailable or corrupt.', 'OutputUnavailable'); }
   }
   private async save(state: ReceiptState): Promise<void> {
+    if (state.revision !== 0) return this.saveInner(state);
+    const prior = this.newPairWrites; let release!: () => void;
+    this.newPairWrites = new Promise<void>((resolve) => { release = resolve; });
+    await prior;
+    try { await this.assertNewPairCapacity(); await this.saveInner(state); } finally { release(); }
+  }
+  private async saveInner(state: ReceiptState): Promise<void> {
     const path = this.path(state.jobId, state.sessionId); const directory = dirname(path); const temp = `${path}.${randomUUID()}.tmp`; let file; let dir;
     try { await this.options.faults?.beforeSave?.(state.active?.phase ?? 'resolved'); state.revision++; await mkdir(directory, { recursive: true }); const info = await lstat(directory); if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('unsafe receipt directory'); file = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); await file.writeFile(JSON.stringify(state)); await file.sync(); await file.close(); file = undefined; await rename(temp, path); dir = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); await dir.sync(); }
     catch { await unlink(temp).catch(() => undefined); throw new JobDeliveryReceiptError('Delivery receipt could not be persisted.', 'OutputUnavailable'); }
     finally { await file?.close().catch(() => undefined); await dir?.close().catch(() => undefined); }
+  }
+  private async assertNewPairCapacity(): Promise<void> {
+    const directory = join(this.root, 'delivery-receipts'); let dir;
+    try {
+      dir = await opendir(directory); let seen = 0; let receipts = 0;
+      for (let entry = await dir.read(); entry !== null; entry = await dir.read()) {
+        if (++seen > MAX_RECEIPTS * 2) throw new JobDeliveryReceiptError('Delivery receipt inventory exceeds its bound.', 'OutputUnavailable');
+        if (/^[a-f0-9]{64}\.json\.[0-9a-f-]{36}\.tmp$/.test(entry.name)) continue;
+        if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) throw new JobDeliveryReceiptError('Delivery receipt inventory is invalid.', 'OutputUnavailable');
+        if (++receipts >= MAX_RECEIPTS) throw new JobDeliveryReceiptError('Delivery receipt inventory exceeds its bound.', 'OutputUnavailable');
+      }
+    } catch (error: any) { if (error?.code !== 'ENOENT') throw error; }
+    finally { await dir?.close().catch(() => undefined); }
   }
   private validate(value: unknown, jobId: string, sessionId: string): ReceiptState {
     const s = value as ReceiptState;
