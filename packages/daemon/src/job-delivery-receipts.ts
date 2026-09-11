@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, opendir, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { OutputProjection } from './job-output-store.js';
 import type { JobMessageReceipt } from './job-session-delivery.js';
@@ -10,6 +10,7 @@ export type DeliveryBuild = { text: string; after: string; through: string; ack:
 export type ActiveReceipt = { deliveryId: string; createdAt: string; previousReader: string; after: string; through: string; ack: boolean; payloadHash: string; phase: 'intent' | 'accepted'; evidence?: Pick<JobMessageReceipt, 'itemId' | 'observedAt' | 'provider'> };
 type ReceiptState = { version: 1; jobId: string; sessionId: string; revision: number; active?: ActiveReceipt; lastResolved?: { deliveryId: string; through: string; resolvedAt: string; outcome: 'acknowledged' | 'accepted-without-ack' | 'superseded-by-explicit-ack' | 'not-dispatched'; metadataPending?: true } };
 const MAX_RECEIPT_BYTES = 64 * 1024;
+const MAX_RECEIPTS = 128;
 
 export class JobDeliveryReceiptError extends Error {
   constructor(message: string, readonly code: 'Unavailable' | 'Conflict' | 'OutputUnavailable') { super(message); this.name = 'JobDeliveryReceiptError'; }
@@ -81,6 +82,30 @@ export class JobDeliveryReceipts {
   }
 
   async reconcile(jobId: string, sessionId: string): Promise<void> { await this.serial(jobId, sessionId, async () => { const state = await this.load(jobId, sessionId); try { await this.reconcileState(state); } catch (error) { throw this.outputFailure(error); } await this.publishResolved(state); }); }
+  /** Bounded durable inventory for startup reconciliation; it never dispatches. */
+  async recoverable(): Promise<Array<{ jobId: string; sessionId: string }>> {
+    const directory = join(this.root, 'delivery-receipts'); let dir;
+    try {
+      const info = await lstat(directory);
+      if (!info.isDirectory() || info.isSymbolicLink()) throw new JobDeliveryReceiptError('Delivery receipt directory is invalid.', 'OutputUnavailable');
+      dir = await opendir(directory);
+      const result: Array<{ jobId: string; sessionId: string }> = []; let seen = 0;
+      for (let entry = await dir.read(); entry !== null; entry = await dir.read()) {
+        if (++seen > MAX_RECEIPTS) throw new JobDeliveryReceiptError('Delivery receipt inventory exceeds its bound.', 'OutputUnavailable');
+        if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) throw new JobDeliveryReceiptError('Delivery receipt inventory is invalid.', 'OutputUnavailable');
+        const path = join(directory, entry.name); const fileInfo = await lstat(path);
+        if (!fileInfo.isFile() || fileInfo.isSymbolicLink() || fileInfo.size > MAX_RECEIPT_BYTES) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
+        const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW); let raw: string;
+        try { raw = await file.readFile({ encoding: 'utf8' }); } finally { await file.close(); }
+        const value: unknown = JSON.parse(raw); const identity = value as { jobId?: unknown; sessionId?: unknown };
+        if (typeof identity?.jobId !== 'string' || typeof identity.sessionId !== 'string') throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
+        const state = this.validate(value, identity.jobId, identity.sessionId);
+        if (state.active?.phase === 'accepted' || state.lastResolved?.metadataPending === true) result.push({ jobId: state.jobId, sessionId: state.sessionId });
+      }
+      return result;
+    } catch (error: any) { if (error?.code === 'ENOENT') return []; throw error instanceof JobDeliveryReceiptError ? error : new JobDeliveryReceiptError('Delivery receipt inventory is unavailable or corrupt.', 'OutputUnavailable'); }
+    finally { await dir?.close().catch(() => undefined); }
+  }
   async acknowledgeExplicit(request: { jobId: string; sessionId: string; through: string; expectedPrevious?: string }): Promise<void> {
     await this.serial(request.jobId, request.sessionId, async () => {
       const state = await this.load(request.jobId, request.sessionId);

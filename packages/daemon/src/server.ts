@@ -977,7 +977,7 @@ export class DaemonServer {
       });
       this.adoptedJobs = adopted;
       await adopted.start();
-      this.jobDeliveryReceipts = new JobDeliveryReceipts(this.env.vsagentDir, {
+      const receipts = new JobDeliveryReceipts(this.env.vsagentDir, {
         projection: (jobId, sessionId) => this.jobOutputProjection(jobId, sessionId),
         acknowledge: async (request) => { await this.ackJobOutput(request); },
         prepare: async (jobId, sessionId, text) => {
@@ -992,6 +992,11 @@ export class DaemonServer {
         compare: (jobId, left, right) => compareJobCursors(jobId, left, right),
         onResolved: async (receipt) => this.refreshSamplingProjection(receipt),
       });
+      // Recovery enumerates only bounded, validated receipt records.  It
+      // reconciles accepted effects and metadata; uncertain intents are not
+      // returned and therefore cannot be resent during startup.
+      for (const receipt of await receipts.recoverable()) await receipts.reconcile(receipt.jobId, receipt.sessionId).catch(() => undefined);
+      this.jobDeliveryReceipts = receipts;
     } catch (error) {
       await this.adoptedJobs?.dispose();
       this.adoptedJobs = undefined;
@@ -1041,7 +1046,7 @@ export class DaemonServer {
     };
   }
 
-  private async projectedJob(job: import('@vsagent/protocol').DetachedJob, sessionId?: string) {
+  private async projectedJob(job: import('@vsagent/protocol').DetachedJob, sessionId?: string): Promise<import('@vsagent/protocol').DetachedJob> {
     const target = sessionId ?? job.sampling.targetSessionId ?? job.provenance.sessionId;
     try {
       const projection = await this.jobOutputProjection(job.jobId, target);
@@ -1110,11 +1115,14 @@ export class DaemonServer {
     const current = registry.get(receipt.jobId);
     // A receipt for an old explicit target must never mutate canonical metadata.
     if (current === undefined || (current.sampling.targetSessionId ?? current.provenance.sessionId) !== receipt.sessionId) return;
+    // An ack:false feed proves visible delivery only.  Its reader watermark
+    // belongs to the target and remains untouched until explicit acknowledgement.
+    if (!receipt.ack) return;
     const projection = await this.jobOutputProjection(receipt.jobId, receipt.sessionId);
-    if (receipt.ack && compareJobCursors(receipt.jobId, projection.readerCursor, receipt.through) < 0) return;
+    if (compareJobCursors(receipt.jobId, projection.readerCursor, receipt.through) < 0) return;
     await registry.recordSampling(receipt.jobId, {
       sampledCursor: projection.readerCursor,
-      ...(receipt.ack ? { lastSampledAt: receipt.resolvedAt, lastSampleResult: 'ok' as const } : {}),
+      lastSampledAt: receipt.resolvedAt, lastSampleResult: 'ok',
     });
     this.scheduleJobUpdated(receipt.jobId);
   }
@@ -1196,16 +1204,23 @@ export class DaemonServer {
       for (const [jobId, pending] of outputs) {
         const existing = registry.get(jobId); if (existing === undefined) continue;
         if (this.supervisorOwnedOutput.has(jobId)) { ids.add(jobId); continue; }
-        const projection = await outputStore.projection(jobId, pending.target);
-        const next = this.withOutputProjection(existing, projection).output;
-        if (JSON.stringify(existing.output) !== JSON.stringify(next)) await registry.recordOutput(jobId, next);
+        let target = pending.target ?? existing.sampling.targetSessionId ?? existing.provenance.sessionId;
+        let projection = await outputStore.projection(jobId, target);
+        // A sampling target can change while projection I/O is in flight.  Do
+        // not persist an old reader's unread state over the new canonical one.
+        const current = registry.get(jobId); if (current === undefined) continue;
+        const canonical = current.sampling.targetSessionId ?? current.provenance.sessionId;
+        if (canonical !== target) { target = canonical; projection = await outputStore.projection(jobId, target); }
+        const next = this.withOutputProjection(current, projection).output;
+        if (JSON.stringify(current.output) !== JSON.stringify(next)) await registry.recordOutput(jobId, next);
         ids.add(jobId);
       }
       const snapshotRevision = registry.list().snapshotRevision;
       for (const jobId of ids) {
         const job = this.managedJobs?.get(jobId) ?? registry.get(jobId);
         if (job === undefined) continue;
-        for (const connection of this.connections) this.notify(connection, 'job.updated', { job, revision: snapshotRevision });
+        const projected = await this.projectedJob(job);
+        for (const connection of this.connections) this.notify(connection, 'job.updated', { job: projected, revision: snapshotRevision });
       }
       for (const [jobId, output] of outputs) {
         const { target: _target, ...event } = output;

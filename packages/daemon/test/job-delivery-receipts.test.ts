@@ -34,6 +34,16 @@ describe('job delivery receipt coordinator', () => {
     await expect(f.coordinator().deliver(f.request)).rejects.toMatchObject({ code: 'Conflict' });
     await expect(f.coordinator().deliver(f.request)).rejects.toMatchObject({ code: 'Conflict' });
     await expect(f.coordinator().reconcile('job', 'session')).rejects.toMatchObject({ code: 'Conflict' });
+    await expect(f.coordinator().recoverable()).resolves.toEqual([]);
+  });
+
+  it('enumerates only accepted or metadata-pending receipts for startup reconciliation', async () => {
+    const f = fixture(); f.ports.onResolved = async () => { throw new Error('metadata'); };
+    await f.coordinator().deliver(f.request);
+    await expect(f.coordinator().recoverable()).resolves.toEqual([{ jobId: 'job', sessionId: 'session' }]);
+    const directory = join(f.root, 'delivery-receipts');
+    writeFileSync(join(directory, 'not-a-receipt'), 'x');
+    await expect(f.coordinator().recoverable()).rejects.toMatchObject({ code: 'OutputUnavailable' });
   });
 
   it('clears a proven pre-dispatch refusal so a later request may prepare', async () => {
