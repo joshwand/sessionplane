@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-10 23:53'
+updated_date: '2026-09-11 00:04'
 labels:
   - m3
   - detached
@@ -45,6 +45,8 @@ Deliver jobs.adopt as observe-only under doc-1 section 5.3. Own adoption/observa
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; parent session: 01a08db4-b63a-77c1-acfd-031a000dc684; agent: /root/adopt_service; researched registry/supervisor/output contracts and doc-1 §5.3. Starting isolated service; server integration remains with /root.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; parent session: 01a08db4-b63a-77c1-acfd-031a000dc684; agent: /root/adopt_service. Checkpoint 3517345: added adopted-jobs service and injected-fixture safety tests. The isolated worktree has no node_modules, so tsc/Vitest are unavailable here; server integration worktree must run the focused test. Private source offsets resume tail capture at EOF; at-least-once replay remains possible across a crash between output append and source-offset persistence.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; parent session: 01a08db4-b63a-77c1-acfd-031a000dc684; agent: /root/adopt_service. Verified service hardening checkpoint ffab839 after 0fdaa41: `tsc -p packages/daemon/tsconfig.json --noEmit`; focused adopted-jobs + job-registry suites, 29 passed. Added serialized registry retained-32 fence, unavailable/lost lifecycle tests, tail-at-EOF restart regression, and safe log-file checks. Server/RPC integration remains in /root/adopt_rpc.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
