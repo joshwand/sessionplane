@@ -1,7 +1,10 @@
 import type { DetachedJob } from '@vsagent/protocol';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { JobSampleContextBuilder, JobSampleContextError, JOB_SAMPLE_BRIDGE_RESERVE_BYTES, JOB_SAMPLE_BRIDGE_RESERVE_LINES, JOB_SAMPLE_MESSAGE_BYTES, JOB_SAMPLE_MESSAGE_LINES } from '../src/job-sample-context.js';
-import type { OutputProjection, ReadOutputRequest, ReadOutputResult } from '../src/job-output-store.js';
+import { JobOutputStore, type OutputProjection, type ReadOutputRequest, type ReadOutputResult } from '../src/job-output-store.js';
 
 const cursor = (offset: number) => `joc1.${Buffer.from(JSON.stringify({ j: 'job', g: 'g', o: offset })).toString('base64url')}`;
 const job: DetachedJob = { jobId: 'job', kind: 'shell', ownership: 'managed', label: 'build', createdAt: '2026-09-10T00:00:00.000Z', updatedAt: '2026-09-10T00:00:00.000Z', provenance: { createdBy: 'agent', sessionId: 's' }, state: 'running', control: { canStop: true, canOpenTerminal: false }, output: { startCursor: cursor(0), endCursor: cursor(0), retainedBytes: 0, unreadBytes: 0 }, sampling: { mode: 'manual', sampledCursor: cursor(0) } };
@@ -33,12 +36,29 @@ describe('job sample context', () => {
     expect(result).toMatchObject({ after: cursor(4), through: cursor(8) });
     const bad = fake([{ ...page(0, 0, ''), hasMore: true }], 1);
     await expect(bad.builder.build({ job, instruction: 'inspect' })).rejects.toMatchObject({ code: 'InvalidRange' });
-    await expect(f.builder.build({ job, instruction: 'x', range: { after: cursor(0), before: cursor(8 * 1024 * 1024 + 1) } })).rejects.toMatchObject({ code: 'OutputTooLarge' });
+    const large = fake([page(0, 8 * 1024 * 1024 + 1, 'x')], 8 * 1024 * 1024 + 1);
+    await expect(large.builder.build({ job, instruction: 'x' })).rejects.toMatchObject({ code: 'OutputTooLarge' });
   });
   it('reserves the delivery bridge and refuses an instruction that would be cut', async () => {
     const f = fake([page(0, 1, 'x')], 1);
     const result = await f.builder.build({ job: { ...job, provenance: { createdBy: 'user', sessionId: 's'.repeat(9000) } }, instruction: 'use all output' });
     expect(result.truncation).toBe(true); expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
     await expect(f.builder.build({ job, instruction: 'x'.repeat(JOB_SAMPLE_MESSAGE_BYTES) })).rejects.toBeInstanceOf(JobSampleContextError);
+  });
+  it('keeps real head and tail previews within the complete delivery limit', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'vsagent-sample-context-')); const output = new JobOutputStore(home); await output.load();
+    await output.append('job', 'stdout', Buffer.from('start\\n' + 'x'.repeat(180_000) + '\\nend\\n'));
+    const builder = new JobSampleContextBuilder({ projection: (id, target) => output.projection(id, target), readOutput: (request) => output.readOutput(request) });
+    const result = await builder.build({ job, instruction: 'summarize all output' });
+    expect(result.text).toContain('start'); expect(result.text).toContain('end'); expect(result.text).toContain('preview only'); expect(result.text).toContain('raw output bytes omitted');
+    expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
+  });
+  it('reads real retained gaps and permits a large logical gap when retained bytes stay bounded', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'vsagent-sample-context-gap-')); const output = new JobOutputStore(home, { maxJobBytes: 64 }); await output.load();
+    await output.append('job', 'stdout', Buffer.alloc(1024, 0x61)); await output.append('job', 'stdout', Buffer.from('tail'));
+    const real = new JobSampleContextBuilder({ projection: (id, target) => output.projection(id, target), readOutput: (request) => output.readOutput(request) });
+    await expect(real.build({ job, instruction: 'summarize retained output' })).resolves.toMatchObject({ truncation: true });
+    const logicalGap = fake([{ ...page(0, 8 * 1024 * 1024 + 1, 't', false, [{ start: cursor(0), end: cursor(8 * 1024 * 1024) }]), chunks: [{ stream: 'stdout', text: 't', start: cursor(8 * 1024 * 1024), end: cursor(8 * 1024 * 1024 + 1), at: '2026-09-10T01:02:03.000Z' }] }], 8 * 1024 * 1024 + 1);
+    await expect(logicalGap.builder.build({ job, instruction: 'summarize retained output' })).resolves.toMatchObject({ truncation: true });
   });
 });

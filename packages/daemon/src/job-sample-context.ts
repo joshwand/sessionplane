@@ -60,34 +60,42 @@ export class JobSampleContextBuilder {
     let requestedBytes: number;
     try { requestedBytes = cursorDistance(request.job.jobId, after, requestedThrough); }
     catch { throw new JobSampleContextError('Sampling range is invalid.', 'InvalidRange'); }
-    if (requestedBytes > MAX_SCANNED_BYTES)
-      throw new JobSampleContextError('Sampling range exceeds retained-output limit.', 'OutputTooLarge');
 
     const { text: metadata, truncated: metadataTruncated } = this.metadata(request.job, request.provenance ?? request.job.provenance, after, requestedThrough);
     const instruction = `Instruction:\n${request.instruction}\n\nOutput:`;
-    if (!fits(`${metadata}\n\n${instruction}\n[output elided]`, CONTENT_BYTES, CONTENT_LINES))
+    const fallback = `[output elided: ${requestedBytes} raw bytes]`;
+    if (!fits(`${metadata}\n\n${instruction}\n${fallback}`, CONTENT_BYTES, CONTENT_LINES))
       throw new JobSampleContextError('Sampling instruction does not fit the delivered-message budget.', 'InstructionTooLarge');
     const head: Segment[] = []; const tail: Segment[] = [];
     let headBytes = 0; let tailBytes = 0; let scannedBytes = 0; let removedBytes = 0;
-    let truncated = false; let cursor = after; let through = after; let pages = 0;
+    let truncated = false; let cursor = after; let through = after;
+    let headClosed = false; const gaps = new Set<string>();
     // Keep half the usable message for each side; output headers are accounted
     // for when rendering, so this conservative split never needs unbounded text.
     const segmentBudget = Math.floor((CONTENT_BYTES - Buffer.byteLength(metadata) - Buffer.byteLength(instruction)) / 2);
     while (cursor !== requestedThrough) {
-      if (++pages > 512 || scannedBytes >= MAX_SCANNED_BYTES)
+      if (scannedBytes >= MAX_SCANNED_BYTES)
         throw new JobSampleContextError('Sampling output changed or exceeded the bounded scan.', 'OutputTooLarge');
       const page = await this.ports.readOutput({ jobId: request.job.jobId, after: cursor, before: requestedThrough, maxBytes: PAGE_BYTES, maxLines: PAGE_LINES });
       if (page.start !== cursor || page.end === cursor)
         throw new JobSampleContextError('Output endpoint did not advance a valid sampling cursor.', 'InvalidRange');
-      const advanced = distance(request.job.jobId, cursor, page.end);
-      scannedBytes += advanced; through = page.end; cursor = page.end;
-      for (const gap of page.removedUnread) removedBytes += distance(request.job.jobId, gap.start, gap.end);
+      through = page.end; cursor = page.end;
+      for (const gap of page.removedUnread) {
+        const key = `${gap.start}\0${gap.end}`;
+        if (!gaps.has(key)) { gaps.add(key); removedBytes += distance(request.job.jobId, gap.start, gap.end); }
+      }
       if (page.truncated || page.removedUnread.length) truncated = true;
       for (const chunk of page.chunks) {
-        const segment = { text: safeText(chunk.text), start: chunk.start, end: chunk.end, at: safeTime(chunk.at), rawBytes: distance(request.job.jobId, chunk.start, chunk.end) };
-        if (headBytes + renderedBytes(segment) <= segmentBudget) { head.push(segment); headBytes += renderedBytes(segment); }
+        const rawBytes = distance(request.job.jobId, chunk.start, chunk.end);
+        scannedBytes += rawBytes;
+        if (scannedBytes > MAX_SCANNED_BYTES) throw new JobSampleContextError('Sampling retained output exceeds the bounded scan.', 'OutputTooLarge');
+        const source = { text: safeText(chunk.text), start: chunk.start, end: chunk.end, at: safeTime(chunk.at), rawBytes };
+        const segment = boundedSegment(source, headClosed);
+        if (!headClosed && headBytes + renderedBytes(segment) <= segmentBudget) { head.push(segment); headBytes += renderedBytes(segment); }
         else {
-          tail.push(segment); tailBytes += renderedBytes(segment);
+          headClosed = true;
+          const tailSegment = boundedSegment(source, true);
+          tail.push(tailSegment); tailBytes += renderedBytes(tailSegment);
           while (tailBytes > segmentBudget && tail.length) tailBytes -= renderedBytes(tail.shift()!);
         }
       }
@@ -102,7 +110,7 @@ export class JobSampleContextBuilder {
     // Segment budgeting is deliberately conservative, but preserve the public
     // cap if unusually long cursor/timestamp headers consume the margin.
     if (!fits(text, CONTENT_BYTES, CONTENT_LINES)) {
-      text = `${metadata}\n\n${instruction}\n[output elided: ${requestedBytes} raw bytes]`;
+      text = `${metadata}\n\n${instruction}\n${fallback}`;
       truncated = true;
     }
     return { text, after, through, truncation: metadataTruncated || truncated || omitted > 0 };
@@ -115,7 +123,8 @@ export class JobSampleContextBuilder {
     return { truncated: origin !== rawOrigin || label !== job.label, text: [
       'VSAgent job output sample',
       `job=${label} id=${job.jobId} state=${job.state} ownership=${job.ownership}`,
-      `origin=${origin}`,
+      `origin=${compact(`${origin}${provenance.task ? ` task=${provenance.task.rootSessionId}/${provenance.task.taskKey}` : ''}`, 1400)}`,
+      `command=${job.command ? compact(job.command.display, 1024) : 'unavailable'} cwd=${job.cwd ? compact(job.cwd, 1024) : 'unavailable'}`,
       `capturedAt=${new Date().toISOString()} outputAfter=${after} outputThrough=${through}`,
     ].join('\n') };
   }
@@ -135,6 +144,27 @@ function compact(value: string, max: number): string {
   return `${value.slice(0, end)}… [${bytes - Buffer.byteLength(value.slice(0, end))} bytes omitted]`;
 }
 function renderedBytes(segment: Segment): number { return Buffer.byteLength(`[${segment.at} ${segment.start}..${segment.end}]\n${segment.text}\n`); }
+function boundedSegment(segment: Segment, suffix = false): Segment {
+  const byteLimit = 4096; const lineLimit = 48;
+  if (Buffer.byteLength(segment.text) <= byteLimit && segment.text.split('\n').length <= lineLimit) return segment;
+  let kept = ''; let lines = 0;
+  for (const part of (suffix ? [...segment.text.split(/(?<=\n)/)].reverse() : segment.text.split(/(?<=\n)/))) {
+    if (lines + (part.match(/\n/g)?.length ?? 0) > lineLimit) break;
+    if (Buffer.byteLength(kept + part) > byteLimit) { kept = suffix ? utf8Suffix(part, byteLimit - Buffer.byteLength(kept)) + kept : kept + utf8Prefix(part, byteLimit - Buffer.byteLength(kept)); break; }
+    kept = suffix ? part + kept : kept + part; lines += part.match(/\n/g)?.length ?? 0;
+  }
+  return { ...segment, text: `${suffix ? '[preview only; tail of' : ''}${suffix ? '\n' : ''}${kept}\n[preview only; ${segment.rawBytes} raw output bytes remain omitted]`, rawBytes: 0 };
+}
+function utf8Prefix(value: string, maxBytes: number): string {
+  let end = 0; let bytes = 0;
+  for (const char of value) { const size = Buffer.byteLength(char); if (bytes + size > maxBytes) break; bytes += size; end += char.length; }
+  return value.slice(0, end);
+}
+function utf8Suffix(value: string, maxBytes: number): string {
+  let bytes = 0; const chars: string[] = [];
+  for (const char of Array.from(value).reverse()) { const size = Buffer.byteLength(char); if (bytes + size > maxBytes) break; bytes += size; chars.push(char); }
+  return chars.reverse().join('');
+}
 function render(head: Segment[], tail: Segment[], omitted: number, removed: number): string {
   const lines = head.map(renderSegment);
   if (omitted) lines.push(`[${omitted} raw output bytes omitted between retained head and tail]`);
