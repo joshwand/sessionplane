@@ -4,7 +4,7 @@
 
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -984,7 +984,7 @@ export class DaemonServer {
       // A retirement journal/quarantine is charged state outside jobs/. Until
       // its coordinator completes, it cannot be mistaken for a fresh ledger.
       try {
-        if (registry.retirementIntents().length) throw new JobResourceError('Output retirement recovery is pending.', 'Unavailable');
+        if (registry.retirementIntents().length || this.hasPendingExternalRetirementState()) throw new JobResourceError('Output retirement recovery is pending.', 'Unavailable');
         await resources.initialize(); manager.setResources(resources.service); adopted.setResources(resources.service); this.jobResources = resources;
         void resources.maintainTerminalGrants().catch(() => undefined);
         this.terminalGrantTimer = setInterval(() => void resources.maintainTerminalGrants().catch(() => undefined), 30_000); this.terminalGrantTimer.unref?.();
@@ -1041,6 +1041,16 @@ export class DaemonServer {
     if (this.jobRegistry === undefined || this.jobOutput === undefined || this.managedJobs === undefined)
       throw new RpcError(RpcErrorCodes.MethodNotFound, 'detached jobs are unavailable');
     return { registry: this.jobRegistry, output: this.jobOutput };
+  }
+  /** Empty, safe coordinator directories are harmless; every other durable
+   * shape remains charged until the expiry coordinator can prove cleanup. */
+  private hasPendingExternalRetirementState(): boolean {
+    for (const name of ['job-retirement-service', 'job-quarantine']) {
+      const path = join(this.env.vsagentDir, name);
+      try { const stat = lstatSync(path); if (!stat.isDirectory() || stat.isSymbolicLink() || readdirSync(path).length !== 0) return true; }
+      catch (error: any) { if (error?.code !== 'ENOENT') return true; }
+    }
+    return false;
   }
 
   private async validateManagedJobProvenance(provenance: import('@vsagent/protocol').DetachedJobProvenance): Promise<boolean> {
@@ -4270,6 +4280,7 @@ export class DaemonServer {
     const managedJobs = this.managedJobs;
     const adoptedJobs = this.adoptedJobs;
     const receipts = this.jobDeliveryReceipts;
+    const resources = this.jobResources;
     this.taskService = undefined;
     this.managedJobs = undefined;
     this.adoptedJobs = undefined;
@@ -4278,6 +4289,7 @@ export class DaemonServer {
     if (this.terminalGrantTimer) clearInterval(this.terminalGrantTimer);
     this.terminalGrantTimer = undefined;
     this.jobResources = undefined;
+    await resources?.dispose();
     if (this.deltaFlushTimer !== undefined) clearTimeout(this.deltaFlushTimer);
     if (this.jobUpdateFlushTimer !== undefined) clearTimeout(this.jobUpdateFlushTimer);
     this.jobUpdateFlushTimer = undefined;

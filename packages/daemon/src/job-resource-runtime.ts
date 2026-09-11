@@ -40,6 +40,7 @@ export class JobResourceRuntime {
   private readonly faults: JobResourceRuntimeOptions['faults'];
   private readonly observedDrain: JobResourceRuntimeOptions['observedDrain'];
   private terminalMaintenance: Promise<void> | undefined;
+  private disposed = false;
 
   constructor(readonly vsagentDir: string, private readonly registry: JobRegistry, private readonly output: JobOutputStore, options: JobResourceRuntimeOptions = {}) {
     this.ledger = options.ledger ?? new JobOutputBudget(vsagentDir);
@@ -54,15 +55,18 @@ export class JobResourceRuntime {
   }
 
   async initialize(): Promise<void> { await this.service.initialize(); }
+  async dispose(): Promise<void> { this.disposed = true; await this.terminalMaintenance; }
 
   /** Best-effort capacity recovery; uncertain owners and failed writes stay charged. */
   maintainTerminalGrants(): Promise<void> {
+    if (this.disposed) return Promise.resolve();
     if (!this.terminalMaintenance) this.terminalMaintenance = this.maintainTerminalGrantsNow().finally(() => { this.terminalMaintenance = undefined; });
     return this.terminalMaintenance;
   }
   private async maintainTerminalGrantsNow(): Promise<void> {
     const inventory = await this.inventory(); if (!inventory.complete) return;
     for (const owner of inventory.owners) {
+      if (this.disposed) return;
       const grant = await this.ledger.get(ownerIdFor(owner.jobId)).catch(() => undefined);
       if (!grant || grant.identity !== owner.identity || grant.bytes <= TERMINAL_CAP_BYTES) continue;
       try {
