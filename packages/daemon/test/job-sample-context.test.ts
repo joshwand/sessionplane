@@ -1,0 +1,44 @@
+import type { DetachedJob } from '@vsagent/protocol';
+import { describe, expect, it } from 'vitest';
+import { JobSampleContextBuilder, JobSampleContextError, JOB_SAMPLE_BRIDGE_RESERVE_BYTES, JOB_SAMPLE_BRIDGE_RESERVE_LINES, JOB_SAMPLE_MESSAGE_BYTES, JOB_SAMPLE_MESSAGE_LINES } from '../src/job-sample-context.js';
+import type { OutputProjection, ReadOutputRequest, ReadOutputResult } from '../src/job-output-store.js';
+
+const cursor = (offset: number) => `joc1.${Buffer.from(JSON.stringify({ j: 'job', g: 'g', o: offset })).toString('base64url')}`;
+const job: DetachedJob = { jobId: 'job', kind: 'shell', ownership: 'managed', label: 'build', createdAt: '2026-09-10T00:00:00.000Z', updatedAt: '2026-09-10T00:00:00.000Z', provenance: { createdBy: 'agent', sessionId: 's' }, state: 'running', control: { canStop: true, canOpenTerminal: false }, output: { startCursor: cursor(0), endCursor: cursor(0), retainedBytes: 0, unreadBytes: 0 }, sampling: { mode: 'manual', sampledCursor: cursor(0) } };
+const projection = (end: number, reader = 0): OutputProjection => ({ jobId: 'job', start: cursor(0), end: cursor(end), startCursor: cursor(0), endCursor: cursor(end), readerCursor: cursor(reader), unreadBytes: end - reader, retainedBytes: end, removedUnreadBytes: 0, removedUnread: [] });
+function fake(pages: ReadOutputResult[], end: number) {
+  let index = 0; const requests: ReadOutputRequest[] = [];
+  return { requests, builder: new JobSampleContextBuilder({ projection: async () => projection(end), readOutput: async (request) => { requests.push(request); return pages[index++]!; } }) };
+}
+function page(start: number, end: number, text: string, more = false, removedUnread: { start: string; end: string }[] = []): ReadOutputResult {
+  return { jobId: 'job', start: cursor(start), end: cursor(end), chunks: text ? [{ stream: 'stdout', text, start: cursor(start), end: cursor(end), at: '2026-09-10T01:02:03.000Z' }] : [], hasMore: more, truncated: removedUnread.length > 0, removedUnread };
+}
+
+describe('job sample context', () => {
+  it('pages forward and retains attributable head and tail with real bounds', async () => {
+    const f = fake([page(0, 4, 'head\n', true), page(4, 8, 'tail\n')], 8);
+    const result = await f.builder.build({ job, instruction: 'Summarize this output.' });
+    expect(result).toMatchObject({ after: cursor(0), through: cursor(8), truncation: false });
+    expect(result.text).toContain('origin=createdBy=agent session=s'); expect(result.text).toContain('outputAfter=' + cursor(0)); expect(result.text).toContain('head'); expect(result.text).toContain('tail');
+    expect(f.requests).toHaveLength(2); expect(f.requests[0]).toMatchObject({ after: cursor(0), before: cursor(8), maxBytes: 16 * 1024 }); expect(f.requests[1]!.after).toBe(cursor(4));
+  });
+  it('makes binary and control text safe and states retained gaps and elision', async () => {
+    const f = fake([page(0, 3, 'a\u0001b', true), { ...page(3, 9, '\\xFF tail', false, [{ start: cursor(3), end: cursor(6) }]), chunks: [{ stream: 'stdout', text: '\\xFF tail', start: cursor(6), end: cursor(9), at: '2026-09-10T01:02:03.000Z' }] }], 9);
+    const result = await f.builder.build({ job, instruction: 'inspect' });
+    expect(result.truncation).toBe(true); expect(result.text).toContain('a\\x01b'); expect(result.text).toContain('3 raw output bytes omitted'); expect(result.text).toContain('3 raw output bytes were no longer retained'); expect(result.text).not.toMatch(/\u0001/);
+  });
+  it('honors explicit real range and rejects non-progressing or oversized scans', async () => {
+    const f = fake([page(4, 8, 'tail')], 12);
+    const result = await f.builder.build({ job, instruction: 'inspect', range: { after: cursor(4), before: cursor(8) } });
+    expect(result).toMatchObject({ after: cursor(4), through: cursor(8) });
+    const bad = fake([{ ...page(0, 0, ''), hasMore: true }], 1);
+    await expect(bad.builder.build({ job, instruction: 'inspect' })).rejects.toMatchObject({ code: 'InvalidRange' });
+    await expect(f.builder.build({ job, instruction: 'x', range: { after: cursor(0), before: cursor(8 * 1024 * 1024 + 1) } })).rejects.toMatchObject({ code: 'OutputTooLarge' });
+  });
+  it('reserves the delivery bridge and refuses an instruction that would be cut', async () => {
+    const f = fake([page(0, 1, 'x')], 1);
+    const result = await f.builder.build({ job: { ...job, provenance: { createdBy: 'user', sessionId: 's'.repeat(9000) } }, instruction: 'use all output' });
+    expect(result.truncation).toBe(true); expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
+    await expect(f.builder.build({ job, instruction: 'x'.repeat(JOB_SAMPLE_MESSAGE_BYTES) })).rejects.toBeInstanceOf(JobSampleContextError);
+  });
+});
