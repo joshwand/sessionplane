@@ -117,6 +117,8 @@ export class AdoptedJobs {
       const job = this.registry.get(jobId)!; const projection = await this.output.projection(jobId, job.provenance.sessionId);
       const output: OutputUpdate = { startCursor: projection.startCursor, endCursor: projection.endCursor, retainedBytes: projection.retainedBytes, unreadBytes: projection.unreadBytes, ...(projection.lastOutputAt ? { lastOutputAt: projection.lastOutputAt } : {}) };
       if (JSON.stringify(job.output) !== JSON.stringify(output)) this.emit(await this.registry.recordOutput(jobId, output));
+      const refreshed = this.registry.get(jobId);
+      if (refreshed?.stale?.reason === 'store-error') this.emit(await this.registry.recordLifecycle(jobId, { state: refreshed.state }));
       this.hooks.onOutput?.(jobId, projection);
     } catch {
       const job = this.registry.get(jobId); if (job && job.stale?.reason !== 'store-error') this.emit(await this.registry.recordLifecycle(jobId, { state: job.state, stale: { since: this.now().toISOString(), reason: 'store-error' } }));
@@ -144,8 +146,14 @@ async function atomic(path: string, text: string) { const temp = `${path}.${rand
 function terminal(state: DetachedJob['state']) { return state === 'exited' || state === 'failed' || state === 'stopped' || state === 'lost'; }
 async function inspectSameUser(pid: number, expectedStart?: string): Promise<IdentityResult> {
   try { process.kill(pid, 0); } catch (error: any) { return error?.code === 'ESRCH' ? { kind: 'absent' } : { kind: 'unavailable' }; }
-  const identity = await processIdentity(pid); if (!identity) return { kind: 'unavailable' }; if (expectedStart !== undefined && expectedStart !== identity.procStart) return { kind: 'mismatched' };
+  let identity: ProcessIdentity | undefined;
+  try { identity = await processIdentity(pid); } catch { return { kind: 'unavailable' }; }
+  if (!identity) return { kind: 'unavailable' }; if (expectedStart !== undefined && expectedStart !== identity.procStart) return { kind: 'mismatched' };
   if (typeof process.getuid !== 'function') return { kind: 'unavailable' };
-  const info = await new Promise<{ uid?: number; executable?: string } | undefined>((done) => execFile('ps', ['-p', String(pid), '-o', 'uid=', '-o', 'comm='], { env: { ...process.env, TZ: 'UTC' } }, (error, stdout) => { if (error) return done(undefined); const match = /^\s*(\d+)\s+(.*?)\s*$/s.exec(stdout); done(match ? { uid: Number(match[1]), executable: match[2] } : undefined); }));
-  const after = await processIdentity(pid); if (!info || !after) return { kind: 'unavailable' }; if (after.procStart !== identity.procStart) return { kind: 'mismatched' }; if (info.uid !== process.getuid()) return { kind: 'mismatched' }; return { kind: 'matched', identity: after, ...(info.executable ? { executable: info.executable } : {}) };
+  let info: { uid?: number; executable?: string } | undefined;
+  try { info = await new Promise<{ uid?: number; executable?: string } | undefined>((done) => execFile('ps', ['-p', String(pid), '-o', 'uid=', '-o', 'comm='], { env: { ...process.env, TZ: 'UTC' } }, (error, stdout) => { if (error) return done(undefined); const match = /^\s*(\d+)\s+(.*?)\s*$/s.exec(stdout); done(match ? { uid: Number(match[1]), ...(match[2] ? { executable: match[2] } : {}) } : undefined); })); }
+  catch { return { kind: 'unavailable' }; }
+  let after: ProcessIdentity | undefined;
+  try { after = await processIdentity(pid); } catch { return { kind: 'unavailable' }; }
+  if (!info || !after) return { kind: 'unavailable' }; if (after.procStart !== identity.procStart) return { kind: 'mismatched' }; if (info.uid !== process.getuid()) return { kind: 'mismatched' }; return { kind: 'matched', identity: after, ...(info.executable ? { executable: info.executable } : {}) };
 }
