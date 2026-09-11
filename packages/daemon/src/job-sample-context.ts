@@ -22,6 +22,7 @@ export class JobSampleContextError extends Error {
 export interface JobSampleContextPorts {
   projection(jobId: string, targetSessionId?: string): Promise<OutputProjection>;
   readOutput(request: ReadOutputRequest): Promise<ReadOutputResult>;
+  readOutputTail(request: ReadOutputRequest): Promise<ReadOutputResult>;
 }
 export interface JobSampleContextRange { after?: string; before?: string; }
 export interface BuildJobSampleContextRequest {
@@ -66,50 +67,22 @@ export class JobSampleContextBuilder {
     const fallback = `[output elided: ${requestedBytes} raw bytes]`;
     if (!fits(`${metadata}\n\n${instruction}\n${fallback}`, CONTENT_BYTES, CONTENT_LINES))
       throw new JobSampleContextError('Sampling instruction does not fit the delivered-message budget.', 'InstructionTooLarge');
-    const head: Segment[] = []; const tail: Segment[] = [];
-    let headBytes = 0; let tailBytes = 0; let headLines = 0; let tailLines = 0; let scannedBytes = 0;
-    let truncated = false; let cursor = after; let through = after;
-    let headClosed = false; let hasRetainedGap = false;
-    // Keep half the usable message for each side; output headers are accounted
-    // for when rendering, so this conservative split never needs unbounded text.
-    const segmentBudget = Math.floor((CONTENT_BYTES - Buffer.byteLength(metadata) - Buffer.byteLength(instruction)) / 2);
-    const segmentLineBudget = Math.floor((CONTENT_LINES - metadata.split('\n').length - instruction.split('\n').length - 3) / 2);
-    while (cursor !== requestedThrough) {
-      if (scannedBytes >= MAX_SCANNED_BYTES)
-        throw new JobSampleContextError('Sampling output changed or exceeded the bounded scan.', 'OutputTooLarge');
-      const page = await this.ports.readOutput({ jobId: request.job.jobId, after: cursor, before: requestedThrough, maxBytes: PAGE_BYTES, maxLines: PAGE_LINES });
-      if (page.start !== cursor || page.end === cursor)
-        throw new JobSampleContextError('Output endpoint did not advance a valid sampling cursor.', 'InvalidRange');
-      through = page.end; cursor = page.end;
-      if (page.removedUnread.length) hasRetainedGap = true;
-      if (page.truncated || page.removedUnread.length) truncated = true;
-      for (const chunk of page.chunks) {
-        const rawBytes = distance(request.job.jobId, chunk.start, chunk.end);
-        scannedBytes += rawBytes;
-        if (scannedBytes > MAX_SCANNED_BYTES) throw new JobSampleContextError('Sampling retained output exceeds the bounded scan.', 'OutputTooLarge');
-        const segment = { text: safeText(chunk.text), start: chunk.start, end: chunk.end, at: safeTime(chunk.at), rawBytes };
-        if (!headClosed && headBytes + renderedBytes(segment) <= segmentBudget && headLines + renderedLines(segment) <= segmentLineBudget) { head.push(segment); headBytes += renderedBytes(segment); headLines += renderedLines(segment); }
-        else {
-          headClosed = true;
-          tail.push(segment); tailBytes += renderedBytes(segment); tailLines += renderedLines(segment);
-          while ((tailBytes > segmentBudget || tailLines > segmentLineBudget) && tail.length) { const removed = tail.shift()!; tailBytes -= renderedBytes(removed); tailLines -= renderedLines(removed); }
-        }
-      }
-      if (!page.hasMore) break;
-    }
-    if (through !== requestedThrough) throw new JobSampleContextError('Output endpoint stopped before the requested cursor.', 'InvalidRange');
+    const headRead = await this.ports.readOutput({ jobId: request.job.jobId, after, before: requestedThrough, maxBytes: 8 * 1024, maxLines: 80 });
+    if (headRead.start !== after) throw new JobSampleContextError('Output endpoint returned an invalid head cursor.', 'InvalidRange');
+    const tailRead = headRead.end === requestedThrough ? undefined : await this.ports.readOutputTail({ jobId: request.job.jobId, after: headRead.end, before: requestedThrough, maxBytes: 8 * 1024, maxLines: 80 });
+    const head = headRead.chunks.map((chunk) => segment(request.job.jobId, chunk));
+    const tail = (tailRead?.chunks ?? []).map((chunk) => segment(request.job.jobId, chunk));
     const shown = [...head, ...tail];
     const shownRaw = shown.reduce((sum, item) => sum + item.rawBytes, 0);
     const omitted = Math.max(0, requestedBytes - shownRaw);
-    const body = render(head, tail, omitted, hasRetainedGap);
+    const body = render(head, tail, omitted, Boolean(headRead.truncated || tailRead?.truncated || headRead.removedUnread.length || tailRead?.removedUnread.length));
     let text = `${metadata}\n\n${instruction}\n${body}`;
     // Segment budgeting is deliberately conservative, but preserve the public
     // cap if unusually long cursor/timestamp headers consume the margin.
     if (!fits(text, CONTENT_BYTES, CONTENT_LINES)) {
       text = `${metadata}\n\n${instruction}\n${fallback}`;
-      truncated = true;
     }
-    return { text, after, through, truncation: metadataTruncated || truncated || omitted > 0 };
+    return { text, after, through: requestedThrough, truncation: metadataTruncated || omitted > 0 || headRead.truncated || Boolean(tailRead?.truncated) };
   }
 
   private metadata(job: DetachedJob, provenance: DetachedJobProvenance, after: string, through: string): { text: string; truncated: boolean } {
@@ -130,6 +103,7 @@ function distance(jobId: string, start: string, end: string): number {
   try { return cursorDistance(jobId, start, end); }
   catch { throw new JobSampleContextError('Output endpoint returned an invalid cursor.', 'InvalidRange'); }
 }
+function segment(jobId: string, chunk: OutputChunk): Segment { return { text: safeText(chunk.text), start: chunk.start, end: chunk.end, at: safeTime(chunk.at), rawBytes: distance(jobId, chunk.start, chunk.end) }; }
 function safeText(value: string): string {
   return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, (c) => `\\x${c.codePointAt(0)!.toString(16).padStart(2, '0').toUpperCase()}`);
 }
