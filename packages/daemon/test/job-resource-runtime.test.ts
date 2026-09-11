@@ -87,6 +87,23 @@ describe('job resource runtime', () => {
     expect(source.log).toBeUndefined();
   });
 
+  it('retains the observed identity after a post-rename durability fault', async () => {
+    const { home, registry, output } = await fixture(); await observed(registry, 'faulted-observed'); let fail = true;
+    const faulted = new JobResourceRuntime(home, registry, output, { faults: { afterObservedSourceRename: () => { if (fail) throw new Error('directory sync interrupted'); } } });
+    expect((await faulted.inventory()).complete).toBe(false);
+    const sourcePath = join(home, 'jobs', 'faulted-observed', 'observed-source.json'); const identity = JSON.parse(await readFile(sourcePath, 'utf8')).owner.identity;
+    fail = false; const restartedOutput = new JobOutputStore(home); await restartedOutput.load(); const resumed = new JobResourceRuntime(home, registry, restartedOutput); expect((await resumed.inventory()).complete).toBe(true);
+    expect(JSON.parse(await readFile(sourcePath, 'utf8')).owner.identity).toBe(identity);
+  });
+
+  it('gates a managed marker that contradicts observed registry ownership', async () => {
+    const { home, registry, output } = await fixture(); await observed(registry, 'contradiction'); const managedNonce = nonce('contradiction');
+    await marker(home, 'contradiction', { version: 2, jobId: 'contradiction', nonce: managedNonce }, 'supervisor-owner.json');
+    const connect = vi.fn(async () => ({ maintainOwner: async () => ({ jobId: 'contradiction', nonce: managedNonce, capBytes: 0, retainedBytes: 0, generation: 1, drained: false }) }));
+    const inventory = await new JobResourceRuntime(home, registry, output, { connectManaged: connect }).inventory();
+    expect(inventory.complete).toBe(false); expect(connect).not.toHaveBeenCalled();
+  });
+
   it('gates descriptor-only and output-only safe job directories', async () => {
     const { home, registry, output } = await fixture();
     // Ordinary directories with durable-looking files are still unclassified

@@ -4,7 +4,7 @@
  * never a reason to let an unaccounted owner write while migration runs.
  */
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, opendir, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, opendir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 
@@ -26,6 +26,7 @@ export interface JobResourceRuntimeOptions {
   ledger?: JobOutputBudget;
   connectManaged?: (descriptorPath: string) => Promise<ManagedOwnerConnection>;
   service?: JobResourceOptions;
+  faults?: { afterObservedSourceRename?(): void | Promise<void> };
 }
 
 /** Owns the one ledger writer and exposes an initialized admission service. */
@@ -33,10 +34,12 @@ export class JobResourceRuntime {
   readonly ledger: JobOutputBudget;
   readonly service: JobResourceService;
   private readonly connectManaged: (descriptorPath: string) => Promise<ManagedOwnerConnection>;
+  private readonly faults: JobResourceRuntimeOptions['faults'];
 
   constructor(readonly vsagentDir: string, private readonly registry: JobRegistry, private readonly output: JobOutputStore, options: JobResourceRuntimeOptions = {}) {
     this.ledger = options.ledger ?? new JobOutputBudget(vsagentDir);
     this.connectManaged = options.connectManaged ?? JobSupervisorConnection.fromDescriptor;
+    this.faults = options.faults;
     this.service = new JobResourceService(vsagentDir, {
       ledger: this.ledger,
       inventory: () => this.inventory(),
@@ -60,6 +63,7 @@ export class JobResourceRuntime {
       if (marker.kind === 'unsafe' || source.kind === 'unsafe' || (marker.kind === 'value' && source.kind === 'value')) { complete = false; continue; }
       const job = jobs.get(jobId);
       if (marker.kind === 'value') {
+        if (job !== undefined && job.ownership !== 'managed') { complete = false; continue; }
         // The descriptor authenticates this owner; registry loss must not turn
         // a live supervisor into an uncharged output writer.
         const verified = marker.value.jobId === jobId;
@@ -146,7 +150,10 @@ export class JobResourceRuntime {
     try {
       const stat = await lstat(directory); if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('unsafe source directory');
       const text = JSON.stringify(source); if (Buffer.byteLength(text) > SOURCE_MAX_BYTES) throw new Error('source too large');
-      await mkdir(directory, { recursive: true, mode: 0o700 }); await writeFile(temporary, text, { mode: 0o600, flag: 'wx' }); await rename(temporary, path);
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const file = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+      try { await file.writeFile(text); await file.sync(); } finally { await file.close(); }
+      await rename(temporary, path); await this.faults?.afterObservedSourceRename?.(); await syncDirectory(directory);
     } catch (error) { await unlink(temporary).catch(() => undefined); throw error; }
   }
 }
@@ -158,6 +165,7 @@ function proofOf(proof: { capBytes: unknown; retainedBytes: unknown }, cap: numb
 function managedMarker(value: unknown): value is ManagedMarker { const item = value as ManagedMarker; return !!item && item.version === 2 && typeof item.jobId === 'string' && JOB_ID.test(item.jobId) && typeof item.nonce === 'string' && /^[A-Za-z0-9_-]{40,}$/.test(item.nonce); }
 function observedSource(value: unknown): value is ObservedSource { const item = value as ObservedSource; const owner = item?.owner; const log = item?.log; return !!item && item.version === 1 && (owner === undefined || (typeof owner.identity === 'string' && /^observed:[A-Za-z0-9_-]{40,}$/.test(owner.identity) && Number.isInteger(owner.pid) && owner.pid > 0 && typeof owner.procStart === 'string' && owner.procStart.length > 0)) && (log === undefined || (typeof log.path === 'string' && Array.isArray(log.roots) && log.roots.every((root) => typeof root === 'string') && Number.isSafeInteger(log.dev) && Number.isSafeInteger(log.ino) && Number.isSafeInteger(log.offset) && log.offset >= 0)); }
 async function regularFile(path: string): Promise<boolean> { try { const stat = await lstat(path); return stat.isFile() && !stat.isSymbolicLink(); } catch { return false; } }
+async function syncDirectory(path: string): Promise<void> { const directory = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); try { await directory.sync(); } finally { await directory.close().catch(() => undefined); } }
 async function readPrivateJson<T>(path: string, maximum: number, valid: (value: unknown) => value is T): Promise<{ kind: 'missing' | 'unsafe' } | { kind: 'value'; value: T }> {
   let file: Awaited<ReturnType<typeof open>> | undefined;
   try {
