@@ -31,12 +31,26 @@ describe('JobOutputStore', () => {
   });
   it('includes the final escaped binary byte and honors a custom before cursor', async () => {
     const { value } = await store();
-    const before = await value.append('job', 'stdout', Buffer.concat([Buffer.alloc(8_000, 0xff), Buffer.from('END')]));
+    const before = await value.append('job', 'stdout', Buffer.concat([Buffer.alloc(8_000, 0x22), Buffer.from('END')]));
     await value.append('job', 'stdout', Buffer.from(' later'));
     const tail = await value.readOutputTail({ jobId: 'job', before, maxBytes: 64, maxLines: 10 });
     const text = tail.chunks.map((chunk) => chunk.text).join('');
     expect(text).toContain('END'); expect(text).not.toContain('later');
-    expect(cursorDistance('job', tail.start, tail.end)).toBeLessThanOrEqual(16);
+    expect(cursorDistance('job', tail.start, tail.end)).toBeLessThanOrEqual(10);
+  });
+  it('validates original tail bounds before replacing them with a suffix cursor', async () => {
+    const { value } = await store(); const end = await value.append('job', 'stdout', Buffer.from('é tail'));
+    await expect(value.readOutputTail({ jobId: 'job', after: 'nope' })).rejects.toMatchObject({ code: 'CursorInvalid' });
+    const body = JSON.parse(Buffer.from(end.slice(5), 'base64url').toString()); body.o = 1;
+    const middle = `joc1.${Buffer.from(JSON.stringify(body)).toString('base64url')}`;
+    await expect(value.readOutputTail({ jobId: 'job', before: middle })).rejects.toMatchObject({ code: 'CursorInvalid' });
+  });
+  it('marks a retained gap while returning the final retained tail', async () => {
+    const { value } = await store({ maxJobBytes: 64 });
+    await value.append('job', 'stdout', Buffer.alloc(1024, 0x61)); await value.append('job', 'stdout', Buffer.from('final-tail'));
+    const tail = await value.readOutputTail({ jobId: 'job', maxBytes: 64, maxLines: 10 });
+    expect(tail.chunks.map((chunk) => chunk.text).join('')).toContain('final-tail');
+    expect(tail.truncated).toBe(true);
   });
   it('keeps agent watermarks separate, CAS-protected, and durable', async () => {
     const { home, value } = await store();

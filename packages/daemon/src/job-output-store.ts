@@ -361,11 +361,15 @@ export class JobOutputStore {
       if (before < after) throw new JobOutputStoreError('before precedes after.', 'CursorInvalid');
       const maxBytes = limit(captured.maxBytes, MAX_READ_BYTES, MAX_READ_BYTES, 'maxBytes');
       const maxLines = limit(captured.maxLines, MAX_READ_LINES, MAX_READ_LINES, 'maxLines');
-      const entries: OutputEntry[] = []; let wanted = MAX_READ_BYTES; let expected = before;
+      const originalGaps = missingRanges(manifest, after).filter((range) => range.start < before).map((range) => ({ start: this.cursor(captured.jobId, range.start), end: this.cursor(captured.jobId, Math.min(range.end, before)) }));
+      const entries: OutputEntry[] = []; let wanted = MAX_READ_BYTES; let expected = before; let trailingGap: { start: number; end: number } | undefined;
       for (let i = manifest.entries.length - 1; i >= 0 && wanted > 0; i--) {
         const entry = manifest.entries[i]!;
         if (entry.logicalStart >= before) continue;
-        if (entry.logicalEnd < expected) expected = entry.logicalEnd; // select the last retained run below a trailing gap
+        if (entry.logicalEnd < expected) {
+          if (entries.length) break; // never concatenate raw bytes across an interior gap
+          trailingGap = { start: entry.logicalEnd, end: expected }; expected = entry.logicalEnd;
+        }
         const end = Math.min(entry.logicalEnd, expected); const startAt = Math.max(entry.logicalStart, after, end - wanted);
         if (startAt >= end) continue;
         entries.unshift({ ...entry, logicalStart: startAt, logicalEnd: end, physicalStart: entry.physicalStart + startAt - entry.logicalStart, physicalEnd: entry.physicalStart + end - entry.logicalStart });
@@ -374,10 +378,10 @@ export class JobOutputStore {
       }
       if (!entries.length) return this.readOutputInner({ ...captured, after: this.cursor(captured.jobId, before), before: this.cursor(captured.jobId, before) });
       const raw = await this.readRun(disk, entries, MAX_READ_BYTES);
-      // Every raw byte can expand to four rendered bytes (for example invalid
-      // binary becomes `\\xFF`). Reserve that worst case before using the
+      // Every raw byte can expand to six rendered bytes (`&quot;`). Reserve that
+      // worst case before using the
       // ordinary decoded-byte limit, so a tail read reaches the final byte.
-      let index = Math.max(0, raw.length - Math.max(1, Math.floor(maxBytes / 4))); let lines = 0;
+      let index = Math.max(0, raw.length - Math.max(1, Math.floor(maxBytes / 6))); let lines = 0;
       for (let i = raw.length - 1; i >= index; i--) if (raw[i] === 0x0a && ++lines > maxLines) { index = i + 1; break; }
       let logical = logicalAt(entries, index);
       // Advance at most three bytes if this scan cut a valid code point.
@@ -385,7 +389,9 @@ export class JobOutputStore {
         try { await this.assertUtf8Boundary(disk, manifest, logical); break; }
         catch (error) { if (!(error instanceof JobOutputStoreError) || error.code !== 'CursorInvalid' || logical >= before) throw error; }
       }
-      return this.readOutputInner({ ...captured, after: this.cursor(captured.jobId, logical), before: this.cursor(captured.jobId, before) });
+      const result = await this.readOutputInner({ ...captured, after: this.cursor(captured.jobId, logical), before: this.cursor(captured.jobId, before) });
+      const gap = trailingGap === undefined ? [] : [{ start: this.cursor(captured.jobId, trailingGap.start), end: this.cursor(captured.jobId, trailingGap.end) }];
+      return originalGaps.length || gap.length ? { ...result, truncated: true, removedUnread: [...originalGaps, ...gap, ...result.removedUnread] } : result;
     });
   }
   async projection(jobId: string, targetSessionId?: string): Promise<OutputProjection> {
