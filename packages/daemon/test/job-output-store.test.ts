@@ -2,7 +2,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { JobOutputStore, JobOutputStoreError } from '../src/job-output-store.js';
+import { cursorDistance, JobOutputStore, JobOutputStoreError } from '../src/job-output-store.js';
 async function store(options: ConstructorParameters<typeof JobOutputStore>[1] = {}) {
   const home = await mkdtemp(join(tmpdir(), 'vsagent-output-store-'));
   const value = new JobOutputStore(home, options);
@@ -20,6 +20,43 @@ describe('JobOutputStore', () => {
     expect(await value.projection('job', 'session-a')).toMatchObject({
       unreadBytes: before.unreadBytes,
     });
+  });
+  it('reads a bounded tail from genuine UTF-8-safe cursors', async () => {
+    const { value } = await store();
+    await value.append('job', 'stdout', Buffer.from(`first\n${'middle\n'.repeat(2000)}last 😀\n`));
+    const tail = await value.readOutputTail({ jobId: 'job', maxBytes: 4096, maxLines: 8 });
+    expect(tail.chunks.map((chunk) => chunk.text).join('')).toContain('last 😀');
+    expect(tail.chunks.map((chunk) => chunk.text).join('')).not.toContain('first');
+    await expect(value.readOutput({ jobId: 'job', after: tail.start, before: tail.end })).resolves.toMatchObject({ end: tail.end });
+  });
+  it('includes the final escaped binary byte and honors a custom before cursor', async () => {
+    const { value } = await store();
+    const before = await value.append('job', 'stdout', Buffer.concat([Buffer.alloc(8_000, 0x22), Buffer.from('END')]));
+    await value.append('job', 'stdout', Buffer.from(' later'));
+    const tail = await value.readOutputTail({ jobId: 'job', before, maxBytes: 64, maxLines: 10 });
+    const text = tail.chunks.map((chunk) => chunk.text).join('');
+    expect(text).toContain('END'); expect(text).not.toContain('later');
+    expect(cursorDistance('job', tail.start, tail.end)).toBeLessThanOrEqual(10);
+  });
+  it('validates original tail bounds before replacing them with a suffix cursor', async () => {
+    const { value } = await store(); const end = await value.append('job', 'stdout', Buffer.from('é tail'));
+    await expect(value.readOutputTail({ jobId: 'job', after: 'nope' })).rejects.toMatchObject({ code: 'CursorInvalid' });
+    const body = JSON.parse(Buffer.from(end.slice(5), 'base64url').toString()); body.o = 1;
+    const middle = `joc1.${Buffer.from(JSON.stringify(body)).toString('base64url')}`;
+    await expect(value.readOutputTail({ jobId: 'job', before: middle })).rejects.toMatchObject({ code: 'CursorInvalid' });
+  });
+  it('marks a retained gap while returning the final retained tail', async () => {
+    const { value } = await store({ maxJobBytes: 64 });
+    await value.append('job', 'stdout', Buffer.alloc(1024, 0x61)); await value.append('job', 'stdout', Buffer.from('final-tail'));
+    const tail = await value.readOutputTail({ jobId: 'job', maxBytes: 64, maxLines: 10 });
+    expect(tail.chunks.map((chunk) => chunk.text).join('')).toContain('final-tail');
+    expect(tail.truncated).toBe(true);
+  });
+  it('counts a final unterminated line and rejects unsafe tiny tail limits', async () => {
+    const { value } = await store();
+    await value.append('job', 'stdout', Buffer.from('one\ntwo\nlast-without-newline'));
+    await expect(value.readOutputTail({ jobId: 'job', maxBytes: 64, maxLines: 1 })).resolves.toMatchObject({ chunks: [expect.objectContaining({ text: 'ut-newline' })] });
+    await expect(value.readOutputTail({ jobId: 'job', maxBytes: 5, maxLines: 1 })).rejects.toMatchObject({ code: 'LimitExceeded' });
   });
   it('keeps agent watermarks separate, CAS-protected, and durable', async () => {
     const { home, value } = await store();
