@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:51'
-updated_date: '2026-09-11 07:40'
+updated_date: '2026-09-11 07:49'
 labels:
   - m3
   - detached
@@ -37,6 +37,8 @@ Implement seven-day terminal record expiry after proven owner retirement, safe q
 [01a08db4-b63a-77c1-acfd-031a000dc684] Registry primitive217ab10 integrated as8fce71d after independent resource_runtime approval and root41focusedcases. Root workspace build passed; full daemon882pass/1lifecyclepoll-timingfailure (isolated3lifecyclecases passed); pending fixturewait fix records1s polling versus1s assertion. Coordinatorc639038 unmerged; peerreview found phase-replay and destructive-path validation blockers, fixes underway.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] Coordinator d81d989 adds durable external registry reservation through coordinator cleanup, restart phase replay and bounded diagnostics. Worker46registry/coordinator tests/buildpass; explicit remaining fault/forgery tests and actual receipt/owner/server ports still owed. Unmerged.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] Coordinator40a6137 passed root51 registry/service tests and peer review of released-phase safety; root found same-process external ID reservation deletion gap, fix requested before integration. Receipt cleanup and real owner runtime wiring actively delegated in separate worktrees.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

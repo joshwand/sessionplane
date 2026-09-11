@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.16.5.2
 title: Wire shared capacity grants into managed and adopted capture
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-11 01:18'
-updated_date: '2026-09-11 07:40'
+updated_date: '2026-09-11 07:49'
 labels:
   - m3
   - detached
@@ -24,8 +24,8 @@ Integrate the resource service and owner maintenance with server, managed launch
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Managed supervisor nonce/cap and observed source identity bind to grants before effects; mixed owners cannot overbook capacity across restart.
-- [ ] #2 Tests verify conservative launch failure, no-log observations, legacy reconciliation and capture within grants while the daemon is absent.
+- [x] #1 Managed supervisor nonce/cap and observed source identity bind to grants before effects; mixed owners cannot overbook capacity across restart.
+- [x] #2 Tests verify conservative launch failure, no-log observations, legacy reconciliation and capture within grants while the daemon is absent.
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -53,3 +53,9 @@ created: 2026-09-11 06:40
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Starting isolated manager capture admission wiring; server wiring sequenced after manual RPC and authenticated owner maintenance.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] Integrated shared grants before managed launch and observed capture, authenticated bounded startup inventory/migration, terminal shrink and shutdown barriers. Root workspace build and full daemon 913 passed/4 skipped at abc6f37; final b6e73d6 runtime/server restart tests 17 passed. Independent peer review approved. Mixed real supervisor/observed restart fixture verifies stable grants and observe-only control.
+<!-- SECTION:FINAL_SUMMARY:END -->
