@@ -141,6 +141,7 @@ export class JobOutputStore {
   private queue = Promise.resolve();
   private readonly disks = new Map<string, JobOutputDisk>();
   private readonly terminal = new Map<string, string | undefined>();
+  private readonly caps = new Map<string, { bytes: number; generation: number }>();
   private loaded = false;
   maxJobBytes: number;
   readonly maxGlobalBytes: number;
@@ -175,7 +176,7 @@ export class JobOutputStore {
       for (const id of await this.discoverIds()) {
         const disk = this.disk(id);
         await disk.load();
-        const state = await this.readState(id); this.terminal.set(id, state.terminalAt); if (this.scopedJobId === id && state.capBytes !== undefined) this.maxJobBytes = state.capBytes;
+        const state = await this.readState(id); this.terminal.set(id, state.terminalAt); if (state.capBytes !== undefined) this.caps.set(id, { bytes: state.capBytes, generation: state.capGeneration ?? 0 });
       }
       this.loaded = true;
       await this.maintainInner(this.options.now?.() ?? new Date());
@@ -188,7 +189,7 @@ export class JobOutputStore {
       for (const id of await this.discoverIds())
         if (!this.disks.has(id)) {
           await this.disk(id).load();
-          this.terminal.set(id, (await this.readState(id)).terminalAt);
+          const state = await this.readState(id); this.terminal.set(id, state.terminalAt); if (state.capBytes !== undefined) this.caps.set(id, { bytes: state.capBytes, generation: state.capGeneration ?? 0 });
         }
       return this.discoverLoaded();
     });
@@ -207,13 +208,13 @@ export class JobOutputStore {
         throw new JobOutputStoreError('Invalid output stream.', 'Invalid');
       if (typeof at !== 'string' || at.length > 128 || Number.isNaN(Date.parse(at)))
         throw new JobOutputStoreError('Invalid output timestamp.', 'Invalid');
-      const disk = await this.loadedDisk(jobId);
-      if (this.maxJobBytes === 0 && bytes.length) throw new JobOutputStoreError('Output capacity is zero.', 'LimitExceeded');
-      const chunk = Math.min(MAX_CHUNK_BYTES, this.maxJobBytes, this.maxGlobalBytes);
+      const disk = await this.loadedDisk(jobId); const cap = this.capFor(jobId);
+      const chunk = Math.min(MAX_CHUNK_BYTES, cap || MAX_CHUNK_BYTES, this.maxGlobalBytes);
       for (let offset = 0; offset < bytes.length; offset += chunk) {
         const part = bytes.subarray(offset, Math.min(bytes.length, offset + chunk));
-        await this.makeRoom(jobId, part.length);
+        if (cap > 0) await this.makeRoom(jobId, part.length);
         await disk.append(stream, part, at);
+        if (cap === 0) while (disk.snapshot().entries.length) await this.dropOldest(jobId);
       }
       return this.cursor(jobId, disk.snapshot().logicalEnd);
     });
@@ -473,13 +474,13 @@ export class JobOutputStore {
   /** Owner-only maintenance: compacts before durably lowering its append cap. */
   async maintainOwner(jobId: string, capBytes?: number): Promise<OwnerMaintenance> {
     return this.serial(async () => {
-      this.ready(); validJob(jobId); if (this.scopedJobId !== jobId) throw new JobOutputStoreError('Owner maintenance requires a scoped store.', 'Invalid'); const disk = await this.loadedDisk(jobId); const prior = await this.readState(jobId);
-      const current = prior?.capBytes ?? this.maxJobBytes; const next = capBytes ?? current;
+      this.ready(); validJob(jobId); if (this.scopedJobId !== undefined && this.scopedJobId !== jobId) throw new JobOutputStoreError('Owner maintenance job is not scoped.', 'Invalid'); const disk = await this.loadedDisk(jobId); const prior = await this.readState(jobId);
+      const current = prior.capBytes ?? this.maxJobBytes; const next = capBytes ?? current;
       if (!Number.isSafeInteger(next) || next < 0 || next > current || next > DEFAULT_JOB_OUTPUT_BYTES) throw new JobOutputStoreError('Output cap is invalid.', 'Invalid');
       while (disk.snapshot().physicalEnd > next) await this.dropOldest(jobId);
-      const generation = (prior?.capGeneration ?? 0) + (next === current ? 0 : 1);
-      if (next !== current || prior === undefined) await this.writeState(jobId, { version: 1, ...(prior?.terminalAt === undefined ? {} : { terminalAt: prior.terminalAt }), capBytes: next, capGeneration: generation });
-      this.maxJobBytes = next;
+      const generation = (prior.capGeneration ?? 0) + (next === current && prior.capBytes !== undefined ? 0 : 1);
+      if (next !== current || prior.capBytes === undefined) await this.writeState(jobId, { version: 1, ...(prior.terminalAt === undefined ? {} : { terminalAt: prior.terminalAt }), capBytes: next, capGeneration: generation });
+      this.caps.set(jobId, { bytes: next, generation });
       const state = await this.readState(jobId);
       return { jobId, capBytes: next, retainedBytes: disk.snapshot().physicalEnd, generation: state?.capGeneration ?? generation, ...(state?.terminalAt === undefined ? {} : { terminalAt: state.terminalAt }) };
     });
@@ -494,14 +495,14 @@ export class JobOutputStore {
         await this.retain(id, terminalRanges(disk.snapshot()));
         if (now.getTime() - Date.parse(terminalAt) >= TERMINAL_EXPIRY_MS) await this.retain(id, []);
       }
-      while (disk.snapshot().physicalEnd > this.maxJobBytes) await this.dropOldest(id);
+      while (disk.snapshot().physicalEnd > this.capFor(id)) await this.dropOldest(id);
     }
     await this.enforceGlobal();
   }
   private async makeRoom(id: string, incoming: number) {
     const disk = await this.loadedDisk(id);
     while (
-      disk.snapshot().physicalEnd + incoming > this.maxJobBytes ||
+      disk.snapshot().physicalEnd + incoming > this.capFor(id) ||
       disk.snapshot().entries.length >= this.maxIndexEntries
     ) {
       const m = disk.snapshot();
@@ -514,6 +515,7 @@ export class JobOutputStore {
     }
     await this.enforceGlobal(incoming, id);
   }
+  private capFor(id: string): number { return this.caps.get(id)?.bytes ?? this.maxJobBytes; }
   private async enforceGlobal(incoming = 0, exempt?: string) {
     while (this.totalBytes() + incoming > this.maxGlobalBytes) {
       const candidates = [...this.disks]
