@@ -362,6 +362,7 @@ export class JobOutputStore {
       const maxBytes = limit(captured.maxBytes, MAX_READ_BYTES, MAX_READ_BYTES, 'maxBytes');
       const maxLines = limit(captured.maxLines, MAX_READ_LINES, MAX_READ_LINES, 'maxLines');
       const originalGaps = missingRanges(manifest, after).filter((range) => range.start < before).map((range) => ({ start: this.cursor(captured.jobId, range.start), end: this.cursor(captured.jobId, Math.min(range.end, before)) }));
+      if (maxBytes < 6) throw new JobOutputStoreError('Tail read limit is too small for safely escaped output.', 'LimitExceeded');
       const entries: OutputEntry[] = []; let wanted = MAX_READ_BYTES; let expected = before; let trailingGap: { start: number; end: number } | undefined;
       for (let i = manifest.entries.length - 1; i >= 0 && wanted > 0; i--) {
         const entry = manifest.entries[i]!;
@@ -381,7 +382,7 @@ export class JobOutputStore {
       // Every raw byte can expand to six rendered bytes (`&quot;`). Reserve that
       // worst case before using the
       // ordinary decoded-byte limit, so a tail read reaches the final byte.
-      let index = Math.max(0, raw.length - Math.max(1, Math.floor(maxBytes / 6))); let lines = 0;
+      let index = Math.max(0, raw.length - Math.floor(maxBytes / 6)); let lines = raw.length && raw.at(-1) !== 0x0a ? 1 : 0;
       for (let i = raw.length - 1; i >= index; i--) if (raw[i] === 0x0a && ++lines > maxLines) { index = i + 1; break; }
       let logical = logicalAt(entries, index);
       // Advance at most three bytes if this scan cut a valid code point.
@@ -390,8 +391,7 @@ export class JobOutputStore {
         catch (error) { if (!(error instanceof JobOutputStoreError) || error.code !== 'CursorInvalid' || logical >= before) throw error; }
       }
       const result = await this.readOutputInner({ ...captured, after: this.cursor(captured.jobId, logical), before: this.cursor(captured.jobId, before) });
-      const gap = trailingGap === undefined ? [] : [{ start: this.cursor(captured.jobId, trailingGap.start), end: this.cursor(captured.jobId, trailingGap.end) }];
-      return originalGaps.length || gap.length ? { ...result, truncated: true, removedUnread: [...originalGaps, ...gap, ...result.removedUnread] } : result;
+      return originalGaps.length ? { ...result, truncated: true, removedUnread: originalGaps } : result;
     });
   }
   async projection(jobId: string, targetSessionId?: string): Promise<OutputProjection> {

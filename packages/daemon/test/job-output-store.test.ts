@@ -52,6 +52,12 @@ describe('JobOutputStore', () => {
     expect(tail.chunks.map((chunk) => chunk.text).join('')).toContain('final-tail');
     expect(tail.truncated).toBe(true);
   });
+  it('counts a final unterminated line and rejects unsafe tiny tail limits', async () => {
+    const { value } = await store();
+    await value.append('job', 'stdout', Buffer.from('one\ntwo\nlast-without-newline'));
+    await expect(value.readOutputTail({ jobId: 'job', maxBytes: 64, maxLines: 1 })).resolves.toMatchObject({ chunks: [expect.objectContaining({ text: 'ut-newline' })] });
+    await expect(value.readOutputTail({ jobId: 'job', maxBytes: 5, maxLines: 1 })).rejects.toMatchObject({ code: 'LimitExceeded' });
+  });
   it('keeps agent watermarks separate, CAS-protected, and durable', async () => {
     const { home, value } = await store();
     const end = await value.append('job', 'stdout', Buffer.from('hello'));
