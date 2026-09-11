@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.15
 title: Deliver manual job samples and feeds with durable acknowledgement
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-11 00:24'
+updated_date: '2026-09-11 07:32'
 labels:
   - m3
   - detached
@@ -27,10 +27,10 @@ Implement manual/off sampling state and jobs.sample/feedToSession from doc-1 sec
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Manual delivery creates bounded, clearly attributed, visible user-originated context containing job/cursor provenance through an observable accepted send path.
-- [ ] #2 Missing/unattached targets are not silently resumed; busy targets use only a verified durable/observable queue contract, otherwise return target-unavailable and preserve unread state.
-- [ ] #3 Only successful delivery advances the agent cursor; concurrent sample/feed requests cannot duplicate the acknowledged range and truncation is explicit.
-- [ ] #4 Tests cover failed delivery, cursor conflict, target availability and visible transcript payloads; periodic mode remains unavailable until its separate approval gate.
+- [x] #1 Manual delivery creates bounded, clearly attributed, visible user-originated context containing job/cursor provenance through an observable accepted send path.
+- [x] #2 Missing/unattached targets are not silently resumed; busy targets use only a verified durable/observable queue contract, otherwise return target-unavailable and preserve unread state.
+- [x] #3 Only successful delivery advances the agent cursor; concurrent sample/feed requests cannot duplicate the acknowledged range and truncation is explicit.
+- [x] #4 Tests cover failed delivery, cursor conflict, target availability and visible transcript payloads; periodic mode remains unavailable until its separate approval gate.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -62,3 +62,9 @@ created: 2026-09-11 00:24
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Starting manual delivery after verified adoption merge; no new product scope or periodic enablement.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; bounded visible manual/off sample/feed delivery integrated through independently verified .15.1-.15.4. Root build and75focused final integration tests pass; earlier formatter9/bridge/receipt verification retained. Durable accepted receipts gate acknowledgement, unavailable targets preserve unread and never resume/queue, truncated context is attributed, periodic mode remains unavailable. Broader built-daemon acceptance remains17.2.16.
+<!-- SECTION:FINAL_SUMMARY:END -->

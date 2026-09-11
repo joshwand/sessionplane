@@ -33,7 +33,7 @@ const retirementSchema = z.object({ version: z.literal(1), jobId: jobIdSchema, r
 
 type StoredJob = z.infer<typeof storedJobSchema>;
 type OutputOverlay = z.infer<typeof outputOverlaySchema>;
-export type JobRegistryErrorCode = 'JobRegistryNotLoaded' | 'JobRegistrySchemaTooNew' | 'JobRegistryInvalid' | 'JobRegistryNotFound' | 'JobRegistryProvenanceInvalid' | 'JobRegistryLimitExceeded';
+export type JobRegistryErrorCode = 'JobRegistryNotLoaded' | 'JobRegistrySchemaTooNew' | 'JobRegistryInvalid' | 'JobRegistryNotFound' | 'JobRegistryProvenanceInvalid' | 'JobRegistryLimitExceeded' | 'JobRegistrySamplingTargetChanged';
 export class JobRegistryError extends Error {
   constructor(message: string, readonly code: JobRegistryErrorCode) { super(message); this.name = 'JobRegistryError'; }
 }
@@ -74,6 +74,8 @@ export interface SamplingUpdate {
   sampledCursor?: string;
   lastSampledAt?: string;
   lastSampleResult?: 'ok' | 'target-unavailable' | 'truncated' | 'error';
+  /** Conditional metadata completion guard; never persisted. */
+  expectedTargetSessionId?: string;
 }
 
 /** Return a safe path for a job record. IDs are deliberately not arbitrary paths. */
@@ -279,9 +281,11 @@ export class JobRegistry {
     const captured = clone(update); return this.mutate(async () => {
       this.assertWritable();
       const previous = this.activeJob(jobId);
-      const parsed = z.object({ mode: z.enum(['off', 'manual']).optional(), targetSessionId: text(512).optional(), sampledCursor: text(512).optional(), lastSampledAt: text(128).optional(), lastSampleResult: z.enum(['ok', 'target-unavailable', 'truncated', 'error']).optional() }).safeParse(captured);
+      const parsed = z.object({ mode: z.enum(['off', 'manual']).optional(), targetSessionId: text(512).optional(), sampledCursor: text(512).optional(), lastSampledAt: text(128).optional(), lastSampleResult: z.enum(['ok', 'target-unavailable', 'truncated', 'error']).optional(), expectedTargetSessionId: text(512).optional() }).safeParse(captured);
       if (!parsed.success) throw new JobRegistryError('Invalid detached job sampling update.', 'JobRegistryInvalid');
       const current = previous.job.sampling;
+      if (parsed.data.expectedTargetSessionId !== undefined && (current.targetSessionId ?? previous.job.provenance.sessionId) !== parsed.data.expectedTargetSessionId)
+        throw new JobRegistryError('Sampling target changed while metadata was pending.', 'JobRegistrySamplingTargetChanged');
       const targetChanged = parsed.data.targetSessionId !== undefined && parsed.data.targetSessionId !== current.targetSessionId;
       if (targetChanged && parsed.data.sampledCursor === undefined) throw new JobRegistryError('Sampling target switch requires its current reader cursor.', 'JobRegistryInvalid');
       const sampling = {
