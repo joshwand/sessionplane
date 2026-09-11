@@ -61,6 +61,7 @@ export interface JobOutputStoreOptions {
   /** Test seam immediately before readers.json is renamed. */
   faults?: {
     beforeReadersRename?: () => void | Promise<void>;
+    beforeStateWrite?: () => void | Promise<void>;
   };
   /** Limit this instance to one job.  A supervisor uses this so it never
    * discovers or compacts another job's store. */
@@ -703,6 +704,7 @@ export class JobOutputStore {
     await this.writeJson(this.readersPath(id), readers, true);
   }
   private async writeState(id: string, state: State) {
+    await this.options.faults?.beforeStateWrite?.();
     await this.writeJson(this.statePath(id), state, false);
   }
   private async readJson<T>(path: string, fallback: T, valid: (v: any) => v is T): Promise<T> {
