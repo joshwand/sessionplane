@@ -82,7 +82,14 @@ export class AdoptedJobs {
     let created: DetachedJob;
     try { created = await this.registry.create({ jobId: capture.jobId, kind: 'adopted-process', ownership: 'observed', label: request.label?.trim() || `Process ${request.pid}`, ...(inspected.executable ? { command: { executable: inspected.executable, args: [], display: inspected.executable } } : {}), ...(inspected.cwd ? { cwd: inspected.cwd } : {}), provenance: request.provenance, process: inspected.identity, state: 'running', adoption: { adoptedAt: this.now().toISOString(), suppliedPid: request.pid, verifiedProcStart: inspected.identity.procStart, userConfirmed: true } }); }
     catch (error) { await capture.rollbackProvablyNotStarted().catch(() => undefined); throw error; }
+    // A durable output cap is an owner effect.  Once it can exist, retain the
+    // grant on every later failure for startup reconciliation.
     capture.markEffectBoundary();
+    try { await this.output.maintainOwner(capture.jobId, capture.grant.bytes); }
+    catch (error) {
+      await this.registry.recordLifecycle(created.jobId, { state: 'unknown', stale: { since: this.now().toISOString(), reason: 'store-error' } }).catch(() => undefined);
+      throw error;
+    }
     source = { version: SOURCE_VERSION, ...(source?.log === undefined ? {} : { log: source.log }), owner: { identity: capture.identity, pid: inspected.identity.pid, procStart: inspected.identity.procStart } };
     if (source) try { await this.writeSource(created.jobId, source); }
     catch (error) {
@@ -131,7 +138,7 @@ export class AdoptedJobs {
       const source = await this.readSource(jobId); if (!source?.log) return;
       const { bytes, next } = await readTail(source.log, source.log.roots);
       if (bytes.length) await this.output.append(jobId, 'stdout', bytes, this.now().toISOString());
-      if (next.offset !== source.log.offset) await this.writeSource(jobId, { version: SOURCE_VERSION, log: next });
+      if (next.offset !== source.log.offset) await this.writeSource(jobId, { version: SOURCE_VERSION, ...(source.owner === undefined ? {} : { owner: source.owner }), log: next });
       const job = this.registry.get(jobId)!; const projection = await this.output.projection(jobId, job.provenance.sessionId);
       const output: OutputUpdate = { startCursor: projection.startCursor, endCursor: projection.endCursor, retainedBytes: projection.retainedBytes, unreadBytes: projection.unreadBytes, ...(projection.lastOutputAt ? { lastOutputAt: projection.lastOutputAt } : {}) };
       if (JSON.stringify(job.output) !== JSON.stringify(output)) this.emit(await this.registry.recordOutput(jobId, output));
@@ -144,7 +151,7 @@ export class AdoptedJobs {
   }
   private sourcePath(jobId: string) { return join(this.vsagentDir, 'jobs', jobId, 'observed-source.json'); }
   private async readSource(jobId: string): Promise<Source | undefined> {
-    const path = this.sourcePath(jobId); try { const stat = await lstat(path); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 8_192) throw new AdoptedJobError('Observed log source is unsafe.', 'OutputUnavailable'); let raw: unknown; try { raw = JSON.parse(await readFile(path, 'utf8')); } catch { throw new AdoptedJobError('Observed log source is invalid.', 'OutputUnavailable'); } const source = raw as Source; if (!source || typeof source !== 'object' || source.version !== SOURCE_VERSION || (source.log !== undefined && (!Array.isArray(source.log.roots) || !source.log.roots.every((root) => typeof root === 'string') || typeof source.log.path !== 'string' || !Number.isSafeInteger(source.log.dev) || !Number.isSafeInteger(source.log.ino) || !Number.isSafeInteger(source.log.offset) || source.log.offset < 0))) throw new AdoptedJobError('Observed log source is invalid.', 'OutputUnavailable'); return source; } catch (error: any) { if (error?.code === 'ENOENT') return undefined; throw error; }
+    const path = this.sourcePath(jobId); try { const stat = await lstat(path); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 8_192) throw new AdoptedJobError('Observed log source is unsafe.', 'OutputUnavailable'); let raw: unknown; try { raw = JSON.parse(await readFile(path, 'utf8')); } catch { throw new AdoptedJobError('Observed log source is invalid.', 'OutputUnavailable'); } const source = raw as Source; if (!source || typeof source !== 'object' || source.version !== SOURCE_VERSION || (source.owner !== undefined && (typeof source.owner.identity !== 'string' || !source.owner.identity.startsWith('observed:') || !Number.isInteger(source.owner.pid) || source.owner.pid < 1 || typeof source.owner.procStart !== 'string' || !source.owner.procStart)) || (source.log !== undefined && (!Array.isArray(source.log.roots) || !source.log.roots.every((root) => typeof root === 'string') || typeof source.log.path !== 'string' || !Number.isSafeInteger(source.log.dev) || !Number.isSafeInteger(source.log.ino) || !Number.isSafeInteger(source.log.offset) || source.log.offset < 0))) throw new AdoptedJobError('Observed log source is invalid.', 'OutputUnavailable'); return source; } catch (error: any) { if (error?.code === 'ENOENT') return undefined; throw error; }
   }
   private async writeSource(jobId: string, source: Source): Promise<void> { const path = this.sourcePath(jobId); await mkdir(dirname(path), { recursive: true, mode: 0o700 }); const dir = await lstat(dirname(path)); if (!dir.isDirectory() || dir.isSymbolicLink()) throw new AdoptedJobError('Observed source directory is unsafe.', 'OutputUnavailable'); await atomic(path, JSON.stringify(source)); }
   private emit(job: DetachedJob) { this.hooks.onUpdated?.(job); }
