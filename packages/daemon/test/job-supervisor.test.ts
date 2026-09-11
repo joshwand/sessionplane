@@ -171,7 +171,7 @@ describe('managed job supervisor (real subprocess)', () => {
     const descriptor = JSON.parse(await readFile(connection.descriptorPath, 'utf8'));
     const rejection = await new Promise<string>((done, fail) => {
       const socket = connect({ host: descriptor.host, port: descriptor.port }); let result = '';
-      socket.on('connect', () => socket.write(`${JSON.stringify({ token: 'x'.repeat(43), method: 'status' })}\n`));
+      socket.on('connect', () => socket.write(`${JSON.stringify({ token: 'x'.repeat(43), method: 'maintainOwner' })}\n`));
       socket.on('data', (chunk) => { result += chunk; }); socket.on('end', () => done(result)); socket.on('error', fail);
     });
     expect(JSON.parse(rejection)).toMatchObject({ ok: false, code: 'Unauthenticated' });
@@ -223,6 +223,11 @@ describe('managed job supervisor (real subprocess)', () => {
     const { connection } = await launch(['-e', 'process.stdout.write("final");']);
     await eventually(() => connection.status(), (status) => status.state === 'exited');
     await expect(connection.maintainOwner(0)).resolves.toMatchObject({ jobId: 'managed-job', capBytes: 0, retainedBytes: 0, drained: true });
+  });
+
+  it('refuses retirement while its child is active', async () => {
+    const { connection } = await launch(['-e', 'setInterval(() => {}, 1000)']);
+    await expect(connection.retireOwner()).rejects.toMatchObject({ code: 'Invalid' });
   });
 
   it('gracefully stops when possible, escalates when ignored, and repeated stop is idempotent', async () => {
