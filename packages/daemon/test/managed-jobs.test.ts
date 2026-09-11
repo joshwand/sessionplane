@@ -37,6 +37,26 @@ describe('managed job orchestration', () => {
     expect(registry.list().jobs).toEqual([]); expect(manager.supervisorOwnedOutput.size).toBe(0); expect(launch).not.toHaveBeenCalled();
     manager.dispose();
   });
+  it('reserves before launch, rolls back a pre-effect create refusal, and retains an ambiguous launch grant', async () => {
+    const { executable, registry, manager, launch } = await fixture();
+    const resources = (manager as any).hooks.resources as { reserveCapture: ReturnType<typeof vi.fn> };
+    const reservation = { jobId: 'reserved-order', ownerId: 'job:reserved-order', identity: 'managed:nonce-1234567890123456789012345678901234567890123', grant: { bytes: 8 * 1024 * 1024 }, effectBoundary: 'before-effect' as const, markEffectBoundary: vi.fn(), rollbackProvablyNotStarted: vi.fn(async () => {}) };
+    resources.reserveCapture.mockResolvedValueOnce(reservation);
+    await manager.spawn({ ...spawn(executable), jobId: 'reserved-order' });
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ jobId: 'reserved-order', supervisorNonce: reservation.identity.slice(8) }));
+    const denied = new ManagedJobs((manager as any).vsagentDir, registry, { ...(manager as any).hooks, resources: { reserveCapture: vi.fn(async () => reservation) } as any });
+    vi.spyOn(registry, 'create').mockRejectedValueOnce(new Error('disk'));
+    await expect(denied.spawn({ ...spawn(executable), jobId: 'denied' })).rejects.toThrow('disk');
+    expect(reservation.rollbackProvablyNotStarted).toHaveBeenCalled();
+    await manager.dispose(); await denied.dispose();
+  });
+
+  it('fails closed without resource admission', async () => {
+    const { executable, registry, manager } = await fixture();
+    const absent = new ManagedJobs((manager as any).vsagentDir, registry, { ...(manager as any).hooks, resources: undefined });
+    await expect(absent.spawn(spawn(executable))).rejects.toMatchObject({ code: 'Unavailable' });
+    await manager.dispose(); await absent.dispose();
+  });
 
   it('reserves supervisor output, records trusted status/projection, and never persists env values', async () => {
     const { executable, registry, manager, connection, launch } = await fixture();
