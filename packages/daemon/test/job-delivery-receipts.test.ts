@@ -253,4 +253,21 @@ describe('job delivery receipt coordinator', () => {
     await expect(receipts.acknowledgeExplicit({ jobId: 'job', sessionId: 'session', through: '5' })).rejects.toMatchObject({ code: 'OutputUnavailable' });
     await expect(receipts.deliver({ jobId: 'other', sessionId: 'session', build: () => ({ text: 'output', after: '0', through: '5', ack: false }) })).resolves.toBeDefined();
   });
+
+  it('defers retirement on unlink or directory-sync failure and retries without reopening delivery', async () => {
+    const f = fixture(); let failUnlink = true; const receipts = f.coordinator({ faults: { beforeRetireUnlink: () => { if (failUnlink) throw new Error('unlink'); } } });
+    await receipts.deliver(f.request); await expect(receipts.retireJob('job')).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    await expect(receipts.deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    failUnlink = false; await expect(receipts.retireJob('job')).resolves.toBeUndefined();
+    const second = fixture(); let failSync = true; const syncing = second.coordinator({ faults: { beforeRetireDirectorySync: () => { if (failSync) throw new Error('sync'); } } });
+    await syncing.deliver(second.request); await expect(syncing.retireJob('job')).rejects.toThrow('sync');
+    failSync = false; await expect(syncing.retireJob('job')).resolves.toBeUndefined();
+  });
+
+  it('preserves unknown corrupt receipts and defers deletion of the expired job receipt', async () => {
+    const f = fixture(); const receipts = f.coordinator(); await receipts.deliver(f.request); const directory = join(f.root, 'delivery-receipts'); writeFileSync(join(directory, `${'f'.repeat(64)}.json`), '{bad');
+    await expect(receipts.retireJob('job')).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    expect(readdirSync(directory).filter((entry) => entry.endsWith('.json'))).toHaveLength(2);
+    expect(receipts.diagnostics).toContain(`Preserved invalid receipt ${'f'.repeat(64)}.json.`);
+  });
 });

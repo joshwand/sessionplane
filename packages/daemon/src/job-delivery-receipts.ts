@@ -29,7 +29,7 @@ export interface DeliveryPorts {
   onResolved?(receipt: ResolvedDeliveryMetadata): Promise<void>;
   now?: () => Date;
 }
-export interface JobDeliveryReceiptOptions { faults?: { beforeSave?(phase: 'intent' | 'accepted' | 'resolved'): void | Promise<void> } }
+export interface JobDeliveryReceiptOptions { faults?: { beforeSave?(phase: 'intent' | 'accepted' | 'resolved'): void | Promise<void>; beforeRetireUnlink?(path: string): void | Promise<void>; beforeRetireDirectorySync?(): void | Promise<void> } }
 export type DeliverRequest = { jobId: string; sessionId: string; build(projection: OutputProjection): Promise<DeliveryBuild> | DeliveryBuild };
 export type ReconciledDelivery = { deliveryId: string; through: string; evidence?: NonNullable<ActiveReceipt['evidence']> };
 
@@ -115,16 +115,20 @@ export class JobDeliveryReceipts {
   dispose(): void { this.disposed = true; for (const prepared of this.prepared) prepared.dispose(); this.prepared.clear(); }
 
   async reconcile(jobId: string, sessionId: string): Promise<void> { this.assertOpen(jobId); await this.serial(jobId, sessionId, async () => { this.assertOpen(jobId); const state = await this.load(jobId, sessionId); try { await this.reconcileState(state); } catch (error) { throw this.outputFailure(error); } await this.publishResolved(state); }); }
-  /** Permanently fences one expired job in this coordinator, waits its work, then removes only validated matching receipts. */
-  async retireJob(jobId: string): Promise<void> {
+  /** Permanently fences one expired job and waits all prepared/dispatch work. */
+  async quiesceJob(jobId: string): Promise<void> {
     this.retiringJobs.add(jobId);
     await Promise.all([...this.locks.entries()].filter(([key]) => key.startsWith(`${jobId}\0`)).map(([, pending]) => pending));
-    const directory = join(this.root, 'delivery-receipts'); let dir: Awaited<ReturnType<typeof opendir>> | undefined; let removed = false;
+  }
+  /** Removes only fully validated receipts after `quiesceJob` has fenced this job. */
+  async retireJob(jobId: string): Promise<void> {
+    await this.quiesceJob(jobId);
+    const directory = join(this.root, 'delivery-receipts'); let dir: Awaited<ReturnType<typeof opendir>> | undefined; let directoryPresent = true; let removed = false;
     try { const info = await lstat(directory); if (!info.isDirectory() || info.isSymbolicLink()) throw new JobDeliveryReceiptError('Delivery receipt directory is invalid.', 'OutputUnavailable'); dir = await opendir(directory); let seen = 0;
-      for await (const entry of dir) { if (++seen > MAX_RECEIPTS * 2) throw new JobDeliveryReceiptError('Delivery receipt inventory exceeds its bound.', 'OutputUnavailable'); if (await this.isCrashTemp(directory, entry)) continue; if (!entry.isFile() || entry.isSymbolicLink() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) { this.note(`Preserved unsafe receipt entry ${entry.name}.`); continue; } try { const path = join(directory, entry.name); const state = await this.readReceipt(path); if (entry.name !== `${hash(`${state.jobId}\0${state.sessionId}`)}.json`) throw new Error('identity'); if (state.jobId === jobId) { await unlink(path); removed = true; } } catch { this.note(`Preserved invalid receipt ${entry.name}.`); } }
-    } catch (error: any) { if (error?.code !== 'ENOENT') throw error instanceof JobDeliveryReceiptError ? error : new JobDeliveryReceiptError('Delivery receipt retirement is unavailable.', 'OutputUnavailable'); }
+      for await (const entry of dir) { if (++seen > MAX_RECEIPTS * 2) throw new JobDeliveryReceiptError('Delivery receipt inventory exceeds its bound.', 'OutputUnavailable'); if (await this.isCrashTemp(directory, entry)) continue; if (!entry.isFile() || entry.isSymbolicLink() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) { this.note(`Preserved unsafe receipt entry ${entry.name}.`); throw new JobDeliveryReceiptError('Receipt ownership cannot be established.', 'OutputUnavailable'); } const path = join(directory, entry.name); let state: ReceiptState; try { state = await this.readReceipt(path); } catch { this.note(`Preserved invalid receipt ${entry.name}.`); throw new JobDeliveryReceiptError('Receipt ownership cannot be established.', 'OutputUnavailable'); } if (entry.name !== `${hash(`${state.jobId}\0${state.sessionId}`)}.json`) { this.note(`Preserved foreign receipt ${entry.name}.`); continue; } if (state.jobId === jobId) { await this.options.faults?.beforeRetireUnlink?.(path); await unlink(path); removed = true; } }
+    } catch (error: any) { if (error?.code === 'ENOENT') directoryPresent = false; else { const detail = error instanceof Error ? error.message : String(error); this.note(`Receipt retirement failed: ${detail}`); throw error instanceof JobDeliveryReceiptError ? error : new JobDeliveryReceiptError(`Delivery receipt retirement is unavailable: ${detail}`, 'OutputUnavailable'); } }
     finally { await dir?.close().catch(() => undefined); }
-    if (removed) { const handle = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); try { await handle.sync(); } finally { await handle.close(); } }
+    if (directoryPresent) { await this.options.faults?.beforeRetireDirectorySync?.(); const handle = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); try { await handle.sync(); } finally { await handle.close(); } }
   }
   /** Bounded durable inventory for startup reconciliation; it never dispatches. */
   async recoverable(): Promise<Array<{ jobId: string; sessionId: string }>> {
