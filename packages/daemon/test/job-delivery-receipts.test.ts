@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,7 @@ function fixture() {
     acknowledge: async ({ through, expectedPrevious }) => { acks++; if (expectedPrevious !== undefined && Number(expectedPrevious) !== cursor) throw new Error('CAS'); cursor = Number(through); },
     prepare: (...args) => prepare(...args), compare: (_job, a, b) => Number(a) - Number(b), now: () => new Date('2026-01-01T00:00:00.000Z'),
   };
-  const coordinator = () => new JobDeliveryReceipts(root, ports);
+  const coordinator = (options?: ConstructorParameters<typeof JobDeliveryReceipts>[2]) => new JobDeliveryReceipts(root, ports, options);
   const request = { jobId: 'job', sessionId: 'session', build: () => ({ text: 'output', after: '0', through: '5', ack: true }) };
   return { root, ports, coordinator, request, setPrepare: (value: typeof prepare) => { prepare = value; }, counts: () => ({ dispatches, acks, cursor }) };
 }
@@ -79,5 +79,25 @@ describe('job delivery receipt coordinator', () => {
     await vi.waitFor(() => expect(release).toBeTypeOf('function'));
     await expect(coordinator.deliver(f.request)).rejects.toMatchObject({ code: 'Conflict' });
     release(); await first;
+  });
+
+  it('recovers an intent whose explicit acknowledgement committed before receipt resolution persisted', async () => {
+    const f = fixture(); let fail = true;
+    const coordinator = f.coordinator({ faults: { beforeSave: (phase) => { if (phase === 'resolved' && fail) throw new Error('disk'); } } });
+    f.setPrepare(async (_job, _session, text) => ({ deliveryId: 'uncertain', text, dispatch: async () => { throw { dispatched: true }; }, dispose() {} }));
+    await expect(coordinator.deliver(f.request)).rejects.toMatchObject({ code: 'Conflict' });
+    await expect(coordinator.acknowledgeExplicit({ jobId: 'job', sessionId: 'session', through: '5', expectedPrevious: '0' })).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    fail = false;
+    await expect(f.coordinator().reconcile('job', 'session')).resolves.toBeUndefined();
+  });
+
+  it('fails closed for corrupt, newer, and oversized receipt files', async () => {
+    const f = fixture();
+    const file = () => join(f.root, 'delivery-receipts', readdirSync(join(f.root, 'delivery-receipts'))[0]!);
+    await f.coordinator().deliver(f.request);
+    writeFileSync(file(), '{bad');
+    await expect(f.coordinator().reconcile('job', 'session')).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    writeFileSync(file(), JSON.stringify({ version: 2 }));
+    await expect(f.coordinator().reconcile('job', 'session')).rejects.toMatchObject({ code: 'OutputUnavailable' });
   });
 });

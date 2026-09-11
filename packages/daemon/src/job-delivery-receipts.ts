@@ -7,7 +7,7 @@ import type { JobMessageReceipt } from './job-session-delivery.js';
 export type PreparedSend = { deliveryId: string; text: string; dispatch(): Promise<JobMessageReceipt>; dispose(): void };
 export type DeliveryBuild = { text: string; after: string; through: string; ack: boolean };
 export type ActiveReceipt = { deliveryId: string; createdAt: string; previousReader: string; after: string; through: string; ack: boolean; payloadHash: string; phase: 'intent' | 'accepted'; evidence?: Pick<JobMessageReceipt, 'itemId' | 'observedAt' | 'provider'> };
-type ReceiptState = { version: 1; jobId: string; sessionId: string; revision: number; active?: ActiveReceipt; lastResolved?: { deliveryId: string; through: string; resolvedAt: string; outcome: 'acknowledged' | 'accepted-without-ack' | 'superseded-by-explicit-ack' | 'not-dispatched' } };
+type ReceiptState = { version: 1; jobId: string; sessionId: string; revision: number; active?: ActiveReceipt; lastResolved?: { deliveryId: string; through: string; resolvedAt: string; outcome: 'acknowledged' | 'accepted-without-ack' | 'superseded-by-explicit-ack' | 'not-dispatched'; metadataPending?: true } };
 const MAX_RECEIPT_BYTES = 64 * 1024;
 
 export class JobDeliveryReceiptError extends Error {
@@ -23,6 +23,7 @@ export interface DeliveryPorts {
   onResolved?(receipt: NonNullable<ReceiptState['lastResolved']>): Promise<void>;
   now?: () => Date;
 }
+export interface JobDeliveryReceiptOptions { faults?: { beforeSave?(phase: 'intent' | 'accepted' | 'resolved'): void | Promise<void> } }
 export type DeliverRequest = { jobId: string; sessionId: string; build(projection: OutputProjection): Promise<DeliveryBuild> | DeliveryBuild };
 export type ReconciledDelivery = { deliveryId: string; through: string; evidence: NonNullable<ActiveReceipt['evidence']> };
 
@@ -30,7 +31,7 @@ export type ReconciledDelivery = { deliveryId: string; through: string; evidence
 export class JobDeliveryReceipts {
   private readonly locks = new Map<string, Promise<void>>();
   private readonly admissions = new Set<string>();
-  constructor(private readonly root: string, private readonly ports: DeliveryPorts) {}
+  constructor(private readonly root: string, private readonly ports: DeliveryPorts, private readonly options: JobDeliveryReceiptOptions = {}) {}
 
   async deliver(request: DeliverRequest): Promise<JobMessageReceipt | ReconciledDelivery> {
     const key = `${request.jobId}\0${request.sessionId}`;
@@ -82,7 +83,7 @@ export class JobDeliveryReceipts {
       if (state.active === undefined) return;
       const projection = await this.ports.projection(request.jobId, request.sessionId);
       if (this.compare(request.jobId, projection.readerCursor, state.active.through) >= 0) {
-        state.lastResolved = { deliveryId: state.active.deliveryId, through: state.active.through, resolvedAt: this.now(), outcome: 'superseded-by-explicit-ack' };
+        state.lastResolved = { deliveryId: state.active.deliveryId, through: state.active.through, resolvedAt: this.now(), outcome: 'superseded-by-explicit-ack', metadataPending: true };
         delete state.active; await this.save(state); await this.publishResolved(state);
       }
     });
@@ -90,21 +91,28 @@ export class JobDeliveryReceipts {
 
   private async reconcileState(state: ReceiptState): Promise<void> {
     const active = state.active; if (active === undefined) return;
-    if (active.phase === 'intent') throw new JobDeliveryReceiptError('A job message may have been delivered; it will not be resent.', 'Conflict');
-    if (!active.ack) { state.lastResolved = { deliveryId: active.deliveryId, through: active.through, resolvedAt: this.now(), outcome: 'accepted-without-ack' }; delete state.active; await this.save(state); return; }
+    if (active.phase === 'intent') {
+      const projection = await this.ports.projection(state.jobId, state.sessionId);
+      if (this.compare(state.jobId, projection.readerCursor, active.through) >= 0) {
+        state.lastResolved = { deliveryId: active.deliveryId, through: active.through, resolvedAt: this.now(), outcome: 'superseded-by-explicit-ack', metadataPending: true };
+        delete state.active; await this.save(state); return;
+      }
+      throw new JobDeliveryReceiptError('A job message may have been delivered; it will not be resent.', 'Conflict');
+    }
+    if (!active.ack) { state.lastResolved = { deliveryId: active.deliveryId, through: active.through, resolvedAt: this.now(), outcome: 'accepted-without-ack', metadataPending: true }; delete state.active; await this.save(state); return; }
     const projection = await this.ports.projection(state.jobId, state.sessionId);
     const currentVsThrough = this.compare(state.jobId, projection.readerCursor, active.through);
     if (currentVsThrough < 0) {
       if (this.compare(state.jobId, projection.readerCursor, active.previousReader) < 0) throw new JobDeliveryReceiptError('Reader cursor generation changed.', 'Conflict');
       await this.ports.acknowledge({ jobId: state.jobId, sessionId: state.sessionId, through: active.through, expectedPrevious: projection.readerCursor });
     }
-    state.lastResolved = { deliveryId: active.deliveryId, through: active.through, resolvedAt: this.now(), outcome: 'acknowledged' };
+    state.lastResolved = { deliveryId: active.deliveryId, through: active.through, resolvedAt: this.now(), outcome: 'acknowledged', metadataPending: true };
     delete state.active; await this.save(state);
   }
   private async publishResolved(state: ReceiptState): Promise<void> {
-    if (state.lastResolved === undefined || this.ports.onResolved === undefined) return;
-    try { await this.ports.onResolved(state.lastResolved); }
-    catch { throw new JobDeliveryReceiptError('Delivery metadata could not be recorded.', 'OutputUnavailable'); }
+    if (state.lastResolved === undefined || state.lastResolved.metadataPending !== true || this.ports.onResolved === undefined) return;
+    try { await this.ports.onResolved(state.lastResolved); delete state.lastResolved.metadataPending; await this.save(state); }
+    catch { /* receipt remains durable and pending; metadata cannot invalidate delivery */ }
   }
   private outputFailure(error: unknown): JobDeliveryReceiptError { return error instanceof JobDeliveryReceiptError ? error : new JobDeliveryReceiptError('Output acknowledgement is unavailable.', 'OutputUnavailable'); }
 
@@ -119,9 +127,8 @@ export class JobDeliveryReceipts {
     catch (error: any) { if (error?.code === 'ENOENT') return { version: 1, jobId, sessionId, revision: 0 }; if (error instanceof JobDeliveryReceiptError) throw error; throw new JobDeliveryReceiptError('Delivery receipt is unavailable or corrupt.', 'OutputUnavailable'); }
   }
   private async save(state: ReceiptState): Promise<void> {
-    state.revision++; const path = this.path(state.jobId, state.sessionId); await mkdir(dirname(path), { recursive: true });
-    const temp = `${path}.${randomUUID()}.tmp`; let file;
-    try { file = await open(temp, 'w', 0o600); await file.writeFile(JSON.stringify(state)); await file.sync(); await file.close(); await rename(temp, path); const dir = await open(dirname(path), 'r'); await dir.sync(); await dir.close(); }
+    const path = this.path(state.jobId, state.sessionId); const temp = `${path}.${randomUUID()}.tmp`; let file;
+    try { await this.options.faults?.beforeSave?.(state.active?.phase ?? 'resolved'); state.revision++; await mkdir(dirname(path), { recursive: true }); file = await open(temp, 'w', 0o600); await file.writeFile(JSON.stringify(state)); await file.sync(); await file.close(); await rename(temp, path); const dir = await open(dirname(path), 'r'); await dir.sync(); await dir.close(); }
     catch { await file?.close().catch(() => undefined); await unlink(temp).catch(() => undefined); throw new JobDeliveryReceiptError('Delivery receipt could not be persisted.', 'OutputUnavailable'); }
   }
   private validate(value: unknown, jobId: string, sessionId: string): ReceiptState {
