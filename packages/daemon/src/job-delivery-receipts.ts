@@ -25,7 +25,7 @@ export interface DeliveryPorts {
 }
 export interface JobDeliveryReceiptOptions { faults?: { beforeSave?(phase: 'intent' | 'accepted' | 'resolved'): void | Promise<void> } }
 export type DeliverRequest = { jobId: string; sessionId: string; build(projection: OutputProjection): Promise<DeliveryBuild> | DeliveryBuild };
-export type ReconciledDelivery = { deliveryId: string; through: string; evidence: NonNullable<ActiveReceipt['evidence']> };
+export type ReconciledDelivery = { deliveryId: string; through: string; evidence?: NonNullable<ActiveReceipt['evidence']> };
 
 /** Durable fence around a provider effect and supervisor-owned reader watermark. */
 export class JobDeliveryReceipts {
@@ -40,7 +40,11 @@ export class JobDeliveryReceipts {
     try { return await this.serial(request.jobId, request.sessionId, async () => {
       const state = await this.load(request.jobId, request.sessionId);
       await this.publishResolved(state);
-      if (state.active?.phase === 'intent') throw new JobDeliveryReceiptError('A job message may have been delivered; it will not be resent.', 'Conflict');
+      if (state.active?.phase === 'intent') {
+        const intent = state.active; await this.reconcileState(state);
+        if (state.active === undefined) return { deliveryId: intent.deliveryId, through: intent.through };
+        throw new JobDeliveryReceiptError('A job message may have been delivered; it will not be resent.', 'Conflict');
+      }
       if (state.active?.phase === 'accepted') {
         const accepted = state.active;
         try { await this.reconcileState(state); } catch (error) { throw this.outputFailure(error); }
@@ -93,7 +97,7 @@ export class JobDeliveryReceipts {
     const active = state.active; if (active === undefined) return;
     if (active.phase === 'intent') {
       const projection = await this.ports.projection(state.jobId, state.sessionId);
-      if (this.compare(state.jobId, projection.readerCursor, active.through) >= 0) {
+      if (this.compare(state.jobId, projection.readerCursor, active.through) >= 0 && this.compare(state.jobId, projection.readerCursor, active.previousReader) > 0) {
         state.lastResolved = { deliveryId: active.deliveryId, through: active.through, resolvedAt: this.now(), outcome: 'superseded-by-explicit-ack', metadataPending: true };
         delete state.active; await this.save(state); return;
       }
@@ -140,10 +144,10 @@ export class JobDeliveryReceipts {
       const a = s.active;
       if (!a || typeof a !== 'object' || !text(a.deliveryId, 128) || !text(a.createdAt, 64) || !text(a.previousReader) || !text(a.after) || !text(a.through) || typeof a.ack !== 'boolean' || !/^[a-f0-9]{64}$/.test(a.payloadHash) || (a.phase !== 'intent' && a.phase !== 'accepted') || (a.phase === 'accepted' && (!a.evidence || !text(a.evidence.itemId, 512) || !text(a.evidence.observedAt, 64) || (a.evidence.provider !== 'claude' && a.evidence.provider !== 'codex')))) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
     }
-    if (s.lastResolved !== undefined && (!s.lastResolved || !text(s.lastResolved.deliveryId, 128) || !text(s.lastResolved.through) || !text(s.lastResolved.resolvedAt, 64) || !outcome(s.lastResolved.outcome))) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
+    if (s.lastResolved !== undefined && (!s.lastResolved || !text(s.lastResolved.deliveryId, 128) || !text(s.lastResolved.through) || !text(s.lastResolved.resolvedAt, 64) || !outcome(s.lastResolved.outcome) || (s.lastResolved.metadataPending !== undefined && s.lastResolved.metadataPending !== true))) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
     return s;
   }
-  private validateBuild(value: DeliveryBuild, projection: OutputProjection): void { this.validateText(value?.text); if (!value || typeof value.after !== 'string' || !value.after || typeof value.through !== 'string' || !value.through || typeof value.ack !== 'boolean' || this.compare(projection.jobId, value.after, value.through) > 0 || this.compare(projection.jobId, projection.startCursor, value.after) > 0 || this.compare(projection.jobId, value.through, projection.endCursor) > 0) throw new JobDeliveryReceiptError('Delivery payload is invalid.', 'OutputUnavailable'); }
+  private validateBuild(value: DeliveryBuild, projection: OutputProjection): void { this.validateText(value?.text); if (!value || typeof value.after !== 'string' || !value.after || typeof value.through !== 'string' || !value.through || typeof value.ack !== 'boolean' || this.compare(projection.jobId, value.after, value.through) > 0 || this.compare(projection.jobId, value.through, projection.endCursor) > 0) throw new JobDeliveryReceiptError('Delivery payload is invalid.', 'OutputUnavailable'); }
   private validateText(text: unknown): asserts text is string { if (typeof text !== 'string' || !text || Buffer.byteLength(text) > 32 * 1024 || text.split('\n').length > 400) throw new JobDeliveryReceiptError('Delivery payload is invalid.', 'OutputUnavailable'); }
   private compare(jobId: string, a: string, b: string): number { try { const result = this.ports.compare(jobId, a, b); if (!Number.isFinite(result)) throw new Error(); return Math.sign(result); } catch { throw new JobDeliveryReceiptError('Reader cursor is invalid.', 'Conflict'); } }
   private path(jobId: string, sessionId: string): string { return join(this.root, 'delivery-receipts', `${hash(`${jobId}\0${sessionId}`)}.json`); }

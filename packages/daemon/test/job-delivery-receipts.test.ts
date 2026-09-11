@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -98,6 +98,39 @@ describe('job delivery receipt coordinator', () => {
     writeFileSync(file(), '{bad');
     await expect(f.coordinator().reconcile('job', 'session')).rejects.toMatchObject({ code: 'OutputUnavailable' });
     writeFileSync(file(), JSON.stringify({ version: 2 }));
+    await expect(f.coordinator().reconcile('job', 'session')).rejects.toMatchObject({ code: 'OutputUnavailable' });
+  });
+
+  it('does not dispatch oversized prepared text and disposes a prepared lease when intent persistence fails', async () => {
+    const f = fixture(); let disposed = 0;
+    f.setPrepare(async (_job, _session, _text) => ({ deliveryId: 'large', text: 'x'.repeat(32 * 1024 + 1), dispatch: async () => { throw new Error('must not send'); }, dispose: () => { disposed++; } }));
+    await expect(f.coordinator().deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    expect(disposed).toBe(1);
+    f.setPrepare(async (_job, session, text) => ({ deliveryId: 'small', text, dispatch: async () => ({ deliveryId: 'small', sessionId: session, provider: 'claude', itemId: 'i', text, observedAt: '2026-01-01T00:00:00.000Z' }), dispose: () => { disposed++; } }));
+    await expect(f.coordinator({ faults: { beforeSave: (phase) => { if (phase === 'intent') throw new Error('disk'); } } }).deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    expect(disposed).toBe(2);
+  });
+
+  it('recovers an accepted receipt after the supervisor commits an acknowledgement but loses its response', async () => {
+    const f = fixture(); const acknowledge = f.ports.acknowledge; let lost = true;
+    f.ports.acknowledge = async (request) => { await acknowledge(request); if (lost) throw new Error('response lost'); };
+    await expect(f.coordinator().deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    lost = false;
+    await expect(f.coordinator().deliver(f.request)).resolves.toMatchObject({ through: '5' });
+    expect(f.counts()).toMatchObject({ dispatches: 1, cursor: 5 });
+  });
+
+  it('validates stored accepted evidence before explicit acknowledgement and rejects symlink state', async () => {
+    const f = fixture(); let ackCalls = 0; const acknowledge = f.ports.acknowledge;
+    f.ports.acknowledge = async (request) => { ackCalls++; await acknowledge(request); };
+    let fail = true;
+    await expect(f.coordinator({ faults: { beforeSave: (phase) => { if (phase === 'resolved' && fail) throw new Error('disk'); } } }).deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    const file = join(f.root, 'delivery-receipts', readdirSync(join(f.root, 'delivery-receipts'))[0]!);
+    const state = JSON.parse(readFileSync(file, 'utf8')); state.active.evidence = {};
+    writeFileSync(file, JSON.stringify(state));
+    await expect(f.coordinator().acknowledgeExplicit({ jobId: 'job', sessionId: 'session', through: '5' })).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    expect(ackCalls).toBe(1);
+    rmSync(file); symlinkSync('/dev/null', file);
     await expect(f.coordinator().reconcile('job', 'session')).rejects.toMatchObject({ code: 'OutputUnavailable' });
   });
 });
