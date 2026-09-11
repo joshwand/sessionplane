@@ -92,6 +92,8 @@ export class JobDeliveryReceipts {
       const result: Array<{ jobId: string; sessionId: string }> = []; let seen = 0;
       for (let entry = await dir.read(); entry !== null; entry = await dir.read()) {
         if (++seen > MAX_RECEIPTS) throw new JobDeliveryReceiptError('Delivery receipt inventory exceeds its bound.', 'OutputUnavailable');
+        // Atomic-write debris has never become a receipt and is safe to ignore.
+        if (/^[a-f0-9]{64}\.json\.[0-9a-f-]{36}\.tmp$/.test(entry.name)) continue;
         if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) throw new JobDeliveryReceiptError('Delivery receipt inventory is invalid.', 'OutputUnavailable');
         const path = join(directory, entry.name); const fileInfo = await lstat(path);
         if (!fileInfo.isFile() || fileInfo.isSymbolicLink() || fileInfo.size > MAX_RECEIPT_BYTES) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
@@ -100,6 +102,7 @@ export class JobDeliveryReceipts {
         const value: unknown = JSON.parse(raw); const identity = value as { jobId?: unknown; sessionId?: unknown };
         if (typeof identity?.jobId !== 'string' || typeof identity.sessionId !== 'string') throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
         const state = this.validate(value, identity.jobId, identity.sessionId);
+        if (entry.name !== `${hash(`${state.jobId}\0${state.sessionId}`)}.json`) throw new JobDeliveryReceiptError('Delivery receipt identity is invalid.', 'OutputUnavailable');
         if (state.active?.phase === 'accepted' || state.lastResolved?.metadataPending === true) result.push({ jobId: state.jobId, sessionId: state.sessionId });
       }
       return result;

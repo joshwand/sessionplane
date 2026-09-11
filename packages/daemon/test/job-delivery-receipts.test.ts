@@ -42,6 +42,10 @@ describe('job delivery receipt coordinator', () => {
     await f.coordinator().deliver(f.request);
     await expect(f.coordinator().recoverable()).resolves.toEqual([{ jobId: 'job', sessionId: 'session' }]);
     const directory = join(f.root, 'delivery-receipts');
+    const valid = readdirSync(directory).find((entry) => entry.endsWith('.json'))!;
+    writeFileSync(join(directory, `${'a'.repeat(64)}.json`), readFileSync(join(directory, valid)));
+    await expect(f.coordinator().recoverable()).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    rmSync(join(directory, `${'a'.repeat(64)}.json`));
     writeFileSync(join(directory, 'not-a-receipt'), 'x');
     await expect(f.coordinator().recoverable()).rejects.toMatchObject({ code: 'OutputUnavailable' });
   });

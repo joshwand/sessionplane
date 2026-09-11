@@ -1123,6 +1123,7 @@ export class DaemonServer {
     await registry.recordSampling(receipt.jobId, {
       sampledCursor: projection.readerCursor,
       lastSampledAt: receipt.resolvedAt, lastSampleResult: 'ok',
+      expectedTargetSessionId: receipt.sessionId,
     });
     this.scheduleJobUpdated(receipt.jobId);
   }
