@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:46'
-updated_date: '2026-09-11 00:50'
+updated_date: '2026-09-11 01:01'
 labels:
   - m3
   - detached
@@ -25,6 +25,12 @@ Supply a deterministic executable Codex app-server fixture with isolated persist
 - [ ] #1 Executable JSONL fixture supports daemon discovery, session creation/resume, authoritative user messages and controlled turn completion across restart.
 - [ ] #2 Focused fixture verification runs with isolated storage and no real provider fallback.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] Implementation /root/acceptance_provider checkpoints ea9ac78,c1e2cb4,f6c9bc5 provide isolated executable fixture and fresh shared state across catalog/feed/runner processes. Root workspace build and focused2 tests passed. Independent /root/adopt_rpc review requires turn-bound completion signals and condition-based waits; fixes underway before integration.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
