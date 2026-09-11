@@ -24,6 +24,7 @@ export interface DeliveryPorts {
   now?: () => Date;
 }
 export type DeliverRequest = { jobId: string; sessionId: string; build(projection: OutputProjection): Promise<DeliveryBuild> | DeliveryBuild };
+export type ReconciledDelivery = { deliveryId: string; through: string; evidence: NonNullable<ActiveReceipt['evidence']> };
 
 /** Durable fence around a provider effect and supervisor-owned reader watermark. */
 export class JobDeliveryReceipts {
@@ -31,7 +32,7 @@ export class JobDeliveryReceipts {
   private readonly admissions = new Set<string>();
   constructor(private readonly root: string, private readonly ports: DeliveryPorts) {}
 
-  async deliver(request: DeliverRequest): Promise<JobMessageReceipt> {
+  async deliver(request: DeliverRequest): Promise<JobMessageReceipt | ReconciledDelivery> {
     const key = `${request.jobId}\0${request.sessionId}`;
     if (this.admissions.has(key)) throw new JobDeliveryReceiptError('Concurrent delivery admission conflicted.', 'Conflict');
     this.admissions.add(key);
@@ -39,7 +40,12 @@ export class JobDeliveryReceipts {
       const state = await this.load(request.jobId, request.sessionId);
       await this.publishResolved(state);
       if (state.active?.phase === 'intent') throw new JobDeliveryReceiptError('A job message may have been delivered; it will not be resent.', 'Conflict');
-      if (state.active?.phase === 'accepted') { try { await this.reconcileState(state); } catch (error) { throw this.outputFailure(error); } }
+      if (state.active?.phase === 'accepted') {
+        const accepted = state.active;
+        try { await this.reconcileState(state); } catch (error) { throw this.outputFailure(error); }
+        await this.publishResolved(state);
+        return { deliveryId: accepted.deliveryId, through: accepted.through, evidence: accepted.evidence! };
+      }
       if (state.active !== undefined) throw new JobDeliveryReceiptError('A prior accepted message still needs acknowledgement.', 'OutputUnavailable');
       const projection = await this.ports.projection(request.jobId, request.sessionId);
       const built = await request.build(projection);

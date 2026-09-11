@@ -50,7 +50,7 @@ describe('job delivery receipt coordinator', () => {
     await expect(f.coordinator().deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
     expect(f.counts().dispatches).toBe(1);
     fail = false;
-    await f.coordinator().reconcile('job', 'session');
+    await expect(f.coordinator().deliver(f.request)).resolves.toMatchObject({ deliveryId: 'd-0', through: '5' });
     expect(f.counts()).toMatchObject({ dispatches: 1, cursor: 5 });
   });
 
