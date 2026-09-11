@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:20'
-updated_date: '2026-09-11 01:05'
+updated_date: '2026-09-11 06:38'
 labels:
   - m3
   - detached
@@ -29,6 +29,12 @@ Complete TASK-17.2.15 by wiring manual/off sampling state, jobs.sample and jobs.
 - [ ] #1 RPC tests prove visible accepted sends, cursor advancement only after success, concurrent-request safety and restart reconciliation.
 - [ ] #2 Missing/unattached/busy targets are never silently resumed or queued; periodic mode is rejected and failures preserve unread output.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root starting isolated manual RPC integration from verified formatter, message bridge, receipts and registry sampling in /private/tmp/vsagent-job-manual-rpc.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

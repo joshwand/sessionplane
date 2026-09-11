@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.16.5.2
 title: Wire shared capacity grants into managed and adopted capture
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-11 01:18'
-updated_date: '2026-09-11 01:18'
+updated_date: '2026-09-11 06:40'
 labels:
   - m3
   - detached
@@ -33,5 +34,10 @@ Integrate the resource service and owner maintenance with server, managed launch
 created: 2026-09-11 01:18
 ---
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Capture wiring planned after coordinator and maintenance primitives; not implemented.
+---
+
+created: 2026-09-11 06:40
+---
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Starting isolated manager capture admission wiring; server wiring sequenced after manual RPC and authenticated owner maintenance.
 ---
 <!-- COMMENTS:END -->
