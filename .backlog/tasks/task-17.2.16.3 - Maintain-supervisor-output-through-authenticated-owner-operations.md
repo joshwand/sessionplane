@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.16.3
 title: Maintain supervisor output through authenticated owner operations
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-11 00:51'
-updated_date: '2026-09-11 00:52'
+updated_date: '2026-09-11 01:16'
 labels:
   - m3
   - detached
@@ -32,5 +33,10 @@ Add authenticated owner-only maintenance, durable output cap lowering and draine
 created: 2026-09-11 00:52
 ---
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; read-only audit /root/delivery_audit, planning /root. Bounded fix for verified approved-scope resource gap; implementation not started. Plan: /private/tmp/vsagent-job-resource-gaps.md.
+---
+
+created: 2026-09-11 01:16
+---
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Starting authenticated output-owner maintenance/cap/retirement primitive in isolated worktree, after tail helper integration.
 ---
 <!-- COMMENTS:END -->
