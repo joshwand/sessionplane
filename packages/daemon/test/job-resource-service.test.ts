@@ -19,7 +19,7 @@ function fixture(inventory: ResourceInventory) {
     reconcileLegacy: async (request: { ownerId: string; identity: string; bytes: number }) => ledger.reserve(request),
     release: async ({ grant }: { grant: OutputGrant }) => { const current = grants.get(grant.ownerId); if (!current || current.token !== grant.token || current.generation !== grant.generation) throw new Error('foreign'); grants.delete(grant.ownerId); },
   };
-  const ports: JobResourcePorts = { ledger, inventory: async () => inventory, maintain: async ({ owner, capBytes }) => { maintained.push({ owner: owner.jobId, cap: capBytes }); return { durableCapBytes: capBytes, retainedBytes: Math.min(owner.retainedBytes, capBytes) }; }, newId: () => `job-${++nonce}`, newNonce: () => `nonce-${++nonce}` };
+  const ports: JobResourcePorts = { ledger, inventory: async () => inventory, maintain: async ({ owner, capBytes }) => { maintained.push({ owner: owner.jobId, cap: capBytes }); return { durableCapBytes: capBytes, retainedBytes: Math.min(owner.retainedBytes, capBytes) }; }, newId: () => `job-${++nonce}`, newNonce: () => `nonce-${String(++nonce).padStart(40, '0')}` };
   return { ports, grants, maintained };
 }
 const legacy = (jobId: string, identity = `managed:${jobId}`) => ({ jobId, kind: 'managed' as const, identity, retainedBytes: 0, durableCapBytes: MAX_OWNER_OUTPUT_GRANT_BYTES, verified: true, reachable: true });
@@ -84,7 +84,7 @@ describe('job resource service', () => {
   it('preallocates bounded stable capture identity before reserve and retains ambiguous effects', async () => {
     const f = fixture({ complete: true, ledgerPresent: true, owners: [] }); const service = new JobResourceService(root(), f.ports); await service.initialize();
     const reservation = await service.reserveCapture({ kind: 'managed', logs: true, jobId: 'known-job' });
-    expect(reservation).toMatchObject({ jobId: 'known-job', ownerId: ownerIdFor('known-job'), identity: 'managed:nonce-1', grant: { bytes: MAX_OWNER_OUTPUT_GRANT_BYTES }, effectBoundary: 'before-effect' });
+    expect(reservation).toMatchObject({ jobId: 'known-job', ownerId: ownerIdFor('known-job'), identity: expect.stringMatching(/^managed:nonce-[A-Za-z0-9_-]{40,}$/), grant: { bytes: MAX_OWNER_OUTPUT_GRANT_BYTES }, effectBoundary: 'before-effect' });
     reservation.markEffectBoundary();
     await expect(reservation.rollbackProvablyNotStarted()).rejects.toMatchObject({ code: 'Conflict' });
     expect(await f.ports.ledger.get(reservation.ownerId)).toEqual(reservation.grant);
@@ -120,6 +120,6 @@ describe('job resource service', () => {
     f.ports.ledger.release = async () => { throw new Error('release uncertain'); };
     const service = new JobResourceService(root(), f.ports); await service.initialize();
     await expect(service.reserveCapture({ kind: 'observed', logs: true, jobId: 'uncertain' })).rejects.toThrow('after rename');
-    expect(await f.ports.ledger.get(ownerIdFor('uncertain'))).toMatchObject({ identity: 'observed:nonce-1' });
+    expect(await f.ports.ledger.get(ownerIdFor('uncertain'))).toMatchObject({ identity: expect.stringMatching(/^observed:nonce-[A-Za-z0-9_-]{40,}$/) });
   });
 });
