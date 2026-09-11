@@ -21,6 +21,7 @@ export interface SupervisorStatus {
   child?: ProcessIdentity;
   exit?: { code?: number; signal?: string; reason?: string };
 }
+export interface SupervisorMaintenance { jobId: string; nonce: string; capBytes: number; retainedBytes: number; generation: number; terminalAt?: string; drained: boolean; }
 export interface SupervisorStopOptions { force?: boolean; }
 export interface SupervisorLaunch {
   jobId: string;
@@ -35,11 +36,14 @@ export interface SupervisorLaunch {
   maxOutputIndexEntries?: number;
   /** Test seam; production batches output for 25ms before durable append. */
   outputFlushMs?: number;
+  /** Preassigned durable owner identity for capacity reservations. */
+  supervisorNonce?: string;
+  initialOutputCapBytes?: number;
   supervisorScript: string;
 }
 type Descriptor = { version: 1; jobId: string; nonce: string; host: '127.0.0.1'; port: number; token: string; supervisor: ProcessIdentity };
 type OwnerMarker = { version: 2; jobId: string; nonce: string };
-export type SupervisorLaunchConfig = Omit<SupervisorLaunch, 'supervisorScript'> & { supervisorNonce: string };
+export type SupervisorLaunchConfig = Omit<SupervisorLaunch, 'supervisorScript' | 'supervisorNonce'> & { supervisorNonce: string };
 const DESCRIPTOR = 'supervisor.json';
 const OWNER_MARKER = 'supervisor-owner.json';
 const MAX_REQUEST = 64 * 1024;
@@ -57,7 +61,7 @@ export async function launchSupervisor(input: SupervisorLaunch): Promise<JobSupe
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new JobSupervisorError('Unsafe job supervisor directory.', 'Invalid');
   // Durable reservation precedes process launch, so a daemon restart never
   // mistakes a live supervisor's disk for a legacy daemon-owned store.
-  const supervisorNonce = randomBytes(32).toString('base64url');
+  const supervisorNonce = input.supervisorNonce ?? randomBytes(32).toString('base64url');
   await atomicPrivate(join(jobDirectory, OWNER_MARKER), JSON.stringify({ version: 2, jobId: input.jobId, nonce: supervisorNonce } satisfies OwnerMarker));
   const { supervisorScript: _supervisorScript, ...launch } = input;
   const child = spawn(process.execPath, [input.supervisorScript, '--job-supervisor'], {
@@ -97,7 +101,8 @@ export class JobSupervisorConnection {
   async readOutputTail(request: ReadOutputRequest): Promise<ReadOutputResult> { return readResult(await this.request('readOutputTail', request), request.jobId); }
   async projection(jobId: string, sessionId?: string): Promise<OutputProjection> { return projectionResult(await this.request('projection', { jobId, ...(sessionId === undefined ? {} : { sessionId }) }), jobId); }
   async ackAgent(request: AckAgentRequest): Promise<string> { return ackResult(await this.request('ackAgent', request)); }
-  private request(method: 'status' | 'stop' | 'readOutput' | 'readOutputTail' | 'projection' | 'ackAgent', params?: unknown): Promise<any> {
+  async maintainOwner(capBytes?: number): Promise<SupervisorMaintenance> { return maintenanceResult(await this.request('maintainOwner', capBytes === undefined ? {} : { capBytes }), this.descriptor); }
+  private request(method: 'status' | 'stop' | 'readOutput' | 'readOutputTail' | 'projection' | 'ackAgent' | 'maintainOwner', params?: unknown): Promise<any> {
     return new Promise((resolveRequest, reject) => {
       const socket = connect({ host: this.descriptor.host, port: this.descriptor.port }); let data = '';
       let settled = false;
@@ -143,8 +148,9 @@ export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<
   // supervisor to read output; it must never load/compact this disk concurrently.
   const output = new JobOutputStore(dirname(dirname(config.jobDirectory)), { jobId: config.jobId, ...(config.maxOutputIndexEntries === undefined ? {} : { maxIndexEntries: config.maxOutputIndexEntries }) });
   await output.load();
+  if (config.initialOutputCapBytes !== undefined) await output.maintainOwner(config.jobId, config.initialOutputCapBytes);
   let state: SupervisorState = 'starting'; let childIdentity: ProcessIdentity | undefined; let exit: SupervisorStatus['exit']; let stopping = false; let awaitingChildIdentity = false; let identityUnavailable = false; let outputUnavailable = false; let appendQueue: Promise<void> = Promise.resolve();
-  let resolveChildClose: (() => void) | undefined;
+  let resolveChildClose: (() => void) | undefined; let finalOutputDrained = false;
   const childClosed = new Promise<void>((resolve) => { resolveChildClose = resolve; });
   const snapshot = (): SupervisorStatus => ({ jobId: config.jobId, state, supervisor, ...(childIdentity ? { child: childIdentity } : {}), ...(exit ? { exit } : {}) });
   const server = createServer((socket) => serve(socket, tokenValue, async (method, params) => {
@@ -153,6 +159,11 @@ export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<
     if (method === 'readOutputTail') return output.readOutputTail(validateOutputRead(params, config.jobId));
     if (method === 'projection') { const p = validateProjection(params, config.jobId); return output.projection(p.jobId, p.sessionId); }
     if (method === 'ackAgent') return output.ackAgent(validateAck(params, config.jobId));
+    if (method === 'maintainOwner') {
+      const p = params as { capBytes?: unknown }; if (!p || (p.capBytes !== undefined && (typeof p.capBytes !== 'number' || !Number.isSafeInteger(p.capBytes) || p.capBytes < 0 || p.capBytes > 8 * 1024 * 1024))) throw new JobSupervisorError('Invalid owner maintenance request.', 'Invalid');
+      const result = await output.maintainOwner(config.jobId, p.capBytes as number | undefined);
+      return { ...result, nonce: config.supervisorNonce, drained: finalOutputDrained } satisfies SupervisorMaintenance;
+    }
     if (method !== 'stop') throw new JobSupervisorError('Unknown supervisor method.', 'Invalid');
     const { force } = validateStop(params);
     if (terminal(state) || (state === 'unknown' && !outputUnavailable)) return snapshot();
@@ -221,7 +232,7 @@ export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<
   // `close` follows stdio closure, unlike `exit`; publishing terminal state
   // only then makes reconnect status truthful about every final output byte.
   // Keep the endpoint alive after close so a daemon down at exit can reconnect.
-  child.once('close', async (code, signal) => { try { flush(); await appendQueue; await output.setTerminal(config.jobId); } catch { /* The child result remains authoritative even if final output storage fails. */ } if (state !== 'failed') { state = stopping ? 'stopped' : code === 0 ? 'exited' : 'failed'; exit = { ...(code === null ? {} : { code }), ...(signal ? { signal } : {}) }; } resolveChildClose?.(); });
+  child.once('close', async (code, signal) => { try { flush(); await appendQueue; await output.setTerminal(config.jobId); finalOutputDrained = true; } catch { outputUnavailable = true; } if (state !== 'failed') { state = stopping ? 'stopped' : code === 0 ? 'exited' : 'failed'; exit = { ...(code === null ? {} : { code }), ...(signal ? { signal } : {}) }; } resolveChildClose?.(); });
   childIdentity = child.pid === undefined ? undefined : await processIdentity(child.pid);
   if (!childIdentity) {
     // A very short-lived successful child can be reaped before `ps` supplies
@@ -264,6 +275,11 @@ function supervisorStatus(value: unknown, expected: Descriptor): SupervisorStatu
     throw new JobSupervisorError('Supervisor response is unavailable.', 'Unavailable');
   return result as SupervisorStatus;
 }
+function maintenanceResult(value: unknown, expected: Descriptor): SupervisorMaintenance {
+  const result = value as SupervisorMaintenance;
+  if (!result || result.jobId !== expected.jobId || result.nonce !== expected.nonce || !Number.isSafeInteger(result.capBytes) || result.capBytes < 0 || result.capBytes > 8 * 1024 * 1024 || !Number.isSafeInteger(result.retainedBytes) || result.retainedBytes < 0 || result.retainedBytes > result.capBytes || !Number.isSafeInteger(result.generation) || result.generation < 0 || typeof result.drained !== 'boolean' || (result.terminalAt !== undefined && (typeof result.terminalAt !== 'string' || Number.isNaN(Date.parse(result.terminalAt))))) throw new JobSupervisorError('Invalid owner maintenance response.', 'Unavailable');
+  return result;
+}
 function readResult(value: unknown, jobId: string): ReadOutputResult { const result = unavailable(readSchema.safeParse(value)); if (result.jobId !== jobId) throw new JobSupervisorError('Supervisor response is unavailable.', 'Unavailable'); return result as unknown as ReadOutputResult; }
 function projectionResult(value: unknown, jobId: string): OutputProjection { const result = unavailable(projectionSchema.safeParse(value)); if (result.jobId !== jobId) throw new JobSupervisorError('Supervisor response is unavailable.', 'Unavailable'); return result as unknown as OutputProjection; }
 function ackResult(value: unknown): string { return unavailable(cursor.safeParse(value)); }
@@ -274,7 +290,7 @@ export async function signalVerifiedGroup(identity: ProcessIdentity, signal: Nod
 export function coalesceOutput(chunks: readonly { stream: 'stdout' | 'stderr'; data: Buffer }[]): Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> { const result: Array<{ stream: 'stdout' | 'stderr'; data: Buffer }> = []; for (const chunk of chunks) { const last = result[result.length - 1]; if (last?.stream === chunk.stream) last.data = Buffer.concat([last.data, chunk.data]); else result.push({ stream: chunk.stream, data: Buffer.from(chunk.data) }); } return result; }
 function childEnv(extra: Record<string, string> | undefined): NodeJS.ProcessEnv { const safe = scrubSupervisorEnv(process.env); for (const [key, value] of Object.entries(extra ?? {})) { if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || key === 'NODE_OPTIONS' || key.startsWith('NODE_') || key.startsWith('VSCODE_') || typeof value !== 'string') throw new JobSupervisorError('Unsafe managed-job environment.', 'Invalid'); safe[key] = value; } return safe; }
 function scrubSupervisorEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv { const result: NodeJS.ProcessEnv = {}; for (const key of ['PATH', 'HOME', 'TMPDIR', 'LANG']) if (source[key]) result[key] = source[key]; for (const [key, value] of Object.entries(source)) if (key.startsWith('LC_') && value) result[key] = value; return result; }
-function validateLaunch(input: SupervisorLaunch) { if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.jobId) || !input.executable || input.executable.length > 4_096 || !Array.isArray(input.args) || input.args.length > 256 || input.args.some((arg) => typeof arg !== 'string' || arg.length > 8_192) || !input.cwd || input.cwd.length > 4_096 || !input.supervisorScript || input.supervisorScript.length > 4_096 || JSON.stringify(input.environment ?? {}).length > 64 * 1024 || (input.maxOutputIndexEntries !== undefined && (!Number.isInteger(input.maxOutputIndexEntries) || input.maxOutputIndexEntries < 2 || input.maxOutputIndexEntries > 4096)) || (input.outputFlushMs !== undefined && (!Number.isInteger(input.outputFlushMs) || input.outputFlushMs < 0 || input.outputFlushMs > 1_000))) throw new JobSupervisorError('Invalid managed job launch.', 'Invalid'); }
+function validateLaunch(input: SupervisorLaunch) { if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.jobId) || !input.executable || input.executable.length > 4_096 || !Array.isArray(input.args) || input.args.length > 256 || input.args.some((arg) => typeof arg !== 'string' || arg.length > 8_192) || !input.cwd || input.cwd.length > 4_096 || !input.supervisorScript || input.supervisorScript.length > 4_096 || JSON.stringify(input.environment ?? {}).length > 64 * 1024 || (input.maxOutputIndexEntries !== undefined && (!Number.isInteger(input.maxOutputIndexEntries) || input.maxOutputIndexEntries < 2 || input.maxOutputIndexEntries > 4096)) || (input.outputFlushMs !== undefined && (!Number.isInteger(input.outputFlushMs) || input.outputFlushMs < 0 || input.outputFlushMs > 1_000)) || (input.supervisorNonce !== undefined && !nonce(input.supervisorNonce)) || (input.initialOutputCapBytes !== undefined && (!Number.isSafeInteger(input.initialOutputCapBytes) || input.initialOutputCapBytes < 0 || input.initialOutputCapBytes > 8 * 1024 * 1024))) throw new JobSupervisorError('Invalid managed job launch.', 'Invalid'); }
 function token(value: unknown): value is string { return typeof value === 'string' && /^[A-Za-z0-9_-]{40,}$/.test(value); }
 function nonce(value: unknown): value is string { return token(value); }
 function errorCode(value: unknown): value is JobSupervisorError['code'] { return typeof value === 'string' && ['Invalid', 'Unavailable', 'Unauthenticated', 'IdentityMismatch', 'CursorInvalid', 'CursorConflict', 'LimitExceeded', 'Corrupt'].includes(value); }

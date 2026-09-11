@@ -213,9 +213,8 @@ export class JobOutputStore {
       const chunk = Math.min(MAX_CHUNK_BYTES, cap || MAX_CHUNK_BYTES, this.maxGlobalBytes);
       for (let offset = 0; offset < bytes.length; offset += chunk) {
         const part = bytes.subarray(offset, Math.min(bytes.length, offset + chunk));
-        if (cap > 0) await this.makeRoom(jobId, part.length);
-        await disk.append(stream, part, at);
-        if (cap === 0) while (disk.snapshot().entries.length) await this.dropOldest(jobId);
+        if (cap > 0) { await this.makeRoom(jobId, part.length); await disk.append(stream, part, at); }
+        else await disk.discard(stream, part, at);
       }
       return this.cursor(jobId, disk.snapshot().logicalEnd);
     });
