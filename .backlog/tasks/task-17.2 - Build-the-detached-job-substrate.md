@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-11 00:24'
+updated_date: '2026-09-11 01:19'
 labels:
   - m3
   - detached
@@ -75,6 +75,8 @@ Produced the design-only M3 detached-work specification in doc-1. It covers lane
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Resumed from current child state, not obsolete root handoff: .1–.13 are Done; .14 observe-only adoption is underway in isolated service/RPC worktrees. Remaining .15 manual delivery and .16 acceptance follow. Initial unrestricted full-suite baseline encountered timing/load failures; reduced-concurrency daemon rerun is underway before change verification.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] Completed TASK-17.2.14 in merge c121b82: observe-only adoption and validated log tailing. Also repaired a verified supervisor status/final-output liveness defect uncovered by acceptance. Root build and all package suites2292 passed/4 skips; independent reviews approved. Remaining .15 manual delivery (split .15.1–.15.4) and .16 end-to-end acceptance. Parent remains In Progress; nothing deployed.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] Integrated manual-delivery foundations .15.1 confirmation, .15.2 durable receipts, .15.3.1 bounded owner tail, .15.4.1 sampling registry, plus .16.1 executable fake provider and .16.4 durable capacity ledger. Latest root workspace build and full daemon842 tests/4 skips passed. Remaining formatter/RPC wiring, runtime aggregate grants, owner maintenance/terminal expiry and built-daemon end-to-end acceptance are actively tracked under .15/.16; task is not complete. Resource audit found original per-store128MiB and nonexpiring32record cap inadequate, so bounded approved-scope fixes were added. Nothing deployed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
