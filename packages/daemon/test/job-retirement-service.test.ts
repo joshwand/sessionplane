@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { JobRegistry } from '../src/job-registry.js';
 import { JobRetirementService, type JobRetirementPorts, type RetirementResource } from '../src/job-retirement-service.js';
@@ -12,14 +13,15 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'vsagent-retirement-service-')); roots.push(root); let now = new Date('2026-01-01T00:00:00.000Z');
   const registry = new JobRegistry(root, { now: () => now }); await registry.load();
   await registry.create({ jobId: 'expired', kind: 'shell', ownership: 'managed', label: 'expired', provenance: { createdBy: 'user', sessionId: 'root' }, state: 'exited' }); now = new Date('2026-01-09T00:00:00.000Z');
-  const grant: OutputGrant = { ownerId: 'job:expired', identity: 'managed:nonce', bytes: 8, token: '00000000-0000-4000-8000-000000000000', generation: 1 };
-  const resource: RetirementResource = { identity: grant.identity, grant }; const calls: string[] = []; let fail = '';
+  const grant: OutputGrant = { ownerId: `job:${createHash('sha256').update('expired').digest('hex')}`, identity: 'managed:nonce', bytes: 8, token: '00000000-0000-4000-8000-000000000000', generation: 1 };
+  const resource: RetirementResource = { identity: grant.identity, grant }; const calls: string[] = []; let fail = ''; let grantPresent = true;
   const ports: JobRetirementPorts = {
     resource: async (jobId) => jobId === 'expired' ? resource : undefined,
+    currentGrant: async () => grantPresent ? grant : undefined,
     quiesce: async () => { calls.push('quiesce'); }, retireOwner: async () => { calls.push('owner'); return { kind: 'retired' }; },
     invalidate: async () => { calls.push('invalidate'); if (fail === 'invalidate') throw new Error('invalidate'); },
     retireReceipts: async () => { calls.push('receipts'); }, deleteQuarantine: async (path) => { calls.push('delete'); await rm(path, { recursive: true, force: true }); },
-    release: async () => { calls.push('release'); if (fail === 'release') throw new Error('release'); },
+    release: async () => { calls.push('release'); if (fail === 'release') throw new Error('release'); grantPresent = false; },
   };
   return { root, registry, ports, calls, setFail: (value: string) => { fail = value; } };
 }
@@ -48,5 +50,13 @@ describe('JobRetirementService', () => {
     expect(f.registry.retirementIntents()).toHaveLength(1);
     f.setFail(''); await new JobRetirementService(f.root, f.registry, f.ports).runOne();
     expect(f.calls.filter((call) => call === 'owner')).toHaveLength(1); expect(f.calls.filter((call) => call === 'delete')).toHaveLength(1);
+  });
+
+  it('recognizes an absent current grant when release succeeded before its phase journal persisted', async () => {
+    const f = await fixture(); const service: any = new JobRetirementService(f.root, f.registry, f.ports); const save = service.save.bind(service); let fail = true;
+    service.save = async (journal: unknown) => { if ((journal as any).phase === 'released' && fail) { fail = false; throw new Error('phase save'); } return save(journal); };
+    await expect(service.runOne()).rejects.toThrow('phase save');
+    await expect(new JobRetirementService(f.root, f.registry, f.ports).runOne()).resolves.toBe(true);
+    expect(f.calls.filter((call) => call === 'release')).toHaveLength(1);
   });
 });
