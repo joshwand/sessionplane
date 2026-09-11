@@ -12,6 +12,32 @@ async function store(dir?: string, options: ConstructorParameters<typeof JobRegi
 const input = (extra: Record<string, unknown> = {}) => ({ jobId: 'job-one', kind: 'shell' as const, ownership: 'managed' as const, label: 'Compile', provenance: { createdBy: 'user' as const, sessionId: 'root' }, ...extra });
 
 describe('JobRegistry', () => {
+  it('updates only manual/off sampling while retaining recovered authority and output overlay', async () => {
+    const { dir, registry } = await store();
+    await registry.create(input({ state: 'exited' }));
+    await registry.recordOutput('job-one', { startCursor: 'start', endCursor: 'end', retainedBytes: 3, unreadBytes: 2 });
+    const restarted = new JobRegistry(dir); await restarted.load();
+    const changed = await restarted.recordSampling('job-one', { mode: 'manual', targetSessionId: 'target-a', sampledCursor: 'cursor-a', lastSampledAt: '2026-01-01T00:00:00.000Z', lastSampleResult: 'ok' });
+    expect(changed).toMatchObject({ state: 'exited', control: { canStop: false, canOpenTerminal: false }, output: { endCursor: 'end' }, sampling: { mode: 'manual', targetSessionId: 'target-a', sampledCursor: 'cursor-a', lastSampleResult: 'ok' } });
+    const reloaded = new JobRegistry(dir); await reloaded.load();
+    expect(reloaded.get('job-one')).toMatchObject({ state: 'exited', output: { endCursor: 'end' }, sampling: { targetSessionId: 'target-a' } });
+  });
+
+  it('clears target-specific sample results on a target switch without changing output', async () => {
+    const { registry } = await store(); await registry.create(input());
+    await registry.recordOutput('job-one', { startCursor: 'start', endCursor: 'end', retainedBytes: 3, unreadBytes: 2 });
+    await registry.recordSampling('job-one', { mode: 'manual', targetSessionId: 'a', sampledCursor: 'a0', lastSampledAt: '2026-01-01T00:00:00.000Z', lastSampleResult: 'ok' });
+    await expect(registry.recordSampling('job-one', { mode: 'off', targetSessionId: 'b' })).resolves.toMatchObject({ output: { endCursor: 'end' }, sampling: { mode: 'off', targetSessionId: 'b' } });
+    expect(registry.get('job-one')!.sampling).not.toHaveProperty('lastSampledAt');
+    expect(registry.get('job-one')!.sampling).not.toHaveProperty('lastSampleResult');
+  });
+
+  it('does not publish a failed sampling metadata write', async () => {
+    const dir = await home(); let fail = false;
+    const registry = new JobRegistry(dir, { persist: async (path, contents) => { if (fail) throw new Error('disk'); await writeFile(path, contents); } }); await registry.load(); await registry.create(input());
+    fail = true; await expect(registry.recordSampling('job-one', { mode: 'manual', targetSessionId: 'a' })).rejects.toThrow('disk');
+    expect(registry.get('job-one')!.sampling.mode).toBe('off');
+  });
   it('serializes the shared retained-job ceiling across every creator', async () => {
     const { registry } = await store();
     for (let index = 0; index < 32; index++) await registry.create(input({ jobId: `job-${index}` }));
