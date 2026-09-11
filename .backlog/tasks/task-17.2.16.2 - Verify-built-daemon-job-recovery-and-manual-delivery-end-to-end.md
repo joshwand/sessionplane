@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:46'
-updated_date: '2026-09-11 07:29'
+updated_date: '2026-09-11 07:40'
 labels:
   - m3
   - detached
@@ -27,6 +27,12 @@ Use the built daemon and supervisor with the isolated fake provider to prove tur
 - [ ] #1 Isolated built-daemon scenario proves the lifecycle and durable manual acknowledgement through public RPCs across two restarts.
 - [ ] #2 Cleanup only affects fixture-owned processes; provider limitations and independent full-suite evidence are recorded.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] Built fixture81dde8d/9600dbb proves fake initiating-turn independence and supervisor restart lifecycle. Root review rejects current teardown (leaks supervisor on failure/success) and incomplete final sample/feed/secondrestart assertions; worker tasked to fix harness before rerun. Two orphaned supervisors tied to unique fixture worktree were verified/cleaned; no production processes signaled. Acceptance remains unapproved.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

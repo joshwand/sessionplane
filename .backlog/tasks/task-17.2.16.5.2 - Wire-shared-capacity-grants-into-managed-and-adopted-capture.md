@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 01:18'
-updated_date: '2026-09-11 07:21'
+updated_date: '2026-09-11 07:40'
 labels:
   - m3
   - detached
@@ -36,6 +36,8 @@ Integrate the resource service and owner maintenance with server, managed launch
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root relaunched /root/resource_runtime from50d6546 to finish bounded runtime owner inventory before server wiring. Managed14/adopted11 focused tests were last worker checkpoints; root verification pending.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] Root reran managed14/adopted11 focused tests:25passed. Runtime adapterb233d92 compiles; root review requires bounded directory scan, explicit unclassified-owner gate and durable legacy observed identity migration before approval; server still unwired.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] Runtime wiringabc6f37 passed root workspace build and full daemon913tests/4skips in captureworktree. Follow-up159deec adds shutdown maintenance barrier and external retirement/quarantine gate; final mixed-owner server restart/admission fixture underway before review/integration.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
