@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:51'
-updated_date: '2026-09-11 06:32'
+updated_date: '2026-09-11 06:42'
 labels:
   - m3
   - detached
@@ -31,6 +31,8 @@ Add authenticated owner-only maintenance, durable output cap lowering and draine
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a08db4-b63a-77c1-acfd-031a000dc684] /root/adopt_rpc resumed to8cdeeb9: per-job caps and atomic logical discard at cap0;19 focused output-store tests pass. Preliminary supervisor maintenance API is present, but proven drain/retirement/timer and dedicated supervisor tests still owed. Unmerged, no completion claimed.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; adopt_rpc checkpoint b6781c6 compiles and elevated supervisor16tests pass. Owner cap0 disk discard and authenticated maintenance implemented; final expiry/timer/failure-drain regressions in progress. Root review requires lazy-load cap restoration and output-failure drain correctness before approval/merge.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
