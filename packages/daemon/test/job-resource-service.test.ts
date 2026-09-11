@@ -106,9 +106,18 @@ describe('job resource service', () => {
     release(); await rollback;
   });
 
-  it('keeps an exact grant charged when reserve reports an uncertain post-write failure', async () => {
+  it('reclaims only the exact pre-effect grant when reserve reports after its durable write', async () => {
     const f = fixture({ complete: true, ledgerPresent: true, owners: [] }); const reserve = f.ports.ledger.reserve;
     f.ports.ledger.reserve = async (request) => { await reserve(request); throw new Error('after rename'); };
+    const service = new JobResourceService(root(), f.ports); await service.initialize();
+    await expect(service.reserveCapture({ kind: 'observed', logs: true, jobId: 'uncertain' })).rejects.toThrow('after rename');
+    expect(await f.ports.ledger.get(ownerIdFor('uncertain'))).toBeUndefined();
+  });
+
+  it('keeps a post-write grant charged when its exact cleanup cannot be proved', async () => {
+    const f = fixture({ complete: true, ledgerPresent: true, owners: [] }); const reserve = f.ports.ledger.reserve;
+    f.ports.ledger.reserve = async (request) => { await reserve(request); throw new Error('after rename'); };
+    f.ports.ledger.release = async () => { throw new Error('release uncertain'); };
     const service = new JobResourceService(root(), f.ports); await service.initialize();
     await expect(service.reserveCapture({ kind: 'observed', logs: true, jobId: 'uncertain' })).rejects.toThrow('after rename');
     expect(await f.ports.ledger.get(ownerIdFor('uncertain'))).toMatchObject({ identity: 'observed:nonce-1' });

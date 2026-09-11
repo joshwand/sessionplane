@@ -31,7 +31,16 @@ export class JobResourceService {
       const ownerId = ownerIdFor(captured.jobId); const identity = `${captured.kind === 'managed' ? 'managed' : 'observed'}:${captured.nonce}`;
       let grant: OutputGrant;
       try { grant = await this.ports.ledger.reserve({ ownerId, identity, bytes: captured.logs ? MAX_OWNER_OUTPUT_GRANT_BYTES : 0 }); }
-      catch (error) { await this.ports.ledger.get(ownerId).catch(() => undefined); throw error; }
+      catch (error) {
+        // A reserve may report after its durable rename.  No owner effect has
+        // started on this path, so reclaim only the grant this freshly captured
+        // nonce proves belongs to this request.  If inspection or release is
+        // uncertain, leave it charged for later reconciliation.
+        const current = await this.ports.ledger.get(ownerId).catch(() => undefined);
+        if (current?.identity === identity)
+          await this.ports.ledger.release({ grant: current, proof: { kind: 'positively-absent' } }).catch(() => undefined);
+        throw error;
+      }
       return new CaptureReservation(captured.jobId, ownerId, identity, grant, this.ports.ledger);
     });
   }
