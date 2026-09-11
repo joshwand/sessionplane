@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.15.2
 title: Persist manual delivery receipts and coordinate reader acknowledgement
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-11 00:20'
-updated_date: '2026-09-11 00:21'
+updated_date: '2026-09-11 00:43'
 labels:
   - m3
   - detached
@@ -33,5 +34,10 @@ Deliver durable per-job/per-target coordination for TASK-17.2.15 so concurrent s
 created: 2026-09-11 00:21
 ---
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Split existing manual-delivery scope; durable coordination must preserve ambiguous sends rather than automatically retrying them.
+---
+
+created: 2026-09-11 00:43
+---
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Starting isolated durable receipt coordinator, preserving ambiguity fences and supervisor-owned reader acknowledgement.
 ---
 <!-- COMMENTS:END -->

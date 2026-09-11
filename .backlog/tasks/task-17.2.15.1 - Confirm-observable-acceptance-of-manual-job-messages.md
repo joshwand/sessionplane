@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.15.1
 title: Confirm observable acceptance of manual job messages
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:20'
-updated_date: '2026-09-11 00:24'
+updated_date: '2026-09-11 00:43'
 labels:
   - m3
   - detached
@@ -24,8 +24,8 @@ Deliver the session-send confirmation boundary required by TASK-17.2.15. Explici
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Confirmation matches the intended session and exact user payload, ignoring assistant echoes and unrelated messages.
-- [ ] #2 Tests prove observation-before-send registration, idle-target validation, unavailable targets and no UI subscription.
+- [x] #1 Confirmation matches the intended session and exact user payload, ignoring assistant echoes and unrelated messages.
+- [x] #2 Tests prove observation-before-send registration, idle-target validation, unavailable targets and no UI subscription.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -33,6 +33,12 @@ Deliver the session-send confirmation boundary required by TASK-17.2.15. Explici
 <!-- SECTION:PLAN:BEGIN -->
 1. Introduce a prepare/dispatch observation boundary that acquires an internal authoritative feed lease and matches exact user text. 2. Revalidate the same attached idle runner immediately before dispatch; distinguish pre-dispatch refusal from ambiguous post-dispatch failure. 3. Add no-UI, wrong-session/echo, synchronous observation and unavailable-target regressions. 4. Independently review/build/test and merge.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; implementation /root/adopt_rpc; independent review /root/adopt_service; root verification and integration /root. Implemented exact authoritative user-item confirmation, private feed leases, unique delivery marker, stale snapshot rejection and bounded cancellation/cleanup. Reviewed checkpoint ba16d5370409c211a1dbf31f0bfc149deb0b695c merged preserving ancestry. Root workspace build passed; full daemon suite 804 passed/4 skipped (12 added); unchanged packages previously verified. No deployment.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
