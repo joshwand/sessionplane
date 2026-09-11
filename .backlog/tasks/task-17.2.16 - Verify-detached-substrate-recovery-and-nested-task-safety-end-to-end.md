@@ -4,7 +4,7 @@ title: Verify detached substrate recovery and nested-task safety end to end
 status: To Do
 assignee: []
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-11 00:48'
 labels:
   - m3
   - detached
@@ -33,6 +33,12 @@ Close TASK-17.2 against objective substrate evidence from doc-1 sections 15 and 
 - [ ] #3 Verify restart, PID-identity, retention and version-skew/resource-limit scenarios, plus independent build/full-suite results with test-count accounting; record remaining platform/provider limits explicitly.
 - [ ] #4 No production daemon or user-owned process is stopped for acceptance; any live-provider test uses an explicitly authorized isolated fixture and its actual result is recorded.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; audit /root/delivery_audit, root follow-up. Read-only acceptance audit found approved resource requirements not yet met: terminal registry records have no seven-day expiry and permanently consume max32 retained slots; output expiry runs load/explicit maintenance only; scoped supervisor stores each enforce their own budget so combined supervisor+adopted output lacks the approved aggregate128MiB enforcement. Required bounded fixes are being planned before final acceptance; no passing claim.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
