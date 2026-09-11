@@ -24,7 +24,7 @@ async function fixture(status?: SupervisorStatus) {
   } as unknown as JobSupervisorConnection;
   const launch = vi.fn(async () => connection); const reconnect = vi.fn(async () => connection);
   let id = 0;
-  const resources = { reserveCapture: vi.fn(async (request: { jobId?: string }) => { const jobId = request.jobId ?? `reserved-${++id}`; let state: 'before-effect' | 'after-effect' = 'before-effect'; return { jobId, ownerId: `job:${jobId}`, identity: 'managed:nonce-1234567890123456789012345678901234567890123', grant: {}, markEffectBoundary: () => { state = 'after-effect'; }, get effectBoundary() { return state; }, rollbackProvablyNotStarted: async () => {} }; }) } as unknown as JobResourceService;
+  const resources = { reserveCapture: vi.fn(async (request: { jobId?: string }) => { const jobId = request.jobId ?? `reserved-${++id}`; let state: 'before-effect' | 'after-effect' = 'before-effect'; return { jobId, ownerId: `job:${jobId}`, identity: 'managed:nonce-1234567890123456789012345678901234567890123', grant: { bytes: 8 * 1024 * 1024 }, markEffectBoundary: () => { state = 'after-effect'; }, get effectBoundary() { return state; }, rollbackProvablyNotStarted: async () => {} }; }) } as unknown as JobResourceService;
   const manager = new ManagedJobs(home, registry, { supervisorScript: 'test-script', launch, reconnect, pollMs: 60_000, resources });
   return { home, executable, registry, manager, launch, reconnect, connection, stops: () => stops, setStatus: (next: SupervisorStatus) => { current = next; } };
 }
@@ -39,11 +39,12 @@ describe('managed job orchestration', () => {
   });
 
   it('reserves supervisor output, records trusted status/projection, and never persists env values', async () => {
-    const { executable, registry, manager, connection } = await fixture();
+    const { executable, registry, manager, connection, launch } = await fixture();
     const job = await manager.spawn({ ...spawn(executable), env: { SAFE: 'secret-value' } });
     expect(manager.supervisorOwnedOutput).toContain(job.jobId);
     expect(job).toMatchObject({ state: 'running', control: { canStop: true }, output: { endCursor: 'g0:0' } });
     expect(JSON.stringify(registry.get(job.jobId))).not.toContain('secret-value');
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ jobId: job.jobId, supervisorNonce: expect.stringMatching(/^nonce-[A-Za-z0-9_-]{40,}$/), initialOutputCapBytes: 8 * 1024 * 1024 }));
     manager.dispose();
   });
 

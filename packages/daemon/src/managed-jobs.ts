@@ -36,7 +36,7 @@ export interface ManagedJobHooks {
   onOutput?: (jobId: string, projection: OutputProjection) => void;
   now?: () => Date;
   pollMs?: number;
-  launch?: (input: SupervisorLaunch) => Promise<JobSupervisorConnection>;
+  launch?: (input: SupervisorLaunch & { supervisorNonce?: string; initialOutputCapBytes?: number }) => Promise<JobSupervisorConnection>;
   reconnect?: (descriptorPath: string) => Promise<JobSupervisorConnection>;
   supervisorScript: string;
   resources?: JobResourceService;
@@ -106,7 +106,7 @@ export class ManagedJobs {
       const created = await this.registry.create({ jobId: capture.jobId, kind: safe.kind, ownership: 'managed', label: safe.label, command: safe.command, cwd: safe.cwd, provenance: safe.provenance, state: 'starting' });
       this.pendingCreates--; ownsReservation = false;
       this.supervisorOwnedOutput.add(created.jobId); // reserve before launch; daemon output store must never open this disk.
-      capture.markEffectBoundary(); const transition = this.launchOne(created, safe); this.launch.set(created.jobId, transition);
+      capture.markEffectBoundary(); const transition = this.launchOne(created, safe, capture); this.launch.set(created.jobId, transition);
       try { await transition; } finally { this.launch.delete(created.jobId); }
       return this.get(created.jobId)!;
     } catch (error) { if (capture?.effectBoundary === 'before-effect') await capture.rollbackProvablyNotStarted().catch(() => undefined); throw error; }
@@ -145,9 +145,10 @@ export class ManagedJobs {
     finally { this.polling = false; done(); this.pollCompletion = undefined; }
   }
 
-  private async launchOne(created: DetachedJob, input: ValidSpawn): Promise<void> {
+  private async launchOne(created: DetachedJob, input: ValidSpawn, capture?: CaptureReservation): Promise<void> {
     try {
-      const connection = await (this.hooks.launch ?? launchSupervisor)({ jobId: created.jobId, jobDirectory: join(this.vsagentDir, 'jobs', created.jobId), executable: input.launchExecutable, args: input.launchArgs, cwd: input.cwd, environment: input.env, supervisorScript: this.hooks.supervisorScript });
+      const reservation = capture === undefined ? {} : { supervisorNonce: capture.identity.slice('managed:'.length), initialOutputCapBytes: capture.grant.bytes };
+      const connection = await (this.hooks.launch ?? launchSupervisor)({ jobId: created.jobId, jobDirectory: join(this.vsagentDir, 'jobs', created.jobId), executable: input.launchExecutable, args: input.launchArgs, cwd: input.cwd, environment: input.env, supervisorScript: this.hooks.supervisorScript, ...reservation } as SupervisorLaunch & { supervisorNonce?: string; initialOutputCapBytes?: number });
       this.live.set(created.jobId, { connection });
       await this.pollOne(created.jobId);
     } catch (error) {
