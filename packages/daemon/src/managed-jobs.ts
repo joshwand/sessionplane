@@ -10,6 +10,7 @@ import type { DetachedJob, DetachedJobKind, DetachedJobProvenance, TaskRef } fro
 import { JobRegistry, JobRegistryError, type CreateJobInput, type OutputUpdate } from './job-registry.js';
 import { JobSupervisorConnection, JobSupervisorError, launchSupervisor, verifyProcessIdentity, type ProcessIdentity, type SupervisorLaunch, type SupervisorStatus } from './job-supervisor.js';
 import type { OutputProjection } from './job-output-store.js';
+import { JobResourceService, type CaptureReservation } from './job-resource-service.js';
 
 export const MAX_MANAGED_JOBS = 16;
 export const MAX_RETAINED_JOBS = 32;
@@ -38,6 +39,7 @@ export interface ManagedJobHooks {
   launch?: (input: SupervisorLaunch) => Promise<JobSupervisorConnection>;
   reconnect?: (descriptorPath: string) => Promise<JobSupervisorConnection>;
   supervisorScript: string;
+  resources?: JobResourceService;
 }
 
 type Live = { connection: JobSupervisorConnection; status?: SupervisorStatus; projection?: OutputProjection; controllable?: boolean };
@@ -97,15 +99,18 @@ export class ManagedJobs {
     if (jobs.length + this.pendingCreates >= MAX_RETAINED_JOBS) throw new ManagedJobError('Detached job retention limit reached.', 'LimitExceeded');
     if (jobs.filter((job) => job.ownership === 'managed' && potentiallyLive(job.state)).length + this.pendingCreates >= MAX_MANAGED_JOBS) throw new ManagedJobError('Active managed-job limit reached.', 'LimitExceeded');
     if (this.launch.size + this.pendingCreates >= MAX_CONCURRENT_MANAGED_LAUNCHES) throw new ManagedJobError('Concurrent managed-job launch limit reached.', 'LimitExceeded');
-    this.pendingCreates++; let ownsReservation = true;
+    this.pendingCreates++; let ownsReservation = true; let capture: CaptureReservation | undefined;
     try {
-      const created = await this.registry.create({ ...(safe.jobId === undefined ? {} : { jobId: safe.jobId }), kind: safe.kind, ownership: 'managed', label: safe.label, command: safe.command, cwd: safe.cwd, provenance: safe.provenance, state: 'starting' });
+      if (this.hooks.resources === undefined) throw new ManagedJobError('Output resource admission is unavailable.', 'Unavailable');
+      capture = await this.hooks.resources.reserveCapture({ kind: 'managed', logs: true, ...(safe.jobId === undefined ? {} : { jobId: safe.jobId }) });
+      const created = await this.registry.create({ jobId: capture.jobId, kind: safe.kind, ownership: 'managed', label: safe.label, command: safe.command, cwd: safe.cwd, provenance: safe.provenance, state: 'starting' });
       this.pendingCreates--; ownsReservation = false;
       this.supervisorOwnedOutput.add(created.jobId); // reserve before launch; daemon output store must never open this disk.
-      const transition = this.launchOne(created, safe); this.launch.set(created.jobId, transition);
+      capture.markEffectBoundary(); const transition = this.launchOne(created, safe); this.launch.set(created.jobId, transition);
       try { await transition; } finally { this.launch.delete(created.jobId); }
       return this.get(created.jobId)!;
-    } finally { if (ownsReservation) this.pendingCreates--; }
+    } catch (error) { if (capture?.effectBoundary === 'before-effect') await capture.rollbackProvablyNotStarted().catch(() => undefined); throw error; }
+    finally { if (ownsReservation) this.pendingCreates--; }
   }
 
   get(jobId: string): DetachedJob | undefined { const job = this.registry.get(jobId); return job && this.decorate(job); }

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -24,7 +24,7 @@ export class JobResourceService {
 
   /** Allocates identifiers and a durable grant before any registry/owner effect. */
   async reserveCapture(request: { kind: 'managed' | 'observed'; logs: boolean; jobId?: string }): Promise<CaptureReservation> {
-    const captured = { kind: request.kind, logs: request.logs, jobId: request.jobId ?? (this.ports.newId ?? randomUUID)(), nonce: (this.ports.newNonce ?? randomUUID)() };
+    const captured = { kind: request.kind, logs: request.logs, jobId: request.jobId ?? (this.ports.newId ?? randomUUID)(), nonce: (this.ports.newNonce ?? (() => randomBytes(32).toString('base64url')))() };
     this.validJob(captured.jobId); if (typeof captured.logs !== 'boolean' || (captured.kind !== 'managed' && captured.kind !== 'observed') || !this.ready) throw new JobResourceError('Output resource admission is unavailable.', 'Unavailable');
     return this.serial(async () => {
       if (!this.ready) throw new JobResourceError('Output resource admission is unavailable.', 'Unavailable');

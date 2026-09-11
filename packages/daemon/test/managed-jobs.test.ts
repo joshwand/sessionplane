@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JobRegistry } from '../src/job-registry.js';
 import { ManagedJobError, ManagedJobs, MAX_CONCURRENT_MANAGED_LAUNCHES, MAX_MANAGED_JOBS } from '../src/managed-jobs.js';
 import { type JobSupervisorConnection, type SupervisorStatus } from '../src/job-supervisor.js';
+import type { JobResourceService } from '../src/job-resource-service.js';
 
 const identity = { pid: 1, procStart: 'test-start', verifiedAt: '2026-01-01T00:00:00.000Z' };
 vi.mock('../src/job-supervisor.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/job-supervisor.js')>()), processIdentity: async () => identity, verifyProcessIdentity: async () => 'matched' }));
@@ -22,7 +23,9 @@ async function fixture(status?: SupervisorStatus) {
     descriptorPath: join(home, 'descriptor'), status: vi.fn(async () => current), stop: vi.fn(async () => { stops++; current = { ...current, state: 'stopping' }; return current; }), projection: vi.fn(async () => ({ jobId: 'ignored', start: 'g0:0', end: 'g0:0', startCursor: 'g0:0', endCursor: 'g0:0', unreadBytes: 0, retainedBytes: 0, removedUnreadBytes: 0, removedUnread: [], readerCursor: 'g0:0' })),
   } as unknown as JobSupervisorConnection;
   const launch = vi.fn(async () => connection); const reconnect = vi.fn(async () => connection);
-  const manager = new ManagedJobs(home, registry, { supervisorScript: 'test-script', launch, reconnect, pollMs: 60_000 });
+  let id = 0;
+  const resources = { reserveCapture: vi.fn(async (request: { jobId?: string }) => { const jobId = request.jobId ?? `reserved-${++id}`; let state: 'before-effect' | 'after-effect' = 'before-effect'; return { jobId, ownerId: `job:${jobId}`, identity: 'managed:nonce-1234567890123456789012345678901234567890123', grant: {}, markEffectBoundary: () => { state = 'after-effect'; }, get effectBoundary() { return state; }, rollbackProvablyNotStarted: async () => {} }; }) } as unknown as JobResourceService;
+  const manager = new ManagedJobs(home, registry, { supervisorScript: 'test-script', launch, reconnect, pollMs: 60_000, resources });
   return { home, executable, registry, manager, launch, reconnect, connection, stops: () => stops, setStatus: (next: SupervisorStatus) => { current = next; } };
 }
 function spawn(executable: string) { return { kind: 'shell' as const, command: { executable, args: ['hello'] }, cwd: process.cwd(), provenance: { createdBy: 'user' as const } }; }
@@ -86,7 +89,7 @@ describe('managed job orchestration', () => {
   it('reports a pending spawn as busy and dispose waits for its launch transition', async () => {
     const { executable, registry, manager } = await fixture();
     let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; });
-    const delayed = new ManagedJobs((manager as any).vsagentDir, registry, { supervisorScript: 'test-script', launch: async () => { await held; return connection; }, pollMs: 60_000 });
+    const delayed = new ManagedJobs((manager as any).vsagentDir, registry, { supervisorScript: 'test-script', launch: async () => { await held; return connection; }, pollMs: 60_000, resources: (manager as any).hooks.resources });
     // Validation is asynchronous; wait until the registry has the starting record.
     const creating = delayed.spawn(spawn(executable)); await vi.waitFor(() => expect(registry.list().jobs.length).toBe(1));
     expect(delayed.hasLiveWork).toBe(true); let disposed = false; const closing = delayed.dispose().then(() => { disposed = true; });
