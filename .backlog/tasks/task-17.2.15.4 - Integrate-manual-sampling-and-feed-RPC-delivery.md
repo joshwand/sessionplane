@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.15.4
 title: Integrate manual sampling and feed RPC delivery
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-11 00:20'
-updated_date: '2026-09-11 00:21'
+updated_date: '2026-09-11 01:05'
 labels:
   - m3
   - detached
@@ -35,5 +36,10 @@ Complete TASK-17.2.15 by wiring manual/off sampling state, jobs.sample and jobs.
 created: 2026-09-11 00:21
 ---
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Integrates the three verified manual-delivery components; periodic sampling remains outside this approved manual-first milestone.
+---
+
+created: 2026-09-11 01:05
+---
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Starting independent registry-only sampling mutation .15.4.1; server integration still waits for approved formatter/tail.
 ---
 <!-- COMMENTS:END -->
