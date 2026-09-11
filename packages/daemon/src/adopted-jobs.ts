@@ -11,11 +11,12 @@ import type { DetachedJob, DetachedJobProvenance } from '@vsagent/protocol';
 import { JobRegistry, MAX_RETAINED_JOBS, type OutputUpdate } from './job-registry.js';
 import { JobOutputStore, type OutputProjection } from './job-output-store.js';
 import { processIdentity, type ProcessIdentity } from './job-supervisor.js';
+import { JobResourceService, type CaptureReservation } from './job-resource-service.js';
 
 const MAX_LOG_READ_BYTES = 64 * 1024;
 const SOURCE_VERSION = 1;
 export type IdentityResult = { kind: 'matched'; identity: ProcessIdentity; executable?: string; cwd?: string } | { kind: 'absent' | 'mismatched' | 'unavailable' };
-type Source = { version: 1; log?: { path: string; roots: string[]; dev: number; ino: number; offset: number } };
+type Source = { version: 1; owner?: { identity: string; pid: number; procStart: string }; log?: { path: string; roots: string[]; dev: number; ino: number; offset: number } };
 
 export class AdoptedJobError extends Error {
   constructor(message: string, readonly code: 'Invalid' | 'IdentityMismatch' | 'Unavailable' | 'OutputUnavailable' | 'NotControllable' | 'LimitExceeded') { super(message); this.name = 'AdoptedJobError'; }
@@ -33,6 +34,7 @@ export interface AdoptedJobsHooks {
   onUpdated?: (job: DetachedJob) => void;
   onOutput?: (jobId: string, projection: OutputProjection) => void;
   pollMs?: number;
+  resources?: JobResourceService;
 }
 
 /** Durable source offsets resume tail capture after daemon restart. */
@@ -75,7 +77,13 @@ export class AdoptedJobs {
     const roots = request.allowedLogRoots === undefined ? this.roots : request.allowedLogRoots.map((root) => resolve(root));
     if (request.logPath !== undefined) source = { version: SOURCE_VERSION, log: await tailSource(request.logPath, roots) };
     this.assertOpen();
-    const created = await this.registry.create({ ...(request.jobId ? { jobId: request.jobId } : {}), kind: 'adopted-process', ownership: 'observed', label: request.label?.trim() || `Process ${request.pid}`, ...(inspected.executable ? { command: { executable: inspected.executable, args: [], display: inspected.executable } } : {}), ...(inspected.cwd ? { cwd: inspected.cwd } : {}), provenance: request.provenance, process: inspected.identity, state: 'running', adoption: { adoptedAt: this.now().toISOString(), suppliedPid: request.pid, verifiedProcStart: inspected.identity.procStart, userConfirmed: true } });
+    if (this.hooks.resources === undefined) throw new AdoptedJobError('Output resource admission is unavailable.', 'Unavailable');
+    const capture: CaptureReservation = await this.hooks.resources.reserveCapture({ kind: 'observed', logs: source !== undefined, ...(request.jobId ? { jobId: request.jobId } : {}) });
+    let created: DetachedJob;
+    try { created = await this.registry.create({ jobId: capture.jobId, kind: 'adopted-process', ownership: 'observed', label: request.label?.trim() || `Process ${request.pid}`, ...(inspected.executable ? { command: { executable: inspected.executable, args: [], display: inspected.executable } } : {}), ...(inspected.cwd ? { cwd: inspected.cwd } : {}), provenance: request.provenance, process: inspected.identity, state: 'running', adoption: { adoptedAt: this.now().toISOString(), suppliedPid: request.pid, verifiedProcStart: inspected.identity.procStart, userConfirmed: true } }); }
+    catch (error) { await capture.rollbackProvablyNotStarted().catch(() => undefined); throw error; }
+    capture.markEffectBoundary();
+    source = { version: SOURCE_VERSION, ...(source?.log === undefined ? {} : { log: source.log }), owner: { identity: capture.identity, pid: inspected.identity.pid, procStart: inspected.identity.procStart } };
     if (source) try { await this.writeSource(created.jobId, source); }
     catch (error) {
       // Metadata is already durable, so make the incomplete log attachment
