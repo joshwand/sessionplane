@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
@@ -105,6 +105,24 @@ describe('JobRegistry', () => {
     await registry.create(input({ jobId: 'unrelated' }));
     const removed = await registry.completeRetirement(intent, { kind: 'owner-retired', verifiedAt: now.toISOString() });
     expect(removed.revision).toBe('3'); expect(registry.list().snapshotRevision).toBe('3');
+  });
+
+  it('binds expiry to a terminal record on disk even after its output projection changes', async () => {
+    let now = new Date('2026-01-01T00:00:00.000Z'); const { registry } = await store(undefined, { now: () => now });
+    await registry.create(input({ state: 'exited' }));
+    await registry.recordOutput('job-one', { startCursor: '0', endCursor: '7', retainedBytes: 7, unreadBytes: 7 });
+    now = new Date('2026-01-09T00:00:00.000Z'); const intent = await registry.beginRetirement('job-one');
+    await expect(registry.completeRetirement(intent, { kind: 'owner-retired', verifiedAt: now.toISOString() })).resolves.toMatchObject({ revision: '3' });
+  });
+
+  it('consumes a failed rename revision and assigns a fresh final removal revision on retry', async () => {
+    let now = new Date('2026-01-01T00:00:00.000Z'); let failRename = true;
+    const { registry } = await store(undefined, { now: () => now, retirementRename: async (source, destination) => { if (failRename) throw new Error('rename interrupted'); await rename(source, destination); } });
+    await registry.create(input({ state: 'exited' })); now = new Date('2026-01-09T00:00:00.000Z'); const intent = await registry.beginRetirement('job-one');
+    await expect(registry.completeRetirement(intent, { kind: 'owner-retired', verifiedAt: now.toISOString() })).rejects.toThrow('rename interrupted');
+    expect(registry.retirementIntents()[0]).toMatchObject({ revision: '2' });
+    await registry.create(input({ jobId: 'unrelated' })); failRename = false;
+    await expect(registry.completeRetirement(intent, { kind: 'owner-retired', verifiedAt: now.toISOString() })).resolves.toMatchObject({ revision: '4' });
   });
 
   it('fences the current process when an intent writer throws after publishing its journal', async () => {

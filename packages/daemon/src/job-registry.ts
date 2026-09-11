@@ -163,7 +163,10 @@ export class JobRegistry {
     return this.mutate(async () => {
       this.assertWritable(); validJobId(jobId);
       const existing = this.retirements.get(jobId); if (existing) return clone(existing);
-      const stored = this.jobs.get(jobId); if (!stored) throw new JobRegistryError('Detached job not found.', 'JobRegistryNotFound');
+      if (!this.jobs.has(jobId)) throw new JobRegistryError('Detached job not found.', 'JobRegistryNotFound');
+      // Bind the intent to the record that rename will actually carry, not a
+      // cache/projection that may have changed independently on disk.
+      const stored = await this.readStoredJob(join(this.root, jobId), jobId);
       const finished = stored.job.finishedAt ? Date.parse(stored.job.finishedAt) : NaN;
       if (!terminal(stored.job.state) || !Number.isFinite(finished) || this.now().getTime() - finished < 7 * 24 * 60 * 60 * 1000) throw new JobRegistryError('Detached job is not a trustworthy expiry candidate.', 'JobRegistryInvalid');
       const intent: RetirementIntent = { jobId, binding: retirementBinding(stored), quarantineName: `${jobId}-${randomUUID()}`, createdAt: this.now().toISOString() };
@@ -183,9 +186,10 @@ export class JobRegistry {
       else if (destinationPresent) await this.assertRetirementBinding(destination, current);
       else throw new JobRegistryError('Retirement job directory is unavailable.', 'JobRegistryInvalid');
       let finalized = current;
-      if (!current.revision) {
+      if (sourcePresent) {
         // The removal revision is deliberately reserved at the point the active
-        // directory is about to move. Other metadata may advance meanwhile.
+        // directory is about to move. A failed rename leaves its old revision
+        // consumed; a retry reserves a new one after any intervening updates.
         finalized = { ...current, revision: String(await this.reserveRevision()) };
         await this.persistRetirementOrFence(finalized); this.retirements.set(finalized.jobId, finalized);
       }
@@ -196,6 +200,7 @@ export class JobRegistry {
           throw error;
         }
       }
+      if (!finalized.revision) throw new JobRegistryError('Retirement removal revision is unavailable.', 'JobRegistryInvalid');
       this.hideRetired(finalized.jobId);
       return { type: 'job.removed', jobId: finalized.jobId, revision: finalized.revision!, quarantinePath: destination };
     });
@@ -204,7 +209,7 @@ export class JobRegistry {
   async finishRetirementCleanup(jobId: string): Promise<void> {
     return this.mutate(async () => {
       this.assertWritable(); const intent = this.retirements.get(jobId); if (!intent) throw new JobRegistryError('Retirement intent not found.', 'JobRegistryNotFound');
-      if (await safeDirectoryPresent(join(this.root, intent.jobId)) || await safeDirectoryPresent(this.quarantinePath(intent))) throw new JobRegistryError('Retirement durable job state remains present.', 'JobRegistryInvalid');
+      if (!intent.revision || this.jobs.has(jobId) || await safeDirectoryPresent(join(this.root, intent.jobId)) || await safeDirectoryPresent(this.quarantinePath(intent))) throw new JobRegistryError('Retirement durable job state remains present.', 'JobRegistryInvalid');
       await unlink(this.retirementPath(jobId)); await syncDirectory(this.retirementDirectory()); this.retirements.delete(jobId); this.reservedIds.delete(jobId);
     });
   }
@@ -345,16 +350,30 @@ export class JobRegistry {
     } catch (error: any) { if (error?.code === 'ENOENT') return undefined; throw error; }
   }
   private async assertRetirementBinding(directory: string, intent: RetirementIntent): Promise<void> {
+    try { const stored = await this.readStoredJob(directory, intent.jobId); if (retirementBinding(stored) !== intent.binding) throw new Error(); }
+    catch { throw new JobRegistryError('Retirement intent does not match its durable job record.', 'JobRegistryInvalid'); }
+  }
+  private async readStoredJob(directory: string, jobId: string): Promise<StoredJob> {
     const path = join(directory, 'job.json');
     try {
       const info = await lstat(path); if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_RECORD_BYTES) throw new Error();
       const stored = storedJobSchema.parse(JSON.parse(await readFile(path, 'utf8')));
-      if (stored.job.jobId !== intent.jobId || retirementBinding(stored) !== intent.binding) throw new Error();
-    } catch { throw new JobRegistryError('Retirement intent does not match its durable job record.', 'JobRegistryInvalid'); }
+      if (stored.job.jobId !== jobId) throw new Error(); return stored;
+    } catch { throw new JobRegistryError('Detached job record is unavailable or invalid.', 'JobRegistryInvalid'); }
   }
   private hideRetired(jobId: string): void { this.jobs.delete(jobId); this.outputOverlays.delete(jobId); this.recovered.delete(jobId); }
   private async write(stored: StoredJob): Promise<void> { await this.assertSafeRoot(true); const path = jobRecordPath(dirname(this.root), stored.job.jobId); await ensureSafeJobDirectory(dirname(path)); const contents = JSON.stringify(encode(stored)); if (Buffer.byteLength(contents, 'utf8') > MAX_RECORD_BYTES) throw new JobRegistryError('Detached job metadata exceeds the durable record limit.', 'JobRegistryInvalid'); await this.persist(path, contents); }
-  private async reserveRevision(): Promise<number> { await this.assertSafeRoot(true); const revision = this.nextRevision; const next = checkedNext(revision); await atomicWrite(this.highwaterPath(), JSON.stringify({ version: STORE_VERSION, nextRevision: next })); this.nextRevision = next; return revision; }
+  private async reserveRevision(): Promise<number> {
+    await this.assertSafeRoot(true); const revision = this.nextRevision; const next = checkedNext(revision);
+    try { await durableAtomicWrite(this.highwaterPath(), JSON.stringify({ version: STORE_VERSION, nextRevision: next })); }
+    catch (error) {
+      // A directory fsync may report failure after rename. Never reuse a
+      // revision if its durable highwater may already have advanced.
+      const persisted = await this.loadHighwater(); if (persisted >= next) this.nextRevision = persisted;
+      throw error;
+    }
+    this.nextRevision = next; return revision;
+  }
   private async commit(stored: StoredJob): Promise<boolean> {
     const event = auditEntry(stored);
     await this.preflightAuditCapacity(event);
