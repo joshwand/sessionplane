@@ -8,8 +8,8 @@ export const JOB_SAMPLE_BRIDGE_RESERVE_BYTES = 64;
 export const JOB_SAMPLE_BRIDGE_RESERVE_LINES = 2;
 const CONTENT_BYTES = JOB_SAMPLE_MESSAGE_BYTES - JOB_SAMPLE_BRIDGE_RESERVE_BYTES;
 const CONTENT_LINES = JOB_SAMPLE_MESSAGE_LINES - JOB_SAMPLE_BRIDGE_RESERVE_LINES;
-const PAGE_BYTES = 16 * 1024;
-const PAGE_LINES = 1000;
+const PAGE_BYTES = 2 * 1024;
+const PAGE_LINES = 64;
 const MAX_SCANNED_BYTES = 8 * 1024 * 1024;
 
 export class JobSampleContextError extends Error {
@@ -67,12 +67,13 @@ export class JobSampleContextBuilder {
     if (!fits(`${metadata}\n\n${instruction}\n${fallback}`, CONTENT_BYTES, CONTENT_LINES))
       throw new JobSampleContextError('Sampling instruction does not fit the delivered-message budget.', 'InstructionTooLarge');
     const head: Segment[] = []; const tail: Segment[] = [];
-    let headBytes = 0; let tailBytes = 0; let scannedBytes = 0; let removedBytes = 0;
+    let headBytes = 0; let tailBytes = 0; let headLines = 0; let tailLines = 0; let scannedBytes = 0;
     let truncated = false; let cursor = after; let through = after;
-    let headClosed = false; const gaps = new Set<string>();
+    let headClosed = false; let hasRetainedGap = false;
     // Keep half the usable message for each side; output headers are accounted
     // for when rendering, so this conservative split never needs unbounded text.
     const segmentBudget = Math.floor((CONTENT_BYTES - Buffer.byteLength(metadata) - Buffer.byteLength(instruction)) / 2);
+    const segmentLineBudget = Math.floor((CONTENT_LINES - metadata.split('\n').length - instruction.split('\n').length - 3) / 2);
     while (cursor !== requestedThrough) {
       if (scannedBytes >= MAX_SCANNED_BYTES)
         throw new JobSampleContextError('Sampling output changed or exceeded the bounded scan.', 'OutputTooLarge');
@@ -80,23 +81,18 @@ export class JobSampleContextBuilder {
       if (page.start !== cursor || page.end === cursor)
         throw new JobSampleContextError('Output endpoint did not advance a valid sampling cursor.', 'InvalidRange');
       through = page.end; cursor = page.end;
-      for (const gap of page.removedUnread) {
-        const key = `${gap.start}\0${gap.end}`;
-        if (!gaps.has(key)) { gaps.add(key); removedBytes += distance(request.job.jobId, gap.start, gap.end); }
-      }
+      if (page.removedUnread.length) hasRetainedGap = true;
       if (page.truncated || page.removedUnread.length) truncated = true;
       for (const chunk of page.chunks) {
         const rawBytes = distance(request.job.jobId, chunk.start, chunk.end);
         scannedBytes += rawBytes;
         if (scannedBytes > MAX_SCANNED_BYTES) throw new JobSampleContextError('Sampling retained output exceeds the bounded scan.', 'OutputTooLarge');
-        const source = { text: safeText(chunk.text), start: chunk.start, end: chunk.end, at: safeTime(chunk.at), rawBytes };
-        const segment = boundedSegment(source, headClosed);
-        if (!headClosed && headBytes + renderedBytes(segment) <= segmentBudget) { head.push(segment); headBytes += renderedBytes(segment); }
+        const segment = { text: safeText(chunk.text), start: chunk.start, end: chunk.end, at: safeTime(chunk.at), rawBytes };
+        if (!headClosed && headBytes + renderedBytes(segment) <= segmentBudget && headLines + renderedLines(segment) <= segmentLineBudget) { head.push(segment); headBytes += renderedBytes(segment); headLines += renderedLines(segment); }
         else {
           headClosed = true;
-          const tailSegment = boundedSegment(source, true);
-          tail.push(tailSegment); tailBytes += renderedBytes(tailSegment);
-          while (tailBytes > segmentBudget && tail.length) tailBytes -= renderedBytes(tail.shift()!);
+          tail.push(segment); tailBytes += renderedBytes(segment); tailLines += renderedLines(segment);
+          while ((tailBytes > segmentBudget || tailLines > segmentLineBudget) && tail.length) { const removed = tail.shift()!; tailBytes -= renderedBytes(removed); tailLines -= renderedLines(removed); }
         }
       }
       if (!page.hasMore) break;
@@ -105,7 +101,7 @@ export class JobSampleContextBuilder {
     const shown = [...head, ...tail];
     const shownRaw = shown.reduce((sum, item) => sum + item.rawBytes, 0);
     const omitted = Math.max(0, requestedBytes - shownRaw);
-    const body = render(head, tail, omitted, removedBytes);
+    const body = render(head, tail, omitted, hasRetainedGap);
     let text = `${metadata}\n\n${instruction}\n${body}`;
     // Segment budgeting is deliberately conservative, but preserve the public
     // cap if unusually long cursor/timestamp headers consume the margin.
@@ -144,31 +140,11 @@ function compact(value: string, max: number): string {
   return `${value.slice(0, end)}… [${bytes - Buffer.byteLength(value.slice(0, end))} bytes omitted]`;
 }
 function renderedBytes(segment: Segment): number { return Buffer.byteLength(`[${segment.at} ${segment.start}..${segment.end}]\n${segment.text}\n`); }
-function boundedSegment(segment: Segment, suffix = false): Segment {
-  const byteLimit = 4096; const lineLimit = 48;
-  if (Buffer.byteLength(segment.text) <= byteLimit && segment.text.split('\n').length <= lineLimit) return segment;
-  let kept = ''; let lines = 0;
-  for (const part of (suffix ? [...segment.text.split(/(?<=\n)/)].reverse() : segment.text.split(/(?<=\n)/))) {
-    if (lines + (part.match(/\n/g)?.length ?? 0) > lineLimit) break;
-    if (Buffer.byteLength(kept + part) > byteLimit) { kept = suffix ? utf8Suffix(part, byteLimit - Buffer.byteLength(kept)) + kept : kept + utf8Prefix(part, byteLimit - Buffer.byteLength(kept)); break; }
-    kept = suffix ? part + kept : kept + part; lines += part.match(/\n/g)?.length ?? 0;
-  }
-  return { ...segment, text: `${suffix ? '[preview only; tail of' : ''}${suffix ? '\n' : ''}${kept}\n[preview only; ${segment.rawBytes} raw output bytes remain omitted]`, rawBytes: 0 };
-}
-function utf8Prefix(value: string, maxBytes: number): string {
-  let end = 0; let bytes = 0;
-  for (const char of value) { const size = Buffer.byteLength(char); if (bytes + size > maxBytes) break; bytes += size; end += char.length; }
-  return value.slice(0, end);
-}
-function utf8Suffix(value: string, maxBytes: number): string {
-  let bytes = 0; const chars: string[] = [];
-  for (const char of Array.from(value).reverse()) { const size = Buffer.byteLength(char); if (bytes + size > maxBytes) break; bytes += size; chars.push(char); }
-  return chars.reverse().join('');
-}
-function render(head: Segment[], tail: Segment[], omitted: number, removed: number): string {
+function renderedLines(segment: Segment): number { return 1 + segment.text.split('\n').length; }
+function render(head: Segment[], tail: Segment[], omitted: number, hasRetainedGap: boolean): string {
   const lines = head.map(renderSegment);
   if (omitted) lines.push(`[${omitted} raw output bytes omitted between retained head and tail]`);
-  if (removed) lines.push(`[${removed} raw output bytes were no longer retained]`);
+  if (hasRetainedGap) lines.push('[retained-output gap encountered]');
   lines.push(...tail.map(renderSegment));
   return lines.length ? lines.join('\n') : '[no retained output in the requested range]';
 }

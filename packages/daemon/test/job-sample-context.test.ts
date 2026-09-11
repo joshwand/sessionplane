@@ -23,12 +23,12 @@ describe('job sample context', () => {
     const result = await f.builder.build({ job, instruction: 'Summarize this output.' });
     expect(result).toMatchObject({ after: cursor(0), through: cursor(8), truncation: false });
     expect(result.text).toContain('origin=createdBy=agent session=s'); expect(result.text).toContain('outputAfter=' + cursor(0)); expect(result.text).toContain('head'); expect(result.text).toContain('tail');
-    expect(f.requests).toHaveLength(2); expect(f.requests[0]).toMatchObject({ after: cursor(0), before: cursor(8), maxBytes: 16 * 1024 }); expect(f.requests[1]!.after).toBe(cursor(4));
+    expect(f.requests).toHaveLength(2); expect(f.requests[0]).toMatchObject({ after: cursor(0), before: cursor(8), maxBytes: 2 * 1024 }); expect(f.requests[1]!.after).toBe(cursor(4));
   });
   it('makes binary and control text safe and states retained gaps and elision', async () => {
     const f = fake([page(0, 3, 'a\u0001b', true), { ...page(3, 9, '\\xFF tail', false, [{ start: cursor(3), end: cursor(6) }]), chunks: [{ stream: 'stdout', text: '\\xFF tail', start: cursor(6), end: cursor(9), at: '2026-09-10T01:02:03.000Z' }] }], 9);
     const result = await f.builder.build({ job, instruction: 'inspect' });
-    expect(result.truncation).toBe(true); expect(result.text).toContain('a\\x01b'); expect(result.text).toContain('3 raw output bytes omitted'); expect(result.text).toContain('3 raw output bytes were no longer retained'); expect(result.text).not.toMatch(/\u0001/);
+    expect(result.truncation).toBe(true); expect(result.text).toContain('a\\x01b'); expect(result.text).toContain('3 raw output bytes omitted'); expect(result.text).toContain('retained-output gap encountered'); expect(result.text).not.toMatch(/\u0001/);
   });
   it('honors explicit real range and rejects non-progressing or oversized scans', async () => {
     const f = fake([page(4, 8, 'tail')], 12);
@@ -45,12 +45,12 @@ describe('job sample context', () => {
     expect(result.truncation).toBe(true); expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
     await expect(f.builder.build({ job, instruction: 'x'.repeat(JOB_SAMPLE_MESSAGE_BYTES) })).rejects.toBeInstanceOf(JobSampleContextError);
   });
-  it('keeps real head and tail previews within the complete delivery limit', async () => {
+  it('keeps real head and tail chunks within the complete delivery limit', async () => {
     const home = await mkdtemp(join(tmpdir(), 'vsagent-sample-context-')); const output = new JobOutputStore(home); await output.load();
     await output.append('job', 'stdout', Buffer.from('start\\n' + 'x'.repeat(180_000) + '\\nend\\n'));
     const builder = new JobSampleContextBuilder({ projection: (id, target) => output.projection(id, target), readOutput: (request) => output.readOutput(request) });
     const result = await builder.build({ job, instruction: 'summarize all output' });
-    expect(result.text).toContain('start'); expect(result.text).toContain('end'); expect(result.text).toContain('preview only'); expect(result.text).toContain('raw output bytes omitted');
+    expect(result.text).toContain('start'); expect(result.text).toContain('end'); expect(result.text).toContain('raw output bytes omitted');
     expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
   });
   it('reads real retained gaps and permits a large logical gap when retained bytes stay bounded', async () => {
