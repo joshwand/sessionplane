@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Deliberately small, disk-backed Codex app-server for isolated daemon tests.
 // It never reads CODEX_HOME or credentials: VSAGENT_FAKE_CODEX_ROOT is mandatory.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+// Write <root>/complete/<threadId> to complete the active turn. The child that
+// last resumed that thread owns the turn and emits its turn/completed notification.
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import readline from 'node:readline';
@@ -14,6 +16,9 @@ if (!root) {
 }
 mkdirSync(root, { recursive: true });
 const statePath = join(root, 'threads.json');
+const lockPath = join(root, '.threads.lock');
+const completionPath = join(root, 'complete');
+const sleepCell = new Int32Array(new SharedArrayBuffer(4));
 
 function load() {
   try {
@@ -24,9 +29,20 @@ function load() {
     throw error;
   }
 }
-let state = load();
+let state = { threads: [], sequence: 0 };
+function acquireLock() {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try { mkdirSync(lockPath); return; }
+    catch (cause) {
+      if (!cause || cause.code !== 'EEXIST') throw cause;
+      Atomics.wait(sleepCell, 0, 0, 10);
+    }
+  }
+  throw new Error('timed out acquiring fake Codex fixture lock');
+}
+function releaseLock() { rmdirSync(lockPath); }
 function save() {
-  const temporary = `${statePath}.${process.pid}.tmp`;
+  const temporary = `${statePath}.${process.pid}.${state.sequence}.tmp`;
   writeFileSync(temporary, JSON.stringify(state));
   renameSync(temporary, statePath);
 }
@@ -85,7 +101,7 @@ function itemsPage(thread, params) {
   const nextOffset = offset + data.length;
   return { data, nextCursor: nextOffset < newest.length ? `fake:${nextOffset}` : null };
 }
-function handle(message) {
+function handleLocked(message) {
   if (!message || typeof message !== 'object' || typeof message.method !== 'string') return;
   if (!Object.hasOwn(message, 'id')) return; // initialized is a client notification.
   const { id, method } = message;
@@ -106,6 +122,10 @@ function handle(message) {
   if (method === 'thread/read' || method === 'thread/resume') {
     const thread = findThread(params.threadId);
     if (!thread) return error(id, -32600, `unknown fake thread ${String(params.threadId)}`);
+    if (method === 'thread/resume' && thread.activeTurnId) {
+      const turn = thread.turns.find((candidate) => candidate.id === thread.activeTurnId);
+      if (turn) { turn.ownerPid = process.pid; save(); }
+    }
     return response(id, { thread: threadView(thread, method === 'thread/read' && params.includeTurns === true) });
   }
   if (method === 'thread/items/list') {
@@ -117,7 +137,7 @@ function handle(message) {
     const thread = findThread(params.threadId);
     if (!thread) return error(id, -32600, `unknown fake thread ${String(params.threadId)}`);
     if (thread.activeTurnId) return error(id, -32000, 'fake thread already has an active turn');
-    const turn = { id: `fake-turn-${++state.sequence}-${randomUUID()}`, status: 'inProgress', items: [] };
+    const turn = { id: `fake-turn-${++state.sequence}-${randomUUID()}`, status: 'inProgress', ownerPid: process.pid, items: [] };
     const item = { id: `fake-user-${++state.sequence}-${randomUUID()}`, type: 'userMessage', content: [{ type: 'text', text: textFromInput(params.input) }] };
     turn.items.push(item); thread.turns.push(turn); thread.activeTurnId = turn.id;
     thread.preview ||= textFromInput(params.input); thread.updatedAt = now(); save();
@@ -126,14 +146,6 @@ function handle(message) {
     notification('item/started', { threadId: thread.id, turnId: turn.id, item });
     if (process.env.VSAGENT_FAKE_CODEX_TURN_MODE === 'auto') complete(thread, turn);
     return;
-  }
-  if (method === 'fake/completeTurn') {
-    const thread = findThread(params.threadId);
-    const turn = thread?.turns.find((candidate) => candidate.id === (params.turnId ?? thread.activeTurnId));
-    if (!thread || !turn) return error(id, -32600, 'no matching fake turn');
-    const status = params.status === 'interrupted' ? 'interrupted' : 'completed';
-    if (!complete(thread, turn, status)) return error(id, -32000, 'fake turn is not active');
-    return response(id, {});
   }
   if (method === 'turn/interrupt') {
     const thread = findThread(params.threadId);
@@ -145,6 +157,49 @@ function handle(message) {
   return error(id, -32601, `method not found: ${method}`);
 }
 
+function handle(message) {
+  if (!message || typeof message !== 'object' || typeof message.method !== 'string') return;
+  if (!Object.hasOwn(message, 'id')) return; // initialized is a client notification.
+  let locked = false;
+  try {
+    acquireLock(); locked = true;
+    state = load(); // Separate runner, feed, and catalog children share this fixture root.
+    handleLocked(message);
+  } catch (cause) {
+    error(message.id, -32603, String(cause));
+  } finally {
+    if (locked) {
+      try { releaseLock(); } catch { /* a competing fixture owner must not hang */ }
+    }
+  }
+}
+
+function processCompletionSignals() {
+  let signals;
+  try { signals = readdirSync(completionPath); } catch (cause) {
+    if (cause && cause.code === 'ENOENT') return;
+    process.stderr.write(`fake completion signal error: ${String(cause)}\n`); return;
+  }
+  for (const threadId of signals) {
+    const signal = join(completionPath, threadId);
+    let locked = false;
+    try {
+      acquireLock(); locked = true; state = load();
+      const thread = findThread(threadId);
+      const turn = thread?.turns.find((candidate) => candidate.id === thread.activeTurnId);
+      // Only the app-server that owns the active turn emits the completion.
+      if (turn?.ownerPid === process.pid && complete(thread, turn)) unlinkSync(signal);
+    } catch (cause) {
+      process.stderr.write(`fake completion signal error: ${String(cause)}\n`);
+    } finally {
+      if (locked) {
+        try { releaseLock(); } catch { /* see handle() */ }
+      }
+    }
+  }
+}
+
 readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
   try { handle(JSON.parse(line)); } catch (cause) { process.stderr.write(`invalid fake app-server input: ${String(cause)}\n`); }
 });
+setInterval(processCompletionSignals, 25).unref();
