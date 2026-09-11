@@ -8,9 +8,6 @@ export const JOB_SAMPLE_BRIDGE_RESERVE_BYTES = 64;
 export const JOB_SAMPLE_BRIDGE_RESERVE_LINES = 2;
 const CONTENT_BYTES = JOB_SAMPLE_MESSAGE_BYTES - JOB_SAMPLE_BRIDGE_RESERVE_BYTES;
 const CONTENT_LINES = JOB_SAMPLE_MESSAGE_LINES - JOB_SAMPLE_BRIDGE_RESERVE_LINES;
-const PAGE_BYTES = 2 * 1024;
-const PAGE_LINES = 64;
-const MAX_SCANNED_BYTES = 8 * 1024 * 1024;
 
 export class JobSampleContextError extends Error {
   constructor(message: string, readonly code: 'InvalidRange' | 'InstructionTooLarge' | 'OutputTooLarge') {
@@ -29,6 +26,8 @@ export interface BuildJobSampleContextRequest {
   job: DetachedJob;
   targetSessionId?: string;
   provenance?: DetachedJobProvenance;
+  /** Coordinator snapshot captured under its reader fence; avoids a second projection race. */
+  projection?: OutputProjection;
   instruction: string;
   range?: JobSampleContextRange;
 }
@@ -55,7 +54,7 @@ export class JobSampleContextBuilder {
   async build(request: BuildJobSampleContextRequest): Promise<JobSampleContextResult> {
     if (!request.instruction || typeof request.instruction !== 'string')
       throw new JobSampleContextError('Sampling instruction is required.', 'InstructionTooLarge');
-    const projection = await this.ports.projection(request.job.jobId, request.targetSessionId);
+    const projection = request.projection ?? await this.ports.projection(request.job.jobId, request.targetSessionId);
     const after = request.range?.after ?? projection.readerCursor;
     const requestedThrough = request.range?.before ?? projection.endCursor;
     let requestedBytes: number;
@@ -70,6 +69,7 @@ export class JobSampleContextBuilder {
     const headRead = await this.ports.readOutput({ jobId: request.job.jobId, after, before: requestedThrough, maxBytes: 8 * 1024, maxLines: 80 });
     if (headRead.start !== after) throw new JobSampleContextError('Output endpoint returned an invalid head cursor.', 'InvalidRange');
     const tailRead = headRead.end === requestedThrough ? undefined : await this.ports.readOutputTail({ jobId: request.job.jobId, after: headRead.end, before: requestedThrough, maxBytes: 8 * 1024, maxLines: 80 });
+    if (tailRead !== undefined) { try { distance(request.job.jobId, headRead.end, tailRead.start); } catch { throw new JobSampleContextError('Output endpoint returned an invalid tail cursor.', 'InvalidRange'); } }
     const head = headRead.chunks.map((chunk) => segment(request.job.jobId, chunk));
     const tail = (tailRead?.chunks ?? []).map((chunk) => segment(request.job.jobId, chunk));
     const shown = [...head, ...tail];
@@ -79,14 +79,17 @@ export class JobSampleContextBuilder {
     let text = `${metadata}\n\n${instruction}\n${body}`;
     // Segment budgeting is deliberately conservative, but preserve the public
     // cap if unusually long cursor/timestamp headers consume the margin.
+    let fallbackUsed = false;
     if (!fits(text, CONTENT_BYTES, CONTENT_LINES)) {
       text = `${metadata}\n\n${instruction}\n${fallback}`;
+      fallbackUsed = true;
     }
-    return { text, after, through: requestedThrough, truncation: metadataTruncated || omitted > 0 || headRead.truncated || Boolean(tailRead?.truncated) };
+    const through = tailRead?.end ?? headRead.end;
+    return { text, after, through, truncation: fallbackUsed || metadataTruncated || omitted > 0 || headRead.truncated || Boolean(tailRead?.truncated) };
   }
 
   private metadata(job: DetachedJob, provenance: DetachedJobProvenance, after: string, through: string): { text: string; truncated: boolean } {
-    const rawOrigin = `createdBy=${provenance.createdBy}${provenance.sessionId ? ` session=${provenance.sessionId}` : ''}${provenance.turnId ? ` turn=${provenance.turnId}` : ''}${provenance.provider ? ` provider=${provenance.provider}` : ''}`;
+    const rawOrigin = safeMetadata(`createdBy=${provenance.createdBy}${provenance.sessionId ? ` session=${provenance.sessionId}` : ''}${provenance.turnId ? ` turn=${provenance.turnId}` : ''}${provenance.provider ? ` provider=${provenance.provider}` : ''}`);
     const origin = compact(rawOrigin, 1024);
     const label = compact(job.label, 512);
     return { truncated: origin !== rawOrigin || label !== job.label, text: [
@@ -110,9 +113,10 @@ function safeText(value: string): string {
 function safeTime(value: string): string { return Number.isNaN(Date.parse(value)) ? 'unknown-time' : value; }
 function compact(value: string, max: number): string {
   const bytes = Buffer.byteLength(value); if (bytes <= max) return value;
-  let end = value.length; while (end && Buffer.byteLength(value.slice(0, end) + `… [${bytes - Buffer.byteLength(value.slice(0, end))} bytes omitted]`) > max) end--;
-  return `${value.slice(0, end)}… [${bytes - Buffer.byteLength(value.slice(0, end))} bytes omitted]`;
+  let kept = ''; for (const char of value) { const next = kept + char; if (Buffer.byteLength(next) + 32 > max) break; kept = next; }
+  return `${kept}… [metadata bytes omitted]`;
 }
+function safeMetadata(value: string): string { return value.replace(/[\u0000-\u001F\u007F]/g, (c) => `\\x${c.codePointAt(0)!.toString(16).padStart(2, '0').toUpperCase()}`); }
 function renderedBytes(segment: Segment): number { return Buffer.byteLength(`[${segment.at} ${segment.start}..${segment.end}]\n${segment.text}\n`); }
 function renderedLines(segment: Segment): number { return 1 + segment.text.split('\n').length; }
 function render(head: Segment[], tail: Segment[], omitted: number, hasRetainedGap: boolean): string {
