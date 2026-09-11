@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Deliberately small, disk-backed Codex app-server for isolated daemon tests.
 // It never reads CODEX_HOME or credentials: VSAGENT_FAKE_CODEX_ROOT is mandatory.
-// Write <root>/complete/<threadId> to complete the active turn. The child that
-// last resumed that thread owns the turn and emits its turn/completed notification.
+// Write the exact active turn id plus a newline to <root>/complete/<threadId>.
+// The child that last resumed that thread owns the turn and emits turn/completed.
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -188,7 +188,12 @@ function processCompletionSignals() {
       const thread = findThread(threadId);
       const turn = thread?.turns.find((candidate) => candidate.id === thread.activeTurnId);
       // Only the app-server that owns the active turn emits the completion.
-      if (turn?.ownerPid === process.pid && complete(thread, turn)) unlinkSync(signal);
+      if (turn?.ownerPid === process.pid) {
+        const requestedTurnId = readFileSync(signal, 'utf8').trim();
+        if (requestedTurnId === turn.id) complete(thread, turn);
+        // A signal can outlive the turn it targeted; never apply it to a later turn.
+        unlinkSync(signal);
+      }
     } catch (cause) {
       process.stderr.write(`fake completion signal error: ${String(cause)}\n`);
     } finally {

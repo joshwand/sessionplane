@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CodexFeed } from '../src/codex-feed.js';
 import { CodexAppServerTransport } from '../src/runners/codex-app-server.js';
@@ -42,8 +42,7 @@ describe('fake Codex app-server fixture', () => {
       const started = await first.request('thread/start', { cwd: storage });
       const threadId = (started as any).thread.id as string;
       const turn = await first.request('turn/start', { threadId, input: [{ type: 'text', text: 'authoritative user text' }] }) as any;
-      await new Promise<void>((resolve) => setTimeout(resolve, 20));
-      expect(notices).toEqual(expect.arrayContaining(['turn/started', 'item/started']));
+      await vi.waitFor(() => expect(notices).toEqual(expect.arrayContaining(['turn/started', 'item/started'])));
       first.close();
       await second.connect();
       expect(await second.request('thread/resume', { threadId })).toMatchObject({ thread: { id: threadId, status: { type: 'active' } } });
@@ -51,8 +50,15 @@ describe('fake Codex app-server fixture', () => {
       expect(page.data[0].item).toEqual(expect.objectContaining({ type: 'userMessage', content: [{ type: 'text', text: 'authoritative user text' }] }));
       mkdirSync(join(storage, 'complete'));
       writeFileSync(join(storage, 'complete', threadId), `${turn.turn.id}\n`);
-      await new Promise<void>((resolve) => setTimeout(resolve, 60));
-      expect(resumedNotices).toContain('turn/completed');
+      await vi.waitFor(() => expect(resumedNotices).toContain('turn/completed'));
+      expect(await second.request('thread/read', { threadId })).toMatchObject({ thread: { status: { type: 'idle' } } });
+      const nextTurn = await second.request('turn/start', { threadId, input: [{ type: 'text', text: 'next turn' }] }) as any;
+      const signal = join(storage, 'complete', threadId);
+      writeFileSync(signal, `${turn.turn.id}\n`);
+      await vi.waitFor(() => expect(existsSync(signal)).toBe(false));
+      expect(await second.request('thread/read', { threadId })).toMatchObject({ thread: { status: { type: 'active' } } });
+      writeFileSync(signal, `${nextTurn.turn.id}\n`);
+      await vi.waitFor(() => expect(resumedNotices.filter((method) => method === 'turn/completed')).toHaveLength(2));
       expect(await second.request('thread/read', { threadId })).toMatchObject({ thread: { status: { type: 'idle' } } });
       await expect(second.request('not/a/real/request', {})).rejects.toMatchObject({ code: -32601 });
       expect(JSON.parse(readFileSync(join(storage, 'threads.json'), 'utf8')).threads).toHaveLength(1);
