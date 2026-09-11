@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { OutputProjection } from './job-output-store.js';
 import type { JobMessageReceipt } from './job-session-delivery.js';
@@ -126,8 +126,11 @@ export class JobDeliveryReceipts {
     const path = this.path(jobId, sessionId);
     try {
       const info = await lstat(path);
-      if (!info.isFile() || info.size > MAX_RECEIPT_BYTES) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
-      const value = JSON.parse(await readFile(path, 'utf8'));
+      if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_RECEIPT_BYTES) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
+      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      let raw: string;
+      try { raw = await file.readFile({ encoding: 'utf8' }); } finally { await file.close(); }
+      const value = JSON.parse(raw);
       return this.validate(value, jobId, sessionId);
     }
     catch (error: any) { if (error?.code === 'ENOENT') return { version: 1, jobId, sessionId, revision: 0 }; if (error instanceof JobDeliveryReceiptError) throw error; throw new JobDeliveryReceiptError('Delivery receipt is unavailable or corrupt.', 'OutputUnavailable'); }
