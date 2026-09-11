@@ -39,6 +39,7 @@ export interface SupervisorLaunch {
   /** Preassigned durable owner identity for capacity reservations. */
   supervisorNonce?: string;
   initialOutputCapBytes?: number;
+  maintenanceIntervalMs?: number;
   supervisorScript: string;
 }
 type Descriptor = { version: 1; jobId: string; nonce: string; host: '127.0.0.1'; port: number; token: string; supervisor: ProcessIdentity };
@@ -102,7 +103,8 @@ export class JobSupervisorConnection {
   async projection(jobId: string, sessionId?: string): Promise<OutputProjection> { return projectionResult(await this.request('projection', { jobId, ...(sessionId === undefined ? {} : { sessionId }) }), jobId); }
   async ackAgent(request: AckAgentRequest): Promise<string> { return ackResult(await this.request('ackAgent', request)); }
   async maintainOwner(capBytes?: number): Promise<SupervisorMaintenance> { return maintenanceResult(await this.request('maintainOwner', capBytes === undefined ? {} : { capBytes }), this.descriptor); }
-  private request(method: 'status' | 'stop' | 'readOutput' | 'readOutputTail' | 'projection' | 'ackAgent' | 'maintainOwner', params?: unknown): Promise<any> {
+  async retireOwner(): Promise<SupervisorMaintenance> { return maintenanceResult(await this.request('retireOwner', {}), this.descriptor); }
+  private request(method: 'status' | 'stop' | 'readOutput' | 'readOutputTail' | 'projection' | 'ackAgent' | 'maintainOwner' | 'retireOwner', params?: unknown): Promise<any> {
     return new Promise((resolveRequest, reject) => {
       const socket = connect({ host: this.descriptor.host, port: this.descriptor.port }); let data = '';
       let settled = false;
@@ -163,6 +165,15 @@ export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<
       const p = params as { capBytes?: unknown }; if (!p || (p.capBytes !== undefined && (typeof p.capBytes !== 'number' || !Number.isSafeInteger(p.capBytes) || p.capBytes < 0 || p.capBytes > 8 * 1024 * 1024))) throw new JobSupervisorError('Invalid owner maintenance request.', 'Invalid');
       const result = await output.maintainOwner(config.jobId, p.capBytes as number | undefined);
       return { ...result, nonce: config.supervisorNonce, drained: finalOutputDrained } satisfies SupervisorMaintenance;
+    }
+    if (method === 'retireOwner') {
+      if (!terminal(state) || !finalOutputDrained) throw new JobSupervisorError('Owner output is not finally drained.', 'Invalid');
+      const proof = await output.maintainOwner(config.jobId);
+      if (!proof.terminalAt || Date.now() - Date.parse(proof.terminalAt) < 7 * 24 * 60 * 60 * 1000) throw new JobSupervisorError('Owner output has not reached expiry.', 'Invalid');
+      await output.maintain();
+      const retired = await output.maintainOwner(config.jobId, 0);
+      setTimeout(() => server.close(), 0);
+      return { ...retired, nonce: config.supervisorNonce, drained: true } satisfies SupervisorMaintenance;
     }
     if (method !== 'stop') throw new JobSupervisorError('Unknown supervisor method.', 'Invalid');
     const { force } = validateStop(params);
@@ -245,6 +256,8 @@ export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<
   await new Promise<void>((done, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', () => done()); });
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('No supervisor control address.');
   await atomicPrivate(join(config.jobDirectory, DESCRIPTOR), JSON.stringify({ version: 1, jobId: config.jobId, nonce: config.supervisorNonce, host: '127.0.0.1', port: address.port, token: tokenValue, supervisor } satisfies Descriptor));
+  const interval = setInterval(() => { void output.maintain().catch(() => { outputUnavailable = true; }); }, config.maintenanceIntervalMs ?? 60 * 60 * 1000);
+  interval.unref(); server.once('close', () => clearInterval(interval));
 }
 
 function serve(socket: Socket, expectedToken: string, handler: (method: string, params: unknown) => Promise<unknown>) {

@@ -219,6 +219,12 @@ describe('managed job supervisor (real subprocess)', () => {
     expect(status).toMatchObject({ state: 'exited', exit: { code: 0 } });
   });
 
+  it('authenticates durable owner maintenance only after final output drain', async () => {
+    const { connection } = await launch(['-e', 'process.stdout.write("final");']);
+    await eventually(() => connection.status(), (status) => status.state === 'exited');
+    await expect(connection.maintainOwner(0)).resolves.toMatchObject({ jobId: 'managed-job', capBytes: 0, retainedBytes: 0, drained: true });
+  });
+
   it('gracefully stops when possible, escalates when ignored, and repeated stop is idempotent', async () => {
     const graceful = await launch(['-e', 'setInterval(() => {}, 1000)']);
     expect((await graceful.connection.stop()).state).toBe('stopping');
