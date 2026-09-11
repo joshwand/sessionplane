@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:51'
-updated_date: '2026-09-11 07:21'
+updated_date: '2026-09-11 07:32'
 labels:
   - m3
   - detached
@@ -33,6 +33,8 @@ Implement seven-day terminal record expiry after proven owner retirement, safe q
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root relaunched /root/retirement_finish preserving uncommitted registry retirement draft. Required review fixes include final removal revision ordering, binding validation, durable journal/fault fencing and cleanup preconditions; not approved.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] Registry-only5a7e6ff passes root36tests but remains unapproved: output-overlay binding, failed-rename revision retry and durable highwater findings need fixes. External receipt/quota/process retirement orchestration not implemented yet.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] Registry primitive217ab10 integrated as8fce71d after independent resource_runtime approval and root41focusedcases. Root workspace build passed; full daemon882pass/1lifecyclepoll-timingfailure (isolated3lifecyclecases passed); pending fixturewait fix records1s polling versus1s assertion. Coordinatorc639038 unmerged; peerreview found phase-replay and destructive-path validation blockers, fixes underway.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

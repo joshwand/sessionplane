@@ -50,12 +50,121 @@ async function connect(port: number, token: string) {
   };
 }
 
+/** A provider-free attached idle session whose feed is the delivery authority. */
+function attachDeliveryTarget(server: DaemonServer, root: string, sessionId: string, status: 'idle' | 'running' = 'idle') {
+  let listeners: Array<{ onAppend(item: any): void; onReplace(item: any): void }> = [];
+  const visible: string[] = []; let sends = 0;
+  const feed = {
+    async start() { return []; },
+    subscribe(events: { onAppend(item: any): void; onReplace(item: any): void }) { listeners.push(events); return () => { listeners = listeners.filter((entry) => entry !== events); }; },
+    get listenerCount() { return listeners.length; }, dispose() {},
+  };
+  const runner = { kind: 'fixture', status, async start() {}, send(text: string) { sends++; visible.push(text); for (const listener of listeners) listener.onAppend({ kind: 'user', id: `accepted-${sends}`, text }); }, async interrupt() {}, async setPermissionMode() {}, respondPermission() { return false; }, async stop() {} };
+  const state = server as any;
+  state.runners.set(sessionId, runner);
+  state.lastPublished.set(sessionId, { id: sessionId, provider: 'claude', transcriptPath: join(root, `${sessionId}.jsonl`) });
+  state.feeds.set(sessionId, feed);
+  return { feed, visible, sends: () => sends };
+}
+
 describe('detached job read-side RPC', () => {
+  it('delivers an exact visible sample without a UI lease, acknowledges by default, and keeps explicit ack:false target state private', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); const initial = await seed(dir);
+    const { server, info } = await start(dir, true); const canonical = attachDeliveryTarget(server, dir, 'session-a');
+    const client = await connect(info.port, info.token);
+    const sample = await client.call('jobs.sample', { jobId: 'job-one', instruction: 'Summarize exactly.' });
+    expect(sample.result).toMatchObject({ accepted: true, deliveredThrough: initial.end, queued: false, job: { sampling: { sampledCursor: initial.end, lastSampleResult: 'ok' }, output: { unreadBytes: 0 } } });
+    expect(canonical.feed.listenerCount).toBe(0); expect(canonical.sends()).toBe(1);
+    expect(canonical.visible[0]).toContain('Instruction:\nSummarize exactly.'); expect(canonical.visible[0]).toContain('hello'); expect(canonical.visible[0]).toMatch(/\[vsagent-delivery:[0-9a-f-]{36}\]$/);
+
+    (server as any).jobSampleAdmissions.clear(); (server as any).globalSampleAdmissions.splice(0); const other = attachDeliveryTarget(server, dir, 'session-b');
+    const replay = await client.call('jobs.feedToSession', { jobId: 'job-one', sessionId: 'session-b', ack: false });
+    expect(replay.result).toMatchObject({ accepted: true, job: { sampling: { targetSessionId: 'session-b', sampledCursor: initial.start }, output: { unreadBytes: 5 } } });
+    expect(other.feed.listenerCount).toBe(0); expect(other.sends()).toBe(1);
+    const canonicalState = await client.call('jobs.get', { jobId: 'job-one' });
+    expect(canonicalState.result.job).toMatchObject({ sampling: { sampledCursor: initial.end }, output: { unreadBytes: 0 } });
+    expect(canonicalState.result.job.sampling.targetSessionId).toBeUndefined();
+    await client.close();
+  });
+
+  it('refuses unattached or busy targets without resuming them, sending, or advancing their watermark', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir);
+    const { server, info } = await start(dir, true); const client = await connect(info.port, info.token);
+    const unavailable = await client.call('jobs.sample', { jobId: 'job-one' });
+    expect(unavailable.error?.code, JSON.stringify(unavailable)).toBe(-32022);
+    const busy = attachDeliveryTarget(server, dir, 'session-a', 'running');
+    (server as any).jobSampleAdmissions.clear(); (server as any).globalSampleAdmissions.splice(0);
+    expect((await client.call('jobs.sample', { jobId: 'job-one' })).error.code).toBe(-32022);
+    expect(busy.sends()).toBe(0); expect((await client.call('jobs.get', { jobId: 'job-one' })).result.job.output.unreadBytes).toBe(5);
+    await client.close();
+  });
+
+  it('classifies an observed store failure discovered after preparation as output unavailable without recording intent or sending', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir);
+    const { server, info } = await start(dir, true); const target = attachDeliveryTarget(server, dir, 'session-a'); const state = server as any;
+    state.jobRegistry.jobs.get('job-one').job.ownership = 'observed';
+    state.jobRegistry.recovered.delete('job-one');
+    const prepare = state.jobDeliveryReceipts.ports.prepare;
+    state.jobDeliveryReceipts.ports.prepare = async (...args: any[]) => { const prepared = await prepare(...args); state.jobRegistry.jobs.get('job-one').job.stale = { since: new Date().toISOString(), reason: 'store-error' }; return prepared; };
+    const client = await connect(info.port, info.token);
+    const stale = await client.call('jobs.sample', { jobId: 'job-one' });
+    expect(stale.error?.code, JSON.stringify(stale)).toBe(-32020);
+    expect(target.sends()).toBe(0); expect(await (await import('node:fs/promises')).readdir(join(dir, '.vsagent', 'delivery-receipts')).catch(() => [])).toEqual([]);
+    await client.close();
+  });
+
+  it('keeps an accepted delivery successful when metadata is pending and reconciles it after restart without resending', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir);
+    const first = await start(dir, true); const target = attachDeliveryTarget(first.server, dir, 'session-a'); const state = first.server as any;
+    const recordSampling = state.jobRegistry.recordSampling.bind(state.jobRegistry); state.jobRegistry.recordSampling = async () => { throw new Error('metadata disk fault'); };
+    const client = await connect(first.info.port, first.info.token);
+    expect((await client.call('jobs.sample', { jobId: 'job-one' })).result).toMatchObject({ accepted: true }); expect(target.sends()).toBe(1);
+    await client.close(); await first.server.close();
+    const second = await start(dir, true); const afterRestart = attachDeliveryTarget(second.server, dir, 'session-a');
+    const recovered = await connect(second.info.port, second.info.token);
+    await expect(recovered.call('jobs.get', { jobId: 'job-one' })).resolves.toMatchObject({ result: { job: { sampling: { lastSampleResult: 'ok' } } } });
+    expect(afterRestart.sends()).toBe(0); state.jobRegistry.recordSampling = recordSampling;
+    await recovered.close();
+  });
+
+  it('enforces per-job, global, and preparation ceilings while reconciliation does not consume admission', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir); const { server } = await start(dir, true); const state = server as any;
+    const release = state.admitJobSample('job-one'); expect(() => state.admitJobSample('job-one')).toThrow(); release();
+    for (const id of ['job-a', 'job-b', 'job-c']) { const done = state.admitJobSample(id); done(); }
+    expect(() => state.admitJobSample('job-d')).toThrow();
+    const before = state.globalSampleAdmissions.length; await state.jobDeliveryReceipts.reconcile('job-one', 'session-a').catch(() => undefined);
+    expect(state.globalSampleAdmissions).toHaveLength(before);
+  });
+
+  it('does not let a delayed old-target sample revert a newly configured canonical target', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); const initial = await seed(dir); const { server, info } = await start(dir, true); const a = attachDeliveryTarget(server, dir, 'session-a');
+    let release!: () => void; const gate = new Promise<void>((resolve) => { release = resolve; }); const state = server as any; const projection = state.jobOutputProjection.bind(server); let first = true;
+    state.jobOutputProjection = async (...args: any[]) => { if (first) { first = false; await gate; } return await projection(...args); };
+    const client = await connect(info.port, info.token); const pending = client.call('jobs.sample', { jobId: 'job-one' });
+    await new Promise((resolve) => setTimeout(resolve, 0)); await state.jobRegistry.recordSampling('job-one', { mode: 'manual', targetSessionId: 'session-b', sampledCursor: initial.start }); release(); await pending;
+    expect(a.sends()).toBe(1); expect((await client.call('jobs.get', { jobId: 'job-one' })).result.job.sampling.targetSessionId).toBe('session-b'); await client.close();
+  });
   it('keeps an unavailable store absent rather than reporting an empty verified list', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir);
     const { info } = await start(dir, false); const client = await connect(info.port, info.token);
     expect((await client.call('daemon.status')).result.capabilities).toBeUndefined();
     expect((await client.call('jobs.list')).error.code).toBe(-32601);
+    await client.close();
+  });
+
+  it('persists only manual/off sampling and rejects periodic scheduling', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir);
+    const { info } = await start(dir, true); const client = await connect(info.port, info.token);
+    const manual = await client.call('jobs.setSampling', { jobId: 'job-one', mode: 'manual', targetSessionId: 'session-b' });
+    expect(manual.result.job.sampling).toMatchObject({ mode: 'manual', targetSessionId: 'session-b' });
+    expect(manual.result.job.sampling).not.toHaveProperty('intervalMs');
+    // Admission happens before a feed lease/payload allocation and charges an
+    // unavailable attempt, so repeated probes cannot become a busy queue.
+    expect((await client.call('jobs.sample', { jobId: 'job-one' })).error.message).toBe('Sampling target is unavailable.');
+    expect((await client.call('jobs.feedToSession', { jobId: 'job-one', sessionId: 'session-c' })).error.code).toBe(-32021);
+    expect((await client.call('jobs.setSampling', { jobId: 'job-one', mode: 'periodic', intervalMs: 1 })).error.code).toBe(-32602);
+    const off = await client.call('jobs.setSampling', { jobId: 'job-one', mode: 'off' });
+    expect(off.result.job.sampling).toMatchObject({ mode: 'off', targetSessionId: 'session-b' });
     await client.close();
   });
 
