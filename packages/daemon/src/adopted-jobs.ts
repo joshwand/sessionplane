@@ -11,11 +11,12 @@ import type { DetachedJob, DetachedJobProvenance } from '@vsagent/protocol';
 import { JobRegistry, MAX_RETAINED_JOBS, type OutputUpdate } from './job-registry.js';
 import { JobOutputStore, type OutputProjection } from './job-output-store.js';
 import { processIdentity, type ProcessIdentity } from './job-supervisor.js';
+import { JobResourceService, type CaptureReservation } from './job-resource-service.js';
 
 const MAX_LOG_READ_BYTES = 64 * 1024;
 const SOURCE_VERSION = 1;
 export type IdentityResult = { kind: 'matched'; identity: ProcessIdentity; executable?: string; cwd?: string } | { kind: 'absent' | 'mismatched' | 'unavailable' };
-type Source = { version: 1; log?: { path: string; roots: string[]; dev: number; ino: number; offset: number } };
+type Source = { version: 1; owner?: { identity: string; pid: number; procStart: string }; log?: { path: string; roots: string[]; dev: number; ino: number; offset: number } };
 
 export class AdoptedJobError extends Error {
   constructor(message: string, readonly code: 'Invalid' | 'IdentityMismatch' | 'Unavailable' | 'OutputUnavailable' | 'NotControllable' | 'LimitExceeded') { super(message); this.name = 'AdoptedJobError'; }
@@ -33,6 +34,7 @@ export interface AdoptedJobsHooks {
   onUpdated?: (job: DetachedJob) => void;
   onOutput?: (jobId: string, projection: OutputProjection) => void;
   pollMs?: number;
+  resources?: JobResourceService;
 }
 
 /** Durable source offsets resume tail capture after daemon restart. */
@@ -51,6 +53,15 @@ export class AdoptedJobs {
     this.roots = (hooks.allowedLogRoots ?? []).map((root) => resolve(root));
     this.identity = hooks.identity ?? inspectSameUser;
     this.now = hooks.now ?? (() => new Date());
+  }
+  setResources(resources: JobResourceService | undefined): void { if (resources === undefined) delete this.hooks.resources; else this.hooks.resources = resources; }
+  /** Polls to the final bounded tail without signalling the observed process. */
+  async terminalDrainState(jobId: string): Promise<{ drained: boolean; terminalAt?: string }> {
+    if (this.disposed) return { drained: false };
+    await this.poll(); const job = this.registry.get(jobId);
+    if (!job || !terminal(job.state) || job.stale?.reason === 'store-error') return { drained: false };
+    try { const proof = await this.output.maintainOwner(jobId); return { drained: true, ...(proof.terminalAt === undefined ? {} : { terminalAt: proof.terminalAt }) }; }
+    catch { return { drained: false }; }
   }
   async start(): Promise<void> {
     this.assertOpen(); await this.poll();
@@ -75,7 +86,20 @@ export class AdoptedJobs {
     const roots = request.allowedLogRoots === undefined ? this.roots : request.allowedLogRoots.map((root) => resolve(root));
     if (request.logPath !== undefined) source = { version: SOURCE_VERSION, log: await tailSource(request.logPath, roots) };
     this.assertOpen();
-    const created = await this.registry.create({ ...(request.jobId ? { jobId: request.jobId } : {}), kind: 'adopted-process', ownership: 'observed', label: request.label?.trim() || `Process ${request.pid}`, ...(inspected.executable ? { command: { executable: inspected.executable, args: [], display: inspected.executable } } : {}), ...(inspected.cwd ? { cwd: inspected.cwd } : {}), provenance: request.provenance, process: inspected.identity, state: 'running', adoption: { adoptedAt: this.now().toISOString(), suppliedPid: request.pid, verifiedProcStart: inspected.identity.procStart, userConfirmed: true } });
+    if (this.hooks.resources === undefined) throw new AdoptedJobError('Output resource admission is unavailable.', 'Unavailable');
+    const capture: CaptureReservation = await this.hooks.resources.reserveCapture({ kind: 'observed', logs: source !== undefined, ...(request.jobId ? { jobId: request.jobId } : {}) });
+    let created: DetachedJob;
+    try { created = await this.registry.create({ jobId: capture.jobId, kind: 'adopted-process', ownership: 'observed', label: request.label?.trim() || `Process ${request.pid}`, ...(inspected.executable ? { command: { executable: inspected.executable, args: [], display: inspected.executable } } : {}), ...(inspected.cwd ? { cwd: inspected.cwd } : {}), provenance: request.provenance, process: inspected.identity, state: 'running', adoption: { adoptedAt: this.now().toISOString(), suppliedPid: request.pid, verifiedProcStart: inspected.identity.procStart, userConfirmed: true } }); }
+    catch (error) { await capture.rollbackProvablyNotStarted().catch(() => undefined); throw error; }
+    // A durable output cap is an owner effect.  Once it can exist, retain the
+    // grant on every later failure for startup reconciliation.
+    capture.markEffectBoundary();
+    try { await this.output.maintainOwner(capture.jobId, capture.grant.bytes); }
+    catch (error) {
+      await this.registry.recordLifecycle(created.jobId, { state: 'unknown', stale: { since: this.now().toISOString(), reason: 'store-error' } }).catch(() => undefined);
+      throw error;
+    }
+    source = { version: SOURCE_VERSION, ...(source?.log === undefined ? {} : { log: source.log }), owner: { identity: capture.identity, pid: inspected.identity.pid, procStart: inspected.identity.procStart } };
     if (source) try { await this.writeSource(created.jobId, source); }
     catch (error) {
       // Metadata is already durable, so make the incomplete log attachment
@@ -123,7 +147,7 @@ export class AdoptedJobs {
       const source = await this.readSource(jobId); if (!source?.log) return;
       const { bytes, next } = await readTail(source.log, source.log.roots);
       if (bytes.length) await this.output.append(jobId, 'stdout', bytes, this.now().toISOString());
-      if (next.offset !== source.log.offset) await this.writeSource(jobId, { version: SOURCE_VERSION, log: next });
+      if (next.offset !== source.log.offset) await this.writeSource(jobId, { version: SOURCE_VERSION, ...(source.owner === undefined ? {} : { owner: source.owner }), log: next });
       const job = this.registry.get(jobId)!; const projection = await this.output.projection(jobId, job.provenance.sessionId);
       const output: OutputUpdate = { startCursor: projection.startCursor, endCursor: projection.endCursor, retainedBytes: projection.retainedBytes, unreadBytes: projection.unreadBytes, ...(projection.lastOutputAt ? { lastOutputAt: projection.lastOutputAt } : {}) };
       if (JSON.stringify(job.output) !== JSON.stringify(output)) this.emit(await this.registry.recordOutput(jobId, output));
@@ -136,7 +160,7 @@ export class AdoptedJobs {
   }
   private sourcePath(jobId: string) { return join(this.vsagentDir, 'jobs', jobId, 'observed-source.json'); }
   private async readSource(jobId: string): Promise<Source | undefined> {
-    const path = this.sourcePath(jobId); try { const stat = await lstat(path); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 8_192) throw new AdoptedJobError('Observed log source is unsafe.', 'OutputUnavailable'); let raw: unknown; try { raw = JSON.parse(await readFile(path, 'utf8')); } catch { throw new AdoptedJobError('Observed log source is invalid.', 'OutputUnavailable'); } const source = raw as Source; if (!source || typeof source !== 'object' || source.version !== SOURCE_VERSION || (source.log !== undefined && (!Array.isArray(source.log.roots) || !source.log.roots.every((root) => typeof root === 'string') || typeof source.log.path !== 'string' || !Number.isSafeInteger(source.log.dev) || !Number.isSafeInteger(source.log.ino) || !Number.isSafeInteger(source.log.offset) || source.log.offset < 0))) throw new AdoptedJobError('Observed log source is invalid.', 'OutputUnavailable'); return source; } catch (error: any) { if (error?.code === 'ENOENT') return undefined; throw error; }
+    const path = this.sourcePath(jobId); try { const stat = await lstat(path); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 8_192) throw new AdoptedJobError('Observed log source is unsafe.', 'OutputUnavailable'); let raw: unknown; try { raw = JSON.parse(await readFile(path, 'utf8')); } catch { throw new AdoptedJobError('Observed log source is invalid.', 'OutputUnavailable'); } const source = raw as Source; if (!source || typeof source !== 'object' || source.version !== SOURCE_VERSION || (source.owner !== undefined && (typeof source.owner.identity !== 'string' || !source.owner.identity.startsWith('observed:') || !Number.isInteger(source.owner.pid) || source.owner.pid < 1 || typeof source.owner.procStart !== 'string' || !source.owner.procStart)) || (source.log !== undefined && (!Array.isArray(source.log.roots) || !source.log.roots.every((root) => typeof root === 'string') || typeof source.log.path !== 'string' || !Number.isSafeInteger(source.log.dev) || !Number.isSafeInteger(source.log.ino) || !Number.isSafeInteger(source.log.offset) || source.log.offset < 0))) throw new AdoptedJobError('Observed log source is invalid.', 'OutputUnavailable'); return source; } catch (error: any) { if (error?.code === 'ENOENT') return undefined; throw error; }
   }
   private async writeSource(jobId: string, source: Source): Promise<void> { const path = this.sourcePath(jobId); await mkdir(dirname(path), { recursive: true, mode: 0o700 }); const dir = await lstat(dirname(path)); if (!dir.isDirectory() || dir.isSymbolicLink()) throw new AdoptedJobError('Observed source directory is unsafe.', 'OutputUnavailable'); await atomic(path, JSON.stringify(source)); }
   private emit(job: DetachedJob) { this.hooks.onUpdated?.(job); }

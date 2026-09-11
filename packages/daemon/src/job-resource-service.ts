@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -24,8 +24,8 @@ export class JobResourceService {
 
   /** Allocates identifiers and a durable grant before any registry/owner effect. */
   async reserveCapture(request: { kind: 'managed' | 'observed'; logs: boolean; jobId?: string }): Promise<CaptureReservation> {
-    const captured = { kind: request.kind, logs: request.logs, jobId: request.jobId ?? (this.ports.newId ?? randomUUID)(), nonce: (this.ports.newNonce ?? randomUUID)() };
-    this.validJob(captured.jobId); if (typeof captured.logs !== 'boolean' || (captured.kind !== 'managed' && captured.kind !== 'observed') || !this.ready) throw new JobResourceError('Output resource admission is unavailable.', 'Unavailable');
+    const captured = { kind: request.kind, logs: request.logs, jobId: request.jobId ?? (this.ports.newId ?? randomUUID)(), nonce: (this.ports.newNonce ?? (() => randomBytes(32).toString('base64url')))() };
+    this.validJob(captured.jobId); if (typeof captured.nonce !== 'string' || !/^[A-Za-z0-9_-]{40,}$/.test(captured.nonce) || typeof captured.logs !== 'boolean' || (captured.kind !== 'managed' && captured.kind !== 'observed') || !this.ready) throw new JobResourceError('Output resource admission is unavailable.', 'Unavailable');
     return this.serial(async () => {
       if (!this.ready) throw new JobResourceError('Output resource admission is unavailable.', 'Unavailable');
       const ownerId = ownerIdFor(captured.jobId); const identity = `${captured.kind === 'managed' ? 'managed' : 'observed'}:${captured.nonce}`;
@@ -95,7 +95,7 @@ export class JobResourceService {
     const share = Math.min(MAX_OWNER_OUTPUT_GRANT_BYTES, Math.floor(remaining / owners.length));
     return [...owners].sort((a, b) => ownerIdFor(a.jobId).localeCompare(ownerIdFor(b.jobId))).map((owner) => ({ ownerId: ownerIdFor(owner.jobId), jobId: owner.jobId, identity: owner.identity, capBytes: share, phase: 'planned' }));
   }
-  private validJob(jobId: unknown): asserts jobId is string { if (typeof jobId !== 'string' || jobId.length < 1 || jobId.length > 128) throw new JobResourceError('Invalid output job identity.', 'Conflict'); }
+  private validJob(jobId: unknown): asserts jobId is string { if (typeof jobId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(jobId)) throw new JobResourceError('Invalid output job identity.', 'Conflict'); }
   private validOwner(owner: ResourceOwner): void { this.validJob(owner.jobId); if ((owner.kind !== 'managed' && owner.kind !== 'observed') || typeof owner.identity !== 'string' || owner.identity.length < 1 || owner.identity.length > 512 || !Number.isSafeInteger(owner.retainedBytes) || !Number.isSafeInteger(owner.durableCapBytes) || owner.retainedBytes < 0 || owner.durableCapBytes < 0 || owner.retainedBytes > MAX_OWNER_OUTPUT_GRANT_BYTES || owner.durableCapBytes > MAX_OWNER_OUTPUT_GRANT_BYTES) throw new JobResourceError('Invalid output owner inventory.', 'Conflict'); }
   private validProof(proof: { durableCapBytes: number; retainedBytes: number }, cap: number): boolean { return Number.isSafeInteger(proof?.durableCapBytes) && Number.isSafeInteger(proof?.retainedBytes) && proof.durableCapBytes >= 0 && proof.retainedBytes >= 0 && proof.durableCapBytes <= cap && proof.retainedBytes <= cap; }
   private validatePlan(plan: Plan, owners: readonly ResourceOwner[]): void { if (plan.version !== 1 || plan.entries.length > 128) throw new JobResourceError('Output migration plan is invalid.', 'Conflict'); const seen = new Set<string>(); let total = 0; for (const entry of plan.entries) { this.validJob(entry.jobId); if (entry.ownerId !== ownerIdFor(entry.jobId) || typeof entry.identity !== 'string' || entry.identity.length < 1 || entry.identity.length > 512 || !Number.isSafeInteger(entry.capBytes) || entry.capBytes < 0 || entry.capBytes > MAX_OWNER_OUTPUT_GRANT_BYTES || !['planned', 'maintained', 'granted'].includes(entry.phase) || seen.has(entry.ownerId)) throw new JobResourceError('Output migration plan is invalid.', 'Conflict'); seen.add(entry.ownerId); total += entry.capBytes; const owner = owners.find((candidate) => candidate.jobId === entry.jobId && candidate.identity === entry.identity); if (!owner) throw new JobResourceError('Output migration plan does not match inventory.', 'Conflict'); if (entry.phase !== 'planned' && (owner.durableCapBytes > entry.capBytes || owner.retainedBytes > entry.capBytes)) throw new JobResourceError('Migration plan no longer matches owner capacity.', 'Conflict'); } if (total > MAX_AGGREGATE_OUTPUT_GRANT_BYTES) throw new JobResourceError('Output migration plan is invalid.', 'Conflict'); }
