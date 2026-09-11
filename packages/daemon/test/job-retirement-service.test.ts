@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -68,5 +68,35 @@ describe('JobRetirementService', () => {
     await expect(restarted.create({ jobId: 'expired', kind: 'shell', ownership: 'managed', label: 'new', provenance: { createdBy: 'user', sessionId: 'root' } })).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
     await expect(new JobRetirementService(f.root, restarted, f.ports).runOne()).resolves.toBe(true);
     await expect(restarted.create({ jobId: 'expired', kind: 'shell', ownership: 'managed', label: 'new', provenance: { createdBy: 'user', sessionId: 'root' } })).resolves.toBeDefined();
+  });
+
+  it('does not invoke destructive ports for forged quarantine or grant journals', async () => {
+    const f = await fixture(); const first: any = new JobRetirementService(f.root, f.registry, { ...f.ports, quiesce: async () => { throw new Error('pause'); } });
+    await expect(first.runOne()).rejects.toThrow('pause'); const path = join(f.root, 'job-retirement-service', 'expired.json'); const forged = JSON.parse(await readFile(path, 'utf8')); forged.quarantinePath = '/tmp/foreign'; forged.resource.grant.ownerId = 'job:foreign'; forged.resource.grant.token = 'foreign'; await writeFile(path, JSON.stringify(forged));
+    await expect(new JobRetirementService(f.root, f.registry, f.ports).runOne()).resolves.toBe(false);
+    expect(f.calls).toEqual([]);
+  });
+
+  it('does not recreate a mismatched journal filename as a prepared phase', async () => {
+    const f = await fixture(); const first: any = new JobRetirementService(f.root, f.registry, { ...f.ports, quiesce: async () => { throw new Error('pause'); } });
+    await expect(first.runOne()).rejects.toThrow('pause'); await rename(join(f.root, 'job-retirement-service', 'expired.json'), join(f.root, 'job-retirement-service', 'wrong.json'));
+    await expect(new JobRetirementService(f.root, f.registry, f.ports).runOne()).resolves.toBe(false);
+    expect(f.calls).toEqual([]);
+  });
+
+  it('re-quiesces before replaying a quarantined journal and safely repeats delete after its phase save fails', async () => {
+    const f = await fixture(); const service: any = new JobRetirementService(f.root, f.registry, f.ports); const save = service.save.bind(service); let fail = true;
+    service.save = async (journal: unknown) => { if ((journal as any).phase === 'cleaned' && fail) { fail = false; throw new Error('clean phase'); } return save(journal); };
+    await expect(service.runOne()).rejects.toThrow('clean phase'); expect(f.calls).toEqual(['quiesce', 'owner', 'invalidate', 'receipts', 'delete']);
+    await new JobRetirementService(f.root, f.registry, f.ports).runOne();
+    expect(f.calls.slice(5)).toEqual(['quiesce', 'invalidate', 'receipts', 'delete', 'release']);
+  });
+
+  it('replays a proven owner retirement when its phase save fails without advancing to destructive cleanup first', async () => {
+    const f = await fixture(); const service: any = new JobRetirementService(f.root, f.registry, f.ports); const save = service.save.bind(service); let fail = true;
+    service.save = async (journal: unknown) => { if ((journal as any).phase === 'owner-retired' && fail) { fail = false; throw new Error('owner phase'); } return save(journal); };
+    await expect(service.runOne()).rejects.toThrow('owner phase'); expect(f.calls).toEqual(['quiesce', 'owner']);
+    await new JobRetirementService(f.root, f.registry, f.ports).runOne();
+    expect(f.calls.slice(2, 4)).toEqual(['quiesce', 'owner']);
   });
 });

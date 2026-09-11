@@ -58,15 +58,17 @@ export class JobRetirementService {
     await this.resume({ version: 1, jobId: intent.jobId, intent, resource, phase: 'prepared' });
   }
   private async resume(journal: Journal): Promise<void> {
-    validate(journal); if (journal.phase !== 'released') this.assertRegistryIntent(journal); await this.ports.quiesce(journal.jobId);
+    validate(journal); if (journal.phase !== 'released') this.assertRegistryIntent(journal);
     if (journal.phase === 'prepared') {
       await this.save(journal); // durable gate before any owner operation
       await this.registry.reserveExternalRetirement(journal.jobId);
+      await this.ports.quiesce(journal.jobId);
       await this.assertCurrentGrant(journal.resource, journal.jobId);
       const proof = await this.ports.retireOwner(journal.jobId, journal.resource);
       if (proof.kind !== 'retired') throw new Error('Owner retirement was not proven.');
       journal.phase = 'owner-retired'; await this.save(journal);
     }
+    else await this.ports.quiesce(journal.jobId);
     if (journal.phase === 'owner-retired') {
       const removed = await this.registry.completeRetirement(journal.intent, { kind: 'owner-retired', verifiedAt: new Date().toISOString() });
       if (removed.quarantinePath !== this.quarantinePath(journal.intent)) throw new Error('Registry returned an unexpected quarantine path.');
@@ -87,7 +89,7 @@ export class JobRetirementService {
     const directory = this.directory(); let dir: Awaited<ReturnType<typeof opendir>> | undefined;
     try { this.scannedJournalIds.clear(); const info = await lstat(directory); if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('unsafe retirement service directory'); dir = await opendir(directory); let count = 0;
       const result: Journal[] = [];
-      for await (const entry of dir) { if (++count > MAX_JOURNALS + 32) throw new Error('retirement service journal exceeds bound'); try { if (await this.isCrashTemp(directory, entry)) continue; } catch (error) { this.note(`Ignored unsafe temporary ${entry.name}: ${String(error)}`); continue; } if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.endsWith('.json')) { this.note(`Ignored unsafe journal entry ${entry.name}.`); continue; } const id = entry.name.slice(0, -5); if (/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)) this.scannedJournalIds.add(id); try { const journal = await this.read(join(directory, entry.name)); if (entry.name !== `${journal.jobId}.json`) throw new Error('journal filename mismatch'); result.push(journal); if (result.length > MAX_JOURNALS) throw new Error('retirement service journal capacity'); } catch (error) { this.note(`Ignored invalid journal ${entry.name}: ${String(error)}`); } }
+      for await (const entry of dir) { if (++count > MAX_JOURNALS + 32) throw new Error('retirement service journal exceeds bound'); try { if (await this.isCrashTemp(directory, entry)) continue; } catch (error) { this.note(`Ignored unsafe temporary ${entry.name}: ${String(error)}`); continue; } if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.endsWith('.json')) { this.note(`Ignored unsafe journal entry ${entry.name}.`); continue; } const id = entry.name.slice(0, -5); if (/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)) this.scannedJournalIds.add(id); try { const journal = await this.read(join(directory, entry.name)); this.scannedJournalIds.add(journal.jobId); if (entry.name !== `${journal.jobId}.json`) throw new Error('journal filename mismatch'); result.push(journal); if (result.length > MAX_JOURNALS) throw new Error('retirement service journal capacity'); } catch (error) { this.note(`Ignored invalid journal ${entry.name}: ${String(error)}`); } }
       return result;
     } catch (error: any) { if (error?.code === 'ENOENT') return []; throw error; }
     finally { await dir?.close().catch(() => undefined); }
