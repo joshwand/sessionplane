@@ -1,10 +1,11 @@
 ---
 id: TASK-17.2.16.5
 title: Integrate shared output grants with admission and recovery
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-11 00:51'
-updated_date: '2026-09-11 00:52'
+updated_date: '2026-09-11 01:18'
 labels:
   - m3
   - detached
@@ -33,5 +34,10 @@ Wire managed and adopted capture to shared grants before effects, reconcile lega
 created: 2026-09-11 00:52
 ---
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; read-only audit /root/delivery_audit, planning /root. Bounded fix for verified approved-scope resource gap; implementation not started. Plan: /private/tmp/vsagent-job-resource-gaps.md.
+---
+
+created: 2026-09-11 01:18
+---
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Beginning resource coordinator .16.5.1 with injected owner ports while .16.3 maintenance completes. Runtime wiring .16.5.2 remains dependent.
 ---
 <!-- COMMENTS:END -->

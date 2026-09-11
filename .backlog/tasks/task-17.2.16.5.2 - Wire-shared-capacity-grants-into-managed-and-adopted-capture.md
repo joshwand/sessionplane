@@ -1,0 +1,37 @@
+---
+id: TASK-17.2.16.5.2
+title: Wire shared capacity grants into managed and adopted capture
+status: To Do
+assignee: []
+created_date: '2026-09-11 01:18'
+updated_date: '2026-09-11 01:18'
+labels:
+  - m3
+  - detached
+dependencies:
+  - TASK-17.2.16.5.1
+  - TASK-17.2.16.3
+parent_task_id: TASK-17.2.16.5
+ordinal: 172152
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Integrate the resource service and owner maintenance with server, managed launch and adopted capture, preserving runtime read/control availability while unsafe new capture is refused.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Managed supervisor nonce/cap and observed source identity bind to grants before effects; mixed owners cannot overbook capacity across restart.
+- [ ] #2 Tests verify conservative launch failure, no-log observations, legacy reconciliation and capture within grants while the daemon is absent.
+<!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-11 01:18
+---
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; agent: /root. Capture wiring planned after coordinator and maintenance primitives; not implemented.
+---
+<!-- COMMENTS:END -->
