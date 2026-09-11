@@ -163,6 +163,7 @@ export class JobRegistry {
     return this.mutate(async () => {
       this.assertWritable(); validJobId(jobId);
       const existing = this.retirements.get(jobId); if (existing) return clone(existing);
+      if (this.retirements.size >= MAX_RETAINED_JOBS) throw new JobRegistryError('Detached job retirement journal limit reached.', 'JobRegistryLimitExceeded');
       if (!this.jobs.has(jobId)) throw new JobRegistryError('Detached job not found.', 'JobRegistryNotFound');
       // Bind the intent to the record that rename will actually carry, not a
       // cache/projection that may have changed independently on disk.
@@ -210,7 +211,11 @@ export class JobRegistry {
     return this.mutate(async () => {
       this.assertWritable(); const intent = this.retirements.get(jobId); if (!intent) throw new JobRegistryError('Retirement intent not found.', 'JobRegistryNotFound');
       if (!intent.revision || this.jobs.has(jobId) || await safeDirectoryPresent(join(this.root, intent.jobId)) || await safeDirectoryPresent(this.quarantinePath(intent))) throw new JobRegistryError('Retirement durable job state remains present.', 'JobRegistryInvalid');
-      await unlink(this.retirementPath(jobId)); await syncDirectory(this.retirementDirectory()); this.retirements.delete(jobId); this.reservedIds.delete(jobId);
+      try { await unlink(this.retirementPath(jobId)); }
+      catch (error: any) { if (error?.code !== 'ENOENT') throw error; }
+      // If a prior unlink committed but its directory fsync reported an error,
+      // a retry must be able to finish the same validated cleanup.
+      await syncDirectory(this.retirementDirectory()); this.retirements.delete(jobId); this.reservedIds.delete(jobId);
     });
   }
 
@@ -333,7 +338,7 @@ export class JobRegistry {
         if (++count > MAX_RETAINED_JOBS + 32) throw new Error('journal scan exceeds bound');
         // Only our own unlinked-after-crash temporary form is harmless. Every
         // other unexpected entry blocks mutation rather than being ignored.
-        if (retirementTempName.test(entry.name)) continue;
+        if (await this.isRetirementCrashTemp(directory, entry)) continue;
         if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.endsWith('.json')) throw new Error('unsafe journal entry');
         const intent = await this.readRetirement(join(directory, entry.name));
         if (!intent || entry.name !== `${intent.jobId}.json` || !intent.quarantineName.startsWith(`${intent.jobId}-`)) throw new Error('invalid journal entry');
@@ -348,6 +353,12 @@ export class JobRegistry {
       const decoded = retirementSchema.parse(JSON.parse(await readFile(path, 'utf8')));
       return { jobId: decoded.jobId, ...(decoded.revision === undefined ? {} : { revision: decoded.revision }), binding: decoded.binding, quarantineName: decoded.quarantineName, createdAt: decoded.createdAt };
     } catch (error: any) { if (error?.code === 'ENOENT') return undefined; throw error; }
+  }
+  private async isRetirementCrashTemp(directory: string, entry: import('node:fs').Dirent): Promise<boolean> {
+    if (!retirementTempName.test(entry.name)) return false;
+    const info = await lstat(join(directory, entry.name));
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 4_096) throw new Error('unsafe retirement temporary');
+    return true;
   }
   private async assertRetirementBinding(directory: string, intent: RetirementIntent): Promise<void> {
     try { const stored = await this.readStoredJob(directory, intent.jobId); if (retirementBinding(stored) !== intent.binding) throw new Error(); }
@@ -492,7 +503,7 @@ function retirementBinding(stored: StoredJob): string { return createHash('sha25
 function sameIntent(a: RetirementIntent, b: RetirementIntent): boolean { return a.jobId === b?.jobId && a.revision === b.revision && a.binding === b.binding && a.quarantineName === b.quarantineName && a.createdAt === b.createdAt; }
 /** The begin token remains usable after complete durably attaches its removal revision. */
 function matchesRetirement(current: RetirementIntent, supplied: RetirementIntent): boolean { return current.jobId === supplied?.jobId && current.binding === supplied.binding && current.quarantineName === supplied.quarantineName && current.createdAt === supplied.createdAt && (supplied.revision === undefined || supplied.revision === current.revision); }
-const retirementTempName = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.json\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
+const retirementTempName = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/;
 function revisionNumber(value: string): number { const number = Number(value); if (!Number.isSafeInteger(number) || number < 1) throw new Error('invalid revision'); return number; }
 function checkedNext(value: number): number { if (!Number.isSafeInteger(value) || value >= Number.MAX_SAFE_INTEGER) throw new JobRegistryError('Detached job revision counter exhausted.', 'JobRegistryInvalid'); return value + 1; }
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }

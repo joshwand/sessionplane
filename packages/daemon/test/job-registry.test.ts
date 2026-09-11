@@ -169,6 +169,32 @@ describe('JobRegistry', () => {
     await expect(registry.create(input({ jobId: 'expired-0' }))).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
   });
 
+  it('bounds outstanding retirement journals while retaining an existing intent replay at capacity', async () => {
+    let now = new Date('2026-01-01T00:00:00.000Z'); const { registry } = await store(undefined, { now: () => now });
+    for (let index = 0; index < 32; index++) { now = new Date('2026-01-01T00:00:00.000Z'); await registry.create(input({ jobId: `expired-${index}`, state: 'exited' })); now = new Date('2026-01-09T00:00:00.000Z'); const intent = await registry.beginRetirement(`expired-${index}`); await registry.completeRetirement(intent, { kind: 'owner-retired', verifiedAt: now.toISOString() }); }
+    await expect(registry.beginRetirement('expired-0')).resolves.toMatchObject({ jobId: 'expired-0' });
+    now = new Date('2026-01-01T00:00:00.000Z'); await registry.create(input({ jobId: 'new-expired', state: 'exited' })); now = new Date('2026-01-09T00:00:00.000Z');
+    await expect(registry.beginRetirement('new-expired')).rejects.toMatchObject({ code: 'JobRegistryLimitExceeded' });
+  });
+
+  it('finishes a validated cleanup when a prior unlink committed before its directory fsync failed', async () => {
+    let now = new Date('2026-01-01T00:00:00.000Z'); const { dir, registry } = await store(undefined, { now: () => now });
+    await registry.create(input({ state: 'exited' })); now = new Date('2026-01-09T00:00:00.000Z'); const intent = await registry.beginRetirement('job-one');
+    const removed = await registry.completeRetirement(intent, { kind: 'owner-retired', verifiedAt: now.toISOString() });
+    await rm(removed.quarantinePath, { recursive: true, force: true }); await unlink(join(dir, 'job-retirements', 'job-one.json'));
+    await expect(registry.finishRetirementCleanup('job-one')).resolves.toBeUndefined();
+    await expect(registry.create(input())).resolves.toMatchObject({ jobId: 'job-one' });
+  });
+
+  it('accepts only bounded regular canonical retirement crash temps', async () => {
+    let now = new Date('2026-01-01T00:00:00.000Z'); const { dir, registry } = await store(undefined, { now: () => now });
+    await registry.create(input({ state: 'exited' })); now = new Date('2026-01-09T00:00:00.000Z'); await registry.beginRetirement('job-one');
+    const temporary = join(dir, 'job-retirements', 'job-one.json.00000000-0000-4000-8000-000000000000.tmp'); await writeFile(temporary, 'partial');
+    await expect(new JobRegistry(dir, { now: () => now }).load()).resolves.toBeUndefined();
+    await unlink(temporary); await symlink(join(dir, 'job-retirements', 'job-one.json'), temporary);
+    await expect(new JobRegistry(dir, { now: () => now }).load()).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
+  });
+
   it('persists immutable creation provenance, lifecycle revisions, and isolated snapshots', async () => {
     let now = 0; const { dir, registry } = await store(undefined, { now: () => new Date(++now * 1_000) });
     const created = await registry.create(input()); const snapshot = registry.list();
