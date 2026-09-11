@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -23,11 +23,16 @@ afterEach(async () => { for (const child of children.splice(0)) { child.kill('SI
 describe('built daemon detached-job lifecycle', () => {
   it('keeps a supervisor-owned ticking job alive across a built daemon restart', async () => {
     const root = mkdtempSync(join(tmpdir(), 'vsagent-built-job-')); roots.push(root); const first = await launch(root);
-    const spawned = await first.call('jobs.spawn', { kind: 'shell', cwd: root, command: { executable: process.execPath, args: ['-e', "let n=0;setInterval(()=>process.stdout.write('tick'+(++n)+'\\n'),30)"] } }); const job = spawned.result.job;
+    const created = await first.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = created.result.session.sessionId;
+    await first.call('sessions.send', { sessionId, text: 'controlled initiating turn' });
+    let thread: any; await vi.waitFor(() => { thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.activeTurnId); expect(thread).toBeDefined(); });
+    const spawned = await first.call('jobs.spawn', { kind: 'shell', cwd: root, provenance: { sessionId, turnId: thread.activeTurnId }, command: { executable: process.execPath, args: ['-e', "let n=0;setInterval(()=>process.stdout.write('tick'+(++n)+'\\n'),30)"] } }); const job = spawned.result.job;
     let output: any; await vi.waitFor(async () => { output = await first.call('jobs.readOutput', { jobId: job.jobId }); expect(output.result.chunks.length).toBeGreaterThan(0); }); const identity = job.process.procStart;
-    first.close(); first.child.kill('SIGTERM'); await pause(100); const second = await launch(root);
+    mkdirSync(join(root, 'fake', 'complete'), { recursive: true }); writeFileSync(join(root, 'fake', 'complete', thread.id), `${thread.activeTurnId}\n`);
+    await vi.waitFor(async () => expect((await first.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'));
+    first.close(); first.child.kill('SIGTERM'); await new Promise<void>((resolve) => first.child.once('exit', () => resolve())); const second = await launch(root);
     await vi.waitFor(async () => expect((await second.call('jobs.readOutput', { jobId: job.jobId, after: output.result.end })).result.chunks.length).toBeGreaterThan(0));
     const live = await second.call('jobs.get', { jobId: job.jobId }); expect(live.result.job.process.procStart).toBe(identity);
-    await second.call('jobs.stop', { jobId: job.jobId, expectedProcStart: identity, force: true }); second.close();
+    await second.call('jobs.stop', { jobId: job.jobId, expectedProcStart: identity, force: true }); await vi.waitFor(async () => expect((await second.call('jobs.get', { jobId: job.jobId })).result.job.state).toMatch(/stopped|exited/)); second.close();
   }, 20_000);
 });
