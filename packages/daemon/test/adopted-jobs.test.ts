@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rename, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, rename, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -44,6 +44,13 @@ describe('observe-only adopted processes', () => {
     expect(registry.get(job.jobId)).toMatchObject({ state: 'unknown', stale: { reason: 'process-unverified' } });
   });
 
+  it('uses only read-only liveness probes for the default identity inspector', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'vsagent-adopted-default-')); homes.push(home);
+    const registry = new JobRegistry(home); await registry.load(); const output = new JobOutputStore(home); await output.load();
+    const service = new AdoptedJobs(home, registry, output);
+    await expect(service.adopt({ pid: process.pid, procStart: 'definitely-not-this-process', provenance: { createdBy: 'user' } })).rejects.toMatchObject({ code: expect.stringMatching(/IdentityMismatch|Unavailable/) });
+  });
+
   it('captures only newly appended bytes from an explicit, allowlisted regular log', async () => {
     const { home, service, output } = await fixture(); const logs = join(home, 'logs'); await mkdir(logs);
     const log = join(logs, 'service.log'); await writeFile(log, 'historical\n');
@@ -61,6 +68,8 @@ describe('observe-only adopted processes', () => {
     const linked = join(logs, 'linked.log'); await symlink(other, linked);
     await expect(service.adopt(request({ logPath: linked, allowedLogRoots: [logs] }))).rejects.toMatchObject({ code: 'OutputUnavailable' });
     await expect(service.adopt(request({ logPath: logs, allowedLogRoots: [logs] }))).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    const unreadable = join(logs, 'unreadable.log'); await writeFile(unreadable, 'x'); await chmod(unreadable, 0o000);
+    await expect(service.adopt(request({ logPath: unreadable, allowedLogRoots: [logs] }))).rejects.toMatchObject({ code: 'OutputUnavailable' });
     const job = await service.adopt(request({ logPath: log, allowedLogRoots: [logs] }));
     await rename(log, `${log}.old`); await writeFile(log, 'replacement'); await service.poll();
     expect(service.get(job.jobId)).toMatchObject({ stale: { reason: 'store-error' } });
