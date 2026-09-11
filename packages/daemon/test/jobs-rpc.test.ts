@@ -50,7 +50,68 @@ async function connect(port: number, token: string) {
   };
 }
 
+/** A provider-free attached idle session whose feed is the delivery authority. */
+function attachDeliveryTarget(server: DaemonServer, root: string, sessionId: string, status: 'idle' | 'running' = 'idle') {
+  let listeners: Array<{ onAppend(item: any): void; onReplace(item: any): void }> = [];
+  const visible: string[] = []; let sends = 0;
+  const feed = {
+    async start() { return []; },
+    subscribe(events: { onAppend(item: any): void; onReplace(item: any): void }) { listeners.push(events); return () => { listeners = listeners.filter((entry) => entry !== events); }; },
+    get listenerCount() { return listeners.length; }, dispose() {},
+  };
+  const runner = { kind: 'fixture', status, async start() {}, send(text: string) { sends++; visible.push(text); for (const listener of listeners) listener.onAppend({ kind: 'user', id: `accepted-${sends}`, text }); }, async interrupt() {}, async setPermissionMode() {}, respondPermission() { return false; }, async stop() {} };
+  const state = server as any;
+  state.runners.set(sessionId, runner);
+  state.lastPublished.set(sessionId, { id: sessionId, provider: 'claude', transcriptPath: join(root, `${sessionId}.jsonl`) });
+  state.feeds.set(sessionId, feed);
+  return { feed, visible, sends: () => sends };
+}
+
 describe('detached job read-side RPC', () => {
+  it('delivers an exact visible sample without a UI lease, acknowledges by default, and keeps explicit ack:false target state private', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); const initial = await seed(dir);
+    const { server, info } = await start(dir, true); const canonical = attachDeliveryTarget(server, dir, 'session-a');
+    const client = await connect(info.port, info.token);
+    const sample = await client.call('jobs.sample', { jobId: 'job-one', instruction: 'Summarize exactly.' });
+    expect(sample.result).toMatchObject({ accepted: true, deliveredThrough: initial.end, queued: false, job: { sampling: { sampledCursor: initial.end, lastSampleResult: 'ok' }, output: { unreadBytes: 0 } } });
+    expect(canonical.feed.listenerCount).toBe(0); expect(canonical.sends()).toBe(1);
+    expect(canonical.visible[0]).toContain('Instruction:\nSummarize exactly.'); expect(canonical.visible[0]).toContain('hello'); expect(canonical.visible[0]).toMatch(/\[vsagent-delivery:[0-9a-f-]{36}\]$/);
+
+    (server as any).jobSampleAdmissions.clear(); (server as any).globalSampleAdmissions.splice(0); const other = attachDeliveryTarget(server, dir, 'session-b');
+    const replay = await client.call('jobs.feedToSession', { jobId: 'job-one', sessionId: 'session-b', ack: false });
+    expect(replay.result).toMatchObject({ accepted: true, job: { sampling: { targetSessionId: 'session-b', sampledCursor: initial.start }, output: { unreadBytes: 5 } } });
+    expect(other.feed.listenerCount).toBe(0); expect(other.sends()).toBe(1);
+    const canonicalState = await client.call('jobs.get', { jobId: 'job-one' });
+    expect(canonicalState.result.job).toMatchObject({ sampling: { sampledCursor: initial.end }, output: { unreadBytes: 0 } });
+    expect(canonicalState.result.job.sampling.targetSessionId).toBeUndefined();
+    await client.close();
+  });
+
+  it('refuses unattached or busy targets without resuming them, sending, or advancing their watermark', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir);
+    const { server, info } = await start(dir, true); const client = await connect(info.port, info.token);
+    const unavailable = await client.call('jobs.sample', { jobId: 'job-one' });
+    expect(unavailable.error?.code, JSON.stringify(unavailable)).toBe(-32022);
+    const busy = attachDeliveryTarget(server, dir, 'session-a', 'running');
+    (server as any).jobSampleAdmissions.clear(); (server as any).globalSampleAdmissions.splice(0);
+    expect((await client.call('jobs.sample', { jobId: 'job-one' })).error.code).toBe(-32022);
+    expect(busy.sends()).toBe(0); expect((await client.call('jobs.get', { jobId: 'job-one' })).result.job.output.unreadBytes).toBe(5);
+    await client.close();
+  });
+
+  it('classifies an observed store failure discovered after preparation as output unavailable without recording intent or sending', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir);
+    const { server, info } = await start(dir, true); const target = attachDeliveryTarget(server, dir, 'session-a'); const state = server as any;
+    state.jobRegistry.jobs.get('job-one').job.ownership = 'observed';
+    state.jobRegistry.recovered.delete('job-one');
+    const prepare = state.jobDeliveryReceipts.ports.prepare;
+    state.jobDeliveryReceipts.ports.prepare = async (...args: any[]) => { const prepared = await prepare(...args); state.jobRegistry.jobs.get('job-one').job.stale = { since: new Date().toISOString(), reason: 'store-error' }; return prepared; };
+    const client = await connect(info.port, info.token);
+    const stale = await client.call('jobs.sample', { jobId: 'job-one' });
+    expect(stale.error?.code, JSON.stringify(stale)).toBe(-32020);
+    expect(target.sends()).toBe(0); expect(await (await import('node:fs/promises')).readdir(join(dir, '.vsagent', 'delivery-receipts')).catch(() => [])).toEqual([]);
+    await client.close();
+  });
   it('keeps an unavailable store absent rather than reporting an empty verified list', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir);
     const { info } = await start(dir, false); const client = await connect(info.port, info.token);

@@ -58,6 +58,8 @@ describe('job delivery receipt coordinator', () => {
     await expect(f.coordinator().recoverable()).resolves.toEqual([{ jobId: 'job', sessionId: 'session' }]);
     rmSync(join(directory, temp)); symlinkSync('/dev/null', join(directory, temp));
     await expect(f.coordinator().recoverable()).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    rmSync(join(directory, temp)); writeFileSync(join(directory, `${'a'.repeat(64)}.json.${'-'.repeat(36)}.tmp`), 'foreign');
+    await expect(f.coordinator().recoverable()).rejects.toMatchObject({ code: 'OutputUnavailable' });
   });
 
   it('clears a proven pre-dispatch refusal so a later request may prepare', async () => {

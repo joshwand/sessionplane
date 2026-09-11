@@ -985,9 +985,14 @@ export class DaemonServer {
           const latest = this.jobRegistry?.get(jobId);
           if (latest?.ownership === 'observed' && latest.stale?.reason === 'store-error') {
             prepared.dispose();
-            throw new JobSessionDeliveryError('Adopted job output became unavailable.', 'Refused', false);
+            throw new JobDeliveryReceiptError('Adopted job output became unavailable.', 'OutputUnavailable');
           }
           return prepared;
+        },
+        validatePrepared: async (jobId) => {
+          const latest = this.jobRegistry?.get(jobId);
+          if (latest?.ownership === 'observed' && latest.stale?.reason === 'store-error')
+            throw new JobDeliveryReceiptError('Adopted job output became unavailable.', 'OutputUnavailable');
         },
         compare: (jobId, left, right) => compareJobCursors(jobId, left, right),
         onResolved: async (receipt) => this.refreshSamplingProjection(receipt),
@@ -1922,7 +1927,7 @@ export class DaemonServer {
           const changed = await registry.recordSampling(p.jobId, { mode: p.mode, ...(p.targetSessionId === undefined ? {} : { targetSessionId: p.targetSessionId }), sampledCursor: projection.readerCursor });
           this.scheduleJobUpdated(p.jobId);
           return { job: this.withOutputProjection(changed, projection) };
-        } catch (error) { this.mapJobDeliveryError(error); }
+        } catch (error) { this.mapJobStoreError(error); }
       }
       case 'jobs.sample': {
         const p = params as RpcRequestMap['jobs.sample']['params'];
@@ -1971,7 +1976,7 @@ export class DaemonServer {
           const job = await registry.recordOutput(p.jobId, this.withOutputProjection(existing, projected).output);
           this.scheduleJobUpdated(p.jobId);
           return { job: this.withOutputProjection(job, projected) };
-        } catch (error) { this.mapJobStoreError(error); }
+        } catch (error) { this.mapJobDeliveryError(error); }
       }
       case 'sessions.list': {
         const p = params as RpcRequestMap['sessions.list']['params'];
@@ -4242,9 +4247,12 @@ export class DaemonServer {
     const taskService = this.taskService;
     const managedJobs = this.managedJobs;
     const adoptedJobs = this.adoptedJobs;
+    const receipts = this.jobDeliveryReceipts;
     this.taskService = undefined;
     this.managedJobs = undefined;
     this.adoptedJobs = undefined;
+    this.jobDeliveryReceipts = undefined;
+    receipts?.dispose();
     if (this.deltaFlushTimer !== undefined) clearTimeout(this.deltaFlushTimer);
     if (this.jobUpdateFlushTimer !== undefined) clearTimeout(this.jobUpdateFlushTimer);
     this.jobUpdateFlushTimer = undefined;

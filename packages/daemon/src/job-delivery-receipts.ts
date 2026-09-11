@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, opendir, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { OutputProjection } from './job-output-store.js';
-import type { JobMessageReceipt } from './job-session-delivery.js';
+import { JobSessionDeliveryError, type JobMessageReceipt } from './job-session-delivery.js';
 
 export type PreparedSend = { deliveryId: string; text: string; dispatch(): Promise<JobMessageReceipt>; dispose(): void };
 export type DeliveryBuild = { text: string; after: string; through: string; ack: boolean; /** Omitted by pre-truncation callers and durable records; defaults false. */ truncation?: boolean };
@@ -11,6 +11,7 @@ export type ActiveReceipt = { deliveryId: string; createdAt: string; previousRea
 type ReceiptState = { version: 1; jobId: string; sessionId: string; revision: number; active?: ActiveReceipt; lastResolved?: { deliveryId: string; through: string; resolvedAt: string; outcome: 'acknowledged' | 'accepted-without-ack' | 'superseded-by-explicit-ack' | 'not-dispatched'; truncation?: true; metadataPending?: true } };
 const MAX_RECEIPT_BYTES = 64 * 1024;
 const MAX_RECEIPTS = 128;
+const CRASH_TEMP_NAME = /^[a-f0-9]{64}\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/;
 
 export class JobDeliveryReceiptError extends Error {
   constructor(message: string, readonly code: 'Unavailable' | 'Conflict' | 'OutputUnavailable') { super(message); this.name = 'JobDeliveryReceiptError'; }
@@ -20,6 +21,8 @@ export interface DeliveryPorts {
   projection(jobId: string, sessionId: string): Promise<OutputProjection>;
   acknowledge(request: { jobId: string; sessionId: string; through: string; expectedPrevious?: string }): Promise<void>;
   prepare(jobId: string, sessionId: string, text: string): Promise<PreparedSend>;
+  /** Recheck mutable output authority after preparation but before intent or provider effect. */
+  validatePrepared?(jobId: string): Promise<void>;
   /** Returns negative/equal/positive only for validated, same-generation cursors. */
   compare(jobId: string, left: string, right: string): number;
   /** Called only after the receipt transition is durable; a later layer may persist sampling metadata. */
@@ -34,10 +37,13 @@ export type ReconciledDelivery = { deliveryId: string; through: string; evidence
 export class JobDeliveryReceipts {
   private readonly locks = new Map<string, Promise<void>>();
   private readonly admissions = new Set<string>();
+  private readonly prepared = new Set<PreparedSend>();
   private newPairWrites = Promise.resolve();
+  private disposed = false;
   constructor(private readonly root: string, private readonly ports: DeliveryPorts, private readonly options: JobDeliveryReceiptOptions = {}) {}
 
   async deliver(request: DeliverRequest): Promise<(JobMessageReceipt & { through: string }) | ReconciledDelivery> {
+    if (this.disposed) throw new JobDeliveryReceiptError('Job delivery receipts are unavailable.', 'OutputUnavailable');
     const key = `${request.jobId}\0${request.sessionId}`;
     if (this.admissions.has(key)) throw new JobDeliveryReceiptError('Concurrent delivery admission conflicted.', 'Conflict');
     this.admissions.add(key);
@@ -61,9 +67,17 @@ export class JobDeliveryReceipts {
       this.validateBuild(built, projection);
       let prepared: PreparedSend | undefined;
       try { prepared = await this.ports.prepare(request.jobId, request.sessionId, built.text); }
-      catch { throw new JobDeliveryReceiptError('Sampling target is unavailable.', 'Unavailable'); }
+      catch (error) {
+        if (error instanceof JobDeliveryReceiptError) throw error;
+        if (error instanceof JobSessionDeliveryError)
+          throw new JobDeliveryReceiptError('Sampling target is unavailable.', 'Unavailable');
+        throw new JobDeliveryReceiptError('Job delivery preparation is unavailable.', 'OutputUnavailable');
+      }
       try {
+      if (this.disposed) throw new JobDeliveryReceiptError('Job delivery receipts are unavailable.', 'OutputUnavailable');
+      this.prepared.add(prepared);
       this.validateText(prepared.text);
+      await this.ports.validatePrepared?.(request.jobId);
       const active: ActiveReceipt = { deliveryId: prepared.deliveryId, createdAt: this.now(), previousReader: projection.readerCursor, after: built.after, through: built.through, ack: built.ack, ...(built.truncation ? { truncation: true as const } : {}), payloadHash: hash(prepared.text), phase: 'intent' };
       state.active = active; await this.save(state);
       let receipt: JobMessageReceipt;
@@ -78,9 +92,12 @@ export class JobDeliveryReceipts {
       try { await this.reconcileState(state); } catch (error) { throw this.outputFailure(error); }
       await this.publishResolved(state);
       return { ...receipt, through: active.through };
-      } finally { prepared.dispose(); }
+      } finally { this.prepared.delete(prepared); prepared.dispose(); }
     }); } finally { this.admissions.delete(key); }
   }
+
+  /** Cancels every prepared observable lease during daemon shutdown. */
+  dispose(): void { this.disposed = true; for (const prepared of this.prepared) prepared.dispose(); this.prepared.clear(); }
 
   async reconcile(jobId: string, sessionId: string): Promise<void> { await this.serial(jobId, sessionId, async () => { const state = await this.load(jobId, sessionId); try { await this.reconcileState(state); } catch (error) { throw this.outputFailure(error); } await this.publishResolved(state); }); }
   /** Bounded durable inventory for startup reconciliation; it never dispatches. */
@@ -208,7 +225,7 @@ export class JobDeliveryReceipts {
   private validateBuild(value: DeliveryBuild, projection: OutputProjection): void { this.validateText(value?.text); if (!value || typeof value.after !== 'string' || !value.after || typeof value.through !== 'string' || !value.through || typeof value.ack !== 'boolean' || (value.truncation !== undefined && typeof value.truncation !== 'boolean') || this.compare(projection.jobId, value.after, value.through) > 0 || this.compare(projection.jobId, value.through, projection.endCursor) > 0) throw new JobDeliveryReceiptError('Delivery payload is invalid.', 'OutputUnavailable'); }
   /** A matching regular, bounded temp is the only safe atomic-write debris to ignore. */
   private async isCrashTemp(directory: string, entry: import('node:fs').Dirent): Promise<boolean> {
-    if (!/^[a-f0-9]{64}\.json\.[0-9a-f-]{36}\.tmp$/.test(entry.name)) return false;
+    if (!CRASH_TEMP_NAME.test(entry.name)) return false;
     const info = await lstat(join(directory, entry.name));
     if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_RECEIPT_BYTES)
       throw new JobDeliveryReceiptError('Delivery receipt inventory is invalid.', 'OutputUnavailable');
