@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { CodexFeed } from '../src/codex-feed.js';
 import { CodexAppServerTransport } from '../src/runners/codex-app-server.js';
@@ -11,11 +11,18 @@ const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-
 const roots: string[] = [];
 function root() { const value = mkdtempSync(join(tmpdir(), 'vsagent-fake-codex-')); roots.push(value); return value; }
 function transport(storage: string, notifications: string[] = []) {
-  return new CodexAppServerTransport({ executable: fixture, env: { VSAGENT_FAKE_CODEX_ROOT: storage }, onNotification: ({ method }) => notifications.push(method) });
+  return new CodexAppServerTransport({ env: { VSAGENT_FAKE_CODEX_ROOT: storage }, onNotification: ({ method }) => notifications.push(method) });
 }
 afterEach(() => { for (const value of roots.splice(0)) rmSync(value, { recursive: true, force: true }); });
 
 describe('fake Codex app-server fixture', () => {
+  const previousExecutable = process.env.VSAGENT_CODEX_EXECUTABLE;
+  beforeEach(() => { process.env.VSAGENT_CODEX_EXECUTABLE = fixture; });
+  afterEach(() => {
+    if (previousExecutable === undefined) delete process.env.VSAGENT_CODEX_EXECUTABLE;
+    else process.env.VSAGENT_CODEX_EXECUTABLE = previousExecutable;
+  });
+
   it('is executable, persists authoritative user messages, and completes a resumed turn', async () => {
     chmodSync(fixture, 0o755);
     const storage = root();
