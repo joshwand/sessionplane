@@ -124,6 +124,8 @@ import { JobSupervisorConnection, JobSupervisorError } from './job-supervisor.js
 import { ManagedJobs, ManagedJobError } from './managed-jobs.js';
 import { AdoptedJobs, AdoptedJobError, type AdoptedJobsHooks } from './adopted-jobs.js';
 import { JobSessionDelivery, JobSessionDeliveryError, type PreparedJobMessage } from './job-session-delivery.js';
+import { JobDeliveryReceipts, JobDeliveryReceiptError } from './job-delivery-receipts.js';
+import { JobSampleContextBuilder, JobSampleContextError } from './job-sample-context.js';
 import { discoverClaudeTasks } from './claude-task-discovery.js';
 import { discoverCodexTasks } from './codex-task-discovery.js';
 import type { CodexRequest } from './codex-history.js';
@@ -559,6 +561,12 @@ export class DaemonServer {
   private jobOutput: JobOutputStore | undefined;
   private managedJobs: ManagedJobs | undefined;
   private adoptedJobs: AdoptedJobs | undefined;
+  /** Durable fence for explicit manual delivery only; it owns no scheduler. */
+  private jobDeliveryReceipts: JobDeliveryReceipts | undefined;
+  /** One admitted delivery/job/second, four across the daemon/second. */
+  private readonly jobSampleAdmissions = new Map<string, number>();
+  private readonly globalSampleAdmissions: number[] = [];
+  private samplePreparations = 0;
   /** Once a job directory advertises a supervisor, never reclaim its disk in
    * this daemon lifetime merely because a descriptor later disappears. */
   private supervisorOwnedOutput = new Set<string>();
@@ -969,6 +977,21 @@ export class DaemonServer {
       });
       this.adoptedJobs = adopted;
       await adopted.start();
+      this.jobDeliveryReceipts = new JobDeliveryReceipts(this.env.vsagentDir, {
+        projection: (jobId, sessionId) => this.jobOutputProjection(jobId, sessionId),
+        acknowledge: async (request) => { await this.ackJobOutput(request); },
+        prepare: async (jobId, sessionId, text) => {
+          const prepared = await this.prepareJobSessionMessage(sessionId, text);
+          const latest = this.jobRegistry?.get(jobId);
+          if (latest?.ownership === 'observed' && latest.stale?.reason === 'store-error') {
+            prepared.dispose();
+            throw new JobSessionDeliveryError('Adopted job output became unavailable.', 'Refused', false);
+          }
+          return prepared;
+        },
+        compare: (jobId, left, right) => compareJobCursors(jobId, left, right),
+        onResolved: async (receipt) => this.refreshSamplingProjection(receipt),
+      });
     } catch (error) {
       await this.adoptedJobs?.dispose();
       this.adoptedJobs = undefined;
@@ -976,6 +999,7 @@ export class DaemonServer {
       this.managedJobs = undefined;
       this.jobRegistry = undefined;
       this.jobOutput = undefined;
+      this.jobDeliveryReceipts = undefined;
       this.supervisorOwnedOutput = new Set();
       // Do not expose a capability or turn an unavailable store into an empty
       // list.  The generic daemon diagnostic intentionally excludes paths,
@@ -1060,10 +1084,66 @@ export class DaemonServer {
     if (supervisor) return await supervisor.readOutput(request);
     return this.requireDetachedJobs().output.readOutput(request);
   }
+  private async readJobOutputTail(request: import('./job-output-store.js').ReadOutputRequest) {
+    const supervisor = await this.supervisorOutput(request.jobId);
+    if (supervisor) return await supervisor.readOutputTail(request);
+    return this.requireDetachedJobs().output.readOutputTail(request);
+  }
   private async ackJobOutput(request: import('./job-output-store.js').AckAgentRequest) {
     const supervisor = await this.supervisorOutput(request.jobId);
     if (supervisor) return await supervisor.ackAgent(request);
     return this.requireDetachedJobs().output.ackAgent(request);
+  }
+
+  private admitJobSample(jobId: string): () => void {
+    const now = Date.now();
+    for (const [id, at] of this.jobSampleAdmissions) if (now - at >= 1_000) this.jobSampleAdmissions.delete(id);
+    while (this.globalSampleAdmissions.length && now - this.globalSampleAdmissions[0]! >= 1_000) this.globalSampleAdmissions.shift();
+    if (this.jobSampleAdmissions.has(jobId) || this.globalSampleAdmissions.length >= 4 || this.samplePreparations >= 4)
+      throw new RpcError(RpcErrorCodes.JobLimitExceeded, 'manual job sampling rate limit exceeded');
+    this.jobSampleAdmissions.set(jobId, now); this.globalSampleAdmissions.push(now); this.samplePreparations++;
+    return () => { this.samplePreparations--; };
+  }
+
+  private async refreshSamplingProjection(receipt: import('./job-delivery-receipts.js').ResolvedDeliveryMetadata): Promise<void> {
+    const registry = this.jobRegistry; if (registry === undefined) throw new Error('registry unavailable');
+    const current = registry.get(receipt.jobId);
+    // A receipt for an old explicit target must never mutate canonical metadata.
+    if (current === undefined || (current.sampling.targetSessionId ?? current.provenance.sessionId) !== receipt.sessionId) return;
+    const projection = await this.jobOutputProjection(receipt.jobId, receipt.sessionId);
+    if (receipt.ack && compareJobCursors(receipt.jobId, projection.readerCursor, receipt.through) < 0) return;
+    await registry.recordSampling(receipt.jobId, {
+      sampledCursor: projection.readerCursor,
+      ...(receipt.ack ? { lastSampledAt: receipt.resolvedAt, lastSampleResult: 'ok' as const } : {}),
+    });
+    this.scheduleJobUpdated(receipt.jobId);
+  }
+
+  private async deliverJobSample(job: import('@vsagent/protocol').DetachedJob, sessionId: string, instruction: string, range: { after?: string; before?: string }, ack: boolean) {
+    if (job.ownership === 'observed' && job.stale?.reason === 'store-error')
+      throw new RpcError(RpcErrorCodes.JobOutputUnavailable, 'adopted job output is unavailable');
+    const receipts = this.jobDeliveryReceipts;
+    if (receipts === undefined) throw new RpcError(RpcErrorCodes.JobOutputUnavailable, 'job delivery receipts are unavailable');
+    const builder = new JobSampleContextBuilder({
+      projection: (jobId, target) => this.jobOutputProjection(jobId, target),
+      readOutput: (request) => this.readJobOutput(request),
+      readOutputTail: (request) => this.readJobOutputTail(request),
+    });
+    let releaseAdmission: (() => void) | undefined;
+    const delivered = await receipts.deliver({ jobId: job.jobId, sessionId, build: async (projection) => {
+      releaseAdmission = this.admitJobSample(job.jobId);
+      const latest = this.jobRegistry?.get(job.jobId);
+      if (latest?.ownership === 'observed' && latest.stale?.reason === 'store-error')
+        throw new RpcError(RpcErrorCodes.JobOutputUnavailable, 'adopted job output is unavailable');
+      const built = await builder.build({ job: latest ?? job, targetSessionId: sessionId, projection, instruction, range: { ...(range.after === undefined ? {} : { after: range.after }), ...(range.before === undefined ? {} : { before: range.before }) } });
+      return { text: built.text, after: built.after, through: built.through, ack };
+    } }).finally(() => releaseAdmission?.());
+    const through = delivered.through;
+    const latest = this.jobRegistry?.get(job.jobId) ?? job;
+    let projected: OutputProjection;
+    try { projected = await this.jobOutputProjection(job.jobId, sessionId); }
+    catch { return { accepted: true as const, deliveredThrough: through, queued: false, job: latest }; }
+    return { accepted: true as const, deliveredThrough: through, queued: false, job: this.withOutputProjection(latest, projected) };
   }
 
   private withOutputProjection(job: import('@vsagent/protocol').DetachedJob, projection: OutputProjection) {
@@ -1190,6 +1270,22 @@ export class DaemonServer {
               : error.code === 'IdentityMismatch' ? RpcErrorCodes.JobIdentityMismatch
                 : RpcErrorCodes.JobOutputUnavailable;
       throw new RpcError(code, error.message);
+    }
+    this.mapJobStoreError(error);
+  }
+
+  private mapJobDeliveryError(error: unknown): never {
+    if (error instanceof JobDeliveryReceiptError) {
+      const code = error.code === 'Conflict' ? RpcErrorCodes.JobStateConflict
+        : error.code === 'Unavailable' ? RpcErrorCodes.SamplingTargetUnavailable
+          : RpcErrorCodes.JobOutputUnavailable;
+      throw new RpcError(code, error.message);
+    }
+    if (error instanceof JobSessionDeliveryError) {
+      throw new RpcError(error.code === 'Ambiguous' ? RpcErrorCodes.JobStateConflict : RpcErrorCodes.SamplingTargetUnavailable, error.message);
+    }
+    if (error instanceof JobSampleContextError) {
+      throw new RpcError(error.code === 'InvalidRange' ? RpcErrorCodes.JobCursorInvalid : RpcErrorCodes.JobOutputUnavailable, error.message);
     }
     this.mapJobStoreError(error);
   }
@@ -1792,6 +1888,52 @@ export class DaemonServer {
           return result;
         } catch (error) { this.mapJobStoreError(error); }
       }
+      case 'jobs.setSampling': {
+        const p = params as RpcRequestMap['jobs.setSampling']['params'];
+        if (!p || typeof p.jobId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(p.jobId)
+          || (p.mode !== 'off' && p.mode !== 'manual' && p.mode !== 'periodic')
+          || (p.targetSessionId !== undefined && (typeof p.targetSessionId !== 'string' || !p.targetSessionId || p.targetSessionId.length > 512))
+          || (p.intervalMs !== undefined && (!Number.isSafeInteger(p.intervalMs) || p.intervalMs < 1)))
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid detached job sampling request');
+        if (p.mode === 'periodic') throw new RpcError(RpcErrorCodes.InvalidParams, 'periodic detached job sampling is unavailable');
+        if (p.intervalMs !== undefined) throw new RpcError(RpcErrorCodes.InvalidParams, 'manual and off sampling have no interval');
+        try {
+          const { registry } = this.requireDetachedJobs(); const existing = registry.get(p.jobId);
+          if (existing === undefined) throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
+          const target = p.targetSessionId ?? existing.sampling.targetSessionId ?? existing.provenance.sessionId;
+          const projection = await this.jobOutputProjection(p.jobId, target);
+          const changed = await registry.recordSampling(p.jobId, { mode: p.mode, ...(p.targetSessionId === undefined ? {} : { targetSessionId: p.targetSessionId }), sampledCursor: projection.readerCursor });
+          this.scheduleJobUpdated(p.jobId);
+          return { job: this.withOutputProjection(changed, projection) };
+        } catch (error) { this.mapJobDeliveryError(error); }
+      }
+      case 'jobs.sample': {
+        const p = params as RpcRequestMap['jobs.sample']['params'];
+        if (!p || typeof p.jobId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(p.jobId)
+          || (p.targetSessionId !== undefined && (typeof p.targetSessionId !== 'string' || !p.targetSessionId || p.targetSessionId.length > 512))
+          || (p.instruction !== undefined && (typeof p.instruction !== 'string' || !p.instruction || p.instruction.length > 16 * 1024))
+          || (p.through !== undefined && (typeof p.through !== 'string' || !p.through || p.through.length > 512)))
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid manual job sample request');
+        try {
+          const { registry } = this.requireDetachedJobs(); const job = registry.get(p.jobId);
+          if (job === undefined) throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
+          const target = p.targetSessionId ?? job.sampling.targetSessionId ?? job.provenance.sessionId;
+          if (target === undefined) throw new RpcError(RpcErrorCodes.SessionNotFound, 'job sampling target is unavailable');
+          return await this.deliverJobSample(job, target, p.instruction ?? 'Summarize the detached job output.', p.through === undefined ? {} : { before: p.through }, true);
+        } catch (error) { this.mapJobDeliveryError(error); }
+      }
+      case 'jobs.feedToSession': {
+        const p = params as RpcRequestMap['jobs.feedToSession']['params'];
+        if (!p || typeof p.jobId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(p.jobId) || typeof p.sessionId !== 'string' || !p.sessionId || p.sessionId.length > 512
+          || (p.after !== undefined && (typeof p.after !== 'string' || !p.after || p.after.length > 512)) || (p.through !== undefined && (typeof p.through !== 'string' || !p.through || p.through.length > 512))
+          || (p.instruction !== undefined && (typeof p.instruction !== 'string' || !p.instruction || p.instruction.length > 16 * 1024)) || (p.ack !== undefined && typeof p.ack !== 'boolean'))
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid detached job feed request');
+        try {
+          const { registry } = this.requireDetachedJobs(); const job = registry.get(p.jobId);
+          if (job === undefined) throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
+          return await this.deliverJobSample(job, p.sessionId, p.instruction ?? 'Summarize the detached job output.', { ...(p.after === undefined ? {} : { after: p.after }), ...(p.through === undefined ? {} : { before: p.through }) }, p.ack !== false);
+        } catch (error) { this.mapJobDeliveryError(error); }
+      }
       case 'jobs.ackOutput': {
         const p = params as RpcRequestMap['jobs.ackOutput']['params'];
         if (!p || typeof p.jobId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(p.jobId) || !p.reader || p.reader.kind !== 'agent' || typeof p.reader.sessionId !== 'string' || !p.reader.sessionId || p.reader.sessionId.length > 512 || typeof p.through !== 'string' || !p.through || (p.expectedPrevious !== undefined && (typeof p.expectedPrevious !== 'string' || !p.expectedPrevious)))
@@ -1800,7 +1942,9 @@ export class DaemonServer {
           const { registry } = this.requireDetachedJobs();
           const existing = registry.get(p.jobId);
           if (existing === undefined) throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
-          await this.ackJobOutput({ jobId: p.jobId, sessionId: p.reader.sessionId, through: p.through, ...(p.expectedPrevious === undefined ? {} : { expectedPrevious: p.expectedPrevious }) });
+          const receipts = this.jobDeliveryReceipts;
+          if (receipts === undefined) throw new RpcError(RpcErrorCodes.JobOutputUnavailable, 'job delivery receipts are unavailable');
+          await receipts.acknowledgeExplicit({ jobId: p.jobId, sessionId: p.reader.sessionId, through: p.through, ...(p.expectedPrevious === undefined ? {} : { expectedPrevious: p.expectedPrevious }) });
           const projected = await this.jobOutputProjection(p.jobId, p.reader.sessionId);
           const canonicalReader = existing.sampling.targetSessionId ?? existing.provenance.sessionId;
           // A different agent's watermark is private reader state. It must not
@@ -4313,6 +4457,22 @@ function windowStartsAtTurnStart(window: TailWindow): boolean {
   if (first === undefined) return false;
   const parsed = parseLine(first);
   return parsed !== null && isTurnStart(parsed);
+}
+
+/** Compare opaque output cursors without treating their byte distance as an ordering. */
+function compareJobCursors(jobId: string, left: string, right: string): number {
+  const parse = (value: string) => {
+    if (!value.startsWith('joc1.')) throw new Error();
+    const decoded: unknown = JSON.parse(Buffer.from(value.slice(5), 'base64url').toString('utf8'));
+    if (!decoded || typeof decoded !== 'object') throw new Error();
+    const cursor = decoded as { j?: unknown; g?: unknown; o?: unknown };
+    const offset = cursor.o;
+    if (cursor.j !== jobId || typeof cursor.g !== 'string' || !cursor.g || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) throw new Error();
+    return { g: cursor.g, o: offset };
+  };
+  const a = parse(left); const b = parse(right);
+  if (a.g !== b.g) throw new Error();
+  return Math.sign(a.o - b.o);
 }
 
 export class RpcError extends Error {

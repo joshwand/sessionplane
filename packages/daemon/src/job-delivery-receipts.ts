@@ -35,7 +35,7 @@ export class JobDeliveryReceipts {
   private readonly admissions = new Set<string>();
   constructor(private readonly root: string, private readonly ports: DeliveryPorts, private readonly options: JobDeliveryReceiptOptions = {}) {}
 
-  async deliver(request: DeliverRequest): Promise<JobMessageReceipt | ReconciledDelivery> {
+  async deliver(request: DeliverRequest): Promise<(JobMessageReceipt & { through: string }) | ReconciledDelivery> {
     const key = `${request.jobId}\0${request.sessionId}`;
     if (this.admissions.has(key)) throw new JobDeliveryReceiptError('Concurrent delivery admission conflicted.', 'Conflict');
     this.admissions.add(key);
@@ -75,7 +75,7 @@ export class JobDeliveryReceipts {
       active.phase = 'accepted'; active.evidence = { itemId: receipt.itemId, observedAt: receipt.observedAt, provider: receipt.provider }; await this.save(state);
       try { await this.reconcileState(state); } catch (error) { throw this.outputFailure(error); }
       await this.publishResolved(state);
-      return receipt;
+      return { ...receipt, through: active.through };
       } finally { prepared.dispose(); }
     }); } finally { this.admissions.delete(key); }
   }

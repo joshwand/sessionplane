@@ -59,6 +59,22 @@ describe('detached job read-side RPC', () => {
     await client.close();
   });
 
+  it('persists only manual/off sampling and rejects periodic scheduling', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); await seed(dir);
+    const { info } = await start(dir, true); const client = await connect(info.port, info.token);
+    const manual = await client.call('jobs.setSampling', { jobId: 'job-one', mode: 'manual', targetSessionId: 'session-b' });
+    expect(manual.result.job.sampling).toMatchObject({ mode: 'manual', targetSessionId: 'session-b' });
+    expect(manual.result.job.sampling).not.toHaveProperty('intervalMs');
+    // Admission happens before a feed lease/payload allocation and charges an
+    // unavailable attempt, so repeated probes cannot become a busy queue.
+    expect((await client.call('jobs.sample', { jobId: 'job-one' })).error.message).toBe('Sampling target is unavailable.');
+    expect((await client.call('jobs.feedToSession', { jobId: 'job-one', sessionId: 'session-c' })).error.code).toBe(-32021);
+    expect((await client.call('jobs.setSampling', { jobId: 'job-one', mode: 'periodic', intervalMs: 1 })).error.code).toBe(-32602);
+    const off = await client.call('jobs.setSampling', { jobId: 'job-one', mode: 'off' });
+    expect(off.result.job.sampling).toMatchObject({ mode: 'off', targetSessionId: 'session-b' });
+    await client.close();
+  });
+
   it('reads bounded durable output, acknowledges with a revisioned event, and recovers after restart', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir); const { start: initial, end } = await seed(dir);
     const first = await start(dir, true); const client = await connect(first.info.port, first.info.token);
