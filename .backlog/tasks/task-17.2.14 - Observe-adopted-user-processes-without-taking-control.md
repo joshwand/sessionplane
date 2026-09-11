@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-11 00:04'
+updated_date: '2026-09-11 00:12'
 labels:
   - m3
   - detached
@@ -47,6 +47,8 @@ Deliver jobs.adopt as observe-only under doc-1 section 5.3. Own adoption/observa
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; parent session: 01a08db4-b63a-77c1-acfd-031a000dc684; agent: /root/adopt_service. Checkpoint 3517345: added adopted-jobs service and injected-fixture safety tests. The isolated worktree has no node_modules, so tsc/Vitest are unavailable here; server integration worktree must run the focused test. Private source offsets resume tail capture at EOF; at-least-once replay remains possible across a crash between output append and source-offset persistence.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; parent session: 01a08db4-b63a-77c1-acfd-031a000dc684; agent: /root/adopt_service. Verified service hardening checkpoint ffab839 after 0fdaa41: `tsc -p packages/daemon/tsconfig.json --noEmit`; focused adopted-jobs + job-registry suites, 29 passed. Added serialized registry retained-32 fence, unavailable/lost lifecycle tests, tail-at-EOF restart regression, and safe log-file checks. Server/RPC integration remains in /root/adopt_rpc.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] Root baseline preserved while reconciling the task-note merge:2276 passed/4 existing skips before adoption. Default concurrency had12 timing/load failures; unchanged baseline daemon rerun with4 workers passed778/4. Adoption branch root build passed; root verified actual same-user observation against its own fixture PID and rejected Stop/stale identity. Full changed daemon suite passed791/4 with one worker after two subprocess timing failures at4 workers. Independent service/RPC cross-reviews approved. Current main visual/release commits through e233450 were merged preserving ancestry; final combined verification follows.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

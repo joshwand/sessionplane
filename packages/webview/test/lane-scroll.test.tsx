@@ -1,7 +1,7 @@
-// B24: a long line inside the blue subagent lane was unreadable — the lane is
-// capped narrower than the transcript column around it, and every row inside
-// it ellipsized its own single line, so the text ended inside the row's own
-// box and no amount of scrolling reached it.
+// B24: a long line inside the blue subagent lane was unreadable because every
+// row ellipsized its own single line, so the text ended inside the row's own
+// box and no amount of scrolling reached it. The lane itself takes the
+// transcript's available width; long rows scroll within it.
 //
 // The fix has two halves and each is tested where it lives. The scrolling half
 // is pure cascade, and jsdom evaluates neither the cascade nor layout, so it
@@ -68,9 +68,14 @@ describe('the subagent lane scrolls sideways (B24)', () => {
     expect(/overflow:\s*visible/.test(body)).toBe(true);
   });
 
-  it('lifts the width cap off a subagent nested inside a lane', () => {
-    const body = rule('.subagent-scroll .item.subagent');
-    expect(/max-width:\s*none/.test(body)).toBe(true);
+  it('does not impose a width cap on any subagent lane', () => {
+    // The transcript column supplies the available width. A cap here would
+    // make a lane narrow again, including a nested one.
+    const source = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    const laneRules = source.match(/[^{}]*\.item\.subagent[^{}]*\{[^}]*\}/g) ?? [];
+    for (const laneRule of laneRules) {
+      expect(/max-width\s*:/.test(laneRule)).toBe(false);
+    }
   });
 
   it('leaves the reduced-motion guard last in the file', () => {
