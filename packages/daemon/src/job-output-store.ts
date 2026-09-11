@@ -97,6 +97,8 @@ export interface ReadOutputResult extends OutputCursorRange {
   truncated: boolean;
   removedUnread: OutputCursorRange[];
 }
+/** Owner-only bounded suffix view. Its cursors are ordinary validated output cursors. */
+export interface ReadOutputTailRequest extends ReadOutputRequest {}
 export interface OutputProjection {
   jobId: string;
   start: string;
@@ -341,6 +343,46 @@ export class JobOutputStore {
         removedUnread,
       };
     });
+  }
+  /**
+   * Finds a suffix start from no more than 64KiB of the final contiguous
+   * retained run.  The ordinary reader then performs all UTF-8 validation and
+   * rendering, so this never manufactures a cursor from decoded text.
+   */
+  async readOutputTail(request: ReadOutputTailRequest): Promise<ReadOutputResult> {
+    const captured = { ...request };
+    const start = await this.serial(async () => {
+      this.ready();
+      const disk = await this.loadedDisk(captured.jobId); const manifest = disk.snapshot();
+      const before = captured.before === undefined ? manifest.logicalEnd : this.parseCursor(captured.jobId, captured.before, manifest);
+      const after = captured.after === undefined ? 0 : this.parseCursor(captured.jobId, captured.after, manifest);
+      if (before < after) throw new JobOutputStoreError('before precedes after.', 'CursorInvalid');
+      const maxBytes = limit(captured.maxBytes, MAX_READ_BYTES, MAX_READ_BYTES, 'maxBytes');
+      const maxLines = limit(captured.maxLines, MAX_READ_LINES, MAX_READ_LINES, 'maxLines');
+      const entries: OutputEntry[] = []; let wanted = MAX_READ_BYTES; let expected = before;
+      for (let i = manifest.entries.length - 1; i >= 0 && wanted > 0; i--) {
+        const entry = manifest.entries[i]!;
+        if (entry.logicalStart >= before) continue;
+        if (entry.logicalEnd < expected) break; // a retained gap: do not bridge it
+        const end = Math.min(entry.logicalEnd, expected); const startAt = Math.max(entry.logicalStart, after, end - wanted);
+        if (startAt >= end) continue;
+        entries.unshift({ ...entry, logicalStart: startAt, logicalEnd: end, physicalStart: entry.physicalStart + startAt - entry.logicalStart, physicalEnd: entry.physicalStart + end - entry.logicalStart });
+        wanted -= end - startAt; expected = startAt;
+        if (startAt > entry.logicalStart) break;
+      }
+      if (!entries.length) return this.cursor(captured.jobId, before);
+      const raw = await this.readRun(disk, entries, MAX_READ_BYTES);
+      let index = Math.max(0, raw.length - maxBytes); let lines = 0;
+      for (let i = raw.length - 1; i >= index; i--) if (raw[i] === 0x0a && ++lines > maxLines) { index = i + 1; break; }
+      let logical = logicalAt(entries, index);
+      // Advance at most three bytes if this scan cut a valid code point.
+      for (let count = 0; count < 4; count++, logical++) {
+        try { await this.assertUtf8Boundary(disk, manifest, logical); break; }
+        catch (error) { if (!(error instanceof JobOutputStoreError) || error.code !== 'CursorInvalid' || logical >= before) throw error; }
+      }
+      return this.cursor(captured.jobId, logical);
+    });
+    return this.readOutput({ ...captured, after: start });
   }
   async projection(jobId: string, targetSessionId?: string): Promise<OutputProjection> {
     return this.serial(async () => {
@@ -737,6 +779,15 @@ function missingRanges(m: OutputManifest, offset: number) {
   }
   if (at < m.logicalEnd) ranges.push({ start: at, end: m.logicalEnd });
   return ranges;
+}
+function logicalAt(entries: readonly OutputEntry[], physicalOffset: number): number {
+  let remaining = physicalOffset;
+  for (const entry of entries) {
+    const length = entry.physicalEnd - entry.physicalStart;
+    if (remaining <= length) return entry.logicalStart + remaining;
+    remaining -= length;
+  }
+  return entries.at(-1)!.logicalEnd;
 }
 function removedBytesAfter(m: OutputManifest, offset: number) {
   return missingRanges(m, offset).reduce((n, x) => n + x.end - x.start, 0);

@@ -94,9 +94,10 @@ export class JobSupervisorConnection {
   async status(): Promise<SupervisorStatus> { return supervisorStatus(await this.request('status'), this.descriptor); }
   async stop(options: SupervisorStopOptions = {}): Promise<SupervisorStatus> { return supervisorStatus(await this.request('stop', options), this.descriptor); }
   async readOutput(request: ReadOutputRequest): Promise<ReadOutputResult> { return readResult(await this.request('readOutput', request), request.jobId); }
+  async readOutputTail(request: ReadOutputRequest): Promise<ReadOutputResult> { return readResult(await this.request('readOutputTail', request), request.jobId); }
   async projection(jobId: string, sessionId?: string): Promise<OutputProjection> { return projectionResult(await this.request('projection', { jobId, ...(sessionId === undefined ? {} : { sessionId }) }), jobId); }
   async ackAgent(request: AckAgentRequest): Promise<string> { return ackResult(await this.request('ackAgent', request)); }
-  private request(method: 'status' | 'stop' | 'readOutput' | 'projection' | 'ackAgent', params?: unknown): Promise<any> {
+  private request(method: 'status' | 'stop' | 'readOutput' | 'readOutputTail' | 'projection' | 'ackAgent', params?: unknown): Promise<any> {
     return new Promise((resolveRequest, reject) => {
       const socket = connect({ host: this.descriptor.host, port: this.descriptor.port }); let data = '';
       let settled = false;
@@ -149,6 +150,7 @@ export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<
   const server = createServer((socket) => serve(socket, tokenValue, async (method, params) => {
     if (method === 'status') { if (!terminal(state)) await refreshChildIdentity(false); return snapshot(); }
     if (method === 'readOutput') return output.readOutput(validateOutputRead(params, config.jobId));
+    if (method === 'readOutputTail') return output.readOutputTail(validateOutputRead(params, config.jobId));
     if (method === 'projection') { const p = validateProjection(params, config.jobId); return output.projection(p.jobId, p.sessionId); }
     if (method === 'ackAgent') return output.ackAgent(validateAck(params, config.jobId));
     if (method !== 'stop') throw new JobSupervisorError('Unknown supervisor method.', 'Invalid');

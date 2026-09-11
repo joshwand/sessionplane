@@ -21,6 +21,14 @@ describe('JobOutputStore', () => {
       unreadBytes: before.unreadBytes,
     });
   });
+  it('reads a bounded tail from genuine UTF-8-safe cursors', async () => {
+    const { value } = await store();
+    await value.append('job', 'stdout', Buffer.from(`first\n${'middle\n'.repeat(2000)}last 😀\n`));
+    const tail = await value.readOutputTail({ jobId: 'job', maxBytes: 4096, maxLines: 8 });
+    expect(tail.chunks.map((chunk) => chunk.text).join('')).toContain('last 😀');
+    expect(tail.chunks.map((chunk) => chunk.text).join('')).not.toContain('first');
+    await expect(value.readOutput({ jobId: 'job', after: tail.start, before: tail.end })).resolves.toMatchObject({ end: tail.end });
+  });
   it('keeps agent watermarks separate, CAS-protected, and durable', async () => {
     const { home, value } = await store();
     const end = await value.append('job', 'stdout', Buffer.from('hello'));
