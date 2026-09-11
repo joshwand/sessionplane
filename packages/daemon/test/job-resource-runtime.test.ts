@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -55,16 +55,51 @@ describe('job resource runtime', () => {
     await marker(home, 'terminal', { version: 2, jobId: 'terminal', nonce: nonce('terminal') }, 'supervisor-owner.json');
     await marker(home, 'orphan', { version: 2, jobId: 'orphan', nonce: nonce('orphan') }, 'supervisor-owner.json');
     const runtime = new JobResourceRuntime(home, registry, output, { connectManaged: async () => { throw new Error('unreachable'); } });
-    expect(await runtime.inventory()).toMatchObject({ complete: false, owners: expect.arrayContaining([expect.objectContaining({ jobId: 'terminal', reachable: false }), expect.objectContaining({ jobId: 'orphan', verified: false, reachable: false })]) });
+    expect(await runtime.inventory()).toMatchObject({ complete: false, owners: expect.arrayContaining([expect.objectContaining({ jobId: 'terminal', reachable: false }), expect.objectContaining({ jobId: 'orphan', verified: true, reachable: false })]) });
     await expect(runtime.initialize()).rejects.toMatchObject({ code: 'Unavailable' });
     const budget = new JobOutputBudget(home); await budget.reserve({ ownerId: ownerIdFor('orphan'), identity: `managed:${nonce('orphan')}`, bytes: 0 });
     expect(await budget.get(ownerIdFor('orphan'))).toBeDefined();
   });
 
   it('does not mistake a missing ledger or registry-only observed record for an empty pool', async () => {
-    const { home, registry, output } = await fixture(); await observed(registry, 'legacy');
+    const { home, registry, output } = await fixture(); await managed(registry, 'legacy');
     const runtime = new JobResourceRuntime(home, registry, output);
     await expect(runtime.initialize()).rejects.toMatchObject({ code: 'Unavailable' });
     expect(runtime.service.isReady).toBe(false);
+  });
+
+  it('upgrades a paused legacy observed source once and preserves its identity after restart', async () => {
+    const { home, registry, output } = await fixture(); await observed(registry, 'legacy-observed');
+    await marker(home, 'legacy-observed', { version: 1, log: { path: '/safe/log', roots: ['/safe'], dev: 1, ino: 2, offset: 3 } }, 'observed-source.json');
+    const first = new JobResourceRuntime(home, registry, output); const inventory = await first.inventory();
+    expect(inventory.complete).toBe(true);
+    const sourcePath = join(home, 'jobs', 'legacy-observed', 'observed-source.json'); const upgraded = JSON.parse(await readFile(sourcePath, 'utf8'));
+    expect(upgraded.owner).toMatchObject({ identity: expect.stringMatching(/^observed:/), pid: 42, procStart: 'observed-start' });
+    const restartedOutput = new JobOutputStore(home); await restartedOutput.load(); await new JobResourceRuntime(home, registry, restartedOutput).inventory();
+    expect(JSON.parse(await readFile(sourcePath, 'utf8')).owner.identity).toBe(upgraded.owner.identity);
+  });
+
+  it('upgrades a no-log observed record without inventing process control', async () => {
+    const { home, registry, output } = await fixture(); await observed(registry, 'legacy-no-log', 'lost');
+    const runtime = new JobResourceRuntime(home, registry, output); await runtime.inventory();
+    const source = JSON.parse(await readFile(join(home, 'jobs', 'legacy-no-log', 'observed-source.json'), 'utf8'));
+    expect(source).toMatchObject({ version: 1, owner: { identity: expect.stringMatching(/^observed:/), pid: 42, procStart: 'observed-start' } });
+    expect(source.log).toBeUndefined();
+  });
+
+  it('gates descriptor-only and output-only safe job directories', async () => {
+    const { home, registry, output } = await fixture();
+    // Ordinary directories with durable-looking files are still unclassified
+    // owner namespaces until a marker proves what owns them.
+    await mkdir(join(home, 'jobs', 'output-only'), { recursive: true }); await writeFile(join(home, 'jobs', 'output-only', 'output-state.json'), '{}');
+    await mkdir(join(home, 'jobs', 'descriptor-only'), { recursive: true }); await writeFile(join(home, 'jobs', 'descriptor-only', 'supervisor.json'), '{}');
+    const inventory = await new JobResourceRuntime(home, registry, output).inventory();
+    expect(inventory.complete).toBe(false);
+  });
+
+  it('bounds the directory walk including ignored entries', async () => {
+    const { home, registry, output } = await fixture(); const root = join(home, 'jobs'); await mkdir(root, { recursive: true });
+    await Promise.all(Array.from({ length: 129 }, (_, index) => mkdir(join(root, `!ignored-${index}`))));
+    expect((await new JobResourceRuntime(home, registry, output).inventory()).complete).toBe(false);
   });
 });

@@ -4,8 +4,9 @@
  * never a reason to let an unaccounted owner write while migration runs.
  */
 import { constants } from 'node:fs';
-import { lstat, open, readdir } from 'node:fs/promises';
+import { lstat, mkdir, open, opendir, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { randomBytes, randomUUID } from 'node:crypto';
 
 import { JobOutputBudget, MAX_OWNER_OUTPUT_GRANT_BYTES } from './job-output-budget.js';
 import { JobOutputStore } from './job-output-store.js';
@@ -16,9 +17,10 @@ import { JobResourceService, type JobResourceOptions, type ResourceInventory, ty
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const OWNER_MARKER_MAX_BYTES = 8_192;
 const SOURCE_MAX_BYTES = 8_192;
+const MAX_JOB_DIRECTORY_ENTRIES = 128;
 
 type ManagedMarker = { version: 2; jobId: string; nonce: string };
-type ObservedSource = { version: 1; owner?: { identity: string; pid: number; procStart: string } };
+type ObservedSource = { version: 1; owner?: { identity: string; pid: number; procStart: string }; log?: { path: string; roots: string[]; dev: number; ino: number; offset: number } };
 export type ManagedOwnerConnection = { maintainOwner(capBytes?: number): Promise<SupervisorMaintenance> };
 export interface JobResourceRuntimeOptions {
   ledger?: JobOutputBudget;
@@ -54,11 +56,13 @@ export class JobResourceRuntime {
     let complete = true;
     for (const jobId of entries) {
       const marker = await readPrivateJson<ManagedMarker>(join(this.vsagentDir, 'jobs', jobId, 'supervisor-owner.json'), OWNER_MARKER_MAX_BYTES, managedMarker);
-      const source = await readPrivateJson<ObservedSource>(join(this.vsagentDir, 'jobs', jobId, 'observed-source.json'), SOURCE_MAX_BYTES, observedSource);
+      let source = await readPrivateJson<ObservedSource>(join(this.vsagentDir, 'jobs', jobId, 'observed-source.json'), SOURCE_MAX_BYTES, observedSource);
       if (marker.kind === 'unsafe' || source.kind === 'unsafe' || (marker.kind === 'value' && source.kind === 'value')) { complete = false; continue; }
       const job = jobs.get(jobId);
       if (marker.kind === 'value') {
-        const verified = job?.ownership === 'managed' && marker.value.jobId === jobId;
+        // The descriptor authenticates this owner; registry loss must not turn
+        // a live supervisor into an uncharged output writer.
+        const verified = marker.value.jobId === jobId;
         const owner: ResourceOwner = { jobId, kind: 'managed', identity: `managed:${marker.value.nonce}`, retainedBytes: 0, durableCapBytes: 0, verified, reachable: verified };
         if (verified) {
           try { Object.assign(owner, await this.managedProof(owner)); } catch { owner.reachable = false; }
@@ -66,6 +70,16 @@ export class JobResourceRuntime {
         if (!owner.verified || !owner.reachable) complete = false;
         owners.push(owner);
         continue;
+      }
+      if (job?.ownership === 'observed' && (source.kind === 'missing' || (source.kind === 'value' && source.value.owner === undefined))) {
+        // Earlier observed records had no capture identity. Polling is paused
+        // while this runs, so atomically assigning one is safe and survives a
+        // restart before the migration plan reaches the ledger.
+        const identity = `observed:${randomBytes(32).toString('base64url')}`;
+        const next: ObservedSource = { version: 1, ...(source.kind === 'value' && source.value.log ? { log: source.value.log } : {}), owner: { identity, pid: job.process?.pid ?? 0, procStart: job.process?.procStart ?? '' } };
+        if (!observedSource(next) || !job.process) { complete = false; continue; }
+        try { await this.writeObservedSource(jobId, next); } catch { complete = false; continue; }
+        source = { kind: 'value', value: next };
       }
       if (source.kind === 'value' && source.value.owner !== undefined) {
         const owner = source.value.owner;
@@ -79,9 +93,10 @@ export class JobResourceRuntime {
         owners.push(resourceOwner);
         continue;
       }
-      // Registry-only records have no stable capture identity. They are legacy
-      // owners, including terminal records, and must be reconciled explicitly.
-      if (job !== undefined) complete = false;
+      // Every safe job directory is an owner namespace. A descriptor-only,
+      // output-only, or otherwise unclassified directory remains charged by
+      // closing admission until a later repair explicitly classifies it.
+      complete = false;
     }
     for (const job of listed) if (!entries.has(job.jobId)) complete = false;
     return { complete, ledgerPresent: await regularFile(join(this.vsagentDir, 'job-output-budget.json')), owners };
@@ -115,15 +130,24 @@ export class JobResourceRuntime {
     try {
       const root = join(this.vsagentDir, 'jobs'); const stat = await lstat(root);
       if (!stat.isDirectory() || stat.isSymbolicLink()) return undefined;
-      const entries = await readdir(root, { withFileTypes: true });
       const result = new Set<string>();
-      for (const entry of entries) {
+      const directory = await opendir(root); let count = 0;
+      try { for await (const entry of directory) {
+        if (++count > MAX_JOB_DIRECTORY_ENTRIES) return undefined;
         if (!entry.isDirectory() || entry.isSymbolicLink()) { if (JOB_ID.test(entry.name)) return undefined; continue; }
         if (!JOB_ID.test(entry.name)) continue;
         result.add(entry.name);
-      }
+      } } finally { await directory.close().catch(() => undefined); }
       return result;
     } catch (error: any) { return error?.code === 'ENOENT' ? new Set() : undefined; }
+  }
+  private async writeObservedSource(jobId: string, source: ObservedSource): Promise<void> {
+    const directory = join(this.vsagentDir, 'jobs', jobId); const path = join(directory, 'observed-source.json'); const temporary = `${path}.${randomUUID()}.tmp`;
+    try {
+      const stat = await lstat(directory); if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('unsafe source directory');
+      const text = JSON.stringify(source); if (Buffer.byteLength(text) > SOURCE_MAX_BYTES) throw new Error('source too large');
+      await mkdir(directory, { recursive: true, mode: 0o700 }); await writeFile(temporary, text, { mode: 0o600, flag: 'wx' }); await rename(temporary, path);
+    } catch (error) { await unlink(temporary).catch(() => undefined); throw error; }
   }
 }
 
@@ -132,7 +156,7 @@ function proofOf(proof: { capBytes: unknown; retainedBytes: unknown }, cap: numb
   return typeof durableCapBytes === 'number' && typeof retainedBytes === 'number' && Number.isSafeInteger(durableCapBytes) && Number.isSafeInteger(retainedBytes) && durableCapBytes >= 0 && retainedBytes >= 0 && durableCapBytes <= cap && retainedBytes <= cap;
 }
 function managedMarker(value: unknown): value is ManagedMarker { const item = value as ManagedMarker; return !!item && item.version === 2 && typeof item.jobId === 'string' && JOB_ID.test(item.jobId) && typeof item.nonce === 'string' && /^[A-Za-z0-9_-]{40,}$/.test(item.nonce); }
-function observedSource(value: unknown): value is ObservedSource { const item = value as ObservedSource; const owner = item?.owner; return !!item && item.version === 1 && (owner === undefined || (typeof owner.identity === 'string' && /^observed:[A-Za-z0-9_-]{40,}$/.test(owner.identity) && Number.isInteger(owner.pid) && owner.pid > 0 && typeof owner.procStart === 'string' && owner.procStart.length > 0)); }
+function observedSource(value: unknown): value is ObservedSource { const item = value as ObservedSource; const owner = item?.owner; const log = item?.log; return !!item && item.version === 1 && (owner === undefined || (typeof owner.identity === 'string' && /^observed:[A-Za-z0-9_-]{40,}$/.test(owner.identity) && Number.isInteger(owner.pid) && owner.pid > 0 && typeof owner.procStart === 'string' && owner.procStart.length > 0)) && (log === undefined || (typeof log.path === 'string' && Array.isArray(log.roots) && log.roots.every((root) => typeof root === 'string') && Number.isSafeInteger(log.dev) && Number.isSafeInteger(log.ino) && Number.isSafeInteger(log.offset) && log.offset >= 0)); }
 async function regularFile(path: string): Promise<boolean> { try { const stat = await lstat(path); return stat.isFile() && !stat.isSymbolicLink(); } catch { return false; } }
 async function readPrivateJson<T>(path: string, maximum: number, valid: (value: unknown) => value is T): Promise<{ kind: 'missing' | 'unsafe' } | { kind: 'value'; value: T }> {
   let file: Awaited<ReturnType<typeof open>> | undefined;
