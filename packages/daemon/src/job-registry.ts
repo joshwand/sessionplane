@@ -204,6 +204,7 @@ export class JobRegistry {
       if (!parsed.success) throw new JobRegistryError('Invalid detached job sampling update.', 'JobRegistryInvalid');
       const current = previous.job.sampling;
       const targetChanged = parsed.data.targetSessionId !== undefined && parsed.data.targetSessionId !== current.targetSessionId;
+      if (targetChanged && parsed.data.sampledCursor === undefined) throw new JobRegistryError('Sampling target switch requires its current reader cursor.', 'JobRegistryInvalid');
       const sampling = {
         ...current,
         ...(parsed.data.mode === undefined ? {} : { mode: parsed.data.mode }),
@@ -213,6 +214,7 @@ export class JobRegistry {
         ...(parsed.data.lastSampledAt === undefined ? {} : { lastSampledAt: parsed.data.lastSampledAt }),
         ...(parsed.data.lastSampleResult === undefined ? {} : { lastSampleResult: parsed.data.lastSampleResult }),
       };
+      if (parsed.data.mode === 'manual' || parsed.data.mode === 'off') delete sampling.intervalMs;
       const at = this.now().toISOString();
       const job = publicJobSchema.parse({ ...previous.job, sampling, updatedAt: at, revision: String(await this.reserveRevision()) });
       const stored = storedJobSchema.parse({ ...previous, job }); const auditPending = await this.commit(stored); this.jobs.set(jobId, stored);

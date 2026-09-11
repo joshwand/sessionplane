@@ -27,7 +27,8 @@ describe('JobRegistry', () => {
     const { registry } = await store(); await registry.create(input());
     await registry.recordOutput('job-one', { startCursor: 'start', endCursor: 'end', retainedBytes: 3, unreadBytes: 2 });
     await registry.recordSampling('job-one', { mode: 'manual', targetSessionId: 'a', sampledCursor: 'a0', lastSampledAt: '2026-01-01T00:00:00.000Z', lastSampleResult: 'ok' });
-    await expect(registry.recordSampling('job-one', { mode: 'off', targetSessionId: 'b' })).resolves.toMatchObject({ output: { endCursor: 'end' }, sampling: { mode: 'off', targetSessionId: 'b' } });
+    await expect(registry.recordSampling('job-one', { mode: 'off', targetSessionId: 'b' })).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
+    await expect(registry.recordSampling('job-one', { mode: 'off', targetSessionId: 'b', sampledCursor: 'b0' })).resolves.toMatchObject({ output: { endCursor: 'end' }, sampling: { mode: 'off', targetSessionId: 'b', sampledCursor: 'b0' } });
     expect(registry.get('job-one')!.sampling).not.toHaveProperty('lastSampledAt');
     expect(registry.get('job-one')!.sampling).not.toHaveProperty('lastSampleResult');
   });
@@ -35,8 +36,22 @@ describe('JobRegistry', () => {
   it('does not publish a failed sampling metadata write', async () => {
     const dir = await home(); let fail = false;
     const registry = new JobRegistry(dir, { persist: async (path, contents) => { if (fail) throw new Error('disk'); await writeFile(path, contents); } }); await registry.load(); await registry.create(input());
-    fail = true; await expect(registry.recordSampling('job-one', { mode: 'manual', targetSessionId: 'a' })).rejects.toThrow('disk');
+    fail = true; await expect(registry.recordSampling('job-one', { mode: 'manual', targetSessionId: 'a', sampledCursor: 'a0' })).rejects.toThrow('disk');
     expect(registry.get('job-one')!.sampling.mode).toBe('off');
+  });
+
+  it('keeps recovered live jobs unknown and uncontrollable through a sampling-only update', async () => {
+    const { dir, registry } = await store(); await registry.create(input()); await registry.recordLifecycle('job-one', { state: 'running' });
+    const restarted = new JobRegistry(dir); await restarted.load();
+    const changed = await restarted.recordSampling('job-one', { mode: 'manual', targetSessionId: 'target', sampledCursor: 'cursor' });
+    expect(changed).toMatchObject({ state: 'unknown', control: { canStop: false, canOpenTerminal: false }, sampling: { targetSessionId: 'target', sampledCursor: 'cursor' } });
+  });
+
+  it('drops a forward-compatible periodic interval when explicitly configured manual or off', async () => {
+    const { registry } = await store(); await registry.create(input());
+    (registry as any).jobs.get('job-one').job.sampling = { mode: 'periodic', intervalMs: 60_000, sampledCursor: 'g0:0' };
+    await expect(registry.recordSampling('job-one', { mode: 'manual' })).resolves.toMatchObject({ sampling: { mode: 'manual' } });
+    expect(registry.get('job-one')!.sampling).not.toHaveProperty('intervalMs');
   });
   it('serializes the shared retained-job ceiling across every creator', async () => {
     const { registry } = await store();
