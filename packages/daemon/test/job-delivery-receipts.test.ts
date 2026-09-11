@@ -128,6 +128,22 @@ describe('job delivery receipt coordinator', () => {
     expect(f.counts().dispatches).toBe(1);
   });
 
+  it('fences malformed live receipt evidence before acknowledgement', async () => {
+    const f = fixture();
+    f.setPrepare(async (_job, session, text) => ({ deliveryId: 'bad', text, dispatch: async () => ({ deliveryId: 'bad', sessionId: session, provider: 'nope' as any, itemId: '', text, observedAt: 'not-a-date' }), dispose() {} }));
+    await expect(f.coordinator().deliver(f.request)).rejects.toMatchObject({ code: 'Conflict' });
+    expect(f.counts()).toMatchObject({ acks: 0 });
+  });
+
+  it('keeps successful delivery successful when metadata fails, then blocks another send while pending', async () => {
+    const f = fixture(); let prepares = 0;
+    f.ports.onResolved = async () => { throw new Error('metadata'); };
+    const original = f.ports.prepare; f.ports.prepare = async (...args) => { prepares++; return original(...args); };
+    await expect(f.coordinator().deliver(f.request)).resolves.toMatchObject({ itemId: 'i-1' });
+    await expect(f.coordinator().deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    expect(prepares).toBe(1);
+  });
+
   it('validates stored accepted evidence before explicit acknowledgement and rejects symlink state', async () => {
     const f = fixture(); let ackCalls = 0; const acknowledge = f.ports.acknowledge;
     f.ports.acknowledge = async (request) => { ackCalls++; await acknowledge(request); };
