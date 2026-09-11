@@ -50,6 +50,16 @@ describe('job delivery receipt coordinator', () => {
     await expect(f.coordinator().recoverable()).rejects.toMatchObject({ code: 'OutputUnavailable' });
   });
 
+  it('ignores only bounded regular atomic-write debris', async () => {
+    const f = fixture(); await f.coordinator().deliver(f.request);
+    const directory = join(f.root, 'delivery-receipts');
+    const temp = `${'a'.repeat(64)}.json.00000000-0000-4000-8000-000000000000.tmp`;
+    writeFileSync(join(directory, temp), 'partial');
+    await expect(f.coordinator().recoverable()).resolves.toEqual([{ jobId: 'job', sessionId: 'session' }]);
+    rmSync(join(directory, temp)); symlinkSync('/dev/null', join(directory, temp));
+    await expect(f.coordinator().recoverable()).rejects.toMatchObject({ code: 'OutputUnavailable' });
+  });
+
   it('clears a proven pre-dispatch refusal so a later request may prepare', async () => {
     const f = fixture();
     f.setPrepare(async (_job, _session, text) => ({ deliveryId: 'nope', text, dispatch: async () => { throw { dispatched: false }; }, dispose() {} }));
@@ -156,6 +166,41 @@ describe('job delivery receipt coordinator', () => {
     await expect(f.coordinator().deliver(f.request)).resolves.toMatchObject({ itemId: 'i-1' });
     await expect(f.coordinator().deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
     expect(prepares).toBe(1);
+  });
+
+  it('persists formatter truncation through restart and treats absent legacy metadata as false', async () => {
+    const f = fixture(); const seen: unknown[] = [];
+    f.ports.onResolved = async (metadata) => { seen.push(metadata); throw new Error('defer metadata'); };
+    const truncated = { ...f.request, build: () => ({ text: 'output', after: '0', through: '5', ack: true, truncation: true }) };
+    await f.coordinator().deliver(truncated);
+    const file = join(f.root, 'delivery-receipts', readdirSync(join(f.root, 'delivery-receipts'))[0]!);
+    const stored = JSON.parse(readFileSync(file, 'utf8')); expect(stored.lastResolved.truncation).toBe(true);
+    f.ports.onResolved = async (metadata) => { seen.push(metadata); };
+    await f.coordinator().reconcile('job', 'session');
+    expect(seen.at(-1)).toMatchObject({ truncation: true, outcome: 'acknowledged' });
+
+    f.ports.onResolved = async () => { throw new Error('defer legacy metadata'); };
+    await f.coordinator().deliver(f.request);
+    const legacy = JSON.parse(readFileSync(file, 'utf8')); delete legacy.lastResolved.truncation; writeFileSync(file, JSON.stringify(legacy));
+    f.ports.onResolved = async (metadata) => { seen.push(metadata); };
+    await f.coordinator().reconcile('job', 'session');
+    expect(seen.at(-1)).toMatchObject({ truncation: false, outcome: 'acknowledged' });
+  });
+
+  it('caps 128 distinct receipt pairs under concurrent admission while an existing pair remains usable after restart', async () => {
+    const f = fixture();
+    f.setPrepare(async (jobId, session, text) => {
+      const deliveryId = `${jobId}-${session}`;
+      return { deliveryId, text, dispatch: async () => ({ deliveryId, sessionId: session, provider: 'claude', itemId: deliveryId, text, observedAt: '2026-01-01T00:00:00.000Z' }), dispose() {} };
+    });
+    const coordinator = f.coordinator();
+    await Promise.all(Array.from({ length: 128 }, (_, index) => coordinator.deliver({
+      jobId: `job-${index}`, sessionId: `session-${index}`,
+      build: () => ({ text: 'output', after: '0', through: '5', ack: false }),
+    })));
+    expect(readdirSync(join(f.root, 'delivery-receipts')).filter((entry) => entry.endsWith('.json'))).toHaveLength(128);
+    await expect(coordinator.deliver({ jobId: 'job-over', sessionId: 'session-over', build: () => ({ text: 'output', after: '0', through: '5', ack: false }) })).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    await expect(f.coordinator().deliver({ jobId: 'job-0', sessionId: 'session-0', build: () => ({ text: 'output', after: '0', through: '5', ack: false }) })).resolves.toMatchObject({ sessionId: 'session-0' });
   });
 
   it('validates stored accepted evidence before explicit acknowledgement and rejects symlink state', async () => {

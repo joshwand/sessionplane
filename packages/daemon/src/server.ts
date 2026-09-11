@@ -1122,7 +1122,7 @@ export class DaemonServer {
     if (compareJobCursors(receipt.jobId, projection.readerCursor, receipt.through) < 0) return;
     await registry.recordSampling(receipt.jobId, {
       sampledCursor: projection.readerCursor,
-      lastSampledAt: receipt.resolvedAt, lastSampleResult: 'ok',
+      lastSampledAt: receipt.resolvedAt, lastSampleResult: receipt.truncation ? 'truncated' : 'ok',
       expectedTargetSessionId: receipt.sessionId,
     });
     this.scheduleJobUpdated(receipt.jobId);
@@ -1145,7 +1145,7 @@ export class DaemonServer {
       if (latest?.ownership === 'observed' && latest.stale?.reason === 'store-error')
         throw new RpcError(RpcErrorCodes.JobOutputUnavailable, 'adopted job output is unavailable');
       const built = await builder.build({ job: latest ?? job, targetSessionId: sessionId, projection, instruction, range: { ...(range.after === undefined ? {} : { after: range.after }), ...(range.before === undefined ? {} : { before: range.before }) } });
-      return { text: built.text, after: built.after, through: built.through, ack };
+      return { text: built.text, after: built.after, through: built.through, ack, truncation: built.truncation };
     } }).finally(() => releaseAdmission?.());
     const through = delivered.through;
     const latest = this.jobRegistry?.get(job.jobId) ?? job;
