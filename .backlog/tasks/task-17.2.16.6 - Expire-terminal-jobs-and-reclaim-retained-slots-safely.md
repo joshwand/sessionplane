@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:51'
-updated_date: '2026-09-11 06:49'
+updated_date: '2026-09-11 07:15'
 labels:
   - m3
   - detached
@@ -26,6 +26,12 @@ Implement seven-day terminal record expiry after proven owner retirement, safe q
 - [ ] #1 Expired terminal records release capacity and slots without stopping adopted processes or removing live, unknown or unverified jobs.
 - [ ] #2 Restart/fault tests cover retirement, quarantine, revision and quota release; job.removed and list snapshots stay consistent.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root relaunched /root/retirement_finish preserving uncommitted registry retirement draft. Required review fixes include final removal revision ordering, binding validation, durable journal/fault fencing and cleanup preconditions; not approved.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

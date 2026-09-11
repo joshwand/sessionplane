@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 01:18'
-updated_date: '2026-09-11 06:51'
+updated_date: '2026-09-11 07:15'
 labels:
   - m3
   - detached
@@ -32,6 +32,8 @@ Integrate the resource service and owner maintenance with server, managed launch
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; adopt_service unmerged managed checkpoints7a51811/a415d3e/a1990fd forward reserved nonce/cap; real-ledger tests prove pre-effect create rollback and ambiguous launch charge retention (14focused pass). Adopted fixture/cap wiring underway; server resource inventory/admission still owed. Fail-closed manager changes will not merge without initialized runtime service.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root relaunched /root/resource_runtime from50d6546 to finish bounded runtime owner inventory before server wiring. Managed14/adopted11 focused tests were last worker checkpoints; root verification pending.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

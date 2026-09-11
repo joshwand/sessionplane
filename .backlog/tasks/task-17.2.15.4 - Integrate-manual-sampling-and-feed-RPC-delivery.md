@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:20'
-updated_date: '2026-09-11 06:51'
+updated_date: '2026-09-11 07:15'
 labels:
   - m3
   - detached
@@ -36,6 +36,8 @@ Complete TASK-17.2.15 by wiring manual/off sampling state, jobs.sample and jobs.
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root starting isolated manual RPC integration from verified formatter, message bridge, receipts and registry sampling in /private/tmp/vsagent-job-manual-rpc.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; acceptance_provider unmerged manual RPC checkpoints77aff7b/049bef8 compile with focused tests. Root review requires exact recovery filename identity, bounded receipt creation, conditional canonical metadata updates and honest truncation; active fixes underway. Full visible bridge/RPC scenarios remain.
+
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root resumed on user instruction after prior workers disappeared. Relaunched /root/manual_finish in saved manual-RPC worktree at0acd5a2 for cap races/restart and durable truncation; remaining visible RPC acceptance follows.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
