@@ -104,8 +104,18 @@ export class AdoptedJobs {
       if (job.state !== 'running') this.emit(await this.registry.recordLifecycle(job.jobId, { state: 'running', process: status.identity }));
       await this.capture(job.jobId);
     } else {
+      const hasLog = await this.readSource(job.jobId).then((source) => source?.log !== undefined, () => false);
+      // A just-exited process may have flushed its final bytes between the
+      // preceding poll and absence detection. Capture that bounded tail only
+      // when absence, rather than PID reuse, proves the process is gone.
+      if (status.kind === 'absent' && hasLog) await this.capture(job.jobId);
       const state = status.kind === 'unavailable' ? 'unknown' : 'lost';
       if (job.state !== state) this.emit(await this.registry.recordLifecycle(job.jobId, { state, stale: { since: this.now().toISOString(), reason: 'process-unverified' } }));
+      if (state === 'lost' && hasLog) try { await this.output.setTerminal(job.jobId, this.now().toISOString()); }
+      catch {
+        const current = this.registry.get(job.jobId);
+        if (current?.state === 'lost') this.emit(await this.registry.recordLifecycle(job.jobId, { state: 'lost', stale: { since: this.now().toISOString(), reason: 'store-error' } }));
+      }
     }
   }
   private async capture(jobId: string): Promise<void> {
