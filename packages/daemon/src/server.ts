@@ -123,6 +123,7 @@ import type { OutputStream } from './job-output-disk.js';
 import { JobSupervisorConnection, JobSupervisorError } from './job-supervisor.js';
 import { ManagedJobs, ManagedJobError } from './managed-jobs.js';
 import { AdoptedJobs, AdoptedJobError, type AdoptedJobsHooks } from './adopted-jobs.js';
+import { JobSessionDelivery, JobSessionDeliveryError, type PreparedJobMessage } from './job-session-delivery.js';
 import { discoverClaudeTasks } from './claude-task-discovery.js';
 import { discoverCodexTasks } from './codex-task-discovery.js';
 import type { CodexRequest } from './codex-history.js';
@@ -2272,6 +2273,32 @@ export class DaemonServer {
       result.earlier = { cursor: String(startOffset) };
     }
     return result;
+  }
+
+  /** Internal-only bridge for the later jobs.sample/feed RPC handlers. */
+  async prepareJobSessionMessage(sessionId: string, text: string): Promise<PreparedJobMessage> {
+    const target = await this.knownSession(sessionId);
+    if (target === undefined) throw new JobSessionDeliveryError('Target session is unavailable.', 'Refused', false);
+    const delivery = new JobSessionDelivery({
+      sessionId,
+      provider: target.provider === 'codex' ? 'codex' : 'claude',
+      runner: () => this.runners.get(sessionId),
+      switching: () => this.quotaFailureInFlight.has(sessionId),
+      acquireFeed: async () => {
+        const session = await this.knownSession(sessionId);
+        if (session === undefined) throw new JobSessionDeliveryError('Target session is unavailable.', 'Refused', false);
+        let feed = this.feeds.get(sessionId);
+        if (feed === undefined) {
+          feed = session.provider === 'codex'
+            ? new CodexFeed(sessionId, { transportFactory: (onNotification) => this.codexPool.lease({ onNotification }), allowUnpersistedThread: this.freshCodexThreads.has(sessionId) })
+            : new SessionFeed(session.transcriptPath);
+          this.feeds.set(sessionId, feed);
+        }
+        const initial = await feed.start();
+        return { knownItemIds: new Set(initial.map((item) => item.id)), subscribe: (events) => feed!.subscribe(events), release: () => this.reapFeeds() };
+      },
+    });
+    return delivery.prepare(text);
   }
 
   /**
