@@ -155,6 +155,8 @@ export type HostMessage =
   /** A bounded, read-only output view. Fetching it never advances an agent watermark. */
   | { type: 'jobOutput'; jobId: string; chunks: DetachedJobOutputChunk[]; truncated: boolean; hasMore: boolean; end: string }
   | { type: 'jobOutputError'; jobId: string; message: string }
+  /** Completion or refusal of one dock action. Projection events/snapshots remain the only state update. */
+  | { type: 'backgroundWorkActionResult'; key: string; requestId: string; message?: string }
   /**
    * A subagent's sidecar transcript, answering loadSubagentTranscript. Both
    * identifiers come back when they are known — a request addressed by
@@ -250,6 +252,11 @@ export type ViewMessage =
   | { type: 'openTaskTranscript'; ref: TaskRef }
   /** Read a bounded job-output page without acknowledging it for any agent. */
   | { type: 'readJobOutput'; jobId: string }
+  | { type: 'feedJobOutput'; jobId: string; targetSessionId: string; expectedProcStart?: string; requestId: string }
+  | { type: 'sampleJobOutput'; jobId: string; targetSessionId: string; expectedProcStart?: string; requestId: string }
+  | { type: 'setJobSampling'; jobId: string; mode: 'off' | 'manual'; targetSessionId: string; expectedProcStart?: string; requestId: string }
+  | { type: 'stopJob'; jobId: string; expectedProcStart: string; requestId: string }
+  | { type: 'stopTaskExact'; ref: TaskRef; expectedExecutionId: string; requestId: string }
   /** Stop one delegated task, leaving the rest of the turn running. */
   | { type: 'stopTask'; taskId: string };
 

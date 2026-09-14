@@ -107,6 +107,7 @@ export function App(): JSX.Element {
   const [, redrawWorkProjection] = useState(0);
   const backgroundWorkDockRef = useRef<BackgroundWorkDockHandle>(null);
   const [jobOutput, setJobOutput] = useState<Record<string, JobOutputView | undefined>>({});
+  const [backgroundActionResults, setBackgroundActionResults] = useState<Record<string, string | undefined>>({});
   const [session, setSession] = useState<Session | undefined>();
   const [items, setItems] = useState<ChatItem[]>([]);
   const [live, setLive] = useState<LiveText | undefined>();
@@ -468,6 +469,9 @@ export function App(): JSX.Element {
           break;
         case 'jobOutputError':
           setJobOutput((previous) => ({ ...previous, [message.jobId]: { ...(previous[message.jobId] ?? { chunks: [], truncated: false, hasMore: false, end: '' }), error: message.message } }));
+          break;
+        case 'backgroundWorkActionResult':
+          setBackgroundActionResults((previous) => ({ ...previous, [message.key]: `${message.requestId}\u0000${message.message ?? ''}` }));
           break;
         case 'snapshot':
           setSession(message.session);
@@ -1011,8 +1015,14 @@ export function App(): JSX.Element {
           ref={backgroundWorkDockRef}
           state={workProjection.current.state()}
           output={jobOutput}
+          actionResults={backgroundActionResults}
           onReadOutput={(jobId) => vscodeApi().postMessage({ type: 'readJobOutput', jobId })}
           onOpenTranscript={(ref) => vscodeApi().postMessage({ type: 'openTaskTranscript', ref })}
+          onFeedJob={(job, requestId) => vscodeApi().postMessage({ type: 'feedJobOutput', jobId: job.jobId, targetSessionId: session?.sessionId ?? '', ...(job.process?.procStart === undefined ? {} : { expectedProcStart: job.process.procStart }), requestId })}
+          onSampleJob={(job, requestId) => vscodeApi().postMessage({ type: 'sampleJobOutput', jobId: job.jobId, targetSessionId: session?.sessionId ?? '', ...(job.process?.procStart === undefined ? {} : { expectedProcStart: job.process.procStart }), requestId })}
+          onSetSampling={(job, mode, requestId) => vscodeApi().postMessage({ type: 'setJobSampling', jobId: job.jobId, mode, targetSessionId: session?.sessionId ?? '', ...(job.process?.procStart === undefined ? {} : { expectedProcStart: job.process.procStart }), requestId })}
+          onStopJob={(job, requestId) => vscodeApi().postMessage({ type: 'stopJob', jobId: job.jobId, expectedProcStart: job.process!.procStart, requestId })}
+          onStopTask={(node, requestId) => vscodeApi().postMessage({ type: 'stopTaskExact', ref: node.ref, expectedExecutionId: node.executionId!, requestId })}
         />
         {settingsOpen && (
           <SettingsPanel

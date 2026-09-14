@@ -54,6 +54,25 @@ function message(panels: ChatPanels, panel: unknown, payload: unknown): Promise<
 }
 
 describe('background-work host commands', () => {
+  it('rejects a stale dock feed before delivery, retaining unread output', async () => {
+    const { panels, calls, posted, panel } = harness(() => { throw new Error('must not call daemon'); });
+    await message(panels, panel, { type: 'feedJobOutput', jobId: 'build-42', targetSessionId: 'root-session', requestId: 'feed:1' });
+    expect(calls).toEqual([]);
+    expect(posted).toEqual([{ type: 'backgroundWorkActionResult', key: 'feed:build-42', requestId: 'feed:1', message: 'Could not feed job: Reconnecting — status may be stale.' }]);
+  });
+
+  it('uses the clicked process identity and refreshes only after accepted feed', async () => {
+    const { panels, calls, posted, panel } = harness((method) => {
+      if (method === 'jobs.get') return { job: { ...job(), process: { pid: 4, procStart: 'start-1', verifiedAt: 'now' } } };
+      if (method === 'jobs.feedToSession') return { accepted: true, deliveredThrough: '250', queued: true, job: job() };
+      if (method === 'daemon.status') return { capabilities: {} };
+      throw new Error(`unexpected ${method}`);
+    });
+    (panels as any).workProjectionGeneration.set('root-session', 1); (panels as any).workProjectionReady.set('root-session', true);
+    await message(panels, panel, { type: 'feedJobOutput', jobId: 'build-42', targetSessionId: 'root-session', expectedProcStart: 'start-1', requestId: 'feed:2' });
+    expect(calls.slice(0, 2)).toEqual([{ method: 'jobs.get', params: { jobId: 'build-42' } }, { method: 'jobs.feedToSession', params: { jobId: 'build-42', sessionId: 'root-session' } }]);
+    expect(posted).toContainEqual({ type: 'backgroundWorkActionResult', key: 'feed:build-42', requestId: 'feed:2' });
+  });
   it('rechecks a job in the active root, tails from its latest end cursor, and never acknowledges output', async () => {
     const { panels, calls, posted, panel } = harness((method) => {
       if (method === 'jobs.get') return { job: job() };
