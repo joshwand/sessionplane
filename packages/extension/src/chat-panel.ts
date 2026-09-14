@@ -6,7 +6,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 
 import * as vscode from 'vscode';
 
-import type { Attachment, ChainSummary, ChatItem, ProviderProfile, RpcRequestMap, Session } from '@vsagent/protocol';
+import type { Attachment, ChainSummary, ChatItem, DetachedJob, ProviderProfile, RpcRequestMap, Session, TaskNode, TaskRef } from '@vsagent/protocol';
 import { FILE_SEARCH_LIMIT, RpcErrorCodes } from '@vsagent/protocol';
 
 import { DaemonRpcError, type DaemonClient } from './daemon-client.js';
@@ -163,6 +163,10 @@ export class ChatPanels {
    * existence.
    */
   private readonly readyPanels = new Set<string>();
+  /** Each refresh owns one async epoch; late replies must not overwrite newer facts. */
+  private readonly workProjectionGeneration = new Map<string, number>();
+  /** Jobs visible in each session-scoped list; removals have no provenance to re-filter. */
+  private readonly workProjectionJobIds = new Map<string, Set<string>>();
   private readonly editors = new ActiveEditorTracker();
   /**
    * Kept so the tracker subscription is torn down with the manager. The
@@ -342,7 +346,132 @@ export class ChatPanels {
   resubscribeAll(): void {
     this.resumed.clear(); // runners died with the old daemon; resume lazily on next send
     for (const [sessionId, panel] of this.panels) {
+      this.invalidateWorkProjection(sessionId);
+      // The replacement daemon may reuse revision numbers. Fence the view
+      // before either subscription reply can post a fresh projection, so live
+      // events received during that round trip are replayed over its snapshot.
+      if (this.readyPanels.has(sessionId)) void panel.webview.postMessage({ type: 'workProjectionDisconnected' });
       void this.subscribe(sessionId, panel);
+      void this.postWorkProjection(sessionId, panel);
+    }
+  }
+
+  /** Last verified work facts remain visible while controls are disconnected. */
+  workProjectionDisconnected(): void {
+    for (const sessionId of this.readyPanels) {
+      this.invalidateWorkProjection(sessionId);
+      this.panels.get(sessionId)?.webview.postMessage({ type: 'workProjectionDisconnected' });
+    }
+  }
+
+  /** A daemon connection sequence gap invalidates every resource projection. */
+  workProjectionSequenceGap(): void {
+    for (const sessionId of this.readyPanels) {
+      const panel = this.panels.get(sessionId);
+      if (panel !== undefined) {
+        this.invalidateWorkProjection(sessionId);
+        void panel.webview.postMessage({ type: 'workProjectionSequenceGap' });
+        void this.postWorkProjection(sessionId, panel);
+      }
+    }
+  }
+
+  routeWorkEvent(
+    method: 'tasks.updated' | 'tasks.removed' | 'job.updated' | 'job.removed',
+    params: { node?: TaskNode; ref?: TaskRef; job?: DetachedJob; jobId?: string; revision: string },
+  ): void {
+    for (const sessionId of this.readyPanels) {
+      const panel = this.panels.get(sessionId);
+      if (panel === undefined) continue;
+      let event: object | undefined;
+      if (method === 'tasks.updated' && params.node?.ref.rootSessionId === sessionId) event = { type: 'taskUpdated', node: params.node, revision: params.revision };
+      else if (method === 'tasks.removed' && params.ref?.rootSessionId === sessionId) event = { type: 'taskRemoved', ref: params.ref, revision: params.revision };
+      else if (method === 'job.updated' && params.job !== undefined) {
+        const ids = this.workProjectionJobIds.get(sessionId) ?? new Set<string>();
+        if (params.job.provenance.sessionId === sessionId) {
+          const reader = params.job.sampling.targetSessionId ?? params.job.provenance.sessionId;
+          if (reader === sessionId) {
+            ids.add(params.job.jobId); this.workProjectionJobIds.set(sessionId, ids);
+            event = { type: 'jobUpdated', job: params.job, revision: params.revision };
+          } else {
+            // job.updated is projected for its canonical reader. A job stays
+            // in its provenance root's list, but this broadcast's unread
+            // watermark belongs to another session. jobs.get cannot request
+            // the root's reader projection, so reload the scoped list instead.
+            this.refreshWorkProjection(sessionId, panel);
+          }
+        } else {
+          // A job can leave a root while a snapshot is in flight. Removals are
+          // idempotent in the webview, so forwarding them without trusting the
+          // host's membership cache closes both that race and scope changes.
+          ids.delete(params.job.jobId);
+          event = { type: 'jobRemoved', jobId: params.job.jobId, revision: params.revision };
+        }
+      } else if (method === 'job.removed' && params.jobId !== undefined) {
+        this.workProjectionJobIds.get(sessionId)?.delete(params.jobId);
+        event = { type: 'jobRemoved', jobId: params.jobId, revision: params.revision };
+      }
+      if (event !== undefined) void panel.webview.postMessage({ type: 'workProjectionEvent', event });
+    }
+  }
+
+  /** Fence events while reloading a root-scoped job projection. */
+  private refreshWorkProjection(sessionId: string, panel: vscode.WebviewPanel): void {
+    this.invalidateWorkProjection(sessionId);
+    void panel.webview.postMessage({ type: 'workProjectionSequenceGap' });
+    void this.postWorkProjection(sessionId, panel);
+  }
+
+  private async postWorkProjection(sessionId: string, panel: vscode.WebviewPanel): Promise<void> {
+    const generation = this.invalidateWorkProjection(sessionId);
+    try {
+      const status = await this.client.call('daemon.status', {});
+      const taskTree = status.capabilities?.taskTree === undefined ? 'unsupported' : 'ready';
+      const detachedJobs = status.capabilities?.detachedJobs === undefined ? 'unsupported' : 'ready';
+      const [tasks, jobs] = await Promise.all([
+        taskTree === 'ready' ? this.loadTasks(sessionId) : Promise.resolve<{ availability: 'unsupported'; nodes: TaskNode[]; snapshotRevision?: string; discoveryComplete: boolean }>({ availability: 'unsupported', nodes: [], discoveryComplete: false }),
+        detachedJobs === 'ready' ? this.loadJobs(sessionId) : Promise.resolve<{ availability: 'unsupported'; jobs: DetachedJob[]; snapshotRevision?: string }>({ availability: 'unsupported', jobs: [] }),
+      ]);
+      if (!this.stillOpen(sessionId, panel) || this.workProjectionGeneration.get(sessionId) !== generation) return;
+      this.workProjectionJobIds.set(sessionId, new Set(jobs.jobs.map((job) => job.jobId)));
+      void panel.webview.postMessage({
+        type: 'workProjectionSnapshot', tasks: tasks.nodes, ...(tasks.snapshotRevision === undefined ? {} : { taskRevision: tasks.snapshotRevision }),
+        discoveryComplete: tasks.discoveryComplete, jobs: jobs.jobs, ...(jobs.snapshotRevision === undefined ? {} : { jobRevision: jobs.snapshotRevision }),
+        taskTree: tasks.availability, detachedJobs: jobs.availability,
+      });
+    } catch (error) {
+      this.log(`work projection refresh failed for ${sessionId}: ${String(error)}`);
+      if (this.stillOpen(sessionId, panel) && this.workProjectionGeneration.get(sessionId) === generation) void panel.webview.postMessage({ type: 'workProjectionDisconnected' });
+    }
+  }
+
+  private invalidateWorkProjection(sessionId: string): number {
+    const generation = (this.workProjectionGeneration.get(sessionId) ?? 0) + 1;
+    this.workProjectionGeneration.set(sessionId, generation); return generation;
+  }
+
+  private async loadTasks(sessionId: string): Promise<{ availability: 'ready' | 'unsupported' | 'error'; nodes: TaskNode[]; snapshotRevision?: string; discoveryComplete: boolean }> {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const nodes: TaskNode[] = []; let cursor: string | undefined; let firstRevision: string | undefined; let discoveryComplete = false;
+        do { const page = await this.client.call('tasks.list', { rootSessionId: sessionId, ...(cursor === undefined ? {} : { cursor }) }); nodes.push(...page.nodes); cursor = page.nextCursor; firstRevision ??= page.snapshotRevision; discoveryComplete = page.discoveryComplete; } while (cursor !== undefined);
+        return { availability: 'ready', nodes, ...(firstRevision === undefined ? {} : { snapshotRevision: firstRevision }), discoveryComplete };
+      } catch (error) {
+        if (error instanceof DaemonRpcError && error.code === RpcErrorCodes.MethodNotFound) return { availability: 'unsupported', nodes: [], discoveryComplete: false };
+        if (error instanceof DaemonRpcError && error.code === RpcErrorCodes.TaskSnapshotExpired && attempt === 0) continue;
+        this.log(`task projection refresh failed for ${sessionId}: ${String(error)}`); return { availability: 'error', nodes: [], discoveryComplete: false };
+      }
+    }
+    return { availability: 'error', nodes: [], discoveryComplete: false };
+  }
+
+  private async loadJobs(sessionId: string): Promise<{ availability: 'ready' | 'unsupported' | 'error'; jobs: DetachedJob[]; snapshotRevision?: string }> {
+    try {
+      const page = await this.client.call('jobs.list', { sessionId, includeTerminal: true });
+      return { availability: 'ready', jobs: page.jobs, snapshotRevision: page.snapshotRevision };
+    } catch (error) {
+      if (error instanceof DaemonRpcError && error.code === RpcErrorCodes.MethodNotFound) return { availability: 'unsupported', jobs: [] };
+      this.log(`job projection refresh failed for ${sessionId}: ${String(error)}`); return { availability: 'error', jobs: [] };
     }
   }
 
@@ -490,6 +619,7 @@ export class ChatPanels {
         this.readyPanels.add(sessionId);
         this.postEditorState(panel);
         await this.subscribe(sessionId, panel);
+        await this.postWorkProjection(sessionId, panel);
         const pending = this.pendingSubagents.get(sessionId);
         if (pending !== undefined) {
           this.pendingSubagents.delete(sessionId);

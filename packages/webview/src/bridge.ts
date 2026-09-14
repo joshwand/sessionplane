@@ -4,7 +4,10 @@ import type {
   Attachment,
   ChainSummary,
   ChatItem,
+  DetachedJob,
   Session,
+  TaskNode,
+  TaskRef,
   TextAttachment,
 } from '@vsagent/protocol';
 
@@ -61,6 +64,14 @@ export interface SettingsOverrides {
   model?: string;
   permissionMode?: string;
 }
+
+/** Typed facts shared by the future dock and composer; neither fetches its own copy. */
+export type WorkProjectionAvailability = 'loading' | 'ready' | 'stale' | 'unsupported' | 'error';
+export type WorkProjectionEvent =
+  | { type: 'taskUpdated'; node: TaskNode; revision: string }
+  | { type: 'taskRemoved'; ref: TaskRef; revision: string }
+  | { type: 'jobUpdated'; job: DetachedJob; revision: string }
+  | { type: 'jobRemoved'; jobId: string; revision: string };
 
 /** Host -> webview. */
 export type HostMessage =
@@ -127,6 +138,19 @@ export type HostMessage =
     }
   /** getSettings failed; the panel should show this instead of staying on the loading placeholder. */
   | { type: 'settingsError'; message: string }
+  | {
+      type: 'workProjectionSnapshot';
+      tasks: TaskNode[];
+      taskRevision?: string;
+      discoveryComplete: boolean;
+      jobs: DetachedJob[];
+      jobRevision?: string;
+      taskTree: WorkProjectionAvailability;
+      detachedJobs: WorkProjectionAvailability;
+    }
+  | { type: 'workProjectionEvent'; event: WorkProjectionEvent }
+  | { type: 'workProjectionDisconnected' }
+  | { type: 'workProjectionSequenceGap' }
   /**
    * A subagent's sidecar transcript, answering loadSubagentTranscript. Both
    * identifiers come back when they are known — a request addressed by

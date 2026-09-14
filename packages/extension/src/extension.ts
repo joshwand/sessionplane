@@ -489,8 +489,10 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         panels?.resubscribeAll();
       } else if (state === 'disconnected') {
         sessionsView.setMessage('Reconnecting to daemon…');
+        panels?.workProjectionDisconnected();
       }
     },
+    onSequenceGap: () => panels?.workProjectionSequenceGap(),
     onEvent: (method, params) => {
       if (method === 'session.updated') {
         const session = (params as { session: import('@vsagent/protocol').Session }).session;
@@ -541,6 +543,14 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         );
       } else if (method === 'permission.resolved') {
         panels?.routePermissionResolved(params as { sessionId: string; requestId: string });
+      } else if (method === 'tasks.updated' || method === 'tasks.removed' || method === 'job.updated' || method === 'job.removed') {
+        panels?.routeWorkEvent(method, params as {
+          node?: import('@vsagent/protocol').TaskNode;
+          ref?: import('@vsagent/protocol').TaskRef;
+          job?: import('@vsagent/protocol').DetachedJob;
+          jobId?: string;
+          revision: string;
+        });
       }
     },
   });

@@ -60,7 +60,8 @@ export interface VersionSkew {
   pid: number;
 }
 
-type EventListener = <E extends EventName>(method: E, params: EventMap[E]) => void;
+/** `seq` is present on every notification envelope, before event-specific routing. */
+type EventListener = <E extends EventName>(method: E, params: EventMap[E] & { seq: number }) => void;
 
 export interface DaemonClientOptions {
   /** Absolute path to the bundled daemon.js to spawn when none is running. */
@@ -68,6 +69,8 @@ export interface DaemonClientOptions {
   vsagentDir?: string;
   onStateChange?: (state: 'connected' | 'connecting' | 'disconnected') => void;
   onEvent?: EventListener;
+  /** Called before routing an event when the connection-wide notification stream skipped. */
+  onSequenceGap?: () => void;
   /**
    * Called after connecting to a daemon whose build differs from the bundle
    * this client would spawn. Reported once per distinct running build so a
@@ -91,6 +94,8 @@ export class DaemonClient {
   private expectedBuildId: string | undefined | null = null;
   /** Running build already reported as skewed, so reconnects stay quiet. */
   private reportedSkewFor: string | undefined;
+  /** Reset for every socket: notification sequences are connection-local. */
+  private lastEventSeq: number | undefined;
 
   constructor(private readonly options: DaemonClientOptions) {
     this.vsagentDir = options.vsagentDir ?? join(homedir(), '.vsagent');
@@ -300,6 +305,7 @@ export class DaemonClient {
       if (!this.closed) this.scheduleReconnect();
     };
     this.socket = socket;
+    this.lastEventSeq = undefined;
     this.reconnectDelay = RECONNECT_BASE_MS;
     this.options.onStateChange?.('connected');
   }
@@ -338,9 +344,15 @@ export class DaemonClient {
         waiter.resolve(message.result);
       }
     } else if (typeof message.method === 'string') {
+      const params = message.params as (EventMap[EventName] & { seq?: unknown }) | undefined;
+      if (typeof params?.seq !== 'number' || !Number.isSafeInteger(params.seq) || params.seq < 1) return;
+      const gap = this.lastEventSeq !== undefined && params.seq !== this.lastEventSeq + 1;
+      this.lastEventSeq = params.seq;
+      if (gap) this.log(`daemon notification sequence gap before ${message.method}: refreshing projections`);
+      if (gap) this.options.onSequenceGap?.();
       this.options.onEvent?.(
         message.method as EventName,
-        message.params as EventMap[EventName],
+        params as EventMap[EventName] & { seq: number },
       );
     }
   }
