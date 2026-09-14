@@ -347,6 +347,10 @@ export class ChatPanels {
     this.resumed.clear(); // runners died with the old daemon; resume lazily on next send
     for (const [sessionId, panel] of this.panels) {
       this.invalidateWorkProjection(sessionId);
+      // The replacement daemon may reuse revision numbers. Fence the view
+      // before either subscription reply can post a fresh projection, so live
+      // events received during that round trip are replayed over its snapshot.
+      if (this.readyPanels.has(sessionId)) void panel.webview.postMessage({ type: 'workProjectionDisconnected' });
       void this.subscribe(sessionId, panel);
       void this.postWorkProjection(sessionId, panel);
     }
@@ -384,11 +388,38 @@ export class ChatPanels {
       else if (method === 'tasks.removed' && params.ref?.rootSessionId === sessionId) event = { type: 'taskRemoved', ref: params.ref, revision: params.revision };
       else if (method === 'job.updated' && params.job !== undefined) {
         const ids = this.workProjectionJobIds.get(sessionId) ?? new Set<string>();
-        if (params.job.provenance.sessionId === sessionId) { ids.add(params.job.jobId); this.workProjectionJobIds.set(sessionId, ids); event = { type: 'jobUpdated', job: params.job, revision: params.revision }; }
-        else if (ids.delete(params.job.jobId)) event = { type: 'jobRemoved', jobId: params.job.jobId, revision: params.revision };
-      } else if (method === 'job.removed' && params.jobId !== undefined && this.workProjectionJobIds.get(sessionId)?.delete(params.jobId)) event = { type: 'jobRemoved', jobId: params.jobId, revision: params.revision };
+        if (params.job.provenance.sessionId === sessionId) {
+          const reader = params.job.sampling.targetSessionId ?? params.job.provenance.sessionId;
+          if (reader === sessionId) {
+            ids.add(params.job.jobId); this.workProjectionJobIds.set(sessionId, ids);
+            event = { type: 'jobUpdated', job: params.job, revision: params.revision };
+          } else {
+            // job.updated is projected for its canonical reader. A job stays
+            // in its provenance root's list, but this broadcast's unread
+            // watermark belongs to another session. jobs.get cannot request
+            // the root's reader projection, so reload the scoped list instead.
+            this.refreshWorkProjection(sessionId, panel);
+          }
+        } else {
+          // A job can leave a root while a snapshot is in flight. Removals are
+          // idempotent in the webview, so forwarding them without trusting the
+          // host's membership cache closes both that race and scope changes.
+          ids.delete(params.job.jobId);
+          event = { type: 'jobRemoved', jobId: params.job.jobId, revision: params.revision };
+        }
+      } else if (method === 'job.removed' && params.jobId !== undefined) {
+        this.workProjectionJobIds.get(sessionId)?.delete(params.jobId);
+        event = { type: 'jobRemoved', jobId: params.jobId, revision: params.revision };
+      }
       if (event !== undefined) void panel.webview.postMessage({ type: 'workProjectionEvent', event });
     }
+  }
+
+  /** Fence events while reloading a root-scoped job projection. */
+  private refreshWorkProjection(sessionId: string, panel: vscode.WebviewPanel): void {
+    this.invalidateWorkProjection(sessionId);
+    void panel.webview.postMessage({ type: 'workProjectionSequenceGap' });
+    void this.postWorkProjection(sessionId, panel);
   }
 
   private async postWorkProjection(sessionId: string, panel: vscode.WebviewPanel): Promise<void> {
