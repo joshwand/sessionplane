@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-11 01:19'
+updated_date: '2026-09-14 06:21'
 labels:
   - m3
   - detached
@@ -111,5 +111,13 @@ author: @codex
 created: 2026-09-08 04:32
 ---
 [01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
+---
+
+created: 2026-09-14 06:21
+---
+executor: codex
+session: 01a09e92-d696-7f43-ab3e-645f349289ed
+agent: /root
+starting: Recover saved retirement and built acceptance branches, finish remaining .16 children, independently verify and integrate.
 ---
 <!-- COMMENTS:END -->

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:51'
-updated_date: '2026-09-11 07:49'
+updated_date: '2026-09-14 06:22'
 labels:
   - m3
   - detached
@@ -26,6 +26,12 @@ Implement seven-day terminal record expiry after proven owner retirement, safe q
 - [ ] #1 Expired terminal records release capacity and slots without stopping adopted processes or removing live, unknown or unverified jobs.
 - [ ] #2 Restart/fault tests cover retirement, quarantine, revision and quota release; job.removed and list snapshots stay consistent.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Review recovered coordinator and receipt checkpoint for replay and ownership safety. 2. Integrate real owner retirement, receipt cleanup, resource release and server maintenance/recovery with bounded tests. 3. Independently review, build and test before merge and final acceptance.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
@@ -52,5 +58,12 @@ created: 2026-09-11 00:52
 created: 2026-09-11 06:49
 ---
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root starts isolated registry-only retirement/quarantine primitives while runtime capacity integration proceeds. Owner drain/quota/receipt integration remains dependent on17.2.16.5; no expiry runtime enabled by this checkpoint.
+---
+
+created: 2026-09-14 06:22
+---
+executor: codex
+session: 01a09e92-d696-7f43-ab3e-645f349289ed
+starting: Review saved coordinator/receipt commits and finish owner runtime integration in separate worktree.
 ---
 <!-- COMMENTS:END -->

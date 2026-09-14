@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:46'
-updated_date: '2026-09-11 07:40'
+updated_date: '2026-09-14 06:21'
 labels:
   - m3
   - detached
@@ -28,6 +28,12 @@ Use the built daemon and supervisor with the isolated fake provider to prove tur
 - [ ] #2 Cleanup only affects fixture-owned processes; provider limitations and independent full-suite evidence are recorded.
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Recover existing built acceptance fixture and merge current main. 2. Verify safe teardown and complete public RPC manual delivery and two-restart assertions. 3. Run focused built acceptance, review and independently validate before integration.
+<!-- SECTION:PLAN:END -->
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
@@ -45,5 +51,12 @@ created: 2026-09-11 00:46
 created: 2026-09-11 07:29
 ---
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root starts built-daemon/fake-provider lifecycle acceptance in isolated worktree. First checkpoint proves initiating-turn independence and daemon restart survival; manual delivery assertion added after reviewed RPC integration.
+---
+
+created: 2026-09-14 06:21
+---
+executor: codex
+session: 01a09e92-d696-7f43-ab3e-645f349289ed
+starting: /root/acceptance_finish recovers saved fixture commits in isolated worktree.
 ---
 <!-- COMMENTS:END -->
