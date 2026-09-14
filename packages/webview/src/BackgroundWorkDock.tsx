@@ -61,6 +61,24 @@ function descendantActivity(node: TaskNode, all: readonly TaskNode[]): string | 
   return running > 0 ? `${running} descendant${running === 1 ? '' : 's'} active` : undefined;
 }
 
+/** Breadth-first traversal is bounded by the received projection, never by a UI depth constant. */
+function backgroundDescendants(node: TaskNode, all: readonly TaskNode[]): TaskNode[] {
+  const children = new Map<string, TaskNode[]>();
+  for (const candidate of all) {
+    if (candidate.parent?.kind === 'task') children.set(taskKey(candidate.parent.ref), [...(children.get(taskKey(candidate.parent.ref)) ?? []), candidate]);
+  }
+  const result: TaskNode[] = []; const seen = new Set<string>();
+  const queue = [...(children.get(taskKey(node.ref)) ?? [])];
+  while (queue.length > 0) {
+    const child = queue.shift();
+    if (child === undefined || seen.has(taskKey(child.ref))) continue;
+    seen.add(taskKey(child.ref));
+    if (child.summary.kind === 'subagent' && child.lifetime === 'background') result.push(child);
+    queue.push(...(children.get(taskKey(child.ref)) ?? []));
+  }
+  return result;
+}
+
 function jobStatus(job: DetachedJob): string {
   if (job.state === 'lost') return 'lost — process is absent';
   if (job.state === 'unknown') return 'unknown — process status needs verification';
@@ -73,10 +91,18 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
   ref,
 ) {
   const [expanded, setExpanded] = useState(false);
+  const [openJobs, setOpenJobs] = useState<ReadonlySet<string>>(() => new Set());
+  const [retainEmpty, setRetainEmpty] = useState(false);
+  const [retryVersion, retryOutput] = useState(0);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const focusedRow = useRef<string | undefined>();
+  const requestedCursor = useRef(new Map<string, string>());
+  const readOutputRef = useRef(onReadOutput);
+  readOutputRef.current = onReadOutput;
   const selection = useMemo(() => selectBackgroundWork(state), [state]);
   const { agents, jobs, unreadJobs, attentionJobs: attention } = selection;
+  const backgroundIds = new Set(agents.map((agent) => taskKey(agent.ref)));
+  const topAgents = agents.filter((agent) => agent.parent?.kind !== 'task' || !backgroundIds.has(taskKey(agent.parent.ref)));
   const rowKeys = [...agents.map((agent) => `agent:${taskKey(agent.ref)}`), ...jobs.map((job) => `job:${job.jobId}`)];
 
   useImperativeHandle(ref, () => ({
@@ -96,21 +122,24 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
   }, [rowKeys.join('|')]);
 
   useEffect(() => {
-    if (!expanded) return;
+    if (!expanded || selection.transportStale || selection.jobAvailability !== 'ready') return;
     for (const job of jobs) {
-      const current = output[job.jobId];
-      if (current !== undefined && current.end !== job.output.endCursor) onReadOutput(job.jobId);
+      if (!openJobs.has(job.jobId) || requestedCursor.current.get(job.jobId) === job.output.endCursor) continue;
+      requestedCursor.current.set(job.jobId, job.output.endCursor);
+      readOutputRef.current(job.jobId);
     }
-  }, [expanded, jobs, output, onReadOutput]);
+  }, [expanded, jobs, openJobs, output, selection.transportStale, selection.jobAvailability, retryVersion]);
 
   const stale = selection.transportStale;
   const partial = selection.partialAgents;
-  const hasContents = agents.length > 0 || jobs.length > 0 || stale || partial;
+  const hasContents = agents.length > 0 || jobs.length > 0 || stale || partial || retainEmpty || selection.taskAvailability !== 'ready' || selection.jobAvailability !== 'ready';
   if (!hasContents) return null;
   const summary = attention.length > 0
     ? `${attention.length} needs attention`
     : unreadJobs.length > 0
       ? `${unreadJobs.length} job${unreadJobs.length === 1 ? '' : 's'} unread by agent`
+    : selection.taskAvailability !== 'ready' || selection.jobAvailability !== 'ready'
+      ? 'details unavailable'
       : selection.hasActiveWork
         ? 'running'
         : 'quiet';
@@ -119,6 +148,7 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
     <section className="background-work" aria-label="Background work" id="background-work-dock" onFocusCapture={(event) => {
       const row = (event.target as HTMLElement).closest<HTMLElement>('[data-background-work-row]');
       focusedRow.current = row?.dataset.backgroundWorkRow;
+      if (focusedRow.current !== undefined) setRetainEmpty(true);
     }}>
       <div className="background-work-summary">
         <button
@@ -130,9 +160,9 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
           onClick={() => setExpanded((value) => !value)}
         >
           <span aria-hidden="true">{expanded ? '⌄' : '›'}</span>
-          <span className="va-eyebrow">{agents.length === 0 ? 'Detached work' : 'Background work'}</span>
-          <span className="background-work-count">{agents.length} agent{agents.length === 1 ? '' : 's'}</span>
-          <span className="background-work-count">{jobs.length} job{jobs.length === 1 ? '' : 's'}</span>
+          <span className="va-eyebrow">{agents.length === 0 && selection.taskAvailability === 'ready' ? 'Detached work' : 'Background work'}</span>
+          <span className="background-work-count">{selection.taskAvailability === 'ready' ? `${agents.length} agent${agents.length === 1 ? '' : 's'}` : '— agents'}</span>
+          <span className="background-work-count">{selection.jobAvailability === 'ready' ? `${jobs.length} job${jobs.length === 1 ? '' : 's'}` : '— jobs'}</span>
           <span className={attention.length > 0 ? 'background-work-attention' : 'background-work-status'}>{summary}</span>
           {stale && <span className="background-work-stale">Reconnecting — status may be stale</span>}
         </button>
@@ -144,7 +174,7 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
           {selection.taskAvailability === 'error' && <p className="background-work-note">Background-agent inspection could not refresh; retained facts are shown when present.</p>}
           {selection.jobAvailability === 'unsupported' && <p className="background-work-note">Detached-job inspection is unsupported by this daemon.</p>}
           {selection.jobAvailability === 'error' && <p className="background-work-note">Detached-job inspection could not refresh; retained facts are shown when present.</p>}
-          {agents.map((agent) => (
+          {topAgents.map((agent) => (
             <article className="background-work-row background-agent" key={taskKey(agent.ref)}>
               <div className="background-work-row-main">
                 <span className="background-work-kind">AGENT</span>
@@ -160,6 +190,7 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
                   Open transcript
                 </button>
               </div>
+              {backgroundDescendants(agent, state.tasks).length > 0 && <details className="background-work-nested"><summary>Nested background agents ({backgroundDescendants(agent, state.tasks).length})</summary>{backgroundDescendants(agent, state.tasks).map((child) => <div className="background-work-meta" key={taskKey(child.ref)}><span>AGENT {child.summary.label} · own state: {child.summary.state}</span><span title={breadcrumb(child, state.tasks)}>path: {breadcrumb(child, state.tasks)}</span><button data-background-work-row={`agent:${taskKey(child.ref)}`} type="button" onClick={() => onOpenTranscript(child.ref)} disabled={!child.control.canOpenTranscript}>Open transcript</button></div>)}</details>}
             </article>
           ))}
           {jobs.map((job) => {
@@ -179,12 +210,13 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
                   <span>provenance: {job.provenance.createdBy}{job.provenance.task === undefined ? '' : ` via ${job.provenance.task.taskKey}`}</span>
                 </div>
                 <details className="background-work-output" onToggle={(event) => {
-                  if ((event.currentTarget as HTMLDetailsElement).open && output[job.jobId] === undefined) onReadOutput(job.jobId);
+                  if ((event.currentTarget as HTMLDetailsElement).open) setOpenJobs((previous) => previous.has(job.jobId) ? previous : new Set([...previous, job.jobId]));
                 }}>
                   <summary data-background-work-row={`job:${job.jobId}`}>Inspect output</summary>
                   {view === undefined ? <p>Loading bounded output…</p> : <>{view.chunks.length > 0 && <pre>{view.chunks.map((chunk) => chunk.text).join('')}</pre>}{view.error !== undefined && <p>{view.error}</p>}</>}
                   {view?.truncated && <p>Earlier output was retained outside this view.</p>}
                   {view?.hasMore && <p>More retained output is available in the job log.</p>}
+                  {view?.error !== undefined && <button type="button" onClick={() => { requestedCursor.current.delete(job.jobId); retryOutput((value) => value + 1); }}>Retry output read</button>}
                 </details>
                 <details className="background-work-output"><summary>Process details</summary><p>cwd: {job.cwd ?? 'unknown'} · PID: {job.process?.pid ?? 'unknown'}</p></details>
               </article>
@@ -192,6 +224,7 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
           })}
           {agents.length === 0 && selection.taskAvailability === 'ready' && <p className="background-work-note">No explicitly background agents.</p>}
           {jobs.length === 0 && selection.jobAvailability === 'ready' && <p className="background-work-note">No managed or observed jobs for this session.</p>}
+          {agents.length === 0 && jobs.length === 0 && retainEmpty && <p className="background-work-note">No background work is currently visible.</p>}
         </div>
       )}
     </section>

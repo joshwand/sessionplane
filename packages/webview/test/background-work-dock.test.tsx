@@ -57,4 +57,31 @@ describe('BackgroundWorkDock', () => {
     rerender(<BackgroundWorkDock state={state([], [remaining])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
     expect(document.activeElement).toBe(getByRole('button', { name: /detached work/i }));
   });
+
+  it('reads only an opened output disclosure once per cursor, freezes stale reads, and retries explicitly', () => {
+    const reads: string[] = [];
+    const { container, getByRole, getByText, rerender } = render(<BackgroundWorkDock state={state([], [job('only')])} output={{}} onReadOutput={(id) => reads.push(id)} onOpenTranscript={() => {}} />);
+    fireEvent.click(getByRole('button', { name: /detached work/i }));
+    const details = container.querySelector<HTMLDetailsElement>('.background-work-output')!;
+    details.open = true; fireEvent(details, new Event('toggle'));
+    expect(reads).toEqual(['only']);
+    rerender(<BackgroundWorkDock state={state([], [job('only')])} output={{ only: { chunks: [], truncated: false, hasMore: false, end: '', error: 'offline' } }} onReadOutput={(id) => reads.push(id)} onOpenTranscript={() => {}} />);
+    expect(reads).toEqual(['only']);
+    fireEvent.click(getByText('Retry output read'));
+    expect(reads).toEqual(['only', 'only']);
+    rerender(<BackgroundWorkDock state={{ ...state([], [job('only')]), stale: true }} output={{}} onReadOutput={(id) => reads.push(id)} onOpenTranscript={() => {}} />);
+    expect(reads).toEqual(['only', 'only']);
+  });
+
+  it('keeps a stable fallback toggle when the last focused row disappears and traverses nested agents', () => {
+    const parent = task('parent'); const child = task('child', 'background', { kind: 'task', ref: parent.ref });
+    const { container, getByRole, getByText, rerender } = render(<BackgroundWorkDock state={state([parent, child], [])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
+    fireEvent.click(getByRole('button', { name: /background work/i }));
+    expect(getByText('Nested background agents (1)')).toBeTruthy();
+    const focusable = container.querySelector<HTMLElement>('[data-background-work-row^="agent:"]')!;
+    focusable.focus();
+    rerender(<BackgroundWorkDock state={state([], [])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
+    expect(getByRole('button', { name: /detached work/i })).toBe(document.activeElement);
+    expect(getByText('No background work is currently visible.')).toBeTruthy();
+  });
 });
