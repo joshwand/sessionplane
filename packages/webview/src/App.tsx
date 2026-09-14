@@ -34,6 +34,7 @@ import {
 import { groupRows, openTodoIds } from './folds.js';
 import { findJumpRowIndex, pageBytesSpent, shouldKeepPaging } from './jump.js';
 import { StatusLine } from './StatusLine.js';
+import { WorkProjection } from './work-projection.js';
 import {
   IDLE_STATUS_LINE,
   statusLineReduce,
@@ -98,6 +99,11 @@ interface LiveText {
 }
 
 export function App(): JSX.Element {
+  // The dock and composer will subscribe to this one owner in their follow-up
+  // tasks. Keeping it here makes host snapshot/event ordering independent of
+  // either surface mounting first.
+  const workProjection = useRef(new WorkProjection());
+  const [, redrawWorkProjection] = useState(0);
   const [session, setSession] = useState<Session | undefined>();
   const [items, setItems] = useState<ChatItem[]>([]);
   const [live, setLive] = useState<LiveText | undefined>();
@@ -438,6 +444,22 @@ export function App(): JSX.Element {
   useEffect(() => {
     const dispose = onHostMessage((message) => {
       switch (message.type) {
+        case 'workProjectionSnapshot':
+          workProjection.current.replace(message);
+          redrawWorkProjection((version) => version + 1);
+          break;
+        case 'workProjectionEvent':
+          workProjection.current.apply(message.event);
+          redrawWorkProjection((version) => version + 1);
+          break;
+        case 'workProjectionDisconnected':
+          workProjection.current.disconnect();
+          redrawWorkProjection((version) => version + 1);
+          break;
+        case 'workProjectionSequenceGap':
+          workProjection.current.sequenceGap();
+          redrawWorkProjection((version) => version + 1);
+          break;
         case 'snapshot':
           setSession(message.session);
           if (message.session.permissionMode !== undefined) confirmedPermissionModeRef.current = message.session.permissionMode;

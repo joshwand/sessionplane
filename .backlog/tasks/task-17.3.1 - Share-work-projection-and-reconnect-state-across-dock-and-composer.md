@@ -1,10 +1,11 @@
 ---
 id: TASK-17.3.1
 title: Share work projection and reconnect state across dock and composer
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-08 03:21'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-14 20:48'
 labels:
   - m3
   - detached
@@ -32,6 +33,21 @@ Single owner for extension/webview synchronization and reusable work-summary sel
 - [ ] #4 Shared tests cover snapshot/event races, duplicate appearances, completed ancestors with running descendants, and matching counts/state across dock and composer consumers.
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Map the task/job protocol and existing webview bridge lifecycle.
+2. Add a typed projection store that reconciles snapshots and revisioned events, detecting gaps and stale state.
+3. Expose reusable selectors for dock and composer consumers with exact execution accounting.
+4. Add focused shared tests for races, duplicate appearances, descendant activity, and reconnect behavior.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a0a1a6-448e-77d3-ba37-70bd68eb0899] Added shared typed work projection, bridge snapshots/events, connection-wide seq gap recovery, reconnect stale fencing, and focused projection tests. webview test and webview tsc pass; extension tsc is blocked in this isolated worktree by missing @types/node linkage after offline install could not complete.
+<!-- SECTION:NOTES:END -->
+
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
@@ -48,5 +64,13 @@ author: @codex
 created: 2026-09-08 04:32
 ---
 [01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
+---
+
+created: 2026-09-14 20:41
+---
+executor: codex
+session: 01a0a1a6-448e-77d3-ba37-70bd68eb0899
+agent: /root/work_projection
+starting: Implement typed webview projection, reconciliation, reconnect state, and selectors; no UI or periodic sampling.
 ---
 <!-- COMMENTS:END -->
