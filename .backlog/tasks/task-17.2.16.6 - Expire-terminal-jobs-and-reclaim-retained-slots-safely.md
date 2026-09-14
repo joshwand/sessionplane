@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:51'
-updated_date: '2026-09-11 07:49'
+updated_date: '2026-09-14 06:29'
 labels:
   - m3
   - detached
@@ -27,6 +27,12 @@ Implement seven-day terminal record expiry after proven owner retirement, safe q
 - [ ] #2 Restart/fault tests cover retirement, quarantine, revision and quota release; job.removed and list snapshots stay consistent.
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Review recovered coordinator and receipt checkpoint for replay and ownership safety. 2. Integrate real owner retirement, receipt cleanup, resource release and server maintenance/recovery with bounded tests. 3. Independently review, build and test before merge and final acceptance.
+<!-- SECTION:PLAN:END -->
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
@@ -39,6 +45,8 @@ Implement seven-day terminal record expiry after proven owner retirement, safe q
 [01a08db4-b63a-77c1-acfd-031a000dc684] Coordinator d81d989 adds durable external registry reservation through coordinator cleanup, restart phase replay and bounded diagnostics. Worker46registry/coordinator tests/buildpass; explicit remaining fault/forgery tests and actual receipt/owner/server ports still owed. Unmerged.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] Coordinator40a6137 passed root51 registry/service tests and peer review of released-phase safety; root found same-process external ID reservation deletion gap, fix requested before integration. Receipt cleanup and real owner runtime wiring actively delegated in separate worktrees.
+
+[01a09e92-d696-7f43-ab3e-645f349289ed] executor: codex; /root independently ran saved registry/coordinator/receipt candidate: 75 passed. Adversarial review /root/retirement_review found no additional class-level blocker, but confirmed absent runtime integration. Runtime wiring and prepared-phase supervisor retirement recovery remain in progress on codex/job-retirement-runtime; not complete.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -52,5 +60,12 @@ created: 2026-09-11 00:52
 created: 2026-09-11 06:49
 ---
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root starts isolated registry-only retirement/quarantine primitives while runtime capacity integration proceeds. Owner drain/quota/receipt integration remains dependent on17.2.16.5; no expiry runtime enabled by this checkpoint.
+---
+
+created: 2026-09-14 06:22
+---
+executor: codex
+session: 01a09e92-d696-7f43-ab3e-645f349289ed
+starting: Review saved coordinator/receipt commits and finish owner runtime integration in separate worktree.
 ---
 <!-- COMMENTS:END -->
