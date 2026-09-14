@@ -1,0 +1,150 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocket } from 'ws';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { JobSupervisorConnection, signalVerifiedGroup, verifyProcessIdentity } from '../src/job-supervisor.js';
+
+const roots: string[] = []; const children: { root: string; child: ChildProcess }[] = [];
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(check: () => boolean, message: string) { for (let n = 0; n < 100; n++) { if (check()) return; await pause(50); } throw new Error(message); }
+async function waitForExit(child: ChildProcess, timeoutMs: number, message: string) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => { child.removeListener('exit', onExit); reject(new Error(message)); }, timeoutMs);
+    const onExit = () => { clearTimeout(timer); resolve(); };
+    child.once('exit', onExit);
+  });
+}
+async function launch(root: string) {
+  const bundle = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'daemon.js');
+  const fake = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-codex-app-server.mjs');
+  const env = { PATH: process.env.PATH!, VSAGENT_HOME: join(root, 'vsagent'), VSAGENT_CLAUDE_DIR: join(root, 'claude'), VSAGENT_CLAUDE_STATE_FILE: join(root, 'claude.json'), VSAGENT_CODEX_HOME: join(root, 'codex'), CODEX_HOME: join(root, 'codex'), VSAGENT_FAKE_CODEX_ROOT: join(root, 'fake'), VSAGENT_CODEX_EXECUTABLE: fake, VSAGENT_DETACHED_JOBS: '1', VSAGENT_DEBUG_RUNNER: '1' };
+  const child = spawn(process.execPath, [bundle], { env, stdio: ['ignore', 'ignore', 'pipe'] }); children.push({ root, child });
+  let stderr = ''; child.stderr?.on('data', (chunk) => { stderr += String(chunk); });
+  let info: any; await until(() => { try { info = JSON.parse(readFileSync(join(root, 'vsagent', 'daemon.json'), 'utf8')); return info.pid === child.pid; } catch { return false; } }, 'built daemon did not start');
+  const socket = new WebSocket(`ws://127.0.0.1:${info.port}/rpc?token=${info.token}`); await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
+  let id = 0; const waiters = new Map<number, (x: any) => void>(); socket.on('message', raw => { const v = JSON.parse(String(raw)); if (v.id !== undefined) { const waiter = waiters.get(v.id); waiters.delete(v.id); waiter?.(v); } });
+  return { child, stderr: () => stderr, close: () => { socket.close(); for (const waiter of waiters.values()) waiter({ error: { message: 'fixture socket closed' } }); waiters.clear(); }, call(method: string, params: any = {}) { const request = ++id; socket.send(JSON.stringify({ jsonrpc: '2.0', id: request, method, params })); return new Promise<any>((resolve, reject) => { const timer = setTimeout(() => { waiters.delete(request); reject(new Error(`${method} timeout`)); }, 4000); waiters.set(request, v => { clearTimeout(timer); resolve(v); }); }); } };
+}
+async function cleanupRoot(root: string) {
+  const jobs = join(root, 'vsagent', 'jobs');
+  const errors: unknown[] = [];
+  for (const id of existsSync(jobs) ? readdirSync(jobs) : []) {
+    const descriptor = join(jobs, id, 'supervisor.json'); if (!existsSync(descriptor)) continue;
+    try {
+      const raw = JSON.parse(readFileSync(descriptor, 'utf8')).supervisor;
+      const before = await verifyProcessIdentity(raw); if (before !== 'matched' && before !== 'absent') throw new Error(`fixture supervisor identity is not verified for ${id}`);
+      if (before === 'matched') {
+        const connection = await JobSupervisorConnection.fromDescriptor(descriptor); let status = await connection.stop({ force: true });
+        for (let n = 0; n < 400 && status.state !== 'exited' && status.state !== 'stopped' && status.state !== 'failed'; n++) { await pause(25); status = await connection.status(); }
+        if (status.state !== 'exited' && status.state !== 'stopped' && status.state !== 'failed') throw new Error(`fixture child did not terminate for ${id}`);
+        if (!await signalVerifiedGroup(raw, 'SIGTERM')) throw new Error(`fixture supervisor signal was not verified for ${id}`);
+        for (let n = 0; n < 40 && await verifyProcessIdentity(raw) === 'matched'; n++) await pause(25);
+        if (await verifyProcessIdentity(raw) === 'matched') throw new Error(`fixture supervisor did not exit for ${id}`);
+      }
+    } catch (error) {
+      errors.push(new Error(`fixture supervisor cleanup failed for ${id}`, { cause: error }));
+    }
+  }
+  if (errors.length) throw new AggregateError(errors, `fixture root cleanup failed for ${root}`);
+}
+async function cleanupFixtures(ownedRoots: string[], ownedChildren: { root: string; child: ChildProcess }[], cleanRoot = cleanupRoot) {
+  const errors: unknown[] = []; const cleanedRoots: string[] = []; const shutdownFailures = new Set<string>();
+  for (const root of ownedRoots) {
+    try { await cleanRoot(root); cleanedRoots.push(root); } catch (error) { errors.push(error); }
+  }
+  for (const { root, child } of ownedChildren) {
+    try {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM'); await waitForExit(child, 1000, 'fixture daemon did not exit');
+      }
+    } catch (error) { shutdownFailures.add(root); errors.push(error); }
+  }
+  for (const root of cleanedRoots.filter((root) => !shutdownFailures.has(root))) {
+    try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (error) { errors.push(error); }
+  }
+  if (errors.length) throw new AggregateError(errors, 'fixture cleanup failed');
+}
+async function restart(root: string, daemon: Awaited<ReturnType<typeof launch>>) {
+  daemon.close(); daemon.child.kill('SIGTERM'); await waitForExit(daemon.child, 5000, 'fixture daemon restart did not exit');
+  // The fake app-server serializes its disk state with this fixture-owned
+  // directory. SIGTERM can land in its tiny critical section, leaving only
+  // that stale marker after the owning daemon has exited.
+  rmSync(join(root, 'fake', '.threads.lock'), { recursive: true, force: true });
+  return launch(root);
+}
+afterEach(async () => { await cleanupFixtures(roots.splice(0), children.splice(0)); });
+describe('built daemon detached-job lifecycle', () => {
+  it('attempts fixture daemon shutdown after supervisor cleanup fails', async () => {
+    const attempts: string[] = [];
+    const child = { exitCode: null, signalCode: null, kill: () => { attempts.push('kill'); (child as any).exitCode = 0; } } as unknown as ChildProcess;
+    await expect(cleanupFixtures(['/fixture-root'], [{ root: '/fixture-root', child }], async () => { throw new Error('injected supervisor cleanup failure'); })).rejects.toThrow(AggregateError);
+    expect(attempts).toEqual(['kill']);
+  });
+  it('preserves fixture metadata when its daemon cannot be confirmed stopped', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vsagent-cleanup-metadata-'));
+    writeFileSync(join(root, 'metadata.json'), '{}');
+    const child = {
+      exitCode: null, signalCode: null, kill() {},
+      once() { return child; }, removeListener() { return child; },
+    } as unknown as ChildProcess;
+    try {
+      await expect(cleanupFixtures([root], [{ root, child }], async () => {})).rejects.toThrow(AggregateError);
+      expect(existsSync(join(root, 'metadata.json'))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  it('keeps a supervisor-owned ticking job alive across a built daemon restart', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vsagent-built-job-')); roots.push(root); const first = await launch(root);
+    const created = await first.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = created.result.session.sessionId;
+    await first.call('sessions.send', { sessionId, text: 'controlled initiating turn' });
+    let thread: any; await vi.waitFor(() => { thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.activeTurnId); expect(thread).toBeDefined(); });
+    const spawned = await first.call('jobs.spawn', { kind: 'shell', cwd: root, provenance: { sessionId, turnId: thread.activeTurnId }, command: { executable: process.execPath, args: ['-e', "let n=0;setInterval(()=>process.stdout.write('tick'+(++n)+'\\n'),30)"] } }); const job = spawned.result.job;
+    let output: any; await vi.waitFor(async () => { output = await first.call('jobs.readOutput', { jobId: job.jobId }); expect(output.result.chunks.length).toBeGreaterThan(0); }); const identity = job.process.procStart;
+    mkdirSync(join(root, 'fake', 'complete'), { recursive: true }); writeFileSync(join(root, 'fake', 'complete', thread.id), `${thread.activeTurnId}\n`);
+    await vi.waitFor(async () => expect((await first.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'));
+    const second = await restart(root, first);
+    await vi.waitFor(async () => { const continued = await second.call('jobs.readOutput', { jobId: job.jobId, after: output.result.end }); expect(continued.result?.chunks?.length, JSON.stringify(continued)).toBeGreaterThan(0); });
+    const live = await second.call('jobs.get', { jobId: job.jobId }); expect(live.result.job.process.procStart).toBe(identity);
+    const unattached = await second.call('jobs.sample', { jobId: job.jobId }); expect(unattached.error.code).toBe(-32022);
+    await vi.waitFor(async () => { const listed = await second.call('sessions.list'); expect(listed.result?.some((session: any) => session.sessionId === sessionId), JSON.stringify({ listed, stderr: second.stderr() })).toBe(true); }, { timeout: 10_000, interval: 100 });
+    await vi.waitFor(async () => { const resumed = await second.call('sessions.resume', { sessionId }); expect(resumed.result, JSON.stringify(resumed)).toBeDefined(); }, { timeout: 10_000, interval: 100 });
+    await vi.waitFor(async () => { const subscribed = await second.call('sessions.subscribe', { sessionId }); expect(subscribed.result?.session?.status, JSON.stringify(subscribed)).toBe('idle'); });
+    await pause(1100); // The refused unattached probe is deliberately charged.
+    const sample = await second.call('jobs.sample', { jobId: job.jobId, instruction: 'Report tick output exactly.' }); expect(sample.result, JSON.stringify(sample)).toMatchObject({ accepted: true }); expect(sample.result.job.sampling.sampledCursor).toBe(sample.result.deliveredThrough);
+    thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.activeTurnId); writeFileSync(join(root, 'fake', 'complete', thread.id), `${thread.activeTurnId}\n`);
+    await vi.waitFor(async () => expect((await second.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'));
+    await pause(1100);
+    const feed = await second.call('jobs.feedToSession', { jobId: job.jobId, sessionId, ack: false });
+    expect(feed.result, JSON.stringify(feed)).toMatchObject({ accepted: true, job: { output: { unreadBytes: expect.any(Number) } } });
+    // ack:false visibly delivers through the fake provider but leaves its
+    // watermark for an explicit, public acknowledgement.
+    expect(feed.result.job.sampling.sampledCursor).toBe(sample.result.deliveredThrough);
+    thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.activeTurnId);
+    writeFileSync(join(root, 'fake', 'complete', thread.id), `${thread.activeTurnId}\n`);
+    await vi.waitFor(async () => expect((await second.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'));
+    const acknowledged = await second.call('jobs.ackOutput', { jobId: job.jobId, reader: { kind: 'agent', sessionId }, through: feed.result.deliveredThrough, expectedPrevious: sample.result.deliveredThrough });
+    expect(acknowledged.result, JSON.stringify(acknowledged)).toMatchObject({ job: { sampling: { sampledCursor: feed.result.deliveredThrough } } });
+
+    // A second built-daemon restart sees both the surviving process identity
+    // and the durable delivery watermark exclusively through public RPCs.
+    const third = await restart(root, second);
+    await vi.waitFor(async () => {
+      const recovered = await third.call('jobs.get', { jobId: job.jobId });
+      expect(recovered.result.job).toMatchObject({ process: { procStart: identity }, sampling: { sampledCursor: feed.result.deliveredThrough } });
+      const continued = await third.call('jobs.readOutput', { jobId: job.jobId, after: feed.result.deliveredThrough });
+      expect(continued.result?.chunks?.length, JSON.stringify(continued)).toBeGreaterThan(0);
+    }, { timeout: 10_000, interval: 100 });
+    await third.call('jobs.stop', { jobId: job.jobId, expectedProcStart: identity, force: true });
+    await vi.waitFor(async () => expect((await third.call('jobs.get', { jobId: job.jobId })).result.job.state).toMatch(/stopped|exited/), { timeout: 10_000, interval: 100 });
+    const terminal = await restart(root, third);
+    const persisted = await terminal.call('jobs.get', { jobId: job.jobId });
+    expect(persisted.result.job).toMatchObject({ state: expect.stringMatching(/stopped|exited/), process: { procStart: identity }, sampling: { sampledCursor: feed.result.deliveredThrough } });
+    expect((await terminal.call('jobs.readOutput', { jobId: job.jobId })).result.chunks.length).toBeGreaterThan(0);
+    terminal.close();
+  }, 35_000);
+});
