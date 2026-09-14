@@ -1128,6 +1128,7 @@ export class DaemonServer {
   private async invalidateRetiredJob(jobId: string): Promise<void> {
     this.pendingJobUpdates.delete(jobId); this.pendingJobOutput.delete(jobId);
     this.managedOutputEnds.delete(jobId); this.supervisorOwnedOutput.delete(jobId);
+    await this.jobOutput?.forget(jobId);
     const registry = this.jobRegistry; if (!registry) throw new Error('job registry is unavailable');
     const revision = registry.list().snapshotRevision;
     for (const connection of this.connections) this.notify(connection, 'job.removed', { jobId, revision });
@@ -1136,9 +1137,13 @@ export class DaemonServer {
   private async deleteRetirementQuarantine(path: string): Promise<void> {
     const root = join(this.env.vsagentDir, 'job-quarantine'); const resolved = resolve(path);
     if (!resolved.startsWith(`${root}${sep}`)) throw new Error('unsafe retirement quarantine path');
-    const parent = await lstat(root); const target = await lstat(resolved);
-    if (!parent.isDirectory() || parent.isSymbolicLink() || !target.isDirectory() || target.isSymbolicLink()) throw new Error('unsafe retirement quarantine directory');
-    await rm(resolved, { recursive: true, force: true, maxRetries: 1 });
+    const parent = await lstat(root);
+    if (!parent.isDirectory() || parent.isSymbolicLink()) throw new Error('unsafe retirement quarantine directory');
+    try {
+      const target = await lstat(resolved);
+      if (!target.isDirectory() || target.isSymbolicLink()) throw new Error('unsafe retirement quarantine directory');
+      await rm(resolved, { recursive: true, force: true, maxRetries: 1 });
+    } catch (error: any) { if (error?.code !== 'ENOENT') throw error; }
     const directory = await open(root, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try { await directory.sync(); } finally { await directory.close(); }
   }

@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -30,6 +30,15 @@ describe('JobOutputStore', () => {
     const before = (await value.projection('job')).endCursor; const end = await value.append('job', 'stdout', Buffer.from('still-running'));
     expect(cursorDistance('job', before, end)).toBeGreaterThan(0);
     expect((await value.projection('job')).retainedBytes).toBe(0);
+  });
+
+  it('forgets retired output accounting without reopening its removed directory', async () => {
+    const { home, value } = await store();
+    await value.append('retired', 'stdout', Buffer.from('gone'));
+    await value.setTerminal('retired');
+    await value.forget('retired');
+    await rm(join(home, 'jobs', 'retired'), { recursive: true, force: true });
+    await expect(value.maintain()).resolves.toBeUndefined();
   });
 
   it('rejects foreign scoped maintenance and does not claim a lower cap when state persistence fails', async () => {
