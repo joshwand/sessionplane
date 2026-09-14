@@ -10,6 +10,14 @@ import { JobSupervisorConnection, signalVerifiedGroup, verifyProcessIdentity } f
 const roots: string[] = []; const children: ChildProcess[] = [];
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check: () => boolean, message: string) { for (let n = 0; n < 100; n++) { if (check()) return; await pause(50); } throw new Error(message); }
+async function waitForExit(child: ChildProcess, timeoutMs: number, message: string) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => { child.removeListener('exit', onExit); reject(new Error(message)); }, timeoutMs);
+    const onExit = () => { clearTimeout(timer); resolve(); };
+    child.once('exit', onExit);
+  });
+}
 async function launch(root: string) {
   const bundle = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'daemon.js');
   const fake = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-codex-app-server.mjs');
@@ -23,30 +31,59 @@ async function launch(root: string) {
 }
 async function cleanupRoot(root: string) {
   const jobs = join(root, 'vsagent', 'jobs');
+  const errors: unknown[] = [];
   for (const id of existsSync(jobs) ? readdirSync(jobs) : []) {
     const descriptor = join(jobs, id, 'supervisor.json'); if (!existsSync(descriptor)) continue;
-    const raw = JSON.parse(readFileSync(descriptor, 'utf8')).supervisor;
-    const before = await verifyProcessIdentity(raw); if (before !== 'matched' && before !== 'absent') throw new Error(`fixture supervisor identity is not verified for ${id}`);
-    if (before === 'matched') {
-      const connection = await JobSupervisorConnection.fromDescriptor(descriptor); let status = await connection.stop({ force: true });
-      for (let n = 0; n < 400 && status.state !== 'exited' && status.state !== 'stopped' && status.state !== 'failed'; n++) { await pause(25); status = await connection.status(); }
-      if (status.state !== 'exited' && status.state !== 'stopped' && status.state !== 'failed') throw new Error(`fixture child did not terminate for ${id}`);
-      if (!await signalVerifiedGroup(raw, 'SIGTERM')) throw new Error(`fixture supervisor signal was not verified for ${id}`);
-      for (let n = 0; n < 40 && await verifyProcessIdentity(raw) === 'matched'; n++) await pause(25);
-      if (await verifyProcessIdentity(raw) === 'matched') throw new Error(`fixture supervisor did not exit for ${id}`);
+    try {
+      const raw = JSON.parse(readFileSync(descriptor, 'utf8')).supervisor;
+      const before = await verifyProcessIdentity(raw); if (before !== 'matched' && before !== 'absent') throw new Error(`fixture supervisor identity is not verified for ${id}`);
+      if (before === 'matched') {
+        const connection = await JobSupervisorConnection.fromDescriptor(descriptor); let status = await connection.stop({ force: true });
+        for (let n = 0; n < 400 && status.state !== 'exited' && status.state !== 'stopped' && status.state !== 'failed'; n++) { await pause(25); status = await connection.status(); }
+        if (status.state !== 'exited' && status.state !== 'stopped' && status.state !== 'failed') throw new Error(`fixture child did not terminate for ${id}`);
+        if (!await signalVerifiedGroup(raw, 'SIGTERM')) throw new Error(`fixture supervisor signal was not verified for ${id}`);
+        for (let n = 0; n < 40 && await verifyProcessIdentity(raw) === 'matched'; n++) await pause(25);
+        if (await verifyProcessIdentity(raw) === 'matched') throw new Error(`fixture supervisor did not exit for ${id}`);
+      }
+    } catch (error) {
+      errors.push(new Error(`fixture supervisor cleanup failed for ${id}`, { cause: error }));
     }
   }
+  if (errors.length) throw new AggregateError(errors, `fixture root cleanup failed for ${root}`);
+}
+async function cleanupFixtures(ownedRoots: string[], ownedChildren: ChildProcess[], cleanRoot = cleanupRoot) {
+  const errors: unknown[] = []; const cleanedRoots: string[] = [];
+  for (const root of ownedRoots) {
+    try { await cleanRoot(root); cleanedRoots.push(root); } catch (error) { errors.push(error); }
+  }
+  for (const child of ownedChildren) {
+    try {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM'); await waitForExit(child, 1000, 'fixture daemon did not exit');
+      }
+    } catch (error) { errors.push(error); }
+  }
+  for (const root of cleanedRoots) {
+    try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (error) { errors.push(error); }
+  }
+  if (errors.length) throw new AggregateError(errors, 'fixture cleanup failed');
 }
 async function restart(root: string, daemon: Awaited<ReturnType<typeof launch>>) {
-  daemon.close(); daemon.child.kill('SIGTERM'); await new Promise<void>((resolve) => daemon.child.once('exit', () => resolve()));
+  daemon.close(); daemon.child.kill('SIGTERM'); await waitForExit(daemon.child, 5000, 'fixture daemon restart did not exit');
   // The fake app-server serializes its disk state with this fixture-owned
   // directory. SIGTERM can land in its tiny critical section, leaving only
   // that stale marker after the owning daemon has exited.
   rmSync(join(root, 'fake', '.threads.lock'), { recursive: true, force: true });
   return launch(root);
 }
-afterEach(async () => { const ownedRoots = roots.splice(0); for (const root of ownedRoots) await cleanupRoot(root); for (const child of children.splice(0)) { if (child.exitCode === null && child.signalCode === null) { child.kill('SIGTERM'); for (let n = 0; n < 40 && child.exitCode === null && child.signalCode === null; n++) await pause(25); if (child.exitCode === null && child.signalCode === null) throw new Error('fixture daemon did not exit'); } } for (const root of ownedRoots) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+afterEach(async () => { await cleanupFixtures(roots.splice(0), children.splice(0)); });
 describe('built daemon detached-job lifecycle', () => {
+  it('attempts fixture daemon shutdown after supervisor cleanup fails', async () => {
+    const attempts: string[] = [];
+    const child = { exitCode: null, signalCode: null, kill: () => { attempts.push('kill'); (child as any).exitCode = 0; } } as unknown as ChildProcess;
+    await expect(cleanupFixtures(['/fixture-root'], [child], async () => { throw new Error('injected supervisor cleanup failure'); })).rejects.toThrow(AggregateError);
+    expect(attempts).toEqual(['kill']);
+  });
   it('keeps a supervisor-owned ticking job alive across a built daemon restart', async () => {
     const root = mkdtempSync(join(tmpdir(), 'vsagent-built-job-')); roots.push(root); const first = await launch(root);
     const created = await first.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = created.result.session.sessionId;
