@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.16.2
 title: Verify built daemon job recovery and manual delivery end to end
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:46'
-updated_date: '2026-09-14 06:38'
+updated_date: '2026-09-14 06:48'
 labels:
   - m3
   - detached
@@ -24,8 +24,8 @@ Use the built daemon and supervisor with the isolated fake provider to prove tur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Isolated built-daemon scenario proves the lifecycle and durable manual acknowledgement through public RPCs across two restarts.
-- [ ] #2 Cleanup only affects fixture-owned processes; provider limitations and independent full-suite evidence are recorded.
+- [x] #1 Isolated built-daemon scenario proves the lifecycle and durable manual acknowledgement through public RPCs across two restarts.
+- [x] #2 Cleanup only affects fixture-owned processes; provider limitations and independent full-suite evidence are recorded.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -64,3 +64,9 @@ session: 01a09e92-d696-7f43-ab3e-645f349289ed
 starting: /root/acceptance_finish recovers saved fixture commits in isolated worktree.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a09e92-d696-7f43-ab3e-645f349289ed] Completed in cc27554 and reverified with final runtime merge 766e433. The isolated built-daemon scenario proves turn-independent job lifetime, sample/feed/acknowledgement, continued output across two restarts and durable terminal state. Cleanup regressions preserve evidence when shutdown cannot be verified. Root focused checks: 3/3; final build and full suite: 2,434 passed, four existing skips.
+<!-- SECTION:FINAL_SUMMARY:END -->

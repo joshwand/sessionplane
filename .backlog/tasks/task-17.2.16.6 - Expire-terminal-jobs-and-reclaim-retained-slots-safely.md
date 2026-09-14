@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2.16.6
 title: Expire terminal jobs and reclaim retained slots safely
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-11 00:51'
-updated_date: '2026-09-14 06:29'
+updated_date: '2026-09-14 06:48'
 labels:
   - m3
   - detached
@@ -23,8 +23,8 @@ Implement seven-day terminal record expiry after proven owner retirement, safe q
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Expired terminal records release capacity and slots without stopping adopted processes or removing live, unknown or unverified jobs.
-- [ ] #2 Restart/fault tests cover retirement, quarantine, revision and quota release; job.removed and list snapshots stay consistent.
+- [x] #1 Expired terminal records release capacity and slots without stopping adopted processes or removing live, unknown or unverified jobs.
+- [x] #2 Restart/fault tests cover retirement, quarantine, revision and quota release; job.removed and list snapshots stay consistent.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -47,6 +47,8 @@ Implement seven-day terminal record expiry after proven owner retirement, safe q
 [01a08db4-b63a-77c1-acfd-031a000dc684] Coordinator40a6137 passed root51 registry/service tests and peer review of released-phase safety; root found same-process external ID reservation deletion gap, fix requested before integration. Receipt cleanup and real owner runtime wiring actively delegated in separate worktrees.
 
 [01a09e92-d696-7f43-ab3e-645f349289ed] executor: codex; /root independently ran saved registry/coordinator/receipt candidate: 75 passed. Adversarial review /root/retirement_review found no additional class-level blocker, but confirmed absent runtime integration. Runtime wiring and prepared-phase supervisor retirement recovery remain in progress on codex/job-retirement-runtime; not complete.
+
+[01a09e92-d696-7f43-ab3e-645f349289ed] executor: codex; /root integrated reviewed runtime and acceptance branches in 766e433, preserving ancestry. Durable supervisor retirement proof, observed capture fencing, receipt/read/managed-poll fencing, retry-safe quarantine deletion, output cache eviction and admission recovery are wired. Root independently verified 75 primitive cases, 2 actual-server expiry/restart cases, final workspace build and 2434 passing tests/4 existing skips (daemon934, +21 vs prior913). Product tree after integration exactly matches tested branch. Unknown/unverified owners remain charged and deferred; adopted processes are never signaled.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -69,3 +71,9 @@ session: 01a09e92-d696-7f43-ab3e-645f349289ed
 starting: Review saved coordinator/receipt commits and finish owner runtime integration in separate worktree.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a09e92-d696-7f43-ab3e-645f349289ed] Completed in merge 766e433. Seven-day terminal expiry retires verified owners, quarantines metadata, cleans receipts/cache and releases capacity with restart-safe journals and revisioned removal. Actual server tests prove observed no-control expiry, list/event consistency and quarantine restart recovery. Independent build and full suite: 2,434 passed, four existing skips.
+<!-- SECTION:FINAL_SUMMARY:END -->

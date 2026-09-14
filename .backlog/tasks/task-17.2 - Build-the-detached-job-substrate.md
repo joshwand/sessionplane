@@ -1,11 +1,11 @@
 ---
 id: TASK-17.2
 title: Build the detached-job substrate
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-14 06:21'
+updated_date: '2026-09-14 06:48'
 labels:
   - m3
   - detached
@@ -29,11 +29,11 @@ Deliver the approved recursive-task and detached process-job substrate. TASK-17.
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 Alex approves the RPC design before incompatible surface changes
-- [ ] #2 Jobs can be spawned, listed, and stopped
-- [ ] #3 Output is buffered with a durable unread watermark
-- [ ] #4 Agent sampling and user-process adoption have explicit ownership and safety behavior
-- [ ] #5 Canonical nested transcript and permission targets preserve exact ownership; stop is enabled only with verified execution identity and scope, otherwise explicitly unavailable.
-- [ ] #6 Isolated end-to-end acceptance verifies turn independence, daemon restart recovery, bounded output, stale PID safety, and manual delivery acknowledgement.
+- [x] #2 Jobs can be spawned, listed, and stopped
+- [x] #3 Output is buffered with a durable unread watermark
+- [x] #4 Agent sampling and user-process adoption have explicit ownership and safety behavior
+- [x] #5 Canonical nested transcript and permission targets preserve exact ownership; stop is enabled only with verified execution identity and scope, otherwise explicitly unavailable.
+- [x] #6 Isolated end-to-end acceptance verifies turn independence, daemon restart recovery, bounded output, stale PID safety, and manual delivery acknowledgement.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -77,6 +77,8 @@ Produced the design-only M3 detached-work specification in doc-1. It covers lane
 [01a08db4-b63a-77c1-acfd-031a000dc684] Completed TASK-17.2.14 in merge c121b82: observe-only adoption and validated log tailing. Also repaired a verified supervisor status/final-output liveness defect uncovered by acceptance. Root build and all package suites2292 passed/4 skips; independent reviews approved. Remaining .15 manual delivery (split .15.1–.15.4) and .16 end-to-end acceptance. Parent remains In Progress; nothing deployed.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] Integrated manual-delivery foundations .15.1 confirmation, .15.2 durable receipts, .15.3.1 bounded owner tail, .15.4.1 sampling registry, plus .16.1 executable fake provider and .16.4 durable capacity ledger. Latest root workspace build and full daemon842 tests/4 skips passed. Remaining formatter/RPC wiring, runtime aggregate grants, owner maintenance/terminal expiry and built-daemon end-to-end acceptance are actively tracked under .15/.16; task is not complete. Resource audit found original per-store128MiB and nonexpiring32record cap inadequate, so bounded approved-scope fixes were added. Nothing deployed.
+
+[01a09e92-d696-7f43-ab3e-645f349289ed] executor: codex; /root completed .16.2/.16.6 and final acceptance .16, integrating cc27554 and766e433 with ancestry preserved. All substrate children now Done. Root independent build/full suite2434 passed/4 existing skips; daemon934 vs prior913 (+21), no reductions. Manual-first jobs support spawn/read/stop, bounded durable output and agent acknowledgement, observe-only adoption, restart recovery and seven-day terminal expiry. Recursive task control remains evidence-gated and unsupported for current providers. Dock/composer and periodic sampling remain separately scoped tasks; nothing deployed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -121,3 +123,9 @@ agent: /root
 starting: Recover saved retirement and built acceptance branches, finish remaining .16 children, independently verify and integrate.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a09e92-d696-7f43-ab3e-645f349289ed] Completed the approved manual-first detached-job substrate and all children. Final merges cc27554 and 766e433 deliver built recovery acceptance and safe terminal expiry. Independent build and 2,434 tests pass, with four existing skips. Current provider recursive Stop remains explicitly unavailable. No deployment or periodic enablement.
+<!-- SECTION:FINAL_SUMMARY:END -->
