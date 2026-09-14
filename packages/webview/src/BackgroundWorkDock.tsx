@@ -108,6 +108,7 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
   const [retainEmpty, setRetainEmpty] = useState(false);
   const [retryVersion, retryOutput] = useState(0);
   const [pendingActions, setPendingActions] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const pendingActionsRef = useRef<ReadonlyMap<string, string>>(new Map());
   const actionSequence = useRef(0);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const focusedRow = useRef<string | undefined>();
@@ -121,9 +122,13 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
   const topAgents = agents.filter((agent) => agent.parent?.kind !== 'task' || !backgroundIds.has(taskKey(agent.parent.ref)));
   const rowKeys = [...agents.map((agent) => `agent:${taskKey(agent.ref)}`), ...jobs.map((job) => `job:${job.jobId}`)];
   const beginAction = (key: string, action: (requestId: string) => void) => {
-    if (pendingActions.has(key)) return;
-    const requestId = `${key}:${++actionSequence.current}`;
-    setPendingActions((previous) => new Map(previous).set(key, requestId));
+    if (pendingActionsRef.current.has(key)) return;
+    // Keep this opaque identifier separate from TaskRef keys, which contain a
+    // NUL separator and would make the host result envelope ambiguous.
+    const requestId = `dock-action-${++actionSequence.current}`;
+    const next = new Map(pendingActionsRef.current).set(key, requestId);
+    pendingActionsRef.current = next;
+    setPendingActions(next);
     action(requestId);
   };
 
@@ -133,6 +138,7 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
     setPendingActions((previous) => {
       const next = new Map(previous); let changed = false;
       for (const [key, requestId] of completed) if (requestId !== undefined && next.get(key) === requestId) { next.delete(key); changed = true; }
+      if (changed) pendingActionsRef.current = next;
       return changed ? next : previous;
     });
   }, [actionResults]);
@@ -230,7 +236,7 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
                 ) : <span className="background-work-note">Stop unavailable: provider cannot verify this task’s exact scope.</span>}
                 {actionFailure(actionResults[`task-stop:${taskKey(agent.ref)}`]) !== undefined && <p className="background-work-action-error">{actionFailure(actionResults[`task-stop:${taskKey(agent.ref)}`])}</p>}
               </div>
-              {backgroundDescendants(agent, state.tasks).length > 0 && <details className="background-work-nested"><summary>Nested background agents ({backgroundDescendants(agent, state.tasks).length})</summary>{backgroundDescendants(agent, state.tasks).map((child) => <div className="background-work-meta" key={taskKey(child.ref)}><span>AGENT {child.summary.label} · own state: {child.summary.state}</span><span title={breadcrumb(child, state.tasks)}>path: {breadcrumb(child, state.tasks)}</span><button data-background-work-row={`agent:${taskKey(child.ref)}`} type="button" onClick={() => onOpenTranscript(child.ref)} disabled={!child.control.canOpenTranscript}>Open transcript</button>{child.control.canStop && child.control.stopScope === 'task' && child.executionId !== undefined && <button type="button" disabled={stale || selection.taskAvailability !== 'ready' || onStopTask === undefined || pendingActions.has(`task-stop:${taskKey(child.ref)}`)} onClick={() => beginAction(`task-stop:${taskKey(child.ref)}`, (requestId) => onStopTask?.(child, requestId))}>Stop task</button>}</div>)}</details>}
+              {backgroundDescendants(agent, state.tasks).length > 0 && <details className="background-work-nested"><summary>Nested background agents ({backgroundDescendants(agent, state.tasks).length})</summary>{backgroundDescendants(agent, state.tasks).map((child) => <div className="background-work-meta" key={taskKey(child.ref)}><span>AGENT {child.summary.label} · own state: {child.summary.state}</span><span title={breadcrumb(child, state.tasks)}>path: {breadcrumb(child, state.tasks)}</span><button data-background-work-row={`agent:${taskKey(child.ref)}`} type="button" onClick={() => onOpenTranscript(child.ref)} disabled={!child.control.canOpenTranscript}>Open transcript</button>{child.control.canStop && child.control.stopScope === 'task' && child.executionId !== undefined ? <button type="button" disabled={stale || selection.taskAvailability !== 'ready' || onStopTask === undefined || pendingActions.has(`task-stop:${taskKey(child.ref)}`)} onClick={() => beginAction(`task-stop:${taskKey(child.ref)}`, (requestId) => onStopTask?.(child, requestId))}>Stop task</button> : <span className="background-work-note">Stop unavailable: provider cannot verify this task’s exact scope.</span>}{actionFailure(actionResults[`task-stop:${taskKey(child.ref)}`]) !== undefined && <p className="background-work-action-error">{actionFailure(actionResults[`task-stop:${taskKey(child.ref)}`])}</p>}</div>)}</details>}
             </article>
           ))}
           {jobs.map((job) => {
@@ -254,6 +260,7 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
                   <button type="button" disabled={stale || job.stale !== undefined || selection.jobAvailability !== 'ready' || onSampleJob === undefined || pendingActions.has(`sample:${job.jobId}`)} onClick={() => beginAction(`sample:${job.jobId}`, (requestId) => onSampleJob?.(job, requestId))}>Sample</button>
                   <button type="button" disabled={stale || job.stale !== undefined || selection.jobAvailability !== 'ready' || onSetSampling === undefined || pendingActions.has(`sampling:${job.jobId}`)} onClick={() => beginAction(`sampling:${job.jobId}`, (requestId) => onSetSampling?.(job, job.sampling.mode === 'off' ? 'manual' : 'off', requestId))}>{job.sampling.mode === 'off' ? 'Use manual sampling' : 'Turn sampling off'}</button>
                   {job.ownership === 'managed' && job.control.canStop && job.process?.procStart !== undefined && <button type="button" disabled={stale || job.stale !== undefined || selection.jobAvailability !== 'ready' || onStopJob === undefined || pendingActions.has(`job-stop:${job.jobId}`)} onClick={() => beginAction(`job-stop:${job.jobId}`, (requestId) => onStopJob?.(job, requestId))}>Stop</button>}
+                  {job.ownership === 'observed' && <span className="background-work-note">Stop unavailable: observed processes are read-only.</span>}
                   <span className="background-work-note">Periodic sampling is unavailable.</span>
                   {['feed', 'sample', 'sampling', 'job-stop'].map((action) => actionFailure(actionResults[`${action}:${job.jobId}`]) === undefined ? null : <p className="background-work-action-error" key={action}>{actionFailure(actionResults[`${action}:${job.jobId}`])}</p>)}
                 </div>
