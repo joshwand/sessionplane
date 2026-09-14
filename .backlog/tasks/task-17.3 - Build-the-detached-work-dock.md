@@ -1,10 +1,11 @@
 ---
 id: TASK-17.3
 title: Build the detached-work dock
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-14 20:41'
 labels:
   - m3
   - detached
@@ -36,6 +37,12 @@ The dock shows managed/observed jobs and explicitly backgrounded provider tasks,
 - [ ] #6 Keyboard-accessible expand/focus behavior is exposed to TASK-17.1; reconnect, stale state, targeted controls and safe fresh-terminal job-log handoff have automated coverage and applicable live acceptance.
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Implement and verify shared client projection in TASK-17.3.1. 2. Build dock inspection in TASK-17.3.2. 3. Wire exact-target controls in TASK-17.3.3 and validated terminal handoff in TASK-17.3.4. 4. Review, independently build/test, merge each isolated increment and verify parent acceptance.
+<!-- SECTION:PLAN:END -->
+
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
@@ -52,5 +59,13 @@ author: @codex
 created: 2026-09-08 04:32
 ---
 [01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
+---
+
+created: 2026-09-14 20:41
+---
+executor: codex
+session: 01a0a1a6-448e-77d3-ba37-70bd68eb0899
+agent: /root
+starting: Continue approved Task 17 with shared client projection (17.3.1), then dock presentation and controls; substrate is complete, periodic sampling remains gated.
 ---
 <!-- COMMENTS:END -->
