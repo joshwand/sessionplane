@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { DetachedJob, TaskNode } from '@vsagent/protocol';
 import { WorkProjection, selectComposerWorkSummary, selectWorkSummary } from '../src/work-projection.js';
 
@@ -29,6 +29,19 @@ describe('WorkProjection', () => {
     projection.disconnect();
     expect(selectWorkSummary(projection.state()).jobControlsAvailable).toBe(false);
   });
+  it('accepts distinct job updates that share one daemon batch revision', () => {
+    const projection = new WorkProjection(); projection.replace(snapshot());
+    projection.apply({ type: 'jobUpdated', job: job('first'), revision: '2' });
+    projection.apply({ type: 'jobUpdated', job: job('second'), revision: '2' });
+    expect(projection.state().jobs.map((entry) => entry.jobId).sort()).toEqual(['first', 'second']);
+    expect(projection.state().jobRevision).toBe('2');
+  });
+  it('keeps a removal tombstone from being resurrected by an older update', () => {
+    const projection = new WorkProjection(); projection.replace(snapshot([], [job('gone')]));
+    projection.apply({ type: 'jobRemoved', jobId: 'gone', revision: '3' });
+    projection.apply({ type: 'jobUpdated', job: job('gone'), revision: '2' });
+    expect(projection.state().jobs).toEqual([]);
+  });
   it('drops buffered events from a prior daemon epoch', () => {
     const projection = new WorkProjection(); projection.replace(snapshot());
     projection.apply({ type: 'taskUpdated', node: task('old-daemon'), revision: '99' });
@@ -47,6 +60,30 @@ describe('WorkProjection', () => {
     const projection = new WorkProjection();
     projection.replace({ ...snapshot(), discoveryComplete: false, taskTree: 'unsupported', detachedJobs: 'unsupported' });
     expect(selectWorkSummary(projection.state())).toMatchObject({ taskCount: 0, jobCount: 0, partialTasks: true, jobControlsAvailable: false, taskControlsAvailable: false });
+  });
+  it('keeps prior facts when one resource refresh fails and fences only that resource', () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const projection = new WorkProjection(); projection.replace(snapshot([task('kept-task')], [job('old-job')]));
+    const first = projection.state();
+    vi.setSystemTime(new Date('2026-01-01T00:01:00Z'));
+    projection.replace({ ...snapshot([], [job('fresh-job')]), taskTree: 'error', detachedJobs: 'ready' });
+    const state = projection.state(); const summary = selectWorkSummary(state);
+    expect(state.tasks.map((node) => node.ref.taskKey)).toEqual(['kept-task']);
+    expect(state.taskTree).toBe('error');
+    expect(state.taskVerifiedAt).toBe(first.taskVerifiedAt);
+    expect(state.jobVerifiedAt).toBeGreaterThan(first.jobVerifiedAt ?? 0);
+    expect(summary).toMatchObject({ partialTasks: true, taskControlsAvailable: false, jobControlsAvailable: true });
+    vi.useRealTimers();
+  });
+  it('keeps disconnected facts stale after a failed refresh', () => {
+    const projection = new WorkProjection(); projection.replace(snapshot([task('kept')], [job('kept-job')]));
+    projection.disconnect();
+    projection.replace({ ...snapshot(), taskTree: 'error', detachedJobs: 'unsupported' });
+    const state = projection.state();
+    expect(state).toMatchObject({ stale: true, refreshRequired: false, taskTree: 'error', detachedJobs: 'unsupported' });
+    expect(state.tasks.map((node) => node.ref.taskKey)).toEqual(['kept']);
+    expect(state.jobs.map((entry) => entry.jobId)).toEqual(['kept-job']);
+    expect(selectWorkSummary(state)).toMatchObject({ taskControlsAvailable: false, jobControlsAvailable: false });
   });
   it('marks unresolved ancestry partial even after a complete page', () => {
     const projection = new WorkProjection();
