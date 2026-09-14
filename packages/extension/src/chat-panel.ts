@@ -95,6 +95,8 @@ type ViewMessage =
   | { type: 'forkFrom'; atUuid: string }
   | { type: 'loadEarlier'; cursor: string }
   | { type: 'loadSubagentTranscript'; agentId?: string; toolUseId?: string }
+  | { type: 'openTaskTranscript'; ref: TaskRef }
+  | { type: 'readJobOutput'; jobId: string }
   | { type: 'stopTask'; taskId: string };
 
 /**
@@ -167,6 +169,8 @@ export class ChatPanels {
   private readonly workProjectionGeneration = new Map<string, number>();
   /** Jobs visible in each session-scoped list; removals have no provenance to re-filter. */
   private readonly workProjectionJobIds = new Map<string, Set<string>>();
+  /** Fence a slow output read behind a newer disclosure/read for the same job. */
+  private readonly jobOutputGeneration = new Map<string, number>();
   private readonly editors = new ActiveEditorTracker();
   /**
    * Kept so the tracker subscription is torn down with the manager. The
@@ -692,6 +696,12 @@ export class ChatPanels {
           ...(message.toolUseId !== undefined ? { toolUseId: message.toolUseId } : {}),
         });
         break;
+      case 'openTaskTranscript':
+        await this.openTaskTranscript(sessionId, panel, message.ref);
+        break;
+      case 'readJobOutput':
+        await this.readJobOutput(sessionId, panel, message.jobId);
+        break;
       case 'stopTask':
         await this.stopTask(sessionId, panel, message.taskId);
         break;
@@ -881,6 +891,41 @@ export class ChatPanels {
       if (ref.agentId !== undefined) failure.agentId = ref.agentId;
       if (ref.toolUseId !== undefined) failure.toolUseId = ref.toolUseId;
       void panel.webview.postMessage(failure);
+    }
+  }
+
+  /** Resolve only a canonical task route; the task itself remains provider-owned and read-only. */
+  private async openTaskTranscript(sessionId: string, panel: vscode.WebviewPanel, ref: TaskRef): Promise<void> {
+    if (ref.rootSessionId !== sessionId) return;
+    try {
+      const result = await this.client.call('tasks.resolveTranscript', { ref });
+      if (result.target.provider === 'claude') {
+        await this.openSubagent(result.target.sessionId, { label: result.node.summary.label, agentId: result.target.agentId });
+      } else {
+        await this.open(result.target.sessionId);
+      }
+    } catch (error) {
+      this.log(`task transcript route failed for ${sessionId}/${ref.taskKey}: ${String(error)}`);
+      if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'error', message: `Could not open task transcript: ${errorMessage(error)}` });
+    }
+  }
+
+  /** Output is scoped and generation-fenced; it deliberately never calls jobs.ackOutput. */
+  private async readJobOutput(sessionId: string, panel: vscode.WebviewPanel, jobId: string): Promise<void> {
+    const key = `${sessionId}\u0000${jobId}`;
+    const generation = (this.jobOutputGeneration.get(key) ?? 0) + 1;
+    this.jobOutputGeneration.set(key, generation);
+    try {
+      // Revalidate instead of trusting a stale projection-membership set: a
+      // removal or reader reroute can happen while its snapshot is in flight.
+      const current = await this.client.call('jobs.get', { jobId });
+      const belongsToRoot = current.job.provenance.sessionId === sessionId || current.job.sampling.targetSessionId === sessionId;
+      if (!belongsToRoot) throw new Error('This job is no longer available in this session.');
+      const result = await this.client.call('jobs.readOutput', { jobId, before: current.job.output.endCursor, maxBytes: 32 * 1024, maxLines: 200 });
+      if (this.stillOpen(sessionId, panel) && this.jobOutputGeneration.get(key) === generation) void panel.webview.postMessage({ type: 'jobOutput', jobId, chunks: result.chunks, truncated: result.truncated, hasMore: result.hasMore, end: result.end });
+    } catch (error) {
+      this.log(`job output read failed for ${sessionId}/${jobId}: ${String(error)}`);
+      if (this.stillOpen(sessionId, panel) && this.jobOutputGeneration.get(key) === generation) void panel.webview.postMessage({ type: 'jobOutputError', jobId, message: `Could not read job output: ${errorMessage(error)}` });
     }
   }
 

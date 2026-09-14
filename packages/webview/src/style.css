@@ -1003,6 +1003,74 @@ pre.stderr { color: var(--va-error); }
   border-top: 1px solid var(--va-border);
 }
 
+/* Persistent inspection of work which is explicitly non-blocking. It sits in
+   the dock, never in the transcript or blocking lane, and deliberately uses
+   the shared token families so high-contrast themes retain their own colours. */
+.background-work {
+  flex: none;
+  border: 1px solid var(--va-delegated-border);
+  border-radius: var(--va-radius-card);
+  background: var(--va-surface-raised);
+}
+.background-work-summary { min-width: 0; }
+.background-work-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--va-radius-card);
+  color: var(--va-text-strong);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.background-work-toggle:hover,
+.background-work-toggle:focus-visible { background: var(--va-list-hover-bg); }
+.background-work-count,
+.background-work-status,
+.background-work-stale,
+.background-work-attention,
+.background-work-meta,
+.background-work-output {
+  font: var(--va-font-mono-small);
+}
+.background-work-count {
+  padding: 2px 5px;
+  border-radius: var(--va-radius-pill);
+  color: var(--va-text-muted);
+  background: var(--va-surface-inset);
+  white-space: nowrap;
+}
+.background-work-status { color: var(--va-text-muted); margin-left: auto; }
+.background-work-attention { color: var(--va-error); }
+.background-work-stale { color: var(--va-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.background-work-details { border-top: 1px solid var(--va-delegated-border); }
+.background-work-note { margin: 0; padding: 7px 10px; color: var(--va-text-muted); font: var(--va-font-mono-small); }
+.background-work-row { padding: 8px 10px; border-bottom: 1px solid var(--va-border); }
+.background-work-row:last-child { border-bottom: 0; }
+.background-work-row-main,
+.background-work-meta,
+.background-work-actions { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.background-work-row-main { flex-wrap: wrap; }
+.background-work-label { font: var(--va-font-row); overflow-wrap: anywhere; }
+.background-work-state { color: var(--va-text-muted); font: var(--va-font-mono-small); }
+.background-work-kind { flex: none; padding: 2px 4px; border-radius: var(--va-radius-badge); color: var(--va-delegated-label); background: var(--va-delegated-badge-bg); font: var(--va-font-mono-small); }
+.background-work-kind.observed { color: var(--va-text-muted); background: var(--va-surface-inset); }
+.background-work-meta { flex-wrap: wrap; margin-top: 4px; color: var(--va-text-muted); overflow-wrap: anywhere; }
+.background-work-unread { color: var(--va-delegated-label); }
+.background-work-actions { margin-top: 6px; }
+.background-work-actions button,
+.background-work-output summary { color: var(--va-delegated-action); background: transparent; border: 0; padding: 0; cursor: pointer; font: var(--va-font-control); }
+.background-work-actions button:disabled { color: var(--va-text-disabled); cursor: default; }
+.background-work-output { margin-top: 7px; color: var(--va-text-muted); }
+.background-work-output summary { list-style: none; }
+.background-work-output summary::-webkit-details-marker { display: none; }
+.background-work-output pre { max-height: 160px; overflow: auto; margin: 6px 0 0; padding: 6px; white-space: pre-wrap; background: var(--va-surface-inset); color: var(--va-text-strong); }
+.background-work-output p { margin: 6px 0 0; }
+
 /* Blocking bar: prompts anchored at the composer edge. It shrinks within the
    dock's budget, scrolling its cards, rather than squeezing the transcript out
    of the panel. */

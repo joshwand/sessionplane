@@ -1,10 +1,11 @@
 ---
 id: TASK-17.3.2
 title: Render collapsed and expanded background-work inspection
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-08 03:21'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-14 22:54'
 labels:
   - m3
   - detached
@@ -32,6 +33,20 @@ Own dock presentation under doc-1 section 10 using the shared client projection.
 - [ ] #4 Keyboard, focus, theme/high-contrast and stale/unknown states are exercised in DOM/browser tests; opening or tailing the dock never acknowledges agent unread.
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Inspect TASK-17.3.1 projection, App layout, bridge APIs, and visual tokens.
+2. Render accessible collapsed/expanded dock from shared selectors with detail navigation and read-only output inspection.
+3. Add focused DOM tests for counts, stale/unknown state, unread preservation, and focus restoration; compile and report checkpoint.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a0a1a6-448e-77d3-ba37-70bd68eb0899] Checkpoint: dock consumes selectBackgroundWork, renders explicit background agents plus root jobs, and adds read-only task-route/output bridge handlers. Focused webview tests (14) and webview/extension TypeScript checks pass. Visual fixture added; pending parent review/browser render and integration.
+<!-- SECTION:NOTES:END -->
+
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
@@ -48,5 +63,13 @@ author: @codex
 created: 2026-09-08 04:32
 ---
 [01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
+---
+
+created: 2026-09-14 22:47
+---
+executor: codex
+session: 01a0a1a6-448e-77d3-ba37-70bd68eb0899
+agent: /root/dock_inspection
+starting: implement background-work dock from shared App projection in isolated worktree
 ---
 <!-- COMMENTS:END -->
