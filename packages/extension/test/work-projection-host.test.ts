@@ -40,6 +40,52 @@ describe('work projection host synchronization', () => {
     expect(posted.map((message) => message.type)).toEqual(['workProjectionEvent', 'workProjectionSnapshot']);
   });
 
+  it('forwards a removal after an update races a snapshot, even after snapshot membership replaces the host cache', async () => {
+    const gate = deferred<any>();
+    const { panels, panel, posted } = harness(async (method) => {
+      if (method === 'daemon.status') return gate.promise;
+      if (method === 'tasks.list') return { nodes: [], snapshotRevision: '1', discoveryComplete: true };
+      return { jobs: [job('raced')], snapshotRevision: '1' };
+    });
+    const refresh = (panels as any).postWorkProjection('s1', panel);
+    panels.routeWorkEvent('job.updated', { job: job('raced'), revision: '2' });
+    gate.resolve(status); await refresh;
+    panels.routeWorkEvent('job.removed', { jobId: 'raced', revision: '3' });
+    expect(posted.filter((message) => message.type === 'workProjectionEvent').map((message) => message.event))
+      .toEqual([{ type: 'jobUpdated', job: job('raced'), revision: '2' }, { type: 'jobRemoved', jobId: 'raced', revision: '3' }]);
+  });
+
+  it('forwards a scope-change removal without relying on the host membership cache', () => {
+    const { panels, posted } = harness(async () => ({ jobs: [], snapshotRevision: '1' }));
+    panels.routeWorkEvent('job.updated', { job: job('moved', 's2'), revision: '2' });
+    expect(posted).toEqual([{ type: 'workProjectionEvent', event: { type: 'jobRemoved', jobId: 'moved', revision: '2' } }]);
+  });
+
+  it('reloads the root-scoped list when a broadcast carries another reader watermark', async () => {
+    let lists = 0;
+    const rootProjection = job('shared'); rootProjection.output.unreadBytes = 9;
+    const otherReader = job('shared'); otherReader.sampling.targetSessionId = 's2'; otherReader.output.unreadBytes = 0;
+    const { panels, panel, posted } = harness(async (method) => {
+      if (method === 'daemon.status') return status;
+      if (method === 'tasks.list') return { nodes: [], snapshotRevision: '1', discoveryComplete: true };
+      lists += 1; return { jobs: [rootProjection], snapshotRevision: String(lists) };
+    });
+    await (panels as any).postWorkProjection('s1', panel);
+    panels.routeWorkEvent('job.updated', { job: otherReader, revision: '2' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const snapshots = posted.filter((message) => message.type === 'workProjectionSnapshot');
+    expect(lists).toBe(2);
+    expect(posted).toContainEqual({ type: 'workProjectionSequenceGap' });
+    expect(snapshots.at(-1).jobs).toEqual([rootProjection]);
+    expect(posted.some((message) => message.type === 'workProjectionEvent' && message.event.type === 'jobUpdated')).toBe(false);
+  });
+
+  it('does not add a job broadcast for another root', () => {
+    const { panels, posted } = harness(async () => ({ jobs: [], snapshotRevision: '1' }));
+    panels.routeWorkEvent('job.updated', { job: job('other-root', 's2'), revision: '2' });
+    expect(posted).toEqual([{ type: 'workProjectionEvent', event: { type: 'jobRemoved', jobId: 'other-root', revision: '2' } }]);
+  });
+
   it('drops an older refresh that completes after a newer one', async () => {
     const first = deferred<any>(); let statuses = 0;
     const { panels, panel, posted } = harness(async (method) => {
@@ -59,6 +105,26 @@ describe('work projection host synchronization', () => {
     const refresh = (panels as any).postWorkProjection('s1', panel);
     panels.workProjectionDisconnected(); gate.resolve(status); await refresh;
     expect(posted.map((message) => message.type)).toEqual(['workProjectionDisconnected']);
+  });
+
+  it('fences an old refresh and buffers events across resubscription', async () => {
+    const old = deferred<any>(); let statuses = 0;
+    const { panels, panel, posted } = harness(async (method) => {
+      if (method === 'sessions.subscribe') return { session: { project: { rootPath: '/' }, provider: 'claude' }, items: [] };
+      if (method === 'commands.list') return [];
+      if (method === 'models.list') return { models: [] };
+      if (method === 'daemon.status') return statuses++ === 0 ? old.promise : status;
+      if (method === 'tasks.list') return { nodes: [], snapshotRevision: '2', discoveryComplete: true };
+      return { jobs: [], snapshotRevision: '2' };
+    });
+    const refresh = (panels as any).postWorkProjection('s1', panel);
+    panels.resubscribeAll();
+    panels.routeWorkEvent('tasks.updated', { node: task('during-reconnect'), revision: '3' });
+    old.resolve(status); await refresh;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(posted.map((message) => message.type)).toContain('workProjectionDisconnected');
+    expect(posted.filter((message) => message.type === 'workProjectionSnapshot')).toHaveLength(1);
+    expect(posted.filter((message) => message.type === 'workProjectionEvent')).toHaveLength(1);
   });
 
   it('keeps task facts usable when jobs are unsupported', async () => {
