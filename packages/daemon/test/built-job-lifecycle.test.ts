@@ -7,7 +7,7 @@ import { WebSocket } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JobSupervisorConnection, signalVerifiedGroup, verifyProcessIdentity } from '../src/job-supervisor.js';
 
-const roots: string[] = []; const children: ChildProcess[] = [];
+const roots: string[] = []; const children: { root: string; child: ChildProcess }[] = [];
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check: () => boolean, message: string) { for (let n = 0; n < 100; n++) { if (check()) return; await pause(50); } throw new Error(message); }
 async function waitForExit(child: ChildProcess, timeoutMs: number, message: string) {
@@ -22,7 +22,7 @@ async function launch(root: string) {
   const bundle = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'daemon.js');
   const fake = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-codex-app-server.mjs');
   const env = { PATH: process.env.PATH!, VSAGENT_HOME: join(root, 'vsagent'), VSAGENT_CLAUDE_DIR: join(root, 'claude'), VSAGENT_CLAUDE_STATE_FILE: join(root, 'claude.json'), VSAGENT_CODEX_HOME: join(root, 'codex'), CODEX_HOME: join(root, 'codex'), VSAGENT_FAKE_CODEX_ROOT: join(root, 'fake'), VSAGENT_CODEX_EXECUTABLE: fake, VSAGENT_DETACHED_JOBS: '1', VSAGENT_DEBUG_RUNNER: '1' };
-  const child = spawn(process.execPath, [bundle], { env, stdio: ['ignore', 'ignore', 'pipe'] }); children.push(child);
+  const child = spawn(process.execPath, [bundle], { env, stdio: ['ignore', 'ignore', 'pipe'] }); children.push({ root, child });
   let stderr = ''; child.stderr?.on('data', (chunk) => { stderr += String(chunk); });
   let info: any; await until(() => { try { info = JSON.parse(readFileSync(join(root, 'vsagent', 'daemon.json'), 'utf8')); return info.pid === child.pid; } catch { return false; } }, 'built daemon did not start');
   const socket = new WebSocket(`ws://127.0.0.1:${info.port}/rpc?token=${info.token}`); await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
@@ -51,19 +51,19 @@ async function cleanupRoot(root: string) {
   }
   if (errors.length) throw new AggregateError(errors, `fixture root cleanup failed for ${root}`);
 }
-async function cleanupFixtures(ownedRoots: string[], ownedChildren: ChildProcess[], cleanRoot = cleanupRoot) {
-  const errors: unknown[] = []; const cleanedRoots: string[] = [];
+async function cleanupFixtures(ownedRoots: string[], ownedChildren: { root: string; child: ChildProcess }[], cleanRoot = cleanupRoot) {
+  const errors: unknown[] = []; const cleanedRoots: string[] = []; const shutdownFailures = new Set<string>();
   for (const root of ownedRoots) {
     try { await cleanRoot(root); cleanedRoots.push(root); } catch (error) { errors.push(error); }
   }
-  for (const child of ownedChildren) {
+  for (const { root, child } of ownedChildren) {
     try {
       if (child.exitCode === null && child.signalCode === null) {
         child.kill('SIGTERM'); await waitForExit(child, 1000, 'fixture daemon did not exit');
       }
-    } catch (error) { errors.push(error); }
+    } catch (error) { shutdownFailures.add(root); errors.push(error); }
   }
-  for (const root of cleanedRoots) {
+  for (const root of cleanedRoots.filter((root) => !shutdownFailures.has(root))) {
     try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (error) { errors.push(error); }
   }
   if (errors.length) throw new AggregateError(errors, 'fixture cleanup failed');
@@ -81,8 +81,22 @@ describe('built daemon detached-job lifecycle', () => {
   it('attempts fixture daemon shutdown after supervisor cleanup fails', async () => {
     const attempts: string[] = [];
     const child = { exitCode: null, signalCode: null, kill: () => { attempts.push('kill'); (child as any).exitCode = 0; } } as unknown as ChildProcess;
-    await expect(cleanupFixtures(['/fixture-root'], [child], async () => { throw new Error('injected supervisor cleanup failure'); })).rejects.toThrow(AggregateError);
+    await expect(cleanupFixtures(['/fixture-root'], [{ root: '/fixture-root', child }], async () => { throw new Error('injected supervisor cleanup failure'); })).rejects.toThrow(AggregateError);
     expect(attempts).toEqual(['kill']);
+  });
+  it('preserves fixture metadata when its daemon cannot be confirmed stopped', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vsagent-cleanup-metadata-'));
+    writeFileSync(join(root, 'metadata.json'), '{}');
+    const child = {
+      exitCode: null, signalCode: null, kill() {},
+      once() { return child; }, removeListener() { return child; },
+    } as unknown as ChildProcess;
+    try {
+      await expect(cleanupFixtures([root], [{ root, child }], async () => {})).rejects.toThrow(AggregateError);
+      expect(existsSync(join(root, 'metadata.json'))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
   it('keeps a supervisor-owned ticking job alive across a built daemon restart', async () => {
     const root = mkdtempSync(join(tmpdir(), 'vsagent-built-job-')); roots.push(root); const first = await launch(root);
