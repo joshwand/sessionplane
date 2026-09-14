@@ -460,6 +460,7 @@ export class ChatPanels {
   }
 
   private invalidateWorkProjection(sessionId: string): number {
+    this.workProjectionResources.delete(sessionId);
     const generation = (this.workProjectionGeneration.get(sessionId) ?? 0) + 1;
     this.workProjectionGeneration.set(sessionId, generation); return generation;
   }
@@ -973,6 +974,7 @@ export class ChatPanels {
       if (!this.workProjectionResourceReady(sessionId, generation, 'jobs')) throw new Error('Reconnecting — job status may be stale.');
       const belongsToRoot = job.provenance.sessionId === sessionId || job.sampling.targetSessionId === sessionId;
       if (!belongsToRoot) throw new Error('This job is no longer available in this session.');
+      if (job.stale !== undefined) throw new Error('This job is stale; refresh before retrying.');
       if (job.process?.procStart !== expectedProcStart) throw new Error('This job process has changed; refresh before retrying.');
       if (action === 'feed') {
         const result = await this.client.call('jobs.feedToSession', { jobId, sessionId });
