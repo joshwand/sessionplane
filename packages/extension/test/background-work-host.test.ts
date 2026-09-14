@@ -67,6 +67,30 @@ describe('background-work host commands', () => {
     expect(posted).toEqual([{ type: 'backgroundWorkActionResult', key: 'feed:build-42', requestId: 'feed:1', message: 'Could not feed job: Reconnecting — job status may be stale.' }]);
   });
 
+  it('rejects dock actions after a disconnect clears a previously successful job snapshot', async () => {
+    const { panels, calls, panel } = harness(async (method) => {
+      if (method === 'daemon.status') return { capabilities: { taskTree: {}, detachedJobs: {} } };
+      if (method === 'tasks.list') return { nodes: [], snapshotRevision: '1', discoveryComplete: true };
+      if (method === 'jobs.list') return { jobs: [job()], snapshotRevision: '1' };
+      throw new Error(`unexpected ${method}`);
+    });
+    (panels as any).readyPanels.add('root-session');
+    await (panels as any).postWorkProjection('root-session', panel);
+    panels.workProjectionDisconnected();
+    await message(panels, panel, { type: 'feedJobOutput', jobId: 'build-42', targetSessionId: 'root-session', requestId: 'feed:disconnected' });
+    expect(calls.map(({ method }) => method)).not.toContain('jobs.get');
+  });
+
+  it('rejects dock actions while a new projection is waiting for daemon status', async () => {
+    const status = deferred<unknown>();
+    const { panels, calls, panel } = harness((method) => method === 'daemon.status' ? status.promise : (() => { throw new Error(`unexpected ${method}`); })());
+    ready(panels);
+    const refresh = (panels as any).postWorkProjection('root-session', panel);
+    await message(panels, panel, { type: 'feedJobOutput', jobId: 'build-42', targetSessionId: 'root-session', requestId: 'feed:refreshing' });
+    expect(calls.map(({ method }) => method)).not.toContain('jobs.get');
+    status.resolve({ capabilities: {} }); await refresh;
+  });
+
   it('uses the clicked process identity and refreshes only after accepted feed', async () => {
     const { panels, calls, posted, panel } = harness((method) => {
       if (method === 'jobs.get') return { job: { ...job(), process: { pid: 4, procStart: 'start-1', verifiedAt: 'now' } } };
@@ -126,6 +150,15 @@ describe('background-work host commands', () => {
     await message(panels, panel, { type: 'stopJob', jobId: 'build-42', expectedProcStart: 'start-1', requestId: 'stop:observed' });
     expect(calls).toEqual([{ method: 'jobs.get', params: { jobId: 'build-42' } }]);
     expect(posted).toContainEqual({ type: 'backgroundWorkActionResult', key: 'job-stop:build-42', requestId: 'stop:observed', message: 'Could not stop job: Stop is unavailable because this process is not a verified managed job.' });
+  });
+
+  it('rejects a freshly stale job before any mutation', async () => {
+    const stale = { ...job(), stale: { since: '2026-09-14T00:01:00Z', reason: 'process-unverified' as const } };
+    const { panels, calls, posted, panel } = harness((method) => method === 'jobs.get' ? { job: stale } : (() => { throw new Error(`unexpected ${method}`); })());
+    ready(panels);
+    await message(panels, panel, { type: 'sampleJobOutput', jobId: 'build-42', targetSessionId: 'root-session', requestId: 'sample:stale-job' });
+    expect(calls).toEqual([{ method: 'jobs.get', params: { jobId: 'build-42' } }]);
+    expect(posted).toContainEqual({ type: 'backgroundWorkActionResult', key: 'sample:build-42', requestId: 'sample:stale-job', message: 'Could not sample job: This job is stale; refresh before retrying.' });
   });
 
   it('fences a job action when its projection changes while jobs.get is pending', async () => {
