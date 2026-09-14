@@ -6,7 +6,7 @@
 import { createServer, connect, type Socket } from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { chmod, lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
@@ -47,9 +47,13 @@ export interface SupervisorLaunch {
 }
 type Descriptor = { version: 1; jobId: string; nonce: string; host: '127.0.0.1'; port: number; token: string; supervisor: ProcessIdentity };
 type OwnerMarker = { version: 2; jobId: string; nonce: string };
+/** Survives the control listener closing, so coordinator recovery never infers
+ * retirement merely from an unreachable supervisor. */
+type RetiredOwnerMarker = { version: 1; jobId: string; nonce: string; retiredAt: string };
 export type SupervisorLaunchConfig = Omit<SupervisorLaunch, 'supervisorScript' | 'supervisorNonce'> & { supervisorNonce: string };
 const DESCRIPTOR = 'supervisor.json';
 const OWNER_MARKER = 'supervisor-owner.json';
+const RETIRED_OWNER_MARKER = 'supervisor-retired.json';
 const MAX_REQUEST = 64 * 1024;
 // A 64KiB decoded read can expand as HTML/binary escaping and JSON encoding.
 // Keep the API read ceiling while bounding the authenticated wire response.
@@ -174,6 +178,7 @@ export async function runJobSupervisor(config: SupervisorLaunchConfig): Promise<
       const proof = await output.maintainOwner(config.jobId);
       if (!proof.terminalAt || (config.maintenanceNowMs ?? Date.now()) - Date.parse(proof.terminalAt) < 7 * 24 * 60 * 60 * 1000) throw new JobSupervisorError('Owner output has not reached expiry.', 'Invalid');
       const retired = await output.maintainOwner(config.jobId, 0);
+      await atomicPrivate(join(config.jobDirectory, RETIRED_OWNER_MARKER), JSON.stringify({ version: 1, jobId: config.jobId, nonce: config.supervisorNonce, retiredAt: new Date(config.maintenanceNowMs ?? Date.now()).toISOString() } satisfies RetiredOwnerMarker));
       // Closing the listener during the request can leave its connection in
       // server.close()'s active-connection set. Run it only after this reply
       // has flushed; do not await the close from the request handler.
@@ -321,7 +326,13 @@ function token(value: unknown): value is string { return typeof value === 'strin
 function nonce(value: unknown): value is string { return token(value); }
 function errorCode(value: unknown): value is JobSupervisorError['code'] { return typeof value === 'string' && ['Invalid', 'Unavailable', 'Unauthenticated', 'IdentityMismatch', 'CursorInvalid', 'CursorConflict', 'LimitExceeded', 'Corrupt'].includes(value); }
 function tokenEqual(expected: string, supplied: unknown) { if (!token(supplied)) return false; const a = Buffer.from(expected); const b = Buffer.from(supplied); return a.length === b.length && timingSafeEqual(a, b); }
-async function atomicPrivate(path: string, contents: string) { const temp = `${path}.${randomBytes(8).toString('hex')}.tmp`; await writeFile(temp, contents, { mode: 0o600 }); await chmod(temp, 0o600); await rename(temp, path); await chmod(path, 0o600); }
+async function atomicPrivate(path: string, contents: string) {
+  const temp = `${path}.${randomBytes(8).toString('hex')}.tmp`;
+  await writeFile(temp, contents, { mode: 0o600 }); await chmod(temp, 0o600);
+  const file = await open(temp, 'r'); try { await file.sync(); } finally { await file.close(); }
+  await rename(temp, path); await chmod(path, 0o600);
+  const directory = await open(dirname(path), 'r'); try { await directory.sync(); } finally { await directory.close(); }
+}
 async function ownerMarker(jobDirectory: string): Promise<OwnerMarker | undefined> {
   const path = join(jobDirectory, OWNER_MARKER);
   try {

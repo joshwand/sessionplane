@@ -244,6 +244,7 @@ describe('managed job supervisor (real subprocess)', () => {
     const terminal = await eventually(() => connection.status(), (status) => status.state === 'exited');
     await eventually(() => connection.projection('managed-job'), (projection) => projection.retainedBytes === 0);
     await expect(connection.retireOwner()).resolves.toMatchObject({ capBytes: 0, retainedBytes: 0, drained: true });
+    expect(JSON.parse(await readFile(join(home, 'jobs', 'managed-job', 'supervisor-retired.json'), 'utf8'))).toMatchObject({ version: 1, jobId: 'managed-job', nonce: expect.any(String), retiredAt: expect.any(String) });
     await eventuallyRejects(() => connection.status());
     await eventually(() => processIdentity(terminal.supervisor.pid), (identity) => identity === undefined);
   });

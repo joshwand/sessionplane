@@ -21,8 +21,9 @@ const MAX_JOB_DIRECTORY_ENTRIES = 128;
 const TERMINAL_CAP_BYTES = 64 * 1024 + 1024 * 1024;
 
 type ManagedMarker = { version: 2; jobId: string; nonce: string };
+type RetiredManagedMarker = { version: 1; jobId: string; nonce: string; retiredAt: string };
 type ObservedSource = { version: 1; owner?: { identity: string; pid: number; procStart: string }; log?: { path: string; roots: string[]; dev: number; ino: number; offset: number } };
-export type ManagedOwnerConnection = { maintainOwner(capBytes?: number): Promise<SupervisorMaintenance> };
+export type ManagedOwnerConnection = { maintainOwner(capBytes?: number): Promise<SupervisorMaintenance>; retireOwner?(): Promise<SupervisorMaintenance> };
 export interface JobResourceRuntimeOptions {
   ledger?: JobOutputBudget;
   connectManaged?: (descriptorPath: string) => Promise<ManagedOwnerConnection>;
@@ -56,6 +57,39 @@ export class JobResourceRuntime {
 
   async initialize(): Promise<void> { await this.service.initialize(); }
   async dispose(): Promise<void> { this.disposed = true; await this.terminalMaintenance; }
+
+  /** Exact owner/grant pair used by the expiry coordinator. Any incomplete
+   * inventory defers retirement rather than guessing at a durable owner. */
+  async retirementResource(jobId: string): Promise<{ identity: string; grant: OutputGrant } | undefined> {
+    const inventory = await this.inventory(); if (!inventory.complete) return undefined;
+    const owner = inventory.owners.find((entry) => entry.jobId === jobId);
+    if (!owner?.verified || !owner.reachable) return undefined;
+    const grant = await this.ledger.get(ownerIdFor(jobId));
+    return grant && grant.identity === owner.identity ? { identity: owner.identity, grant } : undefined;
+  }
+
+  /** Proves output ownership has been retired. Observed jobs only quiesce
+   * their tail and compact their own output; this path never signals a PID. */
+  async retireOwner(jobId: string, resource: { identity: string; grant: OutputGrant }): Promise<{ kind: 'retired' }> {
+    const grant = await this.ledger.get(ownerIdFor(jobId));
+    if (!grant || !sameGrant(grant, resource.grant) || grant.identity !== resource.identity) throw new Error('retirement resource changed');
+    const job = this.registry.get(jobId); if (!job || !terminal(job.state)) throw new Error('retirement job is not terminal');
+    if (job.ownership === 'managed') {
+      const marker = await readPrivateJson<ManagedMarker>(join(this.vsagentDir, 'jobs', jobId, 'supervisor-owner.json'), OWNER_MARKER_MAX_BYTES, managedMarker);
+      if (marker.kind !== 'value' || resource.identity !== `managed:${marker.value.nonce}`) throw new Error('managed owner marker changed');
+      const retired = await readPrivateJson<RetiredManagedMarker>(join(this.vsagentDir, 'jobs', jobId, 'supervisor-retired.json'), OWNER_MARKER_MAX_BYTES, retiredManagedMarker);
+      if (retired.kind === 'value' && retired.value.jobId === jobId && retired.value.nonce === marker.value.nonce) return { kind: 'retired' };
+      const connection = await this.connectManaged(join(this.vsagentDir, 'jobs', jobId, 'supervisor.json'));
+      if (!connection.retireOwner) throw new Error('managed owner retirement is unavailable');
+      const proof = await connection.retireOwner();
+      if (proof.jobId !== jobId || proof.nonce !== marker.value.nonce || !proof.drained || proof.capBytes !== 0 || proof.retainedBytes !== 0) throw new Error('managed owner retirement proof is invalid');
+      return { kind: 'retired' };
+    }
+    if (!this.observedDrain) throw new Error('observed owner drain is unavailable');
+    const drain = await this.observedDrain(jobId); if (!drain.drained || !validTime(drain.terminalAt)) throw new Error('observed owner is not drained');
+    await this.maintain({ jobId, kind: 'observed', identity: resource.identity, retainedBytes: 0, durableCapBytes: 0, verified: true, reachable: true }, 0);
+    return { kind: 'retired' };
+  }
 
   /** Best-effort capacity recovery; uncertain owners and failed writes stay charged. */
   maintainTerminalGrants(): Promise<void> {
@@ -120,8 +154,15 @@ export class JobResourceRuntime {
         // The descriptor authenticates this owner; registry loss must not turn
         // a live supervisor into an uncharged output writer.
         const verified = marker.value.jobId === jobId;
+        const retired = await readPrivateJson<RetiredManagedMarker>(join(this.vsagentDir, 'jobs', jobId, 'supervisor-retired.json'), OWNER_MARKER_MAX_BYTES, retiredManagedMarker);
+        const retiredOwner = retired.kind === 'value' && retired.value.jobId === jobId && retired.value.nonce === marker.value.nonce;
+        if (retiredOwner && await this.ledger.get(ownerIdFor(jobId)) === undefined) continue;
         const owner: ResourceOwner = { jobId, kind: 'managed', identity: `managed:${marker.value.nonce}`, retainedBytes: 0, durableCapBytes: 0, verified, reachable: verified };
-        if (verified) {
+        if (retiredOwner) {
+          // The supervisor durably wrote this only after cap=0 and final
+          // drain, then closed its listener. It is the explicit replay proof.
+          owner.reachable = verified;
+        } else if (verified) {
           try { Object.assign(owner, await this.managedProof(owner)); } catch { owner.reachable = false; }
         }
         if (!owner.verified || !owner.reachable) complete = false;
@@ -218,6 +259,8 @@ function proofOf(proof: { capBytes: unknown; retainedBytes: unknown }, cap: numb
 function terminal(state: string): boolean { return state === 'exited' || state === 'failed' || state === 'stopped' || state === 'lost'; }
 function validTime(value: unknown): value is string { return typeof value === 'string' && Number.isFinite(Date.parse(value)); }
 function managedMarker(value: unknown): value is ManagedMarker { const item = value as ManagedMarker; return !!item && item.version === 2 && typeof item.jobId === 'string' && JOB_ID.test(item.jobId) && typeof item.nonce === 'string' && /^[A-Za-z0-9_-]{40,}$/.test(item.nonce); }
+function retiredManagedMarker(value: unknown): value is RetiredManagedMarker { const item = value as RetiredManagedMarker; return !!item && item.version === 1 && typeof item.jobId === 'string' && JOB_ID.test(item.jobId) && typeof item.nonce === 'string' && /^[A-Za-z0-9_-]{40,}$/.test(item.nonce) && validTime(item.retiredAt); }
+function sameGrant(left: OutputGrant, right: OutputGrant): boolean { return left.ownerId === right.ownerId && left.identity === right.identity && left.bytes === right.bytes && left.token === right.token && left.generation === right.generation; }
 function observedSource(value: unknown): value is ObservedSource { const item = value as ObservedSource; const owner = item?.owner; const log = item?.log; return !!item && item.version === 1 && (owner === undefined || (typeof owner.identity === 'string' && /^observed:[A-Za-z0-9_-]{40,}$/.test(owner.identity) && Number.isInteger(owner.pid) && owner.pid > 0 && typeof owner.procStart === 'string' && owner.procStart.length > 0)) && (log === undefined || (typeof log.path === 'string' && Array.isArray(log.roots) && log.roots.every((root) => typeof root === 'string') && Number.isSafeInteger(log.dev) && Number.isSafeInteger(log.ino) && Number.isSafeInteger(log.offset) && log.offset >= 0)); }
 async function regularFile(path: string): Promise<boolean> { try { const stat = await lstat(path); return stat.isFile() && !stat.isSymbolicLink(); } catch { return false; } }
 async function syncDirectory(path: string): Promise<void> { const directory = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); try { await directory.sync(); } finally { await directory.close().catch(() => undefined); } }

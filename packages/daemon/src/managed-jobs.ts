@@ -59,11 +59,18 @@ export class ManagedJobs {
   private readonly writes = new Map<string, Promise<void>>();
   private readonly epochs = new Map<string, number>();
   private readonly spawnTasks = new Set<Promise<DetachedJob>>();
+  /** Retirement owns terminal output cleanup after this fence is raised. */
+  private readonly retiring = new Set<string>();
 
   constructor(readonly vsagentDir: string, readonly registry: JobRegistry, private readonly hooks: ManagedJobHooks) {
     if (!hooks.supervisorScript) throw new ManagedJobError('A supervisor script is required.', 'Invalid');
   }
   setResources(resources: JobResourceService | undefined): void { if (resources === undefined) delete this.hooks.resources; else this.hooks.resources = resources; }
+  async quiesceJob(jobId: string): Promise<void> {
+    this.retiring.add(jobId);
+    await this.pollCompletion;
+    await this.writes.get(jobId);
+  }
 
   /** Reconnect all supervisor-owned records and begin bounded status polling. */
   async start(): Promise<void> {
@@ -138,10 +145,10 @@ export class ManagedJobs {
     this.polling = true;
     let done!: () => void; this.pollCompletion = new Promise<void>((resolve) => { done = resolve; });
     try {
-      for (const job of this.registry.list().jobs) if (job.ownership === 'managed' && !terminal(job.state) && !this.live.has(job.jobId) && await regularFile(join(this.vsagentDir, 'jobs', job.jobId, 'supervisor-owner.json'))) {
+      for (const job of this.registry.list().jobs) if (job.ownership === 'managed' && !this.retiring.has(job.jobId) && !terminal(job.state) && !this.live.has(job.jobId) && await regularFile(join(this.vsagentDir, 'jobs', job.jobId, 'supervisor-owner.json'))) {
         this.supervisorOwnedOutput.add(job.jobId); try { this.live.set(job.jobId, { connection: await (this.hooks.reconnect ?? JobSupervisorConnection.fromDescriptor)(join(this.vsagentDir, 'jobs', job.jobId, 'supervisor.json')) }); } catch (error) { await this.reconcileUnavailable(job, error); }
       }
-      await Promise.all([...this.live.keys()].map((id) => this.pollOne(id)));
+      await Promise.all([...this.live.keys()].filter((id) => !this.retiring.has(id)).map((id) => this.pollOne(id)));
     }
     finally { this.polling = false; done(); this.pollCompletion = undefined; }
   }
@@ -168,6 +175,7 @@ export class ManagedJobs {
     catch (error) { if (error instanceof JobSupervisorError && error.code === 'IdentityMismatch') throw new ManagedJobError(error.message, 'IdentityMismatch'); throw new ManagedJobError('Managed job control is unavailable.', 'Unavailable'); }
   }
   private async pollOne(jobId: string): Promise<void> {
+    if (this.retiring.has(jobId)) return;
     const live = this.live.get(jobId); const job = this.registry.get(jobId); if (!live || !job) return;
     const epoch = this.epochs.get(jobId) ?? 0;
     try {

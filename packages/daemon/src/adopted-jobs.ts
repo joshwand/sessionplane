@@ -46,6 +46,7 @@ export class AdoptedJobs {
   private polling = false;
   private pollInFlight: Promise<void> | undefined;
   private readonly activities = new Set<Promise<unknown>>();
+  private readonly retiring = new Set<string>();
   private pendingAdoptions = 0;
   private disposed = false;
 
@@ -70,6 +71,8 @@ export class AdoptedJobs {
     this.timer = setInterval(() => void this.poll().catch(() => undefined), ms); this.timer.unref?.();
   }
   async dispose(): Promise<void> { this.disposed = true; if (this.timer) clearInterval(this.timer); this.timer = undefined; await Promise.allSettled([...this.activities]); }
+  /** Fences future tail capture. It never signals the user-owned process. */
+  async quiesceJob(jobId: string): Promise<void> { this.retiring.add(jobId); await this.pollInFlight; }
   adopt(request: AdoptRequest): Promise<DetachedJob> {
     this.assertOpen();
     if (this.registry.list().jobs.length + this.pendingAdoptions >= MAX_RETAINED_JOBS) return Promise.reject(new AdoptedJobError('Detached job retention limit reached.', 'LimitExceeded'));
@@ -118,7 +121,7 @@ export class AdoptedJobs {
   }
   async poll(): Promise<void> {
     if (this.disposed || this.polling) return this.pollInFlight;
-    this.polling = true; this.pollInFlight = this.track((async () => { try { for (const job of this.registry.list().jobs) if (job.ownership === 'observed' && !terminal(job.state)) await this.pollOne(job); } finally { this.polling = false; this.pollInFlight = undefined; } })());
+    this.polling = true; this.pollInFlight = this.track((async () => { try { for (const job of this.registry.list().jobs) if (job.ownership === 'observed' && !terminal(job.state) && !this.retiring.has(job.jobId)) await this.pollOne(job); } finally { this.polling = false; this.pollInFlight = undefined; } })());
     return this.pollInFlight;
   }
   private async pollOne(job: DetachedJob): Promise<void> {

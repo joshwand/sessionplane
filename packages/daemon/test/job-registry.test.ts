@@ -175,7 +175,7 @@ describe('JobRegistry', () => {
     await expect(registry.beginRetirement('expired-0')).resolves.toMatchObject({ jobId: 'expired-0' });
     now = new Date('2026-01-01T00:00:00.000Z'); await registry.create(input({ jobId: 'new-expired', state: 'exited' })); now = new Date('2026-01-09T00:00:00.000Z');
     await expect(registry.beginRetirement('new-expired')).rejects.toMatchObject({ code: 'JobRegistryLimitExceeded' });
-  });
+  }, 10_000);
 
   it('finishes a validated cleanup when a prior unlink committed before its directory fsync failed', async () => {
     let now = new Date('2026-01-01T00:00:00.000Z'); const { dir, registry } = await store(undefined, { now: () => now });

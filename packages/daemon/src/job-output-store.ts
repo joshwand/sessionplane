@@ -488,6 +488,14 @@ export class JobOutputStore {
   async maintain(now = this.options.now?.() ?? new Date()) {
     return this.serial(() => this.maintainInner(now));
   }
+  /** The registry has durably retired this job and fenced all callers. Forget
+   * local accounting without touching the quarantined owner directory. */
+  async forget(jobId: string): Promise<void> {
+    return this.serial(async () => {
+      this.ready(); validJob(jobId);
+      this.disks.delete(jobId); this.terminal.delete(jobId); this.caps.delete(jobId);
+    });
+  }
   private async maintainInner(now: Date) {
     for (const [id, terminalAt] of this.terminal) {
       const disk = await this.loadedDisk(id);

@@ -101,6 +101,7 @@ export class JobRegistry {
   private readonly recovered = new Set<string>();
   private readonly reservedIds = new Set<string>();
   private readonly retirements = new Map<string, RetirementIntent>();
+  private readonly externalRetirements = new Set<string>();
   private queue = Promise.resolve();
   private loaded = false;
   private loading = false;
@@ -118,9 +119,10 @@ export class JobRegistry {
 
   async load(): Promise<void> {
     if (this.loaded || this.loading || this.unavailable) throw new JobRegistryError('Job registry may only be loaded once.', 'JobRegistryNotLoaded');
-    this.loading = true; this.jobs.clear(); this.reservedIds.clear(); this.retirements.clear(); this.diagnosticList = [];
+    this.loading = true; this.jobs.clear(); this.reservedIds.clear(); this.retirements.clear(); this.externalRetirements.clear(); this.diagnosticList = [];
     await this.assertSafeRoot(false);
     await this.loadRetirements();
+    await this.loadExternalRetirements();
     let entries: import('node:fs').Dirent[];
     try { entries = await readdir(this.root, { withFileTypes: true, encoding: 'utf8' }); } catch (error: any) { if (error?.code === 'ENOENT') { if (this.retirements.size > 0) { this.writeBlocked = true; this.note('Revision fence is missing with a retirement journal; recovery is required.'); } this.loaded = true; this.loading = false; return; } this.loading = false; throw error; }
     const highwater = await this.loadHighwater();
@@ -160,6 +162,9 @@ export class JobRegistry {
   list(): { jobs: DetachedJob[]; snapshotRevision: string } { this.assertReady(); return { jobs: [...this.jobs.entries()].map(([id, job]) => publicJob(job, this.recovered.has(id), this.outputOverlays.get(id))), snapshotRevision: String(this.nextRevision - 1) }; }
   get(jobId: string): DetachedJob | undefined { this.assertReady(); return this.jobs.has(jobId) ? publicJob(this.jobs.get(jobId)!, this.recovered.has(jobId), this.outputOverlays.get(jobId)) : undefined; }
   retirementIntents(): readonly RetirementIntent[] { this.assertReady(); return [...this.retirements.values()].map(clone); }
+  /** Keeps an ID unavailable while a coordinator journal survives after the registry journal finishes. */
+  async reserveExternalRetirement(jobId: string): Promise<void> { return this.mutate(async () => { this.assertWritable(); validJobId(jobId); if (!this.retirements.has(jobId)) throw new JobRegistryError('Retirement intent not found.', 'JobRegistryNotFound'); await safeDirectory(this.externalRetirementDirectory()); await durableAtomicWrite(this.externalRetirementPath(jobId), JSON.stringify({ version: 1, jobId })); this.externalRetirements.add(jobId); this.reservedIds.add(jobId); }); }
+  async releaseExternalRetirement(jobId: string): Promise<void> { return this.mutate(async () => { this.assertWritable(); validJobId(jobId); try { await unlink(this.externalRetirementPath(jobId)); } catch (error: any) { if (error?.code !== 'ENOENT') throw error; } await syncDirectory(this.externalRetirementDirectory()); this.externalRetirements.delete(jobId); if (!this.retirements.has(jobId)) this.reservedIds.delete(jobId); }); }
 
   async beginRetirement(jobId: string): Promise<RetirementIntent> {
     return this.mutate(async () => {
@@ -217,7 +222,7 @@ export class JobRegistry {
       catch (error: any) { if (error?.code !== 'ENOENT') throw error; }
       // If a prior unlink committed but its directory fsync reported an error,
       // a retry must be able to finish the same validated cleanup.
-      await syncDirectory(this.retirementDirectory()); this.retirements.delete(jobId); this.reservedIds.delete(jobId);
+      await syncDirectory(this.retirementDirectory()); this.retirements.delete(jobId); if (!this.externalRetirements.has(jobId)) this.reservedIds.delete(jobId);
     });
   }
 
@@ -311,6 +316,8 @@ export class JobRegistry {
     const previous = this.jobs.get(jobId); if (!previous) throw new JobRegistryError('Detached job not found.', 'JobRegistryNotFound'); return previous;
   }
   private retirementDirectory(): string { return join(dirname(this.root), 'job-retirements'); }
+  private externalRetirementDirectory(): string { return join(dirname(this.root), 'job-external-retirements'); }
+  private externalRetirementPath(jobId: string): string { validJobId(jobId); return join(this.externalRetirementDirectory(), `${jobId}.json`); }
   private retirementPath(jobId: string): string { validJobId(jobId); return join(this.retirementDirectory(), `${jobId}.json`); }
   private quarantinePath(intent: RetirementIntent): string { return join(dirname(this.root), 'job-quarantine', intent.quarantineName); }
   private async assertSafeRetirementDirectories(): Promise<void> {
@@ -350,6 +357,15 @@ export class JobRegistry {
         if (this.retirements.size > MAX_RETAINED_JOBS) throw new Error('journal capacity');
       }
     } catch { this.unavailable = true; throw new JobRegistryError('Retirement journal is unavailable or corrupt.', 'JobRegistryInvalid'); }
+  }
+  private async loadExternalRetirements(): Promise<void> {
+    const service = join(dirname(this.root), 'job-retirement-service'); const present = new Set<string>();
+    try { const dir = await opendir(service); try { let count = 0; for await (const entry of dir) { if (++count > MAX_RETAINED_JOBS + 32) throw new Error(); if (entry.isFile() && !entry.isSymbolicLink() && /^([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.json$/.test(entry.name)) present.add(entry.name.slice(0, -5)); } } finally { await dir.close().catch(() => undefined); } } catch (error: any) { if (error?.code !== 'ENOENT') { this.unavailable = true; throw new JobRegistryError('External retirement journal is unavailable.', 'JobRegistryInvalid'); } }
+    const directory = this.externalRetirementDirectory(); let entries: import('node:fs').Dirent[];
+    try { entries = await readdir(directory, { withFileTypes: true, encoding: 'utf8' }); } catch (error: any) { if (error?.code === 'ENOENT') { for (const id of present) { this.externalRetirements.add(id); this.reservedIds.add(id); } return; } throw error; }
+    if (entries.length > MAX_RETAINED_JOBS) throw new JobRegistryError('External retirement reservation exceeds its bound.', 'JobRegistryInvalid');
+    for (const entry of entries) { if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.endsWith('.json')) throw new JobRegistryError('External retirement reservation is unsafe.', 'JobRegistryInvalid'); const id = entry.name.slice(0, -5); validJobId(id); const value = JSON.parse(await readFile(join(directory, entry.name), 'utf8')) as { version?: unknown; jobId?: unknown }; if (value.version !== 1 || value.jobId !== id) throw new JobRegistryError('External retirement reservation is invalid.', 'JobRegistryInvalid'); if (present.has(id)) { this.externalRetirements.add(id); this.reservedIds.add(id); } else { await unlink(join(directory, entry.name)); } }
+    for (const id of present) { this.externalRetirements.add(id); this.reservedIds.add(id); }
   }
   private async readRetirement(path: string): Promise<RetirementIntent | undefined> {
     try {
