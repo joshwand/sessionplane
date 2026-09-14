@@ -4,7 +4,8 @@
 
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
+import { constants, existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
+import { lstat, open, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -129,6 +130,7 @@ import { JobSampleContextBuilder, JobSampleContextError } from './job-sample-con
 import { JobResourceRuntime } from './job-resource-runtime.js';
 import { JobResourceError } from './job-resource-service.js';
 import { JobOutputBudgetError } from './job-output-budget.js';
+import { JobRetirementService } from './job-retirement-service.js';
 import { discoverClaudeTasks } from './claude-task-discovery.js';
 import { discoverCodexTasks } from './codex-task-discovery.js';
 import type { CodexRequest } from './codex-history.js';
@@ -566,6 +568,12 @@ export class DaemonServer {
   private adoptedJobs: AdoptedJobs | undefined;
   private jobResources: JobResourceRuntime | undefined;
   private terminalGrantTimer: ReturnType<typeof setInterval> | undefined;
+  private jobRetirement: JobRetirementService | undefined;
+  private retirementTimer: ReturnType<typeof setInterval> | undefined;
+  private retirementMaintenance: Promise<void> | undefined;
+  /** Fenced before owner retirement; reads, capture and delivery must drain. */
+  private readonly retiringJobs = new Set<string>();
+  private readonly jobReadActivities = new Map<string, Set<Promise<unknown>>>();
   /** Durable fence for explicit manual delivery only; it owns no scheduler. */
   private jobDeliveryReceipts: JobDeliveryReceipts | undefined;
   /** One admitted delivery/job/second, four across the daemon/second. */
@@ -981,19 +989,16 @@ export class DaemonServer {
       });
       this.adoptedJobs = adopted;
       const resources = new JobResourceRuntime(this.env.vsagentDir, registry, output, { observedDrain: (jobId) => adopted.terminalDrainState(jobId) });
-      // A retirement journal/quarantine is charged state outside jobs/. Until
-      // its coordinator completes, it cannot be mistaken for a fresh ledger.
+      let admissionReady = false;
       try {
-        if (registry.retirementIntents().length || this.hasPendingExternalRetirementState()) throw new JobResourceError('Output retirement recovery is pending.', 'Unavailable');
-        await resources.initialize(); manager.setResources(resources.service); adopted.setResources(resources.service); this.jobResources = resources;
-        void resources.maintainTerminalGrants().catch(() => undefined);
-        this.terminalGrantTimer = setInterval(() => void resources.maintainTerminalGrants().catch(() => undefined), 30_000); this.terminalGrantTimer.unref?.();
+        // Reconcile the complete owner/ledger inventory before any capture
+        // loop starts. This also makes an old retirement journal recoverable
+        // instead of permanently closing admission after a restart.
+        await resources.initialize(); this.jobResources = resources;
       } catch (error) {
         // Lifecycle/read/control remains useful; only new writers are closed.
         console.error(`job output admission unavailable: ${error instanceof Error ? error.name : 'unknown error'}`);
       }
-      await manager.start();
-      if (this.jobResources !== undefined) await adopted.start();
       const receipts = new JobDeliveryReceipts(this.env.vsagentDir, {
         projection: (jobId, sessionId) => this.jobOutputProjection(jobId, sessionId),
         acknowledge: async (request) => { await this.ackJobOutput(request); },
@@ -1019,6 +1024,36 @@ export class DaemonServer {
       // returned and therefore cannot be resent during startup.
       for (const receipt of await receipts.recoverable()) await receipts.reconcile(receipt.jobId, receipt.sessionId).catch(() => undefined);
       this.jobDeliveryReceipts = receipts;
+      if (this.jobResources !== undefined) {
+        const retirement = new JobRetirementService(this.env.vsagentDir, registry, {
+          resource: async (jobId) => this.jobResources ? await this.jobResources.retirementResource(jobId) : undefined,
+          currentGrant: async (ownerId) => this.jobResources ? await this.jobResources.ledger.get(ownerId) : undefined,
+          quiesce: (jobId) => this.quiesceRetiringJob(jobId),
+          retireOwner: (jobId, resource) => this.jobResources?.retireOwner(jobId, resource) ?? Promise.reject(new Error('job resources are unavailable')),
+          invalidate: (jobId) => this.invalidateRetiredJob(jobId),
+          retireReceipts: (jobId) => receipts.retireJob(jobId),
+          deleteQuarantine: (path) => this.deleteRetirementQuarantine(path),
+          release: (resource) => this.jobResources?.ledger.release({ grant: resource.grant, proof: { kind: 'retired' } }) ?? Promise.reject(new Error('job resources are unavailable')),
+        });
+        this.jobRetirement = retirement;
+        // Complete bounded durable replay before exposing capture admission.
+        await this.runRetirementMaintenance();
+        this.terminalGrantTimer = setInterval(() => void resources.maintainTerminalGrants().catch(() => undefined), 30_000); this.terminalGrantTimer.unref?.();
+        this.retirementTimer = setInterval(() => void this.runRetirementMaintenance().catch(() => undefined), 30_000); this.retirementTimer.unref?.();
+        // runOne() records deferred proof failures rather than throwing. Do
+        // not mistake that for successful replay and hand out new grants.
+        if (!registry.retirementIntents().length && !this.hasPendingExternalRetirementState()) {
+          manager.setResources(resources.service); adopted.setResources(resources.service);
+          admissionReady = true;
+        }
+      }
+      if (this.jobResources !== undefined) {
+        await manager.start();
+        if (admissionReady) await adopted.start();
+      } else {
+        await manager.start();
+      }
+      return;
     } catch (error) {
       await this.adoptedJobs?.dispose();
       this.adoptedJobs = undefined;
@@ -1027,7 +1062,8 @@ export class DaemonServer {
       this.jobRegistry = undefined;
       this.jobOutput = undefined;
       this.jobDeliveryReceipts = undefined;
-      if (this.terminalGrantTimer) clearInterval(this.terminalGrantTimer); this.terminalGrantTimer = undefined; this.jobResources = undefined;
+      if (this.terminalGrantTimer) clearInterval(this.terminalGrantTimer); this.terminalGrantTimer = undefined;
+      if (this.retirementTimer) clearInterval(this.retirementTimer); this.retirementTimer = undefined; this.jobRetirement = undefined; this.jobResources = undefined;
       this.supervisorOwnedOutput = new Set();
       // Do not expose a capability or turn an unavailable store into an empty
       // list.  The generic daemon diagnostic intentionally excludes paths,
@@ -1051,6 +1087,55 @@ export class DaemonServer {
       catch (error: any) { if (error?.code !== 'ENOENT') return true; }
     }
     return false;
+  }
+
+  /** Replays at most the retained-job bound per tick. A failed proof remains
+   * durable and charged; it never opens admission by being skipped. */
+  private runRetirementMaintenance(): Promise<void> {
+    if (this.retirementMaintenance) return this.retirementMaintenance;
+    this.retirementMaintenance = (async () => {
+      const retirement = this.jobRetirement;
+      if (!retirement) return;
+      for (let count = 0; count < 33; count++) if (!await retirement.runOne()) break;
+      await this.jobResources?.maintainTerminalGrants();
+    })().finally(() => { this.retirementMaintenance = undefined; });
+    return this.retirementMaintenance;
+  }
+
+  private async quiesceRetiringJob(jobId: string): Promise<void> {
+    this.retiringJobs.add(jobId);
+    await this.jobDeliveryReceipts?.quiesceJob(jobId);
+    await this.adoptedJobs?.quiesceJob(jobId);
+    await Promise.allSettled([...(this.jobReadActivities.get(jobId) ?? [])]);
+  }
+
+  private async invalidateRetiredJob(jobId: string): Promise<void> {
+    this.pendingJobUpdates.delete(jobId); this.pendingJobOutput.delete(jobId);
+    this.managedOutputEnds.delete(jobId); this.supervisorOwnedOutput.delete(jobId);
+    const registry = this.jobRegistry; if (!registry) throw new Error('job registry is unavailable');
+    const revision = registry.list().snapshotRevision;
+    for (const connection of this.connections) this.notify(connection, 'job.removed', { jobId, revision });
+  }
+
+  private async deleteRetirementQuarantine(path: string): Promise<void> {
+    const root = join(this.env.vsagentDir, 'job-quarantine'); const resolved = resolve(path);
+    if (!resolved.startsWith(`${root}${sep}`)) throw new Error('unsafe retirement quarantine path');
+    const parent = await lstat(root); const target = await lstat(resolved);
+    if (!parent.isDirectory() || parent.isSymbolicLink() || !target.isDirectory() || target.isSymbolicLink()) throw new Error('unsafe retirement quarantine directory');
+    await rm(resolved, { recursive: true, force: true, maxRetries: 1 });
+    const directory = await open(root, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try { await directory.sync(); } finally { await directory.close(); }
+  }
+
+  private assertJobNotRetiring(jobId: string): void {
+    if (this.retiringJobs.has(jobId)) throw new RpcError(RpcErrorCodes.JobOutputUnavailable, 'detached job retirement is in progress');
+  }
+
+  private trackJobRead<T>(jobId: string, work: () => Promise<T>): Promise<T> {
+    this.assertJobNotRetiring(jobId);
+    const pending = Promise.resolve().then(work); const set = this.jobReadActivities.get(jobId) ?? new Set<Promise<unknown>>();
+    set.add(pending); this.jobReadActivities.set(jobId, set);
+    return pending.finally(() => { set.delete(pending); if (set.size === 0) this.jobReadActivities.delete(jobId); });
   }
 
   private async validateManagedJobProvenance(provenance: import('@vsagent/protocol').DetachedJobProvenance): Promise<boolean> {
@@ -1098,6 +1183,7 @@ export class DaemonServer {
   /** A descriptor presence reserves the disk for its verified supervisor.
    * Do not fall back to the daemon store on an unavailable/mismatched endpoint. */
   private async supervisorOutput(jobId: string): Promise<JobSupervisorConnection | undefined> {
+    this.assertJobNotRetiring(jobId);
     const descriptor = join(this.env.vsagentDir, 'jobs', jobId, 'supervisor.json');
     if (!existsSync(descriptor)) {
       if (this.supervisorOwnedOutput.has(jobId))
@@ -1113,24 +1199,32 @@ export class DaemonServer {
     }
   }
   private async jobOutputProjection(jobId: string, sessionId?: string): Promise<OutputProjection> {
-    const supervisor = await this.supervisorOutput(jobId);
-    if (supervisor) return await supervisor.projection(jobId, sessionId);
-    return this.requireDetachedJobs().output.projection(jobId, sessionId);
+    return this.trackJobRead(jobId, async () => {
+      const supervisor = await this.supervisorOutput(jobId);
+      if (supervisor) return await supervisor.projection(jobId, sessionId);
+      return this.requireDetachedJobs().output.projection(jobId, sessionId);
+    });
   }
   private async readJobOutput(request: import('./job-output-store.js').ReadOutputRequest) {
-    const supervisor = await this.supervisorOutput(request.jobId);
-    if (supervisor) return await supervisor.readOutput(request);
-    return this.requireDetachedJobs().output.readOutput(request);
+    return this.trackJobRead(request.jobId, async () => {
+      const supervisor = await this.supervisorOutput(request.jobId);
+      if (supervisor) return await supervisor.readOutput(request);
+      return this.requireDetachedJobs().output.readOutput(request);
+    });
   }
   private async readJobOutputTail(request: import('./job-output-store.js').ReadOutputRequest) {
-    const supervisor = await this.supervisorOutput(request.jobId);
-    if (supervisor) return await supervisor.readOutputTail(request);
-    return this.requireDetachedJobs().output.readOutputTail(request);
+    return this.trackJobRead(request.jobId, async () => {
+      const supervisor = await this.supervisorOutput(request.jobId);
+      if (supervisor) return await supervisor.readOutputTail(request);
+      return this.requireDetachedJobs().output.readOutputTail(request);
+    });
   }
   private async ackJobOutput(request: import('./job-output-store.js').AckAgentRequest) {
-    const supervisor = await this.supervisorOutput(request.jobId);
-    if (supervisor) return await supervisor.ackAgent(request);
-    return this.requireDetachedJobs().output.ackAgent(request);
+    return this.trackJobRead(request.jobId, async () => {
+      const supervisor = await this.supervisorOutput(request.jobId);
+      if (supervisor) return await supervisor.ackAgent(request);
+      return this.requireDetachedJobs().output.ackAgent(request);
+    });
   }
 
   private admitJobSample(jobId: string): () => void {
@@ -4288,6 +4382,10 @@ export class DaemonServer {
     receipts?.dispose();
     if (this.terminalGrantTimer) clearInterval(this.terminalGrantTimer);
     this.terminalGrantTimer = undefined;
+    if (this.retirementTimer) clearInterval(this.retirementTimer);
+    this.retirementTimer = undefined;
+    await this.retirementMaintenance;
+    this.jobRetirement = undefined;
     this.jobResources = undefined;
     await resources?.dispose();
     if (this.deltaFlushTimer !== undefined) clearTimeout(this.deltaFlushTimer);
