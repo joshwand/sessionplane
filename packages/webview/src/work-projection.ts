@@ -22,7 +22,7 @@ export type WorkProjectionEvent =
   | { type: 'jobRemoved'; jobId: string; revision: string };
 
 export interface WorkProjectionState extends WorkProjectionSnapshot {
-  /** Facts are retained while reconnecting, but no control is safe to enable. */
+  /** The transport is disconnected or has a sequence gap, so no control is safe to enable. */
   stale: boolean;
   /** A revision or transport gap means this state needs a fresh host snapshot. */
   refreshRequired: boolean;
@@ -31,6 +31,9 @@ export interface WorkProjectionState extends WorkProjectionSnapshot {
   /** Per-resource verification times prevent a failed companion refresh looking fresh. */
   taskVerifiedAt?: number;
   jobVerifiedAt?: number;
+  /** Retained facts whose resource did not return a ready snapshot. */
+  taskFactsStale: boolean;
+  jobFactsStale: boolean;
 }
 
 const taskKey = (ref: TaskRef): string => `${ref.rootSessionId}\u0000${ref.taskKey}`;
@@ -62,9 +65,6 @@ export class WorkProjection {
   /** Revisions are per entity because the daemon batches distinct entity updates. */
   private taskEntityRevisions = new Map<string, string>();
   private jobEntityRevisions = new Map<string, string>();
-  /** A deletion survives delayed updates until an authoritative snapshot supersedes it. */
-  private taskTombstones = new Map<string, string>();
-  private jobTombstones = new Map<string, string>();
   private taskTree: ProjectionAvailability = 'loading';
   private detachedJobs: ProjectionAvailability = 'loading';
   private discoveryComplete = false;
@@ -98,7 +98,6 @@ export class WorkProjection {
       this.taskRevision = snapshot.taskRevision;
       this.taskSnapshotFloor = snapshot.taskRevision;
       this.taskEntityRevisions = new Map([...this.tasks.keys()].map((key) => [key, snapshot.taskRevision ?? '']));
-      this.taskTombstones.clear();
       this.discoveryComplete = snapshot.discoveryComplete;
       this.taskVerifiedAt = now;
     }
@@ -107,17 +106,16 @@ export class WorkProjection {
       this.jobRevision = snapshot.jobRevision;
       this.jobSnapshotFloor = snapshot.jobRevision;
       this.jobEntityRevisions = new Map([...this.jobs.keys()].map((key) => [key, snapshot.jobRevision ?? '']));
-      this.jobTombstones.clear();
       this.jobVerifiedAt = now;
     }
     this.taskTree = snapshot.taskTree;
     this.detachedJobs = snapshot.detachedJobs;
     if (tasksReady || jobsReady) this.lastVerifiedAt = now;
-    // A partial refresh leaves the reconnect/sequence fence in place. Its
-    // failing resource keeps its old facts and explicit availability instead
-    // of being silently turned into an empty, current result.
-    const complete = tasksReady && jobsReady;
-    if (complete) { this.stale = false; this.refreshRequired = false; }
+    // A response proves the transport is current even when one independent
+    // resource failed or is unsupported. That resource keeps its old facts
+    // and explicit availability rather than becoming an empty result.
+    this.stale = false;
+    this.refreshRequired = false;
     this.refreshing = false;
     const pending = this.pending.splice(0);
     for (const event of pending) this.apply(event);
@@ -130,19 +128,21 @@ export class WorkProjection {
   }
 
   private applyTask(event: Extract<WorkProjectionEvent, { type: 'taskUpdated' | 'taskRemoved' }>): void {
+    if (this.taskTree !== 'ready') return;
     const key = event.type === 'taskUpdated' ? taskKey(event.node.ref) : taskKey(event.ref);
-    if (!newer(event.revision, this.taskSnapshotFloor) || !newer(event.revision, this.taskEntityRevisions.get(key)) || !newer(event.revision, this.taskTombstones.get(key))) return;
+    if (!newer(event.revision, this.taskSnapshotFloor) || !newer(event.revision, this.taskEntityRevisions.get(key))) return;
     if (event.type === 'taskUpdated') this.tasks.set(key, event.node);
-    else { this.tasks.delete(key); this.taskTombstones.set(key, event.revision); }
+    else this.tasks.delete(key);
     this.taskEntityRevisions.set(key, event.revision);
     if (newer(event.revision, this.taskRevision)) this.taskRevision = event.revision;
   }
 
   private applyJob(event: Extract<WorkProjectionEvent, { type: 'jobUpdated' | 'jobRemoved' }>): void {
+    if (this.detachedJobs !== 'ready') return;
     const key = event.type === 'jobUpdated' ? event.job.jobId : event.jobId;
-    if (!newer(event.revision, this.jobSnapshotFloor) || !newer(event.revision, this.jobEntityRevisions.get(key)) || !newer(event.revision, this.jobTombstones.get(key))) return;
+    if (!newer(event.revision, this.jobSnapshotFloor) || !newer(event.revision, this.jobEntityRevisions.get(key))) return;
     if (event.type === 'jobUpdated') this.jobs.set(key, event.job);
-    else { this.jobs.delete(key); this.jobTombstones.set(key, event.revision); }
+    else this.jobs.delete(key);
     this.jobEntityRevisions.set(key, event.revision);
     if (newer(event.revision, this.jobRevision)) this.jobRevision = event.revision;
   }
@@ -152,6 +152,8 @@ export class WorkProjection {
       tasks: [...this.tasks.values()], ...(this.taskRevision === undefined ? {} : { taskRevision: this.taskRevision }), discoveryComplete: this.discoveryComplete,
       jobs: [...this.jobs.values()], ...(this.jobRevision === undefined ? {} : { jobRevision: this.jobRevision }), taskTree: this.taskTree,
       detachedJobs: this.detachedJobs, stale: this.stale, refreshRequired: this.refreshRequired,
+      taskFactsStale: this.taskTree !== 'ready' && this.tasks.size > 0,
+      jobFactsStale: this.detachedJobs !== 'ready' && this.jobs.size > 0,
       ...(this.lastVerifiedAt === undefined ? {} : { lastVerifiedAt: this.lastVerifiedAt }),
       ...(this.taskVerifiedAt === undefined ? {} : { taskVerifiedAt: this.taskVerifiedAt }),
       ...(this.jobVerifiedAt === undefined ? {} : { jobVerifiedAt: this.jobVerifiedAt }),

@@ -72,6 +72,9 @@ describe('WorkProjection', () => {
     expect(state.taskTree).toBe('error');
     expect(state.taskVerifiedAt).toBe(first.taskVerifiedAt);
     expect(state.jobVerifiedAt).toBeGreaterThan(first.jobVerifiedAt ?? 0);
+    projection.apply({ type: 'taskUpdated', node: task('should-stay-frozen'), revision: '2' });
+    expect(projection.state().tasks.map((node) => node.ref.taskKey)).toEqual(['kept-task']);
+    expect(state).toMatchObject({ stale: false, taskFactsStale: true, jobFactsStale: false });
     expect(summary).toMatchObject({ partialTasks: true, taskControlsAvailable: false, jobControlsAvailable: true });
     vi.useRealTimers();
   });
@@ -80,10 +83,20 @@ describe('WorkProjection', () => {
     projection.disconnect();
     projection.replace({ ...snapshot(), taskTree: 'error', detachedJobs: 'unsupported' });
     const state = projection.state();
-    expect(state).toMatchObject({ stale: true, refreshRequired: false, taskTree: 'error', detachedJobs: 'unsupported' });
+    expect(state).toMatchObject({ stale: false, refreshRequired: false, taskTree: 'error', detachedJobs: 'unsupported', taskFactsStale: true, jobFactsStale: true });
     expect(state.tasks.map((node) => node.ref.taskKey)).toEqual(['kept']);
     expect(state.jobs.map((entry) => entry.jobId)).toEqual(['kept-job']);
     expect(selectWorkSummary(state)).toMatchObject({ taskControlsAvailable: false, jobControlsAvailable: false });
+  });
+  it('clears the reconnect fence when jobs refresh but tasks are unsupported', () => {
+    const projection = new WorkProjection(); projection.replace(snapshot([task('old-task')], [job('old-job')]));
+    projection.disconnect();
+    projection.replace({ ...snapshot([], [job('fresh-job')]), taskTree: 'unsupported', detachedJobs: 'ready' });
+    const state = projection.state();
+    expect(state).toMatchObject({ stale: false, taskTree: 'unsupported', detachedJobs: 'ready', taskFactsStale: true, jobFactsStale: false });
+    expect(state.tasks.map((node) => node.ref.taskKey)).toEqual(['old-task']);
+    expect(state.jobs.map((entry) => entry.jobId)).toEqual(['fresh-job']);
+    expect(selectWorkSummary(state)).toMatchObject({ taskControlsAvailable: false, jobControlsAvailable: true });
   });
   it('marks unresolved ancestry partial even after a complete page', () => {
     const projection = new WorkProjection();
