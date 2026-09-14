@@ -5,6 +5,7 @@ import type {
   ChainSummary,
   ChatItem,
   DetachedJob,
+  DetachedJobOutputChunk,
   Session,
   TaskNode,
   TaskRef,
@@ -151,6 +152,9 @@ export type HostMessage =
   | { type: 'workProjectionEvent'; event: WorkProjectionEvent }
   | { type: 'workProjectionDisconnected' }
   | { type: 'workProjectionSequenceGap' }
+  /** A bounded, read-only output view. Fetching it never advances an agent watermark. */
+  | { type: 'jobOutput'; jobId: string; chunks: DetachedJobOutputChunk[]; truncated: boolean; hasMore: boolean; end: string }
+  | { type: 'jobOutputError'; jobId: string; message: string }
   /**
    * A subagent's sidecar transcript, answering loadSubagentTranscript. Both
    * identifiers come back when they are known — a request addressed by
@@ -242,6 +246,10 @@ export type ViewMessage =
    * carries the parent session's id, so there is no session behind it to open.
    */
   | { type: 'loadSubagentTranscript'; agentId?: string; toolUseId?: string }
+  /** Resolve and open the provider's existing read-only task transcript route. */
+  | { type: 'openTaskTranscript'; ref: TaskRef }
+  /** Read a bounded job-output page without acknowledging it for any agent. */
+  | { type: 'readJobOutput'; jobId: string }
   /** Stop one delegated task, leaving the rest of the turn running. */
   | { type: 'stopTask'; taskId: string };
 

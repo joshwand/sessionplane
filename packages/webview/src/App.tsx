@@ -35,6 +35,7 @@ import { groupRows, openTodoIds } from './folds.js';
 import { findJumpRowIndex, pageBytesSpent, shouldKeepPaging } from './jump.js';
 import { StatusLine } from './StatusLine.js';
 import { WorkProjection } from './work-projection.js';
+import { BackgroundWorkDock, type BackgroundWorkDockHandle, type JobOutputView } from './BackgroundWorkDock.js';
 import {
   IDLE_STATUS_LINE,
   statusLineReduce,
@@ -104,6 +105,8 @@ export function App(): JSX.Element {
   // either surface mounting first.
   const workProjection = useRef(new WorkProjection());
   const [, redrawWorkProjection] = useState(0);
+  const backgroundWorkDockRef = useRef<BackgroundWorkDockHandle>(null);
+  const [jobOutput, setJobOutput] = useState<Record<string, JobOutputView | undefined>>({});
   const [session, setSession] = useState<Session | undefined>();
   const [items, setItems] = useState<ChatItem[]>([]);
   const [live, setLive] = useState<LiveText | undefined>();
@@ -459,6 +462,12 @@ export function App(): JSX.Element {
         case 'workProjectionSequenceGap':
           workProjection.current.sequenceGap();
           redrawWorkProjection((version) => version + 1);
+          break;
+        case 'jobOutput':
+          setJobOutput((previous) => ({ ...previous, [message.jobId]: { chunks: message.chunks, truncated: message.truncated, hasMore: message.hasMore, end: message.end } }));
+          break;
+        case 'jobOutputError':
+          setJobOutput((previous) => ({ ...previous, [message.jobId]: { ...(previous[message.jobId] ?? { chunks: [], truncated: false, hasMore: false, end: '' }), error: message.message } }));
           break;
         case 'snapshot':
           setSession(message.session);
@@ -998,6 +1007,13 @@ export function App(): JSX.Element {
       </div>
       <div className="dock" ref={dockRef}>
         <BlockingBar requests={permissions} />
+        <BackgroundWorkDock
+          ref={backgroundWorkDockRef}
+          state={workProjection.current.state()}
+          output={jobOutput}
+          onReadOutput={(jobId) => vscodeApi().postMessage({ type: 'readJobOutput', jobId })}
+          onOpenTranscript={(ref) => vscodeApi().postMessage({ type: 'openTaskTranscript', ref })}
+        />
         {settingsOpen && (
           <SettingsPanel
             applicable={session?.provider !== 'codex'}

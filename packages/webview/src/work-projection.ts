@@ -174,9 +174,49 @@ export interface WorkSummary {
   jobControlsAvailable: boolean;
 }
 
+/** Facts for the dock; presentation never re-counts or re-classifies projection data. */
+export interface BackgroundWorkSelection {
+  agents: readonly TaskNode[];
+  jobs: readonly DetachedJob[];
+  attentionJobs: readonly DetachedJob[];
+  unreadJobs: readonly DetachedJob[];
+  hasActiveWork: boolean;
+  partialAgents: boolean;
+  taskAvailability: ProjectionAvailability;
+  jobAvailability: ProjectionAvailability;
+  transportStale: boolean;
+  taskFactsStale: boolean;
+  jobFactsStale: boolean;
+}
+
 const agentTask = (node: TaskNode): boolean => node.summary.kind === 'subagent';
 const activeTask = (node: TaskNode): boolean => agentTask(node) && node.summary.state === 'running';
 const activeJob = (job: DetachedJob): boolean => ['starting', 'running', 'stopping'].includes(job.state);
+
+/** Explicit background lifetime is required; unknown lifetime remains in the task tree. */
+export function selectBackgroundWork(state: WorkProjectionState): BackgroundWorkSelection {
+  const seen = new Set<string>();
+  const agents = state.tasks.filter((node) => {
+    if (!agentTask(node) || node.lifetime !== 'background') return false;
+    const key = taskKey(node.ref);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return {
+    agents,
+    jobs: state.jobs,
+    attentionJobs: state.jobs.filter((job) => job.state === 'failed' || job.state === 'lost' || job.state === 'unknown'),
+    unreadJobs: state.jobs.filter((job) => job.output.unreadBytes > 0),
+    hasActiveWork: agents.some((node) => node.summary.state === 'running') || state.jobs.some(activeJob),
+    partialAgents: state.taskTree !== 'ready' || !state.discoveryComplete || state.tasks.some((node) => node.parentage === 'unresolved'),
+    taskAvailability: state.taskTree,
+    jobAvailability: state.detachedJobs,
+    transportStale: state.stale,
+    taskFactsStale: state.taskFactsStale,
+    jobFactsStale: state.jobFactsStale,
+  };
+}
 
 /** Counts canonical TaskRef executions once and never folds process jobs into agents. */
 export function selectWorkSummary(state: WorkProjectionState): WorkSummary {
@@ -190,12 +230,13 @@ export function selectWorkSummary(state: WorkProjectionState): WorkSummary {
     if (activeTask(node)) activeTaskCount += 1;
     if (activeTask(node) && node.lifetime === 'background') backgroundAgentCount += 1;
   }
-  const jobs = state.jobs;
+  const background = selectBackgroundWork(state);
+  const jobs = background.jobs;
   return {
     taskCount: taskIds.size, activeTaskCount, backgroundAgentCount,
     partialTasks: state.taskTree !== 'ready' || !state.discoveryComplete || state.tasks.some((node) => node.parentage === 'unresolved'),
     jobCount: jobs.length, activeJobCount: jobs.filter(activeJob).length,
-    attentionJobCount: jobs.filter((job) => job.state === 'failed' || job.state === 'lost' || job.state === 'unknown').length,
+    attentionJobCount: background.attentionJobs.length,
     stale: state.stale,
     taskControlsAvailable: !state.stale && state.taskTree === 'ready',
     jobControlsAvailable: !state.stale && state.detachedJobs === 'ready',
