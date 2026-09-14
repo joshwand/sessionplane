@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import type { DetachedJob, TaskNode, TaskRef } from '@vsagent/protocol';
+import { RpcErrorCodes, type DetachedJob, type TaskNode, type TaskRef } from '@vsagent/protocol';
 
 import { ChatPanels } from '../src/chat-panel.js';
+import { DaemonRpcError } from '../src/daemon-client.js';
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
@@ -53,12 +54,17 @@ function message(panels: ChatPanels, panel: unknown, payload: unknown): Promise<
   return (panels as any).onViewMessage('root-session', panel, payload);
 }
 
+function ready(panels: ChatPanels, tasks = true, jobs = true): void {
+  (panels as any).workProjectionGeneration.set('root-session', 1);
+  (panels as any).workProjectionResources.set('root-session', { tasks, jobs });
+}
+
 describe('background-work host commands', () => {
   it('rejects a stale dock feed before delivery, retaining unread output', async () => {
     const { panels, calls, posted, panel } = harness(() => { throw new Error('must not call daemon'); });
     await message(panels, panel, { type: 'feedJobOutput', jobId: 'build-42', targetSessionId: 'root-session', requestId: 'feed:1' });
     expect(calls).toEqual([]);
-    expect(posted).toEqual([{ type: 'backgroundWorkActionResult', key: 'feed:build-42', requestId: 'feed:1', message: 'Could not feed job: Reconnecting — status may be stale.' }]);
+    expect(posted).toEqual([{ type: 'backgroundWorkActionResult', key: 'feed:build-42', requestId: 'feed:1', message: 'Could not feed job: Reconnecting — job status may be stale.' }]);
   });
 
   it('uses the clicked process identity and refreshes only after accepted feed', async () => {
@@ -68,10 +74,101 @@ describe('background-work host commands', () => {
       if (method === 'daemon.status') return { capabilities: {} };
       throw new Error(`unexpected ${method}`);
     });
-    (panels as any).workProjectionGeneration.set('root-session', 1); (panels as any).workProjectionReady.set('root-session', true);
+    ready(panels);
     await message(panels, panel, { type: 'feedJobOutput', jobId: 'build-42', targetSessionId: 'root-session', expectedProcStart: 'start-1', requestId: 'feed:2' });
     expect(calls.slice(0, 2)).toEqual([{ method: 'jobs.get', params: { jobId: 'build-42' } }, { method: 'jobs.feedToSession', params: { jobId: 'build-42', sessionId: 'root-session' } }]);
     expect(posted).toContainEqual({ type: 'backgroundWorkActionResult', key: 'feed:build-42', requestId: 'feed:2' });
+  });
+
+  it('keeps the ready job controls usable when the task snapshot failed, while refusing task mutation', async () => {
+    const { panels, calls, posted, panel } = harness((method) => {
+      if (method === 'jobs.get') return { job: job() };
+      if (method === 'jobs.feedToSession') return { accepted: true, deliveredThrough: '250', queued: true, job: job() };
+      if (method === 'daemon.status') return { capabilities: {} };
+      throw new Error(`unexpected ${method}`);
+    });
+    ready(panels, false, true);
+
+    await message(panels, panel, { type: 'feedJobOutput', jobId: 'build-42', targetSessionId: 'root-session', requestId: 'feed:ready-job' });
+    await message(panels, panel, { type: 'stopTaskExact', ref, expectedExecutionId: 'exec-1', requestId: 'stop:failed-task' });
+
+    expect(calls.slice(0, 2)).toEqual([
+      { method: 'jobs.get', params: { jobId: 'build-42' } },
+      { method: 'jobs.feedToSession', params: { jobId: 'build-42', sessionId: 'root-session' } },
+    ]);
+    expect(calls.map(({ method }) => method)).not.toContain('tasks.get');
+    expect(posted).toContainEqual({ type: 'backgroundWorkActionResult', key: 'task-stop:root-session\u0000parent/worker', requestId: 'stop:failed-task', message: 'Could not stop task: Reconnecting — task status may be stale.' });
+  });
+
+  it('rejects absent or mismatched fresh identities before any job or task mutation', async () => {
+    const liveJob = { ...job(), process: { pid: 4, procStart: 'fresh-start', verifiedAt: 'now' } };
+    const liveTask = { ...task(), executionId: 'fresh-execution' };
+    const { panels, calls, posted, panel } = harness((method) => {
+      if (method === 'jobs.get') return { job: liveJob };
+      if (method === 'tasks.get') return { node: liveTask };
+      throw new Error(`unexpected mutation ${method}`);
+    });
+    ready(panels);
+
+    await message(panels, panel, { type: 'feedJobOutput', jobId: 'build-42', targetSessionId: 'root-session', requestId: 'feed:missing' });
+    await message(panels, panel, { type: 'sampleJobOutput', jobId: 'build-42', targetSessionId: 'root-session', expectedProcStart: 'old-start', requestId: 'sample:stale' });
+    await message(panels, panel, { type: 'stopTaskExact', ref, expectedExecutionId: undefined, requestId: 'task:missing' });
+    await message(panels, panel, { type: 'stopTaskExact', ref, expectedExecutionId: 'old-execution', requestId: 'task:stale' });
+
+    expect(calls.map(({ method }) => method)).toEqual(['jobs.get', 'jobs.get', 'tasks.get', 'tasks.get']);
+    expect(posted.filter((entry: any) => entry.type === 'backgroundWorkActionResult').every((entry: any) => entry.message !== undefined)).toBe(true);
+  });
+
+  it('rejects an observed job stop without mutating the process', async () => {
+    const observed = { ...job(), ownership: 'observed' as const, process: { pid: 4, procStart: 'start-1', verifiedAt: 'now' } };
+    const { panels, calls, posted, panel } = harness((method) => method === 'jobs.get' ? { job: observed } : (() => { throw new Error(`unexpected ${method}`); })());
+    ready(panels);
+    await message(panels, panel, { type: 'stopJob', jobId: 'build-42', expectedProcStart: 'start-1', requestId: 'stop:observed' });
+    expect(calls).toEqual([{ method: 'jobs.get', params: { jobId: 'build-42' } }]);
+    expect(posted).toContainEqual({ type: 'backgroundWorkActionResult', key: 'job-stop:build-42', requestId: 'stop:observed', message: 'Could not stop job: Stop is unavailable because this process is not a verified managed job.' });
+  });
+
+  it('fences a job action when its projection changes while jobs.get is pending', async () => {
+    const gate = deferred<unknown>();
+    const { panels, calls, posted, panel } = harness((method) => method === 'jobs.get' ? gate.promise : (() => { throw new Error(`unexpected ${method}`); })());
+    ready(panels);
+    const pending = message(panels, panel, { type: 'feedJobOutput', jobId: 'build-42', targetSessionId: 'root-session', requestId: 'feed:raced' });
+    (panels as any).invalidateWorkProjection('root-session');
+    gate.resolve({ job: job() });
+    await pending;
+    expect(calls).toEqual([{ method: 'jobs.get', params: { jobId: 'build-42' } }]);
+    expect(posted).toContainEqual({ type: 'backgroundWorkActionResult', key: 'feed:build-42', requestId: 'feed:raced', message: 'Could not feed job: Reconnecting — job status may be stale.' });
+  });
+
+  it('answers a duplicate request as busy and performs only one mutation', async () => {
+    const gate = deferred<unknown>();
+    const { panels, calls, posted, panel } = harness((method) => {
+      if (method === 'jobs.get') return gate.promise;
+      if (method === 'jobs.feedToSession') return { accepted: true, deliveredThrough: '250', queued: true, job: job() };
+      if (method === 'daemon.status') return { capabilities: {} };
+      throw new Error(`unexpected ${method}`);
+    });
+    ready(panels);
+    const first = message(panels, panel, { type: 'feedJobOutput', jobId: 'build-42', targetSessionId: 'root-session', requestId: 'feed:first' });
+    await message(panels, panel, { type: 'feedJobOutput', jobId: 'build-42', targetSessionId: 'root-session', requestId: 'feed:duplicate' });
+    gate.resolve({ job: job() }); await first;
+    expect(calls.filter(({ method }) => method === 'jobs.feedToSession')).toHaveLength(1);
+    expect(posted).toContainEqual({ type: 'backgroundWorkActionResult', key: 'feed:build-42', requestId: 'feed:duplicate', message: 'Could not feed job: This action is already in progress.' });
+  });
+
+  it('refreshes a cursor conflict and gives the user a retryable refusal without an optimistic overlay', async () => {
+    const { panels, calls, posted, panel } = harness((method) => {
+      if (method === 'jobs.get') return { job: job() };
+      if (method === 'jobs.feedToSession') throw new DaemonRpcError(RpcErrorCodes.JobCursorConflict, 'watermark moved');
+      if (method === 'daemon.status') return { capabilities: {} };
+      throw new Error(`unexpected ${method}`);
+    });
+    ready(panels);
+    await message(panels, panel, { type: 'feedJobOutput', jobId: 'build-42', targetSessionId: 'root-session', requestId: 'feed:conflict' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls.map(({ method }) => method)).toContain('daemon.status');
+    expect(posted).toContainEqual({ type: 'backgroundWorkActionResult', key: 'feed:build-42', requestId: 'feed:conflict', message: 'Could not feed job: Output changed while delivering. Refreshed; retry.' });
+    expect(posted.some((entry: any) => entry.type === 'workProjectionEvent' && entry.event.type === 'jobUpdated')).toBe(false);
   });
   it('rechecks a job in the active root, tails from its latest end cursor, and never acknowledges output', async () => {
     const { panels, calls, posted, panel } = harness((method) => {
