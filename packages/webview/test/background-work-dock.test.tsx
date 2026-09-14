@@ -65,12 +65,18 @@ describe('BackgroundWorkDock', () => {
     const details = container.querySelector<HTMLDetailsElement>('.background-work-output')!;
     details.open = true; fireEvent(details, new Event('toggle'));
     expect(reads).toEqual(['only']);
-    rerender(<BackgroundWorkDock state={state([], [job('only')])} output={{ only: { chunks: [], truncated: false, hasMore: false, end: '', error: 'offline' } }} onReadOutput={(id) => reads.push(id)} onOpenTranscript={() => {}} />);
+    details.open = false; fireEvent(details, new Event('toggle'));
+    const advanced = { ...job('only'), output: { ...job('only').output, endCursor: '3' } };
+    rerender(<BackgroundWorkDock state={state([], [advanced])} output={{ only: { chunks: [], truncated: false, hasMore: false, end: '2' } }} onReadOutput={(id) => reads.push(id)} onOpenTranscript={() => {}} />);
     expect(reads).toEqual(['only']);
+    details.open = true; fireEvent(details, new Event('toggle'));
+    expect(reads).toEqual(['only', 'only']);
+    rerender(<BackgroundWorkDock state={state([], [advanced])} output={{ only: { chunks: [], truncated: false, hasMore: false, end: '', error: 'offline' } }} onReadOutput={(id) => reads.push(id)} onOpenTranscript={() => {}} />);
+    expect(reads).toEqual(['only', 'only']);
     fireEvent.click(getByText('Retry output read'));
-    expect(reads).toEqual(['only', 'only']);
+    expect(reads).toEqual(['only', 'only', 'only']);
     rerender(<BackgroundWorkDock state={{ ...state([], [job('only')]), stale: true }} output={{}} onReadOutput={(id) => reads.push(id)} onOpenTranscript={() => {}} />);
-    expect(reads).toEqual(['only', 'only']);
+    expect(reads).toEqual(['only', 'only', 'only']);
   });
 
   it('keeps a stable fallback toggle when the last focused row disappears and traverses nested agents', () => {

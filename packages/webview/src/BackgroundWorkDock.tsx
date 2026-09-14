@@ -96,10 +96,11 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
   const [retryVersion, retryOutput] = useState(0);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const focusedRow = useRef<string | undefined>();
+  const selection = useMemo(() => selectBackgroundWork(state), [state]);
   const requestedCursor = useRef(new Map<string, string>());
   const readOutputRef = useRef(onReadOutput);
+  const wasTransportStale = useRef(selection.transportStale);
   readOutputRef.current = onReadOutput;
-  const selection = useMemo(() => selectBackgroundWork(state), [state]);
   const { agents, jobs, unreadJobs, attentionJobs: attention } = selection;
   const backgroundIds = new Set(agents.map((agent) => taskKey(agent.ref)));
   const topAgents = agents.filter((agent) => agent.parent?.kind !== 'task' || !backgroundIds.has(taskKey(agent.parent.ref)));
@@ -122,6 +123,10 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
   }, [rowKeys.join('|')]);
 
   useEffect(() => {
+    if (wasTransportStale.current && !selection.transportStale) {
+      for (const job of jobs) if (output[job.jobId]?.error !== undefined) requestedCursor.current.delete(job.jobId);
+    }
+    wasTransportStale.current = selection.transportStale;
     if (!expanded || selection.transportStale || selection.jobAvailability !== 'ready') return;
     for (const job of jobs) {
       if (!openJobs.has(job.jobId) || requestedCursor.current.get(job.jobId) === job.output.endCursor) continue;
@@ -205,12 +210,17 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
                 </div>
                 <div className="background-work-meta">
                   {job.command !== undefined && <span>{job.command.display}</span>}
-                  {job.output.unreadBytes > 0 && <span className="background-work-unread">{job.output.unreadLines === undefined ? `${job.output.unreadBytes} bytes` : `${job.output.unreadLines} lines`} unread by agent</span>}
+                  {job.output.unreadBytes > 0 && <span className="background-work-unread">{job.output.unreadLines === undefined ? `${job.output.unreadBytes} byte${job.output.unreadBytes === 1 ? '' : 's'}` : `${job.output.unreadLines} line${job.output.unreadLines === 1 ? '' : 's'}`} unread by agent</span>}
                   <span>sampling: {job.sampling.mode}{job.sampling.lastSampleResult === undefined ? '' : ` (${job.sampling.lastSampleResult})`}{job.sampling.lastSampledAt === undefined ? '' : ` at ${job.sampling.lastSampledAt}`}</span>
                   <span>provenance: {job.provenance.createdBy}{job.provenance.task === undefined ? '' : ` via ${job.provenance.task.taskKey}`}</span>
                 </div>
                 <details className="background-work-output" onToggle={(event) => {
-                  if ((event.currentTarget as HTMLDetailsElement).open) setOpenJobs((previous) => previous.has(job.jobId) ? previous : new Set([...previous, job.jobId]));
+                  const open = (event.currentTarget as HTMLDetailsElement).open;
+                  setOpenJobs((previous) => {
+                    if (open) return previous.has(job.jobId) ? previous : new Set([...previous, job.jobId]);
+                    if (!previous.has(job.jobId)) return previous;
+                    const next = new Set(previous); next.delete(job.jobId); return next;
+                  });
                 }}>
                   <summary data-background-work-row={`job:${job.jobId}`}>Inspect output</summary>
                   {view === undefined ? <p>Loading bounded output…</p> : <>{view.chunks.length > 0 && <pre>{view.chunks.map((chunk) => chunk.text).join('')}</pre>}{view.error !== undefined && <p>{view.error}</p>}</>}
