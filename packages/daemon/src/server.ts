@@ -571,6 +571,7 @@ export class DaemonServer {
   private jobRetirement: JobRetirementService | undefined;
   private retirementTimer: ReturnType<typeof setInterval> | undefined;
   private retirementMaintenance: Promise<void> | undefined;
+  private jobAdmissionOpen = false;
   /** Fenced before owner retirement; reads, capture and delivery must drain. */
   private readonly retiringJobs = new Set<string>();
   private readonly jobReadActivities = new Map<string, Set<Promise<unknown>>>();
@@ -1019,11 +1020,16 @@ export class DaemonServer {
         compare: (jobId, left, right) => compareJobCursors(jobId, left, right),
         onResolved: async (receipt) => this.refreshSamplingProjection(receipt),
       });
+      // An intent binds the exact durable job record. Replaying an accepted
+      // receipt can update sampling metadata, so fence every pending
+      // retirement before receipt recovery rather than invalidating that
+      // binding behind the coordinator's back.
+      this.jobDeliveryReceipts = receipts;
+      for (const intent of registry.retirementIntents()) await this.quiesceRetiringJob(intent.jobId);
       // Recovery enumerates only bounded, validated receipt records.  It
       // reconciles accepted effects and metadata; uncertain intents are not
       // returned and therefore cannot be resent during startup.
-      for (const receipt of await receipts.recoverable()) await receipts.reconcile(receipt.jobId, receipt.sessionId).catch(() => undefined);
-      this.jobDeliveryReceipts = receipts;
+      for (const receipt of await receipts.recoverable()) if (!this.retiringJobs.has(receipt.jobId)) await receipts.reconcile(receipt.jobId, receipt.sessionId).catch(() => undefined);
       if (this.jobResources !== undefined) {
         const retirement = new JobRetirementService(this.env.vsagentDir, registry, {
           resource: async (jobId) => this.jobResources ? await this.jobResources.retirementResource(jobId) : undefined,
@@ -1039,12 +1045,12 @@ export class DaemonServer {
         // Complete bounded durable replay before exposing capture admission.
         await this.runRetirementMaintenance();
         this.terminalGrantTimer = setInterval(() => void resources.maintainTerminalGrants().catch(() => undefined), 30_000); this.terminalGrantTimer.unref?.();
-        this.retirementTimer = setInterval(() => void this.runRetirementMaintenance().catch(() => undefined), 30_000); this.retirementTimer.unref?.();
+        this.retirementTimer = setInterval(() => void this.runRetirementMaintenance().then(() => this.openJobAdmissionIfRecovered()).catch(() => undefined), 30_000); this.retirementTimer.unref?.();
         // runOne() records deferred proof failures rather than throwing. Do
         // not mistake that for successful replay and hand out new grants.
         if (!registry.retirementIntents().length && !this.hasPendingExternalRetirementState()) {
           manager.setResources(resources.service); adopted.setResources(resources.service);
-          admissionReady = true;
+          admissionReady = true; this.jobAdmissionOpen = true;
         }
       }
       if (this.jobResources !== undefined) {
@@ -1102,9 +1108,19 @@ export class DaemonServer {
     return this.retirementMaintenance;
   }
 
+  /** A deferred startup replay is conservative only until its durable state clears. */
+  private async openJobAdmissionIfRecovered(): Promise<void> {
+    if (this.jobAdmissionOpen || this.jobResources === undefined || this.hasPendingExternalRetirementState() || this.jobRegistry?.retirementIntents().length) return;
+    const manager = this.managedJobs; const adopted = this.adoptedJobs;
+    if (!manager || !adopted) return;
+    manager.setResources(this.jobResources.service); adopted.setResources(this.jobResources.service);
+    await adopted.start(); this.jobAdmissionOpen = true;
+  }
+
   private async quiesceRetiringJob(jobId: string): Promise<void> {
     this.retiringJobs.add(jobId);
     await this.jobDeliveryReceipts?.quiesceJob(jobId);
+    await this.managedJobs?.quiesceJob(jobId);
     await this.adoptedJobs?.quiesceJob(jobId);
     await Promise.allSettled([...(this.jobReadActivities.get(jobId) ?? [])]);
   }
@@ -1298,6 +1314,7 @@ export class DaemonServer {
   }
 
   private scheduleJobUpdated(jobId?: string): void {
+    if (jobId !== undefined && this.retiringJobs.has(jobId)) return;
     if (jobId !== undefined) this.pendingJobUpdates.add(jobId);
     if (this.jobUpdateFlushScheduled) return;
     this.jobUpdateFlushScheduled = true;
@@ -1305,6 +1322,7 @@ export class DaemonServer {
   }
 
   private onManagedJobOutput(jobId: string, projection: OutputProjection): void {
+    if (this.retiringJobs.has(jobId)) return;
     const previous = this.managedOutputEnds.get(jobId) ?? projection.startCursor;
     this.managedOutputEnds.set(jobId, projection.endCursor);
     if (previous !== projection.endCursor) {
@@ -1323,7 +1341,8 @@ export class DaemonServer {
     this.jobUpdateFlushScheduled = false;
     this.jobUpdateFlushTimer = undefined;
     const registry = this.jobRegistry; const outputStore = this.jobOutput;
-    const ids = new Set(this.pendingJobUpdates); const outputs = new Map(this.pendingJobOutput);
+    const ids = new Set([...this.pendingJobUpdates].filter((jobId) => !this.retiringJobs.has(jobId)));
+    const outputs = new Map([...this.pendingJobOutput].filter(([jobId]) => !this.retiringJobs.has(jobId)));
     this.pendingJobUpdates.clear(); this.pendingJobOutput.clear();
     if (registry === undefined || outputStore === undefined) return;
     try {
@@ -1368,6 +1387,7 @@ export class DaemonServer {
    */
   async appendDetachedJobOutput(jobId: string, stream: OutputStream, bytes: Uint8Array, at?: string): Promise<string> {
     try {
+      this.assertJobNotRetiring(jobId);
       const { registry, output } = this.requireDetachedJobs();
       const existing = registry.get(jobId);
       if (existing === undefined) throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
