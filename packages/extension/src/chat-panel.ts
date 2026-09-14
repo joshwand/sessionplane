@@ -172,7 +172,8 @@ export class ChatPanels {
   private readonly readyPanels = new Set<string>();
   /** Each refresh owns one async epoch; late replies must not overwrite newer facts. */
   private readonly workProjectionGeneration = new Map<string, number>();
-  private readonly workProjectionReady = new Map<string, boolean>();
+  /** A control may rely only on the resource whose current snapshot loaded. */
+  private readonly workProjectionResources = new Map<string, { tasks: boolean; jobs: boolean }>();
   private readonly dockActionKeys = new Set<string>();
   /** Jobs visible in each session-scoped list; removals have no provenance to re-filter. */
   private readonly workProjectionJobIds = new Map<string, Set<string>>();
@@ -445,7 +446,8 @@ export class ChatPanels {
       ]);
       if (!this.stillOpen(sessionId, panel) || this.workProjectionGeneration.get(sessionId) !== generation) return;
       this.workProjectionJobIds.set(sessionId, new Set(jobs.jobs.map((job) => job.jobId)));
-      this.workProjectionReady.set(sessionId, true);
+      const resources = { tasks: tasks.availability === 'ready', jobs: jobs.availability === 'ready' };
+      this.workProjectionResources.set(sessionId, resources);
       void panel.webview.postMessage({
         type: 'workProjectionSnapshot', tasks: tasks.nodes, ...(tasks.snapshotRevision === undefined ? {} : { taskRevision: tasks.snapshotRevision }),
         discoveryComplete: tasks.discoveryComplete, jobs: jobs.jobs, ...(jobs.snapshotRevision === undefined ? {} : { jobRevision: jobs.snapshotRevision }),
@@ -453,12 +455,11 @@ export class ChatPanels {
       });
     } catch (error) {
       this.log(`work projection refresh failed for ${sessionId}: ${String(error)}`);
-      if (this.stillOpen(sessionId, panel) && this.workProjectionGeneration.get(sessionId) === generation) { this.workProjectionReady.set(sessionId, false); void panel.webview.postMessage({ type: 'workProjectionDisconnected' }); }
+      if (this.stillOpen(sessionId, panel) && this.workProjectionGeneration.get(sessionId) === generation) void panel.webview.postMessage({ type: 'workProjectionDisconnected' });
     }
   }
 
   private invalidateWorkProjection(sessionId: string): number {
-    this.workProjectionReady.set(sessionId, false);
     const generation = (this.workProjectionGeneration.get(sessionId) ?? 0) + 1;
     this.workProjectionGeneration.set(sessionId, generation); return generation;
   }
@@ -959,17 +960,20 @@ export class ChatPanels {
     action: 'feed' | 'sample' | 'sampling' | 'stop', mode: 'off' | 'manual' | undefined, expectedProcStart: string | undefined, requestId: string,
   ): Promise<void> {
     const actionKey = `${sessionId}\u0000${key}`;
-    if (this.dockActionKeys.has(actionKey)) return;
+    if (this.dockActionKeys.has(actionKey)) {
+      if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'backgroundWorkActionResult', key, requestId, message: `Could not ${action} job: This action is already in progress.` });
+      return;
+    }
     this.dockActionKeys.add(actionKey);
     try {
       const generation = this.workProjectionGeneration.get(sessionId);
-      if (!this.workProjectionReady.get(sessionId)) throw new Error('Reconnecting — status may be stale.');
+      if (!this.workProjectionResourceReady(sessionId, generation, 'jobs')) throw new Error('Reconnecting — job status may be stale.');
       if (targetSessionId !== sessionId) throw new Error('This action must target the current session.');
       const { job } = await this.client.call('jobs.get', { jobId });
-      if (!this.workProjectionReady.get(sessionId) || this.workProjectionGeneration.get(sessionId) !== generation) throw new Error('Reconnecting — status may be stale.');
+      if (!this.workProjectionResourceReady(sessionId, generation, 'jobs')) throw new Error('Reconnecting — job status may be stale.');
       const belongsToRoot = job.provenance.sessionId === sessionId || job.sampling.targetSessionId === sessionId;
       if (!belongsToRoot) throw new Error('This job is no longer available in this session.');
-      if (expectedProcStart !== undefined && job.process?.procStart !== expectedProcStart) throw new Error('This job process has changed; refresh before retrying.');
+      if (job.process?.procStart !== expectedProcStart) throw new Error('This job process has changed; refresh before retrying.');
       if (action === 'feed') {
         const result = await this.client.call('jobs.feedToSession', { jobId, sessionId });
         if (!result.accepted) throw new Error('The job output was not accepted for delivery.');
@@ -990,7 +994,9 @@ export class ChatPanels {
       if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'backgroundWorkActionResult', key, requestId });
     } catch (error) {
       this.log(`dock ${action} failed for ${sessionId}/${jobId}: ${String(error)}`);
-      if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'backgroundWorkActionResult', key, requestId, message: `Could not ${action} job: ${errorMessage(error)}` });
+      const cursorConflict = error instanceof DaemonRpcError && error.code === RpcErrorCodes.JobCursorConflict;
+      if (cursorConflict) this.refreshWorkProjection(sessionId, panel);
+      if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'backgroundWorkActionResult', key, requestId, message: cursorConflict ? `Could not ${action} job: Output changed while delivering. Refreshed; retry.` : `Could not ${action} job: ${errorMessage(error)}` });
     } finally {
       this.dockActionKeys.delete(actionKey);
     }
@@ -999,15 +1005,18 @@ export class ChatPanels {
   private async runDockTaskStop(sessionId: string, panel: vscode.WebviewPanel, ref: TaskRef, expectedExecutionId: string, requestId: string): Promise<void> {
     const key = `task-stop:${ref.rootSessionId}\u0000${ref.taskKey}`;
     const actionKey = `${sessionId}\u0000${key}`;
-    if (this.dockActionKeys.has(actionKey)) return;
+    if (this.dockActionKeys.has(actionKey)) {
+      if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'backgroundWorkActionResult', key, requestId, message: 'Could not stop task: This action is already in progress.' });
+      return;
+    }
     this.dockActionKeys.add(actionKey);
     try {
       const generation = this.workProjectionGeneration.get(sessionId);
-      if (!this.workProjectionReady.get(sessionId)) throw new Error('Reconnecting — status may be stale.');
+      if (!this.workProjectionResourceReady(sessionId, generation, 'tasks')) throw new Error('Reconnecting — task status may be stale.');
       if (ref.rootSessionId !== sessionId) throw new Error('This task is no longer available in this session.');
       const { node } = await this.client.call('tasks.get', { ref });
-      if (!this.workProjectionReady.get(sessionId) || this.workProjectionGeneration.get(sessionId) !== generation) throw new Error('Reconnecting — status may be stale.');
-      if (!node.control.canStop || node.control.stopScope !== 'task' || node.executionId !== expectedExecutionId) throw new Error('Stop is unavailable because the provider cannot verify this task’s exact scope.');
+      if (!this.workProjectionResourceReady(sessionId, generation, 'tasks')) throw new Error('Reconnecting — task status may be stale.');
+      if (expectedExecutionId === undefined || node.ref.rootSessionId !== ref.rootSessionId || node.ref.taskKey !== ref.taskKey || !node.control.canStop || node.control.stopScope !== 'task' || node.executionId === undefined || node.executionId !== expectedExecutionId) throw new Error('Stop is unavailable because the provider cannot verify this task’s exact scope.');
       const result = await this.client.call('tasks.stop', { ref, expectedExecutionId });
       if (!result.accepted) throw new Error('The stop request was not accepted.');
       this.refreshWorkProjection(sessionId, panel);
@@ -1018,6 +1027,11 @@ export class ChatPanels {
     } finally {
       this.dockActionKeys.delete(actionKey);
     }
+  }
+
+  /** The generation fence makes old resource facts unusable after any refresh starts. */
+  private workProjectionResourceReady(sessionId: string, generation: number | undefined, resource: 'tasks' | 'jobs'): boolean {
+    return generation !== undefined && this.workProjectionGeneration.get(sessionId) === generation && this.workProjectionResources.get(sessionId)?.[resource] === true;
   }
 
   /**
