@@ -4,7 +4,7 @@ title: Open a validated job log in a fresh terminal
 status: To Do
 assignee: []
 created_date: '2026-09-08 03:21'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-14 23:59'
 labels:
   - m3
   - detached
@@ -47,5 +47,13 @@ author: @codex
 created: 2026-09-08 04:32
 ---
 [01a07812-63a6-7af0-9697-6335a841bf8c] executor: codex; agent: /root. Reordered M3 display by dependency and hierarchy: substrate, dock/shared projection, composer summary, gated periodic sampling. IDs, status, scope and dependencies unchanged.
+---
+
+created: 2026-09-14 23:59
+---
+executor: codex
+session: 01a0a1a6-448e-77d3-ba37-70bd68eb0899
+agent: /root
+Before implementation, identified that approved file-tail design assumes a plaintext log path absent from current public API/structured bounded output store. Asked Alex via async question whether to use a fresh read-only terminal streaming jobs.readOutput or defer terminal access until file export exists. No reply yet, no terminal implementation started. Other authorized dock/composer work continues.
 ---
 <!-- COMMENTS:END -->
