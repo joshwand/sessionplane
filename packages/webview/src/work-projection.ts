@@ -3,7 +3,7 @@
 
 import type { DetachedJob, TaskNode, TaskRef } from '@vsagent/protocol';
 
-export type ProjectionAvailability = 'loading' | 'ready' | 'stale' | 'unsupported';
+export type ProjectionAvailability = 'loading' | 'ready' | 'stale' | 'unsupported' | 'error';
 
 export interface WorkProjectionSnapshot {
   tasks: readonly TaskNode[];
@@ -26,6 +26,8 @@ export interface WorkProjectionState extends WorkProjectionSnapshot {
   stale: boolean;
   /** A revision or transport gap means this state needs a fresh host snapshot. */
   refreshRequired: boolean;
+  /** Timestamp when daemon facts last replaced this projection; relative UI freezes here while stale. */
+  lastVerifiedAt?: number;
 }
 
 const taskKey = (ref: TaskRef): string => `${ref.rootSessionId}\u0000${ref.taskKey}`;
@@ -57,6 +59,7 @@ export class WorkProjection {
   private stale = false;
   private refreshRequired = false;
   private refreshing = true;
+  private lastVerifiedAt: number | undefined;
   private readonly pending: WorkProjectionEvent[] = [];
 
   beginRefresh(): void { this.refreshing = true; }
@@ -83,6 +86,7 @@ export class WorkProjection {
     this.stale = false;
     this.refreshRequired = false;
     this.refreshing = false;
+    this.lastVerifiedAt = Date.now();
     const pending = this.pending.splice(0);
     for (const event of pending) this.apply(event);
   }
@@ -105,6 +109,7 @@ export class WorkProjection {
       tasks: [...this.tasks.values()], ...(this.taskRevision === undefined ? {} : { taskRevision: this.taskRevision }), discoveryComplete: this.discoveryComplete,
       jobs: [...this.jobs.values()], ...(this.jobRevision === undefined ? {} : { jobRevision: this.jobRevision }), taskTree: this.taskTree,
       detachedJobs: this.detachedJobs, stale: this.stale, refreshRequired: this.refreshRequired,
+      ...(this.lastVerifiedAt === undefined ? {} : { lastVerifiedAt: this.lastVerifiedAt }),
     };
   }
 }
@@ -118,7 +123,8 @@ export interface WorkSummary {
   activeJobCount: number;
   attentionJobCount: number;
   stale: boolean;
-  controlsAvailable: boolean;
+  taskControlsAvailable: boolean;
+  jobControlsAvailable: boolean;
 }
 
 const agentTask = (node: TaskNode): boolean => node.summary.kind === 'subagent';
@@ -144,7 +150,8 @@ export function selectWorkSummary(state: WorkProjectionState): WorkSummary {
     jobCount: jobs.length, activeJobCount: jobs.filter(activeJob).length,
     attentionJobCount: jobs.filter((job) => job.state === 'failed' || job.state === 'lost' || job.state === 'unknown').length,
     stale: state.stale,
-    controlsAvailable: !state.stale && state.detachedJobs === 'ready',
+    taskControlsAvailable: !state.stale && state.taskTree === 'ready',
+    jobControlsAvailable: !state.stale && state.detachedJobs === 'ready',
   };
 }
 

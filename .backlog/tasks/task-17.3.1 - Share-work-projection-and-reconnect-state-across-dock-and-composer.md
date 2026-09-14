@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:21'
-updated_date: '2026-09-14 20:48'
+updated_date: '2026-09-14 20:54'
 labels:
   - m3
   - detached
@@ -46,6 +46,8 @@ Single owner for extension/webview synchronization and reusable work-summary sel
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0a1a6-448e-77d3-ba37-70bd68eb0899] Added shared typed work projection, bridge snapshots/events, connection-wide seq gap recovery, reconnect stale fencing, and focused projection tests. webview test and webview tsc pass; extension tsc is blocked in this isolated worktree by missing @types/node linkage after offline install could not complete.
+
+[01a0a1a6-448e-77d3-ba37-70bd68eb0899] Hardened host synchronization after review: session-scoped terminal jobs, job scope removals, refresh generations across reconnect/gaps, independent task/job MethodNotFound and error states, bounded TaskSnapshotExpired retry, last-verified timestamp and separate task/job control readiness. Added five focused host regressions; extension and webview focused tests plus both tsc checks pass.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

@@ -27,7 +27,7 @@ describe('WorkProjection', () => {
     expect(projection.state().refreshRequired).toBe(false);
     expect(projection.state().jobs).toHaveLength(0);
     projection.disconnect();
-    expect(selectWorkSummary(projection.state()).controlsAvailable).toBe(false);
+    expect(selectWorkSummary(projection.state()).jobControlsAvailable).toBe(false);
   });
   it('drops buffered events from a prior daemon epoch', () => {
     const projection = new WorkProjection(); projection.replace(snapshot());
@@ -46,7 +46,7 @@ describe('WorkProjection', () => {
   it('keeps unsupported and incomplete discovery distinct from empty', () => {
     const projection = new WorkProjection();
     projection.replace({ ...snapshot(), discoveryComplete: false, taskTree: 'unsupported', detachedJobs: 'unsupported' });
-    expect(selectWorkSummary(projection.state())).toMatchObject({ taskCount: 0, jobCount: 0, partialTasks: true, controlsAvailable: false });
+    expect(selectWorkSummary(projection.state())).toMatchObject({ taskCount: 0, jobCount: 0, partialTasks: true, jobControlsAvailable: false, taskControlsAvailable: false });
   });
   it('marks unresolved ancestry partial even after a complete page', () => {
     const projection = new WorkProjection();
