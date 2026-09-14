@@ -4,7 +4,7 @@
 
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -126,6 +126,9 @@ import { AdoptedJobs, AdoptedJobError, type AdoptedJobsHooks } from './adopted-j
 import { JobSessionDelivery, JobSessionDeliveryError, type PreparedJobMessage } from './job-session-delivery.js';
 import { JobDeliveryReceipts, JobDeliveryReceiptError } from './job-delivery-receipts.js';
 import { JobSampleContextBuilder, JobSampleContextError } from './job-sample-context.js';
+import { JobResourceRuntime } from './job-resource-runtime.js';
+import { JobResourceError } from './job-resource-service.js';
+import { JobOutputBudgetError } from './job-output-budget.js';
 import { discoverClaudeTasks } from './claude-task-discovery.js';
 import { discoverCodexTasks } from './codex-task-discovery.js';
 import type { CodexRequest } from './codex-history.js';
@@ -561,6 +564,8 @@ export class DaemonServer {
   private jobOutput: JobOutputStore | undefined;
   private managedJobs: ManagedJobs | undefined;
   private adoptedJobs: AdoptedJobs | undefined;
+  private jobResources: JobResourceRuntime | undefined;
+  private terminalGrantTimer: ReturnType<typeof setInterval> | undefined;
   /** Durable fence for explicit manual delivery only; it owns no scheduler. */
   private jobDeliveryReceipts: JobDeliveryReceipts | undefined;
   /** One admitted delivery/job/second, four across the daemon/second. */
@@ -962,7 +967,6 @@ export class DaemonServer {
       // The manager discovers durable supervisor-owner markers before the
       // daemon store opens anything.  It is the exact exclusion set, so a
       // recovered supervisor remains the sole output writer.
-      await manager.start();
       const output = new JobOutputStore(this.env.vsagentDir, { excludeJobIds: manager.supervisorOwnedOutput });
       await output.load();
       this.supervisorOwnedOutput = manager.supervisorOwnedOutput;
@@ -976,7 +980,20 @@ export class DaemonServer {
         onOutput: (jobId, projection) => this.onManagedJobOutput(jobId, projection),
       });
       this.adoptedJobs = adopted;
-      await adopted.start();
+      const resources = new JobResourceRuntime(this.env.vsagentDir, registry, output, { observedDrain: (jobId) => adopted.terminalDrainState(jobId) });
+      // A retirement journal/quarantine is charged state outside jobs/. Until
+      // its coordinator completes, it cannot be mistaken for a fresh ledger.
+      try {
+        if (registry.retirementIntents().length || this.hasPendingExternalRetirementState()) throw new JobResourceError('Output retirement recovery is pending.', 'Unavailable');
+        await resources.initialize(); manager.setResources(resources.service); adopted.setResources(resources.service); this.jobResources = resources;
+        void resources.maintainTerminalGrants().catch(() => undefined);
+        this.terminalGrantTimer = setInterval(() => void resources.maintainTerminalGrants().catch(() => undefined), 30_000); this.terminalGrantTimer.unref?.();
+      } catch (error) {
+        // Lifecycle/read/control remains useful; only new writers are closed.
+        console.error(`job output admission unavailable: ${error instanceof Error ? error.name : 'unknown error'}`);
+      }
+      await manager.start();
+      if (this.jobResources !== undefined) await adopted.start();
       const receipts = new JobDeliveryReceipts(this.env.vsagentDir, {
         projection: (jobId, sessionId) => this.jobOutputProjection(jobId, sessionId),
         acknowledge: async (request) => { await this.ackJobOutput(request); },
@@ -1010,6 +1027,7 @@ export class DaemonServer {
       this.jobRegistry = undefined;
       this.jobOutput = undefined;
       this.jobDeliveryReceipts = undefined;
+      if (this.terminalGrantTimer) clearInterval(this.terminalGrantTimer); this.terminalGrantTimer = undefined; this.jobResources = undefined;
       this.supervisorOwnedOutput = new Set();
       // Do not expose a capability or turn an unavailable store into an empty
       // list.  The generic daemon diagnostic intentionally excludes paths,
@@ -1023,6 +1041,16 @@ export class DaemonServer {
     if (this.jobRegistry === undefined || this.jobOutput === undefined || this.managedJobs === undefined)
       throw new RpcError(RpcErrorCodes.MethodNotFound, 'detached jobs are unavailable');
     return { registry: this.jobRegistry, output: this.jobOutput };
+  }
+  /** Empty, safe coordinator directories are harmless; every other durable
+   * shape remains charged until the expiry coordinator can prove cleanup. */
+  private hasPendingExternalRetirementState(): boolean {
+    for (const name of ['job-retirement-service', 'job-quarantine']) {
+      const path = join(this.env.vsagentDir, name);
+      try { const stat = lstatSync(path); if (!stat.isDirectory() || stat.isSymbolicLink() || readdirSync(path).length !== 0) return true; }
+      catch (error: any) { if (error?.code !== 'ENOENT') return true; }
+    }
+    return false;
   }
 
   private async validateManagedJobProvenance(provenance: import('@vsagent/protocol').DetachedJobProvenance): Promise<boolean> {
@@ -1261,6 +1289,10 @@ export class DaemonServer {
   }
 
   private mapJobStoreError(error: unknown): never {
+    if (error instanceof JobResourceError || error instanceof JobOutputBudgetError) {
+      if (error.code === 'CapacityExceeded') throw new RpcError(RpcErrorCodes.JobLimitExceeded, error.message);
+      throw new RpcError(RpcErrorCodes.JobOutputUnavailable, error.message);
+    }
     if (error instanceof JobRegistryError) {
       if (error.code === 'JobRegistryNotFound') throw new RpcError(RpcErrorCodes.JobNotFound, 'detached job not found');
       if (error.code === 'JobRegistryLimitExceeded') throw new RpcError(RpcErrorCodes.JobLimitExceeded, error.message);
@@ -4248,11 +4280,16 @@ export class DaemonServer {
     const managedJobs = this.managedJobs;
     const adoptedJobs = this.adoptedJobs;
     const receipts = this.jobDeliveryReceipts;
+    const resources = this.jobResources;
     this.taskService = undefined;
     this.managedJobs = undefined;
     this.adoptedJobs = undefined;
     this.jobDeliveryReceipts = undefined;
     receipts?.dispose();
+    if (this.terminalGrantTimer) clearInterval(this.terminalGrantTimer);
+    this.terminalGrantTimer = undefined;
+    this.jobResources = undefined;
+    await resources?.dispose();
     if (this.deltaFlushTimer !== undefined) clearTimeout(this.deltaFlushTimer);
     if (this.jobUpdateFlushTimer !== undefined) clearTimeout(this.jobUpdateFlushTimer);
     this.jobUpdateFlushTimer = undefined;
