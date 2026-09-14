@@ -66,7 +66,7 @@ export interface SettingsOverrides {
 }
 
 /** Typed facts shared by the future dock and composer; neither fetches its own copy. */
-export type WorkProjectionAvailability = 'loading' | 'ready' | 'stale' | 'unsupported';
+export type WorkProjectionAvailability = 'loading' | 'ready' | 'stale' | 'unsupported' | 'error';
 export type WorkProjectionEvent =
   | { type: 'taskUpdated'; node: TaskNode; revision: string }
   | { type: 'taskRemoved'; ref: TaskRef; revision: string }
