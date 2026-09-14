@@ -90,4 +90,45 @@ describe('BackgroundWorkDock', () => {
     expect(getByRole('button', { name: /detached work/i })).toBe(document.activeElement);
     expect(getByText('No background work is currently visible.')).toBeTruthy();
   });
+
+  it('guards same-tick actions, matches completions to the request, and keeps unread facts projection-owned', () => {
+    const feeds: string[] = []; const samples: string[] = []; const modes: string[] = [];
+    const current = job('guarded');
+    const { getByRole, rerender } = render(<BackgroundWorkDock state={state([], [current])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}}
+      onFeedJob={(_, request) => feeds.push(request)} onSampleJob={(_, request) => samples.push(request)} onSetSampling={(_, mode, request) => modes.push(`${mode}/${request}`)} />);
+    fireEvent.click(getByRole('button', { name: /detached work/i }));
+    const feed = getByRole('button', { name: 'Feed to this session' });
+    fireEvent.click(feed); fireEvent.click(feed);
+    expect(feeds).toHaveLength(1);
+    expect(feed.disabled).toBe(true);
+    // An older result cannot clear this action, and visible unread stays a projection fact.
+    rerender(<BackgroundWorkDock state={state([], [current])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} actionResults={{ 'feed:guarded': 'old-request\u0000old failure' }} onFeedJob={(_, request) => feeds.push(request)} onSampleJob={(_, request) => samples.push(request)} onSetSampling={(_, mode, request) => modes.push(`${mode}/${request}`)} />);
+    expect(getByRole<HTMLButtonElement>('button', { name: 'Feed to this session' }).disabled).toBe(true);
+    expect(document.body.textContent).toMatch(/old failure/);
+    rerender(<BackgroundWorkDock state={state([], [current])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} actionResults={{ 'feed:guarded': `${feeds[0]}\u0000delivery refused` }} onFeedJob={(_, request) => feeds.push(request)} onSampleJob={(_, request) => samples.push(request)} onSetSampling={(_, mode, request) => modes.push(`${mode}/${request}`)} />);
+    expect(getByRole<HTMLButtonElement>('button', { name: 'Feed to this session' }).disabled).toBe(false);
+    expect(document.body.textContent).toMatch(/delivery refused/);
+    expect(document.body.textContent).toMatch(/1 line unread by agent/);
+    fireEvent.click(getByRole('button', { name: 'Sample' }));
+    fireEvent.click(getByRole('button', { name: 'Turn sampling off' }));
+    expect(samples).toHaveLength(1); expect(modes).toHaveLength(1);
+    expect(document.body.textContent).toMatch(/Periodic sampling is unavailable/);
+  });
+
+  it('does not invoke unavailable stale or observed controls and shows nested task failures', () => {
+    const parent = { ...task('parent'), executionId: 'parent-run', control: { canStop: true, canOpenTranscript: true, stopScope: 'task' as const } };
+    const child = task('child', 'background', { kind: 'task', ref: parent.ref });
+    const observed = { ...job('observed'), ownership: 'observed' as const, control: { canStop: false, canOpenTerminal: false } };
+    const stops: string[] = []; const { getByRole, getByText, rerender } = render(<BackgroundWorkDock state={state([parent, child], [observed])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} onStopTask={(node) => stops.push(node.ref.taskKey)} />);
+    fireEvent.click(getByRole('button', { name: /background work/i }));
+    expect(getByText(/observed processes are read-only/)).toBeTruthy();
+    expect(getByText(/provider cannot verify this task/)).toBeTruthy();
+    fireEvent.click(getByRole('button', { name: 'Stop task' }));
+    expect(stops).toEqual(['parent']);
+    rerender(<BackgroundWorkDock state={state([parent, child], [observed])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} onStopTask={(node) => stops.push(node.ref.taskKey)} actionResults={{ 'task-stop:root\u0000parent': 'dock-action-1\u0000provider refused' }} />);
+    expect(getByText(/provider refused/)).toBeTruthy();
+    rerender(<BackgroundWorkDock state={{ ...state([parent, child], [observed]), stale: true }} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} onStopTask={(node) => stops.push(node.ref.taskKey)} />);
+    expect(getByRole<HTMLButtonElement>('button', { name: 'Feed to this session' }).disabled).toBe(true);
+    expect(stops).toEqual(['parent']);
+  });
 });
