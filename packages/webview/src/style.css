@@ -1071,6 +1071,32 @@ pre.stderr { color: var(--va-error); }
 .background-work-output pre { max-height: 160px; overflow: auto; margin: 6px 0 0; padding: 6px; white-space: pre-wrap; background: var(--va-surface-inset); color: var(--va-text-strong); }
 .background-work-output p { margin: 6px 0 0; }
 
+/* A compact cross-lane status line immediately above the composer. The dock
+   owns all detail and actions; this line only exposes its shared facts. */
+.composer-work-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font: var(--va-font-mono-small);
+}
+.composer-work-chip {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--va-radius-pill);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: inherit;
+}
+.composer-work-blocking { color: var(--va-source-override-fg); background: var(--va-source-override-bg); }
+.composer-work-agents { color: var(--va-delegated-label); background: var(--va-delegated-badge-bg); }
+.composer-work-jobs { color: var(--va-text-muted); background: var(--va-surface-inset); cursor: pointer; }
+.composer-work-jobs:hover,
+.composer-work-jobs:focus-visible { color: var(--va-text-strong); background: var(--va-list-hover-bg); }
+
 /* Blocking bar: prompts anchored at the composer edge. It shrinks within the
    dock's budget, scrolling its cards, rather than squeezing the transcript out
    of the panel. */
