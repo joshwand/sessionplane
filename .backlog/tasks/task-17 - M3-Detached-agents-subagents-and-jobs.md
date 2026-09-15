@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:05'
-updated_date: '2026-09-08 03:24'
+updated_date: '2026-09-15 00:11'
 labels:
   - m3
   - detached
@@ -28,20 +28,20 @@ Deliver the approved M3 design for provider-owned recursive tasks and daemon-man
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 Alex approves sequencing and the RPC design
-- [ ] #2 Detached work survives the initiating turn as specified
-- [ ] #3 The daemon distinguishes delegated turn-scoped work from detached persistent work
-- [ ] #4 Users can inspect provenance, state, output, and lifecycle controls
+- [x] #2 Detached work survives the initiating turn as specified
+- [x] #3 The daemon distinguishes delegated turn-scoped work from detached persistent work
+- [x] #4 Users can inspect provenance, state, output, and lifecycle controls
 <!-- AC:END -->
 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Design/sequencing approval and recursive foundation TASK-17.2.1–17.2.5 are complete.
-2. Finish remaining substrate TASK-17.2.6–17.2.16, including evidence-gated nested controls and manual-first managed jobs.
-3. Finish TASK-17.3.1–17.3.4: shared client projection, detailed background dock, target-specific actions and safe terminal handoff.
-4. Finish TASK-17.1: compact composer summary and navigation reusing the shared projection; no duplicated detailed surface or state ownership.
-5. Obtain explicit visible-delivery acceptance before enabling periodic sampling in TASK-17.4.
-6. Verify each increment and finalize parents only against acceptance evidence; preserve manual-first versus gated-periodic status.
+1. Approved design and TASK-17.2 substrate are complete.
+2. TASK-17.3.1 shared projection, .2 dock inspection and .3 targeted controls are complete and merged.
+3. TASK-17.1 compact composer summary is complete and merged.
+4. Resolve TASK-17.3.4 terminal design mismatch (API-backed read-only terminal versus defer file-based access), then implement/verify its chosen scope.
+5. Obtain explicit visible-delivery and queue-semantics acceptance before enabling periodic TASK-17.4.
+6. Finalize dock and epic only once outstanding terminal/periodic scope is resolved.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -52,6 +52,8 @@ Produced the design-only M3 detached-work specification in doc-1. It covers lane
 [01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; cwd: /Users/dev/work/vsagent. Extended doc-1 for recursively nested subagent tasks: stable identity and parentage, provider-owned lifetime, descendant rollups, nested transcript/permission/stop routing, background dock links, job provenance, additive task RPC/capabilities, compatibility, tests, rollout, and review decisions. Reviewed against current TaskSummary and session task APIs; document diff passes whitespace checks. Design-only update; no product code changed or implementation approval inferred.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c] Reconciled TASK-17.1/TASK-17.3 ownership and dependencies; added explicit remaining substrate/dock children and separate approval-gated TASK-17.4. Bookkeeping only; no additional implementation completed.
+
+[01a0a1a6-448e-77d3-ba37-70bd68eb0899] Continued Task17 through shared client projection, background inspection, guarded per-item Feed/Sample/off-manual/Stop and compact composer summary. Root independently reviewed, built and tested every increment; final suites: protocol49, session-view73, transcript213, daemon934, webview853, extension361 =2483 passed,4 existing skips. Earlier backend parallel timeouts resolved under single-worker full suite without timeout changes. Completed .3.1/.2/.3 and .1; preserved ancestry and removed finished worktrees. Parent remains In Progress for .3.4 terminal preference/acceptance and separately gated .4 periodic sampling. User changes preserved; no production deployment/restart.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
