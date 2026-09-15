@@ -164,12 +164,19 @@ export class WorkProjection {
 export interface WorkSummary {
   taskCount: number;
   activeTaskCount: number;
+  directActiveTaskCount: number;
+  descendantActiveTaskCount: number;
   backgroundAgentCount: number;
+  turnBoundAgentCount: number;
+  unknownLifetimeAgentCount: number;
   partialTasks: boolean;
   jobCount: number;
   activeJobCount: number;
   attentionJobCount: number;
+  unreadJobCount: number;
   stale: boolean;
+  taskAvailability: ProjectionAvailability;
+  jobAvailability: ProjectionAvailability;
   taskControlsAvailable: boolean;
   jobControlsAvailable: boolean;
 }
@@ -221,23 +228,36 @@ export function selectBackgroundWork(state: WorkProjectionState): BackgroundWork
 /** Counts canonical TaskRef executions once and never folds process jobs into agents. */
 export function selectWorkSummary(state: WorkProjectionState): WorkSummary {
   const taskIds = new Set<string>();
-  let activeTaskCount = 0; let backgroundAgentCount = 0;
+  let activeTaskCount = 0; let directActiveTaskCount = 0; let descendantActiveTaskCount = 0; let backgroundAgentCount = 0;
+  let turnBoundAgentCount = 0; let unknownLifetimeAgentCount = 0;
   for (const node of state.tasks) {
     if (!agentTask(node)) continue;
     const id = taskKey(node.ref);
     if (taskIds.has(id)) continue;
     taskIds.add(id);
-    if (activeTask(node)) activeTaskCount += 1;
-    if (activeTask(node) && node.lifetime === 'background') backgroundAgentCount += 1;
+    if (activeTask(node)) {
+      activeTaskCount += 1;
+      // Only a verified parent edge proves a scope. An unparented or
+      // unresolved record is included in the unique active total but is not
+      // silently promoted to direct work or a descendant rollup.
+      if (node.parentage === 'verified' && node.parent?.kind === 'session') directActiveTaskCount += 1;
+      if (node.parentage === 'verified' && node.parent?.kind === 'task') descendantActiveTaskCount += 1;
+      if (node.lifetime === 'background') backgroundAgentCount += 1;
+      if (node.lifetime === 'turn-bound') turnBoundAgentCount += 1;
+      if (node.lifetime === 'unknown') unknownLifetimeAgentCount += 1;
+    }
   }
   const background = selectBackgroundWork(state);
   const jobs = background.jobs;
   return {
-    taskCount: taskIds.size, activeTaskCount, backgroundAgentCount,
+    taskCount: taskIds.size, activeTaskCount, directActiveTaskCount,
+    descendantActiveTaskCount,
+    backgroundAgentCount, turnBoundAgentCount, unknownLifetimeAgentCount,
     partialTasks: state.taskTree !== 'ready' || !state.discoveryComplete || state.tasks.some((node) => node.parentage === 'unresolved'),
     jobCount: jobs.length, activeJobCount: jobs.filter(activeJob).length,
-    attentionJobCount: background.attentionJobs.length,
+    attentionJobCount: background.attentionJobs.length, unreadJobCount: background.unreadJobs.length,
     stale: state.stale,
+    taskAvailability: state.taskTree, jobAvailability: state.detachedJobs,
     taskControlsAvailable: !state.stale && state.taskTree === 'ready',
     jobControlsAvailable: !state.stale && state.detachedJobs === 'ready',
   };

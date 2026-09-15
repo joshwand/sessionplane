@@ -36,6 +36,7 @@ import { findJumpRowIndex, pageBytesSpent, shouldKeepPaging } from './jump.js';
 import { StatusLine } from './StatusLine.js';
 import { WorkProjection } from './work-projection.js';
 import { BackgroundWorkDock, type BackgroundWorkDockHandle, type JobOutputView } from './BackgroundWorkDock.js';
+import { ComposerWorkSummary } from './ComposerWorkSummary.js';
 import {
   IDLE_STATUS_LINE,
   statusLineReduce,
@@ -1050,6 +1051,11 @@ export function App(): JSX.Element {
           // Status comes from the ref, the same value the host-message handler
           // reduces against; the render closure's copy can be a beat behind.
           onResume={() => applyQueueEvent({ type: 'resume', status: statusRef.current })}
+        />
+        <ComposerWorkSummary
+          permissionCount={permissions.length}
+          state={workProjection.current.state()}
+          onOpenBackgroundWork={() => backgroundWorkDockRef.current?.expandAndFocus()}
         />
         <Composer
           onFirstEdit={() => vscodeApi().postMessage({ type: 'keepOpen' })}

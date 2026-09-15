@@ -1,10 +1,11 @@
 ---
 id: TASK-17.1
 title: B27 Show a live composer eyebrow for active work
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-14 23:59'
+updated_date: '2026-09-15 00:06'
 labels:
   - m3
   - detached
@@ -38,6 +39,20 @@ This task owns composer presentation, prioritization, accessibility and navigati
 - [ ] #6 Focused tests cover live transitions, cross-surface consistency, stale/partial state, accessible dock navigation and unchanged composer submission behavior.
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Extend the shared work-summary selector with presentation-only verified scope and detached unread facts.
+2. Render a compact composer summary immediately above Composer and route its background chips through the dock’s existing expandAndFocus handle.
+3. Verify focused selector, dock, composer-summary and App submission regressions.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a0a1a6-448e-77d3-ba37-70bd68eb0899] /root/composer_summary: Added a shared-selector-only composer summary with verified direct/descendant scope facts, explicit partial/unknown/stale rendering, detached unread/attention tooltip, and existing dock focus navigation. Focused webview checks pass: composer-work-summary (4), work-projection (11), background-work-dock (7); direct webview tsc passes.
+<!-- SECTION:NOTES:END -->
+
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
@@ -62,5 +77,14 @@ executor: codex
 session: 01a0a1a6-448e-77d3-ba37-70bd68eb0899
 agent: /root
 Sequencing clarification: the shared projection, dock inspection/focus interface and controls are now complete. Composer presentation depends on those three delivered children, not the independent terminal handoff awaiting a design preference. This changes dependency precision only; scope remains compact summary/navigation and unchanged Send/Queue behavior.
+---
+
+author: @codex
+created: 2026-09-15 00:06
+---
+executor: codex
+session: 01a0a1a6-448e-77d3-ba37-70bd68eb0899
+agent: /root/composer_summary
+starting: Implement compact shared-projection composer summary and dock navigation in isolated codex/task-17-1 worktree.
 ---
 <!-- COMMENTS:END -->
