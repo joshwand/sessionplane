@@ -34,18 +34,29 @@ export function ComposerWorkSummary({ permissionCount, state, onOpenBackgroundWo
   const jobsKnown = summary.jobAvailability === 'ready';
   const agentCountKnown = agentsKnown && !summary.partialTasks;
   const showAgents = summary.activeTaskCount > 0 || summary.partialTasks || !agentsKnown;
-  const showJobs = summary.jobCount > 0 || !jobsKnown;
+  // A foreground-only agent has no row in the background dock. Do not offer a
+  // button that focuses nothing; partial/unavailable diagnostics do belong in
+  // that dock, as do explicit background agents.
+  const agentNavigates = summary.backgroundAgentCount > 0 || summary.partialTasks || !agentsKnown;
+  // Retained empty facts must still name a broken connection. Otherwise a
+  // stale projection reads like verified quiet work simply because its last
+  // successful job list happened to be empty.
+  const showJobs = summary.jobCount > 0 || !jobsKnown || summary.stale;
   if (permissionCount === 0 && !showAgents && !showJobs) return null;
 
   return (
     <div className="composer-work-summary" role="status" aria-label="Work summary">
       {permissionCount > 0 && <span className="composer-work-chip composer-work-blocking">Waiting on you · {permissionCount}</span>}
       {showAgents && (
-        <button type="button" className="composer-work-chip composer-work-agents" onClick={onOpenBackgroundWork} title={summary.partialTasks ? 'Agent discovery is incomplete; show the background-work dock.' : 'Show background agents and detached jobs'}>
+        agentNavigates ? <button type="button" className="composer-work-chip composer-work-agents" onClick={onOpenBackgroundWork} title={summary.partialTasks ? 'Agent discovery is incomplete; show the background-work dock.' : 'Show background agents and detached jobs'}>
           {agentCountKnown ? `Agents · ${summary.activeTaskCount} active${agentDetail(summary) === '' ? '' : ` · ${agentDetail(summary)}`}` : 'Agents · —'}
           {summary.partialTasks && ' · partial'}
           {summary.stale && ' · stale'}
-        </button>
+        </button> : <span className="composer-work-chip composer-work-agents">
+          {agentCountKnown ? `Agents · ${summary.activeTaskCount} active${agentDetail(summary) === '' ? '' : ` · ${agentDetail(summary)}`}` : 'Agents · —'}
+          {summary.partialTasks && ' · partial'}
+          {summary.stale && ' · stale'}
+        </span>
       )}
       {showJobs && (
         <button type="button" className="composer-work-chip composer-work-jobs" onClick={onOpenBackgroundWork} title={jobsKnown ? `Detached jobs survive turns: ${summary.jobCount} tracked, ${summary.attentionJobCount} need attention, ${summary.unreadJobCount} unread by agent.` : 'Detached-job status is unavailable. Show the background-work dock.'}>

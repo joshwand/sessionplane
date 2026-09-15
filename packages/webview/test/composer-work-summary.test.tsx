@@ -73,6 +73,23 @@ describe('ComposerWorkSummary', () => {
     expect(opened).toBe(1);
   });
 
+  it('does not offer dock navigation for known foreground-only agents', () => {
+    let opened = 0;
+    const foreground = task('foreground', 'turn-bound', { kind: 'session', sessionId: 'root' });
+    const { getByText, queryByRole } = render(<ComposerWorkSummary permissionCount={0} state={state({ tasks: [foreground], jobs: [] })} onOpenBackgroundWork={() => { opened += 1; }} />);
+    expect(getByText('Agents · 1 active · 1 direct · 1 turn-bound')).toBeTruthy();
+    expect(queryByRole('button', { name: /agents/i })).toBeNull();
+    expect(opened).toBe(0);
+  });
+
+  it('keeps an empty last-known detached projection visibly stale and navigable', () => {
+    let opened = 0;
+    const { getByRole } = render(<ComposerWorkSummary permissionCount={0} state={state({ tasks: [], jobs: [], stale: true })} onOpenBackgroundWork={() => { opened += 1; }} />);
+    const detached = getByRole('button', { name: /Detached · 0 jobs · survives turns · stale/i });
+    fireEvent.click(detached);
+    expect(opened).toBe(1);
+  });
+
   it('opens and focuses the existing dock from App without changing idle composer Send behavior', () => {
     const session: Session = { sessionId: 's1', project: { rootPath: '/tmp/project', name: 'project' }, title: 'Composer work', status: 'idle', liveness: 'attached', lastActivityAt: '2026-01-01T00:00:00.000Z', transcriptPath: '/tmp/s1.jsonl' };
     const { container, getByRole } = render(<App />);
