@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-15 00:06'
+updated_date: '2026-09-15 00:07'
 labels:
   - m3
   - detached
@@ -51,6 +51,8 @@ This task owns composer presentation, prioritization, accessibility and navigati
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0a1a6-448e-77d3-ba37-70bd68eb0899] /root/composer_summary: Added a shared-selector-only composer summary with verified direct/descendant scope facts, explicit partial/unknown/stale rendering, detached unread/attention tooltip, and existing dock focus navigation. Focused webview checks pass: composer-work-summary (4), work-projection (11), background-work-dock (7); direct webview tsc passes.
+
+[01a0a1a6-448e-77d3-ba37-70bd68eb0899] /root/composer_summary: Verified checkpoint committed as c381e65 (feat(webview): summarize active composer work). No Send/Queue reducer, polling, output reads, or lifecycle mutations were added; handoff to root for review/integration.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
