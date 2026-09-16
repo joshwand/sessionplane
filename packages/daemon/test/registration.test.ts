@@ -3,14 +3,14 @@
 // that owns it. Regression for the 2026-08-28 two-daemon split, where an
 // orphan's shutdown unlinked the live daemon's registration.
 
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { DaemonRegistration } from '../src/registration.js';
-import { RegistrationWatchdog, removeRegistrationIfOwned } from '../src/registration.js';
+import { acquireDaemonStartupLock, DAEMON_LOCK_DIRECTORY, RegistrationWatchdog, removeRegistrationIfOwned } from '../src/registration.js';
 
 let dir: string;
 let infoPath: string;
@@ -62,6 +62,42 @@ describe('removeRegistrationIfOwned', () => {
 
   it('tolerates a missing file', async () => {
     expect(await removeRegistrationIfOwned(infoPath, 41)).toBe(false);
+  });
+});
+
+describe('daemon startup lock', () => {
+  it('elects one owner from simultaneous acquisition attempts', async () => {
+    const [first, second] = await Promise.all([
+      acquireDaemonStartupLock(infoPath),
+      acquireDaemonStartupLock(infoPath),
+    ]);
+    const winner = first ?? second;
+    expect(winner).toBeDefined();
+    expect([first, second].filter(Boolean)).toHaveLength(1);
+    expect(await winner!.isHeld()).toBe(true);
+    expect(await winner!.release()).toBe(true);
+  });
+
+  it('lets one contender recover a stale owner while preserving the other contender as loser', async () => {
+    const lock = join(dir, DAEMON_LOCK_DIRECTORY);
+    await mkdir(lock);
+    await writeFile(join(lock, 'owner-stale.json'), JSON.stringify({ pid: 2_147_483_647, procStart: 'stale' }));
+    const contenders = await Promise.all([
+      acquireDaemonStartupLock(infoPath),
+      acquireDaemonStartupLock(infoPath),
+    ]);
+    const winner = contenders.find(Boolean);
+    expect(contenders.filter(Boolean)).toHaveLength(1);
+    expect(winner).toBeDefined();
+    expect(await winner!.isHeld()).toBe(true);
+    await winner!.release();
+  });
+
+  it('fails closed when a live pid owns a lock without a start-time stamp', async () => {
+    const lock = join(dir, DAEMON_LOCK_DIRECTORY);
+    await mkdir(lock);
+    await writeFile(join(lock, 'owner-live.json'), JSON.stringify({ pid: process.pid }));
+    expect(await acquireDaemonStartupLock(infoPath)).toBeUndefined();
   });
 });
 
@@ -146,6 +182,33 @@ describe('RegistrationWatchdog', () => {
     await h.watchdog.tick();
     await h.watchdog.tick();
     expect(h.yields).toEqual(['registration owned by daemon pid 42']);
+  });
+
+  it('waits for pending permission input before yielding', async () => {
+    const self = registration(41);
+    await writeInfo(registration(42));
+    let needsInput = true;
+    const yields: string[] = [];
+    const watchdog = new RegistrationWatchdog({
+      infoPath, registration: self, hasRunningWork: () => false,
+      hasNeedsInput: () => needsInput, onYield: (reason) => yields.push(reason),
+      isAlive: () => true, probe: () => Promise.resolve(true),
+    });
+    await watchdog.tick();
+    expect(yields).toEqual([]);
+    needsInput = false;
+    await watchdog.tick();
+    expect(yields).toEqual(['registration owned by daemon pid 42']);
+  });
+
+  it('does not rewrite a stale registration without startup ownership', async () => {
+    const self = registration(41);
+    const watchdog = new RegistrationWatchdog({
+      infoPath, registration: self, hasRunningWork: () => false,
+      canPublish: async () => false, onYield: () => {}, isAlive: () => false,
+    });
+    await watchdog.tick();
+    expect(await fileExists()).toBe(false);
   });
 
   it('reclaims rather than yields when the foreign pid is alive but not answering', async () => {
