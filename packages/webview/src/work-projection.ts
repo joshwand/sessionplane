@@ -1,7 +1,7 @@
 // Shared, UI-free work facts. The dock and composer deliberately derive from
 // this one projection so a task visible in both places is never counted twice.
 
-import type { DetachedJob, TaskNode, TaskRef } from '@vsagent/protocol';
+import type { DetachedJob, TaskNode, TaskRef, TaskSummary } from '@vsagent/protocol';
 
 export type ProjectionAvailability = 'loading' | 'ready' | 'stale' | 'unsupported' | 'error';
 
@@ -179,6 +179,8 @@ export interface WorkSummary {
   jobAvailability: ProjectionAvailability;
   taskControlsAvailable: boolean;
   jobControlsAvailable: boolean;
+  /** The recursive tree is authoritative once ready; session tasks otherwise describe this session only. */
+  agentSource: 'task-tree' | 'session' | 'none';
 }
 
 /** Facts for the dock; presentation never re-counts or re-classifies projection data. */
@@ -226,7 +228,18 @@ export function selectBackgroundWork(state: WorkProjectionState): BackgroundWork
 }
 
 /** Counts canonical TaskRef executions once and never folds process jobs into agents. */
-export function selectWorkSummary(state: WorkProjectionState): WorkSummary {
+export function selectWorkSummary(state: WorkProjectionState, sessionTasks?: readonly TaskSummary[]): WorkSummary {
+  // `Session.tasks` is the compatibility feed for one current session. It has
+  // no parentage, lifetime, or execution-control facts, so it can only fill
+  // the compact local count while recursive inspection is unavailable.
+  const fallbackTaskIds = new Set<string>();
+  let fallbackActiveTaskCount = 0;
+  const useSessionTasks = state.taskTree !== 'ready' && sessionTasks !== undefined;
+  if (useSessionTasks) for (const task of sessionTasks) {
+    if (task.kind !== 'subagent' || fallbackTaskIds.has(task.taskId)) continue;
+    fallbackTaskIds.add(task.taskId);
+    if (task.state === 'running') fallbackActiveTaskCount += 1;
+  }
   const taskIds = new Set<string>();
   let activeTaskCount = 0; let directActiveTaskCount = 0; let descendantActiveTaskCount = 0; let backgroundAgentCount = 0;
   let turnBoundAgentCount = 0; let unknownLifetimeAgentCount = 0;
@@ -250,16 +263,21 @@ export function selectWorkSummary(state: WorkProjectionState): WorkSummary {
   const background = selectBackgroundWork(state);
   const jobs = background.jobs;
   return {
-    taskCount: taskIds.size, activeTaskCount, directActiveTaskCount,
-    descendantActiveTaskCount,
-    backgroundAgentCount, turnBoundAgentCount, unknownLifetimeAgentCount,
-    partialTasks: state.taskTree !== 'ready' || !state.discoveryComplete || state.tasks.some((node) => node.parentage === 'unresolved'),
+    taskCount: useSessionTasks ? fallbackTaskIds.size : taskIds.size,
+    activeTaskCount: useSessionTasks ? fallbackActiveTaskCount : activeTaskCount,
+    directActiveTaskCount: useSessionTasks ? 0 : directActiveTaskCount,
+    descendantActiveTaskCount: useSessionTasks ? 0 : descendantActiveTaskCount,
+    backgroundAgentCount: useSessionTasks ? 0 : backgroundAgentCount,
+    turnBoundAgentCount: useSessionTasks ? 0 : turnBoundAgentCount,
+    unknownLifetimeAgentCount: useSessionTasks ? 0 : unknownLifetimeAgentCount,
+    partialTasks: useSessionTasks || state.taskTree !== 'ready' || !state.discoveryComplete || state.tasks.some((node) => node.parentage === 'unresolved'),
     jobCount: jobs.length, activeJobCount: jobs.filter(activeJob).length,
     attentionJobCount: background.attentionJobs.length, unreadJobCount: background.unreadJobs.length,
     stale: state.stale,
     taskAvailability: state.taskTree, jobAvailability: state.detachedJobs,
-    taskControlsAvailable: !state.stale && state.taskTree === 'ready',
+    taskControlsAvailable: !useSessionTasks && !state.stale && state.taskTree === 'ready',
     jobControlsAvailable: !state.stale && state.detachedJobs === 'ready',
+    agentSource: useSessionTasks && fallbackTaskIds.size > 0 ? 'session' : taskIds.size > 0 ? 'task-tree' : 'none',
   };
 }
 

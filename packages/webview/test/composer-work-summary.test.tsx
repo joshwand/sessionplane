@@ -38,6 +38,8 @@ const job = (state: DetachedJob['state'] = 'running'): DetachedJob => ({
   sampling: { mode: 'manual', sampledCursor: '0', lastSampleResult: 'ok' }, command: { executable: 'pnpm', args: ['test'], display: 'pnpm test' },
 });
 
+const sessionTask = (taskId: string, state: 'running' | 'ok' = 'running') => ({ taskId, kind: 'subagent' as const, label: taskId, state });
+
 const state = (overrides: Partial<WorkProjectionState> = {}): WorkProjectionState => ({
   tasks: [task('direct', 'turn-bound', { kind: 'session', sessionId: 'root' }), task('child', 'background', { kind: 'task', ref: { rootSessionId: 'root', taskKey: 'direct' } }), task('unknown', 'unknown')],
   jobs: [job('failed')], discoveryComplete: true, taskTree: 'ready', detachedJobs: 'ready', stale: false, refreshRequired: false,
@@ -89,6 +91,24 @@ describe('ComposerWorkSummary', () => {
     const detached = getByRole('button', { name: /Detached · 1 job/i });
     fireEvent.click(detached);
     expect(opened).toBe(1);
+  });
+
+  it('uses current session tasks for a local count until the task tree is ready', () => {
+    const session: Session = { sessionId: 's1', project: { rootPath: '/tmp/project', name: 'project' }, title: 'Fallback tasks', status: 'running', liveness: 'attached', lastActivityAt: '2026-01-01T00:00:00.000Z', transcriptPath: '/tmp/s1.jsonl', tasks: [sessionTask('local')] };
+    const { getByText, getByRole, queryByText, queryByRole } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [] });
+    dispatch({ type: 'workProjectionSnapshot', tasks: [], discoveryComplete: false, jobs: [job()], taskTree: 'unsupported', detachedJobs: 'ready' });
+    expect(getByText('Agents · 1 active in this session')).toBeTruthy();
+    expect(queryByRole('button', { name: /^Agents/ })).toBeNull();
+    expect(getByRole('button', { name: /Detached · 1 job/i })).toBeTruthy();
+
+    dispatch({ type: 'session', session: { ...session, tasks: [sessionTask('local', 'ok')] } });
+    expect(queryByText(/Agents · 1 active/)).toBeNull();
+    expect(getByRole('button', { name: /Detached · 1 job/i })).toBeTruthy();
+
+    dispatch({ type: 'session', session });
+    dispatch({ type: 'workProjectionSnapshot', tasks: [task('tree', 'background', { kind: 'session', sessionId: 's1' })], discoveryComplete: true, jobs: [job()], taskTree: 'ready', detachedJobs: 'ready' });
+    expect(getByRole('button', { name: /Agents · 1 active · 1 direct · 1 background/i })).toBeTruthy();
   });
 
   it('opens and focuses the existing dock from App without changing idle composer Send behavior', () => {

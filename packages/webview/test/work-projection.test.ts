@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { DetachedJob, TaskNode } from '@vsagent/protocol';
+import type { DetachedJob, TaskNode, TaskSummary } from '@vsagent/protocol';
 import { WorkProjection, selectComposerWorkSummary, selectWorkSummary } from '../src/work-projection.js';
 
 const task = (key: string, state: TaskNode['summary']['state'] = 'running', lifetime: TaskNode['lifetime'] = 'background'): TaskNode => ({
@@ -12,8 +12,20 @@ const job = (jobId: string, state: DetachedJob['state'] = 'running'): DetachedJo
   control: { canStop: true, canOpenTerminal: true }, output: { startCursor: '0', endCursor: '0', retainedBytes: 0, retainedLines: 0 }, sampling: { mode: 'off' },
 });
 const snapshot = (tasks: TaskNode[] = [], jobs: DetachedJob[] = []) => ({ tasks, taskRevision: '1', discoveryComplete: true, jobs, jobRevision: '1', taskTree: 'ready' as const, detachedJobs: 'ready' as const });
+const sessionTask = (taskId: string, state: TaskSummary['state'] = 'running'): TaskSummary => ({ taskId, kind: 'subagent', label: taskId, state });
 
 describe('WorkProjection', () => {
+  it('uses current session tasks only while the recursive tree is unavailable', () => {
+    const projection = new WorkProjection();
+    projection.replace(snapshot([task('tree')]));
+    projection.replace({ ...snapshot(), taskTree: 'unsupported' });
+    const fallback = selectWorkSummary(projection.state(), [sessionTask('local'), sessionTask('local')]);
+    expect(fallback).toMatchObject({ taskCount: 1, activeTaskCount: 1, agentSource: 'session', backgroundAgentCount: 0, taskControlsAvailable: false });
+
+    projection.replace(snapshot([task('tree')]));
+    const authoritative = selectWorkSummary(projection.state(), [sessionTask('local', 'ok')]);
+    expect(authoritative).toMatchObject({ taskCount: 1, activeTaskCount: 1, agentSource: 'task-tree', backgroundAgentCount: 1 });
+  });
   it('replays a race after its snapshot and ignores an old duplicate', () => {
     const projection = new WorkProjection();
     projection.apply({ type: 'taskUpdated', node: task('new'), revision: '2' });

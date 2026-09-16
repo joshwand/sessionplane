@@ -3,11 +3,14 @@
 
 import { useMemo } from 'react';
 
+import type { TaskSummary } from '@vsagent/protocol';
+
 import { selectComposerWorkSummary, type WorkProjectionState } from './work-projection.js';
 
 export interface ComposerWorkSummaryProps {
   permissionCount: number;
   state: WorkProjectionState;
+  sessionTasks?: readonly TaskSummary[];
   onOpenBackgroundWork(): void;
 }
 
@@ -28,11 +31,11 @@ function agentDetail(summary: ReturnType<typeof selectComposerWorkSummary>): str
 }
 
 /** Uses the dock's canonical counts; it never reduces task or job records itself. */
-export function ComposerWorkSummary({ permissionCount, state, onOpenBackgroundWork }: ComposerWorkSummaryProps): JSX.Element | null {
-  const summary = useMemo(() => selectComposerWorkSummary(state), [state]);
+export function ComposerWorkSummary({ permissionCount, state, sessionTasks, onOpenBackgroundWork }: ComposerWorkSummaryProps): JSX.Element | null {
+  const summary = useMemo(() => selectComposerWorkSummary(state, sessionTasks), [state, sessionTasks]);
   const agentsKnown = summary.taskAvailability === 'ready';
   const jobsKnown = summary.jobAvailability === 'ready';
-  const agentCountKnown = agentsKnown && !summary.partialTasks;
+  const agentCountKnown = (agentsKnown && !summary.partialTasks) || summary.agentSource === 'session';
   // Availability states are not work evidence. In particular, a new session
   // can report loading/unsupported for both resources before it has started
   // any agent or detached job.
@@ -49,12 +52,12 @@ export function ComposerWorkSummary({ permissionCount, state, onOpenBackgroundWo
       {permissionCount > 0 && <span className="composer-work-chip composer-work-blocking">Waiting on you · {permissionCount}</span>}
       {showAgents && (
         agentNavigates ? <button type="button" className="composer-work-chip composer-work-agents" onClick={onOpenBackgroundWork} title={summary.partialTasks ? 'Agent discovery is incomplete; show the background-work dock.' : 'Show background agents and detached jobs'}>
-          {agentCountKnown ? `Agents · ${summary.activeTaskCount} active${agentDetail(summary) === '' ? '' : ` · ${agentDetail(summary)}`}` : 'Agents · —'}
-          {summary.partialTasks && ' · partial'}
+          {agentCountKnown ? `Agents · ${summary.activeTaskCount} active${summary.agentSource === 'session' ? ' in this session' : agentDetail(summary) === '' ? '' : ` · ${agentDetail(summary)}`}` : 'Agents · —'}
+          {summary.partialTasks && summary.agentSource !== 'session' && ' · partial'}
           {summary.stale && ' · stale'}
-        </button> : <span className="composer-work-chip composer-work-agents">
-          {agentCountKnown ? `Agents · ${summary.activeTaskCount} active${agentDetail(summary) === '' ? '' : ` · ${agentDetail(summary)}`}` : 'Agents · —'}
-          {summary.partialTasks && ' · partial'}
+        </button> : <span className="composer-work-chip composer-work-agents" title={summary.agentSource === 'session' ? 'Current-session agent count; background and descendant details are unavailable.' : undefined}>
+          {agentCountKnown ? `Agents · ${summary.activeTaskCount} active${summary.agentSource === 'session' ? ' in this session' : agentDetail(summary) === '' ? '' : ` · ${agentDetail(summary)}`}` : 'Agents · —'}
+          {summary.partialTasks && summary.agentSource !== 'session' && ' · partial'}
           {summary.stale && ' · stale'}
         </span>
       )}

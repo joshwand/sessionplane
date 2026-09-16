@@ -1055,6 +1055,7 @@ export function App(): JSX.Element {
         <ComposerWorkSummary
           permissionCount={permissions.length}
           state={workProjection.current.state()}
+          {...(session?.tasks === undefined ? {} : { sessionTasks: session.tasks })}
           onOpenBackgroundWork={() => backgroundWorkDockRef.current?.expandAndFocus()}
         />
         <Composer
