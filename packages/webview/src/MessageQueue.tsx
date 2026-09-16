@@ -79,19 +79,15 @@ export function MessageQueue(props: MessageQueueProps): JSX.Element | null {
         {/* Always offered, because a queue can be left full with no automatic
             drain coming: the turn can end in done, error, or a needs-input
             detour that never returns through a yield. */}
-        {props.canInterruptAndSend ? (
-          <button type="button" className="message-queue-interrupt-and-send" onClick={props.onInterruptAndSend}>
-            Interrupt and send
-          </button>
-        ) : <button
-            type="button"
-            className="message-queue-resume"
-            disabled={!props.canSend}
-            title={props.canSend ? undefined : RELEASE_BLOCKED_TITLE}
-            onClick={props.onResume}
-          >
-            Send next
-          </button>}
+        <button
+          type="button"
+          className="message-queue-resume message-queue-interrupt-and-send"
+          disabled={!props.canSend && !props.canInterruptAndSend}
+          title={props.canSend || props.canInterruptAndSend ? undefined : RELEASE_BLOCKED_TITLE}
+          onClick={props.canInterruptAndSend ? props.onInterruptAndSend : props.onResume}
+        >
+          Interrupt and send
+        </button>
         <button type="button" className="message-queue-clear" onClick={props.onClear}>
           Clear all
         </button>

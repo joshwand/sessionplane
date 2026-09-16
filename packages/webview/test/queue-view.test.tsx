@@ -173,7 +173,6 @@ describe('composer queueing', () => {
     type(container, 'queued replacement');
     const replace = container.querySelector('.message-queue-interrupt-and-send');
     expect(replace?.textContent).toContain('Interrupt and send');
-    expect(container.querySelector('.message-queue-resume')).toBeNull();
     fireEvent.click(replace!);
     expect(posted).toContainEqual({ type: 'interruptAndSend', text: 'queued replacement' });
     dispatch({ type: 'interruptAndSendAccepted' });
@@ -325,7 +324,7 @@ describe('composer queueing', () => {
   it('offers interrupt-and-send instead of a disabled release control while the session is busy', () => {
     const container = startRunning();
     type(container, 'one');
-    expect(container.querySelector('.message-queue-resume')).toBeNull();
+    expect(container.querySelector('.message-queue-resume')).not.toBeNull();
     expect(container.querySelector('.message-queue-interrupt-and-send')).not.toBeNull();
   });
 

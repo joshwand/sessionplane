@@ -184,6 +184,7 @@ export function queueReduce(state: QueueState, event: QueueEvent): QueueResult {
     case 'interruptAndSendNext': {
       if (state.inFlight !== undefined || state.items.length === 0) return { state };
       const [head, ...items] = state.items;
+      if (head === undefined) return { state };
       return { state: { ...state, items, inFlight: head, interrupting: true, held: true, heldReason: 'interrupt' }, send: head };
     }
     case 'sendFailed': {
