@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-16 16:59'
-updated_date: '2026-09-16 17:03'
+updated_date: '2026-09-16 17:09'
 labels: []
 dependencies: []
 type: enhancement
@@ -34,6 +34,8 @@ Reuse existing daemon restart flow for explicit invocation; register command and
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0aaf7-5231-73b1-8a6b-150d12c45faa] executor codex; delegated restart_command in /private/tmp/vsagent-restart-command; parent handles validation and integration.
+
+[01a0aaf7-5231-73b1-8a6b-150d12c45faa] User requested main integration and release. Feature already merged; preparing patch v0.1.19 with release_version agent in /private/tmp/vsagent-release-019. GitHub Actions tag workflow builds/tests/packages/publishes VSIX.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
