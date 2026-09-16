@@ -627,7 +627,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       send();
       return;
     }
-    if (event.key === 'Escape' && props.running) {
+    if (event.key === 'Escape' && props.running && !props.interruptAndSendPending) {
       event.preventDefault();
       props.onInterrupt();
     }
@@ -832,6 +832,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               className="composer-button interrupt"
               onClick={props.onInterrupt}
               title="Interrupt turn (Esc)"
+              disabled={props.interruptAndSendPending}
             >
               Interrupt turn
             </button>
@@ -849,7 +850,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               type="button"
               className="composer-button interrupt-and-send"
               onClick={interruptAndSend}
-              disabled={props.disabled || interruptAndSending}
+              disabled={props.disabled || unsupportedCommand || interruptAndSending}
               title="Interrupt turn and send draft"
             >
               Interrupt and send

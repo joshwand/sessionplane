@@ -149,14 +149,15 @@ export function queueReduce(state: QueueState, event: QueueEvent): QueueResult {
       return { state: append(state, text, attachments) };
     }
     case 'remove': {
+      if (state.interrupting && state.inFlight?.id === event.id) return { state };
       const items = state.items.filter((i) => i.id !== event.id);
       // Dismissing the in-flight row is the user's escape from a send that was
       // never acknowledged; it also lets the queue release again.
       const inFlight = state.inFlight?.id === event.id ? undefined : state.inFlight;
-      return { state: normalize({ ...state, items, inFlight, interrupting: inFlight === undefined ? false : state.interrupting }) };
+      return { state: normalize({ ...state, items, inFlight }) };
     }
     case 'clear':
-      return { state: normalize({ ...state, items: [], inFlight: undefined, interrupting: false }) };
+      return { state: normalize({ ...state, items: [], inFlight: state.inFlight, interrupting: state.interrupting }) };
     case 'interrupted':
       return { state: normalize({ ...state, held: true, heldReason: 'interrupt' }) };
     case 'interruptAndSend': {
@@ -206,13 +207,10 @@ export function queueReduce(state: QueueState, event: QueueEvent): QueueResult {
       return drainHead({ ...state, held: false, heldReason: undefined });
     }
     case 'status': {
-      const staged = state.interrupting && isTurnYield(event.previous, event.next)
-        ? { ...state, interrupting: false }
-        : state;
       const acknowledged: QueueState =
-        !staged.interrupting && staged.inFlight !== undefined && acknowledges(event.next)
-          ? { ...staged, inFlight: undefined }
-          : staged;
+        !state.interrupting && state.inFlight !== undefined && acknowledges(event.next)
+          ? { ...state, inFlight: undefined }
+          : state;
       if (acknowledged.held || !isTurnYield(event.previous, event.next)) {
         return { state: acknowledged };
       }
