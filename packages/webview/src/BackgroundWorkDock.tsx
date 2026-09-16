@@ -174,7 +174,13 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
 
   const stale = selection.transportStale;
   const partial = selection.partialAgents;
-  const hasContents = agents.length > 0 || jobs.length > 0 || stale || partial || retainEmpty || selection.taskAvailability !== 'ready' || selection.jobAvailability !== 'ready';
+  // Capability and transport diagnostics explain records that are already
+  // visible; they do not themselves establish that this session has
+  // background work. A fresh session commonly begins in loading or
+  // unsupported states, where an empty dock would only add noise.
+  // retainEmpty is deliberately separate: it keeps the stable toggle around
+  // long enough to restore focus after a user-focused row disappears.
+  const hasContents = agents.length > 0 || jobs.length > 0 || retainEmpty;
   if (!hasContents) return null;
   const summary = attention.length > 0
     ? `${attention.length} needs attention`

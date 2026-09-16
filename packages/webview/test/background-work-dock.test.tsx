@@ -24,6 +24,22 @@ const state = (tasks: TaskNode[] = [task('agent')], jobs: DetachedJob[] = [job('
 
 describe('BackgroundWorkDock', () => {
   afterEach(cleanup);
+  it('hides an empty projection regardless of discovery, availability, or transport diagnostics', () => {
+    const { queryByRole, rerender } = render(<BackgroundWorkDock state={{ ...state([], []), discoveryComplete: false, taskTree: 'loading', detachedJobs: 'loading', stale: true }} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
+    expect(queryByRole('region', { name: 'Background work' })).toBeNull();
+    rerender(<BackgroundWorkDock state={{ ...state([], []), taskTree: 'unsupported', detachedJobs: 'error' }} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
+    expect(queryByRole('region', { name: 'Background work' })).toBeNull();
+  });
+
+  it('appears when an initially empty projection gains work and keeps applicable diagnostics', () => {
+    const { getByRole, queryByRole, rerender } = render(<BackgroundWorkDock state={{ ...state([], []), taskTree: 'unsupported', detachedJobs: 'loading' }} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
+    expect(queryByRole('region', { name: 'Background work' })).toBeNull();
+    rerender(<BackgroundWorkDock state={{ ...state([], [job('job')]), taskTree: 'unsupported' }} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
+    fireEvent.click(getByRole('button', { name: /background work/i }));
+    expect(getByRole('region', { name: 'Background work' }).textContent).toMatch(/Background-agent inspection is unsupported/);
+    expect(getByRole('region', { name: 'Background work' }).textContent).toMatch(/build/);
+  });
+
   it('counts only explicit background agents and separate root-scoped jobs', () => {
     const { getByRole, queryByText, queryAllByText } = render(<BackgroundWorkDock state={state([task('agent'), task('unknown', 'unknown')])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
     expect(getByRole('button', { name: /background work.*1 agent.*1 job/i })).toBeTruthy();

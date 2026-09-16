@@ -33,15 +33,15 @@ export function ComposerWorkSummary({ permissionCount, state, onOpenBackgroundWo
   const agentsKnown = summary.taskAvailability === 'ready';
   const jobsKnown = summary.jobAvailability === 'ready';
   const agentCountKnown = agentsKnown && !summary.partialTasks;
-  const showAgents = summary.activeTaskCount > 0 || summary.partialTasks || !agentsKnown;
+  // Availability states are not work evidence. In particular, a new session
+  // can report loading/unsupported for both resources before it has started
+  // any agent or detached job.
+  const showAgents = summary.activeTaskCount > 0;
   // A foreground-only agent has no row in the background dock. Do not offer a
-  // button that focuses nothing; partial/unavailable diagnostics do belong in
-  // that dock, as do explicit background agents.
-  const agentNavigates = summary.backgroundAgentCount > 0 || summary.partialTasks || !agentsKnown;
-  // Retained empty facts must still name a broken connection. Otherwise a
-  // stale projection reads like verified quiet work simply because its last
-  // successful job list happened to be empty.
-  const showJobs = summary.jobCount > 0 || !jobsKnown || summary.stale;
+  // button that focuses nothing; only an explicit background agent has a row
+  // for this chip to reveal.
+  const agentNavigates = summary.backgroundAgentCount > 0;
+  const showJobs = summary.jobCount > 0;
   if (permissionCount === 0 && !showAgents && !showJobs) return null;
 
   return (

@@ -54,22 +54,21 @@ describe('ComposerWorkSummary', () => {
     expect(detached.getAttribute('title')).toContain('1 tracked, 1 need attention, 1 unread by agent');
   });
 
-  it('uses an accessible detached button to open the existing dock and never turns unknown facts into zero', () => {
+  it('hides diagnostic-only categories until work is actually present', () => {
     let opened = 0;
-    const { getByRole, getByText } = render(<ComposerWorkSummary permissionCount={0} state={state({ tasks: [], jobs: [], taskTree: 'unsupported', detachedJobs: 'error', stale: true })} onOpenBackgroundWork={() => { opened += 1; }} />);
-    expect(getByText(/Agents · — · partial · stale/)).toBeTruthy();
-    const detached = getByRole('button', { name: /Detached · — · stale/i });
-    detached.focus();
-    fireEvent.keyDown(detached, { key: 'Enter' });
-    fireEvent.click(detached);
-    expect(opened).toBe(1);
+    const { queryByRole, rerender } = render(<ComposerWorkSummary permissionCount={0} state={state({ tasks: [], jobs: [], discoveryComplete: false, taskTree: 'loading', detachedJobs: 'loading', stale: true })} onOpenBackgroundWork={() => { opened += 1; }} />);
+    expect(queryByRole('status', { name: 'Work summary' })).toBeNull();
+    rerender(<ComposerWorkSummary permissionCount={0} state={state({ tasks: [], jobs: [], taskTree: 'unsupported', detachedJobs: 'error' })} onOpenBackgroundWork={() => { opened += 1; }} />);
+    expect(queryByRole('status', { name: 'Work summary' })).toBeNull();
+    expect(opened).toBe(0);
   });
 
-  it('keeps incomplete discovery explicit and lets a background-agent chip open the dock', () => {
+  it('does not show an unrelated agent chip when only a detached job exists', () => {
     let opened = 0;
-    const { getByRole } = render(<ComposerWorkSummary permissionCount={0} state={state({ tasks: [], jobs: [], discoveryComplete: false })} onOpenBackgroundWork={() => { opened += 1; }} />);
-    const agents = getByRole('button', { name: /Agents · — · partial/i });
-    fireEvent.click(agents);
+    const { getByRole, queryByRole } = render(<ComposerWorkSummary permissionCount={0} state={state({ tasks: [], jobs: [job()], taskTree: 'unsupported' })} onOpenBackgroundWork={() => { opened += 1; }} />);
+    expect(queryByRole('button', { name: /agents/i })).toBeNull();
+    const detached = getByRole('button', { name: /Detached · 1 job/i });
+    fireEvent.click(detached);
     expect(opened).toBe(1);
   });
 
@@ -82,10 +81,12 @@ describe('ComposerWorkSummary', () => {
     expect(opened).toBe(0);
   });
 
-  it('keeps an empty last-known detached projection visibly stale and navigable', () => {
+  it('appears when a previously empty projection gains a detached job', () => {
     let opened = 0;
-    const { getByRole } = render(<ComposerWorkSummary permissionCount={0} state={state({ tasks: [], jobs: [], stale: true })} onOpenBackgroundWork={() => { opened += 1; }} />);
-    const detached = getByRole('button', { name: /Detached · 0 jobs · survives turns · stale/i });
+    const { getByRole, queryByRole, rerender } = render(<ComposerWorkSummary permissionCount={0} state={state({ tasks: [], jobs: [], stale: true })} onOpenBackgroundWork={() => { opened += 1; }} />);
+    expect(queryByRole('status', { name: 'Work summary' })).toBeNull();
+    rerender(<ComposerWorkSummary permissionCount={0} state={state({ tasks: [], jobs: [job()] })} onOpenBackgroundWork={() => { opened += 1; }} />);
+    const detached = getByRole('button', { name: /Detached · 1 job/i });
     fireEvent.click(detached);
     expect(opened).toBe(1);
   });
