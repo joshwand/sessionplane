@@ -117,6 +117,20 @@ describe('composer queueing', () => {
     expect(button?.getAttribute('title')).toBe('Queue for the next turn (Enter)');
   });
 
+  it('keeps Queue and offers interrupt-and-send for a running draft', () => {
+    const container = startRunning();
+    const textarea = container.querySelector('textarea')!;
+    fireEvent.change(textarea, { target: { value: 'replace this turn' } });
+    expect(container.querySelector('.composer-button.send')?.textContent).toContain('Queue');
+    const replace = container.querySelector('.composer-button.interrupt-and-send');
+    expect(replace?.textContent).toContain('Interrupt and send');
+    fireEvent.click(replace!);
+    expect(posted).toContainEqual({ type: 'interruptAndSend', text: 'replace this turn' });
+    expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
+    dispatch({ type: 'interruptAndSendAccepted' });
+    expect(container.querySelector('.message-queue')).toBeNull();
+  });
+
   it('drains one message per turn yield', () => {
     const container = startRunning();
     type(container, 'first queued');
@@ -152,6 +166,17 @@ describe('composer queueing', () => {
     setStatus('idle');
     expect(sends()).toEqual([]);
     expect(container.querySelector('.message-queue-held')?.textContent).toContain('held');
+  });
+
+  it('replaces Send next with interrupt-and-send for a queued head', () => {
+    const container = startRunning();
+    type(container, 'queued replacement');
+    const replace = container.querySelector('.message-queue-interrupt-and-send');
+    expect(replace?.textContent).toContain('Interrupt and send');
+    fireEvent.click(replace!);
+    expect(posted).toContainEqual({ type: 'interruptAndSend', text: 'queued replacement' });
+    dispatch({ type: 'interruptAndSendAccepted' });
+    expect(container.querySelector('.message-queue')).toBeNull();
   });
 
   it('the held queue continues when the user asks it to', () => {
@@ -296,17 +321,11 @@ describe('composer queueing', () => {
     expect(sends()).toEqual(['stranded']);
   });
 
-  it('disables the release control while the session is busy', () => {
+  it('offers interrupt-and-send instead of a disabled release control while the session is busy', () => {
     const container = startRunning();
     type(container, 'one');
-    const resume = container.querySelector('.message-queue-resume') as HTMLButtonElement;
-    expect(resume.disabled).toBe(true);
-    fireEvent.click(resume);
-    expect(sends()).toEqual([]);
-    // And the hold explanation is still there afterwards, not silently dropped.
-    fireEvent.click(container.querySelector('.composer-button.interrupt')!);
-    fireEvent.click(container.querySelector('.message-queue-resume')!);
-    expect(container.querySelector('.message-queue-held')).not.toBeNull();
+    expect(container.querySelector('.message-queue-resume')).not.toBeNull();
+    expect(container.querySelector('.message-queue-interrupt-and-send')).not.toBeNull();
   });
 
   it('sends what was typed, never a queued message in its place', () => {

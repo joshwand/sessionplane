@@ -47,6 +47,8 @@ export interface QueueState {
   // an explicit undefined: the reducer clears these slots by assignment, which
   // exactOptionalPropertyTypes forbids on a plain optional property.
   inFlight?: QueuedMessage | undefined;
+  /** A replacement turn is waiting for the interrupted turn to yield. */
+  interrupting: boolean;
   /**
    * True while the queue deliberately refuses to drain. Cleared only by the
    * explicit release control, or when the queue empties and there is nothing
@@ -70,6 +72,9 @@ export type QueueEvent =
   | { type: 'clear' }
   /** The user interrupted the turn; the queue holds until they say otherwise. */
   | { type: 'interrupted' }
+  | { type: 'interruptAndSend'; text: string; attachments?: PendingAttachment[] }
+  | { type: 'interruptAndSendNext' }
+  | { type: 'interruptAndSendAccepted' }
   /** The host rejected a send; the released message goes back and the queue holds. */
   | { type: 'sendFailed' }
   /** The user asked the queue to release its head. */
@@ -83,7 +88,7 @@ export interface QueueResult {
   send?: QueuedMessage;
 }
 
-export const EMPTY_QUEUE: QueueState = { items: [], held: false, nextId: 1 };
+export const EMPTY_QUEUE: QueueState = { items: [], held: false, interrupting: false, nextId: 1 };
 
 /**
  * Statuses in which the session cannot take a new message: a turn is already
@@ -104,7 +109,7 @@ export function isBlocked(status: SessionStatus | undefined): boolean {
  * to take one, and the previous release has to have been acknowledged.
  */
 export function canRelease(state: QueueState, status: SessionStatus | undefined): boolean {
-  return !isBlocked(status) && state.inFlight === undefined;
+  return !isBlocked(status) && state.inFlight === undefined && !state.interrupting;
 }
 
 /**
@@ -145,6 +150,7 @@ export function queueReduce(state: QueueState, event: QueueEvent): QueueResult {
       return { state: append(state, text, attachments) };
     }
     case 'remove': {
+      if (state.interrupting && state.inFlight?.id === event.id) return { state };
       const items = state.items.filter((i) => i.id !== event.id);
       // Dismissing the in-flight row is the user's escape from a send that was
       // never acknowledged; it also lets the queue release again.
@@ -152,9 +158,35 @@ export function queueReduce(state: QueueState, event: QueueEvent): QueueResult {
       return { state: normalize({ ...state, items, inFlight }) };
     }
     case 'clear':
-      return { state: normalize({ ...state, items: [], inFlight: undefined }) };
+      return { state: normalize({ ...state, items: [], inFlight: state.inFlight, interrupting: state.interrupting }) };
     case 'interrupted':
       return { state: normalize({ ...state, held: true, heldReason: 'interrupt' }) };
+    case 'interruptAndSend': {
+      const text = event.text.trim();
+      const attachments = event.attachments ?? [];
+      if (text.length === 0 && attachments.length === 0) {
+        return { state: normalize({ ...state, held: true, heldReason: 'interrupt' }) };
+      }
+      // An earlier release is already owed to the host. Keep it intact and
+      // retain this draft in the queue rather than replacing either message.
+      if (state.inFlight !== undefined) {
+        return { state: append({ ...state, held: true, heldReason: 'interrupt' }, text, attachments) };
+      }
+      // The old turn can still report `running`; it must not acknowledge this
+      // replacement before its running -> idle yield.
+      const [item, allocated] = mint(state, text, attachments);
+      return { state: { ...allocated, inFlight: item, interrupting: true, held: true, heldReason: 'interrupt' }, send: item };
+    }
+    case 'interruptAndSendAccepted':
+      // The atomic host operation committed this replacement; old status
+      // notifications can no longer be mistaken for its acknowledgement.
+      return { state: normalize({ ...state, inFlight: undefined, interrupting: false }) };
+    case 'interruptAndSendNext': {
+      if (state.inFlight !== undefined || state.items.length === 0) return { state };
+      const [head, ...items] = state.items;
+      if (head === undefined) return { state };
+      return { state: { ...state, items, inFlight: head, interrupting: true, held: true, heldReason: 'interrupt' }, send: head };
+    }
     case 'sendFailed': {
       // The composer already cleared the textarea and the chips, so the
       // released message and its attachments exist only here; putting it back
@@ -168,6 +200,7 @@ export function queueReduce(state: QueueState, event: QueueEvent): QueueResult {
           ...state,
           items,
           inFlight: undefined,
+          interrupting: false,
           held: true,
           heldReason: 'send-failed',
         }),
@@ -182,7 +215,7 @@ export function queueReduce(state: QueueState, event: QueueEvent): QueueResult {
     }
     case 'status': {
       const acknowledged: QueueState =
-        state.inFlight !== undefined && acknowledges(event.next)
+        !state.interrupting && state.inFlight !== undefined && acknowledges(event.next)
           ? { ...state, inFlight: undefined }
           : state;
       if (acknowledged.held || !isTurnYield(event.previous, event.next)) {
@@ -229,6 +262,6 @@ function drainHead(state: QueueState): QueueResult {
  * message to arrive, so it is dropped as soon as there is nothing left to hold.
  */
 function normalize(state: QueueState): QueueState {
-  if (state.items.length > 0 || state.inFlight !== undefined || !state.held) return state;
+  if (state.items.length > 0 || state.inFlight !== undefined || state.interrupting || !state.held) return state;
   return { ...state, held: false, heldReason: undefined };
 }

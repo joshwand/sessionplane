@@ -24,6 +24,8 @@ export interface MessageQueueProps {
   heldReason: HoldReason | undefined;
   /** Whether the session can take a message right now. */
   canSend: boolean;
+  /** A running turn can be replaced by the queued head. */
+  canInterruptAndSend: boolean;
   onRemove: (id: string) => void;
   /**
    * Pulls a still-queued message back into the composer for editing, and
@@ -35,6 +37,7 @@ export interface MessageQueueProps {
   onEdit: (item: QueuedMessage) => void;
   onClear: () => void;
   onResume: () => void;
+  onInterruptAndSend: () => void;
 }
 
 export function queuePreview(text: string): string {
@@ -78,12 +81,12 @@ export function MessageQueue(props: MessageQueueProps): JSX.Element | null {
             detour that never returns through a yield. */}
         <button
           type="button"
-          className="message-queue-resume"
-          disabled={!props.canSend}
-          title={props.canSend ? undefined : RELEASE_BLOCKED_TITLE}
-          onClick={props.onResume}
+          className="message-queue-resume message-queue-interrupt-and-send"
+          disabled={!props.canSend && !props.canInterruptAndSend}
+          title={props.canSend || props.canInterruptAndSend ? undefined : RELEASE_BLOCKED_TITLE}
+          onClick={props.canInterruptAndSend ? props.onInterruptAndSend : props.onResume}
         >
-          Send next
+          Interrupt and send
         </button>
         <button type="button" className="message-queue-clear" onClick={props.onClear}>
           Clear all

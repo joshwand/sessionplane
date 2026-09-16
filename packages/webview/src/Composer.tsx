@@ -228,6 +228,8 @@ interface ComposerProps {
   codex?: boolean;
   /** A turn is in flight, so the interrupt control applies. */
   running: boolean;
+  /** An atomic interrupt-and-send is awaiting the host's result. */
+  interruptAndSendPending: boolean;
   /** The session cannot take a message right now, so a submit will queue. */
   busy: boolean;
   disabled: boolean;
@@ -249,6 +251,7 @@ interface ComposerProps {
   onRemoveAttachment: (id: string) => void;
   onSend: (text: string) => void;
   onInterrupt: () => void;
+  onInterruptAndSend: (text: string) => void;
   /**
    * The model and permission pickers, and the readouts with the settings gear.
    * They live in the composer's footer row, at its two ends, so they cannot be
@@ -292,6 +295,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   ref,
 ): JSX.Element {
   const [text, setTextState] = useState('');
+  const interruptAndSendLocked = useRef(false);
+  const [interruptAndSending, setInterruptAndSending] = useState(false);
+  useEffect(() => {
+    if (!props.interruptAndSendPending) {
+      interruptAndSendLocked.current = false;
+      setInterruptAndSending(false);
+    }
+  }, [props.running, props.interruptAndSendPending]);
   const edited = useRef(false);
   const [popover, setPopover] = useState<Popover | undefined>();
   const [selected, setSelected] = useState(0);
@@ -488,6 +499,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     draftRef.current = '';
   }, [empty, text, props, unsupportedCommand]);
 
+  const interruptAndSend = useCallback(() => {
+    if (interruptAndSendLocked.current || empty || props.disabled || unsupportedCommand) return;
+    // React has not necessarily painted the disabled control before a second
+    // click arrives, so keep the one-shot guard outside render state.
+    interruptAndSendLocked.current = true;
+    setInterruptAndSending(true);
+    if (!props.codex) recordPrompt(text.trim());
+    props.onInterruptAndSend(text.trim());
+    setText('');
+    setPopover(undefined);
+    setHistoryIndex(NO_HISTORY_INDEX);
+    draftRef.current = '';
+  }, [empty, text, props, unsupportedCommand]);
+
   /**
    * Step through history. `delta` is +1 for older and -1 for newer; stepping
    * newer past the front of the list puts back the draft that was in the
@@ -602,7 +627,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       send();
       return;
     }
-    if (event.key === 'Escape' && props.running) {
+    if (event.key === 'Escape' && props.running && !props.interruptAndSendPending) {
       event.preventDefault();
       props.onInterrupt();
     }
@@ -807,6 +832,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               className="composer-button interrupt"
               onClick={props.onInterrupt}
               title="Interrupt turn (Esc)"
+              disabled={props.interruptAndSendPending}
             >
               Interrupt turn
             </button>
@@ -819,6 +845,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           >
             {props.busy ? `${QUEUE_LABEL} ${SEND_GLYPH}` : SEND_GLYPH}
           </button>
+          {props.running && !empty && (
+            <button
+              type="button"
+              className="composer-button interrupt-and-send"
+              onClick={interruptAndSend}
+              disabled={props.disabled || unsupportedCommand || props.interruptAndSendPending || interruptAndSending}
+              title="Interrupt turn and send draft"
+            >
+              Interrupt and send
+            </button>
+          )}
         </div>
       </div>
     </div>

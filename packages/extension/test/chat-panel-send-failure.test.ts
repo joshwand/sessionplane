@@ -48,6 +48,24 @@ function send(
   ).send('s1', panel, text, attachments);
 }
 
+function interruptAndSend(
+  panels: ChatPanels,
+  panel: unknown,
+  text: string,
+  attachments?: readonly Attachment[],
+): Promise<void> {
+  return (
+    panels as unknown as {
+      interruptAndSend: (
+        sessionId: string,
+        panel: unknown,
+        text: string,
+        attachments?: readonly Attachment[],
+      ) => Promise<void>;
+    }
+  ).interruptAndSend('s1', panel, text, attachments);
+}
+
 function failure(posted: Record<string, unknown>[]): { type: string; message: string } {
   const message = posted.find((m) => m['type'] === 'sendFailed');
   expect(message).toBeDefined();
@@ -55,6 +73,31 @@ function failure(posted: Record<string, unknown>[]): { type: string; message: st
 }
 
 describe('what the panel tells the webview when a send does not land', () => {
+  it('forwards interrupt-and-send with attachments and accepts it only after the daemon succeeds', async () => {
+    const calls: { method: string; params: unknown }[] = [];
+    const { panels, posted, panel } = harness((method, params) => {
+      calls.push({ method, params });
+      return { ok: true, attachedTokens: { tokens: 11, partial: false } };
+    });
+    const attachment: Attachment = { kind: 'text', text: 'replacement context', name: 'context.txt' };
+    await interruptAndSend(panels, panel, 'replace the active turn', [attachment]);
+    expect(calls).toEqual([{
+      method: 'sessions.interruptAndSend',
+      params: { sessionId: 's1', text: 'replace the active turn', attachments: [attachment] },
+    }]);
+    expect(posted).toContainEqual({ type: 'attachedTokens', tokens: 11, partial: false });
+    expect(posted).toContainEqual({ type: 'interruptAndSendAccepted' });
+  });
+
+  it('keeps the replacement queued when interrupt-and-send fails', async () => {
+    const { panels, posted, panel } = harness(() => {
+      throw new DaemonRpcError(RpcErrorCodes.InvalidRequest, 'the interrupted session stopped');
+    });
+    await interruptAndSend(panels, panel, 'keep this draft');
+    expect(failure(posted).message).toBe('Could not send the message: the interrupted session stopped');
+    expect(posted).not.toContainEqual(expect.objectContaining({ type: 'interruptAndSendAccepted' }));
+  });
+
   it('reports a send the daemon rejected, in the daemon own words', async () => {
     const { panels, posted, panel } = harness((method) => {
       if (method === 'sessions.send') {

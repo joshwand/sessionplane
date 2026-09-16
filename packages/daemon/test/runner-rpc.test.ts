@@ -20,6 +20,7 @@ import type {
   RunnerStartOptions,
   RunnerStatus,
 } from '../src/runners/runner.js';
+import type { UserContentBlock } from '../src/attachments.js';
 
 const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-runner-'));
 const SESSION = 'cccccccc-1111-2222-3333-444444444444';
@@ -28,8 +29,12 @@ class FakeRunner implements Runner {
   readonly kind = 'fake';
   status: RunnerStatus = 'starting';
   sent: string[] = [];
+  sentAttachments: (readonly UserContentBlock[] | undefined)[] = [];
   decisions: PermissionDecision[] = [];
   interrupted = 0;
+  deferInterrupt = false;
+  interruptError: Error | undefined;
+  private acknowledgeInterrupt: (() => void) | undefined;
   startOptions: RunnerStartOptions | undefined;
   permissionMode: string | undefined;
   model: string | undefined;
@@ -64,8 +69,9 @@ class FakeRunner implements Runner {
     return this.contextUsage;
   }
 
-  send(text: string): void {
+  send(text: string, attachments?: readonly UserContentBlock[]): void {
     this.sent.push(text);
+    this.sentAttachments.push(attachments);
     this.status = 'running';
     this.events.onStatus('running');
     // Scripted turn: delta, permission request, then back to idle when resolved.
@@ -85,8 +91,25 @@ class FakeRunner implements Runner {
 
   async interrupt(): Promise<void> {
     this.interrupted += 1;
+    if (this.interruptError !== undefined) throw this.interruptError;
+    if (this.deferInterrupt) {
+      await new Promise<void>((resolve) => {
+        this.acknowledgeInterrupt = resolve;
+      });
+      return;
+    }
+    this.yield();
+  }
+
+  yield(): void {
     this.status = 'idle';
     this.events.onStatus('idle');
+  }
+
+  acknowledge(): void {
+    const acknowledge = this.acknowledgeInterrupt;
+    this.acknowledgeInterrupt = undefined;
+    acknowledge?.();
   }
 
   async stop(): Promise<void> {
@@ -296,6 +319,93 @@ describe('runner RPC plumbing', () => {
     await client.call('sessions.resume', { sessionId: SESSION });
     await client.call('sessions.interrupt', { sessionId: SESSION });
     expect(lastRunner?.interrupted).toBeGreaterThan(0);
+    client.close();
+  });
+
+  it('interrupt-and-send waits for both runner yield and interrupt acknowledgement, preserving attachments', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', { cwd: fixtureRoot });
+    const runner = lastRunner!;
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'old turn' });
+    runner.deferInterrupt = true;
+
+    const replacement = client.call<{ ok: true; attachedTokens?: { tokens: number; partial: boolean } }>('sessions.interruptAndSend', {
+      sessionId: session.sessionId,
+      text: 'replacement turn',
+      attachments: [{ kind: 'text', text: 'const answer = 42;', name: 'answer.ts' }],
+    });
+    await eventually(() => runner.interrupted === 1);
+    expect(runner.sent).toEqual(['old turn']);
+
+    // A substrate can report the old turn settled before the interrupt RPC
+    // resolves. The replacement still must wait for that acknowledgement.
+    runner.yield();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(runner.sent).toEqual(['old turn']);
+
+    runner.acknowledge();
+    await expect(replacement).resolves.toEqual({
+      ok: true,
+      attachedTokens: { tokens: Math.ceil('const answer = 42;'.length / 4), partial: false },
+    });
+    expect(runner.sent).toEqual(['old turn', 'replacement turn']);
+    expect(runner.sentAttachments.at(-1)).toEqual([
+      { type: 'document', title: 'answer.ts', source: { type: 'text', media_type: 'text/plain', data: 'const answer = 42;' } },
+    ]);
+    client.close();
+  });
+
+  it('interrupt-and-send rejects a duplicate request and never sends after the interrupt fails', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', { cwd: fixtureRoot });
+    const runner = lastRunner!;
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'old turn' });
+    runner.deferInterrupt = true;
+    const first = client.call('sessions.interruptAndSend', { sessionId: session.sessionId, text: 'first replacement' });
+    await eventually(() => runner.interrupted === 1);
+    await expect(client.call('sessions.interruptAndSend', {
+      sessionId: session.sessionId, text: 'second replacement',
+    })).rejects.toThrow(/-32600.*already pending/);
+    runner.acknowledge();
+    runner.yield();
+    await expect(first).resolves.toEqual({ ok: true });
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'another old turn' });
+    runner.interruptError = new Error('interrupt transport failed');
+    await expect(client.call('sessions.interruptAndSend', {
+      sessionId: session.sessionId, text: 'must not be delivered',
+    })).rejects.toThrow(/interrupt transport failed/);
+    expect(runner.sent).not.toContain('must not be delivered');
+
+    const interruptsBeforeBadAttachment = runner.interrupted;
+    await expect(client.call('sessions.interruptAndSend', {
+      sessionId: session.sessionId,
+      text: 'invalid attachment must not interrupt',
+      attachments: [{ kind: 'image', mediaType: 'image/png', data: 'not-a-png' }],
+    })).rejects.toThrow(/-32602/);
+    expect(runner.interrupted).toBe(interruptsBeforeBadAttachment);
+    client.close();
+  });
+
+  it('interrupt-and-send uses the idle fast path and rejects when the runner exits while pending', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', { cwd: fixtureRoot });
+    const runner = lastRunner!;
+    await expect(client.call('sessions.interruptAndSend', {
+      sessionId: session.sessionId, text: 'idle replacement',
+    })).resolves.toEqual({ ok: true });
+    expect(runner.interrupted).toBe(0);
+    expect(runner.sent).toEqual(['idle replacement']);
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'old turn' });
+    runner.deferInterrupt = true;
+    const replacement = client.call('sessions.interruptAndSend', {
+      sessionId: session.sessionId, text: 'must not survive exit',
+    });
+    await eventually(() => runner.interrupted === 1);
+    runner.events.onStatus('exited');
+    await expect(replacement).rejects.toThrow(/stopped before the replacement/);
+    expect(runner.sent).not.toContain('must not survive exit');
     client.close();
   });
 
