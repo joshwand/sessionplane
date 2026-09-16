@@ -121,6 +121,12 @@ unavailable tool does not waive isolation, review, verification, or task logging
 
 ## Memory
 
+- **NoChangelogComments:** durable documentation describes current behavior,
+  constraints, rationale and unresolved design choices. Update that description
+  directly; do not append dated review banners, implementation recaps, commit lists
+  or test-run histories. Keep execution history in Backlog task records and Git.
+  Use impersonal wording; omit personal names, account details and machine-specific
+  home paths from project documentation.
 - Keep all canonical component designs and specifications in
   `_memory/knowledgeBase/designs/`. Backlog tasks link to those files; task notes,
   Backlog documents, and handoffs are not alternative homes for designs. Legacy

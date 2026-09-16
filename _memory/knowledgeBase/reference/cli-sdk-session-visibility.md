@@ -1,6 +1,6 @@
 # CC CLI visibility of SDK-created sessions (verified 2026-08-10, CC v2.1.227, SDK 0.3.226)
 
-vsagent-created sessions do not appear in the Claude Code CLI, and we are leaving it that way. Decision (Alex, 2026-08-10): do not spoof the entrypoint; vsagent's own UI is the surface for these sessions.
+vsagent-created sessions do not appear in the Claude Code CLI, and we are leaving it that way. Policy: do not spoof the entrypoint; vsagent's own UI is the surface for these sessions.
 
 ## Findings, all verified empirically
 

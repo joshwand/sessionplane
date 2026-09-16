@@ -21,32 +21,24 @@ The CLI version is printed; never copy authentication or daemon tokens into task
 notes. Missing CLI, signed-out account, network denial, and startup failure are
 failures with actionable output, not successful empty results.
 
-## Alex's Extension Development Host checklist
+## Extension Development Host checklist
 
 Build the workspace and launch the Extension Development Host using its checked-in
 launch configuration. Record CLI version, build commit, date and each outcome on
-TASK-18.4. This checklist requires Alex's actual review; automated tests cannot
-check that acceptance criterion on his behalf.
+TASK-18.4. This checklist requires manual review; automated tests cannot
+satisfy that acceptance criterion.
 
-Review disposition (Alex, 2026-09-04): `[x]` records manual verification, subject
+Review disposition: `[x]` records manual verification, subject
 to any inline bug exception. Unannotated items are deferred and do not gate
-completion; they must not be reported as passed. Alex's checklist review is
+completion; they must not be reported as passed. Checklist review is
 complete for this round. The checked paging/search item
 confirms paging, but its search exception means search is not manually verified.
 
-Fixes implemented after this review (2026-09-04, TASK-18.4): file changes now
-render per-file diff cards with file navigation; subagent activity renders named
-cards with status and an Open agent conversation control; Search this session
-is available below the chat header for both providers. Session search returns
-message targets and uses backward paging to navigate to older matches. Codex
-search reports partial results when its hit/time limits are reached. Original
-inline reports below are retained as the review record, not current fix status.
-Verification: full workspace build and 2,054 standard tests passed, including
-DOM interaction tests for all three fixes. Four opt-in live tests were skipped;
-these fixes have not been manually rechecked by Alex. Reload the Extension
-Development Host and restart the stale daemon to use the rebuilt bundles.
+Unchecked items require manual verification against the running build. Recorded
+reports inside checklist items are acceptance evidence, not statements that an
+implementation fix has or has not landed. Reload the Extension Development Host
+and restart an outdated daemon before checking runtime behavior.
 
-[x] Create a Codex session, send a message, observe streaming, and send a follow-up.
 - [x]Resume an existing Codex thread and confirm earlier conversation appears.
 - [x]Change model and permission mode; verify the chosen values survive refresh.
 - [x]Select Auto for Codex: confirm its description says Codex reviews approvals

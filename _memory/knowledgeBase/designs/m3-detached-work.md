@@ -1,16 +1,14 @@
 # M3 Detached Work Design
 
-Status: approved by Alex on 2026-09-07, including recursive subagents; implementation
-reconciled 2026-09-16. TASK-17.2's manual-first backend is complete; shared projection,
-dock inspection/controls and composer summary are implemented (TASK-17.3.1–17.3.3,
-TASK-17.1). TASK-17 remains open. Both runtime services default off unless
-`VSAGENT_DETACHED_JOBS=1`; stores must initialize before capabilities are advertised.
+Recursive task inspection, the manual-first detached-job backend, shared work
+projection, dock inspection/controls and composer summary are implemented. Runtime
+services are opt-in through `VSAGENT_DETACHED_JOBS=1`; capability advertisement
+requires successful store initialization.
 
-Remaining: TASK-17.3.4 terminal log handoff and applicable Extension Host acceptance;
-TASK-17.4 periodic scheduling with its separate explicit visible-delivery/UX gate;
-TASK-74 observed-job expiry without a log. Current recursive provider Stop is
-unsupported. The approved requirements below are not all shipped behavior; see
-section 19 for the implemented boundaries and deviations.
+Terminal log handoff and periodic scheduling are not implemented. Terminal handoff
+requires a transport decision; periodic delivery requires explicit visible-delivery
+and queue-semantics acceptance. Recursive provider Stop is unsupported. TASK-74
+tracks observed-job expiry without a log. Section 19 defines ownership and limits.
 
 ## 1. Context and goals
 
@@ -176,7 +174,7 @@ Each job lives under `${VSAGENT_HOME}/jobs/<jobId>/` (normally `~/.vsagent/jobs`
 
 - `job.json`: versioned immutable identity/provenance plus current lifecycle projection, written atomically by temp-file + rename.
 - `events.jsonl`: append-only state/control audit entries with monotonically increasing `revision`.
-- `output.log`: merged stdout/stderr byte stream. Each chunk is framed in the event/index data with stream, byte start/end, timestamp, and sequence. The simple log remains terminal-readable.
+- Output log/index data: bounded framed stdout/stderr with byte offsets and stream metadata. The public read API supplies decoded bounded output; internal storage is not a promised terminal-readable file interface.
 - `output.index.jsonl`: chunk boundaries and line-count checkpoints for cursor reads.
 - `readers.json`: versioned durable watermarks, initially `agent:<sessionId>` and optional `ui:<client-id>`; updates are atomic.
 
@@ -515,7 +513,7 @@ Live opt-in test:
 3. Adoption + manual sample/feed. Periodic sampling stays off.
 4. Dock, initially read/control only; include background subagents and nested navigation, and dogfood process-job output/unread semantics.
 5. Composer eyebrow.
-6. Enable periodic sampling only after Alex confirms visible transcript behavior and queue semantics.
+6. Enable periodic sampling only after explicit acceptance of visible transcript behavior and queue semantics.
 7. Remove the flag after restart, PID identity, retention, and version-skew soak tests pass.
 
 Each increment is additive and independently revertible. Store records remain readable if the UI is rolled back.
@@ -533,7 +531,7 @@ Each increment is additive and independently revertible. Store records remain re
 9. **Stop-all:** keep it as client-confirmed per-job fan-out rather than a wildcard RPC.
 10. **Terminal wording/behavior:** open a fresh terminal to inspect/tail logs, never imply interactive attachment; choose “Open terminal” or the clearer “Open job log in terminal.”
 11. **Recursive task contract:** approve stable task references, additive `tasks.*` projection/control routing, persisted lineage, and capability fallback for both Claude and Codex adapters.
-12. **Nested lifecycle and UX:** own-state versus descendant rollups, background agents linked into the dock, no automatic cancellation cascade, and explicit partial results for subtree stop. These defaults for the requested subagent scope were approved on 2026-09-07.
+12. **Nested lifecycle and UX:** own-state versus descendant rollups, background agents linked into the dock, no automatic cancellation cascade, and explicit partial results for subtree stop. These defaults define the approved subagent scope.
 
 ## 18. Existing sources and architectural fit
 
@@ -542,9 +540,7 @@ Each increment is additive and independently revertible. Store records remain re
 - Architecture: `packages/protocol/src/{types,rpc,events}.ts`; `packages/daemon/src/server.ts`; runner task tracking in `packages/daemon/src/runners/tasks.ts`; external process identity checks in `packages/daemon/src/observer.ts`; extension daemon/bridge code; webview `App`/`Composer` and sidebar projection patterns.
 - Existing observer terminology warning: `~/.claude/jobs/*/state.json` describes Claude Code background-agent session status. M3's detached job registry is vsagent-owned under `VSAGENT_HOME` and must use distinct code/types to avoid conflating the two.
 
-## 19. Backlog ownership and remaining-work map
-
-Reconciled 2026-09-16 against the merged services and TASK-17's child records.
+## 19. Component ownership and remaining work
 
 | Owner | Delivered state | Remaining boundary |
 | --- | --- | --- |
@@ -598,68 +594,35 @@ choice between a read-only terminal consuming `jobs.readOutput` and waiting for 
 file-export facility remains unanswered in TASK-17.3.4. No terminal handoff is
 implemented; the original shell-tail proposal is not an account of current behavior.
 
-Backend completion was recorded September 13 after built restart/recovery acceptance
-(merges `cc27554`, `766e433`); UI increments merged September 14. The historical
-verification records belong to those tasks; this documentation pass does not rerun
-or broaden their acceptance. Overall design approval does not approve periodic
-sampling or resolve the terminal decision. No provider recursive Stop authority has
-been inferred from transcript identity.
+Overall design approval does not approve periodic sampling or resolve the terminal
+transport decision. Provider transcript identity does not establish recursive Stop
+authority.
 
-### Historical checkpoint records
+### Registry and recovery invariants
 
-The following subsections preserve the evidence and isolation boundaries of the
-September 7–8 increments. Statements such as “not yet wired” and “next” describe
-those checkpoints only; the integrated state above supersedes their rollout status.
+The job registry is a daemon-owned single writer. `job.json` is canonical; a durable
+revision reservation prevents reuse after failed writes. Audit prepare/commit entries
+bind to the canonical record. A metadata commit with failed audit acknowledgement
+remains authoritative, but further writes stop until recovery establishes consistency.
+Conflicting audit history, corrupt records or unsupported schemas must not be silently
+rewritten. Corrupt IDs remain reserved; safe historical reads may remain available
+while mutations are blocked.
 
-### TASK-17.2.6 routing implementation boundary
+Persisted process/control fields grant no authority after reload. Nonterminal state
+requires current identity evidence; task provenance records its original relationship
+without requiring the originating session to remain present. Public serialization
+omits private metadata and launch environment values.
 
-`tasks.resolveTranscript` serves default-200/max-1,000-node lineage pages bound to the selected task reference. Lineage pages are immutable snapshots; each request separately revalidates the current transcript target against Claude sidecar metadata or Codex `thread/read` with `includeTurns: false`. A removed or mismatched target fails rather than becoming a stale read route. No transcript content, client-built path, child resume, or Stop authority is introduced.
+### Output recovery and cursor invariants
 
-Permission events add optional `task` and `taskProvenance` fields. Only an unambiguous, already-cached Claude sidecar identity receives `taskProvenance: 'verified'`; all other cases explicitly remain `unresolved`. This is arrival-time annotation, not asynchronous enrichment after later discovery. Exact owning `sessionId` and `requestId` still drive replies and replay; provider-supplied canonical-task annotations are not trusted.
+Output has a unique generation, monotonic logical byte end, bounded frame index and
+recoverable staged log/index writes. Compaction preserves logical gaps; removing all
+retained bytes preserves generation and end. Reads and copies use bounded buffers.
+Read limits also account for escaped-text expansion. UTF-8 interiors cannot become
+read or acknowledgement cursors; malformed bytes remain pageable with explicit
+binary/control indicators. Per-target reader watermarks advance monotonically with
+compare-and-set protection.
 
-
-### TASK-17.2.7 provider cancellation evidence
-
-Audited 2026-09-08 (Codex session 01a0822b-d77e-7d80-9165-92e6293dc31c). Recursive Stop remains unsupported for both current adapters; this is an explicit capability result, not a promise of later provider support.
-
-| Provider | Owning runner and execution evidence | Cancellation scope and result |
-| --- | --- | --- |
-| Claude Code 2.1.259; installed Agent SDK 0.3.226 | The legacy attached ClaudeSdkRunner owns its query handle and accepts only task IDs currently running in its TaskTracker. The SDK exposes stopTask(taskId), with a subsequent stopped task notification. Recursive sidecar discovery uses root ownerSessionId, sidecar agentId and executionId=null; these transcript identities do not establish the exact current nested runner execution. | SDK declarations do not guarantee task-only versus descendant cancellation. Recursive canStop=false, stopScope=unknown. Legacy sessions.stopTask compatibility remains unchanged. |
-| Codex CLI and vendored protocol 0.153.3 | CodexRunner has no stopTask. Its interrupt names the attached threadId and turnId. Recursive discovery identifies child threads but records executionId=null and does not establish an owning control runner/current turn for the selected task. | No verified nested-task cancellation scope. Recursive canStop=false, stopScope=unknown; never substitute parent turn interruption or process cancellation. |
-
-Evidence lives in daemon runners/claude-sdk.ts and runners/codex.ts, claude-task-discovery.ts and codex-task-discovery.ts, generated/codex/version.ts and generated request bindings, and the installed SDK sdk.d.ts Query.stopTask declaration. The official [Codex App Server documentation](https://learn.chatgpt.com/docs/app-server) describes turn/interrupt with threadId/turnId and eventual interrupted turn status; that contract does not establish descendant cancellation scope.
-
-The tasks.stop boundary resolves the canonical root-qualified ref, returns TaskNotFound for absent/cross-root references, TaskIdentityMismatch for a mismatched expectedExecutionId, and otherwise TaskNotControllable. It invokes no runner or provider cancellation, even if cached capability data claims authority. A jobId is not a TaskRef. Detached-job lifecycle acceptance remains in the later job increments; this checkpoint verifies the task cancellation boundary only.
-
-Verification: TASK-17.2.7 merged as feb59db (test commit 59f544b). Independent review found no blockers; root build passed; integrated suite passed 2,176 tests with four existing skips, up one from the current baseline. Tests cover rejected stale/cross-root Stop, disabled provider controls, absence of broad cancellation, job/task namespace separation, and independent child state after a parent stops. No daemon restart or deployment.
-
-
-### TASK-17.2.8 protocol implementation boundary
-
-Completed 2026-09-08 (Codex session 01a0822b-d77e-7d80-9165-92e6293dc31c), merged as 064120c with commits ea2e017 and 552ea76. The protocol exports separate DetachedJob types, all ten approved jobs requests, three revisioned job events, errors -32014 through -32022, and optional detachedJobs capability with separate periodicSampling support. Public job/command types omit environment fields; launch env remains request-only. Runtime serialization/redaction and lifecycle validation belong to later handlers, not these TypeScript declarations.
-
-Compiler fixtures cover all operations/events, old daemon compatibility, observed adoption, and negative task/job identity, public env and raw-output event checks. Independent review found no blockers; root build and full suite passed 2,178 tests with four existing skips (+2 from baseline). No runtime capability is advertised by this checkpoint; handlers, storage, supervision and sampling delivery remain unimplemented. No deployment or daemon restart. Next is TASK-17.2.9 durable metadata.
-
-
-### TASK-17.2.9 metadata and audit recovery boundary
-
-The metadata registry is a daemon-owned, single-writer component, not yet wired into RPC or process supervision. Each job.json is the canonical lifecycle record. A jobs/revision.json reservation fence prevents revision reuse across failed writes; gaps are valid. An events.jsonl prepare entry precedes the atomic metadata rename, and a commit entry follows it. SHA-256 binds audit evidence to the full canonical record, including lifecycle and immutable creation provenance. This ordering does not claim a multi-file atomic transaction.
-
-If metadata commits but its audit acknowledgement fails, the committed metadata remains authoritative and further writes stop. Reload may append the missing acknowledgement only when the audit evidence matches. Torn or conflicting audit history, a missing revision fence in a nonempty registry, or failed recovery leaves safe historical reads available with diagnostics and blocks writes. Corrupt records remain untouched and their job IDs remain reserved; unsupported newer schemas make the registry unavailable without mutation. Record and per-job audit reads/writes are bounded to 1 MiB; an audit mutation must have room for both entries before committing metadata.
-
-Loaded nonterminal state projects as unknown until a later verifier supplies current evidence; persisted controls grant no authority, including for terminal/observed records. Creation validates a supplied canonical TaskRef and its root/session relationship; reload checks the retained internal relationship without requiring the originating session/task to still exist. Public projections omit private creation metadata and unknown fields; launch environment fields are never accepted into persisted job metadata. No provider store access, process signal, output-byte store, reader-watermark implementation, RPC handler, or runtime capability advertisement is introduced here.
-
-Verification: TASK-17.2.9 completed 2026-09-08 (Codex session 01a0822b-d77e-7d80-9165-92e6293dc31c), merged as 8eabffd with implementation/fix/test ancestry retained. Independent review approved; root build passed; full suite passed 2,195 tests with four existing skips (+17). Three new recovery regressions demonstrably fail on prior revision 2263e77 and pass on the completed implementation. No deployment or daemon restart. Next is TASK-17.2.10 output and unread cursor storage.
-
-
-### TASK-17.2.10 output and reader storage boundary
-
-Completed 2026-09-08 (Codex session 01a08261-4f14-71c0-930b-894d560302e6), merged as e36cbf7. The standalone JobOutputStore coordinates all output writers for one vsagent home. JobOutputDisk persists a unique generation, monotonic logical byte end, and bounded frame index. A hashed staged log/index pair and durable journal recover interrupted appends or compaction across either rename. Logical gaps survive compaction; removing all bytes preserves generation and end. Physical reads and copies use bounded buffers.
-
-Reads enforce 64 KiB/1,000-line ceilings, including escaped-text expansion, and never acknowledge a reader. Complete or incomplete valid UTF-8 interiors cannot become read/ack cursors; malformed bytes remain pageable escaped binary output. Chunks expose binary/control flags, and reads/projections expose exact removed ranges. Agent watermarks persist per target session in atomic readers.json with compare-and-set and monotonic advancement.
-
-Retention rolls by frame under 8 MiB/job and 128 MiB/global ceilings (also bounded to 4,096 index entries). Terminal policy retains any surviving original first 64 KiB plus final 1 MiB, then expires output after seven days. Output expiry preserves cursor/reader state and does not delete the registry metadata. Output-state maintenance is explicit; later lifecycle integration supplies terminal transitions and schedules maintenance.
-
-This is a sole-writer storage component, with no RPC registration, job.json projection updates, process supervision, sampling delivery, or UI. Text is HTML-encoded display data; consumers must honor that encoding. Appends currently stage a copy of the retained log, preserving recovery correctness at the cost of write amplification; no performance claim is made for high-frequency writers.
-
-Verification: independent adversarial review approved; parent ran all 45 focused tests and the integrated root build/full suite (2,240 passed, four existing skips; +45). Independent regression tests proved malformed-reader handling and expired-output pagination failures before their fixes. No deployment or daemon restart. Next is TASK-17.2.11 read-only RPC/events.
+Terminal retention and aggregate output grants are distinct from registry metadata
+retirement. Each owner enforces its durable cap; retirement requires evidence that
+capture is drained and ownership is relinquished before releasing capacity.

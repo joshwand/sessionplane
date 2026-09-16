@@ -1,18 +1,9 @@
-# Transcript search (B43)
+# Transcript search
 
-Status review 2026-09-16: all five B43 increments shipped. The in-memory cache,
-RPC, sidebar results, jump-to-hit and field toggles exist. Workspace filtering uses
-`sessionIds` to include worktree sessions, rather than only exact `projectPath`.
-Codex results come from its app-server and open the thread without an invented
-item jump target. TASK-20 retains the scope, distant-hit paging budget, readiness
-race, write-only fields and cap-note follow-ups. TASK-58 replaced only the custom
-in-session find bar with VS Code's native webview Find, which searches rendered
-virtualized content; it did not replace sidebar/full-transcript search.
-The measurements and increment-1/2 records below are historical evidence.
-
-Design pass 2026-08-19. The measurements below were taken on Alex's machine that day and are
-expensive to re-gather; treat them as the reason for the no-index decision, and re-measure
-before overturning it.
+Claude transcript search uses a stat-validated in-memory extract cache and bounded
+reads. Sidebar search covers stored history; native in-session Find covers only
+rendered virtualized content. Codex search uses the app-server and opens threads
+without inventing item targets.
 
 ## Measured facts (2026-08-19)
 
@@ -39,8 +30,7 @@ the daemon. That is a cache, not an index: a cold start is just a first slow sea
 staleness cannot happen because every search stat-validates every file.
 
 Rejected: reusing `search.db`. No FTS index means querying it is still a full text scan,
-only in SQLite, and it is six weeks stale. `usage.db` holds no text, so the standing open
-question about needing Alex's sign-off to use it does not arise for search.
+only in SQLite, and the measured copy is stale. `usage.db` contains no searchable text.
 
 ## What gets searched
 
@@ -81,7 +71,7 @@ out unnecessary.
 
 - `packages/transcript/src/search.ts`: pure functions - `extractSearchableText(ParsedLine)`,
   `matchRecord`, `buildSnippet`, scoring. Testable without I/O, same shape as `paging.ts`.
-- `packages/daemon/src/search.ts` (`SearchService`): enumerates via `ClaudeStore`, keeps per
+- `packages/daemon/src/search.ts` (`SearchService`): enumerates via `SessionService.listSessionsForSearch()`, keeps per
   file `{size, mtimeMs, docs}` where a doc is the extracted text per record. Each search
   stats every file (~800 stats, milliseconds), reuses cached docs on a size+mtime match and
   re-extracts otherwise. Extracted text excludes tool outputs, base64, and progress records,
@@ -150,134 +140,40 @@ Search lives in the sidebar, where the field already exists (title-bar search bu
   and says so. A precise window-at-offset subscribe variant is a v2 upgrade if that case ever
   matters.
 
-## Build increments
+## Matching invariants
 
-Each reaches a compiling, tested state; one agent each.
+Case folding must preserve offsets into the original text. Unicode lowercasing can
+expand a character into multiple code units; match-range tests must slice the
+original text to detect drift. Snippets expose truncation flags rather than inserting
+ellipsis characters that shift offsets.
 
-1. `@vsagent/transcript` search primitives: `search.ts` extractor (field classification and
-   wrapper rejection), matcher, snippet and ranges builder, scoring. Pure, unit tested.
-2. Daemon `SearchService` plus the RPC: `sessions.search` in `protocol/src/rpc.ts`, dispatch
-   in `server.ts`, `daemon/src/search.ts` with the raw pre-filter, extract cache, stat
-   validation, caps, and abort-on-supersede. Tests against a temp `claudeDir` fixture.
-3. Sidebar results mode: `model.ts` state and pure row builders for results, stats, and empty
-   states; `Sidebar.tsx` rendering; bridge message; scope-chip to `params.scope` mapping.
-4. Jump to hit: `openSession` jump target through `sidebar-view.ts` to the chat panel,
-   page-until-found with budget, scroll and highlight in `App.tsx`.
-5. Toggles and polish: tool-output and thinking toggles in the results header, "+N more per
-   session" expansion, optionally the start of subagent sidecar inclusion.
+Terms AND across the whole record; the reported field covers the most terms, with
+field weight breaking ties. A missing timestamp does not imply age. System records
+and discriminator values are not searchable text. Command arguments remain user
+intent; compaction summaries are searchable as assistant text.
 
-## Decisions for Alex
+The raw-byte pre-filter is conservative: escaped query bytes, Unicode/slash escapes,
+Kelvin-sign case folding and numeric stringification must not cause real matches to
+be rejected before parsing. Wrapper-splice queries remain a known exception because
+extraction can join text that never occurs contiguously in the raw transcript.
 
-1. Reuse `search.db`? Recommendation no, for the staleness and missing-FTS reasons above.
-   `usage.db` is confirmed to hold no text, so it needs no sign-off for search.
-2. Tool outputs searchable by default? They are most of the bytes and most of the noise, but
-   occasionally the thing you remember is a stack trace. Recommendation: off by default, one
-   toggle in the results header.
-3. Subagent sidecars in scope? Plus 250 MB and 630 files, and hits there cannot open as
-   sessions. Recommendation: defer to increment 5 as an opt-in toggle, opening the existing
-   subagent drill-in.
-4. Enter-to-search or debounced search-as-you-type against the daemon? Warm scans are
-   0.3-1 s so live search is feasible. Recommendation: Enter for v1, revisit once the extract
-   cache has proven itself.
-5. Extract-cache memory budget. Recommendation: 256 MB LRU, overflow falls back to an
-   uncached streaming scan, tune from real telemetry.
+## Enumeration and freshness
 
-## Increment 1 built 2026-08-20 (ec5b1c0, merged)
+`SessionService.listSessionsForSearch()` combines its TTL-cached session listing with
+project enumeration and per-transcript stat checks. Unseen files are loaded, removed
+files disappear, and known files carry current mtimes. Cached titles or models may
+lag; searchable record text is separately stat-validated. Scan order and `since`
+filtering use current mtimes.
 
-`packages/transcript/src/search.ts` plus 37 tests. Exports `extractSearchableText`, `parseQuery`,
-`matchRecord`, `buildSnippet`, `recencyDecay`, `termProximityBonus`, `scoreMatch`, with the
-weights, half-life, snippet width, proximity window, and wrapper lists as named constants.
+Workspace filtering uses `sessionIds` to include worktree sessions rather than
+relying on an exact `projectPath`. Search is superseded per connection; cancellation
+is per session rather than mid-file. Sidecar search remains outside the supported
+scope. Excessive hit limits are rejected rather than silently clamped.
 
-Bug found by adversarial review and fixed, worth remembering: `toLowerCase()` is not
-length-preserving - Turkish capital I with dot becomes two code units - so match ranges drifted
-off the verbatim text after such a character. Replaced with a length-preserving `foldCase`. The
-regression test slices the ORIGINAL text at the reported range, which is the only assertion shape
-that catches this.
+## Remaining decisions
 
-Choices made where the design was silent. Items 1 and 2 widen or extend the design's rules and
-want Alex's confirmation; the rest are recorded so nobody re-litigates them.
-
-1. `<command-args>` is KEPT alongside `<command-message>`. The design named only the latter, but
-   sampling the real store showed `command-args` holds text the person typed. `<command-name>`
-   stays rejected. This widens the design's rule.
-2. Compaction-summary user records (`isCompactSummary`) are classified as `assistant` text rather
-   than dropped, so compacted sessions stay findable. Not in the design's table.
-3. `system` records are rejected - they carry Claude Code's own local-command echoes.
-4. A record with no usable timestamp gets a recency factor of 1; a missing field says nothing
-   about age.
-5. Terms AND across the whole record, but a hit reports one field, so the reported chunk is the
-   one covering the most terms, ties broken on field weight. The design did not say what field a
-   cross-field hit reports.
-6. The value of any `type` key is dropped when stringifying tool inputs and outputs - it is a
-   discriminator, so keeping it would make every tool result match "text".
-7. `buildSnippet` inserts no ellipsis, since that would shift every offset. It returns
-   `truncatedStart`/`truncatedEnd` for the UI to render one.
-
-## Increment 2 built 2026-08-21 (2e70456, merged)
-
-`packages/daemon/src/search.ts` (SearchService), the `sessions.search` dispatch in `server.ts`,
-and the protocol types. 39 tests across `search.test.ts` and `search-rpc.test.ts`, both building
-their `.claude` under `mkdtemp` roots so nothing reads the real store.
-
-### The pre-filter can only ever produce false POSITIVES
-
-This is the load-bearing property of the whole no-index design: a raw `Buffer.indexOf` pre-filter
-that skips a file whose text genuinely matches silently loses real hits, and a search that
-silently loses hits is worse than no search. Four distinct false-negative paths were found and
-closed, three of them only after the first fix looked complete:
-
-1. A term whose bytes JSON escapes - quote, backslash, control character, non-ASCII - is never
-   filtered on at all.
-2. A failed byte search is not believed in a file containing a `\u` escape or `\/`, because the
-   stored form may have written the term out of the raw bytes.
-3. U+212A KELVIN SIGN is the only non-ASCII code point whose length-preserving lowercase is
-   ASCII, so its presence disables rejection for any term bearing a `k`.
-4. A term that could be `String()`'s rendering of a number is never filtered on, because the
-   extractor re-renders numbers (`1e3` becomes the text `1000`).
-
-Measured on the real store, which is what made the conservative guard affordable: 794 files /
-779 MB, of which 135 contain a `\u` escape, 27 contain `\/`, and none contain Kelvin or long s.
-So 17% of files fall back to parsing rather than the pre-filter being weakened. Read plus four
-byte-scan passes over the whole store: 738 ms warm.
-
-Fixture measurement, 200 sessions / 108 MB: a rare term scans all 200 files in 0.52-0.89 s, of
-which 0.14-0.35 s is `listAllSessions`. A common term hits the 200-hit cap after 40 files in
-0.49-0.85 s with `truncated: true` and 42 MB resident extract.
-
-### Known gaps, deliberately left
-
-1. Enumeration cost per search. `SearchService` defaults to `store.listAllSessions()`, which
-   re-reads up to 512 KB of head and tail per file every search. `SessionService` already holds a
-   TTL-cached listing that fits the existing `listSessions` injection point, but `allSessions()`
-   is private. A visibility change plus one line in `server.ts`. Worth doing BEFORE increment 3.
-2. Wrapper-splice false negative. The extractor joins text across a stripped wrapper tag, so a
-   term straddling that seam is filtered out. Measured rather than guessed: 428 of 795 real files
-   hold a wrapper tag with a term character against it, so guarding on it sends the majority of
-   the store to the parser. Kept as a measured exception - it needs a query for a string that
-   appears verbatim in no transcript. Alex's call whether to close it anyway.
-3. Abort granularity is per session, not mid-file, so a supersede during the pathological 251 MB
-   transcript waits for that file.
-4. `subagents: true` is refused loudly; sidecars are increment 5.
-
-`maxHits`/`maxHitsPerSession` above `SEARCH_MAX_HITS_LIMIT` (2000) are REFUSED, not silently
-clamped. A non-string query is `InvalidParams`, not an internal error.
-
-## Gap 1 closed 2026-08-21 (93bf54f, merged): per-search enumeration
-
-`SearchService` no longer calls `store.listAllSessions()` per search. New
-`SessionService.listSessionsForSearch()` serves the TTL-cached listing, then closes the
-freshness hole the cache would otherwise open with a readdir of the projects tree plus one
-`stat` per transcript: an unseen transcript is read fresh, a known one carries the mtime the
-stat just observed rather than the cached one, and one no longer on disk is dropped.
-
-Measured on the real store (204 project dirs, 801 transcripts): the sweep costs 8-12 ms
-against the ~130 ms rescan it replaces.
-
-Why this does not weaken the no-stale-result guarantee: `title`, `model`, and the rest of a
-known session's metadata can still be up to `LIST_CACHE_TTL_MS` stale, and none of it is
-searched. Record text comes from the transcript, which `SearchService` stat-validates per file.
-`mtimeMs` is the only cached field a search makes a decision on, and it is exactly the field the
-per-transcript stat refreshes - it orders the scan and answers `scope.since`.
-
-Gaps 2 (wrapper-splice false negative), 3 (per-session abort granularity), and 4 (sidecars) from
-the increment-2 section remain open.
+TASK-20 tracks workspace scope, distant-hit paging within the byte budget, the
+ready-before-subscribe race, unused client fields, and cap wording when truncation
+has not been established. These are separate from native in-session Find. Search
+measurements support the no-index decision; changes to that decision need new
+measurements rather than assumptions about current corpus size.

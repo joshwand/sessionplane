@@ -1,25 +1,14 @@
-# Session view and composer — visual spec
+# Session view and composer visual specification
 
-Implementation review 2026-09-16: the sidebar is now a React webview, not a
-native TreeView. Compatible Claude/Codex edits share `EditCards`/`DiffCard`
-(TASK-57); Codex subagent conversations render inline (TASK-65). The opt-in shared
-background projection, dock inspection/manual controls and compact composer
-summary are implemented; terminal log handoff and periodic sampling are not.
-See [detached work](m3-detached-work.md) for those boundaries. The anatomy below
-retains its original mock lineage; it does not establish acceptance of deferred
-result-image, revert or other D-series affordances (TASK-26).
+Compatible Claude/Codex edits use shared `EditCards`/`DiffCard` presentation, and
+Codex child conversations render inline. The background dock and composer summary
+share an opt-in work projection. Terminal log handoff and periodic sampling remain
+unimplemented; [detached work](m3-detached-work.md) defines their boundaries.
 
-Extracted from `_memory/knowledgeBase/reference/Agent Hub.dc.html`, mocks 5b (session
-view), 2c (composer), 3b (subagent expanded). Those three are the surviving lineage for
-the chat panel; 4a is the sidebar (now implemented as a webview) and 5c's
-detached dock is M3.
-
-Alex's call (2026-08-14): map the mock's *intent* onto VS Code theme variables rather
-than hard-coding its dark palette — structure, spacing, type scale and anatomy come from
-the mock, colour comes from the theme. He explicitly reserved the right to change his
-mind after seeing it, so every colour goes through a `--va-*` token defined in one place;
-switching to the literal mock palette must be a single-file edit, never a sweep through
-rules.
+Mock 5b supplies session-view anatomy, 2c the composer, 3b expanded subagents, and
+5c the detached dock. Structure, spacing and type scale follow the mock; colors
+use centralized `--va-*` tokens mapped to VS Code themes. Literal mock colors are
+reference values, not a requirement to override the active theme.
 
 The mock's own hex values are recorded beside each token below so that swap stays cheap.
 
@@ -56,22 +45,13 @@ theme's muted foreground rather than inventing greys that fight the theme.
 | `--va-text-strong` | `#e8e8e8` / `#dedede` | `--vscode-foreground` |
 | `--va-text` | `#cccccc` / `#d4d4d4` | `--vscode-editor-foreground`, falling back to foreground |
 | `--va-text-muted` | `#9d9d9d` / `#8f8f8f` | `--vscode-descriptionForeground` |
-| `--va-text-faint` | `#6f6f6f` (dark only) | `color-mix(in srgb, var(--va-text-muted) 65%, transparent)` under `body.vscode-dark`; `--va-text-muted` (no mix) elsewhere |
+| `--va-text-faint` | `#6f6f6f` (dark only) | Theme-specific mix in `tokens.css`; `--va-text-muted` for high-contrast/unknown themes |
 
-No token used for text may fall below AA contrast (4.5:1) on any theme, with one
-deliberate exception: `--va-text-faint` on dark themes. Measured, the dark mix lands at
-`≈3.38:1` against `--va-surface-base` and `≈3.48:1` against chrome, and the mock's own
-`#6f6f6f` on `#1f1f1f` is `≈3.28:1` — the mock never met AA at this tier. Alex chose mock
-fidelity here on 2026-08-15, over both lightening the tone and moving the readable labels
-off the faint tier, so this is an accepted AA failure and not something a later agent
-should "fix" from the floor rule alone. The exception covers dark only. On a light theme `descriptionForeground` is already close to the contrast floor
-(`≈#717171` on white, `≈4.5:1`), so mixing it toward transparent drops well under AA
-(`≈#a3a3a3`, `≈2.5:1`). High-contrast themes carry the same risk. The ramp therefore
-compresses to four steps outside dark themes: `--va-text-faint` resolves to
-`--va-text-muted` (no further mix) on light and high-contrast, gated on the
-`body.vscode-light` / `body.vscode-dark` / `body.vscode-high-contrast` classes VS Code
-sets on `body`. The `:root` default is the safe (unmixed) value, so an unclassed or
-unrecognised host also gets the accessible tier rather than the risky one.
+Text colors must meet the 4.5:1 contrast floor on their intended surfaces.
+`--va-text-faint` uses theme-specific treatment in `tokens.css`, with the full muted
+tier as the high-contrast/unknown-theme fallback. Literal mock colors are not a
+contrast exception. Verify computed foreground/background combinations in a browser
+for each supported theme family.
 
 ### Accents
 

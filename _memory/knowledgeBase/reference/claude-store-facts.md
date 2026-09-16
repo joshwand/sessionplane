@@ -16,7 +16,7 @@ All read-only for us. Fuller context in `../designs/vsagent-plan.md`.
 
 ## Measured facts from the D-series builds (2026-08, expensive to regather)
 
-Corpus scans over `~/.claude/projects` on Alex's machine (758-1278 transcripts depending on scan date) plus live API/SDK probes. Kept here after theBacklog.md's done-item detail was pruned (2026-08-17).
+Corpus scans over `~/.claude/projects` on a local development corpus (758-1278 transcripts depending on scan date) plus live API/SDK probes. Kept here after theBacklog.md's done-item detail was pruned (2026-08-17).
 
 - Cost is never persisted to disk: a scan of all 758 transcripts (716MB, 161,433 records, 0 unparseable) found no cost-shaped key anywhere. Result messages carrying cost are an SDK stream type Claude Code does not write. Any spend figure derived from disk is impossible; daemon-observed spend is a floor on lifetime cost. The SDK's `total_cost_usd` is a running total (latest replaces, never sum).
 - `create` tool results are not a diff-stat source: all 1,154 `type: 'create'` results across 1,249 transcripts carry `structuredPatch: []`. Treat a `Write` with a path as an edit when counting changes.

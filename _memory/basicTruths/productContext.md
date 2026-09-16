@@ -1,6 +1,6 @@
 # Product Context
 
-vsagent gives Alex a first-class VS Code surface for coding-agent sessions — Claude Code and Codex running locally, with other agents and remote substrates (ssh, docker/microvm, cloud runners) and web/mobile clients remaining future scope.
+vsagent provides a first-class VS Code surface for coding-agent sessions — Claude Code and Codex running locally, with other agents and remote substrates (ssh, docker/microvm, cloud runners) and web/mobile clients remaining future scope.
 
 Core needs it serves:
 

@@ -1,18 +1,13 @@
 # Choosing a provider profile per session
 
-Status: partially implemented; reconciled 2026-09-16 against merged source and
-TASK-31/31.4/31.5/31.6/31.7, TASK-44 and TASK-53. Written 2026-08-30.
-Creation selection and the active-profile chip exist. Manual switching remains
-unimplemented; quota fallback has daemon support but incomplete client integration.
-
-Alex approved both creation-time selection and manual live switching on 2026-08-30.
-The latter remains authorized scope under TASK-31.7, not a new proposal for approval.
+Creation-time selection and the active-profile chip are implemented. Manual live
+switching remains approved but unimplemented scope under TASK-31.7. Quota fallback
+has daemon support but incomplete client integration.
 
 ## Implemented creation and display
 
 `packages/extension/src/agent-profile-picker.ts` builds one picker grouped by Claude
-and Codex. The CLI-auth row comes first (TASK-53), superseding the original plan's
-settings-primary-first ordering. Eligible configured profiles follow, with the
+and Codex. The CLI-auth row comes first. Eligible configured profiles follow, with the
 configured primary labelled default. Profile rows show their model; the CLI-auth
 row still lacks the model display required by TASK-31.5 AC3.
 
@@ -51,15 +46,14 @@ client wiring; TASK-31.4/TASK-32 retain real exhausted-key acceptance work.
 TASK-31.5 remains In Progress: model text is absent for the CLI-auth row, and tests
 of the persistence primitives do not prove that the actual creation closure stores
 the picked profile end to end. These are acceptance gaps, not a claim that creation
-selection is absent. TASK-31.6 is Done. No statuses were advanced by this review.
+selection is absent. TASK-31.6 is Done. 
 
 ## Live switch: proposed profile picker beside the model picker
 
 The remainder of this section is the unimplemented TASK-31.7 design. There is no
 `profiles.set` RPC or composer profile selector in the current implementation.
-Original source line numbers below describe the design-time code, not stable links.
 
-`ComposerPickers` (`webview/src/ComposerToolbar.tsx:169`) already renders a model
+`ComposerPickers` (`webview/src/ComposerToolbar.tsx`) already renders a model
 `<select>` and a permissions `<select>` wired through `bridge.ts` to RPC `models.set`.
 A third `<select id="profile-select">` follows that pattern exactly, populated from a
 new `{ type: 'profiles', profiles }` message the extension pushes alongside the
@@ -102,7 +96,7 @@ A new RPC beside `models.set` in `rpc.ts`:
 ```
 
 Daemon-side the work is a refactor before it is a feature. `handleQuotaFailure`
-(`server.ts:~1750`) already contains the whole switch sequence: guard against a
+(`server.ts`) already contains the whole switch sequence: guard against a
 concurrent switch, bump `runnerEpoch` before any await, append the history record,
 write `profileFallbackStore`, move `profileChainIndex`, stop the old runner, attach a
 new one, replay the buffered turn and flush pending sends. Everything from the history
@@ -158,8 +152,7 @@ proposed design, not the current provider configuration UI.
 - Should the creation picker remember the last agent+profile per project, MRU-style,
   rather than always sorting the settings default first? Cheap to add later on top of
   the same picker; deliberately not in the first cut.
-- Is a keybinding worth contributing for `vsagent.newSession`, now that the pick
-  carries more of the decision? None exists today.
+- Should `vsagent.newSession` have a keybinding? None exists today.
 - The composer already has two `<select>` elements. A third may crowd the toolbar at
   narrow widths; the visual spec in `sidebar-visual-spec.md` does not cover the
   composer, so this needs a look at real widths before implementation.

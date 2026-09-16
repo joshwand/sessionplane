@@ -5,8 +5,6 @@ section of `AGENTS.md`. Keep shipped architecture here and detailed component
 designs in [`../knowledgeBase/designs/`](../knowledgeBase/designs/); distinguish
 approved plans from implemented behavior.
 
-Reviewed against merged source and Backlog on 2026-09-16 (TASK-81).
-
 ```text
 VS Code extension ── authenticated loopback WS JSON-RPC ── daemon
     │                                                       ├─ Claude SDK runners + disk feeds

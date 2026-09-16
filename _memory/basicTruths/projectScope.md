@@ -1,8 +1,7 @@
 # Project Scope
 
-Reviewed 2026-09-16. [The founding plan](../knowledgeBase/designs/vsagent-plan.md)
-records the original milestones; later approved component designs and explicit user
-decisions refine that scope. Backlog is the execution/status source of truth.
+[The product plan](../knowledgeBase/designs/vsagent-plan.md)
+defines architectural constraints; component designs define feature scope. Backlog is the execution/status source of truth.
 
 **Established architecture:** a local daemon owns provider runners; the VS Code
 extension hosts chat and sidebar webviews over authenticated JSON-RPC. Claude uses
@@ -26,7 +25,7 @@ job expiry. See [detached work](../knowledgeBase/designs/m3-detached-work.md).
 (TASK-16), manual live provider switching (TASK-31.7), remaining fallback integration
 and acceptance, and the proposed [custom settings window](../knowledgeBase/designs/custom-settings-window.md)
 (TASK-67, Pending Review). Do not equate an approved design or implemented backend
-with shipped UI or completed acceptance. Bring incompatible daemon RPC changes to Alex.
+with shipped UI or completed acceptance. Incompatible daemon RPC changes require explicit design approval.
 
 **Hard constraints:**
 
