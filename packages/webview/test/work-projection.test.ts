@@ -21,6 +21,7 @@ describe('WorkProjection', () => {
     projection.replace({ ...snapshot(), taskTree: 'unsupported' });
     const fallback = selectWorkSummary(projection.state(), [sessionTask('local'), sessionTask('local')]);
     expect(fallback).toMatchObject({ taskCount: 1, activeTaskCount: 1, agentSource: 'session', backgroundAgentCount: 0, taskControlsAvailable: false });
+    expect(selectWorkSummary(projection.state(), [])).toMatchObject({ taskCount: 0, activeTaskCount: 0, agentSource: 'none', backgroundAgentCount: 0 });
 
     projection.replace(snapshot([task('tree')]));
     const authoritative = selectWorkSummary(projection.state(), [sessionTask('local', 'ok')]);

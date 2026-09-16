@@ -277,7 +277,7 @@ export function selectWorkSummary(state: WorkProjectionState, sessionTasks?: rea
     taskAvailability: state.taskTree, jobAvailability: state.detachedJobs,
     taskControlsAvailable: !useSessionTasks && !state.stale && state.taskTree === 'ready',
     jobControlsAvailable: !state.stale && state.detachedJobs === 'ready',
-    agentSource: useSessionTasks && fallbackTaskIds.size > 0 ? 'session' : taskIds.size > 0 ? 'task-tree' : 'none',
+    agentSource: useSessionTasks ? fallbackTaskIds.size > 0 ? 'session' : 'none' : taskIds.size > 0 ? 'task-tree' : 'none',
   };
 }
 
