@@ -117,6 +117,20 @@ describe('composer queueing', () => {
     expect(button?.getAttribute('title')).toBe('Queue for the next turn (Enter)');
   });
 
+  it('keeps Queue and offers interrupt-and-send for a running draft', () => {
+    const container = startRunning();
+    const textarea = container.querySelector('textarea')!;
+    fireEvent.change(textarea, { target: { value: 'replace this turn' } });
+    expect(container.querySelector('.composer-button.send')?.textContent).toContain('Queue');
+    const replace = container.querySelector('.composer-button.interrupt-and-send');
+    expect(replace?.textContent).toContain('Interrupt and send');
+    fireEvent.click(replace!);
+    expect(posted).toContainEqual({ type: 'interruptAndSend', text: 'replace this turn' });
+    expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
+    dispatch({ type: 'interruptAndSendAccepted' });
+    expect(container.querySelector('.message-queue')).toBeNull();
+  });
+
   it('drains one message per turn yield', () => {
     const container = startRunning();
     type(container, 'first queued');

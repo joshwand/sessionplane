@@ -659,6 +659,9 @@ export class ChatPanels {
           .call('sessions.interrupt', { sessionId })
           .catch((error) => this.log(`interrupt failed: ${String(error)}`));
         break;
+      case 'interruptAndSend':
+        await this.interruptAndSend(sessionId, panel, message.text, message.attachments);
+        break;
       case 'respondPermission': {
         const params: {
           sessionId: string;
@@ -1125,6 +1128,27 @@ export class ChatPanels {
         type: 'sendFailed',
         message: sendFailureMessage(firstError),
       });
+    }
+  }
+
+  /** Replace the active turn without letting a webview message race its stop. */
+  private async interruptAndSend(
+    sessionId: string,
+    panel: vscode.WebviewPanel,
+    text: string,
+    attachments?: readonly Attachment[],
+  ): Promise<void> {
+    const params: { sessionId: string; text: string; attachments?: Attachment[] } = { sessionId, text };
+    if (attachments !== undefined && attachments.length > 0) params.attachments = [...attachments];
+    try {
+      const result = await this.client.call('sessions.interruptAndSend', params);
+      if (result.attachedTokens !== undefined) {
+        void panel.webview.postMessage({ type: 'attachedTokens', tokens: result.attachedTokens.tokens, partial: result.attachedTokens.partial });
+      }
+      void panel.webview.postMessage({ type: 'interruptAndSendAccepted' });
+    } catch (error) {
+      this.log(`interrupt and send failed for ${sessionId}: ${String(error)}`);
+      void panel.webview.postMessage({ type: 'sendFailed', message: sendFailureMessage(error) });
     }
   }
 

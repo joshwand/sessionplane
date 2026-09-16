@@ -249,7 +249,9 @@ export class CodexRunner implements Runner {
       threadId: this.threadId,
       turnId: this.turnId,
     });
-    this.setStatus('idle');
+    // The turn remains live until its terminal notification. Reporting idle
+    // from the request acknowledgement lets a replacement turn race the old
+    // turn/completed notification and corrupt the active turn id.
   }
 
   setPermissionMode(mode: string): Promise<void> {

@@ -285,8 +285,11 @@ export function App(): JSX.Element {
       // A turn with no attachments sends exactly the message it always did:
       // the field is left off rather than sent empty.
       const wire = wireAttachments(released.attachments);
-      const message: ViewMessage =
-        wire.length > 0
+      const message: ViewMessage = event.type === 'interruptAndSend'
+        ? wire.length > 0
+          ? { type: 'interruptAndSend', text: released.text, attachments: wire }
+          : { type: 'interruptAndSend', text: released.text }
+        : wire.length > 0
           ? { type: 'send', text: released.text, attachments: wire }
           : { type: 'send', text: released.text };
       vscodeApi().postMessage(message);
@@ -716,6 +719,10 @@ export function App(): JSX.Element {
           setError(message.message);
           break;
         }
+        case 'interruptAndSendAccepted':
+          composerSendRef.current = undefined;
+          applyQueueEvent({ type: 'interruptAndSendAccepted' });
+          break;
         case 'error':
           setError(message.message);
           break;
@@ -1093,6 +1100,7 @@ export function App(): JSX.Element {
             />
           }
           running={running === true}
+          interruptAndSendPending={queue.interrupting}
           busy={!canRelease(queue, session?.status)}
           disabled={session === undefined}
           placeholder={
@@ -1137,6 +1145,16 @@ export function App(): JSX.Element {
             // flushing into the session they just interrupted.
             applyQueueEvent({ type: 'interrupted' });
             vscodeApi().postMessage({ type: 'interrupt' });
+          }}
+          onInterruptAndSend={(text) => {
+            setSentTokens(undefined);
+            const result = applyQueueEvent({ type: 'interruptAndSend', text, attachments });
+            if (result.send !== undefined) composerSendRef.current = result.send.id;
+            // A prior queue release can still be unacknowledged. The reducer
+            // kept it and queued this draft, so preserve the ordinary stop
+            // action instead of replacing that in-flight message.
+            if (result.send === undefined) vscodeApi().postMessage({ type: 'interrupt' });
+            updateAttachments(() => []);
           }}
         />
       </div>

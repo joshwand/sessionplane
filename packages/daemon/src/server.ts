@@ -363,6 +363,17 @@ export class DaemonServer {
   readonly sessions: SessionService;
   private readonly feeds = new Map<string, ChatFeed>();
   private readonly runners = new Map<string, Runner>();
+  /** A replacement turn that must wait for its interrupted runner to yield. */
+  private readonly interruptSends = new Map<string, {
+    runner: Runner;
+    text: string;
+    attachments?: UserContentBlock[];
+    estimate?: RpcRequestMap['sessions.send']['result']['attachedTokens'];
+    interruptConfirmed: boolean;
+    yielded: boolean;
+    resolve: (result: RpcRequestMap['sessions.send']['result']) => void;
+    reject: (error: Error) => void;
+  }>();
   /** Runner-reported model/mode/context per attached session; cleared on runner exit. */
   private readonly runnerState = new Map<string, RunnerState>();
   /**
@@ -2282,6 +2293,59 @@ export class DaemonServer {
         await runner.interrupt();
         return { ok: true };
       }
+      case 'sessions.interruptAndSend': {
+        const p = params as RpcRequestMap['sessions.interruptAndSend']['params'];
+        if (typeof p.text !== 'string') throw new RpcError(RpcErrorCodes.InvalidParams, 'text must be a string');
+        let validated: ValidatedAttachments | undefined;
+        if (p.attachments !== undefined && p.attachments !== null) {
+          if (!Array.isArray(p.attachments)) throw new RpcError(RpcErrorCodes.InvalidParams, 'attachments must be an array');
+          try {
+            const target = await this.findSessionAnywhere(p.sessionId);
+            if (target?.provider === 'codex' && p.attachments.some(a => a.kind === 'pdf' || a.kind === 'text')) {
+              throw new AttachmentError('Codex does not support PDF or text-file attachments');
+            }
+            validated = validateAttachments(p.attachments);
+          } catch (error) {
+            if (error instanceof AttachmentError) throw new RpcError(RpcErrorCodes.InvalidParams, error.message);
+            throw error;
+          }
+          if (validated.blocks.length === 0) validated = undefined;
+        }
+        if (this.interruptSends.has(p.sessionId)) {
+          throw new RpcError(RpcErrorCodes.InvalidRequest, 'an interrupt-and-send is already pending');
+        }
+        const runner = this.runners.get(p.sessionId);
+        if (runner === undefined) throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner; resume first`);
+        // A stale UI can offer the control just after the prior turn yielded.
+        // In that case deliver normally; there is no turn left to interrupt.
+        if (runner.status === 'idle') {
+          if (this.profileChains.has(p.sessionId)) this.bufferedTurns.set(p.sessionId, { text: p.text, ...(validated !== undefined ? { attachments: validated.blocks } : {}) });
+          runner.send(p.text, validated?.blocks);
+          return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
+        }
+        return await new Promise<RpcRequestMap['sessions.interruptAndSend']['result']>((resolve, reject) => {
+          this.interruptSends.set(p.sessionId, {
+            runner,
+            text: p.text,
+            ...(validated !== undefined ? { attachments: validated.blocks, estimate: validated.estimate } : {}),
+            interruptConfirmed: false,
+            yielded: false,
+            resolve,
+            reject,
+          });
+          void runner.interrupt().then(() => {
+            const pending = this.interruptSends.get(p.sessionId);
+            if (pending?.runner !== runner) return;
+            pending.interruptConfirmed = true;
+            void this.releaseInterruptSend(p.sessionId, runner);
+          }).catch((error: unknown) => {
+            const pending = this.interruptSends.get(p.sessionId);
+            if (pending?.runner !== runner) return;
+            this.interruptSends.delete(p.sessionId);
+            reject(error instanceof Error ? error : new Error(String(error)));
+          });
+        });
+      }
       case 'sessions.stopTask': {
         const p = params as RpcRequestMap['sessions.stopTask']['params'];
         // Task ids belong to a specific runner (RunnerState.tasks: "when the
@@ -3868,6 +3932,11 @@ export class DaemonServer {
           this.runnerStatusSince.set(activeSessionId, { status, at: Date.now() });
         }
         if (status === 'exited' || status === 'error') {
+          const pending = this.interruptSends.get(activeSessionId);
+          if (pending?.runner === runner) {
+            this.interruptSends.delete(activeSessionId);
+            pending.reject(new Error('The interrupted session stopped before the replacement message could be sent.'));
+          }
           this.runners.delete(activeSessionId);
           // Runner facts (model, mode, context) describe a live runner only.
           this.runnerState.delete(activeSessionId);
@@ -3887,6 +3956,13 @@ export class DaemonServer {
           if (status === 'exited') this.clearFallbackChainState(activeSessionId);
         }
         void this.broadcastSessionStatus(activeSessionId, mapRunnerStatus(status));
+        if (status === 'idle') {
+          const pending = this.interruptSends.get(activeSessionId);
+          if (pending?.runner === runner) {
+            pending.yielded = true;
+            void this.releaseInterruptSend(activeSessionId, runner);
+          }
+        }
         if (status === 'idle') {
           const feed = this.feeds.get(activeSessionId);
           if (feed instanceof CodexFeed) void feed.refresh().catch(() => undefined);
@@ -4040,6 +4116,26 @@ export class DaemonServer {
       throw new RpcError(RpcErrorCodes.InternalError, `runner start failed: ${String(error)}`);
     }
     return activeSessionId;
+  }
+
+  /** Delivers a staged replacement only after the same runner actually yielded. */
+  private async releaseInterruptSend(sessionId: string, runner: Runner): Promise<void> {
+    const pending = this.interruptSends.get(sessionId);
+    if (pending === undefined || pending.runner !== runner || this.runners.get(sessionId) !== runner ||
+        !pending.interruptConfirmed || !pending.yielded) return;
+    this.interruptSends.delete(sessionId);
+    try {
+      if (this.profileChains.has(sessionId)) {
+        this.bufferedTurns.set(sessionId, {
+          text: pending.text,
+          ...(pending.attachments !== undefined ? { attachments: pending.attachments } : {}),
+        });
+      }
+      runner.send(pending.text, pending.attachments);
+      pending.resolve(pending.estimate === undefined ? { ok: true } : { ok: true, attachedTokens: pending.estimate });
+    } catch (error) {
+      pending.reject(error instanceof Error ? error : new Error(String(error)));
+    }
   }
 
   /**

@@ -193,6 +193,11 @@ export interface RpcRequestMap {
     result: { ok: true; attachedTokens?: TurnTokenEstimate };
   };
   'sessions.interrupt': { params: { sessionId: string }; result: { ok: true } };
+  /** Stop the active turn, then deliver this turn after its yield is observed. */
+  'sessions.interruptAndSend': {
+    params: { sessionId: string; text: string; attachments?: Attachment[] };
+    result: { ok: true; attachedTokens?: TurnTokenEstimate };
+  };
   /**
    * Stop one delegated task without interrupting the turn. `taskId` is a
    * `Session.tasks[].taskId` — the substrate's own handle, which exists only

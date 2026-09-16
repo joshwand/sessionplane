@@ -147,6 +147,17 @@ describe('queue: draining on turn yield', () => {
 });
 
 describe('queue: interrupt holds', () => {
+  it('stages an interrupt-and-send without letting the old running status acknowledge it', () => {
+    const staged = queueReduce(EMPTY_QUEUE, { type: 'interruptAndSend', text: 'replacement' });
+    expect(staged.send?.text).toBe('replacement');
+    expect(staged.state.interrupting).toBe(true);
+    const oldRunning = queueReduce(staged.state, { type: 'status', previous: 'running', next: 'running' });
+    expect(oldRunning.state.inFlight?.text).toBe('replacement');
+    expect(oldRunning.state.interrupting).toBe(true);
+    const accepted = queueReduce(oldRunning.state, { type: 'interruptAndSendAccepted' });
+    expect(accepted.state.inFlight).toBeUndefined();
+    expect(accepted.state.held).toBe(false);
+  });
   it('holds instead of flushing when the turn was interrupted', () => {
     let state = submit(EMPTY_QUEUE, 'one', 'running').state;
     state = submit(state, 'two', 'running').state;

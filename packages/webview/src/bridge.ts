@@ -129,6 +129,7 @@ export type HostMessage =
    */
   | { type: 'attachedTokens'; tokens: number; partial: boolean }
   | { type: 'sendFailed'; message: string }
+  | { type: 'interruptAndSendAccepted' }
   | { type: 'permissionMode'; mode: string }
   | { type: 'permissionModeFailed'; mode: string; message: string }
   | {
@@ -213,6 +214,7 @@ export type ViewMessage =
    */
   | { type: 'send'; text: string; attachments?: Attachment[] }
   | { type: 'interrupt' }
+  | { type: 'interruptAndSend'; text: string; attachments?: Attachment[] }
   | {
       type: 'respondPermission';
       requestId: string;
