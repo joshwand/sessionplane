@@ -298,7 +298,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const interruptAndSendLocked = useRef(false);
   const [interruptAndSending, setInterruptAndSending] = useState(false);
   useEffect(() => {
-    if (!props.running || !props.interruptAndSendPending) {
+    if (!props.interruptAndSendPending) {
       interruptAndSendLocked.current = false;
       setInterruptAndSending(false);
     }
@@ -850,7 +850,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               type="button"
               className="composer-button interrupt-and-send"
               onClick={interruptAndSend}
-              disabled={props.disabled || unsupportedCommand || interruptAndSending}
+              disabled={props.disabled || unsupportedCommand || props.interruptAndSendPending || interruptAndSending}
               title="Interrupt turn and send draft"
             >
               Interrupt and send

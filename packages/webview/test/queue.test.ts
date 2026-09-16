@@ -147,6 +147,14 @@ describe('queue: draining on turn yield', () => {
 });
 
 describe('queue: interrupt holds', () => {
+  it('stages the queued head with its attachments for interrupt-and-send', () => {
+    const attachment = { id: 'a1', source: 'file' as const, label: 'shot.png', attachment: { kind: 'image' as const, mediaType: 'image/png', data: 'AAAA' } };
+    const queued = queueReduce(EMPTY_QUEUE, { type: 'submit', text: 'replace', status: 'running', attachments: [attachment] }).state;
+    const staged = queueReduce(queued, { type: 'interruptAndSendNext' });
+    expect(staged.send).toMatchObject({ text: 'replace', attachments: [attachment] });
+    expect(staged.state.items).toEqual([]);
+    expect(staged.state.interrupting).toBe(true);
+  });
   it('stages an interrupt-and-send without letting the old running status acknowledge it', () => {
     const staged = queueReduce(EMPTY_QUEUE, { type: 'interruptAndSend', text: 'replacement' });
     expect(staged.send?.text).toBe('replacement');

@@ -285,7 +285,7 @@ export function App(): JSX.Element {
       // A turn with no attachments sends exactly the message it always did:
       // the field is left off rather than sent empty.
       const wire = wireAttachments(released.attachments);
-      const message: ViewMessage = event.type === 'interruptAndSend'
+      const message: ViewMessage = (event.type === 'interruptAndSend' || event.type === 'interruptAndSendNext')
         ? wire.length > 0
           ? { type: 'interruptAndSend', text: released.text, attachments: wire }
           : { type: 'interruptAndSend', text: released.text }
@@ -1052,12 +1052,16 @@ export function App(): JSX.Element {
           // re-renders, so they agree — the ref exists for the message
           // listener, whose closure is registered once and would go stale.
           canSend={canRelease(queue, session?.status)}
+          canInterruptAndSend={running === true && !queue.interrupting && queue.inFlight === undefined}
           onRemove={(id) => applyQueueEvent({ type: 'remove', id })}
           onEdit={editQueuedMessage}
           onClear={() => applyQueueEvent({ type: 'clear' })}
           // Status comes from the ref, the same value the host-message handler
           // reduces against; the render closure's copy can be a beat behind.
           onResume={() => applyQueueEvent({ type: 'resume', status: statusRef.current })}
+          onInterruptAndSend={() => {
+            applyQueueEvent({ type: 'interruptAndSendNext' });
+          }}
         />
         <ComposerWorkSummary
           permissionCount={permissions.length}

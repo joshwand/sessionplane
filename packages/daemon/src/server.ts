@@ -689,6 +689,7 @@ export class DaemonServer {
   private onCodexRemoved(sessionId: string): void {
     // Retire the live owner before publishing removal; its exit callback is stale.
     const runner = this.runners.get(sessionId);
+    this.rejectInterruptSend(sessionId, 'The session was removed before the replacement message could be sent.');
     this.runners.delete(sessionId);
     this.runnerEpoch.delete(sessionId);
     this.runnerState.delete(sessionId);
@@ -4138,6 +4139,13 @@ export class DaemonServer {
     }
   }
 
+  private rejectInterruptSend(sessionId: string, message: string): void {
+    const pending = this.interruptSends.get(sessionId);
+    if (pending === undefined) return;
+    this.interruptSends.delete(sessionId);
+    pending.reject(new Error(message));
+  }
+
   /**
    * A quota-classified failure on a session whose fallback chain has more
    * entries: reattach the same session id under the next entry capable of
@@ -4531,6 +4539,9 @@ export class DaemonServer {
     await adoptedJobs?.dispose();
     for (const runner of this.runners.values()) {
       await runner.stop().catch(() => undefined);
+    }
+    for (const sessionId of this.interruptSends.keys()) {
+      this.rejectInterruptSend(sessionId, 'The daemon closed before the replacement message could be sent.');
     }
     this.runners.clear();
     this.runnerState.clear();

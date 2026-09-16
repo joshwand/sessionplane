@@ -73,6 +73,7 @@ export type QueueEvent =
   /** The user interrupted the turn; the queue holds until they say otherwise. */
   | { type: 'interrupted' }
   | { type: 'interruptAndSend'; text: string; attachments?: PendingAttachment[] }
+  | { type: 'interruptAndSendNext' }
   | { type: 'interruptAndSendAccepted' }
   /** The host rejected a send; the released message goes back and the queue holds. */
   | { type: 'sendFailed' }
@@ -180,6 +181,11 @@ export function queueReduce(state: QueueState, event: QueueEvent): QueueResult {
       // The atomic host operation committed this replacement; old status
       // notifications can no longer be mistaken for its acknowledgement.
       return { state: normalize({ ...state, inFlight: undefined, interrupting: false }) };
+    case 'interruptAndSendNext': {
+      if (state.inFlight !== undefined || state.items.length === 0) return { state };
+      const [head, ...items] = state.items;
+      return { state: { ...state, items, inFlight: head, interrupting: true, held: true, heldReason: 'interrupt' }, send: head };
+    }
     case 'sendFailed': {
       // The composer already cleared the textarea and the chips, so the
       // released message and its attachments exist only here; putting it back
