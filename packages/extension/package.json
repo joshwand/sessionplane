@@ -66,6 +66,10 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "vsagent.restartDaemon",
+        "title": "vsagent: Restart Daemon"
+      },
+      {
         "command": "vsagent.recentActivity",
         "title": "vsagent: Recent Claude Activity..."
       },

@@ -32,6 +32,10 @@ export const window = {
     throw new Error('createWebviewPanel is not available outside the extension host');
   },
   showInformationMessage: () => Promise.resolve(undefined),
+  showErrorMessage: (message: string) => {
+    window.errors.push(message);
+    return Promise.resolve(undefined);
+  },
   /** The active VS Code window receives permission toasts; inactive windows do not queue them. */
   state: { focused: true },
   showWarningMessage: (message: string) => {
@@ -41,6 +45,8 @@ export const window = {
   showTextDocument: () => Promise.resolve(undefined),
   /** Messages showWarningMessage was called with, in order. */
   warnings: [] as string[],
+  /** Messages showErrorMessage was called with, in order. */
+  errors: [] as string[],
   activeTextEditor: undefined as unknown,
   onDidChangeActiveTextEditor: (_listener: (editor: unknown) => void) => ({
     dispose: () => undefined,
