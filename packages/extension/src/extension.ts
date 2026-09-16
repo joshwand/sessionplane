@@ -330,11 +330,27 @@ async function offerDaemonRestart(
         );
   if (action !== RESTART && action !== RESTART_ANYWAY) return;
 
+  await restartDaemonAfterConfirmation(daemon, log, action === RESTART_ANYWAY);
+}
+
+/**
+ * Restarts after the caller has either established the daemon is idle or the
+ * user has accepted the interruption. A daemon can still become busy between
+ * those two operations, so the refusal is handled here for both restart entry
+ * points.
+ */
+async function restartDaemonAfterConfirmation(
+  daemon: Pick<DaemonClient, 'restartDaemon'>,
+  log: (message: string) => void,
+  force = false,
+): Promise<void> {
+  const RESTART_ANYWAY = 'Restart anyway';
+  const LATER = 'Not now';
   try {
-    await daemon.restartDaemon(action === RESTART_ANYWAY);
+    await daemon.restartDaemon(force);
     void vscode.window.showInformationMessage('vsagent daemon restarted on the current build.');
   } catch (error) {
-    if (error instanceof DaemonRpcError && error.code === RpcErrorCodes.DaemonBusy) {
+    if (!force && error instanceof DaemonRpcError && error.code === RpcErrorCodes.DaemonBusy) {
       // A turn started between the session check and the shutdown request.
       const retry = await vscode.window.showWarningMessage(
         'The daemon started a turn while restarting; restarting now interrupts it.',
@@ -354,6 +370,40 @@ async function offerDaemonRestart(
     }
     void vscode.window.showErrorMessage('vsagent: daemon restart failed — see the vsagent output.');
   }
+}
+
+/**
+ * Implements the palette restart command. Idle daemons restart immediately;
+ * a live turn gets a chance to cancel before it is interrupted.
+ */
+export async function restartDaemonFromCommand(
+  daemon: Pick<DaemonClient, 'call' | 'restartDaemon'>,
+  log: (message: string) => void,
+): Promise<void> {
+  let midTurn: Session[] = [];
+  try {
+    const sessions = await daemon.call('sessions.list', {});
+    midTurn = sessions.filter((session) => session.liveness === 'attached' && MID_TURN_STATUSES.has(session.status));
+  } catch (error) {
+    // The shutdown RPC is still the authority on whether it is safe to
+    // restart. Let it decide if the session listing was temporarily unavailable.
+    log(`could not check for mid-turn sessions: ${errorMessage(error)}`);
+  }
+
+  if (midTurn.length === 0) {
+    await restartDaemonAfterConfirmation(daemon, log);
+    return;
+  }
+
+  const action = await vscode.window.showWarningMessage(
+    `${midTurn.length} session(s) are mid-turn — restarting interrupts the current turn. ` +
+      'Transcripts are preserved and sessions can be resumed.',
+    { modal: false },
+    'Restart anyway',
+    'Not now',
+  );
+  if (action !== 'Restart anyway') return;
+  await restartDaemonAfterConfirmation(daemon, log, true);
 }
 
 function findDaemonScript(context: vscode.ExtensionContext): string | undefined {
@@ -755,6 +805,13 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     }),
     vscode.commands.registerCommand('vsagent.searchSessions', () => sessionsView.focusSearch()),
     vscode.commands.registerCommand('vsagent.refreshSessions', () => void refresh()),
+    vscode.commands.registerCommand('vsagent.restartDaemon', async () => {
+      if (client === undefined || !client.connected) {
+        void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
+        return;
+      }
+      await restartDaemonFromCommand(client, (m) => output.appendLine(m));
+    }),
     vscode.commands.registerCommand('vsagent.recentActivity', async () => {
       if (client === undefined || !client.connected) {
         void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
