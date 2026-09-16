@@ -1,5 +1,15 @@
 # vsagent sidebar Option B: webview sidebar to match mock 4a
 
+Status review 2026-09-16: all four implementation stages landed in August 2026;
+the sidebar is now a React webview (`extension/src/sidebar-view.ts`,
+`webview/src/sidebar/`) using shared `session-view` grouping/presentation logic.
+Alex's choices were theme-mapped tokens, project grouping with Pinned/Archived,
+full scope chips, native VS Code context menus, and nested task rows derived from
+mock 3a. Later changes added time buckets, manual archive and status refinements.
+The scoping questions and source survey below describe the pre-build state, not
+outstanding permission to start the sidebar. Live subagent acceptance remains
+separately tracked under TASK-1/TASK-8.
+
 Scoping plan, 2026-08-15. Revisits D-series decision 1 (2026-08-12), which kept the
 sidebar a native TreeView ("Option A") and named the webview sidebar ("Option B") a
 later candidate after dogfooding. This plan assumes Alex now wants Option B built.

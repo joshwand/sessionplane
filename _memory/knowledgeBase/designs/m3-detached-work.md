@@ -1,6 +1,16 @@
 # M3 Detached Work Design
 
-Status: approved by Alex on 2026-09-07, including the recursive subagent additions. The design gate for TASK-17 and TASK-17.2 is satisfied. Implement in the sequenced, independently verified increments below; periodic sampling retains its separate delivery/UX gate.
+Status: approved by Alex on 2026-09-07, including recursive subagents; implementation
+reconciled 2026-09-16. TASK-17.2's manual-first backend is complete; shared projection,
+dock inspection/controls and composer summary are implemented (TASK-17.3.1–17.3.3,
+TASK-17.1). TASK-17 remains open. Both runtime services default off unless
+`VSAGENT_DETACHED_JOBS=1`; stores must initialize before capabilities are advertised.
+
+Remaining: TASK-17.3.4 terminal log handoff and applicable Extension Host acceptance;
+TASK-17.4 periodic scheduling with its separate explicit visible-delivery/UX gate;
+TASK-74 observed-job expiry without a log. Current recursive provider Stop is
+unsupported. The approved requirements below are not all shipped behavior; see
+section 19 for the implemented boundaries and deviations.
 
 ## 1. Context and goals
 
@@ -416,6 +426,9 @@ When one category is active, show its label plus concise count/status. With mult
 
 ## 12. Open terminal behavior
 
+Not implemented; the plaintext-path assumption below needs the decision recorded in
+section 19 and TASK-17.3.4 before implementation.
+
 “Open terminal” is host-mediated because only the VS Code extension can create a terminal. Proposed bridge action carries `jobId`; the host calls `jobs.get`, revalidates the returned cwd/control facts, then opens a new VS Code integrated terminal at the job cwd.
 
 M3 does not attach to the managed process's stdin/stdout or recreate its PTY. The new terminal prints a short, shell-escaped status header and a safe suggested command such as tailing the job's `output.log`; it does not automatically rerun the command. For an adopted job with an approved log path, it may tail that path. If the path is unavailable or remote to the daemon, the action explains that terminal access is unavailable rather than opening in a misleading cwd.
@@ -531,19 +544,72 @@ Each increment is additive and independently revertible. Store records remain re
 
 ## 19. Backlog ownership and remaining-work map
 
-Reconciled on 2026-09-07 (executor: codex; session: 01a07812-63a6-7af0-9697-6335a841bf8c). This maps the approved design to executable tasks; it does not claim new implementation or remove approval gates.
+Reconciled 2026-09-16 against the merged services and TASK-17's child records.
 
-| Owner | Responsibility | Boundary |
+| Owner | Delivered state | Remaining boundary |
 | --- | --- | --- |
-| TASK-17.2 | Manual-first backend substrate | Completed foundation, capability audit, job protocol, metadata registry and output/reader storage: TASK-17.2.1–17.2.10. Remaining children: TASK-17.2.11–17.2.16. No dock/composer rendering. |
-| TASK-17.3.1 | Shared client projection, synchronization and selectors | Single data owner consumed by both UI surfaces; no separate composer cache/counting implementation. |
-| TASK-17.3.2–17.3.4 | Detailed background-work dock, targeted controls and terminal log handoff | Jobs and explicit background task links; not a second foreground/blocking work list. |
-| TASK-17.1 | Compact composer summary and navigation to the dock | Reuses TASK-17.3.1; no output tail, lifecycle controls, or independent state reduction. |
-| TASK-17.4 | Periodic sampling enablement | Separate visible-delivery acceptance/approval gate; manual-first substrate and UI do not depend on this task. |
+| TASK-17.2 | Done: recursive task foundation, job registry/output, read RPC/events, supervisors, lifecycle/recovery, adoption, manual delivery and resource/retirement acceptance | Opt-in runtime; recursive task Stop unsupported; no periodic sampling. TASK-74 is a later correctness defect. |
+| TASK-17.3.1 | Done: host snapshots/events and shared webview projection/selectors | One state owner for dock and composer. |
+| TASK-17.3.2–17.3.3 | Done: dock inspection, bounded tails, per-target Feed/Sample/off-manual/Stop and errors | Empty dock hidden; controls respect availability, stale facts and ownership. |
+| TASK-17.3.4 | Not implemented | Terminal transport decision and Extension Host check remain. |
+| TASK-17.1 | Done: compact blocking/delegated/detached summary consuming the shared projection | Jobs do not make the composer busy; empty background indicators hidden. |
+| TASK-17.4 | Not implemented | Separate explicit periodic-delivery/UX approval, scheduling and acceptance. |
 
-TASK-17.2.6 canonical nested targets and TASK-17.2.7 provider Stop capability audit are complete; recursive Stop is explicitly unsupported for both current adapters. TASK-17.2.8 job protocol is complete. TASK-17.2.9 durable metadata is complete. TASK-17.2.10 output/unread cursor storage is complete. Remaining slices cover read-only RPC/events (.11), independent supervision (.12), lifecycle/restart integration (.13), observe-only adoption (.14), manual sample/feed delivery (.15), and isolated end-to-end acceptance (.16). Unsupported provider controls are a valid explicit outcome of the capability review, not permission to infer execution identity or stop scope.
+### Integrated runtime ownership
 
-The implementation sequence remains substrate → shared projection/dock → composer summary. TASK-17.3 depends on TASK-17.2; TASK-17.1 depends on TASK-17.3. Periodic sampling follows explicit acceptance of visible delivery. Both surfaces use the same facts and definitions, with scope-appropriate counts. Any compact heading inside the collapsed dock is its background-only presentation, not a duplicate of the composer eyebrow.
+- `task-registry.ts` and `task-service.ts` persist/reconcile root-qualified task
+  identity from bounded Claude sidecars or Codex metadata. Transcript routing
+  revalidates canonical targets; permission replies retain exact owner/request IDs.
+- `job-registry.ts` owns lifecycle/audit/recovery records; `managed-jobs.ts` joins
+  these to independent authenticated `job-supervisor.ts` processes. Each supervisor
+  owns its child and output writer, and can continue through daemon downtime.
+  The daemon proxies output reads/acknowledgements/maintenance to that owner rather
+  than opening another writer over its files.
+- `adopted-jobs.ts` verifies same-user process identity and optionally tails an
+  allowed, identity-checked log. It never signals the observed process. Its output
+  writer lives in the daemon, unlike managed supervision.
+- `job-output-disk.ts` and `job-output-store.ts` provide bounded recoverable frames,
+  byte cursors, truncation evidence and durable per-target readers. Tail viewing is
+  not agent acknowledgement. The storage component's own limits do not alone bound
+  independent supervisors: `job-output-budget.ts`, `job-resource-service.ts` and
+  `job-resource-runtime.ts` durably reserve/enforce aggregate owner capacity,
+  reconcile legacy owners, and fail admission closed when ownership is uncertain.
+- `job-retirement-service.ts` coordinates terminal drain, owner retirement, receipt
+  cleanup, registry retirement and grant release with durable recovery state.
+  TASK-74 remains open: no-log observed jobs can transition terminal without an
+  output terminal timestamp and cannot supply retirement proof. Do not claim that
+  every observed job expires successfully.
+- `job-sample-context.ts` builds bounded attributed messages. `job-session-delivery.ts`
+  requires an attached idle target and exact visible feed evidence, including a
+  delivery marker. `job-delivery-receipts.ts` persists intent/acceptance and coordinates
+  acknowledgement; ambiguous sends preserve unread state instead of being treated
+  as success. Off/manual settings exist; periodic support is not advertised.
+- Extension `chat-panel.ts` synchronizes snapshots/events into webview
+  `work-projection.ts`; `BackgroundWorkDock.tsx` and `ComposerWorkSummary.tsx` consume
+  the same store. Reconnect and event-sequence gaps retain stale facts and fence
+  controls until refresh. Provider tasks and process jobs retain separate identity,
+  lifetime and control rules.
+
+### Deviations and unresolved acceptance
+
+Section 12 originally assumed an exposed plaintext log path. The implemented output
+store is bounded structured data and the public API does not expose that path. The
+choice between a read-only terminal consuming `jobs.readOutput` and waiting for a
+file-export facility remains unanswered in TASK-17.3.4. No terminal handoff is
+implemented; the original shell-tail proposal is not an account of current behavior.
+
+Backend completion was recorded September 13 after built restart/recovery acceptance
+(merges `cc27554`, `766e433`); UI increments merged September 14. The historical
+verification records belong to those tasks; this documentation pass does not rerun
+or broaden their acceptance. Overall design approval does not approve periodic
+sampling or resolve the terminal decision. No provider recursive Stop authority has
+been inferred from transcript identity.
+
+### Historical checkpoint records
+
+The following subsections preserve the evidence and isolation boundaries of the
+September 7–8 increments. Statements such as “not yet wired” and “next” describe
+those checkpoints only; the integrated state above supersedes their rollout status.
 
 ### TASK-17.2.6 routing implementation boundary
 

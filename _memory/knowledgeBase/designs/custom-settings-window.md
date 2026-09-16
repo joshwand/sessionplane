@@ -1,6 +1,9 @@
 # Custom settings window
 
-Status: proposed scope for discussion, 2026-09-08. TASK-67.
+Status: proposed scope for discussion, 2026-09-08. Rechecked 2026-09-16: TASK-67
+remains Pending Review; the custom window is not implemented. Existing provider
+settings, environment-secret commands and per-session SettingsPanel are not this
+proposed window.
 User requested a scope/spec; implementation has not been authorized by this document.
 
 ## Problem and outcome

@@ -1,16 +1,32 @@
 # Project Scope
 
-The authoritative plan is `../knowledgeBase/designs/vsagent-plan.md` (copied from Alex's approved plan file). It wins over any other memory file where they disagree.
+Reviewed 2026-09-16. [The founding plan](../knowledgeBase/designs/vsagent-plan.md)
+records the original milestones; later approved component designs and explicit user
+decisions refine that scope. Backlog is the execution/status source of truth.
 
-**Decisions made with Alex:**
+**Established architecture:** a local daemon owns provider runners; the VS Code
+extension hosts chat and sidebar webviews over authenticated JSON-RPC. Claude uses
+the Agent SDK and read-only history; Codex uses its app-server protocol. Web/mobile
+clients remain future consumers of the same boundary.
 
-1. A standalone local daemon owns agent processes; the VS Code extension is a thin client over a WS JSON-RPC API. Web/mobile clients later reuse the same API.
-2. Primary driver is the Claude Agent SDK (TypeScript) / stream-json — not PTY scraping.
-3. Milestones: M1 = full chat loop (done). M2 = diff viewer (done), new-session UI (done), worktrees, forking, setModel, context meter, config panel. M3 = CLI runner parity, codex spike, remote daemons, launchd, usage aggregation, web client.
+**Delivered scope:** M1/M2 core chat, edits, worktrees and Claude fork/model/config
+workflows; React sidebar and shared session-view logic; Codex core-loop parity;
+provider selection and environment configuration; packaged local releases (currently
+0.1.19). Codex's remaining human Extension Host acceptance is still tracked in
+TASK-18. Profile selection/fallback also retain explicit gaps under TASK-31.
 
-**In scope now (M2 remainder):** worktree create/list/prune/merge, fork-from-message, mid-session setModel, context meter, per-session config panel, pagination, recent-activity quick-pick.
+**M3 partial delivery:** the approved manual-first detached-job substrate is complete
+under TASK-17.2 and remains opt-in. Shared background projection, dock inspection,
+manual controls and composer summary are implemented. TASK-17.3 remains open for
+terminal log handoff and applicable live acceptance; TASK-17.4 periodic sampling
+requires its separate explicit delivery/UX approval. TASK-74 tracks no-log adopted
+job expiry. See [detached work](../knowledgeBase/designs/m3-detached-work.md).
 
-**Out of scope until Alex scopes them:** remote/substrate work, packaging/publishing the extension. (Codex was on this list until the MVP shipped 2026-08-15/16 without a recorded scoping decision; Alex scoped it to core-loop parity on 2026-08-22, see `../knowledgeBase/designs/codex-parity.md`.) Bring to Alex: anything that changes the daemon RPC surface incompatibly.
+**Planned or unfinished:** [web/remote clients](../knowledgeBase/designs/web-remote-mvp.md)
+(TASK-16), manual live provider switching (TASK-31.7), remaining fallback integration
+and acceptance, and the proposed [custom settings window](../knowledgeBase/designs/custom-settings-window.md)
+(TASK-67, Pending Review). Do not equate an approved design or implemented backend
+with shipped UI or completed acceptance. Bring incompatible daemon RPC changes to Alex.
 
 **Hard constraints:**
 

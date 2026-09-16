@@ -1,8 +1,16 @@
 # Web client and remote sessions: MVP design
 
+Status review 2026-09-16: planned, not implemented; TASK-16 and its web/remote
+increments remain To Do. The browser harness is a rendering/test surface, not a
+shipped browser client or remote connection feature. The sidebar/shared session-view
+prerequisite has landed. Codex and detached work have since been scoped and largely
+implemented under their own designs; the original unscoped statement below applied
+only to the August 17 design date.
+
 Scoped with Alex 2026-08-17. This is the scoping for the web-client and remote-daemon
-portions of M3 (previously "not scoped with Alex yet"). Codex runner, CLI runner
-parity, usage aggregation, and the detached lane remain unscoped.
+portions of M3 (previously "not scoped with Alex yet"). At that design date, Codex runner, CLI runner
+parity, usage aggregation, and the detached lane were still unscoped; the status
+review above records the later Codex and detached-work decisions.
 
 Grounding facts, all verified against the code on this date:
 

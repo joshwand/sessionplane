@@ -1,5 +1,15 @@
 # Transcript search (B43)
 
+Status review 2026-09-16: all five B43 increments shipped. The in-memory cache,
+RPC, sidebar results, jump-to-hit and field toggles exist. Workspace filtering uses
+`sessionIds` to include worktree sessions, rather than only exact `projectPath`.
+Codex results come from its app-server and open the thread without an invented
+item jump target. TASK-20 retains the scope, distant-hit paging budget, readiness
+race, write-only fields and cap-note follow-ups. TASK-58 replaced only the custom
+in-session find bar with VS Code's native webview Find, which searches rendered
+virtualized content; it did not replace sidebar/full-transcript search.
+The measurements and increment-1/2 records below are historical evidence.
+
 Design pass 2026-08-19. The measurements below were taken on Alex's machine that day and are
 expensive to re-gather; treat them as the reason for the no-index decision, and re-measure
 before overturning it.

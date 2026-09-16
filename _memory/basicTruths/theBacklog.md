@@ -1,5 +1,9 @@
 # The Backlog
 
+Historical snapshot, retained for decisions and measurements. Current task status and
+remaining work live in `.backlog/` (use the CLI); the headings and open/completed
+claims below are not the current queue. See projectScope.md for the reconciled scope.
+
 Ordered from the plan's milestone breakdown. M1 and M2 are complete.
 
 When Alex says to record something for later, record it and stop: do not spend tokens or context investigating it. Keep the observation and date, decisions taken, failed approaches and why, and expensive measurements. Omit anything a quick grep regenerates; line numbers and constants rot. Add new items to Triage, then offer to explore or schedule them before starting new work.

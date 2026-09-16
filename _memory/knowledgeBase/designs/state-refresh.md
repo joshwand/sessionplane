@@ -1,5 +1,13 @@
 # DP1: state refresh (B10, B11/B23, B4/B6)
 
+Status review 2026-09-16: DP1-a/b/c are implemented (original merges `449353d`,
+`9aa03ac`, `87ef9a7`). Current source owners are transcript `tree.ts`/`reduce.ts`,
+daemon `feed.ts`/`cold-tasks.ts`, and the shared session/sidebar presentation path.
+The mechanisms below record their design, not an unstarted plan. TASK-1/TASK-8
+still track observed live-subagent acceptance; implementing refresh does not close
+those checks. Recursive canonical task identity is now additionally provided by
+the opt-in [M3 task service](m3-detached-work.md).
+
 Design pass chosen by Alex 2026-08-17 over local fixes: treat B10 (stale last-prompt marker), B11 (subagent map built once, with B23 as its re-observation), and B4/B6 (task state live-only) as one problem and settle a shared mechanism before fixing any of them. Written 2026-08-17 from the diagnoses in theBacklog.md plus direct reading of feed.ts, tree.ts, reduce.ts, session.ts, server.ts, watch.ts, and the webview's replace handling.
 
 ## The shared defect

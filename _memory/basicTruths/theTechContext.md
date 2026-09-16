@@ -1,6 +1,6 @@
 # Tech Context
 
-**Stack:** TypeScript, pnpm workspaces + project references, esbuild (extension + daemon single-file bundles), Vite (webview), Vitest everywhere, React + @tanstack/react-virtual (webview), ws (daemon), `@anthropic-ai/claude-agent-sdk` 0.3.226 against Claude Code CLI v2.1.227.
+**Stack:** TypeScript, pnpm workspaces + project references, esbuild (extension + daemon single-file bundles), Vite (webview), Vitest everywhere, React + @tanstack/react-virtual (webview), ws (daemon), `@anthropic-ai/claude-agent-sdk` declared as `^0.3.226`; Codex protocol bindings vendored from CLI 0.153.3. Installed CLI versions are environment facts, not pinned by these notes.
 
 **Commands (repo root):**
 
@@ -10,13 +10,13 @@
 - `node packages/extension/runTest.mjs` — in-VS Code smoke test (downloads VS Code, activates extension, daemon must list sessions).
 - F5 in VS Code — "Run Extension" profile (no preLaunchTask, `--disable-extensions`); "Run Extension (with build)" variant runs the build task first.
 
-**Env overrides (all in `daemon/src/env.ts`):** `VSAGENT_CLAUDE_DIR`, `VSAGENT_CLAUDE_STATE_FILE`, `VSAGENT_HOME` (fixture roots for tests), `VSAGENT_CLAUDE_EXECUTABLE` (CLI path for the SDK), `VSAGENT_DEBUG_RUNNER=1` (log SDK messages to stderr).
+**Env overrides (path defaults in `daemon/src/env.ts`; runtime switches near their consumers):** `VSAGENT_CLAUDE_DIR`, `VSAGENT_CLAUDE_STATE_FILE`, `VSAGENT_HOME` (fixture roots for tests), `VSAGENT_CLAUDE_EXECUTABLE` (CLI path for the SDK), `VSAGENT_DEBUG_RUNNER=1` (log SDK messages to stderr), `VSAGENT_CODEX_HOME` (falls back to `CODEX_HOME`), and `VSAGENT_DETACHED_JOBS=1` (opt-in recursive task and detached-job services; does not enable periodic sampling).
 
 **Conventions:**
 
 - Strict package boundaries (see projectScope.md); zod `.passthrough()` tolerance for CC schema drift.
 - Transcript fixtures are scrubbed real data; regenerate with `scripts/scrub-fixture.mjs`.
-- Daemon spawned by the extension has `stdio: 'ignore'` — daemon-side errors are invisible; the vsagent output channel logs client-side connection state.
+- Daemon spawned by the extension has `stdio: 'ignore'`; raw stderr is lost. The daemon logger writes bounded/rotated `daemon.log` and `daemon.log.1` under `VSAGENT_HOME`; the vsagent output channel logs client-side connection state. Use the explicit Restart Daemon command after replacing a running bundle.
 - The live tests leave tiny throwaway sessions under temp-dir project folders in `~/.claude/projects`; harmless.
 - Screenshots of Alex's screen only capture the active Space; visual verification of VS Code windows needs Alex.
 

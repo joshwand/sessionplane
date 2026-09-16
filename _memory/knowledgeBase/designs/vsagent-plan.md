@@ -1,5 +1,15 @@
 # vsagent: VS Code extension + daemon for managing coding-agent sessions
 
+Status review 2026-09-16: this is the founding plan, not the current delivery
+inventory. M1/M2 core workflows and the React sidebar are implemented; Codex has
+advanced from spike to core-loop parity, and M3's opt-in manual-first detached
+backend plus most dock/composer UI is implemented. Web/remote delivery remains
+TASK-16; terminal log handoff, periodic sampling and several profile acceptance
+items remain open. Later approved component designs refine this plan. See
+[project scope](../../basicTruths/projectScope.md) and
+[system architecture](../../basicTruths/systemArchitecture.md) for current state.
+The original milestones and design-time measurements below are preserved as history.
+
 ## Context
 
 Alex wants a first-class VS Code surface for coding-agent sessions — initially Claude Code running locally, later other agents (codex, pi) and remote substrates (ssh, docker/microvm, cloud runners), with eventual web/mobile clients. Core needs: machine-wide session browsing from ~/.claude organized by project, resume, a rich streaming chat UI (thinking, tools, diffs, subagents, collapsible, hyperlinked), sessions that keep running when VS Code quits, status/context/quota visibility, worktree workflows, forking and model switching, Pro/Max subscription auth. Quality bar: superb UX, resilient, fast, maintainable, cloud-portable.

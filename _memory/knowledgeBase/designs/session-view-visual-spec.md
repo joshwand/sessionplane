@@ -1,8 +1,17 @@
 # Session view and composer — visual spec
 
+Implementation review 2026-09-16: the sidebar is now a React webview, not a
+native TreeView. Compatible Claude/Codex edits share `EditCards`/`DiffCard`
+(TASK-57); Codex subagent conversations render inline (TASK-65). The opt-in shared
+background projection, dock inspection/manual controls and compact composer
+summary are implemented; terminal log handoff and periodic sampling are not.
+See [detached work](m3-detached-work.md) for those boundaries. The anatomy below
+retains its original mock lineage; it does not establish acceptance of deferred
+result-image, revert or other D-series affordances (TASK-26).
+
 Extracted from `_memory/knowledgeBase/reference/Agent Hub.dc.html`, mocks 5b (session
 view), 2c (composer), 3b (subagent expanded). Those three are the surviving lineage for
-the chat panel; 4a is the sidebar (treeview, constrained by the VS Code API) and 5c's
+the chat panel; 4a is the sidebar (now implemented as a webview) and 5c's
 detached dock is M3.
 
 Alex's call (2026-08-14): map the mock's *intent* onto VS Code theme variables rather

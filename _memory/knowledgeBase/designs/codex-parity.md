@@ -1,11 +1,16 @@
 # Codex CLI: from MVP to core-loop parity
 
 Status: implemented under TASK-18, with production live validation passed and
-Alex's Extension Host acceptance still pending (2026-09-04). The inventory below
+Alex's Extension Host acceptance still pending (rechecked 2026-09-16; TASK-18
+remains Pending Review). The inventory below
 records the pre-implementation gaps, not the current implementation state. Written
 2026-08-22; the Codex MVP shipped without a design doc.
 
 Implementation notes:
+- Later merged follow-ups: approval replay/effective permission state on reopen
+  (TASK-62), inline child conversations (TASK-65), shared file edit cards (TASK-57),
+  and recovered launch PATH for configured MCP commands (TASK-75). These do not
+  imply the open async-user-question defect TASK-66 is resolved.
 - Bindings are generated from codex-cli 0.153.3 (19 current item variants and 11
   server request methods); regenerate with `node scripts/vendor-codex-bindings.mjs`.
 - Shared connections are isolated by provider environment/configuration. Catalog,
@@ -53,7 +58,7 @@ cleanly disabled where one does not. The rule that makes this testable:
 > The UI must never offer a control that will fail. A Codex session either supports an
 > affordance or does not show it.
 
-Today it fails that rule in at least three places: the composer offers attachments that
+At the August 22 design baseline it failed that rule in at least three places: the composer offers attachments that
 throw at send time, fork-from-message is offered and throws, and the settings panel
 renders an empty entry list rather than saying it does not apply.
 

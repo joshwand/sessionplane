@@ -5,16 +5,26 @@ section of `AGENTS.md`. Keep shipped architecture here and detailed component
 designs in [`../knowledgeBase/designs/`](../knowledgeBase/designs/); distinguish
 approved plans from implemented behavior.
 
-```
-VS Code extension (thin client) ──WS JSON-RPC + bearer token──> daemon (owns SDK sessions)
-        │                                                          │
-   webview (React chat UI)                                    ~/.claude (read-only)
-        │  typed postMessage bridge                           ~/.vsagent (our state)
+Reviewed against merged source and Backlog on 2026-09-16 (TASK-81).
+
+```text
+VS Code extension ── authenticated loopback WS JSON-RPC ── daemon
+    │                                                       ├─ Claude SDK runners + disk feeds
+    ├─ React chat panels                                    ├─ pooled Codex app-server children
+    └─ React sidebar                                        ├─ recursive task registry/service (opt-in)
+         typed postMessage bridge                           └─ detached job services (opt-in)
+                                                                ├─ per-job supervisor processes
+                                                                └─ observed user processes (no control)
+Claude-owned history: ~/.claude (read-only to our store)
+vsagent metadata, task/job state and logs: ~/.vsagent (VSAGENT_HOME override)
 ```
 
-**Daemon lifecycle:** extension checks `~/.vsagent/daemon.json` ({port, token, pid, procStart, version}), probes `/healthz`, spawns detached (`unref()`, env scrubbed of NODE_OPTIONS/VSCODE_INSPECTOR_OPTIONS) if stale. The daemon survives VS Code quitting because SDK `query()` loops live in it. A daemon predating a code change keeps running with old code — kill it so the next connect respawns the new bundle.
+The six workspace packages separate protocol, transcript IO, shared session-view
+logic, daemon, VS Code host, and webview rendering. See [repo structure](repoStructure.md).
 
-**Claude rendering, dual sources and one reducer:** completed items always come from the transcript on disk through SessionFeed (identical for attached and external sessions); the runner only contributes streaming deltas, status, and permission requests. Both paths go through `transcript/src/reduce.ts`, so cold and live rendering are identical.
+**Daemon lifecycle:** extension checks `~/.vsagent/daemon.json` ({port, token, pid, procStart, version}), probes `/healthz`, spawns detached (`unref()`, env scrubbed of NODE_OPTIONS/VSCODE_INSPECTOR_OPTIONS) if stale. The daemon survives VS Code quitting because SDK `query()` loops live in it. Build stamps detect an outdated daemon; `vsagent.restartDaemon` offers an explicit restart with active-session confirmation and a force path. Rebuilding does not replace a running process automatically. The detached launch recovers the login-shell PATH (including available asdf shims) so provider/MCP subprocesses can resolve their commands. File logging writes `daemon.log` under the vsagent home; stderr alone is lost with ignored stdio.
+
+**Claude rendering, dual sources and one reducer:** completed items always come from the transcript on disk through SessionFeed (identical for attached and external sessions); the runner only contributes streaming deltas, status, and permission requests. SessionFeed uses the transcript `ChainReducer` for persisted items and watches sidecars to attach or refresh nested lanes in place; runner deltas are transient overlays, not a second source of completed items.
 
 **Codex rendering and connection ownership:** Codex history and live items come from the app-server protocol, through CodexFeed and codex-items, rather than the Claude JSONL reducer. The daemon owns a connection pool shared by the catalog, feeds, and runners. Sessions with the same environment/configuration share a long-lived child; provider credential overlays get isolated children. Closing a session releases its lease; daemon shutdown terminates the pool. Read feeds receive profile connection notifications as well, filtered by thread ID. Generated protocol types are vendored from the installed CLI with `node scripts/vendor-codex-bindings.mjs`. A version mismatch warns and continues. `daemon.status.codex` distinguishes unavailable, signed-out, error, and available (including empty catalog) states.
 
@@ -24,7 +34,68 @@ VS Code extension (thin client) ──WS JSON-RPC + bearer token──> daemon (
 
 **Composer interruption and queue:** Ordinary busy submissions remain in the webview queue. “Interrupt and send” stages one replacement through the additive `sessions.interruptAndSend` RPC; the daemon waits for both successful interruption and the same runner's idle event before sending it. Codex interruption stays busy until the terminal turn notification. The webview holds other queued messages and protects the replacement until explicit host acceptance; failures restore the draft or queued message with attachments. Pending replacements fail on runner exit, session removal, or daemon shutdown. An already-idle queued release uses ordinary send/resume behavior.
 
-**Observer:** watches `~/.claude/sessions/<pid>.json`, `daemon/roster.json`, `jobs/*/state.json`, `daemon-auth-status.json`. One prioritized `deriveStatus()`: authRequired → our runner → live pid entry (procStart-validated) → job state → cold tail. One-live-driver rule: `sessions.resume` refuses while an external process is busy on the session.
+**Claude observer:** watches `~/.claude/sessions/<pid>.json`, `daemon/roster.json`, `jobs/*/state.json`, `daemon-auth-status.json`. One prioritized `deriveStatus()`: authRequired → our runner → live pid entry (procStart-validated) → job state → cold tail. One-live-driver rule: `sessions.resume` refuses while an external process is busy on the session.
+
+**Provider profiles and launch environment:** the extension resolves scoped settings and
+SecretStorage, presents the agent/profile picker, and records session-to-profile IDs
+for resume. CLI authentication is the first picker choice; choosing a configured
+profile is explicit. The daemon composes ambient → session → profile → derived
+provider variables; secrets stay out of persisted profile-history metadata. Codex
+connection leases are isolated by environment/configuration. Daemon quota fallback
+can stop/reattach and replay with compatible model translation, but the extension
+still does not supply the configured fallback chain on create/resume. Manual live
+profile switching is not implemented. See [provider profiles](../knowledgeBase/designs/session-profile-selection.md).
+
+**Recursive tasks:** `TaskRegistry` persists root-qualified identities and lineage;
+`TaskService` reconciles bounded Claude sidecar evidence or Codex thread metadata,
+serves paginated snapshots, and publishes revisioned updates. Canonical transcript
+resolution revalidates the target; permission responses retain their exact owning
+session/request identity. Current recursive adapters advertise no verified Stop
+authority; `tasks.stop` refuses rather than interrupting an inferred parent.
+Legacy runner task controls are a separate contract.
+
+**Detached jobs:** `JobRegistry` owns durable metadata and recovery/audit records.
+`ManagedJobs` launches and reconnects independent authenticated per-job supervisors;
+the supervisor owns its child and output writer, so daemon disconnection need not
+end capture. `AdoptedJobs` observes same-user process identity and optionally tails
+an explicitly allowed log without acquiring signal authority. PID alone never
+grants control. Managed output operations go through the owning supervisor;
+observed output is daemon-owned. `JobOutputDisk`/`JobOutputStore` provide bounded,
+recoverable byte cursors and per-session unread watermarks. `JobOutputBudget` and
+resource services reserve aggregate capacity durably across independent writers;
+retirement coordinates drained owners, receipts, metadata and grant release.
+TASK-74 remains an open defect: observed jobs without logs can lack terminal-output
+evidence and fail expiry, retaining a slot.
+
+**Manual delivery:** `JobSampleContextBuilder` constructs bounded attributed text;
+`JobSessionDelivery` requires an attached idle target and observes the exact visible
+user item in its authoritative feed. `JobDeliveryReceipts` persists delivery intent
+and acceptance before advancing the reader watermark. A successful send call alone
+is not acknowledgement; ambiguous delivery cannot silently consume unread output.
+Viewing a tail never acknowledges the agent reader.
+
+**Shared work UI:** `ChatPanels` obtains task/job snapshots and routes revisioned
+notifications. One webview `WorkProjection` supplies both `BackgroundWorkDock`
+and `ComposerWorkSummary`; reconnect/sequence gaps fence controls and retain stale
+facts until refresh. The dock shows jobs and explicitly background tasks; the
+composer combines blocking, delegated and detached summaries without making jobs
+block Send. Manual Feed/Sample, off/manual sampling and target-specific Stop are
+implemented. Empty background sections are hidden. Terminal log handoff is not
+implemented; periodic sampling remains separately gated.
+
+**Availability boundary:** recursive tasks and detached jobs default off unless
+`VSAGENT_DETACHED_JOBS=1` (tests/embedders can set the server options independently).
+The daemon advertises capabilities only after the corresponding stores initialize.
+Clients must distinguish unsupported/unavailable from an empty projection. There is
+no periodic-sampling capability advertised. The approved contracts, delivered
+components, remaining UI decision and recovery limits are in
+[the detached-work design](../knowledgeBase/designs/m3-detached-work.md).
+
+**Search and navigation:** Claude full-transcript search uses bounded reads and a
+stat-validated in-memory cache, without a persistent index. Codex search uses the
+app-server and opens threads when no item target is provided. In-panel Find uses
+VS Code's native webview find widget over rendered content, not the entire paged
+history. See [transcript search](../knowledgeBase/designs/transcript-search.md).
 
 **Backpressure:** streaming deltas coalesce on a ~40ms flush timer per session before hitting the WS.
 

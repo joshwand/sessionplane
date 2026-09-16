@@ -1,5 +1,12 @@
 # Sidebar (webview) — visual spec from mock 4a
 
+Implementation review 2026-09-16: the sidebar is a shipped React webview using
+centralized theme tokens. Later amendments supersede mock-literal status marks:
+TASK-59.4 uses a filled idle mark and hollow done mark (unknown stays distinct),
+and TASK-59.2 adds runner/model/auth/context/permission information to row tooltips.
+The mock extraction below is design lineage, not a claim that every original
+colour or mark remains current. Source: `webview/src/sidebar/` and `tokens.css`.
+
 Extracted 2026-08-15 from `_memory/knowledgeBase/reference/Agent Hub.dc.html`, mock 4a
 (lines 229-317, card width 376px), with the nested-task-row design taken from mock 3a
 (lines 508-556) because 4a's own task region is empty (see caveat below). Companion to

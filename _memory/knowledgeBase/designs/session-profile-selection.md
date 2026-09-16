@@ -1,70 +1,63 @@
 # Choosing a provider profile per session
 
-Status: design, not started. Written 2026-08-30.
+Status: partially implemented; reconciled 2026-09-16 against merged source and
+TASK-31/31.4/31.5/31.6/31.7, TASK-44 and TASK-53. Written 2026-08-30.
+Creation selection and the active-profile chip exist. Manual switching remains
+unimplemented; quota fallback has daemon support but incomplete client integration.
 
-Today a session's provider profile comes only from `vsagent.claude.primaryProfile` /
-`vsagent.codex.primaryProfile`, read at creation in `extension.ts:607`. To run one
-session on OpenRouter and the next on the Anthropic API you have to edit settings
-between them, and once a session is running the only thing that can move it is the
-automatic quota fallback in `server.ts` `handleQuotaFailure`. Nothing in the UI shows
-which profile a session actually ended up on.
+Alex approved both creation-time selection and manual live switching on 2026-08-30.
+The latter remains authorized scope under TASK-31.7, not a new proposal for approval.
 
-Decided with Alex, 2026-08-30: pick the profile as part of the existing agent
-quick-pick at creation, and allow a manual switch on a live session from the composer
-toolbar. Both, not one.
+## Implemented creation and display
 
-## Creation: one pick for agent and profile
+`packages/extension/src/agent-profile-picker.ts` builds one picker grouped by Claude
+and Codex. The CLI-auth row comes first (TASK-53), superseding the original plan's
+settings-primary-first ordering. Eligible configured profiles follow, with the
+configured primary labelled default. Profile rows show their model; the CLI-auth
+row still lacks the model display required by TASK-31.5 AC3.
 
-`pickAgentProvider` (`extension.ts:947`) currently offers two hardcoded items, Claude
-Code and Codex CLI. It becomes `pickAgentAndProfile`, returning
-`{ provider, profile?, model? }` where an absent profile means "run on the CLI's own
-authentication", exactly what an empty `primaryProfile` means now.
+A missing profile credential prompts for a key and stores it through SecretStorage;
+cancelling returns to the picker. Scoped session/profile environment credentials
+also count as available (TASK-44). The choice does not rewrite profile preferences.
+`extension.ts` resolves the target cwd before the picker, applies its configuration
+scope, sends the selected profile/secret/model and launch environment to
+`sessions.create`, and records the selected ID through `SessionProfiles`. Resume
+re-resolves that ID from current configuration and SecretStorage.
 
-The list uses `QuickPickItemKind.Separator` rows for the agent names, so the items
-themselves stay one line each rather than repeating the agent name N times:
+`SessionHeader.tsx` shows `Session.activeProfileId` and the latest `profileHistory`
+entry. Preset IDs resolve to display names; custom IDs fall back to the ID because a
+custom display name is not carried on the session wire record. The chip is hidden
+for unprofiled sessions. Daemon fallback metadata persists the active primary even
+when no fallback has occurred, so the chip can survive daemon restart (TASK-31.6).
 
-```
-Agent and provider for the new session
-── Claude Code ──────────────────
-   OpenRouter            default · anthropic/claude-opus-5
-   Anthropic API         claude-opus-5
-   My Gateway            no key stored
-   CLI's own auth        whatever `claude` is logged in as
-── Codex CLI ────────────────────
-   Z.ai                  default · glm-4.6
-   OpenRouter            openai/gpt-5-codex
-   CLI's own auth        whatever `codex` is logged in as
-```
+## Launch environment and fallback boundary
 
-Ordering within each agent: the settings-configured primary first, marked `default`,
-so the flow stays a single Enter for anyone who never wants to think about this; then
-the remaining profiles whose `harnesses` include that agent, in `PROVIDER_PRESETS`
-order followed by custom ones; then the unprofiled row last. The `detail` line carries
-the profile's resolved primary model, which is the thing you actually care about when
-choosing.
+The extension resolves `vsagent.env`/secret references and per-profile environment
+settings using the session's available VS Code resource scope. Repositories outside
+open workspace folders do not have their `.vscode/settings.json` independently read.
+Secrets are supplied for launch, not stored in session/profile-history files.
+Daemon `provider-profile.ts` applies ambient → session → profile → provider-derived
+environment precedence. Claude's subagent model environment is supported; Codex's
+subagent model designation remains data-only rather than using an unverified config
+key.
 
-A profile with no credential (neither SecretStorage nor its `credentialEnvVar`, per
-`profileCredentialStatus`) stays selectable and is marked `no key stored`. Choosing it
-opens the same password `showInputBox` that `vsagent.setProviderApiKey` uses and
-stores the key before continuing; cancelling the box returns to the pick rather than
-starting a session that is certain to fail on its first turn.
+The daemon supports ordered `profileFallbacks`, structured quota classification,
+compatible primary/subagent model translation, guarded runner replacement and turn
+replay. Session environment survives replacement. **The extension does not yet
+populate `profileFallbacks` on create/resume.** Parsing fallback settings alone does
+not enable fallback for UI-created sessions. TASK-31 tracks secure resolution and
+client wiring; TASK-31.4/TASK-32 retain real exhausted-key acceptance work.
 
-The choice applies to that session only. Settings remain the default for the next one;
-there is no write-back. Whether the picker should instead remember the last choice per
-project is left open below.
+TASK-31.5 remains In Progress: model text is absent for the CLI-auth row, and tests
+of the persistence primitives do not prove that the actual creation closure stores
+the picked profile end to end. These are acceptance gaps, not a claim that creation
+selection is absent. TASK-31.6 is Done. No statuses were advanced by this review.
 
-Downstream of the pick nothing new is needed: `createSession` already sets
-`params.profile`, `params.profileSecret`, and `params.model`, and already records the
-mapping through `sessionProfiles.set` (`extension.ts:611-636`) so a cold restart
-re-resolves the same profile. The change is that those values come from the pick when
-the user made one, and from `resolveProfilePreferences` when they took the default row.
-`params.profileFallbacks` continues to come from settings, reordered as described under
-the switch below.
+## Live switch: proposed profile picker beside the model picker
 
-`vsagent.newSessionInProject` inherits all of this unchanged, since it shares
-`createSession`.
-
-## Live switch: a profile picker beside the model picker
+The remainder of this section is the unimplemented TASK-31.7 design. There is no
+`profiles.set` RPC or composer profile selector in the current implementation.
+Original source line numbers below describe the design-time code, not stable links.
 
 `ComposerPickers` (`webview/src/ComposerToolbar.tsx:169`) already renders a model
 `<select>` and a permissions `<select>` wired through `bridge.ts` to RPC `models.set`.
@@ -143,37 +136,22 @@ epoch bump exist precisely so a second switch arriving during one in flight is d
 and a manual switch takes the same guard. A manual switch requested while a quota
 switch is in flight is refused with a message rather than queued.
 
-## Showing the active profile
+## Remaining work
 
-`Session.activeProfileId` and `Session.profileHistory` already exist in
-`protocol/src/types.ts:152-171` and the daemon already merges them onto every session
-record it publishes (`server.ts:905`). Nothing in the webview reads either field, so
-the badge is wiring rather than new plumbing.
+- TASK-31: populate fallback entries on create/resume, resolving each entry's
+  credentials and environment securely.
+- TASK-31.4/TASK-32: real quota-exhaustion/fallback acceptance; synthetic RPC tests
+  are not evidence of a real exhausted-key transition.
+- TASK-31.5: CLI-auth model display and creation-path persistence verification.
+- TASK-31.7: shared stop/reattach extraction, `profiles.set`, idle-only composer
+  selector, visible manual-switch history and fallback-chain semantics described
+  above. Coordinate the extraction with TASK-46 rather than implementing it twice.
 
-`SessionHeader.tsx:155` gains a profile chip next to the existing model tag, showing
-the profile's `displayName` and hidden entirely when `activeProfileId` is absent, since
-an unprofiled session has nothing worth saying. Its tooltip carries the most recent
-`profileHistory` entry, which is how a user finds out a quota fallback moved them:
-today that switch is invisible unless you read the daemon log.
-
-## Work breakdown
-
-Five deliverables, in dependency order. The first three stand alone and ship the
-creation half; the last two are the live switch.
-
-1. `pickAgentAndProfile` in `extension.ts`, including the missing-credential inline
-   prompt, plus its unit tests. Extension-side only, no protocol change.
-2. `createSession` consumes the pick, falling back to `resolveProfilePreferences` for
-   the default row.
-3. Profile chip in `SessionHeader.tsx` reading `session.activeProfileId`, with the
-   `profileHistory` tooltip.
-4. Daemon refactor: extract `switchProfile` out of `handleQuotaFailure` with no
-   behaviour change, verified by the existing fallback tests.
-5. `profiles.set` RPC, the composer `<select>`, the `profiles` and `setProfile`
-   webview messages, and the idle-only guard.
-
-Partition by file: 1 and 2 touch `extension.ts` and must be sequential, 3 and 4 are
-independent of them and of each other.
+Source owners: extension `agent-profile-picker.ts`, `profile-preferences.ts`,
+`environment-settings.ts`, `session-profiles.ts`, `extension.ts`; daemon
+`provider-profile.ts`, `provider-fallback.ts`, `profile-fallback-store.ts`, `server.ts`;
+webview `SessionHeader.tsx`. TASK-67's custom settings window remains a separate
+proposed design, not the current provider configuration UI.
 
 ## Open questions
 
