@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 const bundle = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'daemon.js');
 const children: { child: ChildProcess; stderr: () => string }[] = [];
 const roots: string[] = [];
+const MAX_STDERR = 16_384;
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -37,7 +38,7 @@ function launch(home: string): { child: ChildProcess; stderr: () => string } {
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   let stderr = '';
-  child.stderr?.on('data', (chunk) => { stderr += String(chunk); });
+  child.stderr?.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-MAX_STDERR); });
   const launched = { child, stderr: () => stderr };
   children.push(launched);
   return launched;
@@ -110,6 +111,7 @@ describe('built daemon startup ownership', () => {
       'recovery losers did not exit',
     );
     expect(recovering.filter(({ child }) => child.exitCode === null && child.signalCode === null).map(({ child }) => child.pid)).toEqual([replacement!.pid]);
+    expect(recovering.filter(({ child }) => child.pid !== replacement!.pid).every(({ stderr }) => !stderr().includes('vsagent daemon listening'))).toBe(true);
     expect(replacement!.pid).not.toBe(winner!.pid);
   }, 30_000);
 
