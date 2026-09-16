@@ -121,6 +121,26 @@ unavailable tool does not waive isolation, review, verification, or task logging
 
 ## Memory
 
+- Keep all canonical component designs and specifications in
+  `_memory/knowledgeBase/designs/`. Backlog tasks link to those files; task notes,
+  Backlog documents, and handoffs are not alternative homes for designs. Legacy
+  Backlog document IDs may remain as redirects, without a duplicate design body.
+- Before completing any implementation task or verified increment, review
+  `_memory/basicTruths/systemArchitecture.md` and the affected designs against the
+  code that actually landed. Update architecture when component responsibilities,
+  ownership, lifecycle, data flow, persistence, or interfaces change; update other
+  basic truths (such as repo structure) when affected. Keep the architecture concise
+  and link to component designs for detail.
+- Record new component designs in the canonical design directory. Reconcile existing
+  designs with the implementation: status, decisions, deviations, remaining work,
+  and approval gates must reflect reality. Distinguish proposed behavior from shipped
+  behavior; implementation alone does not satisfy an outstanding approval gate.
+- Documentation reconciliation is part of completion, including for existing tasks
+  without a documentation Definition of Done item. In task notes/final summaries,
+  identify the architecture/design files updated, or explicitly state why neither
+  needs an update. Do not defer durable documentation to a handoff or leave it only
+  in task history. Include this check in implementation briefs; the orchestrator
+  reconciles and commits memory on main after reviewing the integrated work.
 - Memory edits go to the main checkout, never to a `_memory/` copy inside
   any executor's worktree directory. A memory update committed to an unmerged branch is invisible to
   the fresh session it exists to serve. On 2026-08-17 one was, and had to be

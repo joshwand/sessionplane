@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:18'
-updated_date: '2026-09-08 04:58'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
@@ -13,7 +13,7 @@ dependencies:
   - TASK-17.2.4
   - TASK-17.2.5
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 modified_files:
   - packages/protocol/src/types.ts
   - packages/protocol/src/rpc.ts
@@ -62,6 +62,8 @@ Complete the remaining recursive-task routing foundation from doc-1 sections 2.2
 [01a07f4b-7b1c-7e13-aa66-51c41a4fe5a3; parent=01a07812-63a6-7af0-9697-6335a841bf8c; agent=/root/routing] Review note: lineage page snapshots are immutable for pagination, while every tasks.resolveTranscript call intentionally revalidates its current provider target; a later page may therefore reject a stale target rather than serve an old route.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c] Root integrated 2f43e0c and 8cab84b via merge 4a5e9b9 after read-only adversarial review by /root/routing_review (codex): no blockers. Root full build passed. First full suite caught two old exact permission-payload fixtures missing new unresolved provenance; /root/permission_test_sync (codex, parent session above; own thread unavailable) updated expectations only in 590dcf5, independently reviewed and merged. Agent backlog CLI was unavailable, so root records its checkpoint here. Final full-suite rerun underway; no acceptance marked complete yet.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

@@ -5,12 +5,12 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:20'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-16 17:33'
 labels: []
 dependencies:
   - TASK-17.2.2
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17040
@@ -34,6 +34,12 @@ Populate the task-tree registry from provider-qualified live and historical evid
 <!-- SECTION:PLAN:BEGIN -->
 1. Complete TASK-17.2.3.1 Claude bounded transcript evidence. 2. Complete TASK-17.2.3.2 Codex metadata evidence. 3. Verify both registry observation adapters and compatibility before daemon integration.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

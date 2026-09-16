@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 02:26'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-16 17:33'
 labels: []
 dependencies: []
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2
 ordinal: 17100
 ---
@@ -43,6 +43,8 @@ First provider-specific nested control checkpoint: preserve SDK-reported agent/t
 [01a07ed3-7265-7fc3-9398-4faa06ccc339] executor: codex; agent permission_provenance reached clean compiling checkpoint 431637714274cc6e03864460b7ae0906f1fdd8fa, 31 focused tests passed. Parent independently ran pnpm build successfully. Final review found a weak parent-turn assertion (initial needs-input presence did not prove no intervening idle/running); agent strengthening test before full suite. No production stop capability enabled.
 
 [01a07ed3-7265-7fc3-9398-4faa06ccc339] Final verification: 136227c strengthens status-transition and wrong-request assertions, 4 focused permission tests passed before parent full suite. Earlier constructor-injection concern was refuted: server.runnerFactory is a documented public test seam, so its use is retained. Source tree on main matches the verified worktree.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

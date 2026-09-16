@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:18'
-updated_date: '2026-09-08 18:07'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
@@ -13,7 +13,7 @@ dependencies:
   - TASK-17.2.4
   - TASK-17.2.5
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 modified_files:
   - packages/daemon/test/task-tree-rpc.test.ts
   - packages/daemon/test/task-registry.test.ts
@@ -51,6 +51,8 @@ Complete the capability-boundary checkpoint in doc-1 sections 2.2, 8 and 16. Cur
 [01a0822b-d77e-7d80-9165-92e6293dc31c] executor: codex; implementation agent /root/stop_audit. Verified checkpoint 59f544b: task-tree RPC and registry tests pass 18/18; added stopped-parent regression and strengthened existing RPC assertions for mismatch, cross-root, disabled capabilities, no broad cancellation, and job namespace rejection. Provider evidence recorded in doc-1. Baseline current HEAD is 2175 passed/4 skipped, not prior handoff count 2169. Worktree full-build attempt lacked root dependencies (tsc not found); final build uses main checkout with existing dependencies, no install required. Independent review and integration verification pending.
 
 [01a0822b-d77e-7d80-9165-92e6293dc31c] Independent adversarial reviewer /root/review_stop found no blockers in bccecac..59f544b. Root source review agrees. Root pnpm build passed; merged-tree full suite passed 2176 tests/4 existing skips, versus baseline 2175/4 (one new registry test; existing RPC tests strengthened, none removed). Merge feb59db preserves implementation 59f544b. Claude/Codex recursive Stop explicitly unsupported; safe rejection and lifecycle boundary verified, not live provider cancellation or future job lifecycle. No daemon restarted or deployment performed.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

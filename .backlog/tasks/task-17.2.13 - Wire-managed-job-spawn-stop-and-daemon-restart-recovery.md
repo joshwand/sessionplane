@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-10 23:43'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
@@ -13,7 +13,7 @@ dependencies:
   - TASK-17.2.11
   - TASK-17.2.12
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17180
@@ -47,6 +47,8 @@ Integrate managed supervisors with jobs.spawn/stop and daemon lifecycle under do
 [01a082ce-c3d2-7080-951a-3fb9ebd97286] Verified session checkpoint: .11, .12 and .13.1 are Done and merged; full workspace build/tests passed 2260 with four existing skips. Stopping this session at the completed .13.1 boundary for context preservation. Parent remains In Progress because .13.2 public spawn/stop/startup reconciliation/retirement is not started. No uncommitted implementation or active worktree will remain. Continue with .13.2, then .14/.15 and .16; no further permission required by the original user instruction, subject to explicit existing acceptance gates.
 
 [01a08308-3c5a-76b2-98b8-e9bd21015776] Parent acceptance rollup: both children are Done and their implementation ancestry is present on main (output checkpoint a9ef68c and lifecycle merge 3e395b0). AC1: managed-jobs and jobs-rpc tests prove validated spawn/list/get/idempotent stop, active/retained/concurrent limits and approved errors. AC2: supervisor identity and nonce-binding tests plus manager recovery tests prove authenticated reconnection, lost versus unknown evidence and rejection of replacement identities. AC3: managed-jobs-rpc exercises both busy predicates, actual IdleGovernor retirement and forced-shutdown recovery. AC4: three real RPC acceptance tests cover initiating runner completion, invalid-interpreter launch failure, concurrent stop and new output beyond the pre-shutdown cursor. Reviewed preserved root build/test logs: 2276 passed, four existing skips with bounded concurrency; main build passed. This is a bookkeeping rollup of existing objective verification, with no code changes or new test run. TASK-56 policy remains unchanged; adoption, manual delivery and final substrate acceptance remain 17.2.14–17.2.16.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

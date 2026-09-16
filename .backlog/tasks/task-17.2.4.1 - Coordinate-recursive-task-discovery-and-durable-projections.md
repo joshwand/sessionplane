@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 01:00'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-16 17:33'
 labels: []
 dependencies: []
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2.4
 type: feature
 ordinal: 17080
@@ -42,6 +42,8 @@ Read-only task-tree service joining provider discovery to the registry. Serializ
 [01a078fb-e803-7760-88fb-34eaf37d5dce] task_service: implemented injected root-serialized coordinator, reload-safe no-op reconciliation, evidence-safe partial merging, cursor-safe reads, explicit removal, committed event subscription, and close/drain. Verified daemon task-service + registry focused suite (19 tests) and TypeScript compile.
 
 [01a078fb-e803-7760-88fb-34eaf37d5dce] Root review fixed internal snapshot eviction and coverage restoration on changed complete scans. Combined provider/service workspace build and full suite independently pass: 2152 tests, 4 skipped. Reconciliation is serialized/gated, not an atomic rollback across multiple persisted observations.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

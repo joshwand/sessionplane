@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 21:20'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
@@ -13,7 +13,7 @@ dependencies:
   - TASK-17.2.9
   - TASK-17.2.10
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17170
@@ -53,6 +53,8 @@ Deliver the approved per-job supervisor and verified managed-process lifecycle i
 [01a082ce-c3d2-7080-951a-3fb9ebd97286] Final ordering correction: output batching now retains one arrival-ordered chunk list and merges only adjacent chunks from the same stream. It never groups all stdout before stderr. Added deterministic stream-order regression; focused daemon build and seven supervisor tests pass.
 
 [01a082ce-c3d2-7080-951a-3fb9ebd97286] executor codex; agent /root. Independent reviewer /root/rpc_review approved final fixes for terminal output drain, index rollover, queue backpressure and ordered stream batching. Root branch build/full suite passed 2247 tests; after ancestry-preserving integration with .11, main build/full suite passed 2255 tests with four existing skips (+15 baseline). Seven supervisor tests cover real launcher exit, reconnect/authentication, launch failure, safe stop/escalation and output limits/order. vsce ls --no-dependencies confirms dist/job-supervisor.mjs ships. No production daemon/process intervention.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

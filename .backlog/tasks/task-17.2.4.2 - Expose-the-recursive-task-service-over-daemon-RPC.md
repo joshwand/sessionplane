@@ -5,12 +5,12 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 01:01'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-16 17:33'
 labels: []
 dependencies:
   - TASK-17.2.4.1
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2.4
 type: feature
 ordinal: 17090
@@ -51,6 +51,8 @@ Wire the read-only recursive task service into daemon startup, tasks.list/get/st
 [01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex agent: task_rpc_acceptance; merged production checkpoint e07dc73 for WS acceptance verification. Focused tests currently expose error-code and lifecycle regressions pending test diagnosis/source follow-up.
 
 [01a078fb-e803-7760-88fb-34eaf37d5dce] Root independently reviewed final source and fixture matrix, then ran pnpm build and pnpm -r test: 2161 passed, 4 existing skips. Four WS tests cover real Claude nested transcripts, injected Codex metadata/lifecycle, errors, revisions, archive/deletion, restart and disconnect. Earlier empty-bracket acceptance note belongs to this session and agent task_rpc_acceptance. No live-provider manual acceptance or user daemon restart performed; controls remain rejected.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

@@ -5,13 +5,13 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:18'
-updated_date: '2026-09-08 18:28'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
 dependencies: []
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 modified_files:
   - packages/protocol/src/types.ts
   - packages/protocol/src/rpc.ts
@@ -56,6 +56,8 @@ Add the process-job types, additive jobs.* requests/events/errors and capability
 [01a0822b-d77e-7d80-9165-92e6293dc31c] Verified implementation checkpoint committed as ea2e017. Parent review requested compiler-negative task/job identity and output-event payload checks plus an observed adoption fixture; these tighten coverage without changing the contract. Design section14 documents absent/false periodicSampling as unsupported and preserves TASK-17.4 approval gate.
 
 [01a0822b-d77e-7d80-9165-92e6293dc31c] Final verified checkpoint: implementation ea2e017 and fixture fixes 552ea76 merged with ancestry as 064120c. Independent reviewer /root/review_job_protocol found no blockers; parent reran worktree focused tests (4/4), fixture compiler and protocol build, then integrated root build and full suite. Full suite 2178 passed/4 existing skips versus baseline 2176/4: two new protocol tests, no removed tests. All ten requests/three events compiled; negative fixtures reject env fields, cross-namespace IDs and raw output invalidation payloads. Protocol declares requirements; runtime validation/redaction, job handlers and periodic enablement remain later tasks. No deployment or daemon restart.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

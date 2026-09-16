@@ -5,14 +5,14 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 18:56'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
 dependencies:
   - TASK-17.2.8
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 modified_files:
   - packages/daemon/src/job-registry.ts
   - packages/daemon/test/job-registry.test.ts
@@ -59,6 +59,8 @@ Deliver the durable vsagent-owned job registry from doc-1 sections 4, 5.2 and 14
 [01a0822b-d77e-7d80-9165-92e6293dc31c] /root/registry_regressions verified failing-first in disposable worktree at 2263e77: 17 tests ran, exactly 3 failed (historical audit conflict, prepare-only audit capacity, failed recovery append), 14 passed. Current fixed source passes all17. New tests also cover actual orphan prepare with no job.json and concurrent load/read/write guards. Reviewer confirms test design is meaningful. Final formatting/commit and root integration build/full suite remain.
 
 [01a0822b-d77e-7d80-9165-92e6293dc31c] Final verified checkpoint: independent reviewer /root/review_job_registry approved 2430de1; parent reran registry17/17, then integrated root build and full suite passed2195 tests/4 existing skips (baseline2178/4; +17, none removed). Merge8eabffd preserves ac0aeeb,2263e77,e40ca60,2430de1. Actual prior-version run at2263e77 failed exactly3 of17, proving audit-history/capacity/recovery-append fixes. Temporary worktree dependency gaps were resolved for parent focused test via existing zod link; integrated root build resolves typecheck completely. No RPC/server registration, process supervision, provider-store access or deployment.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

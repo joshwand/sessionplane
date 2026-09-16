@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:18'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-16 17:33'
 labels: []
 dependencies: []
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17020
@@ -40,6 +40,8 @@ First verified increment of the approved recursive task foundation. Define addit
 [01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; agent: /root/task_protocol; working in /private/tmp/vsagent-m3-task-protocol (codex/m3-task-protocol). Inspected protocol conventions and approved design; implementing protocol-only contract with no daemon capability advertisement.
 
 [01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; agent: /root/task_protocol; implemented additive TaskRef/TaskNode, tasks.list/get/stop, task events, optional DaemonStatus.capabilities.taskTree, and task-specific stable errors while preserving TaskNotFound -32009 and existing direct-task APIs. Added runtime plus separately tsc-checked type fixtures for nested/unresolved provider facts and old-client compatibility. Narrow validation passed before local deps were removed: Vitest task contract 2/2; tsc -p packages/protocol/test/tsconfig.json; tsc -b packages/protocol. Proper offline pnpm install is blocked because local store lacks @types/node@22.20.1; root is provisioning dependencies and will run full validation. Reviewer found no source defects; retry-uniqueness behavior remains intentionally deferred to registry task TASK-17.2.2.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

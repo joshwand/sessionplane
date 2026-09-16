@@ -1,5 +1,10 @@
 # System Architecture
 
+Maintenance: review this overview as implementation tasks land, per the Memory
+section of `AGENTS.md`. Keep shipped architecture here and detailed component
+designs in [`../knowledgeBase/designs/`](../knowledgeBase/designs/); distinguish
+approved plans from implemented behavior.
+
 ```
 VS Code extension (thin client) ──WS JSON-RPC + bearer token──> daemon (owns SDK sessions)
         │                                                          │

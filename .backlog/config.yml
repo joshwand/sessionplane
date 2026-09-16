@@ -2,7 +2,9 @@ project_name: "vsagent"
 default_status: "To Do"
 statuses: ["To Do", "Up Next", "In Progress", "Pending Review", "Done"]
 labels: []
-definition_of_done: []
+definition_of_done:
+  - "Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed."
+  - "Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed."
 date_format: yyyy-mm-dd
 max_column_width: 20
 default_editor: "code --wait"

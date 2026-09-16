@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 19:34'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
@@ -13,7 +13,7 @@ dependencies:
   - TASK-17.2.8
   - TASK-17.2.9
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 modified_files:
   - packages/daemon/src/job-output-disk.ts
   - packages/daemon/src/job-output-decode.ts
@@ -65,6 +65,8 @@ Deliver job output storage, bounded cursor reads, retention and per-agent waterm
 [01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root/output_facade. Merged approved core fixes ffe461c/cccf467 preserving ancestry. Final focused verification: 32 tests passed (15 disk, 9 decoder, 8 facade); tsc emitted no output-store/disk/decode diagnostics (workspace dependency resolution remains unavailable in this worktree). Facade commit 32fe64e; merge d5a9083.
 
 [01a08261-4f14-71c0-930b-894d560302e6] executor: codex; agent: /root. Reviewed by /root/review_output and merged preserving all implementation/test/fix ancestry as e36cbf7. Parent independently passed 45 focused tests, verified formatting AST equivalence and 11 facade tests, then integrated root build and full suite: 2240 passed/4 existing skips versus2195/4 baseline (+45, none removed). Build/test used pnpm_config_verify_deps_before_run=false to preserve existing dependencies. Initial sandbox full-suite run was blocked by loopback sockets/ps permissions; authorized unrestricted rerun passed. Independent regression checkpoint ba82b29 failed two real cases at700894b (malformed readers JSON error and expired-output empty pagination); both fixed by8a89644 and all45 passed. Core faults cover staged/journal/rename boundaries, compaction and cleanup. Store is a sole-writer component; append currently stages/copies retained log (bounded IO but write amplification). No RPC, registry projection wiring, supervision, scheduler, UI, deployment or daemon restart.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

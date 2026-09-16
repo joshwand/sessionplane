@@ -4,7 +4,7 @@ title: Enable periodic sampling after visible-delivery acceptance
 status: To Do
 assignee: []
 created_date: '2026-09-08 03:21'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
@@ -14,7 +14,7 @@ dependencies:
   - TASK-17.3
   - TASK-17.2.15
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17
 type: feature
 ordinal: 17280
@@ -33,6 +33,12 @@ Gated follow-on from doc-1 sections 7 and 16, deliberately outside TASK-17.2's m
 - [ ] #3 Unattached/unavailable targets are not silently resumed; failed delivery preserves unread and concurrent/manual requests do not duplicate cursor ranges.
 - [ ] #4 Tests cover timing, reconnect, target availability, concurrent delivery and disabling the schedule; dock state reflects actual backend capability.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

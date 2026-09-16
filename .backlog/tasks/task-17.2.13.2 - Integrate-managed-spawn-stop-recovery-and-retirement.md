@@ -5,14 +5,14 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 21:18'
-updated_date: '2026-09-08 22:26'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
 dependencies:
   - TASK-17.2.13.1
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2.13
 type: feature
 ordinal: 17182
@@ -56,6 +56,8 @@ Complete the remaining TASK-17.2.13 orchestration after supervised output access
 [01a08308-3c5a-76b2-98b8-e9bd21015776] Integrated as 3e395b0 with ancestry preserved. Implementation agents /root/supervisor_lifecycle (9c2e7b8), /root/managed_lifecycle (051a48a), /root/server_lifecycle (5272ef3); independent adversarial review /root/lifecycle_review and root. Runtime controls derive only from current authenticated evidence; private per-job owner nonce rejects sibling descriptors; unavailable evidence remains unknown, positive process identity loss becomes lost. Both hasLiveWork and hasRunningWork now block retirement for managed jobs. TASK-56 automatic-upgrade policy remains untouched; flag remains required.
 
 [01a08308-3c5a-76b2-98b8-e9bd21015776] Root independent workspace build passed and integrated package diff exactly matches tested branch. Full workspace validation passed 2276 tests with four existing skips (+16 versus prerequisite baseline), using pnpm -r --workspace-concurrency=1 exec vitest run --maxWorkers=2 --minWorkers=1. Initial fully parallel run had disk/load timeouts plus a stop-completion assertion that was corrected to await verified terminal state. Regression coverage: 11 manager tests, 12 supervisor tests, 3 new RPC acceptance tests including actual runner idle transition, invalid-shebang failed launch, concurrent stop, new output after forced shutdown/restart, output invalidation byte counts and retirement. Test subprocesses cleaned separately; no user daemon restart/deployment.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

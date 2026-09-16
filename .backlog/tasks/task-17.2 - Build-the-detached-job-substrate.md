@@ -5,16 +5,16 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-14 06:48'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
   - daemon
 dependencies: []
 references:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17
 type: feature
 ordinal: 17010
@@ -79,6 +79,8 @@ Produced the design-only M3 detached-work specification in doc-1. It covers lane
 [01a08db4-b63a-77c1-acfd-031a000dc684] Integrated manual-delivery foundations .15.1 confirmation, .15.2 durable receipts, .15.3.1 bounded owner tail, .15.4.1 sampling registry, plus .16.1 executable fake provider and .16.4 durable capacity ledger. Latest root workspace build and full daemon842 tests/4 skips passed. Remaining formatter/RPC wiring, runtime aggregate grants, owner maintenance/terminal expiry and built-daemon end-to-end acceptance are actively tracked under .15/.16; task is not complete. Resource audit found original per-store128MiB and nonexpiring32record cap inadequate, so bounded approved-scope fixes were added. Nothing deployed.
 
 [01a09e92-d696-7f43-ab3e-645f349289ed] executor: codex; /root completed .16.2/.16.6 and final acceptance .16, integrating cc27554 and766e433 with ancestry preserved. All substrate children now Done. Root independent build/full suite2434 passed/4 existing skips; daemon934 vs prior913 (+21), no reductions. Manual-first jobs support spawn/read/stop, bounded durable output and agent acknowledgement, observe-only adoption, restart recovery and seven-day terminal expiry. Recursive task control remains evidence-gated and unsupported for current providers. Dock/composer and periodic sampling remain separately scoped tasks; nothing deployed.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

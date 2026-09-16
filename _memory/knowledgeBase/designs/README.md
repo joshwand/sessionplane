@@ -1,0 +1,27 @@
+# Component designs
+
+This directory is the canonical home for all vsagent component designs and
+specifications. Backlog tracks execution and links here. Historical Backlog
+document IDs may redirect here, but must not hold a second design copy.
+
+When implementation lands, reconcile the affected design's status, decisions,
+deviations, remaining work, and approval gates with the verified implementation.
+Label proposed and shipped behavior clearly. Update the concise
+[system architecture](../../basicTruths/systemArchitecture.md) when responsibilities,
+ownership, lifecycle, data flow, persistence, or interfaces change. Follow the
+Memory section of [AGENTS.md](../../../AGENTS.md), including the explicit
+documentation check before task completion.
+
+## Design index
+
+- [Overall plan](vsagent-plan.md)
+- [Codex parity](codex-parity.md)
+- [Detached work and recursive tasks](m3-detached-work.md) (formerly Backlog `doc-1`)
+- [Custom settings window](custom-settings-window.md)
+- [Session profile selection](session-profile-selection.md)
+- [State refresh](state-refresh.md)
+- [Transcript search](transcript-search.md)
+- [Web and remote MVP](web-remote-mvp.md)
+- [Sidebar implementation plan](sidebar-webview-plan.md)
+- [Sidebar visual specification](sidebar-visual-spec.md)
+- [Session view visual specification](session-view-visual-spec.md)

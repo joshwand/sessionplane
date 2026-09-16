@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-15 00:10'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
@@ -15,7 +15,7 @@ dependencies:
   - TASK-17.3.2
   - TASK-17.3.3
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17
 type: enhancement
 ordinal: 17270
@@ -55,6 +55,8 @@ This task owns composer presentation, prioritization, accessibility and navigati
 [01a0a1a6-448e-77d3-ba37-70bd68eb0899] /root/composer_summary: Verified checkpoint committed as c381e65 (feat(webview): summarize active composer work). No Send/Queue reducer, polling, output reads, or lifecycle mutations were added; handoff to root for review/integration.
 
 [01a0a1a6-448e-77d3-ba37-70bd68eb0899] Root reviewed summary and fixed foreground-only dead navigation and hidden stale-empty state. Root final full build passed; webview 853 tests passed, including 6 summary/component/App regressions. Other final suites: extension361, daemon934 with4 existing skips, protocol49, session-view73, transcript213. Total2483 passed,4 skips. App integration verifies background activation expands/focuses the existing dock and an idle composer still sends directly while background work runs. No independent projection or polling added.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

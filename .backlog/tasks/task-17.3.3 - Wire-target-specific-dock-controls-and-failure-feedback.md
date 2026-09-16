@@ -4,7 +4,7 @@ title: Wire target-specific dock controls and failure feedback
 status: Done
 assignee: []
 created_date: '2026-09-08 03:21'
-updated_date: '2026-09-14 23:58'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
@@ -12,7 +12,7 @@ labels:
 dependencies:
   - TASK-17.3.2
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.3
 type: feature
 ordinal: 17250
@@ -38,6 +38,8 @@ Own dock command/bridge integration for Feed, manual sampling settings, managed 
 [] Implemented target-specific dock action bridge: host revalidates scope, projection generation/readiness and clicked process/execution identities; failures are row-local and action-correlated; accepted delivery refreshes shared projection without optimistic unread acknowledgement. Focused webview (5) and extension host (6) tests plus protocol/webview/extension TypeScript build pass.
 
 [01a0a1a6-448e-77d3-ba37-70bd68eb0899] Root independently reviewed guarded per-item controls, duplicate/correlated UI and host handling, per-resource snapshot readiness invalidation, exact proc/task identity checks, stale revalidation, nested failure feedback and explicit cursor-conflict refresh/retry. Full build and affected suites passed: webview847, extension361 (+13 vs inspection checkpoint). No aggregate stop introduced; no periodic enablement, backend changes, production mutation or deployment. Agents dock_controls and control_host_fix logged implementation through commits.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

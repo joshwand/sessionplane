@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:40'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-16 17:33'
 labels: []
 dependencies: []
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2.3
 type: feature
 ordinal: 17050
@@ -40,6 +40,8 @@ Produce task-registry observations from root/sidecar transcript evidence. Match 
 [/root/claude_discovery; parent 01a078fb-e803-7760-88fb-34eaf37d5dce] Implementing bounded standalone adapter in codex/m3-task-claude; no server or legacy task projection changes.
 
 [/root/claude_discovery; parent 01a078fb-e803-7760-88fb-34eaf37d5dce] Checkpoint: standalone bounded Claude evidence adapter compiled; focused tests cover recursive root→A→B→C, result-only child identity, ambiguity/missing source, cross-source result rejection, strict tiny-budget unterminated source, and registry late-parent stability. Verified daemon tsc -b and focused Vitest (5 passing).
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

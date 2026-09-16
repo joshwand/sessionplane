@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:21'
-updated_date: '2026-09-14 22:45'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
@@ -13,7 +13,7 @@ labels:
 dependencies:
   - TASK-17.2
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.3
 type: feature
 ordinal: 17230
@@ -50,6 +50,8 @@ Single owner for extension/webview synchronization and reusable work-summary sel
 [01a0a1a6-448e-77d3-ba37-70bd68eb0899] Hardened host synchronization after review: session-scoped terminal jobs, job scope removals, refresh generations across reconnect/gaps, independent task/job MethodNotFound and error states, bounded TaskSnapshotExpired retry, last-verified timestamp and separate task/job control readiness. Added five focused host regressions; extension and webview focused tests plus both tsc checks pass.
 
 [01a0a1a6-448e-77d3-ba37-70bd68eb0899] executor: codex; agent: /root. Independent review required corrections to scoped unread, snapshot epochs, partial error preservation, job removal races and same-revision batch events. Isolated commits e4f9802, 02b8678, b87328f and fb27e8a implement reviewed increments; final integration review ongoing. Full build passed. Full suite hit backend timing failures; bounded-worker run passed 932/934 daemon tests and the remaining 42-test files passed individually on both unchanged main and feature worktree. No backend implementation changes or timeout relaxation.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

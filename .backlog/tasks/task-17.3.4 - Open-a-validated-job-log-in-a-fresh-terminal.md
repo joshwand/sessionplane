@@ -4,7 +4,7 @@ title: Open a validated job log in a fresh terminal
 status: To Do
 assignee: []
 created_date: '2026-09-08 03:21'
-updated_date: '2026-09-14 23:59'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
@@ -12,7 +12,7 @@ labels:
 dependencies:
   - TASK-17.3.3
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.3
 type: feature
 ordinal: 17260
@@ -30,6 +30,12 @@ Own the host-mediated Open job log in terminal action from doc-1 section 12. Ref
 - [ ] #2 A fresh terminal provides an escaped log-inspection command/status and never reruns the job, writes its stdin or implies PTY attachment.
 - [ ] #3 Host tests exercise shell metacharacters, changed job facts and unavailable paths; a recorded Extension Host check confirms the terminal wording and log behavior.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

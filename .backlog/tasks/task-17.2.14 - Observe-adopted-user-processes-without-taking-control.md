@@ -5,14 +5,14 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-11 00:24'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
 dependencies:
   - TASK-17.2.13
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17190
@@ -51,6 +51,8 @@ Deliver jobs.adopt as observe-only under doc-1 section 5.3. Own adoption/observa
 [01a08db4-b63a-77c1-acfd-031a000dc684] Root baseline preserved while reconciling the task-note merge:2276 passed/4 existing skips before adoption. Default concurrency had12 timing/load failures; unchanged baseline daemon rerun with4 workers passed778/4. Adoption branch root build passed; root verified actual same-user observation against its own fixture PID and rejected Stop/stale identity. Full changed daemon suite passed791/4 with one worker after two subprocess timing failures at4 workers. Independent service/RPC cross-reviews approved. Current main visual/release commits through e233450 were merged preserving ancestry; final combined verification follows.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] Root independently verified build and all six package suites on current-main integration:2292 passed/4 existing skips (protocol49, session-view73, transcript213, daemon792, webview829, extension336), plus protocol compiler fixtures. Baseline2276 grew by14 task-related tests and2 concurrent visual tests; none removed. A repeated baseline supervisor timeout was traced to status awaiting final output persistence after child reaping, repaired with explicit unknown/pending status and a deterministic barrier regression, and independently reviewed. Final daemon suite passed with one worker. Actual default same-user inspector was verified on a test-owned PID; stale identity and Stop rejected. Merge: c121b82; implementation/review ancestry preserved. No deployment or production daemon restart.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

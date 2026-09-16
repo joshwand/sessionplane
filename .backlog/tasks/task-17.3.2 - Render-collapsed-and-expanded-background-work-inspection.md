@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:21'
-updated_date: '2026-09-14 23:03'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
@@ -13,7 +13,7 @@ labels:
 dependencies:
   - TASK-17.3.1
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.3
 type: feature
 ordinal: 17240
@@ -47,6 +47,8 @@ Own dock presentation under doc-1 section 10 using the shared client projection.
 [01a0a1a6-448e-77d3-ba37-70bd68eb0899] Checkpoint: dock consumes selectBackgroundWork, renders explicit background agents plus root jobs, and adds read-only task-route/output bridge handlers. Focused webview tests (14) and webview/extension TypeScript checks pass. Visual fixture added; pending parent review/browser render and integration.
 
 [01a0a1a6-448e-77d3-ba37-70bd68eb0899] Root reviewed and integrated inspection, output retry/focus/availability fixes, and host regressions. Independent full build passed; webview 845 and extension 350 tests passed (+9 over prior checkpoint). Browser fixture checked in headless Chrome: keyboard activation, expanded light/forced-color rendering, readable accessible names, no horizontal overflow at 360px. Screenshots /private/tmp/task-17-dock-*-expanded.png. UI reads use current bounded tail without ack; closed disclosures stop fetching and failed reads do not loop. No production restart/deploy.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

@@ -1,5 +1,11 @@
 # Repo Structure
 
+Durable component designs and specifications live in
+`_memory/knowledgeBase/designs/`. `.backlog/` owns task tracking and links to those
+designs; legacy Backlog design documents are redirects only. Review architecture,
+affected basic truths, and design status before completing implementation work
+(see the Memory section of `AGENTS.md`).
+
 pnpm workspace with five packages under `packages/`, TypeScript project references throughout.
 
 - `protocol/` — `@vsagent/protocol`. Pure types: domain model (`src/types.ts`: Session, ChatItem, statuses), RPC method map (`src/rpc.ts`), event names (`src/events.ts`). No runtime deps.

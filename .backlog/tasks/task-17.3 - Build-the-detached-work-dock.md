@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-15 00:11'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
@@ -13,7 +13,7 @@ labels:
 dependencies:
   - TASK-17.2
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17
 type: feature
 ordinal: 17220
@@ -47,6 +47,8 @@ The dock shows managed/observed jobs and explicitly backgrounded provider tasks,
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0a1a6-448e-77d3-ba37-70bd68eb0899] Shared projection, visible dock inspection, targeted controls and composer consumer are implemented, reviewed, tested and merged. TASK-17.3.1/.2/.3 and TASK-17.1 Done. Dock parent remains In Progress: AC6 includes safe terminal handoff and applicable Extension Host acceptance, which await the terminal design preference recorded in17.3.4. Root final suites passed2483 tests with4 existing skips; no production restart or deployment.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

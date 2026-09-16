@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 03:19'
-updated_date: '2026-09-08 21:15'
+updated_date: '2026-09-16 17:33'
 labels:
   - m3
   - detached
@@ -14,7 +14,7 @@ dependencies:
   - TASK-17.2.10
   - TASK-17.2.4
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17160
@@ -56,6 +56,8 @@ Wire the approved durable stores into read-side jobs.list/get/readOutput/ackOutp
 [01a082ce-c3d2-7080-951a-3fb9ebd97286; /root/rpc; 01a082cf-e083-7ed1-bfdf-045751685f2c] Final gap fixes: malformed output overlay now disables job capability rather than skipping valid jobs into an empty verified list; added deterministic coalescing scheduler seam proving repeated appends share a single 100ms flush window. Focused typecheck + 25 registry/RPC tests passed.
 
 [01a082ce-c3d2-7080-951a-3fb9ebd97286] executor codex; agent /root. Independently reviewed and ran workspace build and full suite: 2248 passed, 4 existing skipped (+8 vs 2240 baseline). Reviewer /root/rpc_review and root identified recovery/audit, unknown-state, absent-reader events, overlay safety/version/corruption, and timing-test issues; all corrected and regression-covered before ancestry-preserving merge. No production daemon restart.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

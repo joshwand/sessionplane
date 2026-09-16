@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:41'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-16 17:33'
 labels: []
 dependencies: []
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2.3
 type: feature
 ordinal: 17060
@@ -46,6 +46,8 @@ Produce task-registry observations from provider thread metadata and explicit ag
 [] Final bounded review: replaced recursive/candidate-rescan ancestry passes with iterative linear traversal, validates root thread identity before grouping, marks filtered/missing ancestors incomplete, and projects duplicate status evidence as unknown/closed. Added deep-chain, root mismatch, filtered ancestor, status-conflict, and isolated temporary registry regressions. Verified focused Vitest and daemon tsc.
 
 [01a078fb-e803-7760-88fb-34eaf37d5dce] Root independently reviewed and verified pnpm build and pnpm -r test: 2143 passed, 4 skipped. Earlier empty-bracket notes belong to executor codex, agent /root/codex_discovery, this parent session. Recursive traversal, contradictory statuses, provider root identity, and temp isolation reviewed and hardened.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

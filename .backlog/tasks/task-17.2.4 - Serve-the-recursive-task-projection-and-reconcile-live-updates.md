@@ -5,12 +5,12 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:20'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-16 17:33'
 labels: []
 dependencies:
   - TASK-17.2.3
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17070
@@ -45,6 +45,8 @@ Integrate recursive task discovery and the durable registry with daemon list/get
 [01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex; agent: task_staleness; verified stale-claim correction committed c563a2a on codex/m3-task-staleness. Added TaskRegistry.expireUnseen(root, seen) (atomic, identity-private, no-op no persistence) and TaskService calls after successful discovery and source rejection. Expiry preserves summaries/parentage/lifetime/transcript and canOpenTranscript; historical-only omitted nodes stay stable. Verified: daemon task-service/task-registry vitest 23 tests, daemon tsc -b.
 
 [01a078fb-e803-7760-88fb-34eaf37d5dce] Root independently reviewed stale-claim correction and reran 23 focused registry/service tests plus daemon TypeScript build successfully. Full combined RPC suite will verify final integration.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

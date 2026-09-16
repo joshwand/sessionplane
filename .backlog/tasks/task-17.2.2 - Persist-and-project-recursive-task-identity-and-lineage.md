@@ -5,12 +5,12 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 00:19'
-updated_date: '2026-09-08 04:32'
+updated_date: '2026-09-16 17:33'
 labels: []
 dependencies:
   - TASK-17.2.1
 documentation:
-  - .backlog/docs/designs/doc-1 - M3-Detached-Work-Design.md
+  - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.2
 type: feature
 ordinal: 17030
@@ -47,6 +47,8 @@ Daemon task-tree registry foundation: provider-qualified execution identity, dur
 [01a078fb-e803-7760-88fb-34eaf37d5dce] final correctness pass: write-compatible observation Zod validation; one-shot successful load lifecycle blocks accidental overwrite after failed init; recovery bumps changed node revisions; safe counter exhaustion guards; graph rejects removed parents under live children; structural cycle keys. Focused Vitest 9/9 plus daemon tsc -b pass.
 
 [01a078fb-e803-7760-88fb-34eaf37d5dce] correctness checkpoint: hardened discovery coverage map with null-prototype own-key writes/reads for opaque roots (constructor/__proto__), and capture Zod-parsed cloned observations before serialized mutation. Added focused regressions; task-registry Vitest 11/11 and daemon tsc -b pass. Branch codex/m3-task-registry in /private/tmp/vsagent-m3-task-registry; parent session to merge.
+
+[01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
