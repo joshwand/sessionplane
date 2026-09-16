@@ -78,6 +78,7 @@ type ViewMessage =
   | { type: 'ready' }
   | { type: 'send'; text: string; attachments?: Attachment[] }
   | { type: 'interrupt' }
+  | { type: 'interruptAndSend'; text: string; attachments?: Attachment[] }
   | {
       type: 'respondPermission';
       requestId: string;
