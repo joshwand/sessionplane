@@ -11,6 +11,7 @@ import { WebSocket } from 'ws';
 
 import { RpcErrorCodes } from '@vsagent/protocol';
 import type { EventMap, EventName, RpcMethod, RpcRequestMap } from '@vsagent/protocol';
+import { withLoginShellPath } from './login-shell-path.js';
 
 const CONNECT_TIMEOUT_MS = 5_000;
 const SPAWN_WAIT_MS = 4_000;
@@ -262,9 +263,12 @@ export class DaemonClient {
     // Scrub debugger/electron env: when the extension host runs under js-debug,
     // NODE_OPTIONS carries its bootloader, which would instrument (and can
     // wedge) the detached daemon.
-    const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
-    delete env['NODE_OPTIONS'];
-    delete env['VSCODE_INSPECTOR_OPTIONS'];
+    const cleanEnv: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
+    delete cleanEnv['NODE_OPTIONS'];
+    delete cleanEnv['VSCODE_INSPECTOR_OPTIONS'];
+    // Recover PATH only after scrubbing: the shell subprocess must not load
+    // VS Code's debugger either.
+    const env = await withLoginShellPath(cleanEnv);
     const child = spawn(process.execPath, [this.options.daemonScriptPath], {
       detached: true,
       stdio: 'ignore',
