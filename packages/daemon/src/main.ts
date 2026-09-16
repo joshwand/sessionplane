@@ -16,15 +16,11 @@ async function main(): Promise<void> {
   await mkdir(env.vsagentDir, { recursive: true });
 
   const infoPath = daemonInfoPath(env);
-  // Refuse to clobber a live daemon.
-  try {
-    const existing = JSON.parse(await readFile(infoPath, 'utf8')) as { pid?: number };
-    if (typeof existing.pid === 'number' && isAlive(existing.pid)) {
-      console.error(`daemon already running with pid ${existing.pid}; exiting`);
-      process.exit(0);
-    }
-  } catch {
-    // Missing or stale info file: proceed.
+  // Refuse to clobber a live daemon. A PID by itself is not enough: it may
+  // have been recycled for an unrelated process after a daemon crash.
+  if (await registeredDaemonIsLive(infoPath)) {
+    console.error('daemon already running; exiting');
+    return;
   }
 
   // daemon.json is only a discovery record, so its read-then-write sequence
