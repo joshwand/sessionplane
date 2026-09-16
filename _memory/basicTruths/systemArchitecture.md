@@ -22,6 +22,8 @@ VS Code extension (thin client) ──WS JSON-RPC + bearer token──> daemon (
 
 **Created-session bookkeeping:** `sessions.create` attaches a runner before any transcript exists; the server tracks these in a `created` map (list/subscribe/send work immediately, SessionFeed serves an empty snapshot and starts draining when the file appears) until the store sees the transcript.
 
+**Composer interruption and queue:** Ordinary busy submissions remain in the webview queue. “Interrupt and send” stages one replacement through the additive `sessions.interruptAndSend` RPC; the daemon waits for both successful interruption and the same runner's idle event before sending it. Codex interruption stays busy until the terminal turn notification. The webview holds other queued messages and protects the replacement until explicit host acceptance; failures restore the draft or queued message with attachments. Pending replacements fail on runner exit, session removal, or daemon shutdown. An already-idle queued release uses ordinary send/resume behavior.
+
 **Observer:** watches `~/.claude/sessions/<pid>.json`, `daemon/roster.json`, `jobs/*/state.json`, `daemon-auth-status.json`. One prioritized `deriveStatus()`: authRequired → our runner → live pid entry (procStart-validated) → job state → cold tail. One-live-driver rule: `sessions.resume` refuses while an external process is busy on the session.
 
 **Backpressure:** streaming deltas coalesce on a ~40ms flush timer per session before hitting the WS.
