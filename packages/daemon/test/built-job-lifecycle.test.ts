@@ -76,6 +76,16 @@ async function restart(root: string, daemon: Awaited<ReturnType<typeof launch>>)
   rmSync(join(root, 'fake', '.threads.lock'), { recursive: true, force: true });
   return launch(root);
 }
+function fakeUserTexts(root: string, threadId: string): string[] {
+  const thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === threadId);
+  return (thread?.turns ?? []).flatMap((turn: any) => turn.items ?? []).filter((item: any) => item.type === 'userMessage')
+    .map((item: any) => item.content?.map((part: any) => part.text ?? '').join('') ?? '');
+}
+function finishFakeTurn(root: string, threadId: string) {
+  const thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === threadId);
+  if (!thread?.activeTurnId) throw new Error('fake thread has no active turn');
+  mkdirSync(join(root, 'fake', 'complete'), { recursive: true }); writeFileSync(join(root, 'fake', 'complete', threadId), `${thread.activeTurnId}\n`);
+}
 afterEach(async () => { await cleanupFixtures(roots.splice(0), children.splice(0)); });
 describe('built daemon detached-job lifecycle', () => {
   it('attempts fixture daemon shutdown after supervisor cleanup fails', async () => {
@@ -98,6 +108,38 @@ describe('built daemon detached-job lifecycle', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+  it('keeps completion off by default and delivers one failed result after busy-to-idle recovery', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vsagent-built-completion-')); roots.push(root); const first = await launch(root);
+    const ordinary = await first.call('jobs.spawn', { kind: 'shell', cwd: root, command: { executable: process.execPath, args: ['-e', 'process.exit(0)'] } });
+    await vi.waitFor(async () => expect((await first.call('jobs.get', { jobId: ordinary.result.job.jobId })).result.job.state).toMatch(/exited|failed/));
+    expect((await first.call('jobs.get', { jobId: ordinary.result.job.jobId })).result.job.completion).toBeUndefined();
+    await expect(first.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, command: { executable: process.execPath, args: ['-e', 'process.exit(0)'] } })).resolves.toMatchObject({ error: expect.anything() });
+
+    const created = await first.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = created.result.session.sessionId;
+    await first.call('sessions.send', { sessionId, text: 'remain busy until the job exits' });
+    let thread: any; await vi.waitFor(() => { thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(thread?.activeTurnId).toBeTruthy(); });
+    const spawned = await first.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId, turnId: thread.activeTurnId }, command: { executable: process.execPath, args: ['-e', "process.stdout.write('completion-marker\\n');process.exit(7)"] } }); const job = spawned.result.job;
+    await vi.waitFor(async () => expect((await first.call('jobs.get', { jobId: job.jobId })).result.job).toMatchObject({ state: expect.stringMatching(/exited|failed/), exit: { code: 7 }, completion: { state: 'pending' } }));
+    expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(0);
+
+    const second = await restart(root, first);
+    await vi.waitFor(async () => expect((await second.call('sessions.resume', { sessionId })).result).toBeDefined(), { timeout: 10_000, interval: 100 });
+    await vi.waitFor(() => { const current = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(current?.activeTurnId).toBeTruthy(); });
+    finishFakeTurn(root, sessionId);
+    // Resume is a public availability edge as well as a recovery action. It
+    // makes this assertion robust when the fake provider completes the turn
+    // before the connection has observed its idle notification.
+    await pause(100); await second.call('sessions.resume', { sessionId });
+    await vi.waitFor(() => expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(1));
+    expect(fakeUserTexts(root, sessionId).find((text) => text.startsWith('VSAgent job completion result'))).toContain(`job=${job.label} id=${job.jobId}`);
+    await vi.waitFor(() => { const current = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(current?.activeTurnId).toBeTruthy(); }); finishFakeTurn(root, sessionId);
+    await vi.waitFor(async () => expect((await second.call('jobs.get', { jobId: job.jobId })).result.job.completion).toMatchObject({ state: 'delivered' }));
+    const third = await restart(root, second);
+    await vi.waitFor(async () => expect((await third.call('sessions.resume', { sessionId })).result).toBeDefined(), { timeout: 10_000, interval: 100 });
+    await pause(250);
+    expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(1);
+    third.close();
+  }, 35_000);
   it('keeps a supervisor-owned ticking job alive across a built daemon restart', async () => {
     const root = mkdtempSync(join(tmpdir(), 'vsagent-built-job-')); roots.push(root); const first = await launch(root);
     const created = await first.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = created.result.session.sessionId;
