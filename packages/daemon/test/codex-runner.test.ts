@@ -199,6 +199,11 @@ describe('CodexRunner', () => {
     await tick();
     // Compaction keeps the thread exclusive after it receives a turn id too.
     expect(() => runner.send('must still wait')).toThrow('runner is busy');
+    child.send({ method: 'turn/completed', params: { threadId: 'old-thread', turn: { id: 'older-turn', status: 'completed' } } });
+    await tick();
+    // A stale terminal event belongs to an older turn and cannot unlock compact.
+    expect(runner.status).toBe('running');
+    expect(() => runner.send('must wait after stale completion')).toThrow('runner is busy');
     // A terminal lifecycle notification may arrive before the request reply.
     child.send({ method: 'turn/completed', params: { threadId: 'old-thread', turn: { id: 'compact-turn', status: 'completed' } } });
     await tick();
@@ -207,6 +212,16 @@ describe('CodexRunner', () => {
     await compacting;
     expect(runner.status).toBe('idle');
     expect(statuses.slice(-2)).toEqual(['running', 'idle']);
+  });
+
+  it('keeps transport exit during compact startup as an error', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    child.deferCompact = true;
+    const compacting = runner.compact();
+    child.emit('exit', 1, null);
+    await expect(compacting).rejects.toThrow('exited');
+    expect(runner.status).toBe('error');
   });
 
   it('compacts the authoritative id returned for a fresh thread', async () => {
