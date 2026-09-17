@@ -69,6 +69,12 @@ function start(status: SessionStatus = 'idle'): HTMLElement {
   return container;
 }
 
+function startCodex(status: SessionStatus = 'idle'): HTMLElement {
+  const { container } = render(<App />);
+  dispatch({ type: 'snapshot', session: { ...baseSession, provider: 'codex', status }, items: [] });
+  return container;
+}
+
 function setStatus(status: SessionStatus): void {
   dispatch({ type: 'session', session: { ...baseSession, status } });
 }
@@ -113,6 +119,10 @@ function chips(container: HTMLElement): string[] {
 
 function sends(): { text: string; attachments?: Attachment[] }[] {
   return posted.filter((m) => m.type === 'send') as { text: string; attachments?: Attachment[] }[];
+}
+
+function commands(): ViewMessage[] {
+  return posted.filter((m) => m.type === 'sessionCommand');
 }
 
 /** How many turns of the event loop a pasted file's read is given to land. */
@@ -586,5 +596,23 @@ describe('what the composer refuses before the daemon sees it', () => {
     expect(chips(container).length).toBe(0);
     expect(banner(container)).toContain('wide.png');
     expect(banner(container)).toContain(String(MAX_IMAGE_DIMENSION));
+  });
+});
+
+describe('Codex native commands', () => {
+  it('restores the exact failed compact draft without consuming its image attachment', async () => {
+    const container = startCodex();
+    await paste(container, [new File([PNG_BYTES], 'context.png', { type: 'image/png' })]);
+    const draft = '  /compact  ';
+    type(container, draft);
+    submit(container);
+    expect(commands()).toContainEqual({ type: 'sessionCommand', command: 'compact', text: draft });
+    expect(textarea(container).value).toBe('');
+    expect(chips(container)[0]).toContain('context.png');
+
+    dispatch({ type: 'commandFailed', text: draft, message: 'Could not run /compact: unavailable' });
+    expect(textarea(container).value).toBe(draft);
+    expect(chips(container)[0]).toContain('context.png');
+    expect(banner(container)).toContain('Could not run /compact: unavailable');
   });
 });

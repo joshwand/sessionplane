@@ -250,6 +250,10 @@ interface ComposerProps {
   canCaptureSelection: boolean;
   onRemoveAttachment: (id: string) => void;
   onSend: (text: string) => void;
+  /** Runs a native session command without making an ordinary user turn. */
+  onCommand?: (command: 'compact', text: string) => void;
+  /** Native commands are allowed only for an attached idle session. */
+  canRunCommands?: boolean;
   onInterrupt: () => void;
   onInterruptAndSend: (text: string) => void;
   /**
@@ -288,6 +292,8 @@ export interface ComposerHandle {
    * overwritten, and the caller keeps the message wherever it currently lives.
    */
   restoreDraft: (text: string) => boolean;
+  /** The host has accepted or refused the native command request. */
+  commandFinished: () => void;
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
@@ -296,6 +302,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 ): JSX.Element {
   const [text, setTextState] = useState('');
   const interruptAndSendLocked = useRef(false);
+  const commandLocked = useRef(false);
   const [interruptAndSending, setInterruptAndSending] = useState(false);
   useEffect(() => {
     if (!props.interruptAndSendPending) {
@@ -327,6 +334,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const fileInputRef = useRef<HTMLInputElement>(null);
   /** How far back the history walk has gone; NO_HISTORY_INDEX while not walking. */
   const [historyIndex, setHistoryIndex] = useState(NO_HISTORY_INDEX);
+  const [commandInFlight, setCommandInFlight] = useState(false);
   /** The history the current walk is over, read once when the walk starts. */
   const historyRef = useRef<string[]>([]);
   /**
@@ -410,7 +418,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     (value: string, cursor: number) => {
       const before = value.slice(0, cursor);
       const slashMatch = /(?:^|\n)\/([\w-]*)$/.exec(before);
-      if (!props.codex && slashMatch !== null) {
+      if (slashMatch !== null) {
         setPopover({ kind: 'command', query: slashMatch[1] ?? '', anchor: cursor - (slashMatch[1]?.length ?? 0) - 1 });
         return;
       }
@@ -473,7 +481,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // An attachment on its own is a turn worth sending: an image with no prose
   // asks the obvious question about it.
   const empty = text.trim().length === 0 && props.attachments.length === 0;
-  const unsupportedCommand = props.codex === true && /^\s*\/[a-z][\w-]*(?:\s|$)/i.test(text);
+  const compactCommand = props.codex === true && text.trim() === '/compact';
+  const canInvokeCompact =
+    compactCommand && props.canRunCommands === true && props.onCommand !== undefined && !commandLocked.current;
+  const unavailableCompactCommand = compactCommand && !canInvokeCompact;
+  const unsupportedCommand =
+    (props.codex === true && text.trimStart().startsWith('/') && !compactCommand) ||
+    unavailableCompactCommand;
 
   /** Focus the textarea and put the caret at one index, after React paints. */
   const focusAt = useCallback((position: number) => {
@@ -488,6 +502,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const send = useCallback(() => {
     if (empty || props.disabled || unsupportedCommand) return;
+    if (compactCommand) {
+      // Native commands have no attachment field. Leave attachments in the
+      // composer so invoking compaction cannot silently discard them.
+      if (!canInvokeCompact) return;
+      commandLocked.current = true;
+      setCommandInFlight(true);
+      const onCommand = props.onCommand;
+      if (onCommand === undefined) return;
+      onCommand('compact', text);
+      setText('');
+      setPopover(undefined);
+      setHistoryIndex(NO_HISTORY_INDEX);
+      draftRef.current = '';
+      return;
+    }
     // Saved first: from here on the message is the host's problem, and the
     // whole point of the history is that it survives whatever the host does
     // with it.
@@ -497,10 +526,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setPopover(undefined);
     setHistoryIndex(NO_HISTORY_INDEX);
     draftRef.current = '';
-  }, [empty, text, props, unsupportedCommand]);
+  }, [canInvokeCompact, compactCommand, empty, text, props, unsupportedCommand]);
 
   const interruptAndSend = useCallback(() => {
-    if (interruptAndSendLocked.current || empty || props.disabled || unsupportedCommand) return;
+    if (interruptAndSendLocked.current || empty || props.disabled || unsupportedCommand || compactCommand) return;
     // React has not necessarily painted the disabled control before a second
     // click arrives, so keep the one-shot guard outside render state.
     interruptAndSendLocked.current = true;
@@ -511,7 +540,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setPopover(undefined);
     setHistoryIndex(NO_HISTORY_INDEX);
     draftRef.current = '';
-  }, [empty, text, props, unsupportedCommand]);
+  }, [compactCommand, empty, text, props, unsupportedCommand]);
 
   /**
    * Step through history. `delta` is +1 for older and -1 for newer; stepping
@@ -546,6 +575,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const restoreDraft = useCallback(
     (restored: string): boolean => {
+      commandLocked.current = false;
+      setCommandInFlight(false);
       // Whatever the user has started typing since the send outranks the
       // message coming back: refusing here leaves the failed message with its
       // current owner rather than trading one draft for another.
@@ -560,7 +591,25 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     [text, focusAt],
   );
 
-  useImperativeHandle(ref, () => ({ swapDraft, restoreDraft }), [swapDraft, restoreDraft]);
+  const commandFinished = useCallback(() => {
+    commandLocked.current = false;
+    setCommandInFlight(false);
+  }, []);
+
+  useImperativeHandle(ref, () => ({ swapDraft, restoreDraft, commandFinished }), [swapDraft, restoreDraft, commandFinished]);
+
+  // A successful command follows the provider's ordinary busy/idle lifecycle.
+  // A refused command is unlocked by restoreDraft above.  Keep the one-shot
+  // lock through the busy phase so repeated Enter presses cannot start a second
+  // native compaction before the status notification arrives.
+  const commandSawBusy = useRef(false);
+  useEffect(() => {
+    if (!props.canRunCommands && commandInFlight) commandSawBusy.current = true;
+    if (props.canRunCommands && commandInFlight && commandSawBusy.current) {
+      commandSawBusy.current = false;
+      commandFinished();
+    }
+  }, [commandFinished, commandInFlight, props.canRunCommands]);
 
   // The footer's / and @ buttons type the trigger for a reader who is not
   // reaching for the keyboard; from there the popover is the same one typing
@@ -740,12 +789,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         sentTokens={props.sentTokens}
         onRemove={props.onRemoveAttachment}
       />
-      {unsupportedCommand && <div role="alert">Codex slash commands are unavailable here. Use the Codex CLI for commands.</div>}
+      {unsupportedCommand && <div role="alert">{unavailableCompactCommand ? 'Codex /compact is available only while this attached session is idle.' : 'This Codex slash command is unavailable here. Only /compact is supported.'}</div>}
       <textarea
         ref={textareaRef}
         value={text}
         placeholder={props.placeholder}
-        disabled={props.disabled}
+        disabled={props.disabled || commandInFlight}
         rows={Math.min(6, Math.max(1, text.split('\n').length))}
         style={userHeight !== undefined ? { height: `${userHeight}px` } : undefined}
         onChange={(e) => {
@@ -787,27 +836,27 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           className="composer-button attach"
           title={props.codex ? 'Attach an image' : ATTACH_FILE_TITLE}
           aria-label={props.codex ? 'Attach an image' : ATTACH_FILE_TITLE}
-          disabled={props.disabled}
+          disabled={props.disabled || commandInFlight}
           onClick={() => fileInputRef.current?.click()}
         >
           {ATTACH_FILE_GLYPH}
         </button>
-        {!props.codex && <button
+        <button
           type="button"
           className="composer-affordance command-trigger"
           title={COMMAND_TRIGGER_TITLE}
           aria-label={COMMAND_TRIGGER_TITLE}
-          disabled={props.disabled}
+          disabled={props.disabled || commandInFlight}
           onClick={() => insertTrigger(COMMAND_TRIGGER)}
         >
           {COMMAND_TRIGGER}
-        </button>}
+        </button>
         <button
           type="button"
           className="composer-affordance mention-trigger"
           title={MENTION_TRIGGER_TITLE}
           aria-label={MENTION_TRIGGER_TITLE}
-          disabled={props.disabled}
+          disabled={props.disabled || commandInFlight}
           onClick={() => insertTrigger(MENTION_TRIGGER)}
         >
           {MENTION_TRIGGER}
@@ -817,7 +866,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           className="composer-button attach-selection"
           title={props.canCaptureSelection ? ATTACH_SELECTION_TITLE : ATTACH_SELECTION_NO_EDITOR_TITLE}
           aria-label={ATTACH_SELECTION_LABEL}
-          disabled={props.disabled || !props.canCaptureSelection}
+          disabled={props.disabled || commandInFlight || !props.canCaptureSelection}
           onClick={props.onCaptureSelection}
         >
           {ATTACH_SELECTION_GLYPH}
@@ -832,7 +881,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               className="composer-button interrupt"
               onClick={props.onInterrupt}
               title="Interrupt turn (Esc)"
-              disabled={props.interruptAndSendPending}
+              disabled={commandInFlight || props.interruptAndSendPending}
             >
               Interrupt turn
             </button>
@@ -840,7 +889,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           <button
             className={`composer-button send${props.busy ? ' queueing' : ''}`}
             onClick={send}
-            disabled={props.disabled || empty || unsupportedCommand}
+            disabled={props.disabled || commandInFlight || empty || unsupportedCommand}
             title={props.busy ? 'Queue for the next turn (Enter)' : 'Send (Enter)'}
           >
             {props.busy ? `${QUEUE_LABEL} ${SEND_GLYPH}` : SEND_GLYPH}
@@ -850,7 +899,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               type="button"
               className="composer-button interrupt-and-send"
               onClick={interruptAndSend}
-              disabled={props.disabled || unsupportedCommand || props.interruptAndSendPending || interruptAndSending}
+              disabled={props.disabled || commandInFlight || unsupportedCommand || compactCommand || props.interruptAndSendPending || interruptAndSending}
               title="Interrupt turn and send draft"
             >
               Interrupt and send

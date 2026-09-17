@@ -734,6 +734,16 @@ export function App(): JSX.Element {
           setError(message.message);
           break;
         }
+        case 'commandFailed':
+          // Commands never enter the ordinary-turn queue. The host echoes the
+          // original draft because command recognition trims only to classify;
+          // the user's whitespace still belongs to their draft on refusal.
+          composerRef.current?.restoreDraft(message.text);
+          setError(message.message);
+          break;
+        case 'commandAccepted':
+          composerRef.current?.commandFinished();
+          break;
         case 'interruptAndSendAccepted':
           composerSendRef.current = undefined;
           applyQueueEvent({ type: 'interruptAndSendAccepted' });
@@ -1134,6 +1144,7 @@ export function App(): JSX.Element {
               : 'Send to resume this session — / for commands, @ for files'
           }
           commands={commands}
+          canRunCommands={session?.provider === 'codex' && session.liveness === 'attached' && session.status === 'idle'}
           suggestions={suggestions}
           attachments={attachments}
           sentTokens={sentTokens}
@@ -1162,6 +1173,10 @@ export function App(): JSX.Element {
             // an earlier send may still be out there owed to the composer.
             if (result.send !== undefined) composerSendRef.current = result.send.id;
             updateAttachments(() => []);
+          }}
+          onCommand={(command, text) => {
+            setSentTokens(undefined);
+            vscodeApi().postMessage({ type: 'sessionCommand', command, text });
           }}
           onInterrupt={() => {
             // The user stopped the turn on purpose; the queue holds rather than

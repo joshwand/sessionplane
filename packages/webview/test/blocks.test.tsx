@@ -278,4 +278,11 @@ describe('ChatItemView', () => {
       expect(() => render(<ChatItemView item={item} />)).not.toThrow();
     }
   });
+
+  it('renders the Codex authoritative compaction boundary readably', () => {
+    const { container } = render(
+      <ChatItemView item={{ kind: 'system', id: 'compact', subtype: 'contextCompaction', text: '{}' }} />,
+    );
+    expect(container.querySelector('.item.compaction')?.textContent).toBe('— context compacted —');
+  });
 });

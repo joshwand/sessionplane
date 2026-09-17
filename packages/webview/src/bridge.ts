@@ -129,6 +129,10 @@ export type HostMessage =
    */
   | { type: 'attachedTokens'; tokens: number; partial: boolean }
   | { type: 'sendFailed'; message: string }
+  /** The native command reached the daemon; status events own its lifecycle. */
+  | { type: 'commandAccepted' }
+  /** A native session command was refused before it changed session state. */
+  | { type: 'commandFailed'; text: string; message: string }
   | { type: 'interruptAndSendAccepted' }
   | { type: 'permissionMode'; mode: string }
   | { type: 'permissionModeFailed'; mode: string; message: string }
@@ -213,6 +217,8 @@ export type ViewMessage =
    * user attached is what goes, and the refusal comes back per index.
    */
   | { type: 'send'; text: string; attachments?: Attachment[] }
+  /** A native command, deliberately distinct from an ordinary user turn. */
+  | { type: 'sessionCommand'; command: 'compact'; text: string }
   | { type: 'interrupt' }
   | { type: 'interruptAndSend'; text: string; attachments?: Attachment[] }
   | {
