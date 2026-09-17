@@ -127,7 +127,8 @@ describe('built daemon detached-job lifecycle', () => {
     await vi.waitFor(() => { const current = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(current?.activeTurnId).toBeTruthy(); });
     finishFakeTurn(root, sessionId);
     await vi.waitFor(() => expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(1));
-    expect(fakeUserTexts(root, sessionId).find((text) => text.startsWith('VSAgent job completion result'))).toContain(`job=${job.label} id=${job.jobId}`);
+    const failedText = fakeUserTexts(root, sessionId).find((text) => text.startsWith('VSAgent job completion result'))!;
+    expect(failedText).toContain(`job=${job.label} id=${job.jobId}`); expect(failedText).toContain('exitCode=7'); expect(failedText).toContain('completion-marker');
     await vi.waitFor(() => { const current = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(current?.activeTurnId).toBeTruthy(); }); finishFakeTurn(root, sessionId);
     await vi.waitFor(async () => expect((await second.call('jobs.get', { jobId: job.jobId })).result.job.completion).toMatchObject({ state: 'delivered' }));
     const third = await restart(root, second);
@@ -135,6 +136,35 @@ describe('built daemon detached-job lifecycle', () => {
     await pause(250);
     expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(1);
     third.close();
+  }, 35_000);
+  it('delivers empty, already-sampled, and stopped opted-in child outcomes through public RPCs', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vsagent-built-terminal-results-')); roots.push(root); const daemon = await launch(root);
+    const created = await daemon.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = created.result.session.sessionId;
+    const completionTexts = () => fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result'));
+    const finishCompletion = async (count: number) => {
+      await vi.waitFor(() => expect(completionTexts()).toHaveLength(count));
+      await vi.waitFor(() => { const thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(thread?.activeTurnId).toBeTruthy(); });
+      finishFakeTurn(root, sessionId); await vi.waitFor(async () => expect((await daemon.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'));
+    };
+    const empty = await daemon.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId }, command: { executable: process.execPath, args: ['-e', 'process.exit(0)'] } });
+    await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: empty.result.job.jobId })).result.job).toMatchObject({ state: expect.stringMatching(/exited|failed/), completion: { state: expect.stringMatching(/pending|delivered/) } }));
+    await finishCompletion(1);
+    expect(completionTexts()[0]).toContain('exitCode=0'); expect(completionTexts()[0]).toContain('outputAfter=');
+
+    const release = join(root, 'release-sampled');
+    const sampled = await daemon.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId }, command: { executable: process.execPath, args: ['-e', `const fs=require('fs');process.stdout.write('already-sampled\\n');setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)}))process.exit(0)},20)`] } });
+    await vi.waitFor(async () => expect((await daemon.call('jobs.readOutput', { jobId: sampled.result.job.jobId })).result.chunks.length).toBeGreaterThan(0));
+    const manual = await daemon.call('jobs.sample', { jobId: sampled.result.job.jobId, instruction: 'Report the current output.' }); expect(manual.result).toMatchObject({ accepted: true });
+    await vi.waitFor(() => { const thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(thread?.activeTurnId).toBeTruthy(); }); finishFakeTurn(root, sessionId);
+    await vi.waitFor(async () => expect((await daemon.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'));
+    writeFileSync(release, 'exit'); await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: sampled.result.job.jobId })).result.job.state).toMatch(/exited|failed/));
+    await finishCompletion(2); expect(completionTexts()[1]).toContain(`outputAfter=${manual.result.deliveredThrough}`); expect(completionTexts()[1]).toContain('already-sampled');
+
+    const stopped = await daemon.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId }, command: { executable: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'] } });
+    await daemon.call('jobs.stop', { jobId: stopped.result.job.jobId, expectedProcStart: stopped.result.job.process.procStart, force: true });
+    await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: stopped.result.job.jobId })).result.job).toMatchObject({ state: expect.stringMatching(/stopped|exited|failed/), completion: { state: expect.stringMatching(/pending|delivered/) } }));
+    await finishCompletion(3); expect(completionTexts()[2]).toContain('signal=');
+    daemon.close();
   }, 35_000);
   it('keeps a supervisor-owned ticking job alive across a built daemon restart', async () => {
     const root = mkdtempSync(join(tmpdir(), 'vsagent-built-job-')); roots.push(root); const first = await launch(root);
