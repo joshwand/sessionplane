@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-17 06:27'
-updated_date: '2026-09-17 06:31'
+updated_date: '2026-09-17 06:50'
 labels: []
 dependencies: []
 references:
@@ -42,11 +42,27 @@ The complete proposed behavior, ownership boundaries, compatibility rules, and v
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Add typed sessions.command(compact), provider-aware commands.list, runner native invocation and backend tests.
-2. Wire Codex composer completion and exact-command dispatch with draft restoration and focused UI/host tests.
-3. Review, integrate, run build/full suite and disposable-thread live compaction check.
-4. Reconcile architecture and Codex designs; record evidence and finish TASK-84.
+1. Inspect existing session RPC and Codex runner lifecycle.
+2. Add typed command contract and provider command discovery.
+3. Route and validate compact through the attached idle Codex runner.
+4. Add focused protocol, runner, RPC, and feed tests; verify and commit.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a0ae0f-bafa-7fb1-97a3-f2431b0f769f] executor: codex
+agent: /root/backend_resume
+resuming: inspected existing isolated task-84-backend worktree; reviewing interrupted backend compact implementation and focused tests.
+
+[01a0ae0f-bafa-7fb1-97a3-f2431b0f769f] executor: codex
+agent: /root/backend_resume
+checkpoint: committed typed sessions.command contract as 4b5fb58 and sent it to UI agent. Focused runner, command catalog, feed, and RPC coverage now passes (66 focused assertions); daemon RPC test required unsandboxed localhost binding. Design reviewed; parent owns main-checkout memory reconciliation.
+
+[01a0ae0f-bafa-7fb1-97a3-f2431b0f769f] executor: codex
+agent: /root/backend_resume
+verified: `tsc -b packages/protocol packages/daemon` and focused Codex tests (66) pass. Added opt-in disposable-thread live compaction acceptance to codex-live.test.ts; parent will run it after integration with VSAGENT_CODEX_LIVE=1.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
@@ -56,5 +72,13 @@ created: 2026-09-17 06:31
 executor: codex
 session: 01a0ae0f-bafa-7fb1-97a3-f2431b0f769f
 starting: native Codex compact command in isolated backend and UI worktrees
+---
+
+created: 2026-09-17 06:32
+---
+executor: codex
+session: 01a0ae0f-bafa-7fb1-97a3-f2431b0f769f
+agent: /root/compact_backend
+starting: Implement backend protocol, daemon routing, and Codex runner compaction contract in isolated worktree.
 ---
 <!-- COMMENTS:END -->

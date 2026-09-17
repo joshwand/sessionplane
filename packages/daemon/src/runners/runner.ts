@@ -121,6 +121,8 @@ export interface Runner {
    * string a runner has always sent.
    */
   send(text: string, attachments?: readonly UserContentBlock[]): void;
+  /** Invoke a provider-native conversation compaction when supported. */
+  compact?(): Promise<void>;
   interrupt(): Promise<void>;
   setPermissionMode(mode: string): Promise<void>;
   /** Switch the model for subsequent turns. Optional: not every substrate supports it. */

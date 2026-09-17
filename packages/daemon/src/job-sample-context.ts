@@ -24,6 +24,8 @@ export interface JobSampleContextPorts {
 export interface JobSampleContextRange { after?: string; before?: string; }
 export interface BuildJobSampleContextRequest {
   job: DetachedJob;
+  /** Include verified process outcome for the one creation-time completion result. */
+  completion?: boolean;
   targetSessionId?: string;
   provenance?: DetachedJobProvenance;
   /** Coordinator snapshot captured under its reader fence; avoids a second projection race. */
@@ -61,7 +63,7 @@ export class JobSampleContextBuilder {
     try { requestedBytes = cursorDistance(request.job.jobId, after, requestedThrough); }
     catch { throw new JobSampleContextError('Sampling range is invalid.', 'InvalidRange'); }
 
-    let { text: metadata, truncated: metadataTruncated } = this.metadata(request.job, request.provenance ?? request.job.provenance, after, requestedThrough);
+    let { text: metadata, truncated: metadataTruncated } = this.metadata(request.job, request.provenance ?? request.job.provenance, after, requestedThrough, request.completion);
     const instruction = `Instruction:\n${request.instruction}\n\nOutput:`;
     let fallback = `[output elided: ${requestedBytes} raw bytes]`;
     if (!fits(`${metadata}\n\n${instruction}\n${fallback}`, CONTENT_BYTES, CONTENT_LINES))
@@ -75,7 +77,7 @@ export class JobSampleContextBuilder {
     const through = tailRead?.end ?? headRead.end;
     requestedBytes = distance(request.job.jobId, after, through);
     fallback = `[output elided: ${requestedBytes} raw bytes]`;
-    ({ text: metadata, truncated: metadataTruncated } = this.metadata(request.job, request.provenance ?? request.job.provenance, after, through));
+    ({ text: metadata, truncated: metadataTruncated } = this.metadata(request.job, request.provenance ?? request.job.provenance, after, through, request.completion));
     const shown = [...head, ...tail];
     const shownRaw = shown.reduce((sum, item) => sum + item.rawBytes, 0);
     const omitted = Math.max(0, requestedBytes - shownRaw);
@@ -91,16 +93,18 @@ export class JobSampleContextBuilder {
     return { text, after, through, truncation: fallbackUsed || metadataTruncated || omitted > 0 || headRead.truncated || Boolean(tailRead?.truncated) };
   }
 
-  private metadata(job: DetachedJob, provenance: DetachedJobProvenance, after: string, through: string): { text: string; truncated: boolean } {
+  private metadata(job: DetachedJob, provenance: DetachedJobProvenance, after: string, through: string, completion = false): { text: string; truncated: boolean } {
     const rawOrigin = safeMetadata(`createdBy=${provenance.createdBy}${provenance.sessionId ? ` session=${provenance.sessionId}` : ''}${provenance.turnId ? ` turn=${provenance.turnId}` : ''}${provenance.provider ? ` provider=${provenance.provider}` : ''}`);
     const origin = compact(rawOrigin, 1024);
     const safeLabel = safeMetadata(job.label); const label = compact(safeLabel, 512);
     const task = safeMetadata(provenance.task ? `${provenance.task.rootSessionId}/${provenance.task.taskKey}` : 'unavailable');
     const command = safeMetadata(job.command?.display ?? 'unavailable'); const cwd = safeMetadata(job.cwd ?? 'unavailable');
     const compactTask = compact(task, 512); const compactCommand = compact(command, 1024); const compactCwd = compact(cwd, 1024);
-    return { truncated: origin !== rawOrigin || label !== safeLabel || compactTask !== task || compactCommand !== command || compactCwd !== cwd, text: [
-      'VSAgent job output sample',
+    const reason = safeMetadata(job.exit?.reason ?? 'unavailable'); const compactReason = compact(reason, 1024);
+    return { truncated: origin !== rawOrigin || label !== safeLabel || compactTask !== task || compactCommand !== command || compactCwd !== cwd || (completion && reason !== compactReason), text: [
+      completion ? 'VSAgent job completion result' : 'VSAgent job output sample',
       `job=${label} id=${job.jobId} state=${job.state} ownership=${job.ownership}`,
+      ...(completion ? [`exitCode=${job.exit?.code ?? 'unavailable'} signal=${safeMetadata(job.exit?.signal ?? 'none')} reason=${compactReason}`] : []),
       `origin=${origin} task=${compactTask}`,
       `command=${compactCommand} cwd=${compactCwd}`,
       `capturedAt=${new Date().toISOString()} outputAfter=${after} outputThrough=${through}`,

@@ -7,8 +7,12 @@ import { JobSessionDeliveryError, type JobMessageReceipt } from './job-session-d
 
 export type PreparedSend = { deliveryId: string; text: string; dispatch(): Promise<JobMessageReceipt>; dispose(): void };
 export type DeliveryBuild = { text: string; after: string; through: string; ack: boolean; /** Omitted by pre-truncation callers and durable records; defaults false. */ truncation?: boolean };
-export type ActiveReceipt = { deliveryId: string; createdAt: string; previousReader: string; after: string; through: string; ack: boolean; truncation?: true; payloadHash: string; phase: 'intent' | 'accepted'; evidence?: Pick<JobMessageReceipt, 'itemId' | 'observedAt' | 'provider'> };
-type ReceiptState = { version: 1; jobId: string; sessionId: string; revision: number; active?: ActiveReceipt; lastResolved?: { deliveryId: string; through: string; resolvedAt: string; outcome: 'acknowledged' | 'accepted-without-ack' | 'superseded-by-explicit-ack' | 'not-dispatched'; truncation?: true; metadataPending?: true } };
+export type CompletionPurpose = 'completion';
+export type ActiveReceipt = { deliveryId: string; createdAt: string; previousReader: string; after: string; through: string; ack: boolean; truncation?: true; payloadHash: string; phase: 'intent' | 'accepted'; purpose?: CompletionPurpose; completionId?: string; evidence?: Pick<JobMessageReceipt, 'itemId' | 'observedAt' | 'provider'> };
+type ResolvedReceipt = { deliveryId: string; through: string; resolvedAt: string; outcome: 'acknowledged' | 'accepted-without-ack' | 'superseded-by-explicit-ack' | 'not-dispatched'; truncation?: true; purpose?: CompletionPurpose; completionId?: string; metadataPending?: true };
+export type CompletionDeliveryOutcome = { completionId: string; deliveryId: string; through: string; outcome: 'confirmed' | 'uncertain'; evidence?: Pick<JobMessageReceipt, 'itemId' | 'observedAt' | 'provider'> };
+type DurableCompletion = CompletionDeliveryOutcome & { resolvedAt: string };
+type ReceiptState = { version: 1; jobId: string; sessionId: string; revision: number; active?: ActiveReceipt; lastResolved?: ResolvedReceipt; completion?: DurableCompletion };
 const MAX_RECEIPT_BYTES = 64 * 1024;
 const MAX_RECEIPTS = 128;
 const CRASH_TEMP_NAME = /^[a-f0-9]{64}\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/;
@@ -16,7 +20,7 @@ const CRASH_TEMP_NAME = /^[a-f0-9]{64}\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{
 export class JobDeliveryReceiptError extends Error {
   constructor(message: string, readonly code: 'Unavailable' | 'Conflict' | 'OutputUnavailable') { super(message); this.name = 'JobDeliveryReceiptError'; }
 }
-export type ResolvedDeliveryMetadata = { jobId: string; sessionId: string; deliveryId: string; through: string; resolvedAt: string; outcome: 'acknowledged' | 'accepted-without-ack' | 'superseded-by-explicit-ack' | 'not-dispatched'; truncation: boolean; ack: boolean };
+export type ResolvedDeliveryMetadata = { jobId: string; sessionId: string; deliveryId: string; through: string; resolvedAt: string; outcome: 'acknowledged' | 'accepted-without-ack' | 'superseded-by-explicit-ack' | 'not-dispatched'; truncation: boolean; ack: boolean; purpose?: CompletionPurpose; completionId?: string };
 export interface DeliveryPorts {
   projection(jobId: string, sessionId: string): Promise<OutputProjection>;
   acknowledge(request: { jobId: string; sessionId: string; through: string; expectedPrevious?: string }): Promise<void>;
@@ -30,7 +34,7 @@ export interface DeliveryPorts {
   now?: () => Date;
 }
 export interface JobDeliveryReceiptOptions { faults?: { beforeSave?(phase: 'intent' | 'accepted' | 'resolved'): void | Promise<void>; beforeRetireUnlink?(path: string): void | Promise<void>; beforeRetireDirectorySync?(): void | Promise<void> } }
-export type DeliverRequest = { jobId: string; sessionId: string; build(projection: OutputProjection): Promise<DeliveryBuild> | DeliveryBuild };
+export type DeliverRequest = { jobId: string; sessionId: string; purpose?: CompletionPurpose; completionId?: string; build(projection: OutputProjection): Promise<DeliveryBuild> | DeliveryBuild };
 export type ReconciledDelivery = { deliveryId: string; through: string; evidence?: NonNullable<ActiveReceipt['evidence']> };
 
 /** Durable fence around a provider effect and supervisor-owned reader watermark. */
@@ -45,14 +49,20 @@ export class JobDeliveryReceipts {
   constructor(private readonly root: string, private readonly ports: DeliveryPorts, private readonly options: JobDeliveryReceiptOptions = {}) {}
   get diagnostics(): readonly string[] { return [...this.diagnosticList]; }
 
-  async deliver(request: DeliverRequest): Promise<(JobMessageReceipt & { through: string }) | ReconciledDelivery> {
+  async deliver(request: DeliverRequest): Promise<(JobMessageReceipt & { through: string }) | ReconciledDelivery | CompletionDeliveryOutcome> {
     if (this.disposed || this.retiringJobs.has(request.jobId)) throw new JobDeliveryReceiptError('Job delivery receipts are unavailable.', 'OutputUnavailable');
+    this.validateCompletionRequest(request);
     const key = `${request.jobId}\0${request.sessionId}`;
     if (this.admissions.has(key)) throw new JobDeliveryReceiptError('Concurrent delivery admission conflicted.', 'Conflict');
     this.admissions.add(key);
     try { return await this.serial(request.jobId, request.sessionId, async () => {
       const state = await this.load(request.jobId, request.sessionId);
       if (state.lastResolved?.metadataPending === true && !await this.publishResolved(state)) throw new JobDeliveryReceiptError('Delivery metadata is still pending.', 'OutputUnavailable');
+      if (request.purpose === 'completion' && state.completion !== undefined) {
+        if (state.completion.completionId !== request.completionId) throw new JobDeliveryReceiptError('A different completion identity is already recorded.', 'Conflict');
+        await this.reconcileConfirmedCompletion(state);
+        return this.asCompletionOutcome(state.completion);
+      }
       if (state.active?.phase === 'intent') {
         const intent = state.active; await this.reconcileState(state);
         if (state.active === undefined) throw new JobDeliveryReceiptError('An explicit acknowledgement superseded an uncertain delivery.', 'Conflict');
@@ -62,7 +72,11 @@ export class JobDeliveryReceipts {
         const accepted = state.active;
         try { await this.reconcileState(state); } catch (error) { throw this.outputFailure(error); }
         await this.publishResolved(state);
-        return { deliveryId: accepted.deliveryId, through: accepted.through, evidence: accepted.evidence! };
+        if (accepted.purpose === request.purpose && request.purpose !== 'completion') return { deliveryId: accepted.deliveryId, through: accepted.through, evidence: accepted.evidence! };
+        if (request.purpose === 'completion' && state.completion !== undefined) {
+          if (state.completion.completionId !== request.completionId) throw new JobDeliveryReceiptError('A different completion identity is already recorded.', 'Conflict');
+          return this.asCompletionOutcome(state.completion);
+        }
       }
       if (state.active !== undefined) throw new JobDeliveryReceiptError('A prior accepted message still needs acknowledgement.', 'OutputUnavailable');
       const projection = await this.ports.projection(request.jobId, request.sessionId);
@@ -81,7 +95,7 @@ export class JobDeliveryReceipts {
       this.prepared.add(prepared);
       this.validateText(prepared.text);
       await this.ports.validatePrepared?.(request.jobId);
-      const active: ActiveReceipt = { deliveryId: prepared.deliveryId, createdAt: this.now(), previousReader: projection.readerCursor, after: built.after, through: built.through, ack: built.ack, ...(built.truncation ? { truncation: true as const } : {}), payloadHash: hash(prepared.text), phase: 'intent' };
+      const active: ActiveReceipt = { deliveryId: prepared.deliveryId, createdAt: this.now(), previousReader: projection.readerCursor, after: built.after, through: built.through, ack: built.ack, ...(built.truncation ? { truncation: true as const } : {}), ...(request.purpose === 'completion' ? { purpose: 'completion' as const, completionId: request.completionId! } : {}), payloadHash: hash(prepared.text), phase: 'intent' };
       state.active = active; await this.save(state);
       // The intent write is awaited I/O. Authority can change while it is in
       // flight, but no provider effect has occurred yet, so retire it as a
@@ -99,16 +113,37 @@ export class JobDeliveryReceipts {
       try { receipt = await prepared.dispatch(); }
       catch (error: any) {
         if (error?.dispatched === false) { delete state.active; state.lastResolved = { deliveryId: active.deliveryId, through: active.through, resolvedAt: this.now(), outcome: 'not-dispatched' }; await this.save(state); throw new JobDeliveryReceiptError('Sampling target is unavailable.', 'Unavailable'); }
+        if (active.purpose === 'completion') { this.fenceUncertainCompletion(state, active); await this.save(state); }
         throw new JobDeliveryReceiptError('Job message may have been delivered; it will not be resent.', 'Conflict');
       }
-      if (receipt.deliveryId !== active.deliveryId || receipt.sessionId !== request.sessionId || receipt.text !== prepared.text || typeof receipt.itemId !== 'string' || !receipt.itemId || receipt.itemId.length > 512 || (receipt.provider !== 'claude' && receipt.provider !== 'codex') || typeof receipt.observedAt !== 'string' || !Number.isFinite(Date.parse(receipt.observedAt)))
+      if (receipt.deliveryId !== active.deliveryId || receipt.sessionId !== request.sessionId || receipt.text !== prepared.text || typeof receipt.itemId !== 'string' || !receipt.itemId || receipt.itemId.length > 512 || (receipt.provider !== 'claude' && receipt.provider !== 'codex') || typeof receipt.observedAt !== 'string' || !Number.isFinite(Date.parse(receipt.observedAt))) {
+        if (active.purpose === 'completion') { this.fenceUncertainCompletion(state, active); await this.save(state); }
         throw new JobDeliveryReceiptError('Authoritative delivery receipt is invalid.', 'Conflict');
-      active.phase = 'accepted'; active.evidence = { itemId: receipt.itemId, observedAt: receipt.observedAt, provider: receipt.provider }; await this.save(state);
+      }
+      active.phase = 'accepted'; active.evidence = { itemId: receipt.itemId, observedAt: receipt.observedAt, provider: receipt.provider };
+      if (active.purpose === 'completion') state.completion = { completionId: active.completionId!, deliveryId: active.deliveryId, through: active.through, outcome: 'confirmed', evidence: active.evidence, resolvedAt: this.now() };
+      await this.save(state);
       try { await this.reconcileState(state); } catch (error) { throw this.outputFailure(error); }
       await this.publishResolved(state);
       return { ...receipt, through: active.through };
       } finally { this.prepared.delete(prepared); prepared.dispose(); }
     }); } finally { this.admissions.delete(key); }
+  }
+
+  /** Returns the one durable completion outcome for this job/session and identity. */
+  async completionOutcome(jobId: string, sessionId: string, completionId: string): Promise<CompletionDeliveryOutcome | undefined> {
+    this.assertOpen(jobId); this.validateCompletionId(completionId);
+    return this.serial(jobId, sessionId, async () => {
+      const state = await this.load(jobId, sessionId);
+      if (state.completion === undefined && state.active?.purpose === 'completion') {
+        if (state.active.phase === 'intent') { this.fenceUncertainCompletion(state, state.active); await this.save(state); }
+        else { state.completion = { completionId: state.active.completionId!, deliveryId: state.active.deliveryId, through: state.active.through, outcome: 'confirmed', evidence: state.active.evidence!, resolvedAt: this.now() }; await this.save(state); }
+      }
+      if (state.completion === undefined) return undefined;
+      if (state.completion.completionId !== completionId) throw new JobDeliveryReceiptError('A different completion identity is already recorded.', 'Conflict');
+      await this.reconcileConfirmedCompletion(state);
+      return this.asCompletionOutcome(state.completion);
+    });
   }
 
   /** Cancels every prepared observable lease during daemon shutdown. */
@@ -166,6 +201,7 @@ export class JobDeliveryReceipts {
       if (state.active === undefined) return;
       const projection = await this.ports.projection(request.jobId, request.sessionId);
       if (this.compare(request.jobId, projection.readerCursor, state.active.through) >= 0) {
+        if (state.active.purpose === 'completion') return;
         state.lastResolved = { deliveryId: state.active.deliveryId, through: state.active.through, resolvedAt: this.now(), outcome: 'superseded-by-explicit-ack', ...(state.active.truncation ? { truncation: true as const } : {}), metadataPending: true };
         delete state.active; await this.save(state); await this.publishResolved(state);
       }
@@ -175,6 +211,7 @@ export class JobDeliveryReceipts {
   private async reconcileState(state: ReceiptState): Promise<void> {
     const active = state.active; if (active === undefined) return;
     if (active.phase === 'intent') {
+      if (active.purpose === 'completion') throw new JobDeliveryReceiptError('A completion message may have been delivered; it will not be resent.', 'Conflict');
       const projection = await this.ports.projection(state.jobId, state.sessionId);
       if (this.compare(state.jobId, projection.readerCursor, active.through) >= 0 && this.compare(state.jobId, projection.readerCursor, active.previousReader) > 0) {
         state.lastResolved = { deliveryId: active.deliveryId, through: active.through, resolvedAt: this.now(), outcome: 'superseded-by-explicit-ack', ...(active.truncation ? { truncation: true as const } : {}), metadataPending: true };
@@ -182,14 +219,14 @@ export class JobDeliveryReceipts {
       }
       throw new JobDeliveryReceiptError('A job message may have been delivered; it will not be resent.', 'Conflict');
     }
-    if (!active.ack) { state.lastResolved = { deliveryId: active.deliveryId, through: active.through, resolvedAt: this.now(), outcome: 'accepted-without-ack', ...(active.truncation ? { truncation: true as const } : {}), metadataPending: true }; delete state.active; await this.save(state); return; }
+    if (!active.ack) { state.lastResolved = { deliveryId: active.deliveryId, through: active.through, resolvedAt: this.now(), outcome: 'accepted-without-ack', ...(active.truncation ? { truncation: true as const } : {}), ...(active.purpose ? { purpose: active.purpose, completionId: active.completionId! } : {}), metadataPending: true }; delete state.active; await this.save(state); return; }
     const projection = await this.ports.projection(state.jobId, state.sessionId);
     const currentVsThrough = this.compare(state.jobId, projection.readerCursor, active.through);
     if (currentVsThrough < 0) {
       if (this.compare(state.jobId, projection.readerCursor, active.previousReader) < 0) throw new JobDeliveryReceiptError('Reader cursor generation changed.', 'Conflict');
       await this.ports.acknowledge({ jobId: state.jobId, sessionId: state.sessionId, through: active.through, expectedPrevious: projection.readerCursor });
     }
-    state.lastResolved = { deliveryId: active.deliveryId, through: active.through, resolvedAt: this.now(), outcome: 'acknowledged', ...(active.truncation ? { truncation: true as const } : {}), metadataPending: true };
+    state.lastResolved = { deliveryId: active.deliveryId, through: active.through, resolvedAt: this.now(), outcome: 'acknowledged', ...(active.truncation ? { truncation: true as const } : {}), ...(active.purpose ? { purpose: active.purpose, completionId: active.completionId! } : {}), metadataPending: true };
     delete state.active; await this.save(state);
   }
   private async publishResolved(state: ReceiptState): Promise<boolean> {
@@ -248,11 +285,27 @@ export class JobDeliveryReceipts {
     if (!s || typeof s !== 'object' || s.version !== 1 || !text(s.jobId, 128) || !text(s.sessionId, 512) || s.jobId !== jobId || s.sessionId !== sessionId || !Number.isSafeInteger(s.revision) || s.revision < 0) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
     if (s.active !== undefined) {
       const a = s.active;
-      if (!a || typeof a !== 'object' || !text(a.deliveryId, 128) || !text(a.createdAt, 64) || !text(a.previousReader) || !text(a.after) || !text(a.through) || typeof a.ack !== 'boolean' || !/^[a-f0-9]{64}$/.test(a.payloadHash) || (a.phase !== 'intent' && a.phase !== 'accepted') || (a.phase === 'accepted' && (!a.evidence || !text(a.evidence.itemId, 512) || !text(a.evidence.observedAt, 64) || (a.evidence.provider !== 'claude' && a.evidence.provider !== 'codex')))) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
+      if (!a || typeof a !== 'object' || !text(a.deliveryId, 128) || !text(a.createdAt, 64) || !text(a.previousReader) || !text(a.after) || !text(a.through) || typeof a.ack !== 'boolean' || !/^[a-f0-9]{64}$/.test(a.payloadHash) || (a.phase !== 'intent' && a.phase !== 'accepted') || (a.purpose !== undefined && a.purpose !== 'completion') || ((a.purpose === 'completion') !== (a.completionId !== undefined)) || (a.completionId !== undefined && !text(a.completionId, 128)) || (a.phase === 'accepted' && (!a.evidence || !text(a.evidence.itemId, 512) || !text(a.evidence.observedAt, 64) || (a.evidence.provider !== 'claude' && a.evidence.provider !== 'codex')))) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
     }
     if (s.active !== undefined && s.active.truncation !== undefined && s.active.truncation !== true) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
-    if (s.lastResolved !== undefined && (!s.lastResolved || !text(s.lastResolved.deliveryId, 128) || !text(s.lastResolved.through) || !text(s.lastResolved.resolvedAt, 64) || !outcome(s.lastResolved.outcome) || (s.lastResolved.truncation !== undefined && s.lastResolved.truncation !== true) || (s.lastResolved.metadataPending !== undefined && s.lastResolved.metadataPending !== true))) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
+    if (s.lastResolved !== undefined && (!s.lastResolved || !text(s.lastResolved.deliveryId, 128) || !text(s.lastResolved.through) || !text(s.lastResolved.resolvedAt, 64) || !outcome(s.lastResolved.outcome) || (s.lastResolved.truncation !== undefined && s.lastResolved.truncation !== true) || (s.lastResolved.purpose !== undefined && s.lastResolved.purpose !== 'completion') || ((s.lastResolved.purpose === 'completion') !== (s.lastResolved.completionId !== undefined)) || (s.lastResolved.completionId !== undefined && !text(s.lastResolved.completionId, 128)) || (s.lastResolved.metadataPending !== undefined && s.lastResolved.metadataPending !== true))) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
+    if (s.completion !== undefined && (!s.completion || !text(s.completion.completionId, 128) || !text(s.completion.deliveryId, 128) || !text(s.completion.through) || !text(s.completion.resolvedAt, 64) || (s.completion.outcome !== 'confirmed' && s.completion.outcome !== 'uncertain') || (s.completion.outcome === 'confirmed' && (!s.completion.evidence || !text(s.completion.evidence.itemId, 512) || !text(s.completion.evidence.observedAt, 64) || (s.completion.evidence.provider !== 'claude' && s.completion.evidence.provider !== 'codex'))))) throw new JobDeliveryReceiptError('Delivery receipt is invalid.', 'OutputUnavailable');
     return s;
+  }
+  private validateCompletionRequest(request: DeliverRequest): void {
+    if ((request.purpose === 'completion') !== (request.completionId !== undefined) || (request.purpose !== undefined && request.purpose !== 'completion')) throw new JobDeliveryReceiptError('Completion delivery identity is invalid.', 'OutputUnavailable');
+    if (request.completionId !== undefined) this.validateCompletionId(request.completionId);
+  }
+  private validateCompletionId(completionId: unknown): asserts completionId is string { if (typeof completionId !== 'string' || completionId.length === 0 || completionId.length > 128) throw new JobDeliveryReceiptError('Completion delivery identity is invalid.', 'OutputUnavailable'); }
+  private asCompletionOutcome(completion: DurableCompletion): CompletionDeliveryOutcome { const { resolvedAt: _resolvedAt, ...outcome } = completion; return outcome; }
+  private fenceUncertainCompletion(state: ReceiptState, active: ActiveReceipt): void {
+    state.completion = { completionId: active.completionId!, deliveryId: active.deliveryId, through: active.through, outcome: 'uncertain', resolvedAt: this.now() };
+    delete state.active;
+  }
+  /** Completion acceptance is durable independently of output acknowledgement; retry it opportunistically. */
+  private async reconcileConfirmedCompletion(state: ReceiptState): Promise<void> {
+    if (state.active?.purpose !== 'completion' || state.active.phase !== 'accepted') return;
+    try { await this.reconcileState(state); await this.publishResolved(state); } catch { /* The confirmed marker remains queryable and recovery will retry the watermark. */ }
   }
   private validateBuild(value: DeliveryBuild, projection: OutputProjection): void { this.validateText(value?.text); if (!value || typeof value.after !== 'string' || !value.after || typeof value.through !== 'string' || !value.through || typeof value.ack !== 'boolean' || (value.truncation !== undefined && typeof value.truncation !== 'boolean') || this.compare(projection.jobId, value.after, value.through) > 0 || this.compare(projection.jobId, value.through, projection.endCursor) > 0) throw new JobDeliveryReceiptError('Delivery payload is invalid.', 'OutputUnavailable'); }
   /** A matching regular, bounded temp is the only safe atomic-write debris to ignore. */

@@ -26,6 +26,7 @@ class FakeCodexRunner implements Runner {
   status: RunnerStatus = 'starting';
   startOptions: RunnerStartOptions | undefined;
   readonly sent: string[] = [];
+  compacted = 0;
 
   constructor(private readonly events: RunnerEvents) {}
 
@@ -47,6 +48,12 @@ class FakeCodexRunner implements Runner {
 
   send(text: string): void {
     this.sent.push(text);
+  }
+
+  async compact(): Promise<void> {
+    if (this.status !== 'idle') throw new Error('runner is busy');
+    this.compacted += 1;
+    this.emitStatus('running');
   }
 
   respondPermission(_requestId: string, _decision: PermissionDecision): boolean {
@@ -197,6 +204,15 @@ describe('Codex RPC integration', () => {
 
     await client.call('sessions.send', { sessionId: session.sessionId, text: 'Fix the failing test' });
     expect(codexRunners[1]?.sent).toEqual(['Fix the failing test']);
+    await expect(client.call('commands.list', { provider: 'codex' })).resolves.toEqual([
+      { name: 'compact', description: 'Compact the conversation context', source: 'builtin' },
+    ]);
+    await expect(client.call('sessions.command', { sessionId: session.sessionId, command: 'compact' })).resolves.toEqual({ ok: true });
+    expect(codexRunners[1]?.compacted).toBe(1);
+    await expect(client.call('sessions.command', { sessionId: session.sessionId, command: 'compact' })).rejects.toThrow('busy');
+    await expect(client.call('sessions.send', { sessionId: session.sessionId, text: '/compact' })).rejects.toThrow('supported session command');
+    await expect(client.call('sessions.interruptAndSend', { sessionId: session.sessionId, text: '/compact anything' })).rejects.toThrow('supported session command');
+    codexRunners[1]!.emitStatus('idle');
     expect(claudeRunnerSelections).toBe(0);
 
     // Feed updates are the sole text source for Codex; runner deltas would
@@ -224,6 +240,30 @@ describe('Codex RPC integration', () => {
     await client.call('sessions.list');
     expect(client.notifications.filter(n => n.method.startsWith('chat.')).map(n => n.method))
       .toEqual(['chat.append', 'chat.replace']);
+    client.close();
+  });
+
+  it('rejects compact for detached and non-Codex sessions without invoking a runner', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vsagent-codex-command-rejections-'));
+    roots.push(root);
+    const server = new DaemonServer({
+      claudeDir: join(root, '.claude'), claudeStateFile: join(root, '.claude.json'), vsagentDir: join(root, '.vsagent'),
+    }, undefined, { codexCatalog: null });
+    servers.push(server);
+    const internal = server as unknown as { findSessionAnywhere(id: string): Promise<Session | undefined> };
+    internal.findSessionAnywhere = async (id) => id === 'claude-session' ? {
+      sessionId: id, provider: 'claude', project: { rootPath: root, name: 'test' }, title: 'Claude',
+      status: 'done', liveness: 'cold', lastActivityAt: new Date().toISOString(), transcriptPath: join(root, 'session.jsonl'),
+    } : id === 'detached-codex' ? {
+      sessionId: id, provider: 'codex', project: { rootPath: root, name: 'test' }, title: 'Codex',
+      status: 'done', liveness: 'cold', lastActivityAt: new Date().toISOString(), transcriptPath: 'codex:detached-codex',
+    } : undefined;
+    const info = await server.listen();
+    const client = await connect(info.port, info.token);
+    await expect(client.call('sessions.command', { sessionId: 'claude-session', command: 'compact' }))
+      .rejects.toThrow('only for attached Codex sessions');
+    await expect(client.call('sessions.command', { sessionId: 'detached-codex', command: 'compact' }))
+      .rejects.toThrow('resume first');
     client.close();
   });
 });

@@ -37,6 +37,73 @@ describe('job delivery receipt coordinator', () => {
     await expect(f.coordinator().recoverable()).resolves.toEqual([]);
   });
 
+  it('persists a zero-byte completion identity and confirms it before output acknowledgement', async () => {
+    const f = fixture();
+    const completion = { ...f.request, purpose: 'completion' as const, completionId: 'exit-1', build: () => ({ text: 'job exited 0', after: '0', through: '0', ack: true }) };
+    await expect(f.coordinator().deliver(completion)).resolves.toMatchObject({ itemId: 'i-1' });
+    await expect(f.coordinator().completionOutcome('job', 'session', 'exit-1')).resolves.toMatchObject({ outcome: 'confirmed', through: '0', evidence: { itemId: 'i-1' } });
+    expect(f.counts()).toEqual({ dispatches: 1, acks: 0, cursor: 0 });
+  });
+
+  it('reconciles a confirmed completion watermark from the cached completion result without redispatching', async () => {
+    const f = fixture(); const acknowledge = f.ports.acknowledge; let fail = true;
+    f.ports.acknowledge = async (request) => { if (fail) throw new Error('store unavailable'); await acknowledge(request); };
+    const completion = { ...f.request, purpose: 'completion' as const, completionId: 'exit-1' };
+    await expect(f.coordinator().deliver(completion)).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    expect(f.counts()).toEqual({ dispatches: 1, acks: 0, cursor: 0 });
+    fail = false;
+    await expect(f.coordinator().deliver(completion)).resolves.toMatchObject({ outcome: 'confirmed', completionId: 'exit-1' });
+    expect(f.counts()).toEqual({ dispatches: 1, acks: 1, cursor: 5 });
+  });
+
+  it('reconciles an accepted completion before dispatching a requested manual sample', async () => {
+    const f = fixture(); const acknowledge = f.ports.acknowledge; let fail = true;
+    f.ports.acknowledge = async (request) => { if (fail) throw new Error('store unavailable'); await acknowledge(request); };
+    await expect(f.coordinator().deliver({ ...f.request, purpose: 'completion', completionId: 'exit-1' })).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    fail = false;
+    await expect(f.coordinator().deliver({ ...f.request, build: () => ({ text: 'manual output', after: '5', through: '5', ack: false }) })).resolves.toMatchObject({ itemId: 'i-2' });
+    expect(f.counts()).toEqual({ dispatches: 2, acks: 1, cursor: 5 });
+  });
+
+  it('deduplicates a confirmed completion after later manual samples and restart', async () => {
+    const f = fixture();
+    const completion = { ...f.request, purpose: 'completion' as const, completionId: 'exit-1', build: () => ({ text: 'job exited 0', after: '0', through: '0', ack: false }) };
+    await f.coordinator().deliver(completion);
+    await f.coordinator().deliver({ ...f.request, build: () => ({ text: 'manual output', after: '0', through: '5', ack: false }) });
+    await expect(f.coordinator().deliver(completion)).resolves.toMatchObject({ outcome: 'confirmed', completionId: 'exit-1' });
+    expect(f.counts().dispatches).toBe(2);
+  });
+
+  it('continues a completion request after serially reconciling an earlier manual receipt', async () => {
+    const f = fixture(); const acknowledge = f.ports.acknowledge; let fail = true;
+    f.ports.acknowledge = async (request) => { if (fail) throw new Error('store unavailable'); await acknowledge(request); };
+    await expect(f.coordinator().deliver(f.request)).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    fail = false;
+    await expect(f.coordinator().deliver({ ...f.request, purpose: 'completion', completionId: 'exit-1', build: () => ({ text: 'job exited 0', after: '5', through: '5', ack: false }) })).resolves.toMatchObject({ itemId: 'i-2' });
+    expect(f.counts()).toMatchObject({ dispatches: 2, cursor: 5 });
+  });
+
+  it('keeps an ambiguous completion fence after explicit output acknowledgement while allowing manual delivery', async () => {
+    const f = fixture();
+    f.setPrepare(async (_job, _session, text) => ({ deliveryId: 'uncertain', text, dispatch: async () => { throw { dispatched: true }; }, dispose() {} }));
+    const completion = { ...f.request, purpose: 'completion' as const, completionId: 'exit-1' };
+    await expect(f.coordinator().deliver(completion)).rejects.toMatchObject({ code: 'Conflict' });
+    await f.coordinator().acknowledgeExplicit({ jobId: 'job', sessionId: 'session', through: '5', expectedPrevious: '0' });
+    await expect(f.coordinator().deliver(completion)).resolves.toMatchObject({ outcome: 'uncertain', completionId: 'exit-1' });
+    f.setPrepare(async (_job, session, text) => ({ deliveryId: 'manual', text, dispatch: async () => ({ deliveryId: 'manual', sessionId: session, provider: 'claude', itemId: 'manual', text, observedAt: '2026-01-01T00:00:00.000Z' }), dispose() {} }));
+    await expect(f.coordinator().deliver({ ...f.request, build: () => ({ text: 'manual output', after: '5', through: '5', ack: false }) })).resolves.toMatchObject({ itemId: 'manual' });
+    expect(f.counts()).toMatchObject({ cursor: 5 });
+  });
+
+  it('recovers a completion crash after provider acceptance as an uncertain fence instead of redispatching', async () => {
+    const f = fixture();
+    const completion = { ...f.request, purpose: 'completion' as const, completionId: 'exit-1' };
+    await expect(f.coordinator({ faults: { beforeSave: (phase) => { if (phase === 'accepted') throw new Error('disk'); } } }).deliver(completion)).rejects.toMatchObject({ code: 'OutputUnavailable' });
+    await expect(f.coordinator().completionOutcome('job', 'session', 'exit-1')).resolves.toMatchObject({ outcome: 'uncertain', completionId: 'exit-1' });
+    await expect(f.coordinator().deliver(completion)).resolves.toMatchObject({ outcome: 'uncertain' });
+    expect(f.counts().dispatches).toBe(1);
+  });
+
   it('enumerates only accepted or metadata-pending receipts for startup reconciliation', async () => {
     const f = fixture(); f.ports.onResolved = async () => { throw new Error('metadata'); };
     await f.coordinator().deliver(f.request);
