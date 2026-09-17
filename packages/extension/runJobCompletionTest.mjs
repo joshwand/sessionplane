@@ -45,8 +45,8 @@ async function cleanupSupervisors() {
       if (!await supervisorTools.signalVerifiedGroup(raw.supervisor, 'SIGTERM')) throw new Error('supervisor signal identity could not be verified');
       const exitDeadline = Date.now() + 5_000;
       let identity = await supervisorTools.verifyProcessIdentity(raw.supervisor);
-      while (identity === 'matched' && Date.now() < exitDeadline) { await pause(50); identity = await supervisorTools.verifyProcessIdentity(raw.supervisor); }
-      if (identity !== 'absent') throw new Error(`supervisor exit could not be verified (${identity})`);
+      while ((identity === 'matched' || identity === 'unavailable') && Date.now() < exitDeadline) { await pause(50); identity = await supervisorTools.verifyProcessIdentity(raw.supervisor); }
+      if (identity !== 'absent' && identity !== 'mismatched') throw new Error(`supervisor exit could not be verified (${identity})`);
     } catch (cause) {
       errors.push(new Error(`fixture supervisor cleanup failed for ${entry.name}`, { cause }));
     }
