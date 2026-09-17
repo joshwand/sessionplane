@@ -25,6 +25,8 @@ class FakeProcess extends EventEmitter {
   failSettings = false;
   failTurnSettings = false;
   resumeSettings: Record<string, unknown> = {};
+  resumeThreadStatus: Record<string, unknown> | undefined;
+  resumeNotification: Record<string, unknown> | undefined;
 
   constructor() {
     super();
@@ -57,9 +59,10 @@ class FakeProcess extends EventEmitter {
       this.send({ id: message['id'], result: { thread: { id: 'new-thread' } } });
     }
     if (message['method'] === 'thread/resume') {
+      if (this.resumeNotification !== undefined) this.send(this.resumeNotification);
       this.send(this.failResume
         ? { id: message['id'], error: { code: -32000, message: 'resume failed' } }
-        : { id: message['id'], result: { thread: { id: 'old-thread' }, ...this.resumeSettings } });
+        : { id: message['id'], result: { thread: { id: 'old-thread', ...(this.resumeThreadStatus === undefined ? {} : { status: this.resumeThreadStatus }) }, ...this.resumeSettings } });
     }
     if (message['method'] === 'turn/start' && !this.deferTurn) {
       this.send({ id: message['id'], result: { turn: { id: 'turn-1' } } });
@@ -397,6 +400,39 @@ describe('CodexRunner', () => {
     expect(permissions).toHaveLength(1);
     expect(runner.respondPermission(permissions[0]!.requestId, { behavior: 'allow' })).toBe(true);
     expect(child.messages.at(-1)).toEqual({ id: 'approval-7', result: { decision: 'accept' } });
+  });
+
+  it.each([
+    [{ type: 'active', activeFlags: [] }, 'running'],
+    [{ type: 'active', activeFlags: ['waitingOnApproval'] }, 'needs-input'],
+  ] as const)('keeps an active resumed thread %s until its terminal event', async (status, expected) => {
+    const { runner, child } = setup();
+    child.resumeThreadStatus = status;
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    expect(runner.status).toBe(expected);
+    child.send({ method: 'turn/completed', params: { threadId: 'old-thread', turn: { id: 'resumed-turn', status: 'completed' } } });
+    await tick();
+    expect(runner.status).toBe('idle');
+  });
+
+  it('does not overwrite a resume-time turn notification with its stale response snapshot', async () => {
+    const { runner, child } = setup();
+    child.resumeThreadStatus = { type: 'idle' };
+    child.resumeNotification = { method: 'turn/started', params: { threadId: 'old-thread', turn: { id: 'resumed-turn' } } };
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    expect(runner.status).toBe('running');
+    await runner.interrupt();
+    expect(child.messages.findLast((message) => message['method'] === 'turn/interrupt')?.['params'])
+      .toEqual({ threadId: 'old-thread', turnId: 'resumed-turn' });
+    child.send({ method: 'turn/completed', params: { threadId: 'old-thread', turn: { id: 'resumed-turn', status: 'completed' } } });
+    await tick();
+    expect(runner.status).toBe('idle');
+  });
+
+  it('keeps the legacy idle fallback when a resume response omits thread status', async () => {
+    const { runner } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    expect(runner.status).toBe('idle');
   });
 
   it.each([

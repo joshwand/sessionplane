@@ -56,6 +56,16 @@ function numberAt(value: unknown, ...path: string[]): number | undefined {
   return typeof current === 'number' && Number.isFinite(current) ? current : undefined;
 }
 
+/** Resume returns a live thread snapshot; absent legacy status kept the old idle fallback. */
+function resumedThreadStatus(result: unknown): RunnerStatus | undefined {
+  const status = record(record(result)['thread'])['status'];
+  const type = stringAt(status, 'type');
+  if (type === 'idle') return 'idle';
+  if (type !== 'active') return undefined;
+  const flags = record(status)['activeFlags'];
+  return Array.isArray(flags) && flags.length > 0 ? 'needs-input' : 'running';
+}
+
 
 // Compile-time inventory makes protocol additions an explicit review point.
 export const codexServerRequestMethods = {
@@ -98,6 +108,8 @@ function permissionResponse(pending: PendingApproval, decision: PermissionDecisi
 export class CodexRunner implements Runner {
   readonly kind = 'codex-app-server';
   private statusValue: RunnerStatus = 'starting';
+  /** Status notifications received while a resume RPC is in flight win over its snapshot. */
+  private statusGeneration = 0;
   private transport: CodexAppServerTransport | undefined;
   private threadId: string | undefined;
   private turnId: string | undefined;
@@ -177,6 +189,7 @@ export class CodexRunner implements Runner {
         approvalsReviewer: policies.approvalsReviewer,
       });
       if (options.model !== undefined) params['model'] = options.model;
+      const statusBeforeResume = this.statusGeneration;
       const result = options.fresh === true
         ? await this.transport.request('thread/start', params)
         : await this.transport.request('thread/resume', { ...params, threadId: options.sessionId, excludeTurns: true });
@@ -202,7 +215,9 @@ export class CodexRunner implements Runner {
       // A fresh thread's authoritative id did not exist until the response.
       // Let attach() re-key its maps before any status callback addresses it.
       if (options.fresh === true) this.statusValue = 'idle';
-      else this.setStatus('idle');
+      // A resume response snapshots the thread at request time. Notifications
+      // can arrive before it resolves, so never overwrite their newer state.
+      else if (this.statusGeneration === statusBeforeResume) this.setStatus(resumedThreadStatus(result) ?? 'idle');
       if (this.model !== undefined) this.events.onModelChanged?.(this.model);
       if (this.permissionMode !== undefined) this.events.onPermissionModeChanged?.(this.permissionMode);
       return this.threadId;
@@ -380,6 +395,7 @@ export class CodexRunner implements Runner {
   private setStatus(status: RunnerStatus, detail?: string, error?: RunnerStatusError): void {
     if (status === this.statusValue) return;
     this.statusValue = status;
+    this.statusGeneration++;
     this.events.onStatus(status, detail, error);
   }
 
