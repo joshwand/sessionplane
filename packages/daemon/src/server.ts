@@ -1932,6 +1932,16 @@ export class DaemonServer {
     this.sendReply(connection, { jsonrpc: '2.0', id, error: { code, message } });
   }
 
+  /** Codex native commands never travel as ordinary model prompts. */
+  private rejectRawCodexSlashCommand(session: Session | undefined, text: string): void {
+    if (session?.provider === 'codex' && text.trimStart().startsWith('/')) {
+      throw new RpcError(
+        RpcErrorCodes.InvalidRequest,
+        'Codex slash commands must be submitted through a supported session command',
+      );
+    }
+  }
+
   private async dispatch(
     connection: Connection,
     method: string,
@@ -2199,6 +2209,8 @@ export class DaemonServer {
         if (typeof p.text !== 'string') {
           throw new RpcError(RpcErrorCodes.InvalidParams, 'text must be a string');
         }
+        const target = await this.findSessionAnywhere(p.sessionId);
+        this.rejectRawCodexSlashCommand(target, p.text);
         // Validate before the runner lookup so a client learns its attachment
         // is bad whether or not the session happens to be attached, and gets
         // the same answer either way.
@@ -2208,7 +2220,6 @@ export class DaemonServer {
             throw new RpcError(RpcErrorCodes.InvalidParams, 'attachments must be an array');
           }
           try {
-            const target = await this.findSessionAnywhere(p.sessionId);
             if (target?.provider === 'codex' && p.attachments.some(a => a.kind === 'pdf' || a.kind === 'text')) {
               throw new AttachmentError('Codex does not support PDF or text-file attachments');
             }
@@ -2224,7 +2235,6 @@ export class DaemonServer {
           if (validated.blocks.length === 0) validated = undefined;
         }
         if (p.nativeInputs !== undefined) {
-          const target = await this.findSessionAnywhere(p.sessionId);
           if (target?.provider !== 'codex') throw new RpcError(RpcErrorCodes.InvalidParams, 'Native references require a Codex session');
           try {
             const blocks = validateCodexNativeInputs(p.nativeInputs);
@@ -2268,6 +2278,28 @@ export class DaemonServer {
         runner.send(p.text, validated?.blocks);
         return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
       }
+      case 'sessions.command': {
+        const p = params as RpcRequestMap['sessions.command']['params'];
+        if (!p || typeof p.sessionId !== 'string' || p.sessionId.length === 0 || p.command !== 'compact') {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'unsupported session command');
+        }
+        const target = await this.findSessionAnywhere(p.sessionId);
+        if (target?.provider !== 'codex') {
+          throw new RpcError(RpcErrorCodes.InvalidRequest, 'compact is available only for attached Codex sessions');
+        }
+        const runner = this.runners.get(p.sessionId);
+        if (runner === undefined) {
+          throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner; resume first`);
+        }
+        if (runner.status !== 'idle') {
+          throw new RpcError(RpcErrorCodes.InvalidRequest, `session ${p.sessionId} is busy`);
+        }
+        if (runner.compact === undefined) {
+          throw new RpcError(RpcErrorCodes.InvalidRequest, 'this Codex runner does not support compaction');
+        }
+        await runner.compact();
+        return { ok: true };
+      }
       case 'sessions.interrupt': {
         const p = params as RpcRequestMap['sessions.interrupt']['params'];
         // Mid-switch, checked the same way and as early as sessions.send's
@@ -2297,11 +2329,12 @@ export class DaemonServer {
       case 'sessions.interruptAndSend': {
         const p = params as RpcRequestMap['sessions.interruptAndSend']['params'];
         if (typeof p.text !== 'string') throw new RpcError(RpcErrorCodes.InvalidParams, 'text must be a string');
+        const target = await this.findSessionAnywhere(p.sessionId);
+        this.rejectRawCodexSlashCommand(target, p.text);
         let validated: ValidatedAttachments | undefined;
         if (p.attachments !== undefined && p.attachments !== null) {
           if (!Array.isArray(p.attachments)) throw new RpcError(RpcErrorCodes.InvalidParams, 'attachments must be an array');
           try {
-            const target = await this.findSessionAnywhere(p.sessionId);
             if (target?.provider === 'codex' && p.attachments.some(a => a.kind === 'pdf' || a.kind === 'text')) {
               throw new AttachmentError('Codex does not support PDF or text-file attachments');
             }
@@ -2577,7 +2610,10 @@ export class DaemonServer {
       }
       case 'commands.list': {
         const p = params as RpcRequestMap['commands.list']['params'];
-        return listCommands(this.env.claudeDir, p.projectPath);
+        if (p?.provider !== undefined && p.provider !== 'claude' && p.provider !== 'codex') {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'unknown command provider');
+        }
+        return listCommands(this.env.claudeDir, p?.projectPath, p?.provider);
       }
       case 'files.search': {
         const p = params as RpcRequestMap['files.search']['params'];

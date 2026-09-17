@@ -192,6 +192,11 @@ export interface RpcRequestMap {
     params: { sessionId: string; text: string; attachments?: Attachment[]; nativeInputs?: CodexNativeInput[] };
     result: { ok: true; attachedTokens?: TurnTokenEstimate };
   };
+  /** Execute a provider-native session command without encoding it as model input. */
+  'sessions.command': {
+    params: { sessionId: string; command: 'compact' };
+    result: { ok: true };
+  };
   'sessions.interrupt': { params: { sessionId: string }; result: { ok: true } };
   /** Stop the active turn, then deliver this turn after its yield is observed. */
   'sessions.interruptAndSend': {
@@ -467,7 +472,7 @@ export interface RpcRequestMap {
   };
   /** Slash commands available for a project (built-ins + user + project commands/skills). */
   'commands.list': {
-    params: { projectPath?: string };
+    params: { projectPath?: string; provider?: AgentProvider };
     result: { name: string; description?: string; source: string }[];
   };
   /**

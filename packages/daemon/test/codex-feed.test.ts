@@ -25,6 +25,24 @@ function tick(): Promise<void> {
 }
 
 describe('CodexFeed', () => {
+  it('renders the provider-authoritative compaction boundary from its item lifecycle', async () => {
+    const transport = new FakeTransport();
+    transport.reads.push(thread([]));
+    let notify!: (notification: CodexNotification) => void;
+    const feed = new CodexFeed('thread-1', {
+      transportFactory: handler => { notify = handler; return transport as unknown as CodexAppServerTransport; },
+    });
+    await feed.start();
+    const appended: unknown[] = [];
+    feed.subscribe({ onAppend: item => appended.push(item), onReplace: () => {} });
+    notify({ method: 'item/completed', params: { threadId: 'thread-1', item: {
+      id: 'compaction', type: 'contextCompaction',
+    } } });
+    expect(appended).toContainEqual(expect.objectContaining({
+      id: 'compaction', kind: 'system', subtype: 'contextCompaction', text: 'Conversation context compacted',
+    }));
+  });
+
   it('loads a snapshot then appends and replaces by stable item id', async () => {
     const transport = new FakeTransport();
     transport.reads.push(
