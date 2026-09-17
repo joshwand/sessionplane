@@ -92,6 +92,16 @@ function jobStatus(job: DetachedJob): string {
   return job.state;
 }
 
+function completionStatus(job: DetachedJob): string | undefined {
+  const completion = job.completion;
+  if (completion === undefined) return undefined;
+  if (completion.state === 'delivered') return `Result delivered on exit${completion.deliveredAt === undefined ? '' : ` at ${completion.deliveredAt}`}`;
+  if (completion.state === 'failed') return `Result delivery failed${completion.reason === undefined ? '' : ` — ${completion.reason}`}`;
+  if (job.state === 'lost' || job.state === 'unknown') return `Result on exit awaits job-state verification${completion.reason === undefined ? '' : ` — ${completion.reason}`}`;
+  if (['exited', 'failed', 'stopped'].includes(job.state)) return `Result delivery pending${completion.reason === undefined ? '' : ` — ${completion.reason}`}`;
+  return `Send result on exit${completion.reason === undefined ? '' : ` — ${completion.reason}`}`;
+}
+
 function actionFailure(result: string | undefined): string | undefined {
   if (result === undefined) return undefined;
   const boundary = result.indexOf('\u0000');
@@ -247,6 +257,7 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
           ))}
           {jobs.map((job) => {
             const view = output[job.jobId];
+            const completion = completionStatus(job);
             return (
               <article className="background-work-row background-job" key={job.jobId}>
                 <div className="background-work-row-main">
@@ -260,6 +271,7 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
                   {job.output.unreadBytes > 0 && <span className="background-work-unread">{job.output.unreadLines === undefined ? `${job.output.unreadBytes} byte${job.output.unreadBytes === 1 ? '' : 's'}` : `${job.output.unreadLines} line${job.output.unreadLines === 1 ? '' : 's'}`} unread by agent</span>}
                   <span>sampling: {job.sampling.mode}{job.sampling.lastSampleResult === undefined ? '' : ` (${job.sampling.lastSampleResult})`}{job.sampling.lastSampledAt === undefined ? '' : ` at ${job.sampling.lastSampledAt}`}</span>
                   <span>provenance: {job.provenance.createdBy}{job.provenance.task === undefined ? '' : ` via ${job.provenance.task.taskKey}`}</span>
+                  {completion !== undefined && <span>{completion}</span>}
                 </div>
                 <div className="background-work-actions">
                   <button type="button" disabled={stale || job.stale !== undefined || selection.jobAvailability !== 'ready' || onFeedJob === undefined || pendingActions.has(`feed:${job.jobId}`)} onClick={() => beginAction(`feed:${job.jobId}`, (requestId) => onFeedJob?.(job, requestId))}>Feed to this session</button>

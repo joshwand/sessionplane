@@ -12,11 +12,14 @@ const task = (key: string, lifetime: TaskNode['lifetime'] = 'background', parent
   summary: { taskId: key, kind: 'subagent', label: key, state: 'running' },
   control: { canStop: false, canOpenTranscript: true, stopScope: 'unknown' },
 });
-const job = (jobId: string, state: DetachedJob['state'] = 'running'): DetachedJob => ({
+type CompletionDelivery = { state: 'pending' | 'delivered' | 'failed'; reason?: string; deliveredAt?: string };
+
+const job = (jobId: string, state: DetachedJob['state'] = 'running', completion?: CompletionDelivery): DetachedJob & { completion?: CompletionDelivery } => ({
   jobId, kind: 'shell', ownership: 'managed', label: 'build', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', state,
   provenance: { createdBy: 'agent', task: { rootSessionId: 'root', taskKey: 'agent' } }, control: { canStop: true, canOpenTerminal: true },
   output: { startCursor: '0', endCursor: '2', retainedBytes: 2, retainedLines: 1, unreadBytes: 2, unreadLines: 1 },
   sampling: { mode: 'manual', sampledCursor: '0', lastSampleResult: 'ok' }, command: { executable: 'pnpm', args: ['test'], display: 'pnpm test' },
+  ...(completion === undefined ? {} : { completion }),
 });
 const state = (tasks: TaskNode[] = [task('agent')], jobs: DetachedJob[] = [job('job')]): WorkProjectionState => ({
   tasks, jobs, discoveryComplete: true, taskTree: 'ready', detachedJobs: 'ready', stale: false, refreshRequired: false, taskFactsStale: false, jobFactsStale: false,
@@ -129,6 +132,31 @@ describe('BackgroundWorkDock', () => {
     fireEvent.click(getByRole('button', { name: 'Turn sampling off' }));
     expect(samples).toHaveLength(1); expect(modes).toHaveLength(1);
     expect(document.body.textContent).toMatch(/Periodic sampling is unavailable/);
+  });
+
+  it('shows configured completion delivery without replacing manual Feed controls', () => {
+    const configured = [
+      job('enabled', 'running', { state: 'pending' }),
+      job('pending', 'exited', { state: 'pending', reason: 'target is busy' }),
+      job('delivered', 'stopped', { state: 'delivered', deliveredAt: '2026-01-01T00:02:00Z' }),
+      job('failed', 'failed', { state: 'failed', reason: 'target was detached' }),
+      job('unknown', 'unknown', { state: 'pending', reason: 'process status needs verification' }),
+    ];
+    const { getByRole, queryAllByText } = render(<BackgroundWorkDock state={state([], configured)} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} onFeedJob={() => {}} />);
+    fireEvent.click(getByRole('button', { name: /detached work/i }));
+    expect(document.body.textContent).toMatch(/Send result on exit/);
+    expect(document.body.textContent).toMatch(/Result delivery pending — target is busy/);
+    expect(document.body.textContent).toMatch(/Result delivered on exit at 2026-01-01T00:02:00Z/);
+    expect(document.body.textContent).toMatch(/Result delivery failed — target was detached/);
+    expect(document.body.textContent).toMatch(/Result on exit awaits job-state verification/);
+    expect(document.querySelectorAll('.background-job')[4]?.textContent).not.toMatch(/Result delivery pending/);
+    expect(queryAllByText('Feed to this session')).toHaveLength(configured.length);
+  });
+
+  it('keeps the default dock free of completion-delivery feedback', () => {
+    const { getByRole } = render(<BackgroundWorkDock state={state([], [job('ordinary')])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
+    fireEvent.click(getByRole('button', { name: /detached work/i }));
+    expect(document.body.textContent).not.toMatch(/result (delivered|delivery|on exit)|send result on exit/i);
   });
 
   it('does not invoke unavailable stale or observed controls and shows nested task failures', () => {
