@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:05'
-updated_date: '2026-09-16 17:33'
+updated_date: '2026-09-17 06:23'
 labels:
   - m3
   - detached
@@ -56,6 +56,8 @@ Produced the design-only M3 detached-work specification in doc-1. It covers lane
 [01a0a1a6-448e-77d3-ba37-70bd68eb0899] Continued Task17 through shared client projection, background inspection, guarded per-item Feed/Sample/off-manual/Stop and compact composer summary. Root independently reviewed, built and tested every increment; final suites: protocol49, session-view73, transcript213, daemon934, webview853, extension361 =2483 passed,4 existing skips. Earlier backend parallel timeouts resolved under single-worker full suite without timeout changes. Completed .3.1/.2/.3 and .1; preserved ancestry and removed finished worktrees. Parent remains In Progress for .3.4 terminal preference/acceptance and separately gated .4 periodic sampling. User changes preserved; no production deployment/restart.
 
 [01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
+
+[01a0a1a6-448e-77d3-ba37-70bd68eb0899] User requested a separate completion/exit delivery task and spec. Created TASK-17.5 (To Do), canonical _memory/knowledgeBase/designs/detached-job-completion-delivery.md. Independent of terminal access and periodic sampling; proposed configuration and automatic-turn behavior are not implemented or approved by task creation. No changes to existing terminal or periodic approval gates.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

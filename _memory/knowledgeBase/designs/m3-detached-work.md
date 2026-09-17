@@ -254,6 +254,10 @@ Periodic sampling is minimum 30 seconds, default 3 minutes, and coalesces missed
 
 Periodic sampling and feed must not duplicate a cursor range: watermark advancement uses compare-and-set on the previous cursor. Concurrent requests may return `JobCursorConflict`, after which the client refreshes and retries.
 
+Automatic delivery on verified managed-job exit is separately proposed in
+[completion delivery](detached-job-completion-delivery.md), tracked by TASK-17.5.
+It is independent of periodic sampling and terminal log access and is not shipped.
+
 ## 8. Additive RPC contract
 
 Names use the existing plural resource convention.
