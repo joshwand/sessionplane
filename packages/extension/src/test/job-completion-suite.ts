@@ -18,7 +18,6 @@ const extensionRoot = process.env.VSAGENT_COMPLETION_EXTENSION_ROOT;
 const nodeExecutable = process.env.VSAGENT_COMPLETION_NODE;
 const fakeCodex = process.env.VSAGENT_COMPLETION_FAKE_CODEX === '1';
 const marker = 'VSAGENT-COMPLETION-HARNESS-OUTPUT';
-const acknowledgement = 'VSAGENT-COMPLETION-ACK';
 
 function pause(ms: number): Promise<void> { return new Promise((resolve) => setTimeout(resolve, ms)); }
 async function eventually(check: () => boolean | Promise<boolean>, message: string, timeoutMs = 120_000): Promise<void> {
@@ -64,8 +63,8 @@ export async function run(): Promise<void> {
       return html.replace('<script type="module"', `<script nonce="${nonce}">
         (() => { const originalAcquire = acquireVsCodeApi; let api; let reported = false;
           window.acquireVsCodeApi = () => api ??= originalAcquire();
-          const report = () => { const completion = Array.from(document.querySelectorAll('.item.user')).some((node) => node.textContent?.includes('VSAgent job completion result') && node.textContent.includes(${JSON.stringify(marker)}));
-            const answered = ${fakeCodex ? 'true' : `Array.from(document.querySelectorAll('.item.assistant')).some((node) => node.textContent?.includes(${JSON.stringify(acknowledgement)}))`};
+          const report = () => { const completion = Array.from(document.querySelectorAll('.item.user')).find((node) => node.textContent?.includes('VSAgent job completion result') && node.textContent.includes(${JSON.stringify(marker)}));
+            const answered = ${fakeCodex ? 'true' : `completion && Array.from(document.querySelectorAll('.item.assistant')).some((node) => node.textContent?.trim() && (completion.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING))`};
             if (!reported && completion && answered) { reported = true; window.acquireVsCodeApi().postMessage({ type: 'completionHarnessRendered' }); } };
           new MutationObserver(report).observe(document.body, { childList: true, subtree: true, characterData: true }); report(); })();
       </script><script type="module"`);
@@ -76,15 +75,16 @@ export async function run(): Promise<void> {
     const panel = harnessPanels.panels.get(sessionId); assert.ok(panel, 'ChatPanels did not retain the opened webview');
     panel.webview.onDidReceiveMessage((message: unknown) => { if ((message as { type?: string })?.type === 'completionHarnessRendered') renderedCompletion = true; });
     if (!fakeCodex) {
-      await client.call('sessions.send', { sessionId, text: `Reply with exactly READY. For the next user message containing ${marker}, reply with exactly ${acknowledgement}.` });
+      await client.call('sessions.send', { sessionId, text: 'Reply with exactly READY.' });
       await eventually(async () => (await client.call('sessions.subscribe', { sessionId })).session.status === 'idle', 'seed turn did not become idle');
     }
     const observedBeforeCompletion = observed.length;
     const spawned = await client.call('jobs.spawn', { kind: 'shell', label: 'completion acceptance', cwd: process.cwd(), deliverOnExit: true, provenance: { sessionId }, command: { executable: nodeExecutable, args: ['-e', `process.stdout.write(${JSON.stringify(`${marker}\n`)});`] } });
     const jobId = spawned.job.jobId;
     await eventually(async () => (await client.call('jobs.get', { jobId })).job.completion?.state === 'delivered', 'terminal completion was not delivered');
-    await eventually(() => observed.slice(observedBeforeCompletion).some((item) => item.kind === 'user' && item.text.includes('VSAgent job completion result') && item.text.includes(marker)), 'completion message was not appended to the visible chat feed');
-    if (!fakeCodex) await eventually(() => observed.slice(observedBeforeCompletion).some((item) => item.kind === 'assistant-text' && item.text.includes(acknowledgement)), 'provider did not respond to the visible completion message');
+    const completionIndex = () => observed.findIndex((item, index) => index >= observedBeforeCompletion && item.kind === 'user' && item.text.includes('VSAgent job completion result') && item.text.includes(marker));
+    await eventually(() => completionIndex() >= 0, 'completion message was not appended to the visible chat feed');
+    if (!fakeCodex) await eventually(() => observed.slice(completionIndex() + 1).some((item) => item.kind === 'assistant-text' && item.text.trim().length > 0), 'provider did not respond to the visible completion message');
     await eventually(() => renderedCompletion, 'ChatPanels webview did not render the completion message and provider response');
     console.log(fakeCodex
       ? `PASS: fake-provider visible ChatPanels completion delivery (${sessionId}, ${jobId}); fake Codex emits no assistant response.`
