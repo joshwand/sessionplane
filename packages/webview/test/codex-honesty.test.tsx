@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { createRef } from 'react';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import type { Session } from '@vsagent/protocol';
 import { Composer } from '../src/Composer.js';
@@ -17,7 +18,8 @@ const session: Session = { sessionId: 'c', provider: 'codex', project: { rootPat
 it('offers image-only attachments, completes /compact, and refuses unsupported commands', () => {
   const onSend = vi.fn();
   const onCommand = vi.fn();
-  const view = render(<Composer codex running={false} busy={false} disabled={false} placeholder="Message" commands={[{ name: 'compact', description: 'Summarize earlier context', source: 'builtin' }]} suggestions={undefined} attachments={[]} sentTokens={undefined} onQueryFiles={() => {}} onAttachFiles={() => {}} onCaptureSelection={() => {}} canCaptureSelection onRemoveAttachment={() => {}} onSend={onSend} onCommand={onCommand} canRunCommands onInterrupt={() => {}} />);
+  const ref = createRef<import('../src/Composer.js').ComposerHandle>();
+  const view = render(<Composer ref={ref} codex running={false} busy={false} disabled={false} placeholder="Message" commands={[{ name: 'compact', description: 'Summarize earlier context', source: 'builtin' }]} suggestions={undefined} attachments={[]} sentTokens={undefined} onQueryFiles={() => {}} onAttachFiles={() => {}} onCaptureSelection={() => {}} canCaptureSelection onRemoveAttachment={() => {}} onSend={onSend} onCommand={onCommand} canRunCommands onInterrupt={() => {}} />);
   expect(view.container.querySelector('.command-trigger')).not.toBeNull();
   expect(view.container.querySelector('.attach-selection')).toBeNull();
   expect(view.container.querySelector('input')?.accept).not.toMatch(/pdf|text/);
@@ -29,6 +31,7 @@ it('offers image-only attachments, completes /compact, and refuses unsupported c
   expect(onCommand).toHaveBeenCalledWith('compact', '  /compact  ');
   expect(onSend).not.toHaveBeenCalled();
   expect((input as HTMLTextAreaElement).value).toBe('');
+  act(() => ref.current?.commandFinished());
   fireEvent.change(input, { target: { value: '/plan', selectionStart: 5 } });
   fireEvent.keyDown(input, { key: 'Enter' });
   expect(onCommand).toHaveBeenCalledTimes(1);
@@ -55,6 +58,15 @@ it('does not dispatch /compact while the attached Codex session is busy', () => 
   expect(onCommand).not.toHaveBeenCalled();
   expect((input as HTMLTextAreaElement).value).toBe(' /compact ');
   expect(view.getByRole('alert').textContent).toContain('attached session is idle');
+});
+it('submits one native compact request when Enter is pressed twice before acknowledgement', () => {
+  const onCommand = vi.fn();
+  const view = render(<Composer codex running={false} busy={false} disabled={false} placeholder="Message" commands={[{ name: 'compact', source: 'builtin' }]} suggestions={undefined} attachments={[]} sentTokens={undefined} onQueryFiles={() => {}} onAttachFiles={() => {}} onCaptureSelection={() => {}} canCaptureSelection onRemoveAttachment={() => {}} onSend={() => {}} onCommand={onCommand} canRunCommands onInterrupt={() => {}} />);
+  const input = view.getByRole('textbox');
+  fireEvent.change(input, { target: { value: '/compact' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(onCommand).toHaveBeenCalledTimes(1);
 });
 it('hides fork and backup diff while preserving file navigation', () => {
   const view = render(<SessionProvider value="codex"><ChatItemView item={{ kind: 'user', id: '12345678-1234-1234-1234-123456789abc', text: 'Hello' }} /><DiffCard filePath="test.ts" hunks={[]} toolUseId="tool" /></SessionProvider>);

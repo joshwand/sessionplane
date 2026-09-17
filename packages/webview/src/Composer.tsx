@@ -501,7 +501,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, []);
 
   const send = useCallback(() => {
-    if (empty || props.disabled || unsupportedCommand) return;
+    if (empty || props.disabled || unsupportedCommand || commandLocked.current) return;
     if (compactCommand) {
       // Native commands have no attachment field. Leave attachments in the
       // composer so invoking compaction cannot silently discard them.
@@ -529,7 +529,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, [canInvokeCompact, compactCommand, empty, text, props, unsupportedCommand]);
 
   const interruptAndSend = useCallback(() => {
-    if (interruptAndSendLocked.current || empty || props.disabled || unsupportedCommand || compactCommand) return;
+    if (interruptAndSendLocked.current || commandLocked.current || empty || props.disabled || unsupportedCommand || compactCommand) return;
     // React has not necessarily painted the disabled control before a second
     // click arrives, so keep the one-shot guard outside render state.
     interruptAndSendLocked.current = true;
@@ -597,19 +597,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, []);
 
   useImperativeHandle(ref, () => ({ swapDraft, restoreDraft, commandFinished }), [swapDraft, restoreDraft, commandFinished]);
-
-  // A successful command follows the provider's ordinary busy/idle lifecycle.
-  // A refused command is unlocked by restoreDraft above.  Keep the one-shot
-  // lock through the busy phase so repeated Enter presses cannot start a second
-  // native compaction before the status notification arrives.
-  const commandSawBusy = useRef(false);
-  useEffect(() => {
-    if (!props.canRunCommands && commandInFlight) commandSawBusy.current = true;
-    if (props.canRunCommands && commandInFlight && commandSawBusy.current) {
-      commandSawBusy.current = false;
-      commandFinished();
-    }
-  }, [commandFinished, commandInFlight, props.canRunCommands]);
 
   // The footer's / and @ buttons type the trigger for a reader who is not
   // reaching for the keyboard; from there the popover is the same one typing

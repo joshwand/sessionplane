@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-17 06:27'
-updated_date: '2026-09-17 06:52'
+updated_date: '2026-09-17 06:54'
 labels: []
 dependencies: []
 references:
@@ -56,6 +56,8 @@ The complete proposed behavior, ownership boundaries, compatibility rules, and v
 [01a0ae0f-bafa-7fb1-97a3-f2431b0f769f; /root/ui_resume] Resumed UI/host increment after merging typed protocol contract 4b5fb58. Added exact native-command dispatch, immediate one-shot protection, host slash/malformed-command guards, draft/attachment restoration and compaction-boundary coverage. Focused test execution remains blocked by incomplete worktree dependency links (pnpm refuses the copied modules layout; direct vitest target is absent). Documentation reconciliation is owned by the integration parent; no memory edit in this worktree.
 
 [01a0ae0f-bafa-7fb1-97a3-f2431b0f769f; /root/ui_resume] Verified UI/host increment: `node node_modules/typescript/bin/tsc -b packages/webview packages/extension`; focused webview tests (blocks, Codex honesty, attachment restoration): 57 passed; extension host capability tests: 21 passed. UI branch now has a reviewable checkpoint. Memory/design reconciliation remains the integration parent's main-checkout responsibility.
+
+[01a0ae0f-bafa-7fb1-97a3-f2431b0f769f; /root/ui_resume] Follow-up UI lock correction: only explicit commandAccepted/commandFailed unlocks native compaction; removed status-transition unlock, added synchronous command/interrupt guards. Verified `tsc -b packages/webview` and focused Codex composer + attachment tests (41 passed).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
