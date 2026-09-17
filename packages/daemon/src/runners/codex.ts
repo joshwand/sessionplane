@@ -259,7 +259,7 @@ export class CodexRunner implements Runner {
     } catch (error) {
       // A rejected request normally has no lifecycle to restore idle state.
       // If lifecycle has already started, it owns status and interruption.
-      if (this.statusValue === 'running' && this.turnId === undefined) {
+      if (this.compactStarting && this.turnId === undefined) {
         this.compactStarting = false;
         this.interruptRequested = false;
         this.setStatus('idle');
