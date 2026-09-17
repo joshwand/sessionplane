@@ -19,6 +19,8 @@ class FakeProcess extends EventEmitter {
   private buffer = '';
   failResume = false;
   deferTurn = false;
+  deferCompact = false;
+  failCompact = false;
   deferSettings = false;
   failSettings = false;
   failTurnSettings = false;
@@ -61,6 +63,11 @@ class FakeProcess extends EventEmitter {
     }
     if (message['method'] === 'turn/start' && !this.deferTurn) {
       this.send({ id: message['id'], result: { turn: { id: 'turn-1' } } });
+    }
+    if (message['method'] === 'thread/compact/start' && !this.deferCompact) {
+      this.send(this.failCompact
+        ? { id: message['id'], error: { code: -32601, message: 'compact unsupported' } }
+        : { id: message['id'], result: {} });
     }
     if (message['method'] === 'turn/interrupt') this.send({ id: message['id'], result: {} });
     if (message['method'] === 'thread/settings/update' && !this.deferSettings) {
@@ -177,6 +184,57 @@ describe('CodexRunner', () => {
     );
     return { runner, child, statuses, deltas, contexts, permissions, notices };
   }
+
+  it('compacts the authoritative thread and waits for native lifecycle before another turn', async () => {
+    const { runner, child, statuses } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    child.deferCompact = true;
+    const compacting = runner.compact();
+    const request = child.messages.findLast(message => message['method'] === 'thread/compact/start')!;
+    expect(request['params']).toEqual({ threadId: 'old-thread' });
+    expect(runner.status).toBe('running');
+    expect(() => runner.send('must wait')).toThrow('runner is busy');
+    expect(child.messages.filter(message => message['method'] === 'turn/start')).toHaveLength(0);
+    // A terminal lifecycle notification may arrive before the request reply.
+    child.send({ method: 'turn/completed', params: { threadId: 'old-thread', turn: { id: 'compact-turn', status: 'completed' } } });
+    await tick();
+    expect(runner.status).toBe('idle');
+    child.send({ id: request['id'], result: {} });
+    await compacting;
+    expect(runner.status).toBe('idle');
+    expect(statuses.slice(-2)).toEqual(['running', 'idle']);
+  });
+
+  it('compacts the authoritative id returned for a fresh thread', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'placeholder', cwd: '/work', fresh: true });
+    await runner.compact();
+    expect(child.messages.findLast(message => message['method'] === 'thread/compact/start')?.['params'])
+      .toEqual({ threadId: 'new-thread' });
+  });
+
+  it('restores idle after a rejected compact and keeps ordinary error recovery available', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    child.failCompact = true;
+    await expect(runner.compact()).rejects.toThrow('compact unsupported');
+    expect(runner.status).toBe('idle');
+    expect(child.messages.filter(message => message['method'] === 'turn/start')).toHaveLength(0);
+
+    runner.send('fails once');
+    await tick();
+    child.send({ method: 'turn/completed', params: {
+      threadId: 'old-thread', turn: { id: 'turn-1', status: 'failed', error: { message: 'boom' } },
+    } });
+    await tick();
+    expect(runner.status).toBe('error');
+
+    // Codex's terminal error state is intentionally recoverable.
+    runner.send('recover');
+    await tick();
+    expect(child.messages.findLast(message => message['method'] === 'turn/start')?.['params'])
+      .toMatchObject({ threadId: 'old-thread', input: [{ type: 'text', text: 'recover' }] });
+  });
 
   it('removes a known child lane on archive without accepting unrelated child activity', async () => {
     const { runner, child } = setup();

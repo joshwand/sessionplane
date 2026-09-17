@@ -4,6 +4,8 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import type { AgentProvider } from '@vsagent/protocol';
+
 export interface SlashCommand {
   name: string;
   description?: string;
@@ -63,7 +65,9 @@ async function skillCommands(dir: string, source: string): Promise<SlashCommand[
 export async function listCommands(
   claudeDir: string,
   projectPath?: string,
+  provider: AgentProvider = 'claude',
 ): Promise<SlashCommand[]> {
+  if (provider === 'codex') return [{ name: 'compact', description: 'Compact the conversation context', source: 'builtin' }];
   const results = await Promise.all([
     commandFiles(join(claudeDir, 'commands'), 'user'),
     skillCommands(join(claudeDir, 'skills'), 'user-skill'),

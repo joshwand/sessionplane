@@ -108,6 +108,8 @@ export class CodexRunner implements Runner {
   private permissionUpdates: Promise<void> = Promise.resolve();
   private contextUsage: RunnerContextUsage = { usedTokens: 0 };
   private interruptRequested = false;
+  /** The compact RPC was accepted locally but has not entered Codex turn lifecycle. */
+  private compactStarting = false;
   private readonly approvals = new Map<string, PendingApproval>();
   /**
    * HTTP status captured off a top-level `error` notification's
@@ -212,6 +214,9 @@ export class CodexRunner implements Runner {
 
   send(text: string, attachments?: readonly UserContentBlock[]): void {
     if (this.transport === undefined || this.threadId === undefined) throw new Error('runner not started');
+    // `turn/started` owns normal turn concurrency. The small gap after native
+    // compact starts has no turn id yet, so block only that startup race.
+    if (this.compactStarting) throw new Error('runner is busy');
     const input = codexUserInput(text, attachments);
     this.lastErrorHttpStatus = undefined;
     this.setStatus('running');
@@ -236,6 +241,31 @@ export class CodexRunner implements Runner {
       }
       if (this.interruptRequested) await this.interrupt();
     }).catch((error) => this.setStatus('error', String(error)));
+  }
+
+  async compact(): Promise<void> {
+    const transport = this.transport;
+    const threadId = this.threadId;
+    if (transport === undefined || threadId === undefined) throw new Error('runner not started');
+    if (this.statusValue !== 'idle') throw new Error('runner is busy');
+    // The app-server acknowledges this request before it publishes the native
+    // turn lifecycle. Mark it busy now so a second compact or ordinary send
+    // cannot race into that gap. turn/completed remains authoritative for idle.
+    this.lastErrorHttpStatus = undefined;
+    this.compactStarting = true;
+    this.setStatus('running');
+    try {
+      await transport.request('thread/compact/start', { threadId });
+    } catch (error) {
+      // A rejected request normally has no lifecycle to restore idle state.
+      // If lifecycle has already started, it owns status and interruption.
+      if (this.statusValue === 'running' && this.turnId === undefined) {
+        this.compactStarting = false;
+        this.interruptRequested = false;
+        this.setStatus('idle');
+      }
+      throw error;
+    }
   }
 
   async interrupt(): Promise<void> {
@@ -424,11 +454,13 @@ export class CodexRunner implements Runner {
         break;
       }
       case 'turn/started':
+        this.compactStarting = false;
         this.turnId = stringAt(params, 'turn', 'id') ?? stringAt(params, 'turnId');
         this.setStatus('running');
         if (this.interruptRequested) void this.interrupt();
         break;
       case 'turn/completed': {
+        this.compactStarting = false;
         const completedId = stringAt(params, 'turn', 'id');
         if (completedId !== undefined && this.turnId !== undefined && completedId !== this.turnId) return;
         for (const [requestId, pending] of this.approvals) {
