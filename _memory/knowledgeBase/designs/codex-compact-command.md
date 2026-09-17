@@ -1,6 +1,6 @@
 # Codex `/compact` command
 
-Status: Proposed
+Status: Implemented
 
 ## Goal
 
@@ -10,10 +10,9 @@ the resulting thread history and context accounting remain authoritative.
 
 ## Current behavior
 
-The composer treats every slash-prefixed Codex submission as unsupported, does
-not offer command completion for Codex sessions, and directs the user to the
-Codex CLI. The daemon's command catalog is Claude-oriented even though it lists
-`compact` among its built-ins.
+The provider-aware command catalog offers only `/compact` for Codex. The composer
+dispatches that exact command through `sessions.command`; other slash-prefixed
+Codex submissions are blocked in the composer and ordinary daemon send routes.
 
 Codex app-server 0.153.3 exposes `thread/compact/start` with a `threadId`. It
 reports the resulting history boundary as a `contextCompaction` thread item and
@@ -33,22 +32,28 @@ machine is needed.
 - Accepted compaction clears the composer. Existing Codex turn events provide
   busy/idle state, and the feed renders the resulting compaction boundary and
   token-usage update.
-- A rejected or failed request returns the exact `/compact` draft to the
-  composer and shows an error. It must not silently become a prompt sent to the
-  model.
+- The composer preserves attachments and briefly locks editing while the native
+  request awaits acknowledgement. A rejected or failed request restores the exact
+  draft, including surrounding whitespace, and shows an error. It never falls
+  back to an ordinary prompt or automatically resumes a detached session.
+  After acknowledgement, terminal compaction errors use the existing session-error
+  display; acknowledgement is acceptance, not completion.
 - `/compact anything` and every other slash-prefixed Codex submission remain
   blocked with provider-specific guidance.
 
 ## Contract and ownership
 
 Command recognition belongs at the session-command boundary, before ordinary
-message dispatch. The client sends a typed command request tied to the exact
-session; it does not encode `/compact` as user input. The daemon validates that
-the session is an attached, idle Codex thread, then asks the runner to invoke
+message dispatch. The client sends a typed `sessions.command` request with
+`command: 'compact'` tied to the exact session; it does not encode `/compact` as
+user input. The daemon validates that the session is an attached, idle Codex
+thread, then asks the runner to invoke
 `thread/compact/start` for its authoritative thread ID.
 
-The runner owns the Codex transport and thread identity. Its existing
-`turn/started`, `turn/completed`, error, and token-usage handlers own the
+The optional runner `compact()` operation owns the Codex transport and thread
+identity, reserves the thread before the request, and excludes ordinary sends
+until the matching terminal event. Its existing `turn/started`, `turn/completed`,
+error, and token-usage handlers own the
 operation's lifecycle. Existing feed processing remains the source of
 persisted thread items; the command path does not fabricate one.
 
@@ -76,6 +81,5 @@ and produces a visible compaction boundary.
 
 ## Documentation impact
 
-When shipped, update this status and the Codex parity capability table. Update
-the system architecture only if implementation changes the runner interface,
-session command routing, or provider capability advertisement described there.
+The Codex parity capability table and system architecture describe native command
+availability and routing. Other provider-native commands remain separately scoped.

@@ -16,6 +16,7 @@ documentation check before task completion.
 
 - [Overall plan](vsagent-plan.md)
 - [Codex parity](codex-parity.md)
+- [Codex `/compact` command](codex-compact-command.md)
 - [Detached work and recursive tasks](m3-detached-work.md) (formerly Backlog `doc-1`)
 - [Custom settings window](custom-settings-window.md)
 - [Session profile selection](session-profile-selection.md)
