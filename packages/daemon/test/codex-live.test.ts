@@ -212,6 +212,7 @@ live('real Codex through the production daemon', () => {
     const sessionId = session.sessionId;
     targetSessionId = sessionId;
     await call('sessions.subscribe', { sessionId });
+    notifications.length = 0;
     await call('sessions.send', { sessionId, text: 'Reply exactly CODEX-LIVE-COMPACT-SEED. Do not run tools.' });
     await until(() => notifications.some((n) => n.method === 'session.updated' && n.params.session?.sessionId === sessionId && n.params.session.status === 'idle'), 'compact seed turn did not settle');
 

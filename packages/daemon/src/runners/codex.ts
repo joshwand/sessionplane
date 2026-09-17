@@ -262,7 +262,7 @@ export class CodexRunner implements Runner {
     } catch (error) {
       // A rejected request normally has no lifecycle to restore idle state.
       // If lifecycle has already started, it owns status and interruption.
-      if (this.compactStarting && this.turnId === undefined) {
+      if (this.compactStarting && this.turnId === undefined && this.status === 'running') {
         this.compactStarting = false;
         this.compactActive = false;
         this.interruptRequested = false;
@@ -464,10 +464,10 @@ export class CodexRunner implements Runner {
         if (this.interruptRequested) void this.interrupt();
         break;
       case 'turn/completed': {
-        this.compactStarting = false;
-        this.compactActive = false;
         const completedId = stringAt(params, 'turn', 'id');
         if (completedId !== undefined && this.turnId !== undefined && completedId !== this.turnId) return;
+        this.compactStarting = false;
+        this.compactActive = false;
         for (const [requestId, pending] of this.approvals) {
           this.transport?.respond(pending.rpcId, permissionResponse(pending, { behavior: 'deny' }));
           this.events.onPermissionResolved(requestId);
