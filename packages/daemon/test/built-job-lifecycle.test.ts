@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -164,6 +164,11 @@ describe('built daemon detached-job lifecycle', () => {
     await daemon.call('jobs.stop', { jobId: stopped.result.job.jobId, expectedProcStart: stopped.result.job.process.procStart, force: true });
     await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: stopped.result.job.jobId })).result.job).toMatchObject({ state: expect.stringMatching(/stopped|exited|failed/), completion: { state: expect.stringMatching(/pending|delivered/) } }));
     await finishCompletion(3); expect(completionTexts()[2]).toContain('signal=');
+
+    const missingInterpreter = join(root, 'missing-interpreter'); writeFileSync(missingInterpreter, '#!/missing/interpreter\n'); chmodSync(missingInterpreter, 0o755);
+    const launchFailure = await daemon.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId }, command: { executable: missingInterpreter } });
+    await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: launchFailure.result.job.jobId })).result.job).toMatchObject({ state: 'failed', exit: { reason: expect.any(String) }, completion: { state: expect.stringMatching(/pending|delivered/) } }));
+    await finishCompletion(4); expect(completionTexts()[3]).toContain('state=failed'); expect(completionTexts()[3]).toContain('reason=');
     daemon.close();
   }, 35_000);
   it('keeps a supervisor-owned ticking job alive across a built daemon restart', async () => {
