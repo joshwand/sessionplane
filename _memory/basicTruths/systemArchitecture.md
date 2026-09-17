@@ -74,6 +74,15 @@ and acceptance before advancing the reader watermark. A successful send call alo
 is not acknowledgement; ambiguous delivery cannot silently consume unread output.
 Viewing a tail never acknowledges the agent reader.
 
+**Completion delivery:** managed `jobs.spawn` callers may opt into `deliverOnExit`
+for the originating session. `JobCompletionDelivery` checks retained terminal jobs
+on lifecycle and session availability events, waiting for an attached idle runner.
+It reuses bounded samples and shared receipts; a durable completion identity
+prevents duplicates even with zero unread bytes or an uncertain send. The optional
+job completion projection supplies dock feedback. Shutdown and retirement drain
+automatic delivery. Periodic sampling is independent and remains gated. See
+[completion delivery](../knowledgeBase/designs/detached-job-completion-delivery.md).
+
 **Shared work UI:** `ChatPanels` obtains task/job snapshots and routes revisioned
 notifications. One webview `WorkProjection` supplies both `BackgroundWorkDock`
 and `ComposerWorkSummary`; reconnect/sequence gaps fence controls and retain stale

@@ -1,7 +1,7 @@
 # Detached-job completion delivery
 
-Status: proposed; TASK-17.5. Extends [detached work](m3-detached-work.md).
-No implementation is shipped. Periodic sampling remains separately gated.
+Status: implemented; TASK-17.5. Extension Host/provider acceptance is pending.
+Extends [detached work](m3-detached-work.md). Periodic sampling remains separately gated.
 
 ## Smallest useful behavior
 
@@ -27,6 +27,23 @@ explicitly requested completion message. It does not enable periodic sampling.
 Provider-owned subagents and observed/adopted processes are outside this feature.
 
 ## Reuse and essential correctness
+
+`jobs.spawn` accepts `deliverOnExit?: boolean`. Its default is off; enabling it
+requires managed ownership and an originating session. The registry persists the
+opt-in as an optional `completion` projection (`pending`, `delivered`, or `failed`,
+with a reason or delivery timestamp). This projection does not authorize retries.
+
+`JobCompletionDelivery` scans retained jobs after managed-job updates, recovery,
+runner attachment/idle transitions, and manual-delivery completion. It serializes
+automatic attempts, defers to pending user replacements and provider switches,
+and drains on shutdown or retirement. It owns no timer or persistent queue.
+Manual RPC rate limits remain in place; automatic scans are bounded by retained
+jobs and share the receipt admission fence.
+
+`JobDeliveryReceipts` stores a completion identity equal to the job ID, alongside
+the existing job/session receipt. Confirmed and uncertain completion outcomes
+survive later manual samples and explicit output acknowledgements. The sample
+builder adds bounded exit-code, signal and reason metadata to completion messages.
 
 Current manual delivery requires an attached, idle runner and confirms acceptance
 through the provider transcript. Reuse that path, its serialization, receipt
