@@ -397,10 +397,10 @@ describe('capturing the editor selection', () => {
 });
 
 describe('Codex host capability boundary', () => {
-  it('does not fetch Claude commands after a Codex snapshot and rejects stale unsupported actions', async () => {
+  it('fetches the Codex command catalog and rejects stale slash sends or malformed native commands', async () => {
     const h = harness((method) => method === 'sessions.subscribe' ? {
       session: { sessionId: 's1', provider: 'codex', title: 'Codex', project: { rootPath: '/tmp' } }, items: [],
-    } : method === 'models.list' ? { models: [] } : { ok: true });
+    } : method === 'commands.list' ? [] : method === 'models.list' ? { models: [] } : { ok: true });
     const internals = h.panels as unknown as {
       panels: Map<string, unknown>;
       subscribe: (id: string, panel: unknown) => Promise<void>;
@@ -408,12 +408,41 @@ describe('Codex host capability boundary', () => {
     };
     internals.panels.set('s1', h.panel);
     await internals.subscribe('s1', h.panel);
-    expect(h.calls.some((c) => c.method === 'commands.list')).toBe(false);
+    expect(h.calls).toContainEqual({ method: 'commands.list', params: { projectPath: '/tmp', provider: 'codex' } });
     const before = h.calls.length;
-    for (const message of [{ type: 'forkFrom', atUuid: 'u' }, { type: 'openDiff', path: 'f' }, { type: 'captureSelection' }, { type: 'send', text: '/plan' }]) {
+    for (const message of [{ type: 'forkFrom', atUuid: 'u' }, { type: 'openDiff', path: 'f' }, { type: 'captureSelection' }, { type: 'send', text: '/plan' }, { type: 'send', text: '/compact!' }, { type: 'sessionCommand', command: 'compact', text: '/compact later' }]) {
       await internals.onViewMessage('s1', h.panel, message);
     }
     expect(h.calls.length).toBe(before);
     expect(h.posted.some((message) => message.type === 'sendFailed')).toBe(true);
+    expect(h.posted).toContainEqual(expect.objectContaining({ type: 'commandFailed', text: '/compact later' }));
+  });
+
+  it('runs an exact compact command directly and restores its draft when the native request fails', async () => {
+    const h = harness((method) => {
+      if (method === 'sessions.command') throw new Error('native compact unavailable');
+      return { ok: true };
+    });
+    const internals = h.panels as unknown as {
+      codexSessions: Set<string>;
+      onViewMessage: (id: string, panel: unknown, message: unknown) => Promise<void>;
+    };
+    internals.codexSessions.add('s1');
+    await internals.onViewMessage('s1', h.panel, { type: 'sessionCommand', command: 'compact', text: ' /compact ' });
+    expect(h.calls).toEqual([{ method: 'sessions.command', params: { sessionId: 's1', command: 'compact' } }]);
+    expect(h.posted).toContainEqual(expect.objectContaining({ type: 'commandFailed', text: ' /compact ' }));
+    expect(h.calls.some((call) => call.method === 'sessions.resume' || call.method === 'sessions.send' || call.method === 'sessions.interruptAndSend')).toBe(false);
+  });
+
+  it('acknowledges a native compact request only after the daemon accepts it', async () => {
+    const h = harness(() => ({ ok: true }));
+    const internals = h.panels as unknown as {
+      codexSessions: Set<string>;
+      onViewMessage: (id: string, panel: unknown, message: unknown) => Promise<void>;
+    };
+    internals.codexSessions.add('s1');
+    await internals.onViewMessage('s1', h.panel, { type: 'sessionCommand', command: 'compact', text: '/compact' });
+    expect(h.calls).toEqual([{ method: 'sessions.command', params: { sessionId: 's1', command: 'compact' } }]);
+    expect(h.posted).toContainEqual({ type: 'commandAccepted' });
   });
 });

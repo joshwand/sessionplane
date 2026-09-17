@@ -30,10 +30,15 @@ export class JobCompletionDelivery {
           await this.attempt(job).catch(() => undefined);
         }
       }
-    }).finally(() => { this.running = undefined; });
+    }).finally(() => {
+      this.running = undefined;
+      // An availability event may arrive after the final pass resolves but
+      // before this cleanup microtask. Preserve that request as another pass.
+      if (this.requested && !this.closed) this.request();
+    });
   }
 
-  async drain(): Promise<void> { await this.running; }
+  async drain(): Promise<void> { while (this.running !== undefined) await this.running; }
   async quiesceJob(jobId: string): Promise<void> { this.retiring.add(jobId); await this.running; }
   dispose(): void { this.closed = true; this.requested = false; }
 

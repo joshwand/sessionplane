@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-17 06:27'
-updated_date: '2026-09-17 06:50'
+updated_date: '2026-09-17 06:55'
 labels: []
 dependencies: []
 references:
@@ -62,6 +62,8 @@ checkpoint: committed typed sessions.command contract as 4b5fb58 and sent it to 
 [01a0ae0f-bafa-7fb1-97a3-f2431b0f769f] executor: codex
 agent: /root/backend_resume
 verified: `tsc -b packages/protocol packages/daemon` and focused Codex tests (66) pass. Added opt-in disposable-thread live compaction acceptance to codex-live.test.ts; parent will run it after integration with VSAGENT_CODEX_LIVE=1.
+
+[01a0ae0f-bafa-7fb1-97a3-f2431b0f769f; executor codex; /root/compact_ui -> /root/ui_resume] UI/host work resumed after interruption and protocol 4b5fb58 merge. Dependency installation initially failed; restored local dependency links and disabled pnpm automatic install for verification. ccf6e24 implements exact native routing, completion, draft/attachment restoration, and boundary rendering. TypeScript webview/extension build passed; 57 focused webview and 21 host tests passed. 89637ff removes premature status-driven request unlock and adds synchronous double-submit guards; webview TypeScript and 41 focused tests passed. Parent preserved these notes via CLI while resolving the task-log-only merge conflict.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
