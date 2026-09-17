@@ -1,122 +1,67 @@
 # Detached-job completion delivery
 
-Status: proposed; tracked by TASK-17.5. This specification does not enable delivery
-or constitute acceptance of periodic sampling. The parent contract is
-[detached work](m3-detached-work.md).
+Status: proposed; TASK-17.5. Extends [detached work](m3-detached-work.md).
+No implementation is shipped. Periodic sampling remains separately gated.
 
-## Purpose and current boundary
+## Smallest useful behavior
 
-A detached build or test run should be able to report its result to its agent when
-it finishes, without requiring someone to click Sample or waiting for a timer.
-Current job exit handling updates job state and output; conversation delivery is
-explicit through `jobs.sample` or `jobs.feedToSession`. The existing provider
-delivery path requires an attached, idle runner and confirms the message through
-the authoritative transcript feed. It does not provide a durable busy-session queue.
+A managed detached job can request a visible completion message in its originating
+agent conversation. This lets the agent react to a finished build or test run
+without someone clicking Sample.
 
-This feature adds an exit trigger for managed process jobs. Provider-owned subagent
-completion remains the provider's responsibility. Observed/adopted jobs are outside
-the initial scope because process disappearance does not prove an exit result.
-Terminal log access and periodic sampling are independent features.
+- Add one opt-in at job creation: send the result on exit. Default off; existing
+  jobs are unchanged. Require an originating session when enabled.
+- On verified exit, launch failure or requested stop, send the job label, actual
+  exit status/reason and a bounded output sample through the existing visible
+  job-delivery path. Unknown/lost state is not a completion result.
+- Deliver the exit facts even if there is no output or the output was already
+  sampled. Explain missing or truncated output using existing sample formatting.
+- Target only the originating session. If it is busy or unattached, leave the
+  result pending until it becomes attached and idle. Never interrupt or resume it.
+  Opting in permits a new agent turn when that session is idle.
+- Use the existing dock feedback to distinguish a pending result from confirmed
+  delivery and to explain a delivery failure. Manual Feed remains available.
 
-## Configuration and visible behavior
+This option is independent of output sampling: sampling off does not disable an
+explicitly requested completion message. It does not enable periodic sampling.
+Provider-owned subagents and observed/adopted processes are outside this feature.
 
-- Proposed policy: a separate per-job “Send result on exit” option, default off
-  for existing and newly created jobs. Enabling it authorizes automatic delivery
-  into the selected conversation, including an agent turn when that target is idle.
-- Resolve the target explicitly when enabling; the originating session may be the
-  suggested target. Never silently substitute another conversation. Expose the
-  same policy to supported job-creation/configuration RPCs and the dock.
-- Output sampling retains its own off/manual/periodic setting. Sampling off does
-  not override an explicitly enabled completion option, and enabling completion
-  does not enable periodic delivery. The UI must make the distinction clear.
-- For a nonterminal job, enabling arms its next verified terminal outcome.
-  Enabling after completion does not backfill old results; manual Feed remains
-  available. A previously armed outcome discovered during recovery is eligible.
-- The dock shows the selected target and delivery state: armed, pending with a
-  reason, delivered, uncertain, cancelled or expired. Disabled capability on an
-  older daemon is distinguishable from a user choosing off.
-- Target selection is fixed once an outcome is pending. Changing the target for
-  that outcome requires cancelling unsent delivery and explicitly feeding the
-  result to the new target; it cannot silently deliver the same result elsewhere.
+## Reuse and essential correctness
 
-## Trigger and result content
+Current manual delivery requires an attached, idle runner and confirms acceptance
+through the provider transcript. Reuse that path, its serialization, receipt
+reconciliation, bounded sample builder and output-watermark rules. Do not create
+another queue, output format or acknowledgement policy for completion messages.
 
-Trigger on a verified managed-job transition to `exited`, `failed` (including
-launch failure), or `stopped`. Repeated observations of the same terminal execution
-do not create new completion notifications. `lost`, stale and unknown state never
-become fabricated successful or failed completion.
+Persist the creation option and enough completion-receipt identity to distinguish
+an unsent result from a confirmed one. Output cursors alone are insufficient:
+a job can finish without producing any new bytes. Repeated terminal events and
+daemon recovery must not resend a confirmed completion. An ambiguous provider send
+uses the existing uncertain-delivery handling, not a blind retry.
 
-Publish after the supervisor's final capture is drained or an explicit bounded
-capture deadline is reached. Do not equate a child exit event with output EOF:
-inherited output handles can remain open. At the deadline, report capture as
-incomplete and leave later output available for manual inspection/sampling. Do not
-send a second completion notification when late output arrives.
+Use retained job state to find eligible unsent results on terminal events, daemon
+recovery and target availability changes. No periodic retry scheduler is required.
+If a delivery attempt is refused before dispatch, leave it pending with the reason;
+a later availability change or explicit retry can try again. Pending work expires
+with existing job retention; this feature adds no retention store or expiry policy.
 
-The visible message is attributed as automated detached-job completion and includes
-job identity/label, command/cwd, actual terminal state, available exit code or signal,
-termination reason and timestamps. Include bounded unread output through a captured
-end cursor, retaining stream labels and explicit truncation/retention notices.
-No output, no new output, unavailable output and incomplete capture have distinct
-wording. Completion must still be delivered when output is empty or already sampled.
-The message carries process facts, not an invented interpretation that the task
-succeeded. It uses the normal visible provider transcript path, never hidden context.
+Read output through the existing supervisor/store lifecycle. Do not add a capture
+deadline or promise that all inherited output handles have closed. Report the
+verified process outcome with currently available output; late output remains
+readable without generating another completion message. Reuse existing truncation
+and missing-output explanations.
 
-## Pending delivery and recovery
+## Verification
 
-Persist the eligible terminal outcome and its delivery intent before dispatch.
-Deliver only while the exact target is attached, idle and not switching providers.
-A busy, unattached or temporarily unavailable target leaves durable pending work;
-do not interrupt it, start a second runner or automatically resume it. Retry when
-target availability changes, with bounded backoff for transient failures. Pending
-work is not represented as an accepted message in the conversation's send queue.
+Focused tests cover normal exit, failure and stop; an empty or previously sampled
+log; busy-to-idle delivery; recovery without duplicate completion; and an ambiguous
+send. Verify concurrent manual sampling through the shared delivery coordinator.
+Exercise the complete path once in an Extension Host/provider check to confirm
+that the message is visible and the agent can respond.
 
-Disabling cancels an unsent intent. Once provider dispatch has occurred, disabling
-cannot retract the message or turn an uncertain attempt into safe-to-resend work.
-Surface that distinction. Pending delivery must respect retention/storage limits:
-expired pending output is reported explicitly, never silently marked delivered.
-Terminal metadata sufficient to explain expiry follows the existing retirement
-policy; this feature does not grant unlimited job/output retention.
+## Deferred scope
 
-## Receipts, watermarks and concurrent sends
-
-Completion identity is the managed execution plus its terminal outcome and fixed
-target, not an output cursor. A durable completion receipt is necessary even when
-zero bytes are delivered. Reuse the existing durable delivery coordination and
-authoritative transcript evidence; a successful send call alone is not confirmation.
-
-Coordinate completion, manual Feed/Sample and any future periodic sender through
-the same per-job/per-target serialization and watermark rules. Re-read the output
-watermark at admission so concurrent manual delivery cannot cause stale output to
-be resent. A manual sample does not by itself satisfy the completion notification:
-the exit facts must still be reported, possibly with no new output.
-
-Use a bounded contiguous unread range under the output store's cursor rules and
-acknowledge only confirmed delivered output. If more unread output remains, say so
-and retain it for subsequent manual sampling; do not silently advance through an
-undelivered tail or automatically emit an unbounded sequence of messages. Existing
-retention gaps stay explicit. Completion confirmation and output acknowledgement
-must recover together without using one as a substitute for the other.
-
-After a crash, reconcile persisted receipts before attempting delivery. If the
-provider may have accepted a message but acceptance cannot be proved, preserve an
-uncertain state and require reconciliation rather than blind automatic resend.
-The contract prevents duplicate confirmed completion; it does not claim universal
-exactly-once delivery across ambiguous provider failures.
-
-## Acceptance and implementation boundaries
-
-Automated coverage must exercise successful exit, nonzero exit, launch failure,
-requested stop, unknown/lost state, output EOF after process exit, capture timeout,
-no output, previously sampled output, bounded output and retention gaps. Exercise
-busy-to-idle and detach-to-attach transitions, disabling, restart before/after
-dispatch, ambiguous receipt recovery, concurrent manual delivery and pending expiry.
-A recorded Extension Host/provider check must demonstrate the visible completion
-message, target behavior and dock feedback.
-
-Implementation must reconcile the existing receipt schema and output ownership
-contracts before choosing additive protocol fields. The current manual receipt
-path alone does not supply status-only completion identity or durable pending retry.
-Split execution work into bounded backend and UI deliverables when activating the
-task; keep this document canonical. Proposed defaults and visible automatic-turn
-behavior remain subject to design review before enablement. The separate periodic
-delivery acceptance gate remains unchanged.
+No target picker or retargeting, runtime enable/disable workflow, bespoke delivery
+state dashboard, background retry timer, new busy-session queue, output-drain timer,
+custom retention, or periodic-sampling coordination beyond the shared delivery
+contract. Add these only if actual use demonstrates a need.
