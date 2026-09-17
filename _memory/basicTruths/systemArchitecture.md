@@ -79,7 +79,11 @@ notifications. One webview `WorkProjection` supplies both `BackgroundWorkDock`
 and `ComposerWorkSummary`; reconnect/sequence gaps fence controls and retain stale
 facts until refresh. The dock shows jobs and explicitly background tasks; the
 composer combines blocking, delegated and detached summaries without making jobs
-block Send. Manual Feed/Sample, off/manual sampling and target-specific Stop are
+block Send. When task-tree inspection is unavailable, the composer uses current
+`Session.tasks` for a scoped agent count and expandable agent details. Inspection
+opens Codex child conversations or the Claude sidecar reader through existing
+provider routes; this fallback does not infer lifetime or execution controls.
+Manual Feed/Sample, off/manual sampling and target-specific Stop are
 implemented. Empty background sections are hidden. Terminal log handoff is not
 implemented; periodic sampling remains separately gated.
 

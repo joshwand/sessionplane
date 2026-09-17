@@ -2,8 +2,11 @@
 
 Compatible Claude/Codex edits use shared `EditCards`/`DiffCard` presentation, and
 Codex child conversations render inline. The background dock and composer summary
-share an opt-in work projection. Terminal log handoff and periodic sampling remain
-unimplemented; [detached work](m3-detached-work.md) defines their boundaries.
+share an opt-in work projection. When that task projection is unavailable, the
+composer agent chip expands current-session agent details and offers provider
+conversation inspection using the existing session task feed. Terminal log
+handoff and periodic sampling remain unimplemented;
+[detached work](m3-detached-work.md) defines their boundaries.
 
 Mock 5b supplies session-view anatomy, 2c the composer, 3b expanded subagents, and
 5c the detached dock. Structure, spacing and type scale follow the mock; colors

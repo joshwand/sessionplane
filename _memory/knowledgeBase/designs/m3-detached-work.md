@@ -414,13 +414,23 @@ Unread badge language must say “unread by agent,” not just “unread,” in 
 
 ## 11. Composer eyebrow (TASK-17.1)
 
-The eyebrow is a compact projection above the composer, not another task list. It reflects active work in real time from three separate inputs:
+The eyebrow is a compact summary above the composer, with details available through its category actions. It reflects active work in real time from three separate inputs:
 
 - Blocking: existing permission/approval state, amber, first because the turn cannot proceed.
 - Delegated: unique active subagents across the recursive task projection, blue, with direct/descendant counts and turn-bound/background/unknown lifetime where known. Use “this turn” only when verified. Background tasks also visible in the dock are counted once here.
 - Detached: process-job count/attention/unread from `jobs.list`, neutral detached accent, explicitly “survives turns.” Background agent rows in the dock do not add to this job count.
 
 When one category is active, show its label plus concise count/status. With multiple categories, show three distinguishable chips in priority order and let the detached chip focus/expand the dock. Detached jobs never make the composer busy and never change Send to Queue. Disconnection shows a stale glyph/text on the detached summary without changing last-known counts; unknown data is “—”, not zero.
+
+When optional task-tree inspection is unavailable, the delegated chip uses unique
+current-session subagents from `Session.tasks` and labels the count “in this
+session.” Its disclosure lists reported agent identity, state and available
+progress. Codex inspection opens the child conversation; Claude inspection uses
+the existing sidecar reader. No background lifetime, descendant relationship or
+Stop capability is inferred from these session rows. An open disclosure retains
+completed agent details; switching sessions resets it. Empty fresh sessions have
+no agent chip. Authoritative task-tree data replaces the fallback, with background
+agent navigation continuing to use the dock.
 
 ## 12. Open terminal behavior
 
