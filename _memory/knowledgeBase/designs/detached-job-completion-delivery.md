@@ -1,6 +1,7 @@
 # Detached-job completion delivery
 
-Status: implemented; TASK-17.5. Extension Host/provider acceptance is pending.
+Status: implemented; TASK-17.5. Extension Host rendering is verified with an
+isolated simulated provider; live provider-response acceptance remains pending.
 Extends [detached work](m3-detached-work.md). Periodic sampling remains separately gated.
 
 ## Smallest useful behavior
@@ -75,6 +76,13 @@ log; busy-to-idle delivery; recovery without duplicate completion; and an ambigu
 send. Verify concurrent manual sampling through the shared delivery coordinator.
 Exercise the complete path once in an Extension Host/provider check to confirm
 that the message is visible and the agent can respond.
+
+`packages/extension/runJobCompletionTest.mjs` provides an isolated Extension Host
+check. `VSAGENT_COMPLETION_FAKE_CODEX=1` verifies rendered completion text without
+external provider access; it does not claim an assistant response.
+`VSAGENT_LIVE=1` uses normal Claude permissions and two small Haiku turns to verify
+both rendered completion and response. The harness owns a temporary daemon and
+cleans up its identity-verified supervisors without touching the production daemon.
 
 ## Deferred scope
 

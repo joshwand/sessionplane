@@ -22,6 +22,12 @@ Claude's disk-history/runner-overlay design therefore does not apply to Codex.
 Unavailable or signed-out CLI states must be distinguished from an empty catalog;
 missing provider access is not an empty conversation.
 
+Resumed runners retain the authoritative thread's active or waiting status until
+a terminal notification arrives. Notifications received during resume take
+precedence over its snapshot. This prevents automatic job-completion messages
+from treating a resumed active turn as idle; legacy responses without status
+retain the idle fallback.
+
 ## Protocol and rendering
 
 Vendored bindings are generated from CLI 0.153.3. Regenerate with

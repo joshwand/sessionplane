@@ -84,6 +84,8 @@ prevents duplicates even with zero unread bytes or an uncertain send. The option
 job completion projection supplies dock feedback. Shutdown and retirement drain
 automatic delivery. Periodic sampling is independent and remains gated. See
 [completion delivery](../knowledgeBase/designs/detached-job-completion-delivery.md).
+Codex resume preserves the provider's active status and newer notifications,
+so reconnecting an active thread does not open an idle delivery window.
 
 **Shared work UI:** `ChatPanels` obtains task/job snapshots and routes revisioned
 notifications. One webview `WorkProjection` supplies both `BackgroundWorkDock`
