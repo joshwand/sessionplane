@@ -110,6 +110,8 @@ export class CodexRunner implements Runner {
   private interruptRequested = false;
   /** The compact RPC was accepted locally but has not entered Codex turn lifecycle. */
   private compactStarting = false;
+  /** A native compaction turn owns the thread until its terminal lifecycle event. */
+  private compactActive = false;
   private readonly approvals = new Map<string, PendingApproval>();
   /**
    * HTTP status captured off a top-level `error` notification's
@@ -214,9 +216,9 @@ export class CodexRunner implements Runner {
 
   send(text: string, attachments?: readonly UserContentBlock[]): void {
     if (this.transport === undefined || this.threadId === undefined) throw new Error('runner not started');
-    // `turn/started` owns normal turn concurrency. The small gap after native
-    // compact starts has no turn id yet, so block only that startup race.
-    if (this.compactStarting) throw new Error('runner is busy');
+    // Ordinary send recovery stays unchanged, but native compaction owns the
+    // thread from its request through turn/completed.
+    if (this.compactActive) throw new Error('runner is busy');
     const input = codexUserInput(text, attachments);
     this.lastErrorHttpStatus = undefined;
     this.setStatus('running');
@@ -253,6 +255,7 @@ export class CodexRunner implements Runner {
     // cannot race into that gap. turn/completed remains authoritative for idle.
     this.lastErrorHttpStatus = undefined;
     this.compactStarting = true;
+    this.compactActive = true;
     this.setStatus('running');
     try {
       await transport.request('thread/compact/start', { threadId });
@@ -261,6 +264,7 @@ export class CodexRunner implements Runner {
       // If lifecycle has already started, it owns status and interruption.
       if (this.compactStarting && this.turnId === undefined) {
         this.compactStarting = false;
+        this.compactActive = false;
         this.interruptRequested = false;
         this.setStatus('idle');
       }
@@ -461,6 +465,7 @@ export class CodexRunner implements Runner {
         break;
       case 'turn/completed': {
         this.compactStarting = false;
+        this.compactActive = false;
         const completedId = stringAt(params, 'turn', 'id');
         if (completedId !== undefined && this.turnId !== undefined && completedId !== this.turnId) return;
         for (const [requestId, pending] of this.approvals) {

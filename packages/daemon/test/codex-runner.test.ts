@@ -195,6 +195,10 @@ describe('CodexRunner', () => {
     expect(runner.status).toBe('running');
     expect(() => runner.send('must wait')).toThrow('runner is busy');
     expect(child.messages.filter(message => message['method'] === 'turn/start')).toHaveLength(0);
+    child.send({ method: 'turn/started', params: { threadId: 'old-thread', turn: { id: 'compact-turn' } } });
+    await tick();
+    // Compaction keeps the thread exclusive after it receives a turn id too.
+    expect(() => runner.send('must still wait')).toThrow('runner is busy');
     // A terminal lifecycle notification may arrive before the request reply.
     child.send({ method: 'turn/completed', params: { threadId: 'old-thread', turn: { id: 'compact-turn', status: 'completed' } } });
     await tick();
