@@ -126,6 +126,7 @@ import { ManagedJobs, ManagedJobError } from './managed-jobs.js';
 import { AdoptedJobs, AdoptedJobError, type AdoptedJobsHooks } from './adopted-jobs.js';
 import { JobSessionDelivery, JobSessionDeliveryError, type PreparedJobMessage } from './job-session-delivery.js';
 import { JobDeliveryReceipts, JobDeliveryReceiptError } from './job-delivery-receipts.js';
+import { JobCompletionDelivery } from './job-completion-delivery.js';
 import { JobSampleContextBuilder, JobSampleContextError } from './job-sample-context.js';
 import { JobResourceRuntime } from './job-resource-runtime.js';
 import { JobResourceError } from './job-resource-service.js';
@@ -586,8 +587,9 @@ export class DaemonServer {
   /** Fenced before owner retirement; reads, capture and delivery must drain. */
   private readonly retiringJobs = new Set<string>();
   private readonly jobReadActivities = new Map<string, Set<Promise<unknown>>>();
-  /** Durable fence for explicit manual delivery only; it owns no scheduler. */
+  /** Shared durable fence for manual samples and creation-time completion results. */
   private jobDeliveryReceipts: JobDeliveryReceipts | undefined;
+  private jobCompletionDelivery: JobCompletionDelivery | undefined;
   /** One admitted delivery/job/second, four across the daemon/second. */
   private readonly jobSampleAdmissions = new Map<string, number>();
   private readonly globalSampleAdmissions: number[] = [];
@@ -970,7 +972,7 @@ export class DaemonServer {
       const manager = new ManagedJobs(this.env.vsagentDir, registry, {
         supervisorScript: this.supervisorScript,
         validateProvenance: (provenance) => this.validateManagedJobProvenance(provenance),
-        onUpdated: (job) => this.scheduleJobUpdated(job.jobId),
+        onUpdated: (job) => { this.scheduleJobUpdated(job.jobId); this.jobCompletionDelivery?.request(); },
         onOutput: (jobId, projection) => this.onManagedJobOutput(jobId, projection),
       });
       // Reserve every durable supervisor directory, even terminal/orphaned
@@ -1071,6 +1073,18 @@ export class DaemonServer {
       } else {
         await manager.start();
       }
+      this.jobCompletionDelivery = new JobCompletionDelivery({
+        jobs: () => registry.list().jobs,
+        get: (jobId) => registry.get(jobId),
+        unavailableReason: (sessionId) => this.completionTargetUnavailable(sessionId),
+        outcome: (jobId, sessionId, completionId) => receipts.completionOutcome(jobId, sessionId, completionId),
+        deliver: (job, sessionId, completionId) => this.deliverJobSample(job, sessionId, 'Report the detached job outcome and any relevant output.', {}, true, completionId),
+        update: async (jobId, completion) => {
+          await registry.recordCompletion(jobId, completion);
+          this.scheduleJobUpdated(jobId);
+        },
+      });
+      this.jobCompletionDelivery.request();
       return;
     } catch (error) {
       await this.adoptedJobs?.dispose();
@@ -1131,6 +1145,7 @@ export class DaemonServer {
 
   private async quiesceRetiringJob(jobId: string): Promise<void> {
     this.retiringJobs.add(jobId);
+    await this.jobCompletionDelivery?.quiesceJob(jobId);
     await this.jobDeliveryReceipts?.quiesceJob(jobId);
     await this.managedJobs?.quiesceJob(jobId);
     await this.adoptedJobs?.quiesceJob(jobId);
@@ -1288,7 +1303,14 @@ export class DaemonServer {
     this.scheduleJobUpdated(receipt.jobId);
   }
 
-  private async deliverJobSample(job: import('@vsagent/protocol').DetachedJob, sessionId: string, instruction: string, range: { after?: string; before?: string }, ack: boolean) {
+  private completionTargetUnavailable(sessionId: string): string | undefined {
+    const runner = this.runners.get(sessionId);
+    if (runner === undefined) return 'Waiting for the originating session to be attached.';
+    if (runner.status !== 'idle' || this.quotaFailureInFlight.has(sessionId) || this.interruptSends.has(sessionId)) return 'Waiting for the originating session to become idle.';
+    return undefined;
+  }
+
+  private async deliverJobSample(job: import('@vsagent/protocol').DetachedJob, sessionId: string, instruction: string, range: { after?: string; before?: string }, ack: boolean, completionId?: string) {
     if (job.ownership === 'observed' && job.stale?.reason === 'store-error')
       throw new RpcError(RpcErrorCodes.JobOutputUnavailable, 'adopted job output is unavailable');
     const receipts = this.jobDeliveryReceipts;
@@ -1299,14 +1321,17 @@ export class DaemonServer {
       readOutputTail: (request) => this.readJobOutputTail(request),
     });
     let releaseAdmission: (() => void) | undefined;
-    const delivered = await receipts.deliver({ jobId: job.jobId, sessionId, build: async (projection) => {
-      releaseAdmission = this.admitJobSample(job.jobId);
+    const delivered = await receipts.deliver({ jobId: job.jobId, sessionId, ...(completionId === undefined ? {} : { purpose: 'completion' as const, completionId }), build: async (projection) => {
+      // Automatic scans are serialized and bounded by retained jobs. Manual requests
+      // retain their independent RPC rate limit and share the receipt admission fence.
+      if (completionId === undefined) releaseAdmission = this.admitJobSample(job.jobId);
+      else if (this.completionTargetUnavailable(sessionId) !== undefined) throw new JobDeliveryReceiptError('Completion target is unavailable.', 'Unavailable');
       const latest = this.jobRegistry?.get(job.jobId);
       if (latest?.ownership === 'observed' && latest.stale?.reason === 'store-error')
         throw new RpcError(RpcErrorCodes.JobOutputUnavailable, 'adopted job output is unavailable');
-      const built = await builder.build({ job: latest ?? job, targetSessionId: sessionId, projection, instruction, range: { ...(range.after === undefined ? {} : { after: range.after }), ...(range.before === undefined ? {} : { before: range.before }) } });
+      const built = await builder.build({ job: latest ?? job, completion: completionId !== undefined, targetSessionId: sessionId, projection, instruction, range: { ...(range.after === undefined ? {} : { after: range.after }), ...(range.before === undefined ? {} : { before: range.before }) } });
       return { text: built.text, after: built.after, through: built.through, ack, truncation: built.truncation };
-    } }).finally(() => releaseAdmission?.());
+    } }).finally(() => { releaseAdmission?.(); if (completionId === undefined) this.jobCompletionDelivery?.request(); });
     const through = delivered.through;
     const latest = this.jobRegistry?.get(job.jobId) ?? job;
     let projected: OutputProjection;
@@ -2019,6 +2044,7 @@ export class DaemonServer {
         if (!p || (p.kind !== 'shell' && p.kind !== 'watcher') || !p.command || typeof p.command !== 'object'
           || typeof p.command.executable !== 'string' || typeof p.cwd !== 'string'
           || (p.label !== undefined && typeof p.label !== 'string')
+          || (p.deliverOnExit !== undefined && typeof p.deliverOnExit !== 'boolean')
           || (p.command.args !== undefined && (!Array.isArray(p.command.args) || p.command.args.some((arg) => typeof arg !== 'string'))))
           throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid managed job spawn request');
         try {
@@ -2032,6 +2058,7 @@ export class DaemonServer {
             ...(p.label === undefined ? {} : { label: p.label }),
             command: { executable: p.command.executable, ...(p.command.args === undefined ? {} : { args: p.command.args }), ...(p.command.shell === undefined ? {} : { shell: p.command.shell }) },
             cwd: p.cwd,
+            ...(p.deliverOnExit === undefined ? {} : { deliverOnExit: p.deliverOnExit }),
             ...(p.env === undefined ? {} : { env: p.env }),
             provenance: { createdBy: 'agent', ...(provenance?.sessionId === undefined ? {} : { sessionId: provenance.sessionId }), ...(provenance?.turnId === undefined ? {} : { turnId: provenance.turnId }), ...(provenance?.task === undefined ? {} : { task: provenance.task }) },
           }) };
@@ -2701,7 +2728,7 @@ export class DaemonServer {
       sessionId,
       provider: target.provider === 'codex' ? 'codex' : 'claude',
       runner: () => this.runners.get(sessionId),
-      switching: () => this.quotaFailureInFlight.has(sessionId),
+      switching: () => this.quotaFailureInFlight.has(sessionId) || this.interruptSends.has(sessionId),
       acquireFeed: async () => {
         const session = await this.knownSession(sessionId);
         if (session === undefined) throw new JobSessionDeliveryError('Target session is unavailable.', 'Refused', false);
@@ -4003,6 +4030,7 @@ export class DaemonServer {
         if (status === 'idle') {
           const feed = this.feeds.get(activeSessionId);
           if (feed instanceof CodexFeed) void feed.refresh().catch(() => undefined);
+          this.jobCompletionDelivery?.request();
         }
         // A finished turn changes title/context; refresh list caches lazily.
         this.sessions.invalidate();
@@ -4152,6 +4180,7 @@ export class DaemonServer {
       log('error', `runner start failed on session ${sessionId}: ${describeError(error)}`);
       throw new RpcError(RpcErrorCodes.InternalError, `runner start failed: ${String(error)}`);
     }
+    this.jobCompletionDelivery?.request();
     return activeSessionId;
   }
 
@@ -4381,6 +4410,7 @@ export class DaemonServer {
       }
     } finally {
       this.quotaFailureInFlight.delete(sessionId);
+      this.jobCompletionDelivery?.request();
       const waiters = this.quotaSwitchWaiters.get(sessionId);
       if (waiters !== undefined) {
         this.quotaSwitchWaiters.delete(sessionId);
@@ -4525,6 +4555,9 @@ export class DaemonServer {
   }
 
   async close(): Promise<void> {
+    const completionDelivery = this.jobCompletionDelivery;
+    this.jobCompletionDelivery = undefined;
+    completionDelivery?.dispose();
     // A quota switch already in flight (handleQuotaFailure) deletes the old
     // runner from `this.runners` before its replacement lands there, so the
     // stop loop below would silently skip it; and clearing
@@ -4545,6 +4578,7 @@ export class DaemonServer {
     this.adoptedJobs = undefined;
     this.jobDeliveryReceipts = undefined;
     receipts?.dispose();
+    await completionDelivery?.drain();
     if (this.terminalGrantTimer) clearInterval(this.terminalGrantTimer);
     this.terminalGrantTimer = undefined;
     if (this.retirementTimer) clearInterval(this.retirementTimer);
