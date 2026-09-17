@@ -1071,8 +1071,8 @@ pre.stderr { color: var(--va-error); }
 .background-work-output pre { max-height: 160px; overflow: auto; margin: 6px 0 0; padding: 6px; white-space: pre-wrap; background: var(--va-surface-inset); color: var(--va-text-strong); }
 .background-work-output p { margin: 6px 0 0; }
 
-/* A compact cross-lane status line immediately above the composer. The dock
-   owns all detail and actions; this line only exposes its shared facts. */
+/* A compact cross-lane status line immediately above the composer. Its
+   current-session fallback exposes only direct subagent inspection. */
 .composer-work-summary {
   display: flex;
   flex-wrap: wrap;
@@ -1091,6 +1091,15 @@ pre.stderr { color: var(--va-error); }
   white-space: nowrap;
   font: inherit;
 }
+.composer-work-session-agents { max-width: 100%; }
+.composer-work-session-agents > button { cursor: pointer; }
+.composer-work-agent-chevron { margin-left: 4px; }
+.composer-work-agent-details { display: grid; gap: 4px; margin: 5px 0 0; padding: 0; list-style: none; }
+.composer-work-agent-detail { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; padding: 4px 6px; border-radius: var(--va-radius-pill); color: var(--va-text-muted); background: var(--va-surface-inset); }
+.composer-work-agent-label { min-width: 0; overflow-wrap: anywhere; color: var(--va-text-strong); }
+.composer-work-agent-state { color: var(--va-delegated-label); }
+.composer-work-agent-progress { overflow-wrap: anywhere; }
+.composer-work-agent-open { padding: 0; border: 0; color: var(--va-delegated-action); background: transparent; cursor: pointer; font: inherit; }
 .composer-work-blocking { color: var(--va-source-override-fg); background: var(--va-source-override-bg); }
 .composer-work-agents { color: var(--va-delegated-label); background: var(--va-delegated-badge-bg); }
 .composer-work-jobs { color: var(--va-text-muted); background: var(--va-surface-inset); cursor: pointer; }

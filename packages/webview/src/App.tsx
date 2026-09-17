@@ -205,6 +205,21 @@ export function App(): JSX.Element {
   const refreshTranscript = useCallback((ref: TranscriptRef): void => {
     vscodeApi().postMessage({ type: 'loadSubagentTranscript', ...ref });
   }, []);
+  /** Opens only the inspection route this provider exposes for a direct task. */
+  const inspectSessionTask = useCallback((task: TaskSummary): void => {
+    if (session?.provider === 'codex') {
+      // Codex task ids are child thread ids, so the existing session route is
+      // the supported conversation view for this provider.
+      vscodeApi().postMessage({ type: 'openSession', sessionId: task.taskId });
+      return;
+    }
+    const ref: SubagentViewRequest = { label: task.label, agentId: task.taskId };
+    if (task.toolUseId !== undefined) ref.toolUseId = task.toolUseId;
+    setSubagentView(ref);
+    const fetchRef: TranscriptRef = { agentId: task.taskId };
+    if (ref.toolUseId !== undefined) fetchRef.toolUseId = ref.toolUseId;
+    if (readTranscript(transcriptsRef.current, fetchRef)?.status !== 'ready') requestTranscript(fetchRef);
+  }, [requestTranscript, session?.provider]);
   /** Whether the run the reader is showing is still going. */
   const readerFollowing =
     subagentView !== undefined && readerTask(session?.tasks, subagentView)?.state === 'running';
@@ -1064,9 +1079,12 @@ export function App(): JSX.Element {
           }}
         />
         <ComposerWorkSummary
+          key={session?.sessionId ?? 'no-session'}
           permissionCount={permissions.length}
           state={workProjection.current.state()}
           {...(session?.tasks === undefined ? {} : { sessionTasks: session.tasks })}
+          sessionKey={session?.sessionId}
+          onInspectSessionTask={inspectSessionTask}
           onOpenBackgroundWork={() => backgroundWorkDockRef.current?.expandAndFocus()}
         />
         <Composer

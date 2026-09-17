@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import type { DetachedJob, Session, TaskNode } from '@vsagent/protocol';
+import type { DetachedJob, Session, TaskNode, TaskSummary } from '@vsagent/protocol';
 
 import { App } from '../src/App.js';
 import { ComposerWorkSummary } from '../src/ComposerWorkSummary.js';
@@ -38,7 +38,7 @@ const job = (state: DetachedJob['state'] = 'running'): DetachedJob => ({
   sampling: { mode: 'manual', sampledCursor: '0', lastSampleResult: 'ok' }, command: { executable: 'pnpm', args: ['test'], display: 'pnpm test' },
 });
 
-const sessionTask = (taskId: string, state: 'running' | 'ok' = 'running') => ({ taskId, kind: 'subagent' as const, label: taskId, state });
+const sessionTask = (taskId: string, state: TaskSummary['state'] = 'running', overrides: Partial<TaskSummary> = {}): TaskSummary => ({ taskId, kind: 'subagent', label: taskId, state, ...overrides });
 
 const state = (overrides: Partial<WorkProjectionState> = {}): WorkProjectionState => ({
   tasks: [task('direct', 'turn-bound', { kind: 'session', sessionId: 'root' }), task('child', 'background', { kind: 'task', ref: { rootSessionId: 'root', taskKey: 'direct' } }), task('unknown', 'unknown')],
@@ -95,11 +95,11 @@ describe('ComposerWorkSummary', () => {
 
   it('uses current session tasks for a local count until the task tree is ready', () => {
     const session: Session = { sessionId: 's1', project: { rootPath: '/tmp/project', name: 'project' }, title: 'Fallback tasks', status: 'running', liveness: 'attached', lastActivityAt: '2026-01-01T00:00:00.000Z', transcriptPath: '/tmp/s1.jsonl', tasks: [sessionTask('local')] };
-    const { getByText, getByRole, queryByText, queryByRole } = render(<App />);
+    const { getByText, getByRole, queryByText } = render(<App />);
     dispatch({ type: 'snapshot', session, items: [] });
     dispatch({ type: 'workProjectionSnapshot', tasks: [], discoveryComplete: false, jobs: [job()], taskTree: 'unsupported', detachedJobs: 'ready' });
     expect(getByText('Agents · 1 active in this session')).toBeTruthy();
-    expect(queryByRole('button', { name: /^Agents/ })).toBeNull();
+    expect(getByRole('button', { name: /^Agents/ }).getAttribute('aria-expanded')).toBe('false');
     expect(getByRole('button', { name: /Detached · 1 job/i })).toBeTruthy();
 
     dispatch({ type: 'session', session: { ...session, tasks: [sessionTask('local', 'ok')] } });
@@ -109,6 +109,60 @@ describe('ComposerWorkSummary', () => {
     dispatch({ type: 'session', session });
     dispatch({ type: 'workProjectionSnapshot', tasks: [task('tree', 'background', { kind: 'session', sessionId: 's1' })], discoveryComplete: true, jobs: [job()], taskTree: 'ready', detachedJobs: 'ready' });
     expect(getByRole('button', { name: /Agents · 1 active · 1 direct · 1 background/i })).toBeTruthy();
+  });
+
+  it('expands fallback agents, opens the Codex child thread, and retains settled details until the session changes', () => {
+    const active = sessionTask('child-thread', 'running', {
+      label: 'Review composer fallback', detail: 'Reading the current renderer', lastToolName: 'rg', stepCount: 3, tokens: 1_200, elapsedMs: 12_000,
+    });
+    const session: Session = {
+      sessionId: 's1', provider: 'codex', project: { rootPath: '/tmp/project', name: 'project' }, title: 'Fallback tasks', status: 'running', liveness: 'attached', lastActivityAt: '2026-01-01T00:00:00.000Z', transcriptPath: '/tmp/s1.jsonl', tasks: [active],
+    };
+    const { container, getByRole, getByText, queryByRole } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [] });
+    dispatch({ type: 'workProjectionSnapshot', tasks: [], discoveryComplete: false, jobs: [], taskTree: 'unsupported', detachedJobs: 'unsupported' });
+
+    const details = container.querySelector<HTMLButtonElement>('.composer-work-session-agents > button');
+    expect(details?.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(getByText('Agents · 1 active in this session'));
+    expect(details?.getAttribute('aria-expanded')).toBe('true');
+    expect(getByRole('list', { name: 'Current-session agents' })).toBeTruthy();
+    expect(getByText('Review composer fallback')).toBeTruthy();
+    expect(getByText('running')).toBeTruthy();
+    expect(getByText(/Reading the current renderer · Using rg · 3 steps · 1.2k tokens · 12s/)).toBeTruthy();
+
+    fireEvent.click(getByRole('button', { name: 'Inspect' }));
+    expect(posted.filter((message) => message.type === 'openSession')).toEqual([{ type: 'openSession', sessionId: 'child-thread' }]);
+
+    dispatch({ type: 'session', session: { ...session, tasks: [{ ...active, detail: 'Writing the regression' }] } });
+    expect(getByRole('list', { name: 'Current-session agents' }).textContent).toContain('Writing the regression');
+    dispatch({ type: 'session', session: { ...session, tasks: [{ ...active, state: 'ok' }] } });
+    expect(getByText('Agents · 0 active in this session')).toBeTruthy();
+    expect(getByText('completed')).toBeTruthy();
+
+    dispatch({ type: 'snapshot', session: { ...session, sessionId: 's2', tasks: [sessionTask('settled', 'ok')] }, items: [] });
+    expect(queryByRole('status', { name: 'Work summary' })).toBeNull();
+    dispatch({ type: 'snapshot', session, items: [] });
+    const returnedSummary = getByRole('button', { name: /^Agents/ });
+    expect(returnedSummary.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(returnedSummary);
+    expect(returnedSummary.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('uses the existing read-only sidecar reader for a Claude fallback subagent', () => {
+    const active = sessionTask('agent-sidecar', 'running', { label: 'Read sidecar', toolUseId: 'toolu_agent' });
+    const session: Session = {
+      sessionId: 's1', provider: 'claude', project: { rootPath: '/tmp/project', name: 'project' }, title: 'Fallback tasks', status: 'running', liveness: 'attached', lastActivityAt: '2026-01-01T00:00:00.000Z', transcriptPath: '/tmp/s1.jsonl', tasks: [active],
+    };
+    const { getByRole, getByText } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [] });
+    dispatch({ type: 'workProjectionSnapshot', tasks: [], discoveryComplete: false, jobs: [], taskTree: 'unsupported', detachedJobs: 'unsupported' });
+    fireEvent.click(getByText('Agents · 1 active in this session'));
+    fireEvent.click(getByRole('button', { name: 'Inspect' }));
+    expect(posted.filter((message) => message.type === 'loadSubagentTranscript')).toEqual([
+      { type: 'loadSubagentTranscript', agentId: 'agent-sidecar', toolUseId: 'toolu_agent' },
+    ]);
+    expect(getByRole('region', { name: 'Read sidecar' })).toBeTruthy();
   });
 
   it('opens and focuses the existing dock from App without changing idle composer Send behavior', () => {
