@@ -320,7 +320,11 @@ export class JobRegistry {
       if (!parsed.success) throw new JobRegistryError('Invalid detached job completion update.', 'JobRegistryInvalid');
       if (previous.job.completion === undefined || previous.job.ownership !== 'managed' || previous.job.kind === 'adopted-process' || !previous.job.provenance.sessionId)
         throw new JobRegistryError('On-exit completion was not enabled for this detached job.', 'JobRegistryInvalid');
-      const completion = parsed.data;
+      const completion: DetachedJobCompletion = {
+        state: parsed.data.state,
+        ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
+        ...(parsed.data.deliveredAt === undefined ? {} : { deliveredAt: parsed.data.deliveredAt }),
+      };
       if (sameCompletion(previous.job.completion, completion)) return publicJob(previous, this.recovered.has(jobId), this.outputOverlays.get(jobId));
       const at = this.now().toISOString();
       const job = publicJobSchema.parse({ ...previous.job, completion, updatedAt: at, revision: String(await this.reserveRevision()) });
@@ -543,7 +547,7 @@ export class JobRegistry {
 function terminal(state: DetachedJobState): boolean { return state === 'exited' || state === 'failed' || state === 'stopped' || state === 'lost'; }
 function validJobId(value: unknown): asserts value is string { if (!jobIdSchema.safeParse(value).success) throw new JobRegistryError('Invalid detached job id.', 'JobRegistryInvalid'); }
 function validTime(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && value.length <= 128 && Number.isFinite(Date.parse(value)); }
-function sameCompletion(a: DetachedJobCompletion, b: DetachedJobCompletion): boolean { return a.state === b.state && a.reason === b.reason && a.deliveredAt === b.deliveredAt; }
+function sameCompletion(a: z.infer<typeof completionSchema>, b: z.infer<typeof completionSchema>): boolean { return a.state === b.state && a.reason === b.reason && a.deliveredAt === b.deliveredAt; }
 function retirementBinding(stored: StoredJob): string { return createHash('sha256').update(JSON.stringify(encode(stored)), 'utf8').digest('hex'); }
 function sameIntent(a: RetirementIntent, b: RetirementIntent): boolean { return a.jobId === b?.jobId && a.revision === b.revision && a.binding === b.binding && a.quarantineName === b.quarantineName && a.createdAt === b.createdAt; }
 /** The begin token remains usable after complete durably attaches its removal revision. */

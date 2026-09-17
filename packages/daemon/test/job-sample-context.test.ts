@@ -22,6 +22,30 @@ function page(start: number, end: number, text: string, more = false, removedUnr
 }
 
 describe('job sample context', () => {
+  it.each([
+    ['exited', { code: 0 }], ['failed', { code: 7, reason: 'test failure' }],
+    ['stopped', { signal: 'SIGTERM', reason: 'requested stop' }],
+    ['failed', { reason: 'spawn ENOENT' }],
+  ] as const)('includes actual %s outcome even with no unread output', async (state, exit) => {
+    const f = fake([page(8, 8, '')], 8);
+    const result = await f.builder.build({ job: { ...job, state, exit }, completion: true, instruction: 'Report outcome.', projection: projection(8, 8) });
+    expect(result.text).toContain('VSAgent job completion result');
+    expect(result.text).toContain(`state=${state}`);
+    expect(result.text).toContain(`[no retained output in the requested range]`);
+    if ('code' in exit) expect(result.text).toContain(`exitCode=${exit.code}`);
+    if ('signal' in exit) expect(result.text).toContain(`signal=${exit.signal}`);
+    if ('reason' in exit) expect(result.text).toContain(`reason=${exit.reason}`);
+    expect(result.after).toBe(result.through);
+  });
+
+  it('bounds completion reasons and escapes control characters in outcome metadata', async () => {
+    const f = fake([page(0, 0, '')], 0);
+    const result = await f.builder.build({ job: { ...job, state: 'failed', exit: { reason: 'failure\n' + 'x'.repeat(4096) } }, completion: true, instruction: 'Report outcome.' });
+    expect(result.truncation).toBe(true);
+    expect(result.text).toContain('reason=failure\\x0A');
+    expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES);
+  });
+
   it('pages forward and retains attributable head and tail with real bounds', async () => {
     const f = fake([page(0, 4, 'head\n', true), page(4, 8, 'tail\n')], 8);
     const result = await f.builder.build({ job, instruction: 'Summarize this output.' });
