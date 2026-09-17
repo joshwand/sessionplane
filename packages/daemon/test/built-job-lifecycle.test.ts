@@ -126,10 +126,6 @@ describe('built daemon detached-job lifecycle', () => {
     await vi.waitFor(async () => expect((await second.call('sessions.resume', { sessionId })).result).toBeDefined(), { timeout: 10_000, interval: 100 });
     await vi.waitFor(() => { const current = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(current?.activeTurnId).toBeTruthy(); });
     finishFakeTurn(root, sessionId);
-    // Resume is a public availability edge as well as a recovery action. It
-    // makes this assertion robust when the fake provider completes the turn
-    // before the connection has observed its idle notification.
-    await pause(100); await second.call('sessions.resume', { sessionId });
     await vi.waitFor(() => expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(1));
     expect(fakeUserTexts(root, sessionId).find((text) => text.startsWith('VSAgent job completion result'))).toContain(`job=${job.label} id=${job.jobId}`);
     await vi.waitFor(() => { const current = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(current?.activeTurnId).toBeTruthy(); }); finishFakeTurn(root, sessionId);
