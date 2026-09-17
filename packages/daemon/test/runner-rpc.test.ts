@@ -34,6 +34,7 @@ class FakeRunner implements Runner {
   interrupted = 0;
   deferInterrupt = false;
   interruptError: Error | undefined;
+  sendError: Error | undefined;
   private acknowledgeInterrupt: (() => void) | undefined;
   startOptions: RunnerStartOptions | undefined;
   permissionMode: string | undefined;
@@ -70,6 +71,7 @@ class FakeRunner implements Runner {
   }
 
   send(text: string, attachments?: readonly UserContentBlock[]): void {
+    if (this.sendError !== undefined) throw this.sendError;
     this.sent.push(text);
     this.sentAttachments.push(attachments);
     this.status = 'running';
@@ -384,6 +386,34 @@ describe('runner RPC plumbing', () => {
       attachments: [{ kind: 'image', mediaType: 'image/png', data: 'not-a-png' }],
     })).rejects.toThrow(/-32602/);
     expect(runner.interrupted).toBe(interruptsBeforeBadAttachment);
+    client.close();
+  });
+
+  it('rechecks pending completion delivery when an interrupt fence is released without another idle event', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', { cwd: fixtureRoot });
+    const requests: string[] = [];
+    (server as unknown as { jobCompletionDelivery: { request(): void; dispose(): void; drain(): Promise<void> } }).jobCompletionDelivery = {
+      request: () => { requests.push('scan'); }, dispose() {}, async drain() {},
+    };
+    const runner = lastRunner!;
+
+    await client.call('sessions.send', { sessionId: session.sessionId, text: 'old turn' });
+    runner.interruptError = new Error('interrupt transport failed');
+    await expect(client.call('sessions.interruptAndSend', { sessionId: session.sessionId, text: 'replacement' })).rejects.toThrow(/interrupt transport failed/);
+    expect(requests).toEqual(['scan']);
+
+    runner.interruptError = undefined;
+    runner.sendError = new Error('replacement send failed');
+    runner.deferInterrupt = true;
+    const replacement = client.call('sessions.interruptAndSend', { sessionId: session.sessionId, text: 'replacement again' });
+    await eventually(() => runner.interrupted === 2);
+    runner.yield(); // Existing availability scan sees the still-pending fence.
+    runner.acknowledge();
+    await expect(replacement).rejects.toThrow(/replacement send failed/);
+    // No status follows the thrown replacement send. The final request is the
+    // release edge that allows an already-idle target to receive completion.
+    expect(requests).toEqual(['scan', 'scan', 'scan']);
     client.close();
   });
 

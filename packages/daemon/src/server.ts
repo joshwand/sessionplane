@@ -2404,6 +2404,7 @@ export class DaemonServer {
             if (pending?.runner !== runner) return;
             this.interruptSends.delete(p.sessionId);
             reject(error instanceof Error ? error : new Error(String(error)));
+            this.jobCompletionDelivery?.request();
           });
         });
       }
@@ -4201,6 +4202,11 @@ export class DaemonServer {
       pending.resolve(pending.estimate === undefined ? { ok: true } : { ok: true, attachedTokens: pending.estimate });
     } catch (error) {
       pending.reject(error instanceof Error ? error : new Error(String(error)));
+    } finally {
+      // Releasing the replacement fence can leave an already-idle session
+      // with no further status event (a rejected interrupt or failed send).
+      // Completion delivery must recheck availability on that edge.
+      this.jobCompletionDelivery?.request();
     }
   }
 
@@ -4209,6 +4215,7 @@ export class DaemonServer {
     if (pending === undefined) return;
     this.interruptSends.delete(sessionId);
     pending.reject(new Error(message));
+    this.jobCompletionDelivery?.request();
   }
 
   /**
