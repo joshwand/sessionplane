@@ -1,11 +1,11 @@
 ---
 id: TASK-17.5
 title: Deliver detached-job results automatically on exit
-status: Pending Review
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-17 06:22'
-updated_date: '2026-09-17 07:21'
+updated_date: '2026-09-17 07:29'
 labels:
   - m3
   - detached
@@ -31,7 +31,7 @@ Add an opt-in at managed-job creation to deliver one visible completion result t
 - [x] #2 Verified exit, launch failure or stop delivers actual exit facts with an existing bounded output sample; empty or previously sampled output still permits completion notification, while unknown/lost states do not.
 - [x] #3 Busy or unattached targets remain pending until attached and idle without interruption or automatic resume; existing dock feedback explains pending or failed delivery.
 - [x] #4 Existing delivery coordination and receipts prevent duplicate confirmed completion across repeated events, recovery and manual sampling; status-only completion has durable identity and ambiguous sends are not blindly retried.
-- [ ] #5 Focused tests cover outcomes, empty output, busy-to-idle delivery, restart and uncertain sends; one Extension Host/provider check verifies visible delivery and agent response.
+- [x] #5 Focused tests cover outcomes, empty output, busy-to-idle delivery, restart and uncertain sends; one Extension Host/provider check verifies visible delivery and agent response.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -67,6 +67,8 @@ Add an opt-in at managed-job creation to deliver one visible completion result t
 [01a0ae0d-0bdb-7943-b9ef-fd82c21e6676] Repeated full-daemon recovery testing exposed an intermittent pending-delivery stall; 10-second waits still fail, so this is not accepted as timing noise. Investigation found CodexRunner.start unconditionally publishes idle after thread/resume even when authoritative thread status is active. An automatic completion can race the still-active resumed turn. Recovery fix and deterministic regression are in isolated worktrees; AC3 reopened until verified. Other final serial daemon tests passed (979 passed, 5 skipped; one new recovery test failed).
 
 [01a0ae0d-0bdb-7943-b9ef-fd82c21e6676] Recovery root cause fixed in 1650781: resumed Codex runners retain authoritative active/waiting state; newer status notifications win over resume snapshots. Deterministic held-active regression 90f49a0 fails before the fix and passes after it. Final serial daemon suite: 984 passed, 5 opt-in skipped. Other package verification: protocol 49, session-view 73, transcript 213, webview 869, extension 377 passed (2565 passing tests total across package runs). Full build passed. Architecture, completion design, and Codex parity design reconciled. AC1–4 and both DoD items verified; only live provider-response portion of AC5 remains pending user approval after auto-review rejection.
+
+[01a0ae0d-0bdb-7943-b9ef-fd82c21e6676] User explicitly approved live provider verification. VSAGENT_LIVE=1 Extension Host harness passed using normal permissions and two short Haiku turns: completion user message and subsequent assistant response both verified in the authoritative feed and rendered DOM. Provider session fbfb9362-c595-4edd-87c8-5d4e96b8a2dd; job 873118b0-f939-44ee-a62b-de75756d178a. Harness exit 0, owned daemon/supervisor cleanup verified. Log: /private/tmp/task-17-5-live-acceptance.log. AC5 now satisfied; all acceptance criteria and DoD items complete. Completion design, detached-work design and project scope now describe accepted behavior; architecture/Codex parity already reflect final implementation.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -88,5 +90,5 @@ starting: Implement creation-time completion delivery using existing receipts an
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a0ae0d-0bdb-7943-b9ef-fd82c21e6676] Implemented and merged default-off managed-job deliverOnExit, attached-idle origin delivery, bounded exit facts/output, durable confirmed/uncertain deduplication, dock feedback, and recovery/interrupt availability fixes. Build and 2565 package tests passed; 5 opt-in daemon tests skipped. Real Extension Host fake-provider DOM rendering and cleanup verified. Canonical architecture/project scope/detached-work/completion/Codex parity documentation reconciled. Pending Review: live Claude response acceptance requires explicit approval because automatic approval review rejected authenticated external provider use.
+[01a0ae0d-0bdb-7943-b9ef-fd82c21e6676] Implemented and merged default-off managed-job deliverOnExit, attached-idle originating-session delivery, bounded exit facts/output, durable confirmed/uncertain deduplication, dock feedback, and recovery/interrupt availability fixes. Build and 2565 package tests passed; 5 opt-in daemon tests skipped. Explicitly approved real Extension Host/Haiku acceptance passed: completion and provider response were visible in both feed and DOM, with verified fixture cleanup. Canonical architecture, project scope, detached-work/completion designs and Codex parity reconciled. All acceptance criteria complete.
 <!-- SECTION:FINAL_SUMMARY:END -->

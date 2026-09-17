@@ -1,7 +1,7 @@
 # Detached-job completion delivery
 
-Status: implemented; TASK-17.5. Extension Host rendering is verified with an
-isolated simulated provider; live provider-response acceptance remains pending.
+Status: implemented and accepted; TASK-17.5. The real Extension Host verifies
+rendered completion delivery and a live provider response with normal permissions.
 Extends [detached work](m3-detached-work.md). Periodic sampling remains separately gated.
 
 ## Smallest useful behavior

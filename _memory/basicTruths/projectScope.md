@@ -19,8 +19,8 @@ under TASK-17.2 and remains opt-in. Shared background projection, dock inspectio
 manual controls and composer summary are implemented. TASK-17.3 remains open for
 terminal log handoff and applicable live acceptance; TASK-17.4 periodic sampling
 requires its separate explicit delivery/UX approval. TASK-74 tracks no-log adopted
-job expiry. Creation-time completion delivery is implemented under TASK-17.5,
-with Extension Host/provider acceptance pending. See
+job expiry. Creation-time completion delivery is implemented and accepted under
+TASK-17.5, including visible Extension Host delivery and a live provider response. See
 [detached work](../knowledgeBase/designs/m3-detached-work.md).
 
 **Planned or unfinished:** [web/remote clients](../knowledgeBase/designs/web-remote-mvp.md)

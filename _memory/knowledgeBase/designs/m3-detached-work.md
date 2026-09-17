@@ -257,7 +257,7 @@ Periodic sampling and feed must not duplicate a cursor range: watermark advancem
 Automatic delivery on verified managed-job exit is implemented in
 [completion delivery](detached-job-completion-delivery.md), tracked by TASK-17.5.
 It is a default-off creation option, independent of periodic sampling and terminal
-log access. Extension Host/provider acceptance remains pending.
+log access. Extension Host/provider acceptance verifies visible completion and response.
 
 ## 8. Additive RPC contract
 
@@ -565,7 +565,7 @@ Each increment is additive and independently revertible. Store records remain re
 | TASK-17.3.4 | Not implemented | Terminal transport decision and Extension Host check remain. |
 | TASK-17.1 | Done: compact blocking/delegated/detached summary consuming the shared projection | Jobs do not make the composer busy; empty background indicators hidden. |
 | TASK-17.4 | Not implemented | Separate explicit periodic-delivery/UX approval, scheduling and acceptance. |
-| TASK-17.5 | Implemented: creation opt-in, event-driven completion delivery, durable receipts and dock feedback | Extension Host/provider acceptance pending; originating attached idle sessions only. |
+| TASK-17.5 | Done: creation opt-in, event-driven completion delivery, durable receipts, dock feedback and live Extension Host/provider acceptance | Originating attached idle sessions only; periodic sampling remains separately gated. |
 
 ### Integrated runtime ownership
 
