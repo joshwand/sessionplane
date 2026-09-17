@@ -255,6 +255,8 @@ export interface RpcRequestMap {
       cwd: string;
       env?: Record<string, string>;
       provenance?: { sessionId?: string; turnId?: string; task?: TaskRef };
+      /** Request one terminal completion delivery to provenance.sessionId. */
+      deliverOnExit?: boolean;
     };
     result: { job: DetachedJob };
   };

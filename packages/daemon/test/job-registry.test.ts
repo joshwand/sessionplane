@@ -23,6 +23,34 @@ describe('JobRegistry', () => {
     expect(reloaded.get('job-one')).toMatchObject({ state: 'exited', output: { endCursor: 'end' }, sampling: { targetSessionId: 'target-a' } });
   });
 
+  it('defaults completion delivery off, persists an eligible opt-in, and restores its projection after recovery', async () => {
+    const { dir, registry } = await store();
+    const ordinary = await registry.create(input());
+    expect(ordinary.completion).toBeUndefined();
+    const optedIn = await registry.create(input({ jobId: 'completion', deliverOnExit: true }));
+    expect(optedIn.completion).toEqual({ state: 'pending' });
+    const changed = await registry.recordCompletion('completion', { state: 'delivered', deliveredAt: '2026-01-01T00:00:00.000Z' });
+    expect(changed.completion).toEqual({ state: 'delivered', deliveredAt: '2026-01-01T00:00:00.000Z' });
+    const restarted = new JobRegistry(dir); await restarted.load();
+    expect(restarted.get('completion')!.completion).toEqual({ state: 'delivered', deliveredAt: '2026-01-01T00:00:00.000Z' });
+  });
+
+  it('rejects completion enabling without an origin or for observed jobs, and never enables a legacy record', async () => {
+    const { registry } = await store();
+    await expect(registry.create(input({ jobId: 'missing-origin', provenance: { createdBy: 'user' }, deliverOnExit: true }))).rejects.toMatchObject({ code: 'JobRegistryProvenanceInvalid' });
+    await expect(registry.create(input({ jobId: 'observed', kind: 'adopted-process', ownership: 'observed', deliverOnExit: true }))).rejects.toMatchObject({ code: 'JobRegistryProvenanceInvalid' });
+    await registry.create(input());
+    await expect(registry.recordCompletion('job-one', { state: 'pending' })).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
+  });
+
+  it('validates completion projections and makes an equal update a durable no-op', async () => {
+    const { registry } = await store(); await registry.create(input({ deliverOnExit: true }));
+    const before = registry.list().snapshotRevision;
+    await expect(registry.recordCompletion('job-one', { state: 'pending' })).resolves.toMatchObject({ completion: { state: 'pending' } });
+    expect(registry.list().snapshotRevision).toBe(before);
+    await expect(registry.recordCompletion('job-one', { state: 'delivered', deliveredAt: 'not-a-time' })).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
+  });
+
   it('clears target-specific sample results on a target switch without changing output', async () => {
     const { registry } = await store(); await registry.create(input());
     await registry.recordOutput('job-one', { startCursor: 'start', endCursor: 'end', retainedBytes: 3, unreadBytes: 2 });

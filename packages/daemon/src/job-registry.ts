@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
-import type { DetachedJob, DetachedJobKind, DetachedJobOwnership, DetachedJobProvenance, DetachedJobState, TaskRef } from '@vsagent/protocol';
+import type { DetachedJob, DetachedJobCompletion, DetachedJobKind, DetachedJobOwnership, DetachedJobProvenance, DetachedJobState, TaskRef } from '@vsagent/protocol';
 
 const STORE_VERSION = 1;
 const MAX_RECORD_BYTES = 1_048_576;
@@ -20,9 +20,10 @@ const commandSchema = z.object({ executable: text(4_096), args: z.array(z.string
 const processSchema = z.object({ pid: z.number().int().positive(), procStart: text(512), verifiedAt: text(128) });
 const outputSchema = z.object({ startCursor: text(512), endCursor: text(512), retainedBytes: z.number().int().nonnegative(), truncatedBeforeCursor: text(512).optional(), unreadBytes: z.number().int().nonnegative(), unreadLines: z.number().int().nonnegative().optional(), lastOutputAt: text(128).optional() });
 const samplingSchema = z.object({ mode: z.enum(['off', 'manual', 'periodic']), intervalMs: z.number().int().positive().optional(), targetSessionId: text(512).optional(), sampledCursor: text(512), lastSampledAt: text(128).optional(), lastSampleResult: z.enum(['ok', 'target-unavailable', 'truncated', 'error']).optional() });
+const completionSchema = z.object({ state: z.enum(['pending', 'delivered', 'failed']), reason: z.string().max(4_096).optional(), deliveredAt: text(128).refine(validTime).optional() });
 const stateSchema = z.enum(['starting', 'running', 'stopping', 'exited', 'failed', 'stopped', 'lost', 'unknown']);
 const publicJobSchema = z.object({
-  jobId: jobIdSchema, kind: z.enum(['shell', 'watcher', 'adopted-process']), ownership: z.enum(['managed', 'observed']), label: text(512), command: commandSchema.optional(), cwd: text(4_096).optional(), createdAt: text(128), updatedAt: text(128), startedAt: text(128).optional(), finishedAt: text(128).optional(), provenance: provenanceSchema, process: processSchema.optional(), state: stateSchema, exit: z.object({ code: z.number().int().optional(), signal: text(128).optional(), reason: z.string().max(4_096).optional() }).optional(), control: z.object({ canStop: z.boolean(), canOpenTerminal: z.boolean() }), output: outputSchema, sampling: samplingSchema, stale: z.object({ since: text(128), reason: z.enum(['daemon-disconnected', 'process-unverified', 'store-error']) }).optional(), revision: z.string().regex(/^\d+$/),
+  jobId: jobIdSchema, kind: z.enum(['shell', 'watcher', 'adopted-process']), ownership: z.enum(['managed', 'observed']), label: text(512), command: commandSchema.optional(), cwd: text(4_096).optional(), createdAt: text(128), updatedAt: text(128), startedAt: text(128).optional(), finishedAt: text(128).optional(), provenance: provenanceSchema, process: processSchema.optional(), state: stateSchema, exit: z.object({ code: z.number().int().optional(), signal: text(128).optional(), reason: z.string().max(4_096).optional() }).optional(), control: z.object({ canStop: z.boolean(), canOpenTerminal: z.boolean() }), output: outputSchema, sampling: samplingSchema, completion: completionSchema.optional(), stale: z.object({ since: text(128), reason: z.enum(['daemon-disconnected', 'process-unverified', 'store-error']) }).optional(), revision: z.string().regex(/^\d+$/),
 });
 const adoptionSchema = z.object({ adoptedAt: text(128), suppliedPid: z.number().int().positive(), verifiedProcStart: text(512), userConfirmed: z.boolean() });
 const storedJobSchema = z.object({ version: z.number().int(), job: publicJobSchema, creation: z.object({ daemonBuild: text(512), schemaVersion: z.number().int().positive(), adoption: adoptionSchema.optional() }) });
@@ -64,6 +65,7 @@ export interface CreateJobInput {
   provenance: DetachedJobProvenance;
   process?: DetachedJob['process'];
   state?: DetachedJobState;
+  deliverOnExit?: boolean;
   adoption?: { adoptedAt: string; suppliedPid: number; verifiedProcStart: string; userConfirmed: boolean };
 }
 export interface LifecycleUpdate { state: DetachedJobState; process?: DetachedJob['process']; exit?: DetachedJob['exit']; stale?: DetachedJob['stale']; }
@@ -77,6 +79,7 @@ export interface SamplingUpdate {
   /** Conditional metadata completion guard; never persisted. */
   expectedTargetSessionId?: string;
 }
+export interface CompletionUpdate extends DetachedJobCompletion {}
 
 /** Return a safe path for a job record. IDs are deliberately not arbitrary paths. */
 export function jobRegistryDirectory(vsagentDir: string): string { return join(vsagentDir, 'jobs'); }
@@ -232,8 +235,10 @@ export class JobRegistry {
       if (this.jobs.size >= MAX_RETAINED_JOBS) throw new JobRegistryError('Detached job retention limit reached.', 'JobRegistryLimitExceeded');
       const jobId = captured.jobId ?? this.newId(); if (!jobIdSchema.safeParse(jobId).success || this.reservedIds.has(jobId)) throw new JobRegistryError('Invalid or duplicate detached job id.', 'JobRegistryInvalid');
       await this.validateProvenance(captured.provenance);
+      if (captured.deliverOnExit !== undefined && typeof captured.deliverOnExit !== 'boolean') throw new JobRegistryError('Invalid detached job completion opt-in.', 'JobRegistryInvalid');
+      if (captured.deliverOnExit === true && (captured.ownership !== 'managed' || captured.kind === 'adopted-process' || !captured.provenance.sessionId)) throw new JobRegistryError('On-exit completion requires a managed job with an originating session.', 'JobRegistryProvenanceInvalid');
       const at = this.now().toISOString(); const state = captured.state ?? 'starting'; const revision = String(await this.reserveRevision());
-      const job = publicJobSchema.parse({ jobId, kind: captured.kind, ownership: captured.ownership, label: captured.label, command: captured.command, cwd: captured.cwd, createdAt: at, updatedAt: at, startedAt: state === 'running' ? at : undefined, finishedAt: terminal(state) ? at : undefined, provenance: captured.provenance, process: captured.process, state, control: { canStop: false, canOpenTerminal: false }, output: { startCursor: 'g0:0', endCursor: 'g0:0', retainedBytes: 0, unreadBytes: 0 }, sampling: { mode: 'off', sampledCursor: 'g0:0' }, revision });
+      const job = publicJobSchema.parse({ jobId, kind: captured.kind, ownership: captured.ownership, label: captured.label, command: captured.command, cwd: captured.cwd, createdAt: at, updatedAt: at, startedAt: state === 'running' ? at : undefined, finishedAt: terminal(state) ? at : undefined, provenance: captured.provenance, process: captured.process, state, control: { canStop: false, canOpenTerminal: false }, output: { startCursor: 'g0:0', endCursor: 'g0:0', retainedBytes: 0, unreadBytes: 0 }, sampling: { mode: 'off', sampledCursor: 'g0:0' }, ...(captured.deliverOnExit ? { completion: { state: 'pending' } } : {}), revision });
       const stored = storedJobSchema.parse({ version: STORE_VERSION, job, creation: { daemonBuild: this.daemonBuild, schemaVersion: STORE_VERSION, adoption: captured.adoption } });
       const auditPending = await this.commit(stored); this.jobs.set(jobId, stored); this.reservedIds.add(jobId); if (auditPending) this.note(`Job ${jobId} metadata committed; audit commit is pending recovery.`); return publicJob(stored);
     });
@@ -300,6 +305,25 @@ export class JobRegistry {
       if (parsed.data.mode === 'manual' || parsed.data.mode === 'off') delete sampling.intervalMs;
       const at = this.now().toISOString();
       const job = publicJobSchema.parse({ ...previous.job, sampling, updatedAt: at, revision: String(await this.reserveRevision()) });
+      const stored = storedJobSchema.parse({ ...previous, job }); const auditPending = await this.commit(stored); this.jobs.set(jobId, stored);
+      if (auditPending) this.note(`Job ${jobId} metadata committed; audit commit is pending recovery.`);
+      return publicJob(stored, this.recovered.has(jobId), this.outputOverlays.get(jobId));
+    });
+  }
+
+  /** Updates the informational completion projection for an existing opt-in only. */
+  async recordCompletion(jobId: string, update: CompletionUpdate): Promise<DetachedJob> {
+    const captured = clone(update); return this.mutate(async () => {
+      this.assertWritable();
+      const previous = this.activeJob(jobId);
+      const parsed = completionSchema.safeParse(captured);
+      if (!parsed.success) throw new JobRegistryError('Invalid detached job completion update.', 'JobRegistryInvalid');
+      if (previous.job.completion === undefined || previous.job.ownership !== 'managed' || previous.job.kind === 'adopted-process' || !previous.job.provenance.sessionId)
+        throw new JobRegistryError('On-exit completion was not enabled for this detached job.', 'JobRegistryInvalid');
+      const completion = parsed.data;
+      if (sameCompletion(previous.job.completion, completion)) return publicJob(previous, this.recovered.has(jobId), this.outputOverlays.get(jobId));
+      const at = this.now().toISOString();
+      const job = publicJobSchema.parse({ ...previous.job, completion, updatedAt: at, revision: String(await this.reserveRevision()) });
       const stored = storedJobSchema.parse({ ...previous, job }); const auditPending = await this.commit(stored); this.jobs.set(jobId, stored);
       if (auditPending) this.note(`Job ${jobId} metadata committed; audit commit is pending recovery.`);
       return publicJob(stored, this.recovered.has(jobId), this.outputOverlays.get(jobId));
@@ -519,6 +543,7 @@ export class JobRegistry {
 function terminal(state: DetachedJobState): boolean { return state === 'exited' || state === 'failed' || state === 'stopped' || state === 'lost'; }
 function validJobId(value: unknown): asserts value is string { if (!jobIdSchema.safeParse(value).success) throw new JobRegistryError('Invalid detached job id.', 'JobRegistryInvalid'); }
 function validTime(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && value.length <= 128 && Number.isFinite(Date.parse(value)); }
+function sameCompletion(a: DetachedJobCompletion, b: DetachedJobCompletion): boolean { return a.state === b.state && a.reason === b.reason && a.deliveredAt === b.deliveredAt; }
 function retirementBinding(stored: StoredJob): string { return createHash('sha256').update(JSON.stringify(encode(stored)), 'utf8').digest('hex'); }
 function sameIntent(a: RetirementIntent, b: RetirementIntent): boolean { return a.jobId === b?.jobId && a.revision === b.revision && a.binding === b.binding && a.quarantineName === b.quarantineName && a.createdAt === b.createdAt; }
 /** The begin token remains usable after complete durably attaches its removal revision. */

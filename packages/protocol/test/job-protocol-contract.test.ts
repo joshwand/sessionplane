@@ -31,6 +31,9 @@ describe('detached job protocol contract', () => {
     } satisfies DetachedJob;
 
     expect('env' in job).toBe(false);
+    expect(job.completion).toBeUndefined();
+    const optedIn: DetachedJob = { ...job, completion: { state: 'pending' } };
+    expect(optedIn.completion).toEqual({ state: 'pending' });
     expect(RpcErrorCodes.TaskIdentityMismatch).toBe(-32013);
     expect([
       RpcErrorCodes.JobNotFound,

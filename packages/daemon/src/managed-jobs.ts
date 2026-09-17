@@ -28,6 +28,7 @@ export interface ManagedJobSpawn {
   cwd: string;
   env?: Record<string, string>;
   provenance: DetachedJobProvenance;
+  deliverOnExit?: boolean;
 }
 export interface ManagedJobHooks {
   /** Must prove task provenance belongs to the supplied root session. */
@@ -111,7 +112,7 @@ export class ManagedJobs {
     try {
       if (this.hooks.resources === undefined) throw new ManagedJobError('Output resource admission is unavailable.', 'Unavailable');
       capture = await this.hooks.resources.reserveCapture({ kind: 'managed', logs: true, ...(safe.jobId === undefined ? {} : { jobId: safe.jobId }) });
-      const created = await this.registry.create({ jobId: capture.jobId, kind: safe.kind, ownership: 'managed', label: safe.label, command: safe.command, cwd: safe.cwd, provenance: safe.provenance, state: 'starting' });
+      const created = await this.registry.create({ jobId: capture.jobId, kind: safe.kind, ownership: 'managed', label: safe.label, command: safe.command, cwd: safe.cwd, provenance: safe.provenance, ...(safe.deliverOnExit ? { deliverOnExit: true } : {}), state: 'starting' });
       this.pendingCreates--; ownsReservation = false;
       this.supervisorOwnedOutput.add(created.jobId); // reserve before launch; daemon output store must never open this disk.
       capture.markEffectBoundary(); const transition = this.launchOne(created, safe, capture); this.launch.set(created.jobId, transition);
@@ -253,7 +254,7 @@ export class ManagedJobs {
   private now() { return (this.hooks.now ?? (() => new Date()))().toISOString(); }
   private assertOpen() { if (this.disposed) throw new ManagedJobError('Managed jobs are disposed.', 'Unavailable'); }
   private async validateSpawn(input: ManagedJobSpawn): Promise<ValidSpawn> {
-    if (!input || (input.kind !== 'shell' && input.kind !== 'watcher') || !input.command || typeof input.cwd !== 'string' || !input.cwd || input.cwd.length > 4096 || !validProvenance(input.provenance)) throw new ManagedJobError('Invalid managed job spawn.', 'Invalid');
+    if (!input || (input.kind !== 'shell' && input.kind !== 'watcher') || !input.command || typeof input.cwd !== 'string' || !input.cwd || input.cwd.length > 4096 || !validProvenance(input.provenance) || (input.deliverOnExit !== undefined && typeof input.deliverOnExit !== 'boolean') || (input.deliverOnExit === true && !input.provenance.sessionId)) throw new ManagedJobError('Invalid managed job spawn.', 'Invalid');
     const executable = input.command.executable; const args = input.command.args ?? [];
     if (typeof executable !== 'string' || !executable || executable.length > 4096 || executable.includes('\0') || !Array.isArray(args) || args.length > 256 || args.some((arg) => typeof arg !== 'string' || arg.length > 8192 || arg.includes('\0')) || (input.command.shell !== undefined && typeof input.command.shell !== 'boolean')) throw new ManagedJobError('Invalid managed job command.', 'Invalid');
     const cwd = resolve(input.cwd); if (input.cwd.includes('\0') || cwd !== input.cwd || !(await directory(cwd))) throw new ManagedJobError('Managed job cwd must be an existing absolute directory.', 'Invalid');
@@ -267,10 +268,10 @@ export class ManagedJobs {
     const launchExecutable = shell ? '/bin/sh' : resolvedExecutable; const launchArgs = shell ? ['-lc', command.display] : [...args];
     const persisted = shell ? { executable: launchExecutable, args: [...launchArgs], display: display(launchExecutable, launchArgs) } : command;
     if (persisted.display.length > 16_384) throw new ManagedJobError('Managed job command display is too long.', 'Invalid');
-    return { ...(input.jobId === undefined ? {} : { jobId: input.jobId }), kind: input.kind, label, cwd, executable, args: [...args], launchExecutable, launchArgs, env: { ...env }, provenance: structuredClone(input.provenance), command: persisted };
+    return { ...(input.jobId === undefined ? {} : { jobId: input.jobId }), kind: input.kind, label, cwd, executable, args: [...args], launchExecutable, launchArgs, env: { ...env }, provenance: structuredClone(input.provenance), ...(input.deliverOnExit ? { deliverOnExit: true } : {}), command: persisted };
   }
 }
-type ValidSpawn = { jobId?: string; kind: Extract<DetachedJobKind, 'shell' | 'watcher'>; label: string; cwd: string; executable: string; args: string[]; launchExecutable: string; launchArgs: string[]; env: Record<string, string>; provenance: DetachedJobProvenance; command: NonNullable<CreateJobInput['command']> };
+type ValidSpawn = { jobId?: string; kind: Extract<DetachedJobKind, 'shell' | 'watcher'>; label: string; cwd: string; executable: string; args: string[]; launchExecutable: string; launchArgs: string[]; env: Record<string, string>; provenance: DetachedJobProvenance; deliverOnExit?: boolean; command: NonNullable<CreateJobInput['command']> };
 function terminal(state: DetachedJob['state']) { return state === 'exited' || state === 'failed' || state === 'stopped' || state === 'lost'; }
 function potentiallyLive(state: DetachedJob['state']) { return !terminal(state); }
 function sameIdentity(a: ProcessIdentity | undefined, b: ProcessIdentity | undefined) { return a?.pid === b?.pid && a?.procStart === b?.procStart; }
