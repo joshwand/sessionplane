@@ -1079,6 +1079,7 @@ export function App(): JSX.Element {
           }}
         />
         <ComposerWorkSummary
+          key={session?.sessionId ?? 'no-session'}
           permissionCount={permissions.length}
           state={workProjection.current.state()}
           {...(session?.tasks === undefined ? {} : { sessionTasks: session.tasks })}

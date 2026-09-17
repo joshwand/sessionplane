@@ -142,6 +142,11 @@ describe('ComposerWorkSummary', () => {
 
     dispatch({ type: 'snapshot', session: { ...session, sessionId: 's2', tasks: [sessionTask('settled', 'ok')] }, items: [] });
     expect(queryByRole('status', { name: 'Work summary' })).toBeNull();
+    dispatch({ type: 'snapshot', session, items: [] });
+    const returnedSummary = getByRole('button', { name: /^Agents/ });
+    expect(returnedSummary.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(returnedSummary);
+    expect(returnedSummary.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('uses the existing read-only sidecar reader for a Claude fallback subagent', () => {
