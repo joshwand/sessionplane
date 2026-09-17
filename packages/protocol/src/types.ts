@@ -390,6 +390,13 @@ export interface DetachedJobSampling {
   lastSampleResult?: 'ok' | 'target-unavailable' | 'truncated' | 'error';
 }
 
+/** Creation-time request to send one terminal result to the originating session. */
+export interface DetachedJobCompletion {
+  state: 'pending' | 'delivered' | 'failed';
+  reason?: string;
+  deliveredAt?: string;
+}
+
 /** Public durable projection of a process job. It intentionally has no env field. */
 export interface DetachedJob {
   jobId: string;
@@ -410,6 +417,8 @@ export interface DetachedJob {
   control: { canStop: boolean; canOpenTerminal: boolean };
   output: DetachedJobOutput;
   sampling: DetachedJobSampling;
+  /** Present only when creation requested one on-exit completion delivery. */
+  completion?: DetachedJobCompletion;
   stale?: { since: string; reason: 'daemon-disconnected' | 'process-unverified' | 'store-error' };
 }
 

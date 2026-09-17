@@ -39,6 +39,18 @@ describe('managed job orchestration', () => {
     expect(registry.list().jobs).toEqual([]); expect(manager.supervisorOwnedOutput.size).toBe(0); expect(launch).not.toHaveBeenCalled();
     manager.dispose();
   });
+  it('validates completion opt-in provenance before creating metadata, reserving output, or launching', async () => {
+    const { executable, registry, manager, launch } = await fixture();
+    await expect(manager.spawn({ ...spawn(executable), deliverOnExit: true })).rejects.toMatchObject({ code: 'Invalid' });
+    expect(registry.list().jobs).toEqual([]); expect(manager.supervisorOwnedOutput.size).toBe(0); expect(launch).not.toHaveBeenCalled();
+    await manager.dispose();
+  });
+  it('persists completion delivery only when requested at managed-job creation', async () => {
+    const { executable, manager } = await fixture();
+    expect((await manager.spawn({ ...spawn(executable), provenance: { createdBy: 'user', sessionId: 'origin' } })).completion).toBeUndefined();
+    expect((await manager.spawn({ ...spawn(executable), jobId: 'opted-in', provenance: { createdBy: 'user', sessionId: 'origin' }, deliverOnExit: true })).completion).toEqual({ state: 'pending' });
+    await manager.dispose();
+  });
   it('durably reserves before launch, retains an ambiguous launch, and releases a pre-effect create failure', async () => {
     const { home, executable, registry, manager } = await fixture();
     const budget = new JobOutputBudget(home); const resources = new ResourceService(home, { ledger: budget, inventory: async () => ({ complete: true, ledgerPresent: true, owners: [] }), maintain: async () => ({ durableCapBytes: 0, retainedBytes: 0 }) }); await resources.initialize();
