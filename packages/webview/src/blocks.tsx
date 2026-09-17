@@ -166,6 +166,9 @@ export function ChatItemView({
         </details>
       );
     case 'system':
+      if (item.subtype === 'contextCompaction') {
+        return <div className="item compaction">— context compacted —</div>;
+      }
       // A truncated sidecar read says so in-band, as the first item of the
       // transcript. Folded away under a "transcript-truncated" summary it
       // would be a footnote; what it says is that the conversation above this

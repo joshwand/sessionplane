@@ -77,6 +77,7 @@ type ViewMessage =
   | { type: 'openSession'; sessionId: string }
   | { type: 'ready' }
   | { type: 'send'; text: string; attachments?: Attachment[] }
+  | { type: 'sessionCommand'; command: 'compact'; text: string }
   | { type: 'interrupt' }
   | { type: 'interruptAndSend'; text: string; attachments?: Attachment[] }
   | {
@@ -620,8 +621,16 @@ export class ChatPanels {
       void panel.webview.postMessage({ type: 'error', message: 'This control applies to Claude sessions only.' });
       return;
     }
-    if (this.codexSessions.has(sessionId) && message.type === 'send' && /^\s*\/[a-z][\w-]*(?:\s|$)/i.test(message.text)) {
-      void panel.webview.postMessage({ type: 'sendFailed', message: 'Codex slash commands are unavailable here. Use the Codex CLI for commands.' });
+    if (this.codexSessions.has(sessionId) && message.type === 'send' && message.text.trimStart().startsWith('/')) {
+      void panel.webview.postMessage({ type: 'sendFailed', message: 'This Codex slash command is unavailable here. Only /compact is supported.' });
+      return;
+    }
+    if (message.type === 'sessionCommand' && (!this.codexSessions.has(sessionId) || message.command !== 'compact' || message.text.trim() !== '/compact')) {
+      void panel.webview.postMessage({
+        type: 'commandFailed',
+        text: message.text,
+        message: 'Only an exact /compact command is available for attached Codex sessions.',
+      });
       return;
     }
     switch (message.type) {
@@ -654,6 +663,9 @@ export class ChatPanels {
       }
       case 'send':
         await this.send(sessionId, panel, message.text, message.attachments);
+        break;
+      case 'sessionCommand':
+        await this.runSessionCommand(sessionId, panel, message.command, message.text);
         break;
       case 'interrupt':
         await this.client
@@ -816,8 +828,9 @@ export class ChatPanels {
       };
       if (snapshot.earlier !== undefined) snapshotMessage.earlier = snapshot.earlier;
       void panel.webview.postMessage(snapshotMessage);
-      const commands = snapshot.session.provider === 'codex' ? [] : await this.client.call('commands.list', {
+      const commands = await this.client.call('commands.list', {
         projectPath: snapshot.session.project.rootPath,
+        ...(snapshot.session.provider === undefined ? {} : { provider: snapshot.session.provider }),
       });
       void panel.webview.postMessage({ type: 'commands', commands });
       // Best-effort: the model picker degrades to the current model without it.
@@ -1132,7 +1145,26 @@ export class ChatPanels {
     }
   }
 
-  /** Replace the active turn without letting a webview message race its stop. */
+  /** Invoke a native command without resuming or sending an ordinary turn. */
+  private async runSessionCommand(
+    sessionId: string,
+    panel: vscode.WebviewPanel,
+    command: 'compact',
+    text: string,
+  ): Promise<void> {
+    try {
+      await this.client.call('sessions.command', { sessionId, command });
+      void panel.webview.postMessage({ type: 'commandAccepted' });
+    } catch (error) {
+      this.log(`session command failed for ${sessionId}/${command}: ${String(error)}`);
+      void panel.webview.postMessage({
+        type: 'commandFailed',
+        text,
+        message: `Could not run /${command}: ${errorMessage(error)}`,
+      });
+    }
+  }
+
   private async interruptAndSend(
     sessionId: string,
     panel: vscode.WebviewPanel,
