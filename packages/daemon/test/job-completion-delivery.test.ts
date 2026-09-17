@@ -88,4 +88,12 @@ describe('creation-time completion delivery', () => {
     const g = fixture(); g.coordinator.dispose(); g.coordinator.request(); await g.coordinator.drain();
     expect(g.ports.deliver).not.toHaveBeenCalled();
   });
+
+  it('preserves an event between an empty pass and its cleanup microtask', async () => {
+    const f = fixture(['running']);
+    f.coordinator.request();
+    await Promise.resolve().then(() => { f.jobs[0]!.state = 'exited'; f.coordinator.request(); });
+    await f.coordinator.drain();
+    expect(f.ports.deliver).toHaveBeenCalledTimes(1);
+  });
 });
