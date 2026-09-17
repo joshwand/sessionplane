@@ -204,4 +204,26 @@ live('real Codex through the production daemon', () => {
     }
   }, 420_000);
 
+  it('compacts a disposable thread through the native lifecycle', async () => {
+    const { session } = await call<{ session: Session }>('sessions.create', {
+      cwd, provider: 'codex', permissionMode: 'plan',
+      ...(process.env['VSAGENT_CODEX_MODEL'] ? { model: process.env['VSAGENT_CODEX_MODEL'] } : {}),
+    });
+    const sessionId = session.sessionId;
+    targetSessionId = sessionId;
+    await call('sessions.subscribe', { sessionId });
+    await call('sessions.send', { sessionId, text: 'Reply exactly CODEX-LIVE-COMPACT-SEED. Do not run tools.' });
+    await until(() => notifications.some((n) => n.method === 'session.updated' && n.params.session?.sessionId === sessionId && n.params.session.status === 'idle'), 'compact seed turn did not settle');
+
+    notifications.length = 0;
+    await expect(call('sessions.command', { sessionId, command: 'compact' })).resolves.toEqual({ ok: true });
+    await until(() => notifications.some((n) => n.method === 'session.updated' && n.params.session?.sessionId === sessionId && n.params.session.status === 'running'), 'compact did not enter the native turn lifecycle');
+    await until(() => notifications.some((n) => n.method === 'session.updated' && n.params.session?.sessionId === sessionId && n.params.session.status === 'idle'), 'compact did not settle');
+    await until(() => notifications.some((n) => n.method === 'chat.append' && n.params.item?.subtype === 'contextCompaction'), 'compact did not publish its authoritative boundary');
+    const snapshot = await call<{ items: ChatItem[]; session: Session }>('sessions.subscribe', { sessionId });
+    expect(snapshot.items.some((item) => item.kind === 'system' && item.subtype === 'contextCompaction')).toBe(true);
+    expect(snapshot.items.some((item) => item.kind === 'user' && item.text.includes('/compact'))).toBe(false);
+    expect(snapshot.session.contextUsage?.total?.inputTokens).toBeGreaterThan(0);
+  }, 180_000);
+
 });
