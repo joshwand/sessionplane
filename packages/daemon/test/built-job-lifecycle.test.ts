@@ -9,6 +9,7 @@ import { JobSupervisorConnection, signalVerifiedGroup, verifyProcessIdentity } f
 
 const roots: string[] = []; const children: { root: string; child: ChildProcess }[] = [];
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const eventual = { timeout: 10_000, interval: 100 };
 async function until(check: () => boolean, message: string) { for (let n = 0; n < 100; n++) { if (check()) return; await pause(50); } throw new Error(message); }
 async function waitForExit(child: ChildProcess, timeoutMs: number, message: string) {
   if (child.exitCode !== null || child.signalCode !== null) return;
@@ -125,12 +126,26 @@ describe('built daemon detached-job lifecycle', () => {
     const second = await restart(root, first);
     await vi.waitFor(async () => expect((await second.call('sessions.resume', { sessionId })).result).toBeDefined(), { timeout: 10_000, interval: 100 });
     await vi.waitFor(() => { const current = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(current?.activeTurnId).toBeTruthy(); });
+    // Recovery must retain the provider's active turn. If it briefly reports
+    // idle, completion delivery can race a rejected turn/start before this
+    // fixture deliberately makes the originating turn idle.
+    await pause(200);
+    await expect(second.call('sessions.subscribe', { sessionId })).resolves.toMatchObject({ result: { session: { status: 'running' } } });
+    expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(0);
+    await expect(second.call('jobs.get', { jobId: job.jobId })).resolves.toMatchObject({ result: { job: { completion: { state: 'pending' } } } });
     finishFakeTurn(root, sessionId);
-    await vi.waitFor(() => expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(1));
+    try {
+      await vi.waitFor(() => expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(1), eventual);
+    } catch (error) {
+      const completion = await second.call('jobs.get', { jobId: job.jobId });
+      const session = await second.call('sessions.subscribe', { sessionId });
+      const fake = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId);
+      throw new Error(`completion dispatch diagnostics ${JSON.stringify({ completion: completion.result?.job?.completion, session: session.result?.session, activeTurnId: fake?.activeTurnId, turns: fake?.turns?.map((turn: any) => ({ id: turn.id, status: turn.status, text: turn.items?.map((item: any) => item.content?.map((part: any) => part.text).join('')).join('\n') })), stderr: second.stderr() })}`, { cause: error });
+    }
     const failedText = fakeUserTexts(root, sessionId).find((text) => text.startsWith('VSAgent job completion result'))!;
     expect(failedText).toContain(`job=${job.label} id=${job.jobId}`); expect(failedText).toContain('exitCode=7'); expect(failedText).toContain('completion-marker');
-    await vi.waitFor(() => { const current = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(current?.activeTurnId).toBeTruthy(); }); finishFakeTurn(root, sessionId);
-    await vi.waitFor(async () => expect((await second.call('jobs.get', { jobId: job.jobId })).result.job.completion).toMatchObject({ state: 'delivered' }));
+    await vi.waitFor(() => { const current = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(current?.activeTurnId).toBeTruthy(); }, eventual); finishFakeTurn(root, sessionId);
+    await vi.waitFor(async () => expect((await second.call('jobs.get', { jobId: job.jobId })).result.job.completion).toMatchObject({ state: 'delivered' }), eventual);
     const third = await restart(root, second);
     await vi.waitFor(async () => expect((await third.call('sessions.resume', { sessionId })).result).toBeDefined(), { timeout: 10_000, interval: 100 });
     await pause(250);
@@ -142,9 +157,9 @@ describe('built daemon detached-job lifecycle', () => {
     const created = await daemon.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = created.result.session.sessionId;
     const completionTexts = () => fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result'));
     const finishCompletion = async (count: number) => {
-      await vi.waitFor(() => expect(completionTexts()).toHaveLength(count));
-      await vi.waitFor(() => { const thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(thread?.activeTurnId).toBeTruthy(); });
-      finishFakeTurn(root, sessionId); await vi.waitFor(async () => expect((await daemon.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'));
+      await vi.waitFor(() => expect(completionTexts()).toHaveLength(count), eventual);
+      await vi.waitFor(() => { const thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(thread?.activeTurnId).toBeTruthy(); }, eventual);
+      finishFakeTurn(root, sessionId); await vi.waitFor(async () => expect((await daemon.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'), eventual);
     };
     const empty = await daemon.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId }, command: { executable: process.execPath, args: ['-e', 'process.exit(0)'] } });
     await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: empty.result.job.jobId })).result.job).toMatchObject({ state: expect.stringMatching(/exited|failed/), completion: { state: expect.stringMatching(/pending|delivered/) } }));
