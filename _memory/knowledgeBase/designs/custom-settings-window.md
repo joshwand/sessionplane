@@ -1,477 +1,216 @@
 # Custom settings window
 
-Proposed scope under TASK-67, Pending Review. The custom window is not implemented.
-Provider settings, environment-secret commands and the per-session SettingsPanel
-are separate existing surfaces.
+Proposed design under TASK-67. Scope is limited to provider setup and environment
+variables. The custom window is not implemented; existing native settings, secret
+commands, and the per-session SettingsPanel remain separate surfaces.
 
-## Problem and outcome
+## Outcome and scope
 
-Provider profiles currently require editing nested JSON. Environment secrets require
-inventing a reference, entering it in a misleading Settings field named Value, then
-finding a separate command to store the actual secret. Both expose storage mechanics
-as setup work.
+A user can choose a provider, paste an API key, select a model, and save. Adding an
+environment secret requires only a variable name and its value. Common setup does
+not require JSON or manually named secret references.
 
-A user should be able to choose a provider, paste an API key, pick a model, and save.
-Adding a secret environment variable should require only its name and secret value.
-Neither flow should require JSON or knowledge of secret references.
+One **vsagent Settings** editor tab contains **Providers** and **Environment**.
+Open it through **vsagent: Open Settings** or a gear action in the sessions sidebar.
+Reopening focuses the existing tab in that window. Native settings descriptions link
+here for profile and secret setup.
 
-## Proposed first release
-
-One **vsagent Settings** editor tab, with three sections:
-
-| Section | Contents |
-| --- | --- |
-| Providers | Built-in presets, custom profiles, credentials, models, profile environment |
-| Environment | Variables shared by sessions, with plain or secret values |
-| Session defaults | Agent-specific provider/model defaults, fallback ordering, permission default |
-
-Open through **vsagent: Open Settings**, a gear action in the sessions sidebar, and
-**Manage providers…** in the new-session provider picker. Reopening focuses the
-existing settings tab in that VS Code window. Picker entry opens Providers directly.
-The native settings descriptions point users here for profile and secret setup.
-
-Use VS Code theme colors, keyboard navigation, visible labels, inline validation,
-and a layout that works in a narrow editor group. No separate OS window.
+Use ordinary forms and a reusable environment table, with VS Code theme colors,
+keyboard access, visible labels, and inline errors. Reuse existing configuration,
+profile resolvers, and SecretStorage. No new settings database or generic form engine.
 
 ## Providers
 
-Show built-in and custom profiles in a list with name, supported agents, and
-credential state. Select a row to edit its form. Include **Add provider**.
+List built-in and custom profiles with supported agents and credential status.
+Selecting a profile opens its form; **Add provider** offers a preset or Custom.
 
-The normal setup flow:
+Common fields are display name, supported agents, endpoint, primary model, and
+subagent model. Prefill preset values. Custom providers also specify the credential
+environment variable. Generate a unique, stable profile ID on creation; changing the
+display name does not change it. The subagent selector initially uses the primary
+model but saves an explicit model ID, as the current resolver requires.
 
-1. Choose a built-in preset or Custom.
-2. Enter an API key directly in a masked field if needed.
-3. Choose a default model from the known catalog, or enter a model ID.
-4. Save. An optional **Use as default for…** choice sets the default for a supported
-   agent; saving a profile alone does not change session defaults.
+Offer known catalog models and manual model IDs. A manually entered ID gets a catalog
+entry with the same canonical ID unless an existing entry is available. Do not infer
+cross-provider equivalence. Per-agent endpoint overrides, canonical model mappings,
+and other uncommon fields remain accessible through **Advanced: Edit JSON**.
+Preserve those fields when saving the form.
 
-For built-ins, prefill endpoint and agent support. Put less common fields under
-**Advanced**. Allow only overrides the existing profile model supports; do not
-present an editable field that the resolver would ignore.
+The API key field accepts a value directly, masked by default. Existing credentials
+show **Key saved**, **Using environment variable NAME**, or **Key not configured**,
+with **Replace** and **Remove** actions. Only claim environment availability that the
+host can verify. Never load a stored key into the form. Leaving the key unchanged
+preserves it. Label keys **Shared across workspaces using this profile** because
+existing storage is keyed by profile ID.
 
-Custom profiles have display name, supported agents, base URL, credential environment
-variable, primary model, and a subagent model defaulting to **Same as primary**. Generate a stable profile ID
-from the name on creation, validate uniqueness, and keep it stable when the display
-name changes. Advanced shows per-agent endpoint overrides, the Claude credential
-variable choice, and a model catalog table (provider model ID, canonical model ID,
-optional display name). Explain canonical IDs beside the table as the mapping used
-to match models across providers. No raw JSON is required for any supported field.
+**Save profile** validates and saves configuration. If a key was entered, store it
+as a separate step after the configuration succeeds. Report both outcomes: a failed
+key write leaves the profile saved with a visible retry action, not a misleading
+all-or-nothing success. Existing-profile key replacement/removal can save immediately.
+No rollback framework or automatic connection test is needed.
 
-Provide the same environment editor described below within each profile.
+A separate **Use as default for Claude/Codex** action changes the existing primary
+profile setting after the profile exists. It is not part of saving a profile.
 
-Credential state is explicit: **Key saved**, **Using environment variable NAME**, or
-**Key not configured**. Environment availability is only claimed for a context the
-extension can verify; do not claim to know an unseen daemon environment. Configuration
-validation is not a successful authentication check.
+Built-ins offer **Reset overrides**; custom profiles offer **Delete**. These remove
+only the selected scope's configuration. If that reveals an inherited definition,
+say so. If defaults or fallbacks reference a profile that would disappear, explain
+what must be changed and link to native Settings before allowing deletion. Do not
+silently delete the shared key or stop running sessions.
 
-For an existing key, show status plus **Replace** and **Remove**, without loading the
-saved value into the form. A newly typed value can be revealed while editing. Leaving
-the replacement field untouched preserves the existing key. Explain that removing a
-stored key can expose an existing environment fallback.
-
-Built-in profiles offer **Reset overrides**. Custom profiles offer **Delete**.
-Deletion must identify configured defaults/fallbacks that reference the profile and
-require those references to be resolved before saving. It does not stop live sessions.
-Explain that sessions bound to a removed profile may require reconfiguration when
-restarted. Removing a profile override does not silently erase a shared credential.
+Each profile includes the same environment editor as the general Environment section.
 
 ## Environment
 
-Use one table for plain and secret variables:
+| Variable | Value | Actions |
+| --- | --- | --- |
+| REGION | us-east-1 | Edit / Remove |
+| GITHUB_TOKEN | Secret saved | Replace / Remove |
 
-| Variable | Value | Type | Actions |
-| --- | --- | --- | --- |
-| REGION | us-east-1 | Plain | Edit / Remove |
-| GITHUB_TOKEN | Secret saved | Secret | Replace / Remove |
+**Add variable** asks for name, value, and a **Secret** toggle. Secret mode masks the
+input. Saving creates the reference automatically. Existing references work without
+migration; missing values show **Secret missing** and **Set value**.
 
-**Add variable** opens a row with variable name, value, and a **Secret** toggle.
-Secret mode uses a masked input. Save stores the secret and creates its reference
-automatically. Reference names never appear in the ordinary flow.
+Each row has its own Save/Cancel operation. Variable names follow existing validation;
+plain empty values are allowed, secret empty values and NUL characters are rejected.
+Secret values retain meaningful whitespace. No duplicate variable names within a layer.
 
-Existing references are recognized without migration. Missing references show
-**Secret missing** with **Set value**. A stored value is never fetched into the
-webview to populate bullets or to reveal it. Typed replacement secrets are transient.
+To save a secret, write it under a fresh reference, then save the configuration mapping.
+If mapping fails, retain the old mapping and report failure; remove the new unused key
+when possible. Replacements also use a fresh reference so legacy shared references
+are not altered unexpectedly. Removing a row unlinks its configuration entries;
+cleanup of old unreferenced keys is deferred.
 
-Duplicate names within a layer are invalid. When both an existing plain entry and
-secret reference name the same variable, show the effective secret and flag the
-shadowed plain entry; do not silently discard it. Converting plain to secret moves
-the entered value to secret storage and removes the literal on successful save.
-Converting secret to plain requires typing a new plain value; no saved secret is
-copied into settings automatically.
+A secret reference takes precedence over a plain entry with the same name. Show that
+case with a short explanation. An explicit save of a plain or secret value removes
+the opposite local representation. Changing secret to plain requires entering a new
+value; stored secrets are never copied into plaintext settings.
 
-Removing a row removes its mapping at the selected scope. Updating or removing a
-legacy shared reference must not change another scope/profile unexpectedly: use a
-new reference for a scoped replacement, and retain legacy stored values on unlink.
-New references must distinguish scopes and profiles. Garbage collection of unused
-stored values is outside the first release.
+Explain that changes apply on the next runner start/restart. Running sessions retain
+their environment. Profile variables override general variables, and provider-managed
+values take precedence as they do today. No live launch preview is required.
 
-Label this section **Applies when a session starts or its runner restarts**. Running
-processes keep their environment. Profile environment overrides the general session
-environment; provider-managed endpoint/authentication variables take final precedence.
-Show a contextual explanation when a user entry will be overridden.
+## Scope and edits
 
-## Session defaults and scope
+Default to **User**. Providers also support **Workspace**; general environment also
+supports individual open workspace folders. Profile environment follows its profile's
+scope. Do not introduce new repository scopes or read unopened repositories' settings.
 
-Default scope is **User**. Scope selector also offers **Workspace** and each open
-workspace folder when the current section supports folder settings. The scope target
-remains visible while editing. Do not offer unopened repositories as targets.
+Edit the selected scope's own values. Show inherited entries separately as read-only,
+with their source and **Override here**. Removing an override reveals inheritance;
+it does not suppress the inherited value. Preserve unrelated entries and unknown fields
+when updating a settings object. Do not copy effective merged profiles into settings.
 
-| Setting | Supported edit targets |
-| --- | --- |
-| Provider profiles, primary profile, fallback list | User, Workspace |
-| General environment, default models, permission default | User, Workspace, open Folder |
+Keep edits confined to a profile form or environment row. Save/Cancel is explicit;
+switching away from an edited form within the panel asks to save or discard. No
+special editor-close interception, draft recovery, or persistent secret drafts.
+Clearly mark unsaved edits; closing the tab discards them. This tradeoff permits an
+ordinary webview panel without a custom document lifecycle.
 
-Show inherited values with their origin and offer **Override here**. **Reset override**
-removes only the selected scope's value and previews the inherited result. An empty
-string environment value is a real value, not reset. The first release does not add
-a new mechanism for suppressing an inherited environment variable.
-
-Session defaults include a provider selector for each agent with an explicit
-**Use CLI login** choice; a model selector with a provider-default option; and the
-existing permission modes with their current meanings. Where a profile model
-interacts with an agent default, show the effective launch choice using the existing
-resolver rather than inventing a new precedence rule.
-
-Preserve the existing restriction that workspace/folder permission defaults cannot
-increase permissions above the user-level setting. Explain the effective result
-beside a restricted selection rather than displaying a save that appears ignored.
-
-Fallbacks use a compatible-provider list with Add, Remove, Move up, and Move down
-controls. Reject duplicates and incompatible profiles. Label actual current support
-honestly; configuring this list must not imply completion of TASK-31.4 or TASK-32.
-Verify the launch wiring before deciding whether fallback editing ships enabled.
-
-Secret storage itself is not partitioned by VS Code configuration scope. Existing
-provider API keys are keyed by profile ID and can be shared across windows. First
-release preserves that behavior and labels the credential editor **Shared key for
-this profile**. Separate accounts use separate custom profile IDs. Independently
-scoped provider credentials would be a distinct storage and migration decision.
-
-## Saving and errors
-
-Proposed behavior: explicit **Save** and **Discard** for the current form. Navigation
-or scope changes with edits offer Save / Discard / Keep editing. Closing the editor
-must protect dirty edits with equivalent behavior; implementation must verify a
-supported host mechanism before committing to an ordinary webview panel.
-Save pending, success, and failure states are visible. Save never starts a session.
-
-Validate names, supported profile fields, model entries, and endpoint syntax before
-writing. Use existing validation rules. Missing credentials can remain visible on a
-saved incomplete profile; distinguish that from malformed configuration. Do not
-make network requests or spend model tokens on Save.
-
-Configuration and secret storage are separate writes. Save success means all required
-writes completed. Stage a new secret before referencing it, retain the old usable
-mapping until the configuration write succeeds, and clean up failed new writes when
-possible. Replacement of a shared profile key needs compensating restoration on a
-later failure. On partial failure, show what remains unsaved without echoing secrets.
-
-Watch configuration and credential changes from other windows/native Settings.
-Refresh clean forms; dirty forms show a conflict and require reload or an explicit
-overwrite decision. Preserve unrelated settings and unknown profile fields when
-editing a supported field. Invalid existing JSON/configuration gets a visible error
-and a link to its source, never a silent reset to defaults.
-
-## Compatibility and implementation boundaries
-
-Keep current VS Code configuration keys and SecretStorage as sources of truth. No
-second settings database, automatic migration, or writes to agent-owned config.
-Existing JSON and commands continue working; the custom panel is the preferred UI.
-
-Extension host owns reads, scope resolution, validation, and writes. Webview receives
-display-safe settings and credential status. Secret submissions cross only the
-necessary host message boundary and must not be logged, persisted in webview state,
-included in diagnostics, or retained after save/discard. General session environment
-resolution and launch behavior remain governed by TASK-44.
-
-The implementation must decide and test the host surface needed for dirty-close
-protection. Keep settings messages separate from per-session chat state. Reuse
-existing profile and environment resolvers so displayed and launched values agree.
+Refresh clean forms on relevant external changes. If the edited configuration or
+credential changes while a form is dirty, require reload before saving it. Compare
+the relevant baseline again before writing; do not overwrite unrelated changes.
+A simple per-form baseline is sufficient; no generic revision protocol or merge UI.
+Separate writes report partial success honestly. No cross-window transaction guarantee.
 
 ## Data model
 
-The persisted configuration below describes the existing format. Panel snapshots,
-drafts, and commands are proposed extension/webview contracts, not new daemon RPCs.
-Types are illustrative; implementation should import existing protocol types for
-agents, permission modes, catalog entries, and resolved profiles.
+Keep the existing persisted format. These are the relevant fields, not a new schema
+or a requirement to redefine existing TypeScript types.
 
-### Persisted configuration
+| Data | Existing storage | Meaning |
+| --- | --- | --- |
+| Profile definitions | `vsagent.providerProfiles[profileId]` | Built-in overrides or custom definitions |
+| Plain variables | `vsagent.env` or profile `env` | Variable name to literal value |
+| Secret variables | `vsagent.envSecrets` or profile `envSecrets` | Variable name to secret reference |
+| Provider key | SecretStorage key `profileId` | Trimmed nonempty API key |
+| Environment secret | SecretStorage key `vsagent.environment.` + reference | Exact secret bytes |
+| Primary provider | `vsagent.claude.primaryProfile` / `vsagent.codex.primaryProfile` | Profile ID; empty means CLI login |
 
-Each supported VS Code target stores only its own overrides. Absence means inherit;
-an explicit empty string has the meaning of its setting (CLI login for primary
-profile, provider default for default model, a real empty value for plain env).
+A profile definition contains:
 
 ```ts
-type Agent = 'claude' | 'codex';
-type ProfileId = string;
-type SecretReference = string; // name only, never credential bytes
-type EnvironmentMap = Record<string, string>;
-
-interface ModelCatalogEntry {
-  id: string;          // endpoint-specific model ID
-  canonical: string;   // cross-provider identity used for fallback matching
-  displayName?: string;
-}
-
-// Partial for built-in overrides and inherited custom-profile definitions.
-// The effective custom profile must satisfy all required ProviderProfile fields.
 interface StoredProfileFields {
   displayName?: string;
   baseUrl?: string;
-  harnessBaseUrl?: Partial<Record<Agent, string>>;
-  harnesses?: Agent[];
+  harnesses?: ('claude' | 'codex')[];
   credentialEnvVar?: string;
-  anthropicCredentialVar?: 'ANTHROPIC_API_KEY' | 'ANTHROPIC_AUTH_TOKEN';
-  catalog?: ModelCatalogEntry[];
   primaryModel?: string;
   subagentModel?: string;
-  env?: EnvironmentMap;
-  envSecrets?: Record<string, SecretReference>;
-}
-
-// Actual keys in settings.json, not a new enclosing JSON object.
-interface StoredSettings {
-  'vsagent.providerProfiles'?: Record<ProfileId, StoredProfileFields>;
-  'vsagent.env'?: EnvironmentMap;
-  'vsagent.envSecrets'?: Record<string, SecretReference>;
-  'vsagent.claude.primaryProfile'?: ProfileId | '';
-  'vsagent.codex.primaryProfile'?: ProfileId | '';
-  'vsagent.claude.fallbackProfiles'?: ProfileId[];
-  'vsagent.codex.fallbackProfiles'?: ProfileId[];
-  'vsagent.claude.defaultModel'?: string;
-  'vsagent.codex.defaultModel'?: string;
-  'vsagent.defaultPermissionMode'?: PermissionMode; // existing protocol enum
+  catalog?: { id: string; canonical: string; displayName?: string }[];
+  env?: Record<string, string>;
+  envSecrets?: Record<string, string>;
+  // Advanced fields remain editable through JSON and are preserved by the form.
+  harnessBaseUrl?: Partial<Record<'claude' | 'codex', string>>;
+  anthropicCredentialVar?: 'ANTHROPIC_API_KEY' | 'ANTHROPIC_AUTH_TOKEN';
 }
 ```
 
-The profile ID is the map key; it is not duplicated in the stored definition.
-Built-in identity comes from the preset catalog. Renaming a display name does not
-change identity or credential lookup. The host retains the raw configuration object
-including unknown fields; these types describe editable fields, not permission to
-rewrite the whole object from a typed subset.
+Fields can be absent in stored overrides. A resolved custom profile requires a name,
+endpoint, supported agents, credential variable, nonempty catalog, and both primary
+and subagent model IDs in that catalog. Reuse current validation. Profile IDs are map
+keys; they must not collide with the environment-secret key namespace. Catalog model
+IDs and canonical IDs must each be unique within a profile.
 
-Resolved `ProviderProfile` requires `id`, `displayName`, `baseUrl`, nonempty `harnesses`,
-`credentialEnvVar`, nonempty `catalog`, `primaryModel`, and `subagentModel`.
-Both selected model IDs must exist in the catalog; model IDs and canonical IDs are
-unique within it. The custom form supplies an explicit subagent ID when the user
-chooses Same as primary. That is a saved value, not a new persistent linkage: the
-form must make a later primary-model change's effect on subagent selection explicit.
-For a manually entered model, propose its ID as the canonical ID and expose it for
-editing; do not infer equivalence with differently named models on other providers.
-
-Configuration resolution uses VS Code's object inheritance, followed by the existing
-preset override/catalog merge and profile validation. Arrays are not merged by the
-panel. Saving a field edits its target-layer path, never copies the entire effective
-profile into that scope. Profile removal at a higher scope may expose a lower-scope
-profile; Reset/Delete must preview that result.
-
-### Secret storage and identity
-
-| Kind | Settings value | Existing SecretStorage key | Stored bytes |
-| --- | --- | --- | --- |
-| Provider API key | Profile ID identifies the credential | `profileId` | Trimmed, nonempty API key |
-| Environment secret | `envSecrets[variable] = reference` | `vsagent.environment.` + reference | Exact value, nonempty, no NUL |
-
-New environment references are opaque host-generated UUID-based names. Allocate a
-fresh name for each new mapping or replacement, so two scopes/profiles do not share
-a key accidentally. The settings path supplies scope/owner identity; no separate
-reference registry or embedded filesystem path is necessary. Accept existing human
-reference names without rewriting them on read. Retain an existing reference when
-the mapping is unchanged. Unlinking removes only the selected configuration entry.
-
-Provider credentials remain shared by profile ID under the existing contract.
-Generated custom IDs must avoid both existing profile IDs and the reserved
-`vsagent.environment.` key prefix. Existing IDs that collide with the environment
-secret namespace require a visible diagnostic and an explicit repair path rather
-than automatic credential overwriting.
-
-The host may resolve secret bytes only for a write/compensation or launch operation;
-ordinary panel snapshots expose status only. No hashes of secret values are used
-as browser-visible versions. Actual launch overlays remain ephemeral and never
-become settings snapshots or saved session configuration.
-
-### Scope and display state
-
-```ts
-type EditTarget =
-  | { kind: 'user' }
-  | { kind: 'workspace'; workspaceId: string }
-  | { kind: 'folder'; workspaceId: string; folderUri: string };
-
-type Origin = EditTarget | { kind: 'default' } | { kind: 'preset'; profileId: string };
-type LocalValue<T> = { present: false } | { present: true; value: T };
-
-interface FieldView<T> {
-  local: LocalValue<T>;
-  effective: T;
-  origin: Origin;
-  editable: boolean;
-  explanation?: string; // e.g. permission clamp or model precedence
-}
-
-type CredentialView =
-  | { state: 'stored'; shared: boolean }
-  | { state: 'environment'; variable: string; availability: 'verified' | 'unknown' }
-  | { state: 'missing' };
-
-type EnvironmentValueView =
-  | { kind: 'plain'; value: string }
-  | { kind: 'secret'; state: 'stored' | 'missing' };
-
-interface EnvironmentRowView {
-  rowId: string; // opaque host handle, resolves owner/path on the host
-  variable: string;
-  value: FieldView<EnvironmentValueView>;
-  shadowedPlainEntry: boolean;
-  overriddenByProfile: boolean;
-}
-
-type FormTarget =
-  | { section: 'provider'; scope: EditTarget; profileId: ProfileId }
-  | { section: 'environment'; scope: EditTarget; profileId?: ProfileId }
-  | { section: 'defaults'; scope: EditTarget };
-```
-
-Snapshots contain a form target, an opaque revision, field views, environment rows,
-credential status, and structured diagnostics. Profile fields retain provenance
-individually; merged maps need per-entry provenance. A profile has no single origin
-that can honestly describe all its fields. Also include a read-only effective launch
-preview (agent, profile/CLI login, model, permission mode, and safe warnings) produced
-by the existing resolvers. Never put resolved secret environment values in it.
-
-`workspaceId` and folder URI are host-issued identities, validated against the open
-window at every operation. User scope maps to the current VS Code user configuration
-target. A profile form rejects folder targets. The host retains both the selected
-target-layer baseline and relevant inherited configuration for conflict detection.
-
-### Drafts and save contract
-
-```ts
-type FieldEdit<T> =
-  | { action: 'keep' }
-  | { action: 'set'; value: T }
-  | { action: 'reset' }; // delete selected override, then inherit
-
-type SecretEdit =
-  | { action: 'keep' }
-  | { action: 'replace'; value: string } // submission only; transient
-  | { action: 'remove' };
-
-type EnvironmentEdit =
-  | { action: 'setPlain'; variable: string; value: string }
-  | { action: 'setSecret'; variable: string; secret: SecretEdit }
-  | { action: 'reset'; variable: string };
-
-interface SaveEnvelope<TChanges> {
-  requestId: string;
-  form: FormTarget;
-  expectedRevision: string;
-  changes: TChanges;
-}
-
-type SaveResult =
-  | { requestId: string; status: 'saved'; revision: string }
-  | { requestId: string; status: 'conflict'; message: string }
-  | { requestId: string; status: 'invalid'; errors: FieldError[] }
-  | { requestId: string; status: 'failed'; message: string;
-      recovery: 'unchanged' | 'partial'; refreshRequired: boolean };
-
-interface FieldError {
-  fieldId: string;
-  code: string;
-  message: string; // host-authored; never echoes submitted secret values
-}
-```
-
-Provider changes use a typed field-edit map over supported `StoredProfileFields`,
-plus `SecretEdit` for the API key and environment operations. Defaults use typed
-field edits for the existing default keys. Raw arbitrary settings paths and arbitrary
-SecretStorage keys are never accepted from the webview. Create/delete/reset-profile
-are explicit operations with the same revision check; a profile creation and its
-optional default selection are one logical save with the same failure handling.
-
-Environment operations target one variable within the declared owner and scope.
-`setSecret/keep` preserves an existing reference and is invalid without one;
-`setSecret/replace` allocates a new reference. `setSecret/remove` unlinks the selected
-secret mapping; `reset` removes both local plain and secret entries, revealing any
-inheritance. Set-plain and set-secret remove the opposite local representation on
-successful save. Renaming a variable is a paired remove/add in one logical save;
-the host can retain its old secret reference without exposing the value.
-
-Draft state consists of baseline revision, typed changes, dirty field IDs, errors,
-and save status. Draft secrets stay only in transient input/submission memory; do
-not use webview persistence, localStorage, workspace state, or restoration backups
-for them. A failed save may require re-entry of a secret after the input is cleared.
-Other draft fields can remain for retry. Discard reloads the host snapshot.
-
-Host-to-panel messages are snapshot, invalidation, and save-result; panel-to-host
-messages are load and typed mutations with request IDs. A revision is an opaque
-host token for the form's relevant configuration and credential event generation.
-Before writing, reread the target and relevant inherited layers; stale revisions
-return conflict. Credential changes invalidate status even when presence remains
-unchanged. Serialize this host's saves and check external changes, but do not claim
-cross-process atomicity: VS Code configuration and SecretStorage provide no shared
-transaction. Recovery must follow the partial-save rules above and refresh actual
-state rather than overwriting a concurrent edit during compensation.
-
-### Example stored representation
-
-After entering a plain region and a secret token, only this appears in settings:
+New environment references are opaque, host-generated names such as `managed-<uuid>`.
+The scope and profile owning a reference are determined by its settings location;
+there is no separate reference registry. Accept existing reference names unchanged.
+For example, settings contain:
 
 ```json
 {
   "vsagent.env": { "REGION": "us-east-1" },
-  "vsagent.envSecrets": { "GITHUB_TOKEN": "managed-<uuid>" },
-  "vsagent.claude.primaryProfile": "openrouter"
+  "vsagent.envSecrets": { "GITHUB_TOKEN": "managed-<uuid>" }
 }
 ```
 
-The token lives under `vsagent.environment.managed-<uuid>` in SecretStorage. An
-OpenRouter API key, if supplied, lives separately under `openrouter`. These keys
-illustrate host persistence; the user only sees variable names and credential state.
+The token itself is stored only under `vsagent.environment.managed-<uuid>`.
 
-Source anchors for implementation: `packages/protocol/src/providers.ts`,
-`packages/extension/src/profile-preferences.ts`, `environment-settings.ts`,
-`profile-secrets.ts`, `preferences.ts`, and the extension configuration schema.
+The panel needs concrete profile and environment-row data: editable local values,
+inherited entries, credential presence, and errors. Form state holds original values,
+edits, dirty state, and save status. Do not build generic field provenance, typed
+patch algebra, or effective-launch snapshot abstractions.
+
+Use a small set of concrete host messages: load settings, save/reset/delete profile,
+set/remove provider key, save/remove environment variable, and set primary profile.
+Each mutation includes its scope and profile/variable identity as applicable, plus a
+request ID. Responses carry success or a safe validation/storage error and refreshed
+affected data. The host retains baselines for open forms and validates every target;
+it accepts neither arbitrary configuration paths nor arbitrary SecretStorage keys.
+
+The extension host owns persistence and validation. The webview sends newly typed
+secrets only when saving; snapshots return credential status, never stored values.
+Do not log secret submissions or persist them in webview state, localStorage, or
+recovery files. Clear secret inputs on save/cancel. Launch-time resolved secret values
+remain outside the settings display model.
+
+Existing sources: `packages/protocol/src/providers.ts` and extension modules
+`profile-preferences.ts`, `environment-settings.ts`, `profile-secrets.ts`.
 
 ## Deferred
 
-Remote/browser settings management; provider account login/OAuth flows; live session
-profile switching; restarting agents automatically after Save; model discovery or
-paid connection tests; a separate secret vault browser; arbitrary repository scopes
-(TASK-34); new quota/fallback behavior; JSON import/export; unrelated extension UI
-preferences. Existing fallback configuration can be exposed without expanding its
-runtime semantics.
+Custom Session defaults UI (models, permissions, fallback ordering); comprehensive
+advanced-profile forms; effective launch previews; connection tests/model discovery;
+OAuth; remote/browser settings; new scopes or credential isolation; live profile
+switching; automatic runner restarts; secret-vault management; import/export;
+transactional saves and persistent drafts. Native Settings/JSON remain available for
+these existing settings. No changes to fallback runtime behavior are part of this work.
 
-## Acceptance scenarios for implementation
+## Acceptance
 
-1. A new user configures a built-in provider with a key and model using only forms,
-   then starts a session using that profile.
-2. A custom provider with advanced fields and profile environment can be created,
-   edited, and reloaded without JSON or loss of unknown existing fields.
-3. A secret variable is added with name and value only. A test runner receives the
-   exact value; settings contain only a reference and no secret appears in logs or
-   saved webview state.
-4. Existing literal values, valid references, missing secrets, and inherited values
-   display accurately. Replacing a scoped secret does not alter another mapping.
-5. Workspace/folder overrides and reset preserve existing precedence; the displayed
-   effective model and permission choice agree with launch resolution.
-6. Failed writes, external changes during editing, navigation, and editor closure
-   cannot silently discard edits or report incomplete saves as successful.
-7. Keyboard-only operation, narrow layout, and light/dark themes are verified in
-   an actual browser/VS Code surface, including masked secret entry.
-8. Existing native Settings/command workflows and already-running sessions continue
-   to behave as before.
+1. Configure a preset or a basic custom provider, enter a key, select models, and
+   make it the default without JSON or secret-reference commands.
+2. Add, replace, and remove general or profile environment values through the same
+   table; stored settings contain references rather than secret bytes.
+3. Existing profiles, advanced fields, and secret references survive editing. Missing
+   secrets and invalid configuration produce actionable errors.
+4. Scoped edits preserve unrelated settings and inheritance. External changes cannot
+   knowingly be overwritten by a stale form.
+5. Failed configuration/key writes show accurate outcomes and allow retry. No saved
+   secrets reach snapshots, logs, or persistent form state.
+6. Keyboard operation, narrow layouts, light/dark themes, and masked entry work in
+   the actual panel. Existing commands and running sessions retain their behavior.
 
-## Decisions for discussion
-
-Recommended first cut: all three sections, explicit Save/Discard, existing shared
-provider-key behavior, and no network connection test. These are proposals, not
-recorded user approvals. The highest-impact scope choice is whether Session defaults
-ships with Providers and Environment or follows in a second increment.
-
-After scope agreement, split implementation into independently reviewable host
-storage/scope, panel shell, environment form, provider form, and defaults form
-deliverables. Assign concrete files and smaller checkpoints after inspecting the
-chosen UI architecture; do not issue one agent brief for the entire feature.
+Implementation can be split into host operations, panel/provider forms, and the
+reusable environment editor. Keep briefs bounded and reconcile this spec with the
+behavior that ships. Implementation has not started.

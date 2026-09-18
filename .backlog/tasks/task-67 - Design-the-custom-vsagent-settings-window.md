@@ -5,7 +5,7 @@ status: Pending Review
 assignee:
   - '@codex'
 created_date: '2026-09-08 17:00'
-updated_date: '2026-09-08 17:11'
+updated_date: '2026-09-18 00:09'
 labels:
   - settings
   - design
@@ -40,6 +40,8 @@ Inspect current configuration and credential behavior; write a standalone propos
 [01a081ed-870f-7742-9324-da20b25b0631] Standalone draft: _memory/knowledgeBase/designs/custom-settings-window.md. Main decisions: include Session defaults in first release, explicit Save/Discard, preserve shared provider credentials, defer network connection testing. Dirty-close host support and actual fallback wiring must be verified during implementation. Design only; no runtime tests required.
 
 [01a081ed-870f-7742-9324-da20b25b0631] Added requested data model: existing persisted settings, profile validation invariants, secret key identities, scoped display snapshots, transient draft edits, save request/result contracts, conflict revisions, and example storage. Cross-checked protocol providers and extension resolvers; corrected subagent model UI to Same as primary because resolved custom profiles require an explicit subagent model. Design remains proposed/Pending Review. git diff --check passed; no runtime changes.
+
+[01a081ed-870f-7742-9324-da20b25b0631] executor: codex. Simplified canonical custom-settings-window.md at user request: Providers + Environment only; retained compact persisted model; removed generic field/save contracts, compensating transactions, full provenance/launch preview, mandatory close interception, and exhaustive advanced forms. Explicit per-operation outcomes and basic stale-form checks remain. Session defaults and advanced editing use existing Settings/JSON. Pending Review; no implementation. Documentation-only change: systemArchitecture.md unchanged because shipped architecture is unaffected. git diff --check passed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
