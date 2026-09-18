@@ -1,11 +1,11 @@
 ---
 id: TASK-67
 title: Design the custom vsagent settings window
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 17:00'
-updated_date: '2026-09-18 00:13'
+updated_date: '2026-09-18 00:42'
 labels:
   - settings
   - design
@@ -24,11 +24,11 @@ Implement the custom vsagent Settings window specified in _memory/knowledgeBase/
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Preset and custom providers, secure API keys, model selection, and per-agent default actions work through the custom panel.
-- [ ] #2 General and profile environment rows support plain and secret save/replace/remove without persisting secret bytes in settings or display snapshots.
-- [ ] #3 Scoped edits preserve inherited and advanced settings, reject stale writes, and report partial storage failures accurately.
-- [ ] #4 Command and sidebar entry points open a singleton themed, keyboard-accessible panel; existing commands remain compatible.
-- [ ] #5 Build, relevant automated tests, and feasible panel checks pass; canonical architecture and design reflect delivered behavior.
+- [x] #1 Preset and custom providers, secure API keys, model selection, and per-agent default actions work through the custom panel.
+- [x] #2 General and profile environment rows support plain and secret save/replace/remove without persisting secret bytes in settings or display snapshots.
+- [x] #3 Scoped edits preserve inherited and advanced settings, reject stale writes, and report partial storage failures accurately.
+- [x] #4 Command and sidebar entry points open a singleton themed, keyboard-accessible panel; existing commands remain compatible.
+- [x] #5 Build, relevant automated tests, and feasible panel checks pass; canonical architecture and design reflect delivered behavior.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -43,6 +43,16 @@ Implement the custom vsagent Settings window specified in _memory/knowledgeBase/
 [01a081ed-870f-7742-9324-da20b25b0631] Standalone draft: _memory/knowledgeBase/designs/custom-settings-window.md. Main decisions: include Session defaults in first release, explicit Save/Discard, preserve shared provider credentials, defer network connection testing. Dirty-close host support and actual fallback wiring must be verified during implementation. Design only; no runtime tests required.
 
 [01a081ed-870f-7742-9324-da20b25b0631] Added requested data model: existing persisted settings, profile validation invariants, secret key identities, scoped display snapshots, transient draft edits, save request/result contracts, conflict revisions, and example storage. Cross-checked protocol providers and extension resolvers; corrected subagent model UI to Same as primary because resolved custom profiles require an explicit subagent model. Design remains proposed/Pending Review. git diff --check passed; no runtime changes.
+
+[01a0b1db-108a-70c0-bed3-f87004e4c4a3] Shared secret-safe settings contract checkpoint created in feat/task-67-host (34e9e7c, b5b9e26). Host, panel, and environment editor are isolated deliverables. Baseline suite is sandbox-blocked (daemon process inspection/network EPERM); final suite requires unrestricted local execution. Existing pnpm dependencies run with --config.verify-deps-before-run=false to avoid auto-install.
+
+[01a0b1db-108a-70c0-bed3-f87004e4c4a3] Environment editor checkpoints 4a81cb5/12e796c: 7 focused tests and dependent build pass; protects dirty row drafts and labels inheritance. Host initial checkpoint d2a4b3e typechecks and passes 2 tests but review requires credential replacement conflict detection, relevant scope baselines, serialization, runtime target validation, and persistence edge cases. Panel adapter scope filtering is also being corrected before integration.
+
+[01a0b1db-108a-70c0-bed3-f87004e4c4a3] Host final e27ea34 independently verified: 11 service tests pass (credential conflict, serialized saves, malformed config preservation, sparse inheritance, primary/fallback deletion guards, compensated/partial writes). Panel builds with settings entry and native/sidebar commands; browser production fixture checked dark/light, 1200px/390px widths, no horizontal overflow, empty masked key display, secret input masking. Additional new-profile/key-failure retry and adapter ordering regressions are being completed before final full suite.
+
+[01a0b1db-108a-70c0-bed3-f87004e4c4a3] Integrated implementation into main with ancestry preserved (f51831e). Full workspace build passed. Workspace test run: protocol 49, session-view 73, transcript 213, webview 880 passed; daemon 976 passed/5 skipped with 8 timeout-only failures. All 132 tests across those 7 daemon files passed on retry at maxWorkers=2 without increased timeouts. Full extension suite including adapter ordering/scope/singleton regressions: 400 passed. Actual vsce ls includes settings.js/settings.css and shared chunks. Final cross-form draft guards add two passing component regressions. Subagents: settings_host, settings_panel, settings_environment, settings_review; executor codex and parent session as above. Architecture/design reconciliation prepared in systemArchitecture.md, projectScope.md, repoStructure.md, and custom-settings-window.md.
+
+[01a0b1db-108a-70c0-bed3-f87004e4c4a3] Final integration 4ab3526 rebuilt successfully on main; 13 custom settings/environment component tests passed on main. Five adapter tests cover singleton/scope/response ordering, 13 service tests cover persistence and conflicts. Canonical architecture, scope, structure, and custom settings design reconciled with implemented behavior. Browser fixture uses synthetic data; live VS Code SecretStorage/provider connection acceptance was not exercised.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -62,3 +72,9 @@ session: 01a0b1db-108a-70c0-bed3-f87004e4c4a3
 starting: User requested implementation of current Providers/Environment design; prior design-only status superseded. Preserve unrelated working tree changes.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a0b1db-108a-70c0-bed3-f87004e4c4a3] Implemented and merged custom Providers/Environment settings window, secure key entry, sparse scoped settings, inheritance and stale-edit guards, partial-save retry, singleton command/sidebar entry, and themed environment editor. Verified workspace/main builds, all package suites (daemon timeout-only failures passed reduced-concurrency retry), actual packaged assets, and dark/light narrow browser checks. Updated systemArchitecture.md, projectScope.md, repoStructure.md, and custom-settings-window.md. Session defaults and other explicitly deferred features remain in native settings.
+<!-- SECTION:FINAL_SUMMARY:END -->

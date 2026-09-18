@@ -48,6 +48,14 @@ can stop/reattach and replay with compatible model translation, but the extensio
 still does not supply the configured fallback chain on create/resume. Manual live
 profile switching is not implemented. See [provider profiles](../knowledgeBase/designs/session-profile-selection.md).
 
+**Settings editor:** a singleton VS Code webview edits Providers and Environment
+through typed messages in `session-view`. The extension's settings service validates
+scoped sparse writes and SecretStorage operations, retains per-target conflict
+baselines, and serializes its mutations. The host adapter orders external refreshes;
+the React forms keep transient drafts and never receive stored secrets. Configuration
+and credential writes report separate outcomes. Native settings and existing secret
+commands remain compatible. See [custom settings](../knowledgeBase/designs/custom-settings-window.md).
+
 **Recursive tasks:** `TaskRegistry` persists root-qualified identities and lineage;
 `TaskService` reconciles bounded Claude sidecar evidence or Codex thread metadata,
 serves paginated snapshots, and publishes revisioned updates. Canonical transcript

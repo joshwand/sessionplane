@@ -1,8 +1,8 @@
 # Custom settings window
 
-Approved implementation scope under TASK-67, limited to provider setup and environment
-variables. Implementation is in progress; existing native settings, secret commands,
-and the per-session SettingsPanel remain separate surfaces.
+Implemented under TASK-67, limited to provider setup and environment variables.
+Existing native settings, secret commands, and the per-session SettingsPanel remain
+separate surfaces. The custom panel uses the same persisted settings and credentials.
 
 ## Outcome and scope
 
@@ -211,6 +211,29 @@ these existing settings. No changes to fallback runtime behavior are part of thi
 6. Keyboard operation, narrow layouts, light/dark themes, and masked entry work in
    the actual panel. Existing commands and running sessions retain their behavior.
 
-Implementation can be split into host operations, panel/provider forms, and the
-reusable environment editor. Keep briefs bounded and reconcile this spec with the
-behavior that ships. Implementation is in progress.
+## Implementation boundaries
+
+`SettingsPanel` owns the singleton editor, scoped VS Code configuration adapter,
+configuration/credential refresh subscriptions, and response ordering.
+`SettingsService` owns validation, sparse configuration writes, secret operations,
+and bounded host-held conflict baselines. It serializes mutations within the panel;
+separate VS Code windows are not a transaction boundary. Baselines compare the
+relevant profile or environment row, including credential changes, without returning
+secret values or fingerprints to the webview.
+
+The React settings entry owns transient provider drafts and reuses
+`EnvironmentEditor` for general and profile values. Folder scope displays only the
+general environment editor. Native descriptions and the sidebar gear open the same
+panel. Built-in presets are always listed; Add provider can select one for an override
+or start a custom definition.
+
+General environment saves update the existing plain and reference settings separately.
+If the second write fails, the service attempts to restore the first setting. A failed
+restoration is reported as a partial save requiring reload. Unpublished managed secrets
+are removed best effort; old unreferenced secrets are retained. Deletion checks primary
+and fallback references in available scopes and leaves shared credentials intact.
+
+Automated host and component tests cover persistence failures, scope preservation,
+conflicts, and panel interaction. Browser fixtures exercise the production components
+with synthetic data. A browser fixture is not a live provider connection test or an
+end-to-end check of VS Code SecretStorage.
