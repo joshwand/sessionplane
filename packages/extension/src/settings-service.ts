@@ -56,6 +56,9 @@ export class SettingsService {
   constructor(private readonly storage: SettingsStorage, private readonly secrets: ProfileSecretStore, private readonly ambient: Readonly<Record<string, string | undefined>> = process.env) {}
 
   async load(scope: SettingsScope, requestId = 'load'): Promise<SettingsHostMessage> {
+    if (!this.validScope(scope)) {
+      return { type: 'settingsResult', requestId, ok: false, code: 'validation', error: 'That settings scope is not available.' };
+    }
     const snapshot = await this.snapshot(scope);
     return { type: 'settingsSnapshot', requestId, snapshot, baseline: await this.baseline(scope) };
   }
@@ -115,14 +118,16 @@ export class SettingsService {
       targets.set(`profile:${id}`, stable({ local: localProfiles[id], effective: effectiveProfiles[id], credential: await this.digestSecret(id) }));
       const local = record(localProfiles[id]) ?? {}; const effective = record(effectiveProfiles[id]) ?? {};
       for (const name of new Set([...Object.keys(localMap(local.env)), ...Object.keys(refs(local.envSecrets)), ...Object.keys(localMap(effective.env)), ...Object.keys(refs(effective.envSecrets))])) {
-        const reference = refs(effective.envSecrets)[name];
+        const rawReference = refs(effective.envSecrets)[name];
+        const reference = rawReference?.trim();
         targets.set(`env:${id}:${name}`, stable({ localPlain: localMap(local.env)[name], localSecret: refs(local.envSecrets)[name], effectivePlain: localMap(effective.env)[name], effectiveSecret: reference, secret: reference === undefined ? undefined : await this.digestSecret(environmentSecretKey(reference)) }));
       }
     }
     const localPlain = localMap(this.storage.local(ENV, scope)); const localSecrets = refs(this.storage.local(ENV_SECRETS, scope));
     const effectivePlain = localMap(this.storage.effective(ENV, scope)); const effectiveSecrets = refs(this.storage.effective(ENV_SECRETS, scope));
     for (const name of new Set([...Object.keys(localPlain), ...Object.keys(localSecrets), ...Object.keys(effectivePlain), ...Object.keys(effectiveSecrets)])) {
-      const reference = effectiveSecrets[name];
+      const rawReference = effectiveSecrets[name];
+      const reference = rawReference?.trim();
       targets.set(`env:general:${name}`, stable({ localPlain: localPlain[name], localSecret: localSecrets[name], effectivePlain: effectivePlain[name], effectiveSecret: reference, secret: reference === undefined ? undefined : await this.digestSecret(environmentSecretKey(reference)) }));
     }
     for (const provider of ['claude', 'codex'] as const) targets.set(`primary:${provider}`, stable({ local: this.storage.local(PRIMARY_PROFILE_KEYS[provider], scope), effective: this.storage.effective(PRIMARY_PROFILE_KEYS[provider], scope) }));
@@ -191,7 +196,7 @@ export class SettingsService {
     const names = new Set([...Object.keys(effectivePlain), ...Object.keys(effectiveSecret)]);
     const inherited = this.storage.inheritedScope?.(scope);
     return Promise.all([...names].sort().map(async name => {
-      const secret = effectiveSecret[name]; const local = Object.hasOwn(localPlain, name) || Object.hasOwn(localSecret, name);
+      const secret = effectiveSecret[name]?.trim(); const local = Object.hasOwn(localPlain, name) || Object.hasOwn(localSecret, name);
       if (secret !== undefined) return { name, kind: 'secret', secretStatus: (await this.secrets.get(environmentSecretKey(secret))) ? 'saved' : 'missing', source: local ? 'local' : 'inherited', ...(!local && inherited ? { sourceScope: inherited } : {}), ...(Object.hasOwn(effectivePlain, name) ? { shadowedPlain: true } : {}) };
       return { name, kind: 'plain', value: effectivePlain[name]!, source: local ? 'local' : 'inherited', ...(!local && inherited ? { sourceScope: inherited } : {}) };
     }));

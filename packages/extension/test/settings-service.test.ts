@@ -15,6 +15,12 @@ function fake() {
 }
 
 describe('SettingsService', () => {
+  it('refuses an unopened folder scope before reading settings', async () => {
+    const { service } = fake();
+    const result = await service.load({ kind: 'folder', uri: 'file:///unopened' });
+    expect(result).toMatchObject({ type: 'settingsResult', ok: false, code: 'validation' });
+  });
+
   it('does not include a saved environment secret in a snapshot', async () => {
     const { service } = fake();
     const loaded = await service.load(user, 'load');
@@ -23,6 +29,15 @@ describe('SettingsService', () => {
     const result = await service.handle({ type: 'saveEnvironment', requestId: 'save', scope: user, name: 'TOKEN', kind: 'secret', value: 'actual-secret', baseline: loaded.baseline });
     expect(JSON.stringify(result)).not.toContain('actual-secret');
     expect(result).toMatchObject({ ok: true, snapshot: { environment: [expect.objectContaining({ name: 'TOKEN', kind: 'secret', secretStatus: 'saved' })] } });
+  });
+
+  it('uses the normalized key for a legacy whitespace-padded secret reference', async () => {
+    const { service, values, secretValues } = fake();
+    values.envSecrets = { TOKEN: ' legacy-reference ' };
+    secretValues.set('vsagent.environment.legacy-reference', 'stored-secret');
+    const loaded = await service.load(user);
+    expect(loaded).toMatchObject({ type: 'settingsSnapshot', snapshot: { environment: [expect.objectContaining({ name: 'TOKEN', kind: 'secret', secretStatus: 'saved' })] } });
+    expect(JSON.stringify(loaded)).not.toContain('stored-secret');
   });
 
   it('preserves unknown profile fields when a form saves known fields', async () => {
