@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 17:00'
-updated_date: '2026-09-18 00:12'
+updated_date: '2026-09-18 00:13'
 labels:
   - settings
   - design
@@ -24,8 +24,11 @@ Implement the custom vsagent Settings window specified in _memory/knowledgeBase/
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A standalone draft specifies provider setup, environment secrets, settings scopes, save behavior, compatibility, and acceptance scenarios.
-- [ ] #2 Proposed scope and unresolved product decisions are clearly presented for user review.
+- [ ] #1 Preset and custom providers, secure API keys, model selection, and per-agent default actions work through the custom panel.
+- [ ] #2 General and profile environment rows support plain and secret save/replace/remove without persisting secret bytes in settings or display snapshots.
+- [ ] #3 Scoped edits preserve inherited and advanced settings, reject stale writes, and report partial storage failures accurately.
+- [ ] #4 Command and sidebar entry points open a singleton themed, keyboard-accessible panel; existing commands remain compatible.
+- [ ] #5 Build, relevant automated tests, and feasible panel checks pass; canonical architecture and design reflect delivered behavior.
 <!-- AC:END -->
 
 ## Implementation Plan

@@ -1,8 +1,8 @@
 # Custom settings window
 
-Proposed design under TASK-67. Scope is limited to provider setup and environment
-variables. The custom window is not implemented; existing native settings, secret
-commands, and the per-session SettingsPanel remain separate surfaces.
+Approved implementation scope under TASK-67, limited to provider setup and environment
+variables. Implementation is in progress; existing native settings, secret commands,
+and the per-session SettingsPanel remain separate surfaces.
 
 ## Outcome and scope
 
@@ -213,4 +213,4 @@ these existing settings. No changes to fallback runtime behavior are part of thi
 
 Implementation can be split into host operations, panel/provider forms, and the
 reusable environment editor. Keep briefs bounded and reconcile this spec with the
-behavior that ships. Implementation has not started.
+behavior that ships. Implementation is in progress.
