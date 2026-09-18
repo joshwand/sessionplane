@@ -48,6 +48,7 @@ function localMap(value: unknown): Record<string, string> { const parsed = parse
 function refs(value: unknown): Record<string, string> { return localMap(value); }
 function safeProfileId(id: string): boolean { return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id) && !id.startsWith(ENVIRONMENT_SECRET_PREFIX); }
 class SettingsFailure extends Error {}
+class PartialSettingsFailure extends Error {}
 
 export class SettingsService {
   private readonly baselines = new Map<string, { scope: string; targets: Map<string, string> }>();
@@ -90,6 +91,10 @@ export class SettingsService {
       // SecretStorage implementations may include their input in an Error. Do
       // not relay storage errors across the bridge; validation errors below
       // are produced only from identifiers and field names.
+      if (error instanceof PartialSettingsFailure) {
+        const snapshot = await this.snapshot(message.scope);
+        return { type: 'settingsResult', requestId: message.requestId, ok: false, code: 'storage', error: 'Settings were partially saved. Reload before retrying.', snapshot, baseline: await this.baseline(message.scope) };
+      }
       const validation = error instanceof SettingsFailure;
       return { type: 'settingsResult', requestId: message.requestId, ok: false, code: validation ? 'validation' : 'storage', error: validation ? error.message : 'Settings could not be saved. Try again.' };
     }
@@ -165,7 +170,8 @@ export class SettingsService {
     const raw = record((record(this.storage.effective(PROFILE_DEFINITIONS_KEY, scope)) ?? {})[profile.id]);
     const local = record((record(this.storage.local(PROFILE_DEFINITIONS_KEY, scope)) ?? {})[profile.id]);
     const localFields = local === undefined ? undefined : this.visibleFields(local);
-    return { id: profile.id, preset: PROVIDER_PRESETS.some(preset => preset.id === profile.id), source, ...(sourceScope ? { sourceScope } : {}), fields: { displayName: (raw?.displayName as string | undefined) ?? profile.displayName, baseUrl: (raw?.baseUrl as string | undefined) ?? profile.baseUrl, harnesses: [...profile.harnesses], credentialEnvVar: (raw?.credentialEnvVar as string | undefined) ?? profile.credentialEnvVar, primaryModel: (raw?.primaryModel as string | undefined) ?? profile.primaryModel, subagentModel: (raw?.subagentModel as string | undefined) ?? profile.subagentModel, catalog: [...profile.catalog] }, ...(localFields ? { localFields } : {}), credential: await profileCredentialStatus(this.secrets, profile, this.ambient), environment: await this.environmentRows(scope, profile.id) };
+    const fields = this.visibleFields(raw ?? {});
+    return { id: profile.id, preset: PROVIDER_PRESETS.some(preset => preset.id === profile.id), source, ...(sourceScope ? { sourceScope } : {}), fields: { displayName: fields.displayName ?? profile.displayName, baseUrl: fields.baseUrl ?? profile.baseUrl, harnesses: fields.harnesses ?? [...profile.harnesses], credentialEnvVar: fields.credentialEnvVar ?? profile.credentialEnvVar, primaryModel: fields.primaryModel ?? profile.primaryModel, subagentModel: fields.subagentModel ?? profile.subagentModel, catalog: fields.catalog ?? [...profile.catalog] }, ...(localFields ? { localFields } : {}), credential: await profileCredentialStatus(this.secrets, profile, this.ambient), environment: await this.environmentRows(scope, profile.id) };
   }
   private visibleFields(fields: RecordValue): SettingsProfileFields {
     return { ...(typeof fields.displayName === 'string' ? { displayName: fields.displayName } : {}), ...(typeof fields.baseUrl === 'string' ? { baseUrl: fields.baseUrl } : {}), ...(Array.isArray(fields.harnesses) ? { harnesses: fields.harnesses.filter(item => item === 'claude' || item === 'codex') as ('claude' | 'codex')[] } : {}), ...(typeof fields.credentialEnvVar === 'string' ? { credentialEnvVar: fields.credentialEnvVar } : {}), ...(typeof fields.primaryModel === 'string' ? { primaryModel: fields.primaryModel } : {}), ...(typeof fields.subagentModel === 'string' ? { subagentModel: fields.subagentModel } : {}), ...(Array.isArray(fields.catalog) ? { catalog: fields.catalog.filter(item => record(item) && typeof item.id === 'string' && typeof item.canonical === 'string') as ModelCatalogEntry[] } : {}) };
@@ -194,16 +200,28 @@ export class SettingsService {
   private async saveProfile(message: Extract<SettingsViewMessage, { type: 'saveProfile' }>): Promise<void> {
     if (!safeProfileId(message.profileId)) throw new SettingsFailure('Choose a stable profile id using letters, numbers, dots, dashes, or underscores.');
     const definitions = clone(record(this.storage.local(PROFILE_DEFINITIONS_KEY, message.scope)) ?? {});
+    if (message.create && record((record(this.storage.effective(PROFILE_DEFINITIONS_KEY, message.scope)) ?? {})[message.profileId]) !== undefined) throw new SettingsFailure('That profile id already exists.');
     const existing = record(definitions[message.profileId]) ?? {};
     const inheritedRaw = record((record(this.storage.effective(PROFILE_DEFINITIONS_KEY, message.scope)) ?? {})[message.profileId]) ?? {};
     // A workspace override is stored sparsely. Comparing against its resolved
     // source avoids copying inherited fields (including advanced fields this
     // form deliberately does not own) into a new local definition.
-    const changed = message.create ? clone(message.fields) : Object.fromEntries(Object.entries(message.fields).filter(([key, value]) => stable(value) !== stable(inheritedRaw[key])));
+    const submitted = this.validFields(message.fields);
+    const changed = message.create ? submitted : Object.fromEntries(Object.entries(submitted).filter(([key, value]) => stable(value) !== stable(inheritedRaw[key])));
     const candidate = { ...inheritedRaw, ...existing, ...changed };
     this.validateRawProfile(message.profileId, candidate);
     definitions[message.profileId] = { ...existing, ...changed };
     await this.storage.update(PROFILE_DEFINITIONS_KEY, definitions, message.scope);
+  }
+  private validFields(value: unknown): SettingsProfileFields {
+    const fields = record(value);
+    if (fields === undefined) throw new SettingsFailure('Profile fields are invalid.');
+    const allowed = new Set(['displayName', 'baseUrl', 'harnesses', 'credentialEnvVar', 'primaryModel', 'subagentModel', 'catalog']);
+    if (Object.keys(fields).some(key => !allowed.has(key))) throw new SettingsFailure('Profile fields contain an unsupported value.');
+    for (const key of ['displayName', 'baseUrl', 'credentialEnvVar', 'primaryModel', 'subagentModel']) if (fields[key] !== undefined && typeof fields[key] !== 'string') throw new SettingsFailure(`Profile ${key} must be a string.`);
+    if (fields.harnesses !== undefined && (!Array.isArray(fields.harnesses) || !fields.harnesses.every(item => item === 'claude' || item === 'codex'))) throw new SettingsFailure('Profile harnesses are invalid.');
+    if (fields.catalog !== undefined && (!Array.isArray(fields.catalog) || !fields.catalog.every(item => record(item) && typeof item.id === 'string' && typeof item.canonical === 'string' && (item.displayName === undefined || typeof item.displayName === 'string')))) throw new SettingsFailure('Profile catalog is invalid.');
+    return this.visibleFields(fields);
   }
   private validateRawProfile(id: string, raw: RecordValue): void {
     const preset = PROVIDER_PRESETS.find(item => item.id === id);
@@ -232,9 +250,9 @@ export class SettingsService {
   private async setKey(scope: SettingsScope, id: string, value: string): Promise<void> { if (!safeProfileId(id) || !this.knownProfile(scope, id)) throw new SettingsFailure('Unknown profile id.'); if (value.trim() === '') throw new SettingsFailure('API key cannot be empty.'); await setProfileSecret(this.secrets, { id }, value); }
   private async removeKey(scope: SettingsScope, id: string): Promise<void> { if (!safeProfileId(id) || !this.knownProfile(scope, id)) throw new SettingsFailure('Unknown profile id.'); await clearProfileSecret(this.secrets, { id }); }
   private knownProfile(scope: SettingsScope, id: string): boolean { return resolveProfileDefinitions(this.config(scope)).profiles.some(profile => profile.id === id); }
-  private async setPrimary(scope: SettingsScope, provider: 'claude' | 'codex', profileId: string | undefined): Promise<void> { if (profileId !== undefined && !resolveProfileDefinitions(this.config(scope)).profiles.some(profile => profile.id === profileId && profile.harnesses.includes(provider))) throw new SettingsFailure(`Profile '${profileId}' is unavailable for ${provider}.`); await this.storage.update(PRIMARY_PROFILE_KEYS[provider], profileId ?? '', scope); }
+  private async setPrimary(scope: SettingsScope, provider: 'claude' | 'codex', profileId: string | undefined): Promise<void> { if (provider !== 'claude' && provider !== 'codex') throw new SettingsFailure('Unknown provider.'); if (profileId !== undefined && !resolveProfileDefinitions(this.config(scope)).profiles.some(profile => profile.id === profileId && profile.harnesses.includes(provider))) throw new SettingsFailure(`Profile '${profileId}' is unavailable for ${provider}.`); await this.storage.update(PRIMARY_PROFILE_KEYS[provider], profileId ?? '', scope); }
   private async saveEnvironment(message: Extract<SettingsViewMessage, { type: 'saveEnvironment' }>): Promise<void> {
-    if (!variableName.test(message.name) || message.value.includes('\0') || (message.kind === 'secret' && message.value === '')) throw new SettingsFailure('Provide a valid variable name and value. Secret values cannot be empty or contain NUL characters.');
+    if ((message.kind !== 'plain' && message.kind !== 'secret') || typeof message.value !== 'string' || !variableName.test(message.name) || message.value.includes('\0') || (message.kind === 'secret' && message.value === '')) throw new SettingsFailure('Provide a valid variable name and value. Secret values cannot be empty or contain NUL characters.');
     const env = this.localEnvironment(message.scope, message.profileId);
     const { plain, secrets } = env;
     let createdReference: string | undefined;
@@ -262,7 +280,13 @@ export class SettingsService {
   private async writeEnvironment(scope: SettingsScope, profileId: string | undefined, plain: Record<string, string>, secrets: Record<string, string>, previous?: { rawPlain: unknown; rawSecrets: unknown }): Promise<void> {
     if (!profileId) {
       try { await this.storage.update(ENV, plain, scope); await this.storage.update(ENV_SECRETS, secrets, scope); }
-      catch (error) { if (previous !== undefined) await this.storage.update(ENV, previous.rawPlain, scope).catch(() => undefined); throw error; }
+      catch (error) {
+        if (previous !== undefined) {
+          try { await this.storage.update(ENV, previous.rawPlain, scope); }
+          catch { throw new PartialSettingsFailure(); }
+        }
+        throw error;
+      }
       return;
     }
     const all = clone(record(this.storage.local(PROFILE_DEFINITIONS_KEY, scope)) ?? {}); const profile = record(all[profileId]) ?? {}; all[profileId] = { ...profile, env: plain, envSecrets: secrets }; await this.storage.update(PROFILE_DEFINITIONS_KEY, all, scope);
