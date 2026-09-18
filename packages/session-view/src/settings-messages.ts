@@ -40,6 +40,8 @@ export interface SettingsProfile {
     subagentModel?: string;
     catalog?: ModelCatalogEntry[];
   };
+  /** Values owned by the selected scope; omitted fields inherit unchanged. */
+  localFields?: SettingsProfileFields;
   credential: SettingsCredentialStatus;
   environment: SettingsEnvironmentRow[];
 }

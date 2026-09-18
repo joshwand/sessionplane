@@ -2,8 +2,10 @@ import {
   PROVIDER_PRESETS,
   validateProfile,
   withCatalogOverrides,
+  type ModelCatalogEntry,
   type ProviderProfile,
 } from '@vsagent/protocol';
+import { createHash } from 'node:crypto';
 import type {
   SettingsEnvironmentRow,
   SettingsHostMessage,
@@ -48,7 +50,8 @@ function safeProfileId(id: string): boolean { return /^[A-Za-z0-9][A-Za-z0-9._-]
 class SettingsFailure extends Error {}
 
 export class SettingsService {
-  private readonly baselines = new Map<string, string>();
+  private readonly baselines = new Map<string, { scope: string; targets: Map<string, string> }>();
+  private mutationQueue: Promise<void> = Promise.resolve();
   constructor(private readonly storage: SettingsStorage, private readonly secrets: ProfileSecretStore, private readonly ambient: Readonly<Record<string, string | undefined>> = process.env) {}
 
   async load(scope: SettingsScope, requestId = 'load'): Promise<SettingsHostMessage> {
@@ -57,7 +60,19 @@ export class SettingsService {
   }
 
   async handle(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' }>): Promise<SettingsHostMessage> {
+    let release!: () => void;
+    const next = new Promise<void>(resolve => { release = resolve; });
+    const previous = this.mutationQueue;
+    this.mutationQueue = next;
+    await previous;
+    try { return await this.handleSerialized(message); } finally { release(); }
+  }
+
+  private async handleSerialized(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' }>): Promise<SettingsHostMessage> {
     try {
+      const profileTarget = 'profileId' in message ? message.profileId : undefined;
+      if (!this.validScope(message.scope, profileTarget)) throw new SettingsFailure('That settings scope is not available for this operation.');
+      if ('profileId' in message && message.type !== 'saveProfile' && profileTarget !== undefined && (!safeProfileId(profileTarget) || !this.knownProfile(message.scope, profileTarget))) throw new SettingsFailure('Unknown profile id.');
       if ('baseline' in message && !(await this.matches(message.scope, message.baseline, message))) return this.conflict(message.requestId, message.scope);
       switch (message.type) {
         case 'saveProfile': await this.saveProfile(message); break;
@@ -80,21 +95,47 @@ export class SettingsService {
     }
   }
 
+  private scopeKey(scope: SettingsScope): string { return stable(scope); }
+  private validScope(scope: SettingsScope, profileId?: string): boolean {
+    if (!this.storage.availableScopes(scope).some(candidate => this.scopeKey(candidate) === this.scopeKey(scope))) return false;
+    return profileId === undefined || scope.kind === 'user' || scope.kind === 'workspace';
+  }
+  private async digestSecret(key: string): Promise<string> { const value = await this.secrets.get(key); return createHash('sha256').update(value ?? '').digest('hex'); }
   private async baseline(scope: SettingsScope): Promise<string> {
-    const profileIds = new Set([...PROVIDER_PRESETS.map(profile => profile.id), ...Object.keys(record(this.storage.effective(PROFILE_DEFINITIONS_KEY, scope)) ?? {})]);
-    const credentials = await Promise.all([...profileIds].sort().map(async id => [id, (await this.secrets.get(id)) !== undefined]));
-    const state = stable({ profiles: this.storage.effective(PROFILE_DEFINITIONS_KEY, scope), env: this.storage.effective(ENV, scope), envSecrets: this.storage.effective(ENV_SECRETS, scope), claude: this.storage.effective(PRIMARY_PROFILE_KEYS.claude, scope), codex: this.storage.effective(PRIMARY_PROFILE_KEYS.codex, scope), credentials });
+    const targets = new Map<string, string>();
+    const localProfiles = record(this.storage.local(PROFILE_DEFINITIONS_KEY, scope)) ?? {};
+    const effectiveProfiles = record(this.storage.effective(PROFILE_DEFINITIONS_KEY, scope)) ?? {};
+    const profileIds = new Set([...PROVIDER_PRESETS.map(profile => profile.id), ...Object.keys(localProfiles), ...Object.keys(effectiveProfiles)]);
+    for (const id of profileIds) {
+      targets.set(`profile:${id}`, stable({ local: localProfiles[id], effective: effectiveProfiles[id], credential: await this.digestSecret(id) }));
+      const local = record(localProfiles[id]) ?? {}; const effective = record(effectiveProfiles[id]) ?? {};
+      for (const name of new Set([...Object.keys(localMap(local.env)), ...Object.keys(refs(local.envSecrets)), ...Object.keys(localMap(effective.env)), ...Object.keys(refs(effective.envSecrets))])) {
+        const reference = refs(effective.envSecrets)[name];
+        targets.set(`env:${id}:${name}`, stable({ localPlain: localMap(local.env)[name], localSecret: refs(local.envSecrets)[name], effectivePlain: localMap(effective.env)[name], effectiveSecret: reference, secret: reference === undefined ? undefined : await this.digestSecret(environmentSecretKey(reference)) }));
+      }
+    }
+    const localPlain = localMap(this.storage.local(ENV, scope)); const localSecrets = refs(this.storage.local(ENV_SECRETS, scope));
+    const effectivePlain = localMap(this.storage.effective(ENV, scope)); const effectiveSecrets = refs(this.storage.effective(ENV_SECRETS, scope));
+    for (const name of new Set([...Object.keys(localPlain), ...Object.keys(localSecrets), ...Object.keys(effectivePlain), ...Object.keys(effectiveSecrets)])) {
+      const reference = effectiveSecrets[name];
+      targets.set(`env:general:${name}`, stable({ localPlain: localPlain[name], localSecret: localSecrets[name], effectivePlain: effectivePlain[name], effectiveSecret: reference, secret: reference === undefined ? undefined : await this.digestSecret(environmentSecretKey(reference)) }));
+    }
+    for (const provider of ['claude', 'codex'] as const) targets.set(`primary:${provider}`, stable({ local: this.storage.local(PRIMARY_PROFILE_KEYS[provider], scope), effective: this.storage.effective(PRIMARY_PROFILE_KEYS[provider], scope) }));
     const token = crypto.randomUUID();
-    this.baselines.set(token, state);
+    this.baselines.set(token, { scope: this.scopeKey(scope), targets });
+    if (this.baselines.size > 200) this.baselines.delete(this.baselines.keys().next().value!);
     return token;
   }
-  private async matches(scope: SettingsScope, baseline: string, message: SettingsViewMessage): Promise<boolean> {
-    // A whole-snapshot token makes external changes visible. Relevant writes also
-    // use this token, so another dirty form cannot unknowingly overwrite a row.
+  private target(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' }>): string {
+    if (message.type === 'saveProfile' || message.type === 'resetProfile' || message.type === 'deleteProfile' || message.type === 'setProviderKey' || message.type === 'removeProviderKey') return `profile:${message.profileId}`;
+    if (message.type === 'saveEnvironment' || message.type === 'removeEnvironment') return `env:${message.profileId ?? 'general'}:${message.name}`;
+    return `primary:${message.provider}`;
+  }
+  private async matches(scope: SettingsScope, baseline: string, message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' }>): Promise<boolean> {
     const recorded = this.baselines.get(baseline);
-    if (recorded === undefined) return false;
-    const current = await this.baseline(scope);
-    return recorded === this.baselines.get(current);
+    if (recorded === undefined || recorded.scope !== this.scopeKey(scope)) return false;
+    const currentToken = await this.baseline(scope);
+    return recorded.targets.get(this.target(message)) === this.baselines.get(currentToken)?.targets.get(this.target(message));
   }
   private async conflict(requestId: string, scope: SettingsScope): Promise<SettingsHostMessage> {
     const snapshot = await this.snapshot(scope);
@@ -122,19 +163,16 @@ export class SettingsService {
   private stringValue(value: unknown): string | undefined { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }
   private async profileSnapshot(profile: ProviderProfile, source: 'local' | 'inherited', sourceScope: SettingsScope | undefined, scope: SettingsScope): Promise<SettingsProfile> {
     const raw = record((record(this.storage.effective(PROFILE_DEFINITIONS_KEY, scope)) ?? {})[profile.id]);
-    return { id: profile.id, preset: PROVIDER_PRESETS.some(preset => preset.id === profile.id), source, ...(sourceScope ? { sourceScope } : {}), fields: { displayName: (raw?.displayName as string | undefined) ?? profile.displayName, baseUrl: (raw?.baseUrl as string | undefined) ?? profile.baseUrl, harnesses: [...profile.harnesses], credentialEnvVar: (raw?.credentialEnvVar as string | undefined) ?? profile.credentialEnvVar, primaryModel: (raw?.primaryModel as string | undefined) ?? profile.primaryModel, subagentModel: (raw?.subagentModel as string | undefined) ?? profile.subagentModel, catalog: [...profile.catalog] }, credential: await profileCredentialStatus(this.secrets, profile, this.ambient), environment: await this.environmentRows(scope, profile.id) };
+    const local = record((record(this.storage.local(PROFILE_DEFINITIONS_KEY, scope)) ?? {})[profile.id]);
+    const localFields = local === undefined ? undefined : this.visibleFields(local);
+    return { id: profile.id, preset: PROVIDER_PRESETS.some(preset => preset.id === profile.id), source, ...(sourceScope ? { sourceScope } : {}), fields: { displayName: (raw?.displayName as string | undefined) ?? profile.displayName, baseUrl: (raw?.baseUrl as string | undefined) ?? profile.baseUrl, harnesses: [...profile.harnesses], credentialEnvVar: (raw?.credentialEnvVar as string | undefined) ?? profile.credentialEnvVar, primaryModel: (raw?.primaryModel as string | undefined) ?? profile.primaryModel, subagentModel: (raw?.subagentModel as string | undefined) ?? profile.subagentModel, catalog: [...profile.catalog] }, ...(localFields ? { localFields } : {}), credential: await profileCredentialStatus(this.secrets, profile, this.ambient), environment: await this.environmentRows(scope, profile.id) };
+  }
+  private visibleFields(fields: RecordValue): SettingsProfileFields {
+    return { ...(typeof fields.displayName === 'string' ? { displayName: fields.displayName } : {}), ...(typeof fields.baseUrl === 'string' ? { baseUrl: fields.baseUrl } : {}), ...(Array.isArray(fields.harnesses) ? { harnesses: fields.harnesses.filter(item => item === 'claude' || item === 'codex') as ('claude' | 'codex')[] } : {}), ...(typeof fields.credentialEnvVar === 'string' ? { credentialEnvVar: fields.credentialEnvVar } : {}), ...(typeof fields.primaryModel === 'string' ? { primaryModel: fields.primaryModel } : {}), ...(typeof fields.subagentModel === 'string' ? { subagentModel: fields.subagentModel } : {}), ...(Array.isArray(fields.catalog) ? { catalog: fields.catalog.filter(item => record(item) && typeof item.id === 'string' && typeof item.canonical === 'string') as ModelCatalogEntry[] } : {}) };
   }
   private async invalidProfileSnapshot(id: string, value: unknown, scope: SettingsScope): Promise<SettingsProfile> {
     const fields = record(value) ?? {};
-    const allowed: SettingsProfileFields = {
-      ...(typeof fields.displayName === 'string' ? { displayName: fields.displayName } : {}),
-      ...(typeof fields.baseUrl === 'string' ? { baseUrl: fields.baseUrl } : {}),
-      ...(Array.isArray(fields.harnesses) ? { harnesses: fields.harnesses.filter(item => item === 'claude' || item === 'codex') as ('claude' | 'codex')[] } : {}),
-      ...(typeof fields.credentialEnvVar === 'string' ? { credentialEnvVar: fields.credentialEnvVar } : {}),
-      ...(typeof fields.primaryModel === 'string' ? { primaryModel: fields.primaryModel } : {}),
-      ...(typeof fields.subagentModel === 'string' ? { subagentModel: fields.subagentModel } : {}),
-      ...(Array.isArray(fields.catalog) ? { catalog: fields.catalog.filter(item => record(item) && typeof item.id === 'string' && typeof item.canonical === 'string').map(item => ({ id: (item as RecordValue).id as string, canonical: (item as RecordValue).canonical as string, ...(typeof (item as RecordValue).displayName === 'string' ? { displayName: (item as RecordValue).displayName as string } : {}) })) } : {}),
-    };
+    const allowed = this.visibleFields(fields);
     return { id, preset: false, source: 'local', fields: allowed, credential: { source: 'missing', description: 'Profile definition is invalid; correct the fields before storing a key.' }, environment: await this.environmentRows(scope, id) };
   }
   private async environmentRows(scope: SettingsScope, profileId?: string): Promise<SettingsEnvironmentRow[]> {
