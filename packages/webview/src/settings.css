@@ -3,7 +3,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; color: var(--va-text); background: var(--va-surface-base); font-family: var(--va-font-ui); font-size: var(--vscode-font-size); }
 button, input, select, textarea { font: inherit; }
-button { cursor: pointer; }
+button { cursor: pointer; padding:6px 10px; border:1px solid var(--va-button-border); border-radius:3px; background:var(--va-secondary-bg); color:var(--va-secondary-fg); }
 .vs-settings { display: grid; grid-template-columns: minmax(154px, 24%) minmax(0, 1fr); min-height: 100vh; }
 .vs-settings-nav { padding: 16px 10px; background: var(--va-surface-chrome); border-right: 1px solid var(--va-border); }
 .vs-settings-nav h1 { margin: 0 0 16px; font-size: 1.1em; color: var(--va-text-strong); }
@@ -56,4 +56,4 @@ button { cursor: pointer; }
 .environment-editor-form label { display:flex; flex-direction:column; gap:4px; }
 .environment-editor-form input { padding:6px; background:var(--va-input-bg); color:var(--va-input-fg); border:1px solid var(--va-input-border); }
 .environment-editor-error { color:var(--va-error); }
-@media (max-width: 620px) { .vs-settings { grid-template-columns:1fr; } .vs-settings-nav { border-right:0; border-bottom:1px solid var(--va-border); display:flex; gap:8px; align-items:center; padding:10px; } .vs-settings-nav h1 { margin:0; } .vs-settings-nav button { width:auto; } .settings-layout { grid-template-columns:1fr; } .field-grid { grid-template-columns:1fr; } }
+@media (max-width: 620px) { .vs-settings { grid-template-columns:1fr; grid-template-rows:auto 1fr; } .vs-settings-nav { border-right:0; border-bottom:1px solid var(--va-border); display:flex; gap:8px; align-items:center; padding:10px; } .vs-settings-nav h1 { margin:0; } .vs-settings-nav button { width:auto; } .settings-layout { grid-template-columns:1fr; } .field-grid { grid-template-columns:1fr; } }
