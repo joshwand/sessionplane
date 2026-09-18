@@ -59,12 +59,15 @@ export class SettingsPanel implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private readonly disposables: vscode.Disposable[] = [];
   private currentScope: SettingsScope = { kind: 'user' };
+  private loadGeneration = 0;
+  private mutationDepth = 0;
+  private refreshPending = false;
 
   constructor(private readonly context: vscode.ExtensionContext, private readonly service: SettingsService) {
     this.disposables.push(vscode.workspace.onDidChangeConfiguration((event) => {
-      if (this.panel !== undefined && event.affectsConfiguration(CONFIG_SECTION)) void this.refresh();
+      if (this.panel !== undefined && event.affectsConfiguration(CONFIG_SECTION)) this.requestRefresh();
     }));
-    this.disposables.push(context.secrets.onDidChange(() => { if (this.panel !== undefined) void this.refresh(); }));
+    this.disposables.push(context.secrets.onDidChange(() => { if (this.panel !== undefined) this.requestRefresh(); }));
   }
 
   show(): void {
@@ -86,19 +89,46 @@ export class SettingsPanel implements vscode.Disposable {
     if (activePanel === undefined) return;
     this.currentScope = message.scope;
     try {
-      const response: SettingsHostMessage = message.type === 'ready' || message.type === 'loadSettings'
-        ? await this.service.load(message.scope, message.requestId)
-        : await this.service.handle(message);
+      if (message.type === 'ready' || message.type === 'loadSettings') {
+        const generation = ++this.loadGeneration;
+        const response = await this.service.load(message.scope, message.requestId);
+        if (this.panel === activePanel && generation === this.loadGeneration && this.sameScope(message.scope, this.currentScope)) {
+          void activePanel.webview.postMessage(response);
+        }
+        return;
+      }
+      this.mutationDepth += 1;
+      const response = await this.service.handle(message);
+      // A settled mutation is newer than every outstanding load/refresh.
+      ++this.loadGeneration;
       if (this.panel === activePanel) void activePanel.webview.postMessage(response);
     } catch {
       if (this.panel === activePanel) void activePanel.webview.postMessage({ type: 'settingsResult', requestId: message.requestId, ok: false, code: 'storage', error: 'Settings could not be loaded. Try again.' });
+    } finally {
+      if (message.type !== 'ready' && message.type !== 'loadSettings') {
+        this.mutationDepth -= 1;
+        if (this.mutationDepth === 0 && this.refreshPending) { this.refreshPending = false; void this.refresh(); }
+      }
     }
   }
 
-  private async refresh(): Promise<void> {
-    const response = await this.service.load(this.currentScope, 'external-change');
-    this.panel?.webview.postMessage(response);
+  private requestRefresh(): void {
+    if (this.mutationDepth > 0) { this.refreshPending = true; return; }
+    void this.refresh();
   }
+
+  private async refresh(): Promise<void> {
+    const activePanel = this.panel;
+    if (activePanel === undefined) return;
+    const scope = this.currentScope;
+    const generation = ++this.loadGeneration;
+    const response = await this.service.load(scope, 'external-change');
+    if (this.panel === activePanel && generation === this.loadGeneration && this.sameScope(scope, this.currentScope)) {
+      void activePanel.webview.postMessage(response);
+    }
+  }
+
+  private sameScope(a: SettingsScope, b: SettingsScope): boolean { return a.kind === b.kind && (a.kind !== 'folder' || b.kind !== 'folder' || a.uri === b.uri); }
 
   dispose(): void { for (const disposable of this.disposables.splice(0)) disposable.dispose(); this.panel = undefined; }
 }

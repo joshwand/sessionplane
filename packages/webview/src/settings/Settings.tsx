@@ -123,6 +123,7 @@ export function Settings(): JSX.Element {
     const scope = snapshot?.availableScopes.find((candidate) => scopeKey(candidate) === key);
     if (scope === undefined) return;
     if (dirty) { setDirtyBlocked(true); return; }
+    if (scope.kind === 'folder') setTab('environment');
     load(scope);
   };
   const setField = <K extends keyof Draft>(key: K, value: Draft[K]): void => setDraft((previous) => ({ ...previous, [key]: value }));
@@ -163,12 +164,12 @@ export function Settings(): JSX.Element {
     </nav>
     <section className="vs-settings-main">
       <div className="settings-toolbar"><h2>{tab === 'providers' ? 'Providers' : 'Environment'}</h2>
-        <label>Scope <select className="settings-scope" value={snapshot === undefined ? 'user' : scopeKey(snapshot.scope)} onChange={(event) => changeScope(event.target.value)}>{(snapshot?.availableScopes ?? [{ kind: 'user' }]).map((scope) => <option key={scopeKey(scope)} value={scopeKey(scope)}>{scopeLabel(scope)}</option>)}</select></label>
+        <label>Scope <select disabled={busy} className="settings-scope" value={snapshot === undefined ? 'user' : scopeKey(snapshot.scope)} onChange={(event) => changeScope(event.target.value)}>{(snapshot?.availableScopes ?? [{ kind: 'user' }]).map((scope) => <option key={scopeKey(scope)} value={scopeKey(scope)}>{scopeLabel(scope)}</option>)}</select></label>
       </div>
       {dirtyBlocked && <div className="settings-error">You have unsaved changes. Save or discard them before changing sections, scope, or provider. <button onClick={discard}>Discard and reload</button></div>}
       {error !== undefined && <div className="settings-error" role="alert">{error}</div>}
       {notice !== undefined && <div className="settings-status" role="status">{notice}</div>}
-      {snapshot === undefined ? <p className="muted">Loading settings…</p> : tab === 'environment' ? <section className="env-slot"><p className="muted">Profile variables override these variables.</p><EnvironmentEditor key={`general-${editorKey}`} rows={snapshot.environment} scope={snapshot.scope} baseline={baseline} busy={busy} {...(error === undefined ? {} : { error })} requestId={requestId} onSave={(message) => send(message)} onRemove={(message) => send(message)} onDirtyChange={setEnvironmentDirty} /></section> : <div className="settings-layout">
+      {snapshot === undefined ? <p className="muted">Loading settings…</p> : tab === 'environment' || snapshot.scope.kind === 'folder' ? <section className="env-slot"><p className="muted">Profile variables override these variables.</p><EnvironmentEditor key={`general-${editorKey}`} rows={snapshot.environment} scope={snapshot.scope} baseline={baseline} busy={busy} {...(error === undefined ? {} : { error })} requestId={requestId} onSave={(message) => send(message)} onRemove={(message) => send(message)} onDirtyChange={setEnvironmentDirty} /></section> : <div className="settings-layout">
         <aside className="profile-list" aria-label="Provider profiles">{snapshot.profiles.map((profile) => <button key={profile.id} aria-current={profile.id === selectedId} onClick={() => chooseProfile(profile.id)}>{profile.fields.displayName ?? profile.id}{profile.source === 'inherited' ? ' (inherited)' : ''}</button>)}<button className="add-provider" onClick={addCustom}>+ Add provider</button></aside>
         <section className="profile-form">{selectedId === undefined ? <p className="muted">Select a provider.</p> : <>
           <h3>{newProfile ? 'Custom provider' : draft.displayName || selectedId}</h3><p className="muted">{selected?.source === 'inherited' ? `Inherited from ${selected.sourceScope === undefined ? 'another scope' : scopeLabel(selected.sourceScope)}. Saving creates an override here.` : 'Provider credentials are shared across workspaces using this profile.'}</p>
