@@ -22,11 +22,15 @@ export interface SettingsEnvironmentRow {
   secretStatus?: 'saved' | 'missing';
   source: 'local' | 'inherited';
   sourceScope?: SettingsScope;
+  /** A local secret mapping wins over a same-named plain entry. */
+  shadowedPlain?: boolean;
 }
 
 export interface SettingsProfile {
   id: string;
   preset: boolean;
+  source: 'local' | 'inherited';
+  sourceScope?: SettingsScope;
   fields: {
     displayName?: string;
     baseUrl?: string;
@@ -42,6 +46,7 @@ export interface SettingsProfile {
 
 export interface SettingsSnapshot {
   scope: SettingsScope;
+  availableScopes: SettingsScope[];
   profiles: SettingsProfile[];
   environment: SettingsEnvironmentRow[];
   primaryProfiles: Partial<Record<AgentProvider, string>>;
@@ -63,11 +68,11 @@ export type SettingsViewMessage =
   | { type: 'saveProfile'; requestId: string; scope: SettingsScope; profileId: string; fields: SettingsProfileFields; baseline: string; create?: boolean }
   | { type: 'resetProfile'; requestId: string; scope: SettingsScope; profileId: string; baseline: string }
   | { type: 'deleteProfile'; requestId: string; scope: SettingsScope; profileId: string; baseline: string }
-  | { type: 'setProviderKey'; requestId: string; profileId: string; value: string }
-  | { type: 'removeProviderKey'; requestId: string; profileId: string }
+  | { type: 'setProviderKey'; requestId: string; scope: SettingsScope; profileId: string; value: string; baseline: string }
+  | { type: 'removeProviderKey'; requestId: string; scope: SettingsScope; profileId: string; baseline: string }
   | { type: 'saveEnvironment'; requestId: string; scope: SettingsScope; profileId?: string; name: string; kind: 'plain' | 'secret'; value: string; baseline: string }
   | { type: 'removeEnvironment'; requestId: string; scope: SettingsScope; profileId?: string; name: string; baseline: string }
-  | { type: 'setPrimaryProfile'; requestId: string; scope: SettingsScope; provider: AgentProvider; profileId?: string };
+  | { type: 'setPrimaryProfile'; requestId: string; scope: SettingsScope; provider: AgentProvider; profileId?: string; baseline: string };
 
 export type SettingsHostMessage =
   | { type: 'settingsSnapshot'; requestId: string; snapshot: SettingsSnapshot; baseline: string }
