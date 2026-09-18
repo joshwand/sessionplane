@@ -83,4 +83,64 @@ describe('SettingsService', () => {
     expect(result).toMatchObject({ ok: false, code: 'validation' });
     expect((values.providerProfiles as Record<string, unknown>).custom).toBeDefined();
   });
+
+  it('refuses deletion while an affected scope names the profile as a fallback', async () => {
+    const { service, values } = fake();
+    values['codex.fallbackProfiles'] = ['custom'];
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') return;
+    const result = await service.handle({ type: 'deleteProfile', requestId: 'delete', scope: user, profileId: 'custom', baseline: loaded.baseline });
+    expect(result).toMatchObject({ ok: false, code: 'validation' });
+  });
+
+  it('writes an inherited custom profile edit sparsely and retains advanced source fields', async () => {
+    const workspace: SettingsScope = { kind: 'workspace' };
+    const userProfiles = { custom: { displayName: 'Custom', baseUrl: 'https://example.test', harnesses: ['codex'], credentialEnvVar: 'CUSTOM_KEY', catalog: [{ id: 'model', canonical: 'model' }], primaryModel: 'model', subagentModel: 'model', harnessBaseUrl: { codex: 'https://advanced.example.test' } } };
+    const local: Record<string, unknown> = { providerProfiles: {} };
+    const storage: SettingsStorage = {
+      effective: key => key === 'providerProfiles' ? userProfiles : undefined,
+      local: key => local[key], inheritedScope: scope => scope.kind === 'workspace' ? user : undefined,
+      availableScopes: () => [user, workspace], update: async (key, value) => { local[key] = value; },
+    };
+    const secrets = { get: async () => undefined, store: async () => undefined, delete: async () => undefined };
+    const service = new SettingsService(storage, secrets, {});
+    const loaded = await service.load(workspace);
+    if (loaded.type !== 'settingsSnapshot') return;
+    const result = await service.handle({ type: 'saveProfile', requestId: 'save', scope: workspace, profileId: 'custom', fields: { displayName: 'Renamed', baseUrl: 'https://example.test', harnesses: ['codex'], credentialEnvVar: 'CUSTOM_KEY', catalog: [{ id: 'model', canonical: 'model' }], primaryModel: 'model', subagentModel: 'model' }, baseline: loaded.baseline });
+    expect(result).toMatchObject({ ok: true });
+    expect(local.providerProfiles).toEqual({ custom: { displayName: 'Renamed' } });
+    expect(userProfiles.custom.harnessBaseUrl).toEqual({ codex: 'https://advanced.example.test' });
+  });
+
+  it('restores the first environment setting when writing its secret map fails', async () => {
+    const values: Record<string, unknown> = { env: { OLD: 'plain' }, envSecrets: { TOKEN: 'old-reference' } };
+    let writes = 0;
+    const storage: SettingsStorage = {
+      effective: key => values[key], local: key => values[key], availableScopes: () => [user],
+      update: async (key, value) => { writes++; if (writes === 2) throw new Error('second write failed'); values[key] = value; },
+    };
+    const secrets = { get: async () => undefined, store: async () => undefined, delete: async () => undefined };
+    const service = new SettingsService(storage, secrets, {});
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') return;
+    const result = await service.handle({ type: 'saveEnvironment', requestId: 'save', scope: user, name: 'TOKEN', kind: 'plain', value: 'replacement', baseline: loaded.baseline });
+    expect(result).toMatchObject({ ok: false, code: 'storage' });
+    expect(values).toEqual({ env: { OLD: 'plain' }, envSecrets: { TOKEN: 'old-reference' } });
+  });
+
+  it('reports partial state when environment compensation itself fails', async () => {
+    const values: Record<string, unknown> = { env: { OLD: 'plain' }, envSecrets: { TOKEN: 'old-reference' } };
+    let writes = 0;
+    const storage: SettingsStorage = {
+      effective: key => values[key], local: key => values[key], availableScopes: () => [user],
+      update: async (key, value) => { writes++; if (writes === 2 || writes === 3) throw new Error('write failed'); values[key] = value; },
+    };
+    const secrets = { get: async () => undefined, store: async () => undefined, delete: async () => undefined };
+    const service = new SettingsService(storage, secrets, {});
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') return;
+    const result = await service.handle({ type: 'saveEnvironment', requestId: 'save', scope: user, name: 'TOKEN', kind: 'plain', value: 'replacement', baseline: loaded.baseline });
+    expect(result).toMatchObject({ ok: false, code: 'storage', error: expect.stringContaining('partially') });
+    expect(values.env).toEqual({ OLD: 'plain', TOKEN: 'replacement' });
+  });
 });
