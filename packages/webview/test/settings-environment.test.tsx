@@ -28,6 +28,7 @@ describe('EnvironmentEditor', () => {
     expect(screen.getByText('Secret saved')).toBeTruthy();
     expect(screen.getByText('Inherited')).toBeTruthy();
     expect(screen.getByText('from-user')).toBeTruthy();
+    expect(screen.getByText('Inherited from User.')).toBeTruthy();
     expect(screen.getByText(/takes precedence over a plain value/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Override here' })).toBeTruthy();
   });
@@ -87,6 +88,16 @@ describe('EnvironmentEditor', () => {
     rerender(<EnvironmentEditor rows={rows} scope={{ kind: 'workspace' }} baseline="base-2" requestId={() => 'request-2'} onSave={vi.fn()} onRemove={vi.fn()} onDirtyChange={onDirtyChange} />);
     expect(screen.queryByLabelText('Value')).toBeNull();
     expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('does not let another row action replace a dirty draft', () => {
+    editor();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'us-west-2' } });
+    expect((screen.getByRole('button', { name: 'Replace' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getAllByRole('button', { name: 'Remove' })[1] as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Override here' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Value') as HTMLInputElement).value).toBe('us-west-2');
   });
 
   it('removes a local value through the scoped mutation contract', () => {

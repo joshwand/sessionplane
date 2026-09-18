@@ -60,6 +60,13 @@ function validationError(draft: Draft, rows: SettingsEnvironmentRow[]): string |
   return undefined;
 }
 
+function scopeLabel(scope: SettingsScope | undefined): string {
+  if (scope === undefined) return 'another scope';
+  if (scope.kind === 'user') return 'User';
+  if (scope.kind === 'workspace') return 'Workspace';
+  return `Folder: ${scope.uri}`;
+}
+
 /**
  * Edits one settings layer at a time. Secret values only exist in the password
  * input until a save request is posted; rows contain only secret status.
@@ -141,8 +148,8 @@ export function EnvironmentEditor(props: EnvironmentEditorProps): JSX.Element {
             <span role="cell">{row.name}</span>
             <span role="cell">{row.kind === 'secret' ? (row.secretStatus === 'missing' ? 'Secret missing' : 'Secret saved') : row.value}</span>
             <span role="cell">
-              <button type="button" disabled={props.busy} onClick={() => { setValidation(undefined); setDraft(draftFor(row)); }}>{row.kind === 'secret' && row.secretStatus === 'missing' ? 'Set value' : row.kind === 'secret' ? 'Replace' : 'Edit'}</button>
-              <button type="button" disabled={props.busy} onClick={() => remove(row.name)}>Remove</button>
+              <button type="button" disabled={props.busy || dirty} onClick={() => { setValidation(undefined); setDraft(draftFor(row)); }}>{row.kind === 'secret' && row.secretStatus === 'missing' ? 'Set value' : row.kind === 'secret' ? 'Replace' : 'Edit'}</button>
+              <button type="button" disabled={props.busy || dirty} onClick={() => remove(row.name)}>Remove</button>
             </span>
             {row.shadowedPlain && <p className="environment-editor-note">A secret in this scope takes precedence over a plain value with this name.</p>}
           </div>
@@ -156,13 +163,14 @@ export function EnvironmentEditor(props: EnvironmentEditorProps): JSX.Element {
             <div className="environment-editor-row" key={`inherited:${row.name}`}>
               <span>{row.name}</span>
               <span>{row.kind === 'secret' ? (row.secretStatus === 'missing' ? 'Secret missing' : 'Secret saved') : row.value}</span>
-              <span><button type="button" disabled={props.busy} onClick={() => { setValidation(undefined); setDraft({ mode: 'add', name: row.name, kind: row.kind, value: row.kind === 'plain' ? row.value ?? '' : '' }); }}>Override here</button></span>
+              <span><button type="button" disabled={props.busy || dirty} onClick={() => { setValidation(undefined); setDraft({ mode: 'add', name: row.name, kind: row.kind, value: row.kind === 'plain' ? row.value ?? '' : '' }); }}>Override here</button></span>
+              <p className="environment-editor-source">Inherited from {scopeLabel(row.sourceScope)}.</p>
             </div>
           ))}
         </div>
       )}
       {draft === undefined ? (
-        <button type="button" disabled={props.busy} onClick={beginAdd}>Add variable</button>
+        <button type="button" disabled={props.busy || dirty} onClick={beginAdd}>Add variable</button>
       ) : (
         <form className="environment-editor-form" onSubmit={(event) => { event.preventDefault(); save(); }}>
           <label>Variable
