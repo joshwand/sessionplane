@@ -38,25 +38,27 @@ function record(value: unknown): RecordValue | undefined {
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
 function stable(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
-  if (record(value)) return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(',')}}`;
+  const object = record(value);
+  if (object) return `{${Object.keys(object).sort().map(key => `${JSON.stringify(key)}:${stable(object[key])}`).join(',')}}`;
   return JSON.stringify(value);
 }
-function localMap(value: unknown): Record<string, string> { return parsePlainEnvironmentMap(value, 'environment').ok ? parsePlainEnvironmentMap(value, 'environment').values : {}; }
+function localMap(value: unknown): Record<string, string> { const parsed = parsePlainEnvironmentMap(value, 'environment'); return parsed.ok ? parsed.values : {}; }
 function refs(value: unknown): Record<string, string> { return localMap(value); }
 function safeProfileId(id: string): boolean { return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id) && !id.startsWith(ENVIRONMENT_SECRET_PREFIX); }
 class SettingsFailure extends Error {}
 
 export class SettingsService {
+  private readonly baselines = new Map<string, string>();
   constructor(private readonly storage: SettingsStorage, private readonly secrets: ProfileSecretStore, private readonly ambient: Readonly<Record<string, string | undefined>> = process.env) {}
 
   async load(scope: SettingsScope, requestId = 'load'): Promise<SettingsHostMessage> {
     const snapshot = await this.snapshot(scope);
-    return { type: 'settingsSnapshot', requestId, snapshot, baseline: this.baseline(scope) };
+    return { type: 'settingsSnapshot', requestId, snapshot, baseline: await this.baseline(scope) };
   }
 
   async handle(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' }>): Promise<SettingsHostMessage> {
     try {
-      if ('baseline' in message && !this.matches(message.scope, message.baseline, message)) return this.conflict(message.requestId, message.scope);
+      if ('baseline' in message && !(await this.matches(message.scope, message.baseline, message))) return this.conflict(message.requestId, message.scope);
       switch (message.type) {
         case 'saveProfile': await this.saveProfile(message); break;
         case 'resetProfile': await this.resetProfile(message.scope, message.profileId); break;
@@ -68,7 +70,7 @@ export class SettingsService {
         case 'setPrimaryProfile': await this.setPrimary(message.scope, message.provider, message.profileId); break;
       }
       const snapshot = await this.snapshot(message.scope);
-      return { type: 'settingsResult', requestId: message.requestId, ok: true, snapshot, baseline: this.baseline(message.scope) };
+      return { type: 'settingsResult', requestId: message.requestId, ok: true, snapshot, baseline: await this.baseline(message.scope) };
     } catch (error) {
       // SecretStorage implementations may include their input in an Error. Do
       // not relay storage errors across the bridge; validation errors below
@@ -78,17 +80,25 @@ export class SettingsService {
     }
   }
 
-  private baseline(scope: SettingsScope): string {
-    return stable({ profiles: this.storage.local(PROFILE_DEFINITIONS_KEY, scope), env: this.storage.local(ENV, scope), envSecrets: this.storage.local(ENV_SECRETS, scope), claude: this.storage.local(PRIMARY_PROFILE_KEYS.claude, scope), codex: this.storage.local(PRIMARY_PROFILE_KEYS.codex, scope) });
+  private async baseline(scope: SettingsScope): Promise<string> {
+    const profileIds = new Set([...PROVIDER_PRESETS.map(profile => profile.id), ...Object.keys(record(this.storage.effective(PROFILE_DEFINITIONS_KEY, scope)) ?? {})]);
+    const credentials = await Promise.all([...profileIds].sort().map(async id => [id, (await this.secrets.get(id)) !== undefined]));
+    const state = stable({ profiles: this.storage.effective(PROFILE_DEFINITIONS_KEY, scope), env: this.storage.effective(ENV, scope), envSecrets: this.storage.effective(ENV_SECRETS, scope), claude: this.storage.effective(PRIMARY_PROFILE_KEYS.claude, scope), codex: this.storage.effective(PRIMARY_PROFILE_KEYS.codex, scope), credentials });
+    const token = crypto.randomUUID();
+    this.baselines.set(token, state);
+    return token;
   }
-  private matches(scope: SettingsScope, baseline: string, message: SettingsViewMessage): boolean {
+  private async matches(scope: SettingsScope, baseline: string, message: SettingsViewMessage): Promise<boolean> {
     // A whole-snapshot token makes external changes visible. Relevant writes also
     // use this token, so another dirty form cannot unknowingly overwrite a row.
-    return this.baseline(scope) === baseline;
+    const recorded = this.baselines.get(baseline);
+    if (recorded === undefined) return false;
+    const current = await this.baseline(scope);
+    return recorded === this.baselines.get(current);
   }
   private async conflict(requestId: string, scope: SettingsScope): Promise<SettingsHostMessage> {
     const snapshot = await this.snapshot(scope);
-    return { type: 'settingsResult', requestId, ok: false, code: 'conflict', error: 'Settings changed outside this form. Reload before saving.', snapshot, baseline: this.baseline(scope) };
+    return { type: 'settingsResult', requestId, ok: false, code: 'conflict', error: 'Settings changed outside this form. Reload before saving.', snapshot, baseline: await this.baseline(scope) };
   }
 
   private config(scope: SettingsScope): { get<T>(key: string): T | undefined; inspect<T>(): undefined } {
@@ -105,7 +115,9 @@ export class SettingsService {
     for (const [id, value] of Object.entries(localProfiles)) {
       if (!profiles.some(profile => profile.id === id)) profiles.push(await this.invalidProfileSnapshot(id, value, scope));
     }
-    return { scope, availableScopes: this.storage.availableScopes(scope), profiles, environment: await this.environmentRows(scope), primaryProfiles: { claude: this.stringValue(this.storage.effective(PRIMARY_PROFILE_KEYS.claude, scope)), codex: this.stringValue(this.storage.effective(PRIMARY_PROFILE_KEYS.codex, scope)) } };
+    const claude = this.stringValue(this.storage.effective(PRIMARY_PROFILE_KEYS.claude, scope));
+    const codex = this.stringValue(this.storage.effective(PRIMARY_PROFILE_KEYS.codex, scope));
+    return { scope, availableScopes: this.storage.availableScopes(scope), profiles, environment: await this.environmentRows(scope), primaryProfiles: { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) } };
   }
   private stringValue(value: unknown): string | undefined { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }
   private async profileSnapshot(profile: ProviderProfile, source: 'local' | 'inherited', sourceScope: SettingsScope | undefined, scope: SettingsScope): Promise<SettingsProfile> {
@@ -137,7 +149,7 @@ export class SettingsService {
     return Promise.all([...names].sort().map(async name => {
       const secret = effectiveSecret[name]; const local = Object.hasOwn(localPlain, name) || Object.hasOwn(localSecret, name);
       if (secret !== undefined) return { name, kind: 'secret', secretStatus: (await this.secrets.get(environmentSecretKey(secret))) ? 'saved' : 'missing', source: local ? 'local' : 'inherited', ...(!local && inherited ? { sourceScope: inherited } : {}), ...(Object.hasOwn(effectivePlain, name) ? { shadowedPlain: true } : {}) };
-      return { name, kind: 'plain', value: effectivePlain[name], source: local ? 'local' : 'inherited', ...(!local && inherited ? { sourceScope: inherited } : {}) };
+      return { name, kind: 'plain', value: effectivePlain[name]!, source: local ? 'local' : 'inherited', ...(!local && inherited ? { sourceScope: inherited } : {}) };
     }));
   }
 
@@ -179,7 +191,7 @@ export class SettingsService {
     } catch (error) {
       // A reference was never published if the mapping write failed. Best
       // effort cleanup avoids accumulating a key which no configuration owns.
-      if (createdReference !== undefined) await this.secrets.delete(environmentSecretKey(createdReference)).catch(() => undefined);
+      if (createdReference !== undefined) await Promise.resolve(this.secrets.delete(environmentSecretKey(createdReference))).catch(() => undefined);
       throw error;
     }
   }
