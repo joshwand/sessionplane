@@ -63,4 +63,24 @@ describe('SettingsService', () => {
     expect(first).toMatchObject({ ok: true });
     expect(second).toMatchObject({ ok: false, code: 'conflict' });
   });
+
+  it('rejects malformed local environment maps without replacing them', async () => {
+    const { service, values } = fake();
+    values.env = { GOOD: 'ok', BAD: 3 };
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') return;
+    const result = await service.handle({ type: 'saveEnvironment', requestId: 'save', scope: user, name: 'NEW', kind: 'plain', value: 'value', baseline: loaded.baseline });
+    expect(result).toMatchObject({ ok: false, code: 'validation' });
+    expect(values.env).toEqual({ GOOD: 'ok', BAD: 3 });
+  });
+
+  it('refuses deletion while an affected scope still names the profile as default', async () => {
+    const { service, values } = fake();
+    values['codex.primaryProfile'] = 'custom';
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') return;
+    const result = await service.handle({ type: 'deleteProfile', requestId: 'delete', scope: user, profileId: 'custom', baseline: loaded.baseline });
+    expect(result).toMatchObject({ ok: false, code: 'validation' });
+    expect((values.providerProfiles as Record<string, unknown>).custom).toBeDefined();
+  });
 });
