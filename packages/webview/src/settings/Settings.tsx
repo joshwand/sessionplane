@@ -101,12 +101,20 @@ export function Settings(): JSX.Element {
         const operation = operations.current.get(message.requestId) ?? { kind: 'other' as const }; operations.current.delete(message.requestId);
         setNotice(operation.kind === 'key' ? 'Profile saved and key stored securely.' : 'Saved.');
         if (operation.kind === 'profile' && keyToStore.current !== undefined && operation.profileId !== undefined) {
-          const value = keyToStore.current; keyToStore.current = undefined; acceptSnapshot(message.snapshot, message.baseline, false);
+          const value = keyToStore.current; keyToStore.current = undefined; setKey(''); setNewProfile(false);
+          setDraft(profileDraft(message.snapshot.profiles.find((profile) => profile.id === operation.profileId)));
+          acceptSnapshot(message.snapshot, message.baseline, false);
           send({ type: 'setProviderKey', requestId: requestId(), scope: message.snapshot.scope, profileId: operation.profileId, value, baseline: message.baseline }, 'key');
         } else acceptSnapshot(message.snapshot, message.baseline);
       }
       else {
+        const operation = operations.current.get(message.requestId); operations.current.delete(message.requestId);
         setBusy(false); setError(message.error);
+        if (operation?.kind === 'profile' || operation?.kind === 'key') {
+          keyToStore.current = undefined;
+          setKey('');
+        }
+        if (operation?.kind === 'key') setError('Profile saved, but the API key was not stored. Enter it again and choose Replace key.');
         if (!dirtyRef.current && message.snapshot !== undefined && message.baseline !== undefined) {
           setSnapshot(message.snapshot); setBaseline(message.baseline);
           if (message.code === 'conflict') setDirtyBlocked(true);
@@ -119,7 +127,7 @@ export function Settings(): JSX.Element {
     if (dirty) { setDirtyBlocked(true); return; }
     setSelectedId(id); setNewProfile(false); setDraft(profileDraft(snapshot?.profiles.find((profile) => profile.id === id))); setError(undefined); setNotice(undefined);
   };
-  const discard = (): void => { setDraft(profileDraft(selected)); setKey(''); setNewProfile(false); setEnvironmentDirty(false); setEditorKey((current) => current + 1); setDirtyBlocked(false); setError(undefined); if (snapshot !== undefined) load(snapshot.scope); };
+  const discard = (): void => { keyToStore.current = undefined; setDraft(profileDraft(selected)); setKey(''); setNewProfile(false); setEnvironmentDirty(false); setEditorKey((current) => current + 1); setDirtyBlocked(false); setError(undefined); if (snapshot !== undefined) load(snapshot.scope); };
   const changeScope = (key: string): void => {
     const scope = snapshot?.availableScopes.find((candidate) => scopeKey(candidate) === key);
     if (scope === undefined) return;
