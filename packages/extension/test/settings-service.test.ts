@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+import type { SettingsScope } from '@vsagent/session-view';
+import { SettingsService, type SettingsStorage } from '../src/settings-service.js';
+
+const user: SettingsScope = { kind: 'user' };
+
+function fake() {
+  const values: Record<string, unknown> = { providerProfiles: { custom: { displayName: 'Custom', baseUrl: 'https://example.test', harnesses: ['codex'], credentialEnvVar: 'CUSTOM_KEY', catalog: [{ id: 'model', canonical: 'model' }], primaryModel: 'model', subagentModel: 'model', unknownFutureField: { keep: true } } } };
+  const secretValues = new Map<string, string>();
+  const storage: SettingsStorage = {
+    effective: key => values[key], local: key => values[key], availableScopes: () => [user], update: async (key, value) => { values[key] = value; },
+  };
+  const secrets = { get: async (key: string) => secretValues.get(key), store: async (key: string, value: string) => { secretValues.set(key, value); }, delete: async (key: string) => { secretValues.delete(key); } };
+  return { values, secretValues, service: new SettingsService(storage, secrets, {}) };
+}
+
+describe('SettingsService', () => {
+  it('does not include a saved environment secret in a snapshot', async () => {
+    const { service } = fake();
+    const loaded = await service.load(user, 'load');
+    expect(loaded.type).toBe('settingsSnapshot');
+    if (loaded.type !== 'settingsSnapshot') return;
+    const result = await service.handle({ type: 'saveEnvironment', requestId: 'save', scope: user, name: 'TOKEN', kind: 'secret', value: 'actual-secret', baseline: loaded.baseline });
+    expect(JSON.stringify(result)).not.toContain('actual-secret');
+    expect(result).toMatchObject({ ok: true, snapshot: { environment: [expect.objectContaining({ name: 'TOKEN', kind: 'secret', secretStatus: 'saved' })] } });
+  });
+
+  it('preserves unknown profile fields when a form saves known fields', async () => {
+    const { service, values } = fake();
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') return;
+    const result = await service.handle({ type: 'saveProfile', requestId: 'save', scope: user, profileId: 'custom', fields: { displayName: 'Renamed', baseUrl: 'https://example.test', harnesses: ['codex'], credentialEnvVar: 'CUSTOM_KEY', catalog: [{ id: 'model', canonical: 'model' }], primaryModel: 'model', subagentModel: 'model' }, baseline: loaded.baseline });
+    expect(result).toMatchObject({ ok: true });
+    expect((values.providerProfiles as Record<string, { unknownFutureField: unknown }>).custom!.unknownFutureField).toEqual({ keep: true });
+  });
+});
