@@ -54,7 +54,7 @@ const webviewMirror = join('dist', 'webview');
 const webviewStaging = join('dist', '.webview-staging');
 
 /** Entry bundles the extension host names directly, one per hosted webview. */
-const WEBVIEW_ENTRIES = ['main.js', 'sidebar.js'];
+const WEBVIEW_ENTRIES = ['main.js', 'sidebar.js', 'settings.js'];
 
 /** Relative import specifiers in an ES bundle: the hashed shared chunks. */
 const RELATIVE_IMPORT = /(?:from|import)\s*["'](\.\/[^"']+)["']/g;

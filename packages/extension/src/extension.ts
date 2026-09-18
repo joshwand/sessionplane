@@ -31,6 +31,8 @@ import {
   setProfileSecret,
 } from './profile-secrets.js';
 import { SessionProfiles } from './session-profiles.js';
+import { SettingsPanel, VsCodeSettingsStorage } from './settings-panel.js';
+import { SettingsService } from './settings-service.js';
 import {
   SIDEBAR_VIEW_ID,
   SidebarViewProvider,
@@ -419,6 +421,7 @@ function findDaemonScript(context: vscode.ExtensionContext): string | undefined 
 // real extension-host SecretStorage; the host ignores the return value.
 export function activate(context: vscode.ExtensionContext): vscode.ExtensionContext {
   const output = vscode.window.createOutputChannel('vsagent');
+  const settingsPanel = new SettingsPanel(context, new SettingsService(new VsCodeSettingsStorage(), context.secrets));
   const sessionProfiles = new SessionProfiles(context.globalState);
   // Declared before the view so its handlers can call it; the view only calls
   // them once the user has clicked something, long after this runs. The
@@ -481,7 +484,10 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
   // a hidden webview gets, so the view also re-reads the clock on its own
   // visibility event and on any message the host sends — including the one
   // re-push made on re-show, wired where the view is resolved.
-  context.subscriptions.push(viewRegistration, sessionsView, output);
+  context.subscriptions.push(viewRegistration, sessionsView, output, settingsPanel);
+  // Settings persists through VS Code configuration and SecretStorage; it is
+  // useful even while a development build has no daemon bundle yet.
+  context.subscriptions.push(vscode.commands.registerCommand('vsagent.openSettings', () => settingsPanel.show()));
 
   const daemonScriptPath = findDaemonScript(context);
   if (daemonScriptPath === undefined) {

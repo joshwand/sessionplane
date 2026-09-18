@@ -910,7 +910,7 @@ describe('SidebarViewProvider', () => {
 });
 
 describe('webviewHtml', () => {
-  function html(entry: 'main' | 'sidebar'): string {
+  function html(entry: 'main' | 'sidebar' | 'settings'): string {
     const fake = fakeView();
     return webviewHtml(fake.view.webview as unknown as import('vscode').Webview, context, entry);
   }
@@ -923,6 +923,7 @@ describe('webviewHtml', () => {
     expect(html('main')).toContain('<script type="module"');
     expect(html('main')).toContain('/ext/dist/webview/main.js');
     expect(html('sidebar')).toContain('/ext/dist/webview/sidebar.js');
+    expect(html('settings')).toContain('/ext/dist/webview/settings.js');
   });
 
   it("lets the entry pull its shared chunks through 'strict-dynamic'", () => {

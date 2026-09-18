@@ -6,7 +6,7 @@ import { defineConfig, type Plugin } from 'vite';
  * its document from the entry name alone (`${entry}.css`), so a CSS asset under
  * any other name would be emitted and never loaded.
  */
-const ENTRY_STYLESHEETS = ['main.css', 'sidebar.css'];
+const ENTRY_STYLESHEETS = ['main.css', 'sidebar.css', 'settings.css'];
 
 /**
  * Fails the build if the bundle emits a stylesheet the host does not link.
@@ -47,6 +47,7 @@ export default defineConfig({
       input: {
         main: 'src/main.tsx',
         sidebar: 'src/sidebar/main.tsx',
+        settings: 'src/settings/main.tsx',
       },
       output: {
         entryFileNames: '[name].js',

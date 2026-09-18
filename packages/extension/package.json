@@ -66,6 +66,11 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "vsagent.openSettings",
+        "title": "vsagent: Open Settings",
+        "icon": "$(gear)"
+      },
+      {
         "command": "vsagent.restartDaemon",
         "title": "vsagent: Restart Daemon"
       },
@@ -188,6 +193,11 @@
         },
         {
           "command": "vsagent.refreshSessions",
+          "when": "view == vsagent.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "vsagent.openSettings",
           "when": "view == vsagent.sessions",
           "group": "navigation"
         }

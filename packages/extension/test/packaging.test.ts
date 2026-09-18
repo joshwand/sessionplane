@@ -129,9 +129,13 @@ describe('.vscodeignore admits the webview build vsce would actually package', (
   // Names are asserted structurally (prefix/extension) rather than pinned to
   // exact filenames, because the shared chunk's name is content-hashed and
   // changes on every build that touches shared code.
-  it('packages both entry bundles and their stylesheets', () => {
+  it('packages all three entry bundles and their stylesheets', () => {
     const packagedFiles = webviewFiles.filter((f) => isPackaged(ignore, negate, f));
-    for (const name of ['dist/webview/main.js', 'dist/webview/main.css', 'dist/webview/sidebar.js', 'dist/webview/sidebar.css']) {
+    for (const name of [
+      'dist/webview/main.js', 'dist/webview/main.css',
+      'dist/webview/sidebar.js', 'dist/webview/sidebar.css',
+      'dist/webview/settings.js', 'dist/webview/settings.css',
+    ]) {
       expect(packagedFiles).toContain(name);
     }
   });
