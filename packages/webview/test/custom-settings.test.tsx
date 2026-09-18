@@ -60,6 +60,19 @@ describe('custom Settings', () => {
     expect(screen.getAllByText(/Settings changed outside this form/).length).toBeGreaterThan(0);
   });
 
+  it('does not save a profile while its environment draft is dirty', async () => {
+    await mount();
+    fireEvent.click(screen.getByText('Add variable'));
+    fireEvent.change(screen.getByLabelText('Variable'), { target: { value: 'REGION' } });
+    await waitFor(() => expect((screen.getByText('Save profile') as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  it('does not edit profile environment while the profile draft is dirty', async () => {
+    await mount();
+    fireEvent.change(screen.getByDisplayValue('Custom'), { target: { value: 'Changed' } });
+    await waitFor(() => expect((screen.getByText('Add variable') as HTMLButtonElement).disabled).toBe(true));
+  });
+
   it('switches folder scopes to Environment so provider mutations are unavailable', async () => {
     await mount();
     fireEvent.change(screen.getByLabelText('Scope'), { target: { value: 'folder:file:///demo' } });
