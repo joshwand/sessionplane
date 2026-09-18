@@ -33,4 +33,34 @@ describe('SettingsService', () => {
     expect(result).toMatchObject({ ok: true });
     expect((values.providerProfiles as Record<string, { unknownFutureField: unknown }>).custom!.unknownFutureField).toEqual({ keep: true });
   });
+
+  it('detects an externally replaced provider credential without exposing it', async () => {
+    const { service, secretValues } = fake();
+    secretValues.set('custom', 'before');
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') return;
+    secretValues.set('custom', 'replaced elsewhere');
+    const result = await service.handle({ type: 'setProviderKey', requestId: 'key', scope: user, profileId: 'custom', value: 'submitted-key', baseline: loaded.baseline });
+    expect(result).toMatchObject({ ok: false, code: 'conflict' });
+    expect(JSON.stringify(result)).not.toContain('replaced elsewhere');
+  });
+
+  it('allows an unrelated settings edit while retaining a profile form baseline', async () => {
+    const { service, values } = fake();
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') return;
+    values.env = { UNRELATED: 'change' };
+    const result = await service.handle({ type: 'saveProfile', requestId: 'save', scope: user, profileId: 'custom', fields: { displayName: 'Changed', baseUrl: 'https://example.test', harnesses: ['codex'], credentialEnvVar: 'CUSTOM_KEY', catalog: [{ id: 'model', canonical: 'model' }], primaryModel: 'model', subagentModel: 'model' }, baseline: loaded.baseline });
+    expect(result).toMatchObject({ ok: true });
+  });
+
+  it('serializes simultaneous row saves so the stale request conflicts', async () => {
+    const { service } = fake();
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') return;
+    const request = (value: string) => service.handle({ type: 'saveEnvironment' as const, requestId: value, scope: user, name: 'RACE', kind: 'plain' as const, value, baseline: loaded.baseline });
+    const [first, second] = await Promise.all([request('one'), request('two')]);
+    expect(first).toMatchObject({ ok: true });
+    expect(second).toMatchObject({ ok: false, code: 'conflict' });
+  });
 });
