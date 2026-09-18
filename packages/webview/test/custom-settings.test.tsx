@@ -1,0 +1,72 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SettingsSnapshot } from '@vsagent/session-view';
+import { Settings } from '../src/settings/Settings.js';
+
+const posted: unknown[] = [];
+(globalThis as typeof globalThis & { acquireVsCodeApi: () => { postMessage(message: unknown): void } }).acquireVsCodeApi = () => ({ postMessage: (message) => posted.push(message) });
+
+const snapshot: SettingsSnapshot = { scope: { kind: 'user' }, availableScopes: [{ kind: 'user' }, { kind: 'workspace' }, { kind: 'folder', uri: 'file:///demo' }], primaryProfiles: {}, environment: [], profiles: [{ id: 'custom-x', preset: false, source: 'local', credential: { source: 'missing', description: 'Key not configured' }, environment: [], fields: { displayName: 'Custom', baseUrl: 'https://api.example.test', harnesses: ['claude'], credentialEnvVar: 'EXAMPLE_KEY', primaryModel: 'm1', subagentModel: 'm1', catalog: [{ id: 'm1', canonical: 'm1' }] } }] };
+
+function reply(data: unknown): void { window.dispatchEvent(new MessageEvent('message', { data })); }
+async function mount() { posted.length = 0; render(<Settings />); await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true)); reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot, baseline: 'b1' }); await screen.findByLabelText('API key'); }
+
+afterEach(() => { cleanup(); posted.length = 0; });
+
+describe('custom Settings', () => {
+  it('stores a typed key only after the profile save succeeds', async () => {
+    await mount();
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'secret-value' } });
+    fireEvent.click(screen.getByText('Save profile'));
+    const save = posted.find((message: any) => message.type === 'saveProfile') as any;
+    expect(save).toBeDefined();
+    expect(posted.some((message: any) => message.type === 'setProviderKey')).toBe(false);
+    reply({ type: 'settingsResult', requestId: save.requestId, ok: true, snapshot, baseline: 'b2' });
+    await waitFor(() => expect(posted.some((message: any) => message.type === 'setProviderKey' && message.value === 'secret-value')).toBe(true));
+  });
+
+  it('keeps a newly created profile after a key write fails and retries only the key', async () => {
+    await mount();
+    fireEvent.click(screen.getByText('+ Add provider'));
+    fireEvent.click(document.querySelector('.add-provider-choices button')!);
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'New provider' } });
+    fireEvent.change(screen.getByLabelText('Endpoint'), { target: { value: 'https://new.example.test' } });
+    fireEvent.change(screen.getByLabelText('Credential environment variable'), { target: { value: 'NEW_KEY' } });
+    fireEvent.change(screen.getByLabelText('Manual model ID'), { target: { value: 'new-model' } });
+    fireEvent.click(screen.getByText('Add model'));
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'first-secret' } });
+    fireEvent.click(screen.getByText('Save profile'));
+    const create = posted.findLast((message: any) => message.type === 'saveProfile') as any;
+    const createdSnapshot: SettingsSnapshot = { ...snapshot, profiles: [{ ...snapshot.profiles[0]!, id: create.profileId, fields: { ...snapshot.profiles[0]!.fields, displayName: 'New provider', baseUrl: 'https://new.example.test', credentialEnvVar: 'NEW_KEY', primaryModel: 'new-model', subagentModel: 'new-model', catalog: [{ id: 'new-model', canonical: 'new-model' }] } }] };
+    reply({ type: 'settingsResult', requestId: create.requestId, ok: true, snapshot: createdSnapshot, baseline: 'created' });
+    await waitFor(() => expect(posted.some((message: any) => message.type === 'setProviderKey' && message.value === 'first-secret')).toBe(true));
+    const keyWrite = posted.findLast((message: any) => message.type === 'setProviderKey') as any;
+    reply({ type: 'settingsResult', requestId: keyWrite.requestId, ok: false, code: 'storage', error: 'hidden' });
+    await waitFor(() => expect(screen.getAllByText(/Profile saved, but the API key was not stored/).length).toBeGreaterThan(0));
+    expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'second-secret' } });
+    fireEvent.click(screen.getByText('Replace key'));
+    const retries = posted.filter((message: any) => message.type === 'setProviderKey');
+    expect(retries).toHaveLength(2);
+    expect(posted.filter((message: any) => message.type === 'saveProfile')).toHaveLength(1);
+    expect(retries[1].value).toBe('second-secret');
+  });
+
+  it('keeps a dirty draft when an external refresh arrives', async () => {
+    await mount();
+    fireEvent.change(screen.getByDisplayValue('Custom'), { target: { value: 'Changed' } });
+    reply({ type: 'settingsSnapshot', requestId: 'external-change', snapshot, baseline: 'newer' });
+    await waitFor(() => expect(screen.getByDisplayValue('Changed')).toBeTruthy());
+    expect(screen.getAllByText(/Settings changed outside this form/).length).toBeGreaterThan(0);
+  });
+
+  it('switches folder scopes to Environment so provider mutations are unavailable', async () => {
+    await mount();
+    fireEvent.change(screen.getByLabelText('Scope'), { target: { value: 'folder:file:///demo' } });
+    const folderSnapshot = { ...snapshot, scope: { kind: 'folder' as const, uri: 'file:///demo' } };
+    const load = posted.findLast((message: any) => message.type === 'loadSettings') as any;
+    reply({ type: 'settingsSnapshot', requestId: load.requestId, snapshot: folderSnapshot, baseline: 'folder' });
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Environment', level: 2 })).toBeTruthy());
+    expect(screen.queryByText('Save profile')).toBeNull();
+  });
+});

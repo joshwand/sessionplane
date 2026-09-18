@@ -12,7 +12,7 @@ import * as vscode from 'vscode';
 export const WEBVIEW_DIST_DIR = join('dist', 'webview');
 
 /** Bundle entries the webview build emits, one per hosted view. */
-export type WebviewEntry = 'main' | 'sidebar';
+export type WebviewEntry = 'main' | 'sidebar' | 'settings';
 
 /** Bytes of randomness behind a script nonce. */
 const NONCE_BYTES = 16;
