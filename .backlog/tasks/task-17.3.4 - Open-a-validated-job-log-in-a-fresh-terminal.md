@@ -1,10 +1,11 @@
 ---
 id: TASK-17.3.4
 title: Open a validated job log in a fresh terminal
+type: feature
 status: To Do
 assignee: []
 created_date: '2026-09-08 03:21'
-updated_date: '2026-09-16 17:33'
+updated_date: '2026-09-16 20:03'
 labels:
   - m3
   - detached
@@ -14,7 +15,6 @@ dependencies:
 documentation:
   - _memory/knowledgeBase/designs/m3-detached-work.md
 parent_task_id: TASK-17.3
-type: feature
 ordinal: 17260
 ---
 
