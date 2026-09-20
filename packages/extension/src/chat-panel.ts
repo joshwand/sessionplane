@@ -1381,15 +1381,17 @@ export class ChatPanels {
 
   private async openFile(path: string, line?: number): Promise<void> {
     try {
+      if (line === undefined) {
+        await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(path), { preview: true });
+        return;
+      }
       const doc = await vscode.workspace.openTextDocument(path);
       const editor = await vscode.window.showTextDocument(doc, {
         preview: true,
       });
-      if (line !== undefined) {
-        const position = new vscode.Position(Math.max(0, line - 1), 0);
-        editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
-        editor.selection = new vscode.Selection(position, position);
-      }
+      const position = new vscode.Position(Math.max(0, line - 1), 0);
+      editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
+      editor.selection = new vscode.Selection(position, position);
     } catch (error) {
       void vscode.window.showWarningMessage(`Could not open ${path}: ${String(error)}`);
     }
