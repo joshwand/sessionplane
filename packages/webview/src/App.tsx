@@ -515,14 +515,15 @@ export function App(): JSX.Element {
             setModels([]);
             setSettings(undefined);
             setSettingsError(undefined);
-          } else if (
-            message.session.permissionMode !== undefined &&
-            (pendingPermissionModeRef.current === undefined ||
-              pendingPermissionModeRef.current === message.session.permissionMode)
-          ) {
+          } else if (message.session.permissionMode !== undefined) {
             confirmedPermissionModeRef.current = message.session.permissionMode;
-            pendingPermissionModeRef.current = undefined;
-            setPermissionMode(message.session.permissionMode);
+            if (
+              pendingPermissionModeRef.current === undefined ||
+              pendingPermissionModeRef.current === message.session.permissionMode
+            ) {
+              pendingPermissionModeRef.current = undefined;
+              setPermissionMode(message.session.permissionMode);
+            }
           }
           setSession(message.session);
           resetStatus(message.session.status);
@@ -606,14 +607,15 @@ export function App(): JSX.Element {
             setModels([]);
             setSettings(undefined);
             setSettingsError(undefined);
-          } else if (
-            message.session.permissionMode !== undefined &&
-            (pendingPermissionModeRef.current === undefined ||
-              pendingPermissionModeRef.current === message.session.permissionMode)
-          ) {
+          } else if (message.session.permissionMode !== undefined) {
             confirmedPermissionModeRef.current = message.session.permissionMode;
-            pendingPermissionModeRef.current = undefined;
-            setPermissionMode(message.session.permissionMode);
+            if (
+              pendingPermissionModeRef.current === undefined ||
+              pendingPermissionModeRef.current === message.session.permissionMode
+            ) {
+              pendingPermissionModeRef.current = undefined;
+              setPermissionMode(message.session.permissionMode);
+            }
           }
           setSession(message.session);
           noteStatus(message.session.status);

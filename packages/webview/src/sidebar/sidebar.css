@@ -753,7 +753,9 @@ button.sidebar-twisty:hover {
 /* Context is deliberately visible even when unavailable: a missing source is
    different from a measured zero and must not silently read as one. */
 .sidebar-context-usage {
-  flex: 0 1 auto;
+  /* The compact count is the reason the row has this slot. Give its intrinsic
+     width precedence over a long branch/diff, whose own flex rules ellipsize. */
+  flex: none;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;

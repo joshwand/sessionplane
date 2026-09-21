@@ -894,7 +894,7 @@ describe('Sidebar tree semantics', () => {
     // control label that contradicts the aria-expanded state beside it. The
     // name is spelled out instead, from the row's own lines.
     const label = row('a').getAttribute('aria-label');
-    expect(label).toBe('Refactor auth, running, 2m, branch rpc-2');
+    expect(label).toBe('Refactor auth, running, 2m, branch rpc-2, Context unavailable');
     expect(label).not.toContain('Show tasks');
     expect(label).not.toContain('Pin session');
 
@@ -918,7 +918,7 @@ describe('Sidebar tree semantics', () => {
       ],
     });
     expect(row('a').getAttribute('aria-label')).toBe(
-      'Refactor auth, needs you, 2m, branch rpc-2, approve 3 file edits',
+      'Refactor auth, needs you, 2m, branch rpc-2, Context unavailable, approve 3 file edits',
     );
   });
 
@@ -1090,7 +1090,7 @@ describe('Sidebar tree semantics', () => {
 
     expect(tooltip('a')?.split('\n')).toContain('error: spawn claude ENOENT');
     expect(row('a').getAttribute('aria-label')).toBe(
-      'Refactor auth, failed, 2m, error: spawn claude ENOENT',
+      'Refactor auth, failed, 2m, Context unavailable, error: spawn claude ENOENT',
     );
     // A title on the row itself would be its accessible description, and the
     // name already ends in the same text: the row would be read out with its
@@ -1123,7 +1123,7 @@ describe('Sidebar tree semantics', () => {
       'context unavailable',
     ]);
     expect(tooltip('a')).not.toContain('error:');
-    expect(row('a').getAttribute('aria-label')).toBe('Refactor auth, failed, 2m');
+    expect(row('a').getAttribute('aria-label')).toBe('Refactor auth, failed, 2m, Context unavailable');
   });
 
   it('drops the detail again once the session is recovered', () => {

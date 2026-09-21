@@ -44,7 +44,7 @@ function dispatch(message: HostMessage): void {
 }
 
 describe('closed-session hydration', () => {
-  it('renders recovered context and composer facts without resuming, and keeps a pending picker choice over a stale update', () => {
+  it('renders recovered context and composer facts without resuming, and rolls a rejected optimistic picker choice back to the latest session truth', () => {
     const { container } = render(<App />);
     dispatch({
       type: 'snapshot',
@@ -67,6 +67,13 @@ describe('closed-session hydration', () => {
     expect(posted).toContainEqual({ type: 'setPermissionMode', mode: 'auto' });
     dispatch({ type: 'session', session: cold('closed', { permissionMode: 'plan' }) });
     expect((container.querySelector('#permission-mode') as HTMLSelectElement).value).toBe('auto');
+    // A different authoritative update may arrive before the optimistic RPC
+    // refuses. It must become the rollback target without displacing the
+    // pending choice on screen.
+    dispatch({ type: 'session', session: cold('closed', { permissionMode: 'dontAsk' }) });
+    expect((container.querySelector('#permission-mode') as HTMLSelectElement).value).toBe('auto');
+    dispatch({ type: 'permissionModeFailed', mode: 'auto', message: 'Session changed elsewhere.' });
+    expect((container.querySelector('#permission-mode') as HTMLSelectElement).value).toBe('dontAsk');
 
     fireEvent.click(container.querySelector('.settings-toggle') as HTMLButtonElement);
     expect(posted).toContainEqual({ type: 'getSettings' });
