@@ -127,13 +127,20 @@ export function Settings(): JSX.Element {
     if (dirty) { setDirtyBlocked(true); return; }
     setSelectedId(id); setNewProfile(false); setDraft(profileDraft(snapshot?.profiles.find((profile) => profile.id === id))); setError(undefined); setNotice(undefined);
   };
+  const navigateToProfile = (id: string): void => {
+    if (dirty) { setDirtyBlocked(true); return; }
+    // Folder scopes deliberately expose only the general environment layer.
+    if (snapshot?.scope.kind === 'folder') return;
+    setShowAddChoices(false); setTab('providers');
+    chooseProfile(id);
+  };
   const discard = (): void => { keyToStore.current = undefined; setDraft(profileDraft(selected)); setKey(''); setNewProfile(false); setEnvironmentDirty(false); setEditorKey((current) => current + 1); setDirtyBlocked(false); setError(undefined); if (snapshot !== undefined) load(snapshot.scope); };
   const changeScope = (key: string): void => {
     const scope = snapshot?.availableScopes.find((candidate) => scopeKey(candidate) === key);
     if (scope === undefined) return;
     if (dirty) { setDirtyBlocked(true); return; }
     if (scope.kind === 'folder') setTab('environment');
-    load(scope);
+    setShowAddChoices(false); load(scope);
   };
   const setField = <K extends keyof Draft>(key: K, value: Draft[K]): void => setDraft((previous) => ({ ...previous, [key]: value }));
   const addModel = (): void => {
@@ -146,10 +153,14 @@ export function Settings(): JSX.Element {
   };
   const addCustom = (): void => {
     if (dirty) { setDirtyBlocked(true); return; }
+    if (snapshot?.scope.kind === 'folder') return;
+    setTab('providers');
     setSelectedId(`custom-${nextId()}`); setDraft(EMPTY_DRAFT); setNewProfile(true); setShowAddChoices(false); setError(undefined); setNotice(undefined);
   };
   const addPreset = (id: string): void => {
     if (dirty) { setDirtyBlocked(true); return; }
+    if (snapshot?.scope.kind === 'folder') return;
+    setTab('providers');
     const profile = snapshot?.profiles.find((candidate) => candidate.id === id);
     if (profile === undefined) return;
     setSelectedId(id); setDraft(profileDraft(profile)); setNewProfile(false); setOverriding(true); setShowAddChoices(false); setError(undefined); setNotice(undefined);
@@ -174,9 +185,17 @@ export function Settings(): JSX.Element {
   const editable = selected?.source !== 'inherited' || overriding || newProfile;
   const providerLocked = busy || environmentDirty;
   return <main className="vs-settings">
-    <nav className="vs-settings-nav" aria-label="vsagent settings sections"><h1>vsagent Settings</h1>
-      <button aria-current={tab === 'providers' ? 'page' : undefined} onClick={() => { if (dirty) setDirtyBlocked(true); else setTab('providers'); }}>Providers</button>
-      <button aria-current={tab === 'environment' ? 'page' : undefined} onClick={() => { if (dirty) setDirtyBlocked(true); else setTab('environment'); }}>Environment</button>
+    <nav className="vs-settings-nav" aria-label="vsagent settings sections">
+      <h1>vsagent Settings</h1>
+      <div className="settings-nav-section">
+        <button className="settings-nav-section-button" disabled={snapshot?.scope.kind === 'folder'} onClick={() => { if (dirty) setDirtyBlocked(true); else if (snapshot?.scope.kind !== 'folder') { setShowAddChoices(false); setTab('providers'); } }}>Providers</button>
+        {snapshot?.profiles.map((profile) => <button className="provider-nav-item" disabled={snapshot.scope.kind === 'folder'} key={profile.id} aria-current={tab === 'providers' && profile.id === selectedId} onClick={() => navigateToProfile(profile.id)}>{profile.fields.displayName ?? profile.id}</button>)}
+        <button className="add-provider" disabled={snapshot?.scope.kind === 'folder'} aria-expanded={showAddChoices} aria-controls="add-provider-choices" onClick={() => { if (dirty) setDirtyBlocked(true); else setShowAddChoices((open) => !open); }}>+ Add provider</button>
+        {showAddChoices && <div className="add-provider-choices" id="add-provider-choices"><button onClick={addCustom}>Custom</button>{snapshot?.profiles.filter((profile) => profile.preset).map((profile) => <button key={profile.id} onClick={() => addPreset(profile.id)}>{profile.fields.displayName ?? profile.id} preset</button>)}</div>}
+      </div>
+      <div className="settings-nav-section">
+        <button className="settings-nav-section-button" aria-current={tab === 'environment' ? 'page' : undefined} onClick={() => { if (dirty) setDirtyBlocked(true); else { setShowAddChoices(false); setTab('environment'); } }}>Environment</button>
+      </div>
     </nav>
     <section className="vs-settings-main">
       <div className="settings-toolbar"><h2>{tab === 'providers' ? 'Providers' : 'Environment'}</h2>
@@ -185,19 +204,19 @@ export function Settings(): JSX.Element {
       {dirtyBlocked && <div className="settings-error">You have unsaved changes. Save or discard them before changing sections, scope, or provider. <button onClick={discard}>Discard and reload</button></div>}
       {error !== undefined && <div className="settings-error" role="alert">{error}</div>}
       {notice !== undefined && <div className="settings-status" role="status">{notice}</div>}
-      {snapshot === undefined ? <p className="muted">Loading settings…</p> : tab === 'environment' || snapshot.scope.kind === 'folder' ? <section className="env-slot"><p className="muted">Profile variables override these variables.</p><EnvironmentEditor key={`general-${editorKey}`} rows={snapshot.environment} scope={snapshot.scope} baseline={baseline} busy={busy} {...(error === undefined ? {} : { error })} requestId={requestId} onSave={(message) => send(message)} onRemove={(message) => send(message)} onDirtyChange={setEnvironmentDirty} /></section> : <div className="settings-layout">
-        <aside className="profile-list" aria-label="Provider profiles">{snapshot.profiles.map((profile) => <button key={profile.id} aria-current={profile.id === selectedId} onClick={() => chooseProfile(profile.id)}>{profile.fields.displayName ?? profile.id}{profile.source === 'inherited' && !profile.preset ? ' (inherited)' : ''}</button>)}<button className="add-provider" onClick={() => setShowAddChoices((open) => !open)}>+ Add provider</button>{showAddChoices && <div className="add-provider-choices"><button onClick={addCustom}>Custom</button>{snapshot.profiles.filter((profile) => profile.preset).map((profile) => <button key={profile.id} onClick={() => addPreset(profile.id)}>{profile.fields.displayName ?? profile.id} preset</button>)}</div>}</aside>
-        <section className="profile-form">{selectedId === undefined ? <p className="muted">Select a provider.</p> : <>
-          <h3>{newProfile ? 'Custom provider' : draft.displayName || selectedId}</h3><p className="muted">{selected?.preset && selected.source === 'inherited' && selected.sourceScope === undefined ? 'Built-in defaults. Saving creates an override here.' : selected?.source === 'inherited' ? `Inherited from ${scopeLabel(selected.sourceScope ?? { kind: 'user' })}. Saving creates an override here.` : 'Configured in this scope.'}</p>
+      {snapshot === undefined ? <p className="muted">Loading settings…</p> : tab === 'environment' || snapshot.scope.kind === 'folder' ? <section className="env-slot"><p className="muted">Profile variables override these variables.</p><EnvironmentEditor key={`general-${editorKey}`} rows={snapshot.environment} scope={snapshot.scope} baseline={baseline} busy={busy} {...(error === undefined ? {} : { error })} requestId={requestId} onSave={(message) => send(message)} onRemove={(message) => send(message)} onDirtyChange={setEnvironmentDirty} /></section> : <section className="profile-form">
+        <select className="mobile-provider-select" aria-label="Provider profile" value={selectedId} onChange={(event) => navigateToProfile(event.target.value)}>{newProfile && selectedId !== undefined && <option value={selectedId}>Custom provider</option>}{snapshot.profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.fields.displayName ?? profile.id}</option>)}</select>
+        {selectedId === undefined ? <p className="muted">Select a provider.</p> : <>
+          <h3 className="profile-heading">{newProfile ? 'Custom provider' : draft.displayName || selectedId}</h3><p className="muted profile-description">{selected?.preset && selected.source === 'inherited' && selected.sourceScope === undefined ? 'Built-in defaults. Saving creates an override here.' : selected?.source === 'inherited' ? `Inherited from ${scopeLabel(selected.sourceScope ?? { kind: 'user' })}. Saving creates an override here.` : 'Configured in this scope.'}</p>
           {selected?.source === 'inherited' && !overriding && <div className="settings-status">This provider is inherited. <button onClick={() => setOverriding(true)}>Override here</button></div>}
-          <fieldset disabled={!editable || providerLocked}><div className="field-grid"><label className="field">Display name<input value={draft.displayName} onChange={(event) => setField('displayName', event.target.value)} /></label><label className="field">Endpoint<input type="url" value={draft.baseUrl} onChange={(event) => setField('baseUrl', event.target.value)} /></label><fieldset className="field"><legend>Supported agents</legend><div className="harnesses">{(['claude', 'codex'] as AgentProvider[]).map((agent) => <label key={agent}><input type="checkbox" checked={draft.harnesses.includes(agent)} onChange={(event) => setField('harnesses', event.target.checked ? [...draft.harnesses, agent] : draft.harnesses.filter((item) => item !== agent))} /> {agent === 'claude' ? 'Claude' : 'Codex'}</label>)}</div></fieldset><label className="field">Credential environment variable<input value={draft.credentialEnvVar} onChange={(event) => setField('credentialEnvVar', event.target.value)} /></label><label className="field">Primary model<select value={draft.primaryModel} onChange={(event) => setField('primaryModel', event.target.value)}><option value="">Select a model</option>{models}</select></label><label className="field">Subagent model<select value={draft.subagentModel} onChange={(event) => setField('subagentModel', event.target.value)}><option value="">Select a model</option>{models}</select></label></div>
-          <div className="actions"><input aria-label="Manual model ID" value={manualModelId} placeholder="Manual model ID" onChange={(event) => setManualModelId(event.target.value)} /><button onClick={addModel}>Add model</button><button className="primary" disabled={providerLocked} onClick={save}>Save profile</button>{dirty && <span className="dirty">Unsaved changes</span>}</div></fieldset>
-          <div className="key-row"><span>{selected?.credential.description ?? 'Key not configured'}</span><input aria-label="API key" disabled={providerLocked} type="password" value={key} onChange={(event) => setKey(event.target.value)} placeholder="Paste API key" /><button disabled={busy || key === '' || profileDirty || environmentDirty} onClick={setProviderKey}>Replace key</button><button disabled={busy || profileDirty || environmentDirty} onClick={removeProviderKey}>Remove key</button></div><p className="muted">Shared across workspaces using this profile.</p>
-          <div className="actions">{draft.harnesses.map((provider) => <button key={provider} disabled={busy || dirty} onClick={() => primary(provider)}>Use as default for {provider === 'claude' ? 'Claude' : 'Codex'}</button>)}{!newProfile && <button className="danger" disabled={busy || dirty} onClick={resetOrDelete}>{selected?.preset ? 'Reset overrides' : 'Delete provider'}</button>}</div>
+          <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Connection</legend><div className="field-grid"><label className="field">Display name<input value={draft.displayName} onChange={(event) => setField('displayName', event.target.value)} /></label><label className="field">Endpoint<input type="url" value={draft.baseUrl} onChange={(event) => setField('baseUrl', event.target.value)} /></label><fieldset className="fieldset-agents field"><legend>Supported agents</legend><div className="harnesses">{(['claude', 'codex'] as AgentProvider[]).map((agent) => <label key={agent}><input type="checkbox" checked={draft.harnesses.includes(agent)} onChange={(event) => setField('harnesses', event.target.checked ? [...draft.harnesses, agent] : draft.harnesses.filter((item) => item !== agent))} /> {agent === 'claude' ? 'Claude' : 'Codex'}</label>)}</div></fieldset><label className="field">Credential environment variable<input value={draft.credentialEnvVar} onChange={(event) => setField('credentialEnvVar', event.target.value)} /></label></div></fieldset>
+          <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Models</legend><div className="field-grid"><label className="field">Primary model<select value={draft.primaryModel} onChange={(event) => setField('primaryModel', event.target.value)}><option value="">Select a model</option>{models}</select></label><label className="field">Subagent model<select value={draft.subagentModel} onChange={(event) => setField('subagentModel', event.target.value)}><option value="">Select a model</option>{models}</select></label></div><details className="advanced"><summary>Add a manual model ID</summary><div className="actions"><input aria-label="Manual model ID" value={manualModelId} placeholder="Manual model ID" onChange={(event) => setManualModelId(event.target.value)} /><button type="button" onClick={addModel}>Add model</button></div></details></fieldset>
+          <fieldset className="settings-group"><legend>API key</legend><p className="key-status">{selected?.credential.description ?? 'Key not configured'}</p><div className="key-row"><input aria-label="API key" disabled={providerLocked} type="password" value={key} onChange={(event) => setKey(event.target.value)} placeholder="Paste API key" /><button disabled={busy || key === '' || profileDirty || environmentDirty} onClick={setProviderKey}>Replace key</button><button className="quiet-action" disabled={busy || profileDirty || environmentDirty} onClick={removeProviderKey}>Remove key</button></div><p className="muted">Shared across workspaces using this profile.</p></fieldset>
+          <div className="actions"><button className="primary" disabled={!editable || providerLocked} onClick={save}>Save profile</button>{dirty && <span className="dirty">Unsaved changes</span>}</div>
+          <div className="actions">{draft.harnesses.map((provider) => <button className="quiet-action" key={provider} disabled={busy || dirty} onClick={() => primary(provider)}>Use as default for {provider === 'claude' ? 'Claude' : 'Codex'}</button>)}{!newProfile && <button className="quiet-action danger" disabled={busy || dirty} onClick={resetOrDelete}>{selected?.preset ? 'Reset overrides' : 'Delete provider'}</button>}</div>
           <details className="advanced"><summary>Advanced: Edit JSON</summary><p className="muted">Advanced fields are preserved. <a href="command:workbench.action.openSettings?%22vsagent.providerProfiles%22">Open provider profiles in native Settings</a> to edit them.</p></details>
-          <section className="env-slot"><p className="muted">Profile variables override general variables.</p><EnvironmentEditor key={`profile-${scopeKey(snapshot.scope)}-${selectedId}-${editorKey}`} rows={selected?.environment ?? []} scope={snapshot.scope} profileId={selectedId} baseline={baseline} busy={busy || profileDirty || key !== ''} {...(error === undefined ? {} : { error })} requestId={requestId} onSave={(message) => send(message)} onRemove={(message) => send(message)} onDirtyChange={setEnvironmentDirty} /></section>
-        </>}</section>
-      </div>}
+          <section className="settings-group env-slot"><h4 className="settings-group-title">Environment</h4><p className="muted">Profile variables override general variables.</p><EnvironmentEditor key={`profile-${scopeKey(snapshot.scope)}-${selectedId}-${editorKey}`} rows={selected?.environment ?? []} scope={snapshot.scope} profileId={selectedId} baseline={baseline} busy={busy || profileDirty || key !== ''} {...(error === undefined ? {} : { error })} requestId={requestId} onSave={(message) => send(message)} onRemove={(message) => send(message)} onDirtyChange={setEnvironmentDirty} /></section>
+        </>}</section>}
     </section>
   </main>;
 }
