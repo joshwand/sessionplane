@@ -114,14 +114,20 @@ The same key can override a shipped profile: give an entry the id `anthropic`, `
 
 ## Releasing
 
-Releases are tag-driven. The version comes from the tag; package.json versions in the repo stay at 0.0.1 and are stamped in CI.
+Run one of the release commands from a clean checkout. It runs typechecking,
+the build, and the test suite before it updates both package versions, commits,
+tags, and pushes the release.
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+pnpm release:patch
+# or: pnpm release:minor
+# or: pnpm release:major
 ```
 
-The `Release` workflow (`.github/workflows/release.yml`) then typechecks, tests, builds, packages the extension as a self-contained VSIX (`vsce package --no-dependencies`; the daemon and webview bundles are inside), and attaches it to a GitHub Release.
+The `Release` workflow (`.github/workflows/release.yml`) repeats typechecking,
+the build, and the test suite, then packages the extension as a self-contained
+VSIX (`vsce package --no-dependencies`; the daemon and webview bundles are
+inside) and attaches it to a GitHub Release.
 
 To build a VSIX locally without releasing:
 
