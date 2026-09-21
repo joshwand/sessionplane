@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-20 21:49'
-updated_date: '2026-09-21 21:17'
+updated_date: '2026-09-21 21:20'
 labels: []
 dependencies: []
 references:
@@ -39,6 +39,8 @@ sidebar needs to show token usage for each session (ux tbd!), but most important
 [01a0c4e7-d094-71b2-b9d4-a2a6fc3e7860] Initial inspection: session header already renders contextUsage regardless of status; sidebar currently exposes context in tooltip only. Claude store derives bounded-tail usage; Codex catalog does not project context usage. Sidebar UX is explicitly TBD in task; awaiting confirmation of compact metadata count before implementation.
 
 [01a0c4e7-d094-71b2-b9d4-a2a6fc3e7860] UI merged via ee6b510/697ae4b. Chromium verified cold model/mode/context/spend hydration and unknown-session reset; narrow sidebar prompted reserving count width. Focused UI checks passed (309 webview, 22 extension tests and webview typecheck). User reported many unavailable readings: read-only live daemon census found 97 cold Codex missing and 80 Claude missing; all missing Claude files are small (60 no assistant, 20 no positive usage), so not a bounded-scan omission. Bounded usage-only tail inspection found historical last_token_usage in 96/97 missing Codex files. Canonical design now proposes a metadata-only local rollout fallback requiring approval because current design restricts recovery to app-server. Backend persistence checkpoint 5fb4efc/7156f73 remains in task86-data; freshness/remap follow-up in progress.
+
+[01a0c4e7-d094-71b2-b9d4-a2a6fc3e7860] Backend agent stopped at clean verified checkpoint d194e25 atop 5fb4efc/7156f73: per-field model/mode freshness, provider-ID fact/cost remap, undefined Codex context until reported, runner-identity guard on lazy usage response. Agent verified TypeScript and 71 focused tests. Parent independently reran integrated UI: 285 webview and 22 extension tests passed. Remaining: approve/reject proposed historical Codex metadata exception, review/integrate backend, complete final build/full suite and documentation reconciliation. All implementation agents stopped before requesting approval.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
