@@ -654,6 +654,26 @@ export class DaemonServer {
         const threadId = codexNotificationThreadId(notification.params);
         if (threadId !== undefined) this.onCodexRemoved(threadId);
       }
+      if (notification.method === 'thread/name/updated') {
+        const threadId = codexNotificationThreadId(notification.params);
+        if (threadId !== undefined) {
+          // The notification is authoritative and can precede visibility from
+          // a catalog read. Publish it first so a stale read cannot make a
+          // live title appear unchanged after a successful rename.
+          const threadName = codexNotificationThreadName(notification.params);
+          const known = this.lastPublished.get(threadId) ?? this.created.get(threadId);
+          if (threadName !== undefined && known !== undefined) {
+            this.publish({ ...known, title: threadName });
+            this.sessions.invalidate();
+          } else {
+            // A client has no current session projection to correct. Refresh
+            // only in that case, or when a provider clears its name and the
+            // catalog must select its preview fallback.
+            this.sessions.invalidate();
+            void this.pushSessionUpdate(threadId).catch(() => undefined);
+          }
+        }
+      }
       void this.handleCodexTaskNotification(notification.method, notification.params).catch(() => undefined);
     });
     this.token = token ?? randomBytes(32).toString('hex');
@@ -2307,12 +2327,16 @@ export class DaemonServer {
       }
       case 'sessions.command': {
         const p = params as RpcRequestMap['sessions.command']['params'];
-        if (!p || typeof p.sessionId !== 'string' || p.sessionId.length === 0 || p.command !== 'compact') {
+        if (!p || typeof p.sessionId !== 'string' || p.sessionId.length === 0 ||
+            (p.command !== 'compact' && p.command !== 'rename')) {
           throw new RpcError(RpcErrorCodes.InvalidParams, 'unsupported session command');
+        }
+        if (p.command === 'rename' && (typeof p.name !== 'string' || p.name.trim().length === 0)) {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'rename requires a non-blank name');
         }
         const target = await this.findSessionAnywhere(p.sessionId);
         if (target?.provider !== 'codex') {
-          throw new RpcError(RpcErrorCodes.InvalidRequest, 'compact is available only for attached Codex sessions');
+          throw new RpcError(RpcErrorCodes.InvalidRequest, `${p.command} is available only for attached Codex sessions`);
         }
         const runner = this.runners.get(p.sessionId);
         if (runner === undefined) {
@@ -2320,6 +2344,13 @@ export class DaemonServer {
         }
         if (runner.status !== 'idle') {
           throw new RpcError(RpcErrorCodes.InvalidRequest, `session ${p.sessionId} is busy`);
+        }
+        if (p.command === 'rename') {
+          if (runner.rename === undefined) {
+            throw new RpcError(RpcErrorCodes.InvalidRequest, 'this Codex runner does not support renaming');
+          }
+          await runner.rename(p.name.trim());
+          return { ok: true };
         }
         if (runner.compact === undefined) {
           throw new RpcError(RpcErrorCodes.InvalidRequest, 'this Codex runner does not support compaction');
@@ -4693,6 +4724,13 @@ function codexNotificationThreadId(value: unknown): string | undefined {
   const params = value as { threadId?: unknown; thread?: { id?: unknown } };
   if (typeof params.threadId === 'string' && params.threadId.length > 0) return params.threadId;
   return typeof params.thread?.id === 'string' && params.thread.id.length > 0 ? params.thread.id : undefined;
+}
+
+/** thread/name/updated carries its title as threadName, not the generic name field. */
+function codexNotificationThreadName(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const threadName = (value as { threadName?: unknown }).threadName;
+  return typeof threadName === 'string' && threadName.trim().length > 0 ? threadName.trim() : undefined;
 }
 
 /** Record kinds the SDK's fork slices over; sidechain records are excluded. */

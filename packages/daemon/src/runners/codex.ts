@@ -287,6 +287,16 @@ export class CodexRunner implements Runner {
     }
   }
 
+  async rename(name: string): Promise<void> {
+    const transport = this.transport;
+    const threadId = this.threadId;
+    if (transport === undefined || threadId === undefined) throw new Error('runner not started');
+    if (this.statusValue !== 'idle') throw new Error('runner is busy');
+    // This edits persisted thread metadata. It deliberately does not start a
+    // turn or synthesize a chat item; thread/name/updated is authoritative.
+    await transport.request('thread/name/set', { threadId, name });
+  }
+
   async interrupt(): Promise<void> {
     if (this.transport === undefined || this.threadId === undefined) return;
     if (this.turnId === undefined) {

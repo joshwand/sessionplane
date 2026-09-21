@@ -194,7 +194,9 @@ export interface RpcRequestMap {
   };
   /** Execute a provider-native session command without encoding it as model input. */
   'sessions.command': {
-    params: { sessionId: string; command: 'compact' };
+    params:
+      | { sessionId: string; command: 'compact' }
+      | { sessionId: string; command: 'rename'; name: string };
     result: { ok: true };
   };
   'sessions.interrupt': { params: { sessionId: string }; result: { ok: true } };

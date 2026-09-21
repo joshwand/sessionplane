@@ -72,6 +72,7 @@ class FakeProcess extends EventEmitter {
         ? { id: message['id'], error: { code: -32601, message: 'compact unsupported' } }
         : { id: message['id'], result: {} });
     }
+    if (message['method'] === 'thread/name/set') this.send({ id: message['id'], result: {} });
     if (message['method'] === 'turn/interrupt') this.send({ id: message['id'], result: {} });
     if (message['method'] === 'thread/settings/update' && !this.deferSettings) {
       this.send(this.failSettings ? { id: message['id'], error: { code: -32601, message: 'settings unsupported' } } : { id: message['id'], result: {} });
@@ -233,6 +234,16 @@ describe('CodexRunner', () => {
     await runner.compact();
     expect(child.messages.findLast(message => message['method'] === 'thread/compact/start')?.['params'])
       .toEqual({ threadId: 'new-thread' });
+  });
+
+  it('renames the authoritative thread without starting a turn', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    await runner.rename('Focused work');
+    expect(child.messages.findLast(message => message['method'] === 'thread/name/set')?.['params'])
+      .toEqual({ threadId: 'old-thread', name: 'Focused work' });
+    expect(child.messages.filter(message => message['method'] === 'turn/start')).toHaveLength(0);
+    expect(runner.status).toBe('idle');
   });
 
   it('restores idle after a rejected compact and keeps ordinary error recovery available', async () => {

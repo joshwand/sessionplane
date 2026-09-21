@@ -30,6 +30,12 @@ describe('CodexCatalog', () => {
     });
   });
 
+  it('prefers the persisted provider name over the preview title', () => {
+    expect(codexThreadToSession({
+      id: 'thread-1', cwd: '/repo/app', name: 'Renamed thread', preview: 'Original first prompt', updatedAt: 20,
+    })).toMatchObject({ title: 'Renamed thread' });
+  });
+
   function thread(status: unknown): unknown {
     return { id: 't', cwd: '/repo', preview: 'p', updatedAt: 1, status };
   }
