@@ -19,18 +19,26 @@ function git(...args) {
   return execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8" }).trim();
 }
 
+function pnpm(...args) {
+  execFileSync("pnpm", args, { cwd: REPO_ROOT, stdio: "inherit" });
+}
+
+function assertCleanWorkingTree() {
+  if (git("status", "--porcelain", "--", ".", ...CLEANLINESS_EXCLUDES) !== "") {
+    console.error(
+      `Working tree is not clean (ignoring ${CLEANLINESS_EXCLUDES.join(", ")}); commit or stash changes first.`,
+    );
+    process.exit(1);
+  }
+}
+
 const kind = process.argv[2];
 if (!BUMP_KINDS.includes(kind)) {
   console.error(`Usage: node scripts/release.mjs <${BUMP_KINDS.join("|")}>`);
   process.exit(1);
 }
 
-if (git("status", "--porcelain", "--", ".", ...CLEANLINESS_EXCLUDES) !== "") {
-  console.error(
-    `Working tree is not clean (ignoring ${CLEANLINESS_EXCLUDES.join(", ")}); commit or stash changes first.`,
-  );
-  process.exit(1);
-}
+assertCleanWorkingTree();
 
 const manifests = VERSIONED_MANIFESTS.map((rel) => {
   const path = join(REPO_ROOT, rel);
@@ -54,6 +62,15 @@ if (git("tag", "--list", tag) !== "") {
   console.error(`Tag ${tag} already exists.`);
   process.exit(1);
 }
+
+// Every check must pass before this command changes manifests, creates a
+// release commit or tag, or pushes anything. Check cleanliness again because
+// a verification command that writes tracked release files must not be
+// incorporated into the release commit.
+pnpm("typecheck");
+pnpm("build");
+pnpm("test");
+assertCleanWorkingTree();
 
 for (const m of manifests) {
   m.json.version = next;
