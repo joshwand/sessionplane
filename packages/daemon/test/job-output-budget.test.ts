@@ -11,13 +11,15 @@ const owner = (index: number) => ({ ownerId: `owner-${index}`, identity: `pid:${
 afterEach(() => { for (const value of roots.splice(0)) rmSync(value, { recursive: true, force: true }); });
 
 describe('durable aggregate output budget', () => {
+  // These capacity checks intentionally exercise one fsync-backed durable write
+  // per reservation; the timeout is an integration bound for constrained CI.
   it('admits exactly the final aggregate slot under concurrent reservations', async () => {
     const ledger = new JobOutputBudget(root());
     const grants = await Promise.all(Array.from({ length: 16 }, (_, index) => ledger.reserve(owner(index))));
     expect(grants).toHaveLength(16);
     await expect(ledger.reserve(owner(17))).rejects.toMatchObject({ code: 'CapacityExceeded' });
     await expect(ledger.snapshot()).resolves.toMatchObject({ reservedBytes: MAX_AGGREGATE_OUTPUT_GRANT_BYTES, availableBytes: 0 });
-  });
+  }, 15_000);
 
   it('survives restart and makes a matching legacy identity idempotent', async () => {
     const directory = root(); const first = new JobOutputBudget(directory);
@@ -62,11 +64,18 @@ describe('durable aggregate output budget', () => {
     rmSync(path); symlinkSync('/dev/null', path); await expect(new JobOutputBudget(directory).snapshot()).rejects.toMatchObject({ code: 'Unavailable' });
   });
 
-  it('bounds zero-byte grant count, serialized multibyte identities, and inherited lookup names', async () => {
+  it('bounds zero-byte grant count', async () => {
     const ledger = new JobOutputBudget(root());
     await Promise.all(Array.from({ length: 128 }, (_, index) => ledger.reserve({ ...owner(index), bytes: 0 })));
     await expect(ledger.reserve({ ...owner(129), bytes: 0 })).rejects.toMatchObject({ code: 'CapacityExceeded' });
+  }, 15_000);
+
+  it('rejects inherited lookup names', () => {
+    const ledger = new JobOutputBudget(root());
     expect(() => ledger.get('constructor')).toThrow(JobOutputBudgetError);
+  });
+
+  it('bounds serialized multibyte identities', async () => {
     const directory = root(); const unicode = 'é'.repeat(512); const large = new JobOutputBudget(directory);
     let rejected = false;
     for (let index = 0; index < 128; index++) {
@@ -75,7 +84,7 @@ describe('durable aggregate output budget', () => {
     }
     expect(rejected).toBe(true);
     await expect(new JobOutputBudget(directory).snapshot()).resolves.toBeDefined();
-  });
+  }, 15_000);
 
   it('does not expose an uncommitted grant when durable writes fail', async () => {
     const directory = root(); let fail = true;
