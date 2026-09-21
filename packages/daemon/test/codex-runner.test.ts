@@ -308,8 +308,9 @@ describe('CodexRunner', () => {
       const naming = runner.rename();
       await Promise.resolve();
       const fork = child.messages.findLast(message => message['method'] === 'thread/fork')!;
+      const rejected = expect(naming).rejects.toThrow('timed out');
       await vi.advanceTimersByTimeAsync(90_000);
-      await expect(naming).rejects.toThrow('timed out');
+      await rejected;
       child.send({ id: fork['id'], result: { thread: { id: 'late-helper' } } });
       await Promise.resolve();
       expect(child.messages.filter(message => message['method'] === 'turn/start')).toHaveLength(0);
