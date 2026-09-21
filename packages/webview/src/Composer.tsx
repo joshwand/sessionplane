@@ -251,7 +251,7 @@ interface ComposerProps {
   onRemoveAttachment: (id: string) => void;
   onSend: (text: string) => void;
   /** Runs a native session command without making an ordinary user turn. */
-  onCommand?: (command: 'compact', text: string) => void;
+  onCommand?: (command: 'compact' | 'rename', text: string) => void;
   /** Native commands are allowed only for an attached idle session. */
   canRunCommands?: boolean;
   onInterrupt: () => void;
@@ -481,13 +481,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // An attachment on its own is a turn worth sending: an image with no prose
   // asks the obvious question about it.
   const empty = text.trim().length === 0 && props.attachments.length === 0;
-  const compactCommand = props.codex === true && text.trim() === '/compact';
-  const canInvokeCompact =
-    compactCommand && props.canRunCommands === true && props.onCommand !== undefined && !commandLocked.current;
-  const unavailableCompactCommand = compactCommand && !canInvokeCompact;
+  const trimmedText = text.trim();
+  const compactCommand = props.codex === true && trimmedText === '/compact';
+  const renameName = /^\/rename\s+(.+)$/s.exec(trimmedText)?.[1]?.trim();
+  const renameCommand = props.codex === true && renameName !== undefined && renameName.length > 0;
+  const nativeCommand = compactCommand ? 'compact' : renameCommand ? 'rename' : undefined;
+  const canInvokeNativeCommand =
+    nativeCommand !== undefined &&
+    props.canRunCommands === true &&
+    props.onCommand !== undefined &&
+    !commandLocked.current;
+  const unavailableNativeCommand = nativeCommand !== undefined && !canInvokeNativeCommand;
+  const incompleteRenameCommand = props.codex === true && trimmedText === '/rename';
   const unsupportedCommand =
-    (props.codex === true && text.trimStart().startsWith('/') && !compactCommand) ||
-    unavailableCompactCommand;
+    (props.codex === true && text.trimStart().startsWith('/') && nativeCommand === undefined) ||
+    unavailableNativeCommand;
 
   /** Focus the textarea and put the caret at one index, after React paints. */
   const focusAt = useCallback((position: number) => {
@@ -502,15 +510,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const send = useCallback(() => {
     if (empty || props.disabled || unsupportedCommand || commandLocked.current) return;
-    if (compactCommand) {
+    if (nativeCommand !== undefined) {
       // Native commands have no attachment field. Leave attachments in the
-      // composer so invoking compaction cannot silently discard them.
-      if (!canInvokeCompact) return;
+      // composer so invoking a command cannot silently discard them.
+      if (!canInvokeNativeCommand) return;
       commandLocked.current = true;
       setCommandInFlight(true);
       const onCommand = props.onCommand;
       if (onCommand === undefined) return;
-      onCommand('compact', text);
+      onCommand(nativeCommand, text);
       setText('');
       setPopover(undefined);
       setHistoryIndex(NO_HISTORY_INDEX);
@@ -526,10 +534,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setPopover(undefined);
     setHistoryIndex(NO_HISTORY_INDEX);
     draftRef.current = '';
-  }, [canInvokeCompact, compactCommand, empty, text, props, unsupportedCommand]);
+  }, [canInvokeNativeCommand, empty, nativeCommand, text, props, unsupportedCommand]);
 
   const interruptAndSend = useCallback(() => {
-    if (interruptAndSendLocked.current || commandLocked.current || empty || props.disabled || unsupportedCommand || compactCommand) return;
+    if (interruptAndSendLocked.current || commandLocked.current || empty || props.disabled || unsupportedCommand || nativeCommand !== undefined) return;
     // React has not necessarily painted the disabled control before a second
     // click arrives, so keep the one-shot guard outside render state.
     interruptAndSendLocked.current = true;
@@ -540,7 +548,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setPopover(undefined);
     setHistoryIndex(NO_HISTORY_INDEX);
     draftRef.current = '';
-  }, [compactCommand, empty, text, props, unsupportedCommand]);
+  }, [empty, nativeCommand, text, props, unsupportedCommand]);
 
   /**
    * Step through history. `delta` is +1 for older and -1 for newer; stepping
@@ -776,7 +784,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         sentTokens={props.sentTokens}
         onRemove={props.onRemoveAttachment}
       />
-      {unsupportedCommand && <div role="alert">{unavailableCompactCommand ? 'Codex /compact is available only while this attached session is idle.' : 'This Codex slash command is unavailable here. Only /compact is supported.'}</div>}
+      {unsupportedCommand && <div role="alert">{
+        unavailableNativeCommand
+          ? `Codex /${nativeCommand} is available only while this attached session is idle.`
+          : incompleteRenameCommand
+            ? 'Use /rename <name> to rename this Codex conversation.'
+            : 'This Codex slash command is unavailable here. Only /compact and /rename <name> are supported.'
+      }</div>}
       <textarea
         ref={textareaRef}
         value={text}
@@ -886,7 +900,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               type="button"
               className="composer-button interrupt-and-send"
               onClick={interruptAndSend}
-              disabled={props.disabled || commandInFlight || unsupportedCommand || compactCommand || props.interruptAndSendPending || interruptAndSending}
+              disabled={props.disabled || commandInFlight || unsupportedCommand || nativeCommand !== undefined || props.interruptAndSendPending || interruptAndSending}
               title="Interrupt turn and send draft"
             >
               Interrupt and send

@@ -615,4 +615,19 @@ describe('Codex native commands', () => {
     expect(chips(container)[0]).toContain('context.png');
     expect(banner(container)).toContain('Could not run /compact: unavailable');
   });
+
+  it('restores a failed rename draft and preserves its image attachment', async () => {
+    const container = startCodex();
+    await paste(container, [new File([PNG_BYTES], 'title.png', { type: 'image/png' })]);
+    const draft = ' /rename  Useful title  ';
+    type(container, draft);
+    submit(container);
+    expect(commands()).toContainEqual({ type: 'sessionCommand', command: 'rename', text: draft });
+    expect(textarea(container).value).toBe('');
+    expect(chips(container)[0]).toContain('title.png');
+
+    dispatch({ type: 'commandFailed', text: draft, message: 'Could not run /rename: unavailable' });
+    expect(textarea(container).value).toBe(draft);
+    expect(chips(container)[0]).toContain('title.png');
+  });
 });

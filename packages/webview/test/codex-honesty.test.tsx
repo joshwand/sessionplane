@@ -68,6 +68,29 @@ it('submits one native compact request when Enter is pressed twice before acknow
   fireEvent.keyDown(input, { key: 'Enter' });
   expect(onCommand).toHaveBeenCalledTimes(1);
 });
+it('autocompletes and submits a named Codex rename without sending a prompt', () => {
+  const onSend = vi.fn();
+  const onCommand = vi.fn();
+  const view = render(<Composer codex running={false} busy={false} disabled={false} placeholder="Message" commands={[{ name: 'compact', source: 'builtin' }, { name: 'rename', description: 'Rename the conversation', source: 'builtin' }]} suggestions={undefined} attachments={[]} sentTokens={undefined} onQueryFiles={() => {}} onAttachFiles={() => {}} onCaptureSelection={() => {}} canCaptureSelection onRemoveAttachment={() => {}} onSend={onSend} onCommand={onCommand} canRunCommands onInterrupt={() => {}} />);
+  const input = view.getByRole('textbox');
+  fireEvent.change(input, { target: { value: '/ren', selectionStart: 4 } });
+  expect(view.getByRole('option').textContent).toContain('/rename');
+  fireEvent.change(input, { target: { value: '  /rename  A better title  ' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(onCommand).toHaveBeenCalledWith('rename', '  /rename  A better title  ');
+  expect(onSend).not.toHaveBeenCalled();
+  expect((input as HTMLTextAreaElement).value).toBe('');
+});
+it('keeps a bare Codex rename as a draft and explains its usage', () => {
+  const onCommand = vi.fn();
+  const view = render(<Composer codex running={false} busy={false} disabled={false} placeholder="Message" commands={[{ name: 'rename', source: 'builtin' }]} suggestions={undefined} attachments={[]} sentTokens={undefined} onQueryFiles={() => {}} onAttachFiles={() => {}} onCaptureSelection={() => {}} canCaptureSelection onRemoveAttachment={() => {}} onSend={() => {}} onCommand={onCommand} canRunCommands onInterrupt={() => {}} />);
+  const input = view.getByRole('textbox');
+  fireEvent.change(input, { target: { value: ' /rename   ' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(onCommand).not.toHaveBeenCalled();
+  expect((input as HTMLTextAreaElement).value).toBe(' /rename   ');
+  expect(view.getByRole('alert').textContent).toContain('Use /rename <name>');
+});
 it('hides fork and backup diff while preserving file navigation', () => {
   const view = render(<SessionProvider value="codex"><ChatItemView item={{ kind: 'user', id: '12345678-1234-1234-1234-123456789abc', text: 'Hello' }} /><DiffCard filePath="test.ts" hunks={[]} toolUseId="tool" /></SessionProvider>);
   expect(view.container.querySelector('.fork-from')).toBeNull();

@@ -227,7 +227,7 @@ export type ViewMessage =
    */
   | { type: 'send'; text: string; attachments?: Attachment[] }
   /** A native command, deliberately distinct from an ordinary user turn. */
-  | { type: 'sessionCommand'; command: 'compact'; text: string }
+  | { type: 'sessionCommand'; command: 'compact' | 'rename'; text: string }
   | { type: 'interrupt' }
   | { type: 'interruptAndSend'; text: string; attachments?: Attachment[] }
   | {

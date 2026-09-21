@@ -77,7 +77,7 @@ type ViewMessage =
   | { type: 'openSession'; sessionId: string }
   | { type: 'ready' }
   | { type: 'send'; text: string; attachments?: Attachment[] }
-  | { type: 'sessionCommand'; command: 'compact'; text: string }
+  | { type: 'sessionCommand'; command: 'compact' | 'rename'; text: string }
   | { type: 'interrupt' }
   | { type: 'interruptAndSend'; text: string; attachments?: Attachment[] }
   | {
@@ -624,14 +624,21 @@ export class ChatPanels {
       return;
     }
     if (this.codexSessions.has(sessionId) && message.type === 'send' && message.text.trimStart().startsWith('/')) {
-      void panel.webview.postMessage({ type: 'sendFailed', message: 'This Codex slash command is unavailable here. Only /compact is supported.' });
+      void panel.webview.postMessage({ type: 'sendFailed', message: 'This Codex slash command is unavailable here. Only /compact and /rename <name> are supported.' });
       return;
     }
-    if (message.type === 'sessionCommand' && (!this.codexSessions.has(sessionId) || message.command !== 'compact' || message.text.trim() !== '/compact')) {
+    const renameName = message.type === 'sessionCommand' && message.command === 'rename'
+      ? /^\/rename\s+(.+)$/s.exec(message.text.trim())?.[1]?.trim()
+      : undefined;
+    const validNativeCommand = message.type === 'sessionCommand' &&
+      (message.command === 'compact'
+        ? message.text.trim() === '/compact'
+        : renameName !== undefined && renameName.length > 0);
+    if (message.type === 'sessionCommand' && (!this.codexSessions.has(sessionId) || !validNativeCommand)) {
       void panel.webview.postMessage({
         type: 'commandFailed',
         text: message.text,
-        message: 'Only an exact /compact command is available for attached Codex sessions.',
+        message: 'Use /compact or /rename <name> with an attached Codex session.',
       });
       return;
     }
@@ -667,7 +674,7 @@ export class ChatPanels {
         await this.send(sessionId, panel, message.text, message.attachments);
         break;
       case 'sessionCommand':
-        await this.runSessionCommand(sessionId, panel, message.command, message.text);
+        await this.runSessionCommand(sessionId, panel, message.command, message.text, renameName);
         break;
       case 'interrupt':
         await this.client
@@ -1151,11 +1158,17 @@ export class ChatPanels {
   private async runSessionCommand(
     sessionId: string,
     panel: vscode.WebviewPanel,
-    command: 'compact',
+    command: 'compact' | 'rename',
     text: string,
+    name: string | undefined,
   ): Promise<void> {
     try {
-      await this.client.call('sessions.command', { sessionId, command });
+      await this.client.call(
+        'sessions.command',
+        command === 'rename'
+          ? { sessionId, command, name: name as string }
+          : { sessionId, command },
+      );
       void panel.webview.postMessage({ type: 'commandAccepted' });
     } catch (error) {
       this.log(`session command failed for ${sessionId}/${command}: ${String(error)}`);
