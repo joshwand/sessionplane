@@ -2331,8 +2331,8 @@ export class DaemonServer {
             (p.command !== 'compact' && p.command !== 'rename')) {
           throw new RpcError(RpcErrorCodes.InvalidParams, 'unsupported session command');
         }
-        if (p.command === 'rename' && (typeof p.name !== 'string' || p.name.trim().length === 0)) {
-          throw new RpcError(RpcErrorCodes.InvalidParams, 'rename requires a non-blank name');
+        if (p.command === 'rename' && p.name !== undefined && typeof p.name !== 'string') {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'rename name must be a string when supplied');
         }
         const target = await this.findSessionAnywhere(p.sessionId);
         if (target?.provider !== 'codex') {
@@ -2349,7 +2349,7 @@ export class DaemonServer {
           if (runner.rename === undefined) {
             throw new RpcError(RpcErrorCodes.InvalidRequest, 'this Codex runner does not support renaming');
           }
-          await runner.rename(p.name.trim());
+          await runner.rename(p.name?.trim() || undefined);
           return { ok: true };
         }
         if (runner.compact === undefined) {

@@ -124,7 +124,7 @@ export interface Runner {
   /** Invoke a provider-native conversation compaction when supported. */
   compact?(): Promise<void>;
   /** Set a provider-native conversation title when supported. */
-  rename?(name: string): Promise<void>;
+  rename?(name?: string): Promise<void>;
   interrupt(): Promise<void>;
   setPermissionMode(mode: string): Promise<void>;
   /** Switch the model for subsequent turns. Optional: not every substrate supports it. */
