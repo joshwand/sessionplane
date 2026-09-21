@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-21 18:02'
-updated_date: '2026-09-21 18:57'
+updated_date: '2026-09-21 21:33'
 labels: []
 dependencies: []
 type: bug
@@ -24,6 +24,7 @@ The v0.3.0 workflow failed on an outdated settings message assertion. Local rele
 - [x] #2 Release commands run typecheck, build, and tests before version commits or tags; failures prevent release side effects.
 - [x] #3 Regression coverage proves release checks stop failed releases and preserve successful ordering.
 - [x] #4 The ordinary pnpm test command passes in a single run without retry-based acceptance or disabling tests.
+- [x] #5 Fallback RPC tests wait for actual switch completion rather than a machine-dependent event-loop iteration limit.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -40,6 +41,12 @@ The v0.3.0 workflow failed on an outdated settings message assertion. Local rele
 4. Diagnose and stabilize daemon integration test scheduling and synchronization; validate the ordinary full release checks in one run.
 
 5. Bound daemon Vitest file concurrency for fsync-heavy integration coverage, then verify the daemon package under its normal script.
+
+6. Replace fallback test loop-count synchronization with completion-based waiting and regress delayed completion; verify full checks.
+
+7. Split the combined output-budget capacity/name/serialized-size integration test and set explicit disk-work deadlines for the heavy cases; retain durable writes and all assertions.
+
+8. Apply consistent explicit integration deadlines to bulk durable-write capacity/retention fixtures; preserve ordinary unit-test and production deadlines.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -56,6 +63,30 @@ The v0.3.0 workflow failed on an outdated settings message assertion. Local rele
 [01a0c51e-f881-7cb2-9f0a-23b1268e8931; child /root/daemon_test_reliability; thread 01a0c54c-35e1-75e3-ad18-38c8855f2fa0] Added daemon-local Vitest minWorkers/maxWorkers=1. Default host-wide worker scheduling produced 12 failures across durable capacity, supervisor, and built-daemon files; two workers still failed supervisor descriptor/start cases. Focused output-budget suite passed 9/9 in 2.34s. A single-worker full suite passed registry capacity, delivery receipt capacity, and all built-daemon lifecycle cases before the executor output channel closed without a final summary; parent will run the ordinary full workspace command after integration. No production behavior or durable documentation contract changed; architecture/design updates are not needed.
 
 [01a0c51e-f881-7cb2-9f0a-23b1268e8931] Integrated 4799cba: daemon Vitest minWorkers/maxWorkers=1. Parent ran pnpm typecheck, pnpm build, and ordinary pnpm test in one successful sequence with no test retries or timeout overrides. All 2614 tests passed: protocol49, session-view73, transcript213, webview887, daemon984 (5 existing live tests skipped), extension408. Previous failures reproduced with CPU-scaled workers; two-worker agent experiment still had supervisor failures. Production durability, test assertions, test count, and existing timeouts unchanged. Updated _memory/basicTruths/theTechContext.md with daemon worker constraint; reviewed systemArchitecture.md and component designs, no runtime architecture or interface change.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931; child /root/fallback_test_completion; thread unavailable] Implementing test-only switch-completion synchronization in /private/tmp/vsagent-fallback-test-completion. Scope: replace the 1000-setImmediate polling helper with the daemon’s existing completion waiter and add a delayed-start regression; production code unchanged.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931] Read GitHub v0.3.1 run35655116209: exactly2 failures in provider-fallback-rpc via waitForSwitchToSettle; second-hop test failed in63ms. Helper burns1000 setImmediate callbacks despite quota switch awaiting durable profile-store writes and async attach. Existing private waitForQuotaSwitch resolves in the same finally that clears guard after replay/queued sends; delegated helper replacement and deterministic held-gate regression.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931; child /root/fallback_test_completion; thread unavailable] Committed e04ba84 in /private/tmp/vsagent-fallback-test-completion. The whitebox helper now calls server.waitForQuotaSwitch, whose finally resolves after replay and queued sends. Extended the existing gated queued-send regression through 1,001 setImmediate turns: restored old helper failed 1/29 with “quota switch … never settled”; fixed helper passed 29/29 (focused run, process exited). Test-only change; reviewed systemArchitecture and no architecture/design update is needed.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931] Reviewed and merged e04ba84 preserving newer main task87 documentation. Deterministic held-gate regression fails old helper (1failed/28passed) and passes completion waiter (29/29). Parent typecheck/build passed. Initial full run started before merge and was deliberately stopped; definitive integrated run now active. Updated tech-context defect guidance; production fallback lifecycle and architecture unchanged.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931] Integrated full run: fallback29 passed; daemon983 passed/5skipped with sole failure known output-budget combined capacity test at5030ms. The one-worker setting reduces contention but does not guarantee hundreds of durable writes fit5s. Delegated splitting its independent invariants and explicit per-case integration deadlines; no blanket suite timeout or retries.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931; child /root/fallback_test_completion; thread unavailable] Committed 401fdcd in /private/tmp/vsagent-fallback-test-completion. Split the combined zero-byte capacity, inherited lookup-name, and multibyte serialized-size checks into independent tests. Retained every assertion and durable write path; added explicit 15s integration bounds only to fsync-backed capacity/size tests, with rationale. Focused job-output-budget suite passed 11/11 in 4.79s (process exited). Test-only change; no architecture/design update needed.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931] After output-budget split, another loaded local run exposed registry32-record retirement sweeps hitting5s/10s and receipt128 sweep near5s. Applying a consistent per-test bulk-durability deadline rather than retrying or changing production deadlines; fallback completion tests continue passing.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931; child /root/fallback_test_completion; thread unavailable] Committed 47eb1c3 in /private/tmp/vsagent-fallback-test-completion. Added explicit 30s bounds only to named bulk durable-write sweeps: two 32-record JobRegistry retirement cases, 128 receipt-pair capacity, retained-gap/restart output fixtures, retained-gap tail, and sample retained-gap/dense-log fixtures. Local comments explain fsync-backed scope. Focused cases passed: registry 8.723s/5.378s, receipts 8.088s, output-store 1.849s; remaining four output/sample cases passed 4/4 in 5.78s. Test-only change; no architecture/design update needed.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931] Integrated401fdcd (output-budget split) and47eb1c3 (8 bulk durable fixtures with30s bounds). Review corrected initial deadline placements to the exact disk-heavy tests; no ordinary unit cases changed. Focused evidence confirms valid work exceeds original deadlines under load: registry8.723s/5.378s; receipts8.088s. All8 bulk cases passed. Final full integrated run active; no retries configured.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931; child /root/fallback_test_completion; thread unavailable] Committed 65d724c in /private/tmp/vsagent-registry-capacity-deadline. Added the same explicit 30s integration bound, with durable-record rationale, to the remaining 32-creator retained-job capacity sweep after final-run evidence showed the default 5s deadline expired at 5.035s. Diff/syntax sanity passed; parent will run focused/full verification. Test-only change; no architecture/design update needed.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931] A busy orphan ticking fixture from the interrupted pre-merge run was found (supervisor3841/child3866), confirmed against temporary job.json/supervisor.json fake-thread records, then stopped. Initial broad cleanup was rejected by auto-review; the narrower actions were approved after identity evidence. No user services touched. Added remaining32-create registry sweep30s bound (65d724c). Latest run before cleanup had3timing failures; fresh typecheck/build/full tests now running after cleanup.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931] Final parent verification completed successfully after fixture cleanup and integration: pnpm typecheck, pnpm build, ordinary pnpm test. 2622passed/5existing live skips: protocol49, session-view73, transcript213, webview890, daemon988, extension409. Count increased from output-budget split (+2) and concurrently integrated TASK-87 coverage (+6); no tests removed. Fallback29 passed, including deterministic old-helper failure regression. TechContext documents completion-signal waits and per-case bulk-durability deadlines; systemArchitecture/component designs need no change because these are test-only changes. Failed v0.3.1 tag remains unchanged; no release published.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -74,10 +105,17 @@ executor: codex
 session: 01a0c51e-f881-7cb2-9f0a-23b1268e8931
 reopened: user release attempt still fails in daemon tests. Passing isolated reruns did not establish a working release path.
 ---
+
+created: 2026-09-21 21:10
+---
+executor: codex
+session: 01a0c51e-f881-7cb2-9f0a-23b1268e8931
+reopened: v0.3.1 GitHub run35655116209 failed two provider-fallback tests via the shared 1000-setImmediate wait helper; all other daemon tests passed.
+---
 <!-- COMMENTS:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a0c51e-f881-7cb2-9f0a-23b1268e8931] Fixed stale settings assertion, added mandatory pre-tag typecheck/build/test gate with regression coverage, and bounded daemon integration tests to one worker to prevent durable-write/subprocess contention. Parent verified the complete ordinary release checks in one successful run: typecheck/build and 2614 tests passed,5 existing live tests skipped. No release published.
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931] Fixed stale settings assertion and added pre-tag release checks. Fixed CI provider-fallback race by awaiting daemon switch completion rather than1000event-loop callbacks; deterministic regression fails old helper and passes new. Bounded daemon workers and gave bulk durable-write integration cases explicit deadlines without reducing assertions. Final parent typecheck/build/full test sequence passed2622tests with5existing live skips. Updated README/TechContext. No release published.
 <!-- SECTION:FINAL_SUMMARY:END -->

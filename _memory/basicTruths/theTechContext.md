@@ -5,7 +5,7 @@
 **Commands (repo root):**
 
 - `pnpm build` — builds all packages in dependency order (~5s).
-- `pnpm test` — all unit/integration tests, no network or real ~/.claude. Daemon test files run in one worker because real durable writes and supervisor subprocesses contend under file-level parallelism; concurrency assertions inside individual tests remain enabled.
+- `pnpm test` — all unit/integration tests, no network or real ~/.claude. Daemon test files run in one worker because real durable writes and supervisor subprocesses contend under file-level parallelism; concurrency assertions inside individual tests remain enabled. Bulk durability fixtures for output capacity, retention, registry retirement, and delivery receipts use explicit per-case integration deadlines while retaining real durable writes.
 - `pnpm release:patch` / `release:minor` / `release:major` — require typecheck, build, and tests to pass before changing manifest versions, committing, tagging, or pushing. GitHub repeats verification before packaging the tagged release; see the README release instructions.
 - `VSAGENT_LIVE=1 npx vitest run test/live.test.ts` (from `packages/daemon`) — opt-in live tests driving a real CC session through the production daemon bundle; uses the developer's real ~/.claude and subscription, keeps turns tiny (haiku, one-liners).
 - `node packages/extension/runTest.mjs` — in-VS Code smoke test (downloads VS Code, activates extension, daemon must list sessions).
@@ -42,6 +42,7 @@
 
 **Defect shapes:**
 
+- **Event-loop counts used as async deadlines.** A fixed number of `setImmediate` callbacks can finish before filesystem work settles, especially on CI. Await the operation's completion signal; retain the test timeout as the bound for a genuine hang. Provider-fallback tests use the daemon's quota-switch completion promise so they also wait for replay and queued sends.
 - **Mutation across an await.** A helper that both decorates and remembers a record
   can overwrite a newer concurrent publication when called with a pre-await snapshot.
   Re-read the owning map after asynchronous work; ensure the replacement preserves
