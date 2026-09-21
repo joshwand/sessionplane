@@ -624,7 +624,7 @@ export class ChatPanels {
       return;
     }
     if (this.codexSessions.has(sessionId) && message.type === 'send' && message.text.trimStart().startsWith('/')) {
-      void panel.webview.postMessage({ type: 'sendFailed', message: 'This Codex slash command is unavailable here. Only /compact and /rename <name> are supported.' });
+      void panel.webview.postMessage({ type: 'sendFailed', message: 'This Codex slash command is unavailable here. Only /compact and /rename [name] are supported.' });
       return;
     }
     const renameName = message.type === 'sessionCommand' && message.command === 'rename'
@@ -638,7 +638,7 @@ export class ChatPanels {
       void panel.webview.postMessage({
         type: 'commandFailed',
         text: message.text,
-        message: 'Use /compact or /rename <name> with an attached Codex session.',
+        message: 'Use /compact or /rename [name] with an attached Codex session.',
       });
       return;
     }
