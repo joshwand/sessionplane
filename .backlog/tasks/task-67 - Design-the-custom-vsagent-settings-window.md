@@ -1,11 +1,11 @@
 ---
 id: TASK-67
 title: Design the custom vsagent settings window
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-08 17:00'
-updated_date: '2026-09-21 05:27'
+updated_date: '2026-09-21 05:28'
 labels:
   - settings
   - design
@@ -27,9 +27,9 @@ Implement the custom vsagent Settings window specified in _memory/knowledgeBase/
 - [x] #1 Preset and custom providers, secure API keys, model selection, and per-agent default actions work through the custom panel.
 - [x] #2 General and profile environment rows support plain and secret save/replace/remove without persisting secret bytes in settings or display snapshots.
 - [x] #3 Scoped edits preserve inherited and advanced settings, reject stale writes, and report partial storage failures accurately.
-- [ ] #4 Command and sidebar entry points open a singleton themed, keyboard-accessible panel; existing commands remain compatible.
-- [ ] #5 Build, relevant automated tests, and feasible panel checks pass; canonical architecture and design reflect delivered behavior.
-- [ ] #6 Settings presentation uses a single navigation hierarchy, native VS Code control and focus styling, and readable provider/environment layouts verified in dark, light, and narrow browser views.
+- [x] #4 Command and sidebar entry points open a singleton themed, keyboard-accessible panel; existing commands remain compatible.
+- [x] #5 Build, relevant automated tests, and feasible panel checks pass; canonical architecture and design reflect delivered behavior.
+- [x] #6 Settings presentation uses a single navigation hierarchy, native VS Code control and focus styling, and readable provider/environment layouts verified in dark, light, and narrow browser views.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -60,6 +60,8 @@ Implement the custom vsagent Settings window specified in _memory/knowledgeBase/
 [01a0b1db-108a-70c0-bed3-f87004e4c4a3] Visual baseline captured. Main defects: duplicate navigation consumes roughly half the editor width, equal-weight action buttons, and environment variable/value text collides at normal desktop widths. Visual refinement delegated to settings_native in feat/task-67-native; persistence behavior and host contracts stay unchanged.
 
 [01a0b1db-108a-70c0-bed3-f87004e4c4a3] Native presentation checkpoint 9f23616 (settings_native; reviewed by native_review). Parent verified full workspace build; protocol 49, session-view 73, transcript 213, webview 884, extension 403 tests pass. Default daemon concurrency produced timing/cleanup failures; full daemon suite passed with 2 workers (984 passed, 5 skipped). Browser verified dark/light 1100px, 390px navigation/custom creation/environment/long values, masked secret entry, keyboard focus and injected high-contrast tokens. Added two navigation regressions; no tests removed. Updated custom-settings-window.md presentation specification. Reviewed systemArchitecture.md: ownership, persistence and interfaces unchanged, so no architecture update needed.
+
+[01a0b1db-108a-70c0-bed3-f87004e4c4a3] Merged refinement with ancestry preserved in caf0bdf. Parent rebuilt all packages on main and reran 15 focused settings tests successfully; final merged dark/light and narrow custom-provider creation browser checks pass. Live VS Code host/SecretStorage was not exercised in this visual refinement.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -90,5 +92,5 @@ starting: Reopened on user feedback that the settings window is ugly and non-nat
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a0b1db-108a-70c0-bed3-f87004e4c4a3] Implemented and merged custom Providers/Environment settings window, secure key entry, sparse scoped settings, inheritance and stale-edit guards, partial-save retry, singleton command/sidebar entry, and themed environment editor. Verified workspace/main builds, all package suites (daemon timeout-only failures passed reduced-concurrency retry), actual packaged assets, and dark/light narrow browser checks. Updated systemArchitecture.md, projectScope.md, repoStructure.md, and custom-settings-window.md. Session defaults and other explicitly deferred features remain in native settings.
+[01a0b1db-108a-70c0-bed3-f87004e4c4a3] Implemented custom Providers/Environment settings, scoped persistence, secure keys, stale-edit protection, singleton entry points, and native-settings presentation. User visual feedback addressed with one navigation column, compact themed controls, clear single-column groups, quieter actions, responsive provider creation, and readable environment rows. Verified all package tests (daemon full retry passed at 2 workers), workspace and merged-main builds, 15 focused settings tests, dark/light/narrow browser interactions and high-contrast focus. Reconciled custom-settings-window.md; architecture responsibilities remain accurate. Prior architecture/scope/structure documentation remains current.
 <!-- SECTION:FINAL_SUMMARY:END -->
