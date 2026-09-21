@@ -135,7 +135,6 @@ export function EnvironmentEditor(props: EnvironmentEditorProps): JSX.Element {
   return (
     <section className="environment-editor" data-environment-editor="true">
       <div className="environment-editor-heading">
-        <h3>Environment</h3>
         <p>Changes apply when the next runner starts or restarts.</p>
       </div>
       {props.error !== undefined && <p className="environment-editor-error" role="alert">{props.error}</p>}
@@ -170,19 +169,18 @@ export function EnvironmentEditor(props: EnvironmentEditorProps): JSX.Element {
         </div>
       )}
       {draft === undefined ? (
-        <button type="button" disabled={props.busy || dirty} onClick={beginAdd}>Add variable</button>
+        <button className="quiet-action environment-add" type="button" disabled={props.busy || dirty} onClick={beginAdd}>Add variable</button>
       ) : (
         <form className="environment-editor-form" onSubmit={(event) => { event.preventDefault(); save(); }}>
           <label>Variable
             <input value={draft.name} disabled={draft.mode === 'edit' || props.busy} onChange={(event) => setDraft({ ...draft, name: event.target.value })} autoComplete="off" />
           </label>
-          <label><input type="checkbox" checked={draft.kind === 'secret'} disabled={props.busy} onChange={(event) => setDraft({ ...draft, kind: event.target.checked ? 'secret' : 'plain', value: '' })} /> Secret</label>
+          <label className="secret-toggle"><input type="checkbox" checked={draft.kind === 'secret'} disabled={props.busy} onChange={(event) => setDraft({ ...draft, kind: event.target.checked ? 'secret' : 'plain', value: '' })} /> Secret</label>
           <label>Value
             <input type={draft.kind === 'secret' ? 'password' : 'text'} value={draft.value} disabled={props.busy} onChange={(event) => setDraft({ ...draft, value: event.target.value })} autoComplete="off" />
           </label>
           {validation !== undefined && <p className="environment-editor-error" role="alert">{validation}</p>}
-          <button type="submit" disabled={props.busy}>Save</button>
-          <button type="button" disabled={props.busy} onClick={cancel}>Cancel</button>
+          <div className="environment-editor-actions"><button className="primary" type="submit" disabled={props.busy}>Save</button><button className="quiet-action" type="button" disabled={props.busy} onClick={cancel}>Cancel</button></div>
         </form>
       )}
     </section>

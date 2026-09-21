@@ -54,7 +54,7 @@ describe('custom Settings', () => {
 
   it('keeps a dirty draft when an external refresh arrives', async () => {
     await mount();
-    fireEvent.change(screen.getByDisplayValue('Custom'), { target: { value: 'Changed' } });
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Changed' } });
     reply({ type: 'settingsSnapshot', requestId: 'external-change', snapshot, baseline: 'newer' });
     await waitFor(() => expect(screen.getByDisplayValue('Changed')).toBeTruthy());
     expect(screen.getAllByText(/Settings changed outside this form/).length).toBeGreaterThan(0);
@@ -69,8 +69,27 @@ describe('custom Settings', () => {
 
   it('does not edit profile environment while the profile draft is dirty', async () => {
     await mount();
-    fireEvent.change(screen.getByDisplayValue('Custom'), { target: { value: 'Changed' } });
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Changed' } });
     await waitFor(() => expect((screen.getByText('Add variable') as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  it('opens a custom provider from Environment only when its environment form is clean', async () => {
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Environment' }));
+    await screen.findByRole('heading', { name: 'Environment', level: 2 });
+    fireEvent.click(screen.getByText('+ Add provider'));
+    fireEvent.click(document.querySelector('.add-provider-choices button')!);
+    await screen.findByRole('heading', { name: 'Custom provider', level: 3 });
+  });
+
+  it('blocks adding a provider while an Environment draft is dirty', async () => {
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Environment' }));
+    fireEvent.click(screen.getByText('Add variable'));
+    fireEvent.change(screen.getByLabelText('Variable'), { target: { value: 'REGION' } });
+    fireEvent.click(screen.getByText('+ Add provider'));
+    expect(screen.getAllByText(/unsaved changes/i).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('heading', { name: 'Custom provider', level: 3 })).toBeNull();
   });
 
   it('switches folder scopes to Environment so provider mutations are unavailable', async () => {
