@@ -19,6 +19,26 @@ Use ordinary forms and a reusable environment table, with VS Code theme colors,
 keyboard access, visible labels, and inline errors. Reuse existing configuration,
 profile resolvers, and SecretStorage. No new settings database or generic form engine.
 
+## Presentation
+
+Follow VS Code settings conventions. A single compact navigation column contains
+provider entries and the general Environment section; do not nest a second provider
+sidebar inside the settings content. Narrow editors use a compact section switcher
+and provider selector. Keep the scope control visible and label inherited values.
+
+Use the editor font, small standard controls, flat surfaces, and VS Code input,
+dropdown, checkbox, list, button, focus, and validation theme colors. The settings
+entry owns these styles independently of chat styling. Keep labels and controls
+aligned with readable space between environment variable names, values, and actions.
+Long names and values must remain usable without horizontal page scrolling.
+
+Group connection settings, models, credentials, and environment values clearly.
+Save is the primary action; secondary actions are visually quieter. Manual model
+entry and advanced configuration are disclosed on demand. Environment row editing
+keeps variable/value fields, the inline Secret toggle, and Save/Cancel together.
+Keyboard focus, disabled controls, and selected navigation remain visible in light,
+dark, and high-contrast themes.
+
 ## Providers
 
 List built-in and custom profiles with supported agents and credential status.

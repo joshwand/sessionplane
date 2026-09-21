@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 17:00'
-updated_date: '2026-09-21 05:06'
+updated_date: '2026-09-21 05:27'
 labels:
   - settings
   - design
@@ -29,6 +29,7 @@ Implement the custom vsagent Settings window specified in _memory/knowledgeBase/
 - [x] #3 Scoped edits preserve inherited and advanced settings, reject stale writes, and report partial storage failures accurately.
 - [ ] #4 Command and sidebar entry points open a singleton themed, keyboard-accessible panel; existing commands remain compatible.
 - [ ] #5 Build, relevant automated tests, and feasible panel checks pass; canonical architecture and design reflect delivered behavior.
+- [ ] #6 Settings presentation uses a single navigation hierarchy, native VS Code control and focus styling, and readable provider/environment layouts verified in dark, light, and narrow browser views.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -55,6 +56,10 @@ Implement the custom vsagent Settings window specified in _memory/knowledgeBase/
 [01a0b1db-108a-70c0-bed3-f87004e4c4a3] Integrated implementation into main with ancestry preserved (f51831e). Full workspace build passed. Workspace test run: protocol 49, session-view 73, transcript 213, webview 880 passed; daemon 976 passed/5 skipped with 8 timeout-only failures. All 132 tests across those 7 daemon files passed on retry at maxWorkers=2 without increased timeouts. Full extension suite including adapter ordering/scope/singleton regressions: 400 passed. Actual vsce ls includes settings.js/settings.css and shared chunks. Final cross-form draft guards add two passing component regressions. Subagents: settings_host, settings_panel, settings_environment, settings_review; executor codex and parent session as above. Architecture/design reconciliation prepared in systemArchitecture.md, projectScope.md, repoStructure.md, and custom-settings-window.md.
 
 [01a0b1db-108a-70c0-bed3-f87004e4c4a3] Final integration 4ab3526 rebuilt successfully on main; 13 custom settings/environment component tests passed on main. Five adapter tests cover singleton/scope/response ordering, 13 service tests cover persistence and conflicts. Canonical architecture, scope, structure, and custom settings design reconciled with implemented behavior. Browser fixture uses synthetic data; live VS Code SecretStorage/provider connection acceptance was not exercised.
+
+[01a0b1db-108a-70c0-bed3-f87004e4c4a3] Visual baseline captured. Main defects: duplicate navigation consumes roughly half the editor width, equal-weight action buttons, and environment variable/value text collides at normal desktop widths. Visual refinement delegated to settings_native in feat/task-67-native; persistence behavior and host contracts stay unchanged.
+
+[01a0b1db-108a-70c0-bed3-f87004e4c4a3] Native presentation checkpoint 9f23616 (settings_native; reviewed by native_review). Parent verified full workspace build; protocol 49, session-view 73, transcript 213, webview 884, extension 403 tests pass. Default daemon concurrency produced timing/cleanup failures; full daemon suite passed with 2 workers (984 passed, 5 skipped). Browser verified dark/light 1100px, 390px navigation/custom creation/environment/long values, masked secret entry, keyboard focus and injected high-contrast tokens. Added two navigation regressions; no tests removed. Updated custom-settings-window.md presentation specification. Reviewed systemArchitecture.md: ownership, persistence and interfaces unchanged, so no architecture update needed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
