@@ -62,6 +62,11 @@ export interface SettingsEntry {
 
 /** Start-option facts held by the attached runner; lost on daemon restart. */
 export interface SettingsOverrides {
+  /**
+   * Model and permission facts restored from the session record or an attached
+   * runner. They are read-only here and may outlive the runner that reported
+   * them, so callers must not describe them as in-memory-only overrides.
+   */
   model?: string;
   permissionMode?: string;
 }
@@ -139,6 +144,10 @@ export type HostMessage =
   | {
       type: 'settings';
       cwd: string;
+      /** False when this provider has no Claude settings chain to inspect. */
+      applicable?: boolean;
+      /** Provider-specific explanation when settings inspection is unavailable. */
+      reason?: string;
       entries: SettingsEntry[];
       overrides: SettingsOverrides;
     }

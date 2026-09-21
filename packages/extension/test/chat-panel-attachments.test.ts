@@ -68,6 +68,15 @@ function queryFiles(panels: ChatPanels, panel: unknown, query: string): Promise<
   ).queryFiles('s1', panel, query);
 }
 
+/** Settings are fetched through the same host route as the composer toggle. */
+function postSettings(panels: ChatPanels, panel: unknown): Promise<void> {
+  return (
+    panels as unknown as {
+      postSettings: (sessionId: string, panel: unknown) => Promise<void>;
+    }
+  ).postSettings('s1', panel);
+}
+
 const IMAGE_ATTACHMENT = { kind: 'image', mediaType: 'image/png', data: 'AAAA', name: 'shot.png' };
 
 const originalWorkspaceFolders = workspace.workspaceFolders;
@@ -83,6 +92,34 @@ afterEach(() => {
   workspace.asRelativePath = originalAsRelativePath;
   window.activeTextEditor = originalActiveEditor;
   window.warnings.length = 0;
+});
+
+describe('session settings forwarding', () => {
+  it('preserves an inapplicable provider result for the webview', async () => {
+    const { panels, posted, panel } = harness((method) => {
+      if (method === 'sessions.settings') {
+        return {
+          cwd: '/repo',
+          applicable: false,
+          reason: 'Settings inspection applies to Claude sessions only.',
+          entries: [],
+          overrides: { model: 'gpt-5-codex', permissionMode: 'auto' },
+        };
+      }
+      return { ok: true };
+    });
+    await postSettings(panels, panel);
+    expect(posted).toEqual([
+      {
+        type: 'settings',
+        cwd: '/repo',
+        applicable: false,
+        reason: 'Settings inspection applies to Claude sessions only.',
+        entries: [],
+        overrides: { model: 'gpt-5-codex', permissionMode: 'auto' },
+      },
+    ]);
+  });
 });
 
 describe('sending a turn with attachments', () => {

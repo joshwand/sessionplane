@@ -325,17 +325,19 @@ export class ChatPanels {
 
   /**
    * Fetch and post the session's resolved settings chain. Read-only, so it
-   * deliberately does not resume the session: a cold session reports the
-   * on-disk chain with no runner overrides.
+   * deliberately does not resume the session: a cold session reports its
+   * recoverable settings facts and the on-disk chain.
    */
   private async postSettings(sessionId: string, panel: vscode.WebviewPanel): Promise<void> {
     try {
-      const { cwd, entries, overrides } = await this.client.call('sessions.settings', {
+      const { cwd, applicable, reason, entries, overrides } = await this.client.call('sessions.settings', {
         sessionId,
       });
       void panel.webview.postMessage({
         type: 'settings',
         cwd,
+        ...(applicable === undefined ? {} : { applicable }),
+        ...(reason === undefined ? {} : { reason }),
         entries,
         overrides,
       });

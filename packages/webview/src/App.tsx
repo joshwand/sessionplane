@@ -134,7 +134,13 @@ export function App(): JSX.Element {
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** Settings snapshot from the last getSettings; undefined until one arrives. */
   const [settings, setSettings] = useState<
-    { cwd: string; entries: SettingsEntry[]; overrides: SettingsOverrides } | undefined
+    {
+      cwd: string;
+      applicable?: boolean;
+      reason?: string;
+      entries: SettingsEntry[];
+      overrides: SettingsOverrides;
+    } | undefined
   >();
   /** Set when the last getSettings failed; cleared by a fresh request or a successful reply. */
   const [settingsError, setSettingsError] = useState<string | undefined>();
@@ -169,6 +175,10 @@ export function App(): JSX.Element {
    * the queue state, which does not record where a message came from.
    */
   const composerSendRef = useRef<string | undefined>(undefined);
+  /** Session identity gates picker hydration so a closed-session snapshot cannot retain another session's facts. */
+  const sessionIdRef = useRef<string | undefined>(undefined);
+  /** A local picker change wins over stale same-session snapshots until the host confirms or refuses it. */
+  const pendingPermissionModeRef = useRef<string | undefined>(undefined);
   /** What the live status line at the transcript tail says (D13). */
   const [statusLine, setStatusLine] = useState<StatusLineState>(IDLE_STATUS_LINE);
   /** Sidecar transcripts fetched for expanded subagent panels, by agentId. */
@@ -493,8 +503,28 @@ export function App(): JSX.Element {
           setBackgroundActionResults((previous) => ({ ...previous, [message.key]: `${message.requestId}\u0000${message.message ?? ''}` }));
           break;
         case 'snapshot':
+          if (sessionIdRef.current !== message.session.sessionId) {
+            sessionIdRef.current = message.session.sessionId;
+            pendingPermissionModeRef.current = undefined;
+            const mode = message.session.permissionMode ?? 'default';
+            confirmedPermissionModeRef.current = mode;
+            setPermissionMode(mode);
+            // Model catalogs are session-scoped. Do not let a prior panel's
+            // catalog masquerade as choices for this cold session while its
+            // host fetch is in flight.
+            setModels([]);
+            setSettings(undefined);
+            setSettingsError(undefined);
+          } else if (
+            message.session.permissionMode !== undefined &&
+            (pendingPermissionModeRef.current === undefined ||
+              pendingPermissionModeRef.current === message.session.permissionMode)
+          ) {
+            confirmedPermissionModeRef.current = message.session.permissionMode;
+            pendingPermissionModeRef.current = undefined;
+            setPermissionMode(message.session.permissionMode);
+          }
           setSession(message.session);
-          if (message.session.permissionMode !== undefined) confirmedPermissionModeRef.current = message.session.permissionMode;
           resetStatus(message.session.status);
           noteSessionForStatusLine(message.session);
           setItems(message.items);
@@ -567,8 +597,25 @@ export function App(): JSX.Element {
           applyStatusLineEvent({ type: 'replace', item: message.item });
           break;
         case 'session':
+          if (sessionIdRef.current !== message.session.sessionId) {
+            sessionIdRef.current = message.session.sessionId;
+            pendingPermissionModeRef.current = undefined;
+            const mode = message.session.permissionMode ?? 'default';
+            confirmedPermissionModeRef.current = mode;
+            setPermissionMode(mode);
+            setModels([]);
+            setSettings(undefined);
+            setSettingsError(undefined);
+          } else if (
+            message.session.permissionMode !== undefined &&
+            (pendingPermissionModeRef.current === undefined ||
+              pendingPermissionModeRef.current === message.session.permissionMode)
+          ) {
+            confirmedPermissionModeRef.current = message.session.permissionMode;
+            pendingPermissionModeRef.current = undefined;
+            setPermissionMode(message.session.permissionMode);
+          }
           setSession(message.session);
-          if (message.session.permissionMode !== undefined) confirmedPermissionModeRef.current = message.session.permissionMode;
           noteStatus(message.session.status);
           noteSessionForStatusLine(message.session);
           if (message.session.status !== 'running') setLive(undefined);
@@ -683,16 +730,27 @@ export function App(): JSX.Element {
           break;
         case 'permissionMode':
           confirmedPermissionModeRef.current = message.mode;
-          setPermissionMode(message.mode);
+          if (
+            pendingPermissionModeRef.current === undefined ||
+            pendingPermissionModeRef.current === message.mode
+          ) {
+            pendingPermissionModeRef.current = undefined;
+            setPermissionMode(message.mode);
+          }
           break;
         case 'permissionModeFailed':
           // A late refusal of Auto must not overwrite a newer selection.
-          setPermissionMode((current) => current === message.mode ? confirmedPermissionModeRef.current : current);
+          if (pendingPermissionModeRef.current === message.mode) {
+            pendingPermissionModeRef.current = undefined;
+            setPermissionMode(confirmedPermissionModeRef.current);
+          }
           setError(message.message);
           break;
         case 'settings':
           setSettings({
             cwd: message.cwd,
+            ...(message.applicable === undefined ? {} : { applicable: message.applicable }),
+            ...(message.reason === undefined ? {} : { reason: message.reason }),
             entries: message.entries,
             overrides: message.overrides,
           });
@@ -919,13 +977,6 @@ export function App(): JSX.Element {
     return () => observer.disconnect();
   }, [scrollToBottom]);
 
-  // The session record carries the authoritative permission mode (runner truth
-  // when attached, transcript truth when cold); re-sync the picker to it.
-  const sessionPermissionMode = session?.permissionMode;
-  useEffect(() => {
-    if (sessionPermissionMode !== undefined) setPermissionMode(sessionPermissionMode);
-  }, [sessionPermissionMode]);
-
   const running = session?.status === 'running';
 
   return (
@@ -1059,7 +1110,8 @@ export function App(): JSX.Element {
         />
         {settingsOpen && (
           <SettingsPanel
-            applicable={session?.provider !== 'codex'}
+            applicable={settings?.applicable ?? (session?.provider !== 'codex')}
+            reason={settings?.reason}
             cwd={settings?.cwd}
             entries={settings?.entries ?? []}
             overrides={settings?.overrides ?? {}}
@@ -1103,11 +1155,13 @@ export function App(): JSX.Element {
           ref={composerRef}
           pickers={
             <ComposerPickers
+              key={session?.sessionId ?? 'no-session'}
               session={session}
               permissionMode={permissionMode}
               models={models}
               onSetPermissionMode={(mode) => {
                 setPermissionMode(mode);
+                pendingPermissionModeRef.current = mode;
                 vscodeApi().postMessage({ type: 'setPermissionMode', mode });
               }}
               onSetModel={(model) => vscodeApi().postMessage({ type: 'setModel', model })}

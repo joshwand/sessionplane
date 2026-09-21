@@ -750,6 +750,17 @@ button.sidebar-twisty:hover {
   color: var(--va-text-muted); /* mock #7a7a7a */
 }
 
+/* Context is deliberately visible even when unavailable: a missing source is
+   different from a measured zero and must not silently read as one. */
+.sidebar-context-usage {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--va-text-muted);
+}
+
 .sidebar-activity {
   display: flex;
   align-items: center;

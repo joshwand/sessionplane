@@ -1,6 +1,6 @@
 // Read-only view of the settings a session runs under: the on-disk chain with
-// a badge naming the tier each value came from, plus the attached runner's
-// in-memory overrides. Nothing here is editable; the toolbar pickers remain
+// a badge naming the tier each value came from, plus the session's recorded
+// model and permission facts. Nothing here is editable; the toolbar pickers remain
 // the only way to change model or permission mode.
 
 import type { SettingsEntry, SettingsOverrides } from './bridge.js';
@@ -23,6 +23,8 @@ export interface SettingsPanelProps {
   entries: SettingsEntry[];
   overrides: SettingsOverrides;
   loading: boolean;
+  /** Provider-specific reason when the settings chain does not apply. */
+  reason?: string | undefined;
   /** Set when the last fetch failed; takes over the chain area from the loading/empty states. */
   error?: string | undefined;
 }
@@ -34,7 +36,9 @@ export function formatValue(value: unknown): string {
 }
 
 export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
-  if (props.applicable === false) return <div className="settings-panel">Settings-tier inspection applies to Claude sessions only. Codex uses its own CLI configuration.</div>;
+  if (props.applicable === false) {
+    return <div className="settings-panel">{props.reason ?? 'Settings inspection is unavailable for this session.'}</div>;
+  }
   const overrideRows: { label: string; value: string }[] = [];
   if (props.overrides.model !== undefined) {
     overrideRows.push({ label: 'model', value: props.overrides.model });
@@ -52,7 +56,7 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
       )}
       {overrideRows.length > 0 && (
         <div className="settings-group">
-          <div className="settings-group-title">Overrides (this session, in memory)</div>
+          <div className="settings-group-title">Session settings</div>
           {overrideRows.map((row) => (
             <div className="settings-row" key={row.label}>
               <span className="settings-key">{row.label}</span>
