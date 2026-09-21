@@ -78,7 +78,7 @@ it('states settings inapplicability and suppresses stale dollar accounting', () 
   expect(readCostUsd(session)).toBeUndefined();
   expect(readCostUsd({ ...session, provider: 'claude' })).toBe(2);
   const view = render(<SettingsPanel applicable={false} cwd={undefined} entries={[]} overrides={{}} loading={false} />);
-  expect(view.getByText(/applies to Claude sessions only/)).toBeDefined();
+  expect(view.getByText('Settings inspection is unavailable for this session.')).toBeDefined();
 });
 it('rejects a stale selection response in the real Codex app', () => {
   const view = render(<App />);
