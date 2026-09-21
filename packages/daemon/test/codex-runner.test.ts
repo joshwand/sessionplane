@@ -64,6 +64,9 @@ class FakeProcess extends EventEmitter {
         ? { id: message['id'], error: { code: -32000, message: 'resume failed' } }
         : { id: message['id'], result: { thread: { id: 'old-thread', ...(this.resumeThreadStatus === undefined ? {} : { status: this.resumeThreadStatus }) }, ...this.resumeSettings } });
     }
+    if (message['method'] === 'thread/fork') {
+      this.send({ id: message['id'], result: { thread: { id: 'naming-thread' } } });
+    }
     if (message['method'] === 'turn/start' && !this.deferTurn) {
       this.send({ id: message['id'], result: { turn: { id: 'turn-1' } } });
     }
@@ -243,6 +246,58 @@ describe('CodexRunner', () => {
     expect(child.messages.findLast(message => message['method'] === 'thread/name/set')?.['params'])
       .toEqual({ threadId: 'old-thread', name: 'Focused work' });
     expect(child.messages.filter(message => message['method'] === 'turn/start')).toHaveLength(0);
+    expect(runner.status).toBe('idle');
+  });
+
+  it('generates a title in an ephemeral fork without adding a source turn', async () => {
+    const { runner, child, statuses } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work', model: 'picked-model' });
+    const naming = runner.rename();
+    await tick();
+    expect(child.messages.findLast(message => message['method'] === 'thread/fork')?.['params']).toMatchObject({
+      threadId: 'old-thread', ephemeral: true, excludeTurns: true, approvalPolicy: 'never', sandbox: 'read-only', model: 'picked-model',
+    });
+    expect(child.messages.findLast(message => message['method'] === 'turn/start')?.['params']).toMatchObject({
+      threadId: 'naming-thread', outputSchema: { required: ['title'] }, approvalPolicy: 'never',
+    });
+    child.send({ method: 'turn/started', params: { threadId: 'naming-thread', turn: { id: 'turn-1' } } });
+    child.send({ method: 'item/agentMessage/delta', params: { threadId: 'naming-thread', turnId: 'turn-1', delta: '{"title":"Generated title"}' } });
+    child.send({ method: 'turn/completed', params: { threadId: 'naming-thread', turn: { id: 'turn-1', status: 'completed' } } });
+    await naming;
+    expect(child.messages.findLast(message => message['method'] === 'thread/name/set')?.['params'])
+      .toEqual({ threadId: 'old-thread', name: 'Generated title' });
+    expect(child.messages.findLast(message => message['method'] === 'thread/unsubscribe')?.['params'])
+      .toEqual({ threadId: 'naming-thread' });
+    expect(child.messages.filter(message => message['method'] === 'turn/start').every(message =>
+      (message['params'] as { threadId: string }).threadId === 'naming-thread')).toBe(true);
+    expect(statuses.slice(-2)).toEqual(['running', 'idle']);
+  });
+
+  it('rejects malformed generated titles and never applies them', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    const naming = runner.rename();
+    await tick();
+    child.send({ method: 'turn/started', params: { threadId: 'naming-thread', turn: { id: 'turn-1' } } });
+    child.send({ method: 'item/agentMessage/delta', params: { threadId: 'naming-thread', turnId: 'turn-1', delta: 'not JSON' } });
+    child.send({ method: 'turn/completed', params: { threadId: 'naming-thread', turn: { id: 'turn-1', status: 'completed' } } });
+    await expect(naming).rejects.toThrow('invalid generated title');
+    expect(child.messages.filter(message => message['method'] === 'thread/name/set')).toHaveLength(0);
+    expect(runner.status).toBe('idle');
+  });
+
+  it('cancels generated naming without applying a late title', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    const naming = runner.rename();
+    await tick();
+    child.send({ method: 'turn/started', params: { threadId: 'naming-thread', turn: { id: 'turn-1' } } });
+    await runner.interrupt();
+    await expect(naming).rejects.toThrow('interrupted');
+    child.send({ method: 'item/agentMessage/delta', params: { threadId: 'naming-thread', turnId: 'turn-1', delta: '{"title":"Too late"}' } });
+    child.send({ method: 'turn/completed', params: { threadId: 'naming-thread', turn: { id: 'turn-1', status: 'completed' } } });
+    await tick();
+    expect(child.messages.filter(message => message['method'] === 'thread/name/set')).toHaveLength(0);
     expect(runner.status).toBe('idle');
   });
 

@@ -40,6 +40,21 @@ interface PendingApproval {
   params: unknown;
 }
 
+interface NamingGeneration {
+  helperThreadId?: string;
+  helperTurnId?: string;
+  text: string;
+  settled: boolean;
+  cancelled: boolean;
+  resolve(): void;
+  reject(error: Error): void;
+  abort(error: Error): void;
+}
+
+const NAMING_TIMEOUT_MS = 90_000;
+const NAMING_PROMPT = 'Create a short, specific title for this conversation. Return only the requested JSON title. Do not use tools, ask questions, read files, or make changes.';
+const NAMING_INSTRUCTIONS = 'This is an ephemeral, read-only naming task. Return only a JSON object matching the output schema. Do not perform work, call tools, ask for input, or modify files.';
+
 function record(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 }
@@ -124,6 +139,8 @@ export class CodexRunner implements Runner {
   private compactStarting = false;
   /** A native compaction turn owns the thread until its terminal lifecycle event. */
   private compactActive = false;
+  /** An ephemeral structured-output turn is choosing a title for this thread. */
+  private naming: NamingGeneration | undefined;
   private readonly approvals = new Map<string, PendingApproval>();
   /**
    * HTTP status captured off a top-level `error` notification's
@@ -166,7 +183,10 @@ export class CodexRunner implements Runner {
       onStderr: (text) => {
         if (process.env['VSAGENT_DEBUG_RUNNER'] === '1') console.error(`[codex] ${text.trimEnd()}`);
       },
-      onExit: (error) => this.setStatus('error', error.message),
+      onExit: (error) => {
+        this.naming?.abort(error);
+        this.setStatus('error', error.message);
+      },
       // A profile's credential rides in as an env overlay; the endpoint rides
       // in as -c overrides declaring a model_providers table and selecting it.
       ...(options.profile !== undefined && Object.keys(options.profile.env).length > 0
@@ -233,7 +253,7 @@ export class CodexRunner implements Runner {
     if (this.transport === undefined || this.threadId === undefined) throw new Error('runner not started');
     // Ordinary send recovery stays unchanged, but native compaction owns the
     // thread from its request through turn/completed.
-    if (this.compactActive) throw new Error('runner is busy');
+    if (this.compactActive || this.naming !== undefined) throw new Error('runner is busy');
     const input = codexUserInput(text, attachments);
     this.lastErrorHttpStatus = undefined;
     this.setStatus('running');
@@ -264,7 +284,7 @@ export class CodexRunner implements Runner {
     const transport = this.transport;
     const threadId = this.threadId;
     if (transport === undefined || threadId === undefined) throw new Error('runner not started');
-    if (this.statusValue !== 'idle') throw new Error('runner is busy');
+    if (this.statusValue !== 'idle' || this.naming !== undefined) throw new Error('runner is busy');
     // The app-server acknowledges this request before it publishes the native
     // turn lifecycle. Mark it busy now so a second compact or ordinary send
     // cannot race into that gap. turn/completed remains authoritative for idle.
@@ -287,11 +307,15 @@ export class CodexRunner implements Runner {
     }
   }
 
-  async rename(name: string): Promise<void> {
+  async rename(name?: string): Promise<void> {
     const transport = this.transport;
     const threadId = this.threadId;
     if (transport === undefined || threadId === undefined) throw new Error('runner not started');
-    if (this.statusValue !== 'idle') throw new Error('runner is busy');
+    if (this.statusValue !== 'idle' || this.naming !== undefined) throw new Error('runner is busy');
+    if (name === undefined || name.trim().length === 0) {
+      await this.generateName(transport, threadId);
+      return;
+    }
     // This edits persisted thread metadata. It deliberately does not start a
     // turn or synthesize a chat item; thread/name/updated is authoritative.
     await transport.request('thread/name/set', { threadId, name });
@@ -299,6 +323,14 @@ export class CodexRunner implements Runner {
 
   async interrupt(): Promise<void> {
     if (this.transport === undefined || this.threadId === undefined) return;
+    if (this.naming !== undefined) {
+      const naming = this.naming;
+      naming.abort(new Error('name generation interrupted'));
+      if (naming.helperThreadId !== undefined && naming.helperTurnId !== undefined) {
+        void this.transport.request('turn/interrupt', { threadId: naming.helperThreadId, turnId: naming.helperTurnId }).catch(() => undefined);
+      }
+      return;
+    }
     if (this.turnId === undefined) {
       if (this.statusValue === 'running') this.interruptRequested = true;
       return;
@@ -392,6 +424,7 @@ export class CodexRunner implements Runner {
   }
 
   async stop(): Promise<void> {
+    this.naming?.abort(new Error('runner stopped'));
     for (const [requestId, pending] of this.approvals) {
       this.transport?.respond(pending.rpcId, permissionResponse(pending, { behavior: 'deny' }));
       this.events.onPermissionResolved(requestId);
@@ -411,6 +444,11 @@ export class CodexRunner implements Runner {
 
   private onRequest(request: CodexServerRequest): void {
     const requestThreadId = stringAt(request.params, 'threadId');
+    if (requestThreadId !== undefined && requestThreadId === this.naming?.helperThreadId) {
+      // A title is never allowed to wait for or act through the attached session.
+      this.transport?.respondError(request.id, -32000, 'Ephemeral title generation cannot request input or execute tools.');
+      return;
+    }
     if (requestThreadId !== undefined && this.threadId !== undefined && requestThreadId !== this.threadId) return;
     switch (request.method) {
       case 'item/commandExecution/requestApproval':
@@ -460,6 +498,11 @@ export class CodexRunner implements Runner {
   private onNotification(notification: CodexNotification): void {
     const params = notification.params;
     const notifiedThreadId = stringAt(params, 'threadId') ?? stringAt(params, 'thread', 'id');
+    const naming = this.naming;
+    if (naming?.helperThreadId !== undefined && notifiedThreadId === naming.helperThreadId) {
+      this.onNamingNotification(notification, naming);
+      return;
+    }
     // A child lifecycle event names the child thread, so process known task ids
     // before the parent-thread notification filter.
     if ((notification.method === 'thread/deleted' || notification.method === 'thread/archived') && notifiedThreadId !== undefined) {
@@ -563,5 +606,124 @@ export class CodexRunner implements Runner {
       default:
         break;
     }
+  }
+
+  private async generateName(transport: CodexAppServerTransport, threadId: string): Promise<void> {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let rejectAbort!: (error: Error) => void;
+    const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
+    const withinDeadline = <T>(operation: Promise<T>): Promise<T> => Promise.race([operation, aborted]);
+    let naming!: NamingGeneration;
+    const completion = new Promise<void>((resolve, reject) => {
+      naming = { text: '', settled: false, cancelled: false, resolve: () => resolve(), reject: (error) => {
+        naming.cancelled = true;
+        if (naming.settled) return;
+        naming.settled = true;
+        reject(error);
+      }, abort: (error) => { naming.cancelled = true; naming.reject(error); rejectAbort(error); } };
+      timeout = setTimeout(() => {
+        const error = new Error('name generation timed out');
+        naming.abort(error);
+      }, NAMING_TIMEOUT_MS);
+      // A terminal notification resolves this operation once, even if the request reply races it.
+      naming.resolve = () => {
+        if (naming.settled) return;
+        naming.settled = true;
+        resolve();
+      };
+    });
+    // The fork/start requests below can outlive the deadline. Keep their late
+    // rejections observed so they cannot become process-level unhandled errors.
+    void completion.catch(() => undefined);
+    this.naming = naming;
+    this.setStatus('running');
+    try {
+      const forkRequest = transport.request('thread/fork', {
+        threadId, ephemeral: true, excludeTurns: true,
+        approvalPolicy: 'never', sandbox: 'read-only',
+        ...(this.model === undefined ? {} : { model: this.model }),
+        baseInstructions: NAMING_INSTRUCTIONS, developerInstructions: NAMING_INSTRUCTIONS,
+      });
+      void forkRequest.then((result) => {
+        const lateThreadId = stringAt(result, 'thread', 'id') ?? stringAt(result, 'threadId');
+        if (lateThreadId !== undefined && this.naming !== naming) {
+          void transport.request('thread/unsubscribe', { threadId: lateThreadId }).catch(() => undefined);
+        }
+      }, () => undefined);
+      const forked = record(await withinDeadline(forkRequest));
+      const helperThreadId = stringAt(forked, 'thread', 'id') ?? stringAt(forked, 'threadId');
+      if (helperThreadId === undefined) throw new Error('Codex did not return an ephemeral naming thread');
+      naming.helperThreadId = helperThreadId;
+      const startRequest = transport.request('turn/start', {
+        threadId: helperThreadId,
+        input: [{ type: 'text', text: NAMING_PROMPT }],
+        approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly', networkAccess: false },
+        outputSchema: {
+          type: 'object', additionalProperties: false, required: ['title'],
+          properties: { title: { type: 'string', minLength: 1 } },
+        },
+      });
+      void startRequest.then((result) => {
+        const lateTurnId = stringAt(result, 'turn', 'id') ?? stringAt(result, 'turnId');
+        if (this.naming !== naming || naming.cancelled) {
+          if (lateTurnId !== undefined) void transport.request('turn/interrupt', { threadId: helperThreadId, turnId: lateTurnId }).catch(() => undefined);
+          void transport.request('thread/unsubscribe', { threadId: helperThreadId }).catch(() => undefined);
+        }
+      }, () => undefined);
+      const started = record(await withinDeadline(startRequest));
+      const turnId = stringAt(started, 'turn', 'id') ?? stringAt(started, 'turnId');
+      if (turnId === undefined) throw new Error('Codex did not return a naming turn');
+      if (naming.helperTurnId !== undefined && naming.helperTurnId !== turnId) throw new Error('Codex completed an unexpected naming turn');
+      naming.helperTurnId = turnId;
+      await withinDeadline(completion);
+      const title = this.parseGeneratedTitle(naming.text);
+      if (this.naming !== naming || naming.cancelled) throw new Error('name generation was cancelled');
+      await withinDeadline(transport.request('thread/name/set', { threadId, name: title }));
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+      const helperThreadId = naming.helperThreadId;
+      this.naming = undefined;
+      if (helperThreadId !== undefined) void transport.request('thread/unsubscribe', { threadId: helperThreadId }).catch(() => undefined);
+      // Do not resurrect a stopped or failed runner after a helper lifecycle ends.
+      if (this.statusValue === 'running') this.setStatus('idle');
+    }
+  }
+
+  private onNamingNotification(notification: CodexNotification, naming: NamingGeneration): void {
+    const params = notification.params;
+    const turnId = stringAt(params, 'turnId') ?? stringAt(params, 'turn', 'id');
+    if (notification.method === 'turn/started' && turnId !== undefined) {
+      if (naming.helperTurnId === undefined) naming.helperTurnId = turnId;
+      return;
+    }
+    if (turnId !== undefined && naming.helperTurnId !== undefined && turnId !== naming.helperTurnId) return;
+    if (notification.method === 'item/agentMessage/delta') {
+      const delta = stringAt(params, 'delta');
+      if (delta !== undefined) naming.text += delta;
+      return;
+    }
+    if (notification.method === 'item/completed') {
+      const item = record(record(params)['item']);
+      if (stringAt(item, 'type') === 'agentMessage') {
+        const text = stringAt(item, 'text') ?? (Array.isArray(item['content'])
+          ? item['content'].map((part) => stringAt(part, 'text') ?? '').join('') : undefined);
+        if (text !== undefined) naming.text = text;
+      }
+      return;
+    }
+    if (notification.method === 'turn/completed') {
+      const status = stringAt(params, 'turn', 'status');
+      if (status !== 'completed') naming.reject(new Error(`name generation ${status ?? 'failed'}`));
+      else naming.resolve();
+    }
+  }
+
+  private parseGeneratedTitle(text: string): string {
+    let value: unknown;
+    try { value = JSON.parse(text); } catch { throw new Error('Codex returned an invalid generated title'); }
+    const title = stringAt(value, 'title')?.trim();
+    if (title === undefined || title.length === 0) throw new Error('Codex returned a blank generated title');
+    if (title.length > 200) throw new Error('Codex returned an overlong generated title');
+    return title;
   }
 }

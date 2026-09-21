@@ -27,7 +27,7 @@ class FakeCodexRunner implements Runner {
   startOptions: RunnerStartOptions | undefined;
   readonly sent: string[] = [];
   compacted = 0;
-  readonly renamed: string[] = [];
+  readonly renamed: (string | undefined)[] = [];
 
   constructor(private readonly events: RunnerEvents) {}
 
@@ -57,7 +57,7 @@ class FakeCodexRunner implements Runner {
     this.emitStatus('running');
   }
 
-  async rename(name: string): Promise<void> {
+  async rename(name?: string): Promise<void> {
     if (this.status !== 'idle') throw new Error('runner is busy');
     this.renamed.push(name);
   }
@@ -228,7 +228,10 @@ describe('Codex RPC integration', () => {
       params: expect.objectContaining({ session: expect.objectContaining({ sessionId: session.sessionId, title: 'Focused thread' }) }),
     }));
     await expect(client.call('sessions.command', { sessionId: session.sessionId, command: 'rename', name: ' \t ' }))
-      .rejects.toThrow('non-blank name');
+      .resolves.toEqual({ ok: true });
+    expect(codexRunners[1]?.renamed).toEqual(['Focused thread', undefined]);
+    await expect(client.call('sessions.command', { sessionId: session.sessionId, command: 'rename', name: 42 }))
+      .rejects.toThrow('name must be a string');
     await expect(client.call('sessions.command', { sessionId: session.sessionId, command: 'compact' })).resolves.toEqual({ ok: true });
     expect(codexRunners[1]?.compacted).toBe(1);
     await expect(client.call('sessions.command', { sessionId: session.sessionId, command: 'compact' })).rejects.toThrow('busy');
