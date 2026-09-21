@@ -11,7 +11,7 @@ the resulting thread history and context accounting remain authoritative.
 ## Current behavior
 
 The provider-aware command catalog offers `/compact` and
-[`/rename <name>`](codex-rename-command.md) for Codex. The composer dispatches
+[`/rename [name]`](codex-rename-command.md) for Codex. The composer dispatches
 exact `/compact` through `sessions.command`; unimplemented slash-prefixed Codex
 submissions are blocked in the composer and ordinary daemon send routes.
 

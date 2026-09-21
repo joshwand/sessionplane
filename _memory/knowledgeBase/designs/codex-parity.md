@@ -51,7 +51,7 @@ inventing a message target.
 | --- | --- |
 | Claude file-history diff viewer | Not offered for Codex; native turn-diff work is separately scoped. |
 | Settings-tier inspector | States that the inspector applies to Claude sessions. |
-| Prompt history and slash commands | Native `/compact` and `/rename <name>` are available for attached idle sessions; see [compaction](codex-compact-command.md) and [renaming](codex-rename-command.md). Other commands and Codex-native history/skills remain separately scoped. |
+| Prompt history and slash commands | Native `/compact` and `/rename [name]` are available for attached idle sessions; see [compaction](codex-compact-command.md) and [renaming](codex-rename-command.md). Other commands and Codex-native history/skills remain separately scoped. |
 | Fork-from-message | Hidden; native thread fork is separate work. |
 | PDF and text-file attachments | Hidden where no equivalent input contract exists. |
 | Cost readout | Token counts, not invented dollar values. |
