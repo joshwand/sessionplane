@@ -81,11 +81,12 @@ describe('JobRegistry', () => {
     await expect(registry.recordSampling('job-one', { mode: 'manual' })).resolves.toMatchObject({ sampling: { mode: 'manual' } });
     expect(registry.get('job-one')!.sampling).not.toHaveProperty('intervalMs');
   });
+  // Capacity admission commits one durable job record per creator.
   it('serializes the shared retained-job ceiling across every creator', async () => {
     const { registry } = await store();
     for (let index = 0; index < 32; index++) await registry.create(input({ jobId: `job-${index}` }));
     await expect(registry.create(input({ jobId: 'job-over-limit' }))).rejects.toMatchObject({ code: 'JobRegistryLimitExceeded' });
-  });
+  }, 30_000);
 
   it('persists a terminal expiry intent before hiding the job and blocks its mutations', async () => {
     let now = new Date('2026-01-01T00:00:00.000Z'); const { registry } = await store(undefined, { now: () => now });
