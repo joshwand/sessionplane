@@ -1,11 +1,11 @@
 ---
 id: TASK-87
 title: 'codex: implement /rename command'
-status: Done
+status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-21 05:10'
-updated_date: '2026-09-21 21:33'
+updated_date: '2026-09-21 21:46'
 labels: []
 dependencies: []
 ---
@@ -21,14 +21,16 @@ Implement /rename <name> for attached idle Codex sessions using the native app-s
 - [x] #1 Codex autocomplete offers /rename and /rename <name> renames the current thread without sending a prompt.
 - [x] #2 Renamed titles propagate to session projections and persist through provider history.
 - [x] #3 Invalid commands and provider failures preserve the draft and attachments; compact and Claude behavior remain compatible.
+- [ ] #4 Supported slash-command prefixes show no error until a command token is completed with whitespace or ceases to match any supported command.
+- [ ] #5 Bare /rename asks the current Codex model to generate a title from conversation context and persists it, with failures restoring the draft.
 <!-- AC:END -->
 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Extend the native command contract and Codex runner with thread/name/set and authoritative title updates.
-2. Add composer parsing, host routing, and focused regression coverage.
-3. Review, run build and workspace tests, merge, and reconcile canonical documentation.
+1. Make command validation prefix-aware and allow both /rename forms through composer and host.
+2. Extend the native command with optional name; generate an omitted name through the configured Codex model and apply thread/name/set, keeping naming inference out of the source conversation.
+3. Verify lifecycle/failure handling and UI behavior; review, merge, run build/tests, reconcile docs.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -41,8 +43,6 @@ Implement /rename <name> for attached idle Codex sessions using the native app-s
 [01a0c5d0-5b67-7470-b982-ac673223bfb6] Final parent validation: pnpm build and pnpm typecheck passed. Workspace run passed protocol 49, session-view 73, transcript 213, webview 890, and daemon 985 tests, with 5 opt-in live tests skipped and three unrelated job tests failing under the full run (two registry timeouts and one lifecycle terminal-state assertion). The failed files passed isolated recheck: 49/49. Extension full suite then passed 409/409. Initial sandboxed run could not bind localhost; corrected run used required socket permission. Native installed CLI rename/read smoke passed without model turns. No live Extension Host acceptance claimed. Branches merged preserving ancestry, temporary worktrees removed, delegated notes preserved here and in temporary patch backups.
 <!-- SECTION:NOTES:END -->
 
-<!-- SECTION:DESCRIPTION:END -->
-
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
@@ -52,7 +52,14 @@ executor: codex
 session: 01a0c5d0-5b67-7470-b982-ac673223bfb6
 starting: Implement native Codex /rename through the existing command path.
 ---
+
+created: 2026-09-21 21:46
+---
+executor: codex; session: 01a0c5d0-5b67-7470-b982-ac673223bfb6; restarting: user requests quiet supported command prefixes and model-generated names for bare /rename.
+---
 <!-- COMMENTS:END -->
+
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Final Summary
 
