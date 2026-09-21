@@ -1,11 +1,11 @@
 ---
 id: TASK-67
 title: Design the custom vsagent settings window
-status: Done
+status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-08 17:00'
-updated_date: '2026-09-18 00:42'
+updated_date: '2026-09-21 05:06'
 labels:
   - settings
   - design
@@ -27,14 +27,16 @@ Implement the custom vsagent Settings window specified in _memory/knowledgeBase/
 - [x] #1 Preset and custom providers, secure API keys, model selection, and per-agent default actions work through the custom panel.
 - [x] #2 General and profile environment rows support plain and secret save/replace/remove without persisting secret bytes in settings or display snapshots.
 - [x] #3 Scoped edits preserve inherited and advanced settings, reject stale writes, and report partial storage failures accurately.
-- [x] #4 Command and sidebar entry points open a singleton themed, keyboard-accessible panel; existing commands remain compatible.
-- [x] #5 Build, relevant automated tests, and feasible panel checks pass; canonical architecture and design reflect delivered behavior.
+- [ ] #4 Command and sidebar entry points open a singleton themed, keyboard-accessible panel; existing commands remain compatible.
+- [ ] #5 Build, relevant automated tests, and feasible panel checks pass; canonical architecture and design reflect delivered behavior.
 <!-- AC:END -->
 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 1. Implement and verify scoped host operations and secret-safe message contracts in an isolated worktree. 2. Implement provider panel and entry points, then the reusable environment editor in bounded worktree increments. 3. Adversarially review, run build and workspace tests, merge, and reconcile canonical documentation.
+
+4. Address user visual feedback: consolidate settings navigation, use native VS Code settings typography/controls/theme tokens, refine provider and environment layout; visually verify dark/light/narrow and keyboard states before review and merge.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -70,6 +72,13 @@ created: 2026-09-18 00:12
 executor: codex
 session: 01a0b1db-108a-70c0-bed3-f87004e4c4a3
 starting: User requested implementation of current Providers/Environment design; prior design-only status superseded. Preserve unrelated working tree changes.
+---
+
+created: 2026-09-21 05:06
+---
+executor: codex
+session: 01a0b1db-108a-70c0-bed3-f87004e4c4a3
+starting: Reopened on user feedback that the settings window is ugly and non-native. Refine presentation and navigation hierarchy while preserving settings behavior.
 ---
 <!-- COMMENTS:END -->
 
