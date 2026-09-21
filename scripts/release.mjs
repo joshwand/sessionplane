@@ -12,7 +12,7 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const VERSIONED_MANIFESTS = ["package.json", "packages/extension/package.json"];
 const REMOTE = "origin";
 // Backlog task files are edited constantly and are not part of a release commit.
-const CLEANLINESS_EXCLUDES = [":(exclude).backlog"];
+const CLEANLINESS_EXCLUDES = [":(exclude).backlog", ":(exclude)_memory"];
 const BUMP_KINDS = ["patch", "minor", "major"];
 
 function git(...args) {
