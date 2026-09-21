@@ -9,6 +9,7 @@ import { JobSupervisorConnection, signalVerifiedGroup, verifyProcessIdentity } f
 
 const roots: string[] = []; const children: { root: string; child: ChildProcess }[] = [];
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+// Managed-job lifecycle publication follows a 1s production poll; Vitest also defaults to 1s.
 const eventual = { timeout: 10_000, interval: 100 };
 async function until(check: () => boolean, message: string) { for (let n = 0; n < 100; n++) { if (check()) return; await pause(50); } throw new Error(message); }
 async function waitForExit(child: ChildProcess, timeoutMs: number, message: string) {
@@ -112,20 +113,20 @@ describe('built daemon detached-job lifecycle', () => {
   it('keeps completion off by default and delivers one failed result after busy-to-idle recovery', async () => {
     const root = mkdtempSync(join(tmpdir(), 'vsagent-built-completion-')); roots.push(root); const first = await launch(root);
     const ordinary = await first.call('jobs.spawn', { kind: 'shell', cwd: root, command: { executable: process.execPath, args: ['-e', 'process.exit(0)'] } });
-    await vi.waitFor(async () => expect((await first.call('jobs.get', { jobId: ordinary.result.job.jobId })).result.job.state).toMatch(/exited|failed/));
+    await vi.waitFor(async () => expect((await first.call('jobs.get', { jobId: ordinary.result.job.jobId })).result.job.state).toMatch(/exited|failed/), eventual);
     expect((await first.call('jobs.get', { jobId: ordinary.result.job.jobId })).result.job.completion).toBeUndefined();
     await expect(first.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, command: { executable: process.execPath, args: ['-e', 'process.exit(0)'] } })).resolves.toMatchObject({ error: expect.anything() });
 
     const created = await first.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = created.result.session.sessionId;
     await first.call('sessions.send', { sessionId, text: 'remain busy until the job exits' });
-    let thread: any; await vi.waitFor(() => { thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(thread?.activeTurnId).toBeTruthy(); });
+    let thread: any; await vi.waitFor(() => { thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(thread?.activeTurnId).toBeTruthy(); }, eventual);
     const spawned = await first.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId, turnId: thread.activeTurnId }, command: { executable: process.execPath, args: ['-e', "process.stdout.write('completion-marker\\n');process.exit(7)"] } }); const job = spawned.result.job;
-    await vi.waitFor(async () => expect((await first.call('jobs.get', { jobId: job.jobId })).result.job).toMatchObject({ state: expect.stringMatching(/exited|failed/), exit: { code: 7 }, completion: { state: 'pending' } }));
+    await vi.waitFor(async () => expect((await first.call('jobs.get', { jobId: job.jobId })).result.job).toMatchObject({ state: expect.stringMatching(/exited|failed/), exit: { code: 7 }, completion: { state: 'pending' } }), eventual);
     expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(0);
 
     const second = await restart(root, first);
-    await vi.waitFor(async () => expect((await second.call('sessions.resume', { sessionId })).result).toBeDefined(), { timeout: 10_000, interval: 100 });
-    await vi.waitFor(() => { const current = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(current?.activeTurnId).toBeTruthy(); });
+    await vi.waitFor(async () => expect((await second.call('sessions.resume', { sessionId })).result).toBeDefined(), eventual);
+    await vi.waitFor(() => { const current = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(current?.activeTurnId).toBeTruthy(); }, eventual);
     // Recovery must retain the provider's active turn. If it briefly reports
     // idle, completion delivery can race a rejected turn/start before this
     // fixture deliberately makes the originating turn idle.
@@ -147,7 +148,7 @@ describe('built daemon detached-job lifecycle', () => {
     await vi.waitFor(() => { const current = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(current?.activeTurnId).toBeTruthy(); }, eventual); finishFakeTurn(root, sessionId);
     await vi.waitFor(async () => expect((await second.call('jobs.get', { jobId: job.jobId })).result.job.completion).toMatchObject({ state: 'delivered' }), eventual);
     const third = await restart(root, second);
-    await vi.waitFor(async () => expect((await third.call('sessions.resume', { sessionId })).result).toBeDefined(), { timeout: 10_000, interval: 100 });
+    await vi.waitFor(async () => expect((await third.call('sessions.resume', { sessionId })).result).toBeDefined(), eventual);
     await pause(250);
     expect(fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result')).length).toBe(1);
     third.close();
@@ -162,27 +163,28 @@ describe('built daemon detached-job lifecycle', () => {
       finishFakeTurn(root, sessionId); await vi.waitFor(async () => expect((await daemon.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'), eventual);
     };
     const empty = await daemon.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId }, command: { executable: process.execPath, args: ['-e', 'process.exit(0)'] } });
-    await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: empty.result.job.jobId })).result.job).toMatchObject({ state: expect.stringMatching(/exited|failed/), completion: { state: expect.stringMatching(/pending|delivered/) } }));
+    await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: empty.result.job.jobId })).result.job).toMatchObject({ state: expect.stringMatching(/exited|failed/), completion: { state: expect.stringMatching(/pending|delivered/) } }), eventual);
     await finishCompletion(1);
     expect(completionTexts()[0]).toContain('exitCode=0'); expect(completionTexts()[0]).toContain('outputAfter=');
 
     const release = join(root, 'release-sampled');
-    const sampled = await daemon.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId }, command: { executable: process.execPath, args: ['-e', `const fs=require('fs');process.stdout.write('already-sampled\\n');setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)}))process.exit(0)},20)`] } });
-    await vi.waitFor(async () => expect((await daemon.call('jobs.readOutput', { jobId: sampled.result.job.jobId })).result.chunks.length).toBeGreaterThan(0));
+    // The exit begins only after the release condition and crosses Vitest's default deadline.
+    const sampled = await daemon.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId }, command: { executable: process.execPath, args: ['-e', `const fs=require('fs');process.stdout.write('already-sampled\\n');const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)})){clearInterval(timer);setTimeout(()=>process.exit(0),1250)}},20)`] } });
+    await vi.waitFor(async () => expect((await daemon.call('jobs.readOutput', { jobId: sampled.result.job.jobId })).result.chunks.length).toBeGreaterThan(0), eventual);
     const manual = await daemon.call('jobs.sample', { jobId: sampled.result.job.jobId, instruction: 'Report the current output.' }); expect(manual.result).toMatchObject({ accepted: true });
-    await vi.waitFor(() => { const thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(thread?.activeTurnId).toBeTruthy(); }); finishFakeTurn(root, sessionId);
-    await vi.waitFor(async () => expect((await daemon.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'));
-    writeFileSync(release, 'exit'); await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: sampled.result.job.jobId })).result.job.state).toMatch(/exited|failed/));
+    await vi.waitFor(() => { const thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(thread?.activeTurnId).toBeTruthy(); }, eventual); finishFakeTurn(root, sessionId);
+    await vi.waitFor(async () => expect((await daemon.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'), eventual);
+    writeFileSync(release, 'exit'); await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: sampled.result.job.jobId })).result.job.state).toMatch(/exited|failed/), eventual);
     await finishCompletion(2); expect(completionTexts()[1]).toContain(`outputAfter=${manual.result.deliveredThrough}`); expect(completionTexts()[1]).toContain('already-sampled');
 
     const stopped = await daemon.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId }, command: { executable: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'] } });
     await daemon.call('jobs.stop', { jobId: stopped.result.job.jobId, expectedProcStart: stopped.result.job.process.procStart, force: true });
-    await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: stopped.result.job.jobId })).result.job).toMatchObject({ state: expect.stringMatching(/stopped|exited|failed/), completion: { state: expect.stringMatching(/pending|delivered/) } }));
+    await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: stopped.result.job.jobId })).result.job).toMatchObject({ state: expect.stringMatching(/stopped|exited|failed/), completion: { state: expect.stringMatching(/pending|delivered/) } }), eventual);
     await finishCompletion(3); expect(completionTexts()[2]).toContain('signal=');
 
     const missingInterpreter = join(root, 'missing-interpreter'); writeFileSync(missingInterpreter, '#!/missing/interpreter\n'); chmodSync(missingInterpreter, 0o755);
     const launchFailure = await daemon.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId }, command: { executable: missingInterpreter } });
-    await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: launchFailure.result.job.jobId })).result.job).toMatchObject({ state: 'failed', exit: { reason: expect.any(String) }, completion: { state: expect.stringMatching(/pending|delivered/) } }));
+    await vi.waitFor(async () => expect((await daemon.call('jobs.get', { jobId: launchFailure.result.job.jobId })).result.job).toMatchObject({ state: 'failed', exit: { reason: expect.any(String) }, completion: { state: expect.stringMatching(/pending|delivered/) } }), eventual);
     await finishCompletion(4); expect(completionTexts()[3]).toContain('state=failed'); expect(completionTexts()[3]).toContain('reason=');
     daemon.close();
   }, 35_000);
@@ -190,22 +192,22 @@ describe('built daemon detached-job lifecycle', () => {
     const root = mkdtempSync(join(tmpdir(), 'vsagent-built-job-')); roots.push(root); const first = await launch(root);
     const created = await first.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = created.result.session.sessionId;
     await first.call('sessions.send', { sessionId, text: 'controlled initiating turn' });
-    let thread: any; await vi.waitFor(() => { thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.activeTurnId); expect(thread).toBeDefined(); });
+    let thread: any; await vi.waitFor(() => { thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.activeTurnId); expect(thread).toBeDefined(); }, eventual);
     const spawned = await first.call('jobs.spawn', { kind: 'shell', cwd: root, provenance: { sessionId, turnId: thread.activeTurnId }, command: { executable: process.execPath, args: ['-e', "let n=0;setInterval(()=>process.stdout.write('tick'+(++n)+'\\n'),30)"] } }); const job = spawned.result.job;
-    let output: any; await vi.waitFor(async () => { output = await first.call('jobs.readOutput', { jobId: job.jobId }); expect(output.result.chunks.length).toBeGreaterThan(0); }); const identity = job.process.procStart;
+    let output: any; await vi.waitFor(async () => { output = await first.call('jobs.readOutput', { jobId: job.jobId }); expect(output.result.chunks.length).toBeGreaterThan(0); }, eventual); const identity = job.process.procStart;
     mkdirSync(join(root, 'fake', 'complete'), { recursive: true }); writeFileSync(join(root, 'fake', 'complete', thread.id), `${thread.activeTurnId}\n`);
-    await vi.waitFor(async () => expect((await first.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'));
+    await vi.waitFor(async () => expect((await first.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'), eventual);
     const second = await restart(root, first);
-    await vi.waitFor(async () => { const continued = await second.call('jobs.readOutput', { jobId: job.jobId, after: output.result.end }); expect(continued.result?.chunks?.length, JSON.stringify(continued)).toBeGreaterThan(0); });
+    await vi.waitFor(async () => { const continued = await second.call('jobs.readOutput', { jobId: job.jobId, after: output.result.end }); expect(continued.result?.chunks?.length, JSON.stringify(continued)).toBeGreaterThan(0); }, eventual);
     const live = await second.call('jobs.get', { jobId: job.jobId }); expect(live.result.job.process.procStart).toBe(identity);
     const unattached = await second.call('jobs.sample', { jobId: job.jobId }); expect(unattached.error.code).toBe(-32022);
-    await vi.waitFor(async () => { const listed = await second.call('sessions.list'); expect(listed.result?.some((session: any) => session.sessionId === sessionId), JSON.stringify({ listed, stderr: second.stderr() })).toBe(true); }, { timeout: 10_000, interval: 100 });
-    await vi.waitFor(async () => { const resumed = await second.call('sessions.resume', { sessionId }); expect(resumed.result, JSON.stringify(resumed)).toBeDefined(); }, { timeout: 10_000, interval: 100 });
-    await vi.waitFor(async () => { const subscribed = await second.call('sessions.subscribe', { sessionId }); expect(subscribed.result?.session?.status, JSON.stringify(subscribed)).toBe('idle'); });
+    await vi.waitFor(async () => { const listed = await second.call('sessions.list'); expect(listed.result?.some((session: any) => session.sessionId === sessionId), JSON.stringify({ listed, stderr: second.stderr() })).toBe(true); }, eventual);
+    await vi.waitFor(async () => { const resumed = await second.call('sessions.resume', { sessionId }); expect(resumed.result, JSON.stringify(resumed)).toBeDefined(); }, eventual);
+    await vi.waitFor(async () => { const subscribed = await second.call('sessions.subscribe', { sessionId }); expect(subscribed.result?.session?.status, JSON.stringify(subscribed)).toBe('idle'); }, eventual);
     await pause(1100); // The refused unattached probe is deliberately charged.
     const sample = await second.call('jobs.sample', { jobId: job.jobId, instruction: 'Report tick output exactly.' }); expect(sample.result, JSON.stringify(sample)).toMatchObject({ accepted: true }); expect(sample.result.job.sampling.sampledCursor).toBe(sample.result.deliveredThrough);
     thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.activeTurnId); writeFileSync(join(root, 'fake', 'complete', thread.id), `${thread.activeTurnId}\n`);
-    await vi.waitFor(async () => expect((await second.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'));
+    await vi.waitFor(async () => expect((await second.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'), eventual);
     await pause(1100);
     const feed = await second.call('jobs.feedToSession', { jobId: job.jobId, sessionId, ack: false });
     expect(feed.result, JSON.stringify(feed)).toMatchObject({ accepted: true, job: { output: { unreadBytes: expect.any(Number) } } });
@@ -214,7 +216,7 @@ describe('built daemon detached-job lifecycle', () => {
     expect(feed.result.job.sampling.sampledCursor).toBe(sample.result.deliveredThrough);
     thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.activeTurnId);
     writeFileSync(join(root, 'fake', 'complete', thread.id), `${thread.activeTurnId}\n`);
-    await vi.waitFor(async () => expect((await second.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'));
+    await vi.waitFor(async () => expect((await second.call('sessions.subscribe', { sessionId })).result.session.status).toBe('idle'), eventual);
     const acknowledged = await second.call('jobs.ackOutput', { jobId: job.jobId, reader: { kind: 'agent', sessionId }, through: feed.result.deliveredThrough, expectedPrevious: sample.result.deliveredThrough });
     expect(acknowledged.result, JSON.stringify(acknowledged)).toMatchObject({ job: { sampling: { sampledCursor: feed.result.deliveredThrough } } });
 
@@ -226,9 +228,9 @@ describe('built daemon detached-job lifecycle', () => {
       expect(recovered.result.job).toMatchObject({ process: { procStart: identity }, sampling: { sampledCursor: feed.result.deliveredThrough } });
       const continued = await third.call('jobs.readOutput', { jobId: job.jobId, after: feed.result.deliveredThrough });
       expect(continued.result?.chunks?.length, JSON.stringify(continued)).toBeGreaterThan(0);
-    }, { timeout: 10_000, interval: 100 });
+    }, eventual);
     await third.call('jobs.stop', { jobId: job.jobId, expectedProcStart: identity, force: true });
-    await vi.waitFor(async () => expect((await third.call('jobs.get', { jobId: job.jobId })).result.job.state).toMatch(/stopped|exited/), { timeout: 10_000, interval: 100 });
+    await vi.waitFor(async () => expect((await third.call('jobs.get', { jobId: job.jobId })).result.job.state).toMatch(/stopped|exited/), eventual);
     const terminal = await restart(root, third);
     const persisted = await terminal.call('jobs.get', { jobId: job.jobId });
     expect(persisted.result.job).toMatchObject({ state: expect.stringMatching(/stopped|exited/), process: { procStart: identity }, sampling: { sampledCursor: feed.result.deliveredThrough } });
