@@ -1635,6 +1635,7 @@ function SessionRow({
               {part}
             </span>
           ))}
+          <span className="sidebar-context-usage">{row.contextText}</span>
         </span>
         {row.activity === undefined ? null : (
           <span className={`sidebar-activity is-${row.activity.style}`}>

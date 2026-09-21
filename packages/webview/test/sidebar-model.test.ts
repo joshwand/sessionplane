@@ -478,8 +478,8 @@ describe('sidebarRows', () => {
     // An idle session with no branch, no worktree, no diff and no activity: the
     // tooltip is the facts that exist. The runner and auth lines are always in
     // hand — absent provider reads as Claude, absent activeProfileId reads as
-    // the local CLI's own credentials — so only model, permission mode and
-    // context usage are missing here.
+    // the local CLI's own credentials. Model and permission mode remain
+    // absent, while context explicitly says it is unavailable.
     const rows = sidebarRows(
       state({ sessions: [session('a', { status: 'idle', tasks: [] })] }),
       NOW,
@@ -492,6 +492,7 @@ describe('sidebarRows', () => {
         'id a',
         'runner Claude',
         'auth local CLI credentials',
+        'context unavailable',
       ].join('\n'),
     );
   });
@@ -538,7 +539,7 @@ describe('sidebarRows', () => {
     expect(tooltip).toContain('auth local CLI credentials');
     expect(tooltip).not.toContain('model ');
     expect(tooltip).not.toContain('mode ');
-    expect(tooltip).not.toContain('context ');
+    expect(tooltip).toContain('context unavailable');
   });
 
   it('shapes the needs-you variant', () => {

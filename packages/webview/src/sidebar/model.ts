@@ -16,7 +16,7 @@ import {
   type TaskState,
   type TaskSummary,
 } from '@vsagent/protocol';
-import { contextMeterText } from '../context-meter.js';
+import { contextMeterText, formatTokens } from '../context-meter.js';
 import {
   ARCHIVED_GROUP_ID,
   DEFAULT_SCOPE,
@@ -362,6 +362,11 @@ export interface SidebarSessionRow {
   /** Token usage against the context window, when the runner has reported any. */
   contextUsage?: ContextUsage;
   /**
+   * Compact metadata shown on every session row. An unavailable reading stays
+   * explicit: no measurement must never look like an empty or zero context.
+   */
+  contextText: string;
+  /**
    * The provider profile driving the session, when it was started with a
    * fallback chain. Absent means the session runs on the local CLI's own
    * credentials rather than on no auth at all — see `Session.activeProfileId`.
@@ -474,6 +479,7 @@ export function sessionRowAccessibleName(row: Omit<SidebarSessionRow, 'accessibl
     // rather than said twice.
     worktreePhrase(row),
     ...row.trailing.filter((part) => part !== row.worktreeLabel),
+    row.contextText,
     row.activity?.text,
     detail,
   ];
@@ -565,8 +571,9 @@ export function sessionRowTooltip(
     `${AUTH_LINE_PREFIX}${auth}`,
     row.permissionMode === undefined ? undefined : `${PERMISSION_MODE_LINE_PREFIX}${row.permissionMode}`,
     // The window's own reading, not a second formatting of it — see
-    // `contextMeterText`, which the header meter also draws from.
-    row.contextUsage === undefined ? undefined : `${CONTEXT_LINE_PREFIX}${contextMeterText(row.contextUsage)}`,
+    // `contextMeterText`, which the header meter also draws from. The visible
+    // row always reserves a truthful context fact, so its tooltip does too.
+    `${CONTEXT_LINE_PREFIX}${row.contextUsage === undefined ? 'unavailable' : contextMeterText(row.contextUsage)}`,
   ];
   return lines
     .filter((line): line is string => line !== undefined && line.trim() !== '')
@@ -1878,6 +1885,10 @@ export function sidebarRows(
         time: relativeTime(session.lastActivityAt, now),
         branch: sessionBranchName(session),
         trailing: sessionMetaTrailing(session),
+        contextText:
+          session.contextUsage === undefined
+            ? 'Context unavailable'
+            : `Context ${formatTokens(session.contextUsage.usedTokens)}`,
         activity: sessionActivityLine(session),
         // A session pulled into the Archived bucket is never rendered as
         // pinned, even if its id is still in pinnedSessionIds: the tree

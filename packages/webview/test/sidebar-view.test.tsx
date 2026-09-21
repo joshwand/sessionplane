@@ -894,7 +894,7 @@ describe('Sidebar tree semantics', () => {
     // control label that contradicts the aria-expanded state beside it. The
     // name is spelled out instead, from the row's own lines.
     const label = row('a').getAttribute('aria-label');
-    expect(label).toBe('Refactor auth, running, 2m, branch rpc-2');
+    expect(label).toBe('Refactor auth, running, 2m, branch rpc-2, Context unavailable');
     expect(label).not.toContain('Show tasks');
     expect(label).not.toContain('Pin session');
 
@@ -918,7 +918,7 @@ describe('Sidebar tree semantics', () => {
       ],
     });
     expect(row('a').getAttribute('aria-label')).toBe(
-      'Refactor auth, needs you, 2m, branch rpc-2, approve 3 file edits',
+      'Refactor auth, needs you, 2m, branch rpc-2, Context unavailable, approve 3 file edits',
     );
   });
 
@@ -950,7 +950,21 @@ describe('Sidebar tree semantics', () => {
       'id a',
       'runner Claude',
       'auth local CLI credentials',
+      'context unavailable',
     ]);
+  });
+
+  it('shows compact context usage or an explicit unavailable state on every session row', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('measured', { contextUsage: { usedTokens: 42_000, maxTokens: 200_000 } }),
+        session('unknown'),
+      ],
+    });
+    expect(row('measured').querySelector('.sidebar-context-usage')?.textContent).toBe('Context 42k');
+    expect(row('unknown').querySelector('.sidebar-context-usage')?.textContent).toBe('Context unavailable');
   });
 
   it('keeps the tooltip and the accessible name as two separate strings', () => {
@@ -1076,7 +1090,7 @@ describe('Sidebar tree semantics', () => {
 
     expect(tooltip('a')?.split('\n')).toContain('error: spawn claude ENOENT');
     expect(row('a').getAttribute('aria-label')).toBe(
-      'Refactor auth, failed, 2m, error: spawn claude ENOENT',
+      'Refactor auth, failed, 2m, Context unavailable, error: spawn claude ENOENT',
     );
     // A title on the row itself would be its accessible description, and the
     // name already ends in the same text: the row would be read out with its
@@ -1106,9 +1120,10 @@ describe('Sidebar tree semantics', () => {
       'id a',
       'runner Claude',
       'auth local CLI credentials',
+      'context unavailable',
     ]);
     expect(tooltip('a')).not.toContain('error:');
-    expect(row('a').getAttribute('aria-label')).toBe('Refactor auth, failed, 2m');
+    expect(row('a').getAttribute('aria-label')).toBe('Refactor auth, failed, 2m, Context unavailable');
   });
 
   it('drops the detail again once the session is recovered', () => {

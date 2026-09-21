@@ -101,7 +101,7 @@ describe('SettingsPanel', () => {
     const titles = [...container.querySelectorAll('.settings-group-title')].map(
       (t) => t.textContent,
     );
-    expect(titles).toEqual(['Overrides (this session, in memory)', 'Settings chain']);
+    expect(titles).toEqual(['Session settings', 'Settings chain']);
     expect(rows(container)).toEqual([
       { key: 'model', value: 'runner-model', source: 'session' },
       { key: 'permission mode', value: 'acceptEdits', source: 'session' },
@@ -109,6 +109,20 @@ describe('SettingsPanel', () => {
     expect(container.querySelector('.settings-empty')?.textContent).toBe(
       'No settings resolved for this directory.',
     );
+  });
+
+  it('uses the provider explanation when inspection does not apply', () => {
+    const { container } = render(
+      <SettingsPanel
+        applicable={false}
+        reason="Settings inspection applies to Claude sessions only."
+        cwd={undefined}
+        entries={[]}
+        overrides={{}}
+        loading={false}
+      />,
+    );
+    expect(container.textContent).toBe('Settings inspection applies to Claude sessions only.');
   });
 
   it('shows a loading placeholder before the first snapshot arrives', () => {
