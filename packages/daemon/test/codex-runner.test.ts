@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   CodexAppServerTransport,
@@ -19,6 +19,7 @@ class FakeProcess extends EventEmitter {
   private buffer = '';
   failResume = false;
   deferTurn = false;
+  deferFork = false;
   deferCompact = false;
   failCompact = false;
   deferSettings = false;
@@ -64,7 +65,7 @@ class FakeProcess extends EventEmitter {
         ? { id: message['id'], error: { code: -32000, message: 'resume failed' } }
         : { id: message['id'], result: { thread: { id: 'old-thread', ...(this.resumeThreadStatus === undefined ? {} : { status: this.resumeThreadStatus }) }, ...this.resumeSettings } });
     }
-    if (message['method'] === 'thread/fork') {
+    if (message['method'] === 'thread/fork' && !this.deferFork) {
       this.send({ id: message['id'], result: { thread: { id: 'naming-thread' } } });
     }
     if (message['method'] === 'turn/start' && !this.deferTurn) {
@@ -284,6 +285,68 @@ describe('CodexRunner', () => {
     await expect(naming).rejects.toThrow('invalid generated title');
     expect(child.messages.filter(message => message['method'] === 'thread/name/set')).toHaveLength(0);
     expect(runner.status).toBe('idle');
+  });
+
+  it('rejects a blank generated title and never applies it', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    const naming = runner.rename();
+    await tick();
+    child.send({ method: 'turn/started', params: { threadId: 'naming-thread', turn: { id: 'turn-1' } } });
+    child.send({ method: 'item/agentMessage/delta', params: { threadId: 'naming-thread', turnId: 'turn-1', delta: '{"title":"   "}' } });
+    child.send({ method: 'turn/completed', params: { threadId: 'naming-thread', turn: { id: 'turn-1', status: 'completed' } } });
+    await expect(naming).rejects.toThrow('blank generated title');
+    expect(child.messages.filter(message => message['method'] === 'thread/name/set')).toHaveLength(0);
+  });
+
+  it('times out a pending fork and cleans a late helper without starting its turn', async () => {
+    vi.useFakeTimers();
+    try {
+      const { runner, child } = setup();
+      await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+      child.deferFork = true;
+      const naming = runner.rename();
+      await Promise.resolve();
+      const fork = child.messages.findLast(message => message['method'] === 'thread/fork')!;
+      await vi.advanceTimersByTimeAsync(90_000);
+      await expect(naming).rejects.toThrow('timed out');
+      child.send({ id: fork['id'], result: { thread: { id: 'late-helper' } } });
+      await Promise.resolve();
+      expect(child.messages.filter(message => message['method'] === 'turn/start')).toHaveLength(0);
+      expect(child.messages.filter(message => message['method'] === 'thread/name/set')).toHaveLength(0);
+      expect(child.messages.findLast(message => message['method'] === 'thread/unsubscribe')?.['params'])
+        .toEqual({ threadId: 'late-helper' });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['interrupt', 'stop', 'disconnect'] as const)('aborts promptly before a pending fork reply on %s', async (action) => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    child.deferFork = true;
+    const naming = runner.rename();
+    await tick();
+    if (action === 'interrupt') await runner.interrupt();
+    else if (action === 'stop') await runner.stop();
+    else child.emit('exit', 1, null);
+    await expect(naming).rejects.toThrow(action === 'disconnect' ? 'exited' : action === 'stop' ? 'stopped' : 'interrupted');
+    const fork = child.messages.findLast(message => message['method'] === 'thread/fork')!;
+    child.send({ id: fork['id'], result: { thread: { id: `late-${action}` } } });
+    await tick();
+    expect(child.messages.filter(message => message['method'] === 'turn/start')).toHaveLength(0);
+    expect(child.messages.filter(message => message['method'] === 'thread/name/set')).toHaveLength(0);
+  });
+
+  it('keeps the source exclusive while a naming fork is pending', async () => {
+    const { runner, child } = setup();
+    await runner.start({ sessionId: 'old-thread', cwd: '/work' });
+    child.deferFork = true;
+    const naming = runner.rename();
+    await tick();
+    expect(() => runner.send('not while naming')).toThrow('busy');
+    await expect(runner.compact()).rejects.toThrow('busy');
+    await expect(runner.rename('also blocked')).rejects.toThrow('busy');
+    await runner.interrupt();
+    await expect(naming).rejects.toThrow('interrupted');
   });
 
   it('cancels generated naming without applying a late title', async () => {

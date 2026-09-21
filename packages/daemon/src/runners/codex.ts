@@ -646,7 +646,7 @@ export class CodexRunner implements Runner {
       });
       void forkRequest.then((result) => {
         const lateThreadId = stringAt(result, 'thread', 'id') ?? stringAt(result, 'threadId');
-        if (lateThreadId !== undefined && this.naming !== naming) {
+        if (lateThreadId !== undefined && (this.naming !== naming || naming.cancelled)) {
           void transport.request('thread/unsubscribe', { threadId: lateThreadId }).catch(() => undefined);
         }
       }, () => undefined);
@@ -654,6 +654,7 @@ export class CodexRunner implements Runner {
       const helperThreadId = stringAt(forked, 'thread', 'id') ?? stringAt(forked, 'threadId');
       if (helperThreadId === undefined) throw new Error('Codex did not return an ephemeral naming thread');
       naming.helperThreadId = helperThreadId;
+      if (this.naming !== naming || naming.cancelled) throw new Error('name generation was cancelled');
       const startRequest = transport.request('turn/start', {
         threadId: helperThreadId,
         input: [{ type: 'text', text: NAMING_PROMPT }],
@@ -671,6 +672,7 @@ export class CodexRunner implements Runner {
         }
       }, () => undefined);
       const started = record(await withinDeadline(startRequest));
+      if (this.naming !== naming || naming.cancelled) throw new Error('name generation was cancelled');
       const turnId = stringAt(started, 'turn', 'id') ?? stringAt(started, 'turnId');
       if (turnId === undefined) throw new Error('Codex did not return a naming turn');
       if (naming.helperTurnId !== undefined && naming.helperTurnId !== turnId) throw new Error('Codex completed an unexpected naming turn');
