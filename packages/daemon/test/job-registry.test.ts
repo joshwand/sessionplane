@@ -187,6 +187,7 @@ describe('JobRegistry', () => {
     await expect(restarted.create(input({ jobId: 'another' }))).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
   });
 
+  // Each sweep commits many job records and retirement journals with directory fsync.
   it('restores admission after quarantining 32 expired records without reusing their IDs', async () => {
     let now = new Date('2026-01-01T00:00:00.000Z'); const { registry } = await store(undefined, { now: () => now });
     for (let index = 0; index < 32; index++) await registry.create(input({ jobId: `expired-${index}`, state: 'exited' }));
@@ -195,7 +196,7 @@ describe('JobRegistry', () => {
     expect(registry.list().jobs).toEqual([]);
     await expect(registry.create(input({ jobId: 'new-slot' }))).resolves.toMatchObject({ jobId: 'new-slot' });
     await expect(registry.create(input({ jobId: 'expired-0' }))).rejects.toMatchObject({ code: 'JobRegistryInvalid' });
-  });
+  }, 30_000);
 
   it('bounds outstanding retirement journals while retaining an existing intent replay at capacity', async () => {
     let now = new Date('2026-01-01T00:00:00.000Z'); const { registry } = await store(undefined, { now: () => now });
@@ -203,7 +204,7 @@ describe('JobRegistry', () => {
     await expect(registry.beginRetirement('expired-0')).resolves.toMatchObject({ jobId: 'expired-0' });
     now = new Date('2026-01-01T00:00:00.000Z'); await registry.create(input({ jobId: 'new-expired', state: 'exited' })); now = new Date('2026-01-09T00:00:00.000Z');
     await expect(registry.beginRetirement('new-expired')).rejects.toMatchObject({ code: 'JobRegistryLimitExceeded' });
-  }, 10_000);
+  }, 30_000);
 
   it('finishes a validated cleanup when a prior unlink committed before its directory fsync failed', async () => {
     let now = new Date('2026-01-01T00:00:00.000Z'); const { dir, registry } = await store(undefined, { now: () => now });

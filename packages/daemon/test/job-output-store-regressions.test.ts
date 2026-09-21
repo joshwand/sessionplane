@@ -81,6 +81,7 @@ describe('JobOutputStore regressions', () => {
     }
   });
 
+  // Large retained-output fixtures persist many chunks and their metadata durably.
   it('retains terminal head and tail across a middle gap with bounded pagination', async () => {
     const { value } = await store();
     const head = Buffer.alloc(64 * 1024, 'H');
@@ -105,7 +106,7 @@ describe('JobOutputStore regressions', () => {
       cursor = page.end;
     }
     expect(collected).toBe(tail.toString());
-  });
+  }, 30_000);
 
   it('trims persisted terminal output during restart loading', async () => {
     const { home, value } = await store();
@@ -122,7 +123,7 @@ describe('JobOutputStore regressions', () => {
     expect(gap).toMatchObject({ truncated: true });
     expect(gap.chunks[0]!.text).toBe(Buffer.alloc(64 * 1024, 'T').toString());
     expect(offset(end) - offset(gap.end)).toBe(1024 * 1024 - 64 * 1024);
-  });
+  }, 30_000);
 
   it('ends a bounded read with hasMore false even when later output exists', async () => {
     const { value } = await store();

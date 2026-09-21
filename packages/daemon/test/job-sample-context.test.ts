@@ -83,6 +83,7 @@ describe('job sample context', () => {
     expect(result.text).toContain('start'); expect(result.text).toContain('end'); expect(result.text).toContain('raw output bytes omitted');
     expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
   });
+  // These integration fixtures write multi-chunk retained output before sampling it.
   it('reads real retained gaps and permits a large logical gap when retained bytes stay bounded', async () => {
     const home = await temp('vsagent-sample-context-gap-'); const output = new JobOutputStore(home, { maxJobBytes: 64 }); await output.load();
     await output.append('job', 'stdout', Buffer.alloc(1024, 0x61)); await output.append('job', 'stdout', Buffer.from('tail'));
@@ -90,7 +91,7 @@ describe('job sample context', () => {
     await expect(real.build({ job, instruction: 'summarize retained output' })).resolves.toMatchObject({ truncation: true });
     const logicalGap = fake([{ ...page(0, 8 * 1024 * 1024 + 1, 't', false, [{ start: cursor(0), end: cursor(8 * 1024 * 1024) }]), chunks: [{ stream: 'stdout', text: 't', start: cursor(8 * 1024 * 1024), end: cursor(8 * 1024 * 1024 + 1), at: '2026-09-10T01:02:03.000Z' }] }], 8 * 1024 * 1024 + 1);
     await expect(logicalGap.builder.build({ job, instruction: 'summarize retained output' })).resolves.toMatchObject({ truncation: true });
-  });
+  }, 30_000);
   it('samples a dense real log with one head and one tail read inside the complete delivery budget', async () => {
     const home = await temp('vsagent-sample-context-dense-'); const output = new JobOutputStore(home); await output.load();
     await output.append('job', 'stdout', Buffer.from(`HEAD\n${'middle\n'.repeat(149_000)}TAIL\n`));
@@ -99,7 +100,7 @@ describe('job sample context', () => {
     const result = await builder.build({ job, instruction: 'summarize output' });
     expect(headCalls).toBe(1); expect(tailCalls).toBe(1); expect(result.text).toContain('HEAD'); expect(result.text).toContain('TAIL');
     expect(Buffer.byteLength(result.text) + JOB_SAMPLE_BRIDGE_RESERVE_BYTES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_BYTES); expect(result.text.split('\n').length + JOB_SAMPLE_BRIDGE_RESERVE_LINES).toBeLessThanOrEqual(JOB_SAMPLE_MESSAGE_LINES);
-  });
+  }, 30_000);
   it('stops at a pending UTF-8 boundary and reports that actual delivered cursor', async () => {
     const home = await temp('vsagent-sample-context-utf8-'); const output = new JobOutputStore(home); await output.load();
     await output.append('job', 'stdout', Buffer.from('safe\n')); await output.append('job', 'stdout', Buffer.from([0xf0, 0x9f]));
