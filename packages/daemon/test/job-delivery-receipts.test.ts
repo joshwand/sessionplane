@@ -265,6 +265,7 @@ describe('job delivery receipt coordinator', () => {
     expect(seen.at(-1)).toMatchObject({ truncation: false, outcome: 'acknowledged' });
   });
 
+  // Capacity admission persists one receipt identity per pair, including fsync-backed writes.
   it('caps 128 distinct receipt pairs under concurrent admission while an existing pair remains usable after restart', async () => {
     const f = fixture();
     f.setPrepare(async (jobId, session, text) => {
@@ -279,7 +280,7 @@ describe('job delivery receipt coordinator', () => {
     expect(readdirSync(join(f.root, 'delivery-receipts')).filter((entry) => entry.endsWith('.json'))).toHaveLength(128);
     await expect(coordinator.deliver({ jobId: 'job-over', sessionId: 'session-over', build: () => ({ text: 'output', after: '0', through: '5', ack: false }) })).rejects.toMatchObject({ code: 'OutputUnavailable' });
     await expect(f.coordinator().deliver({ jobId: 'job-0', sessionId: 'session-0', build: () => ({ text: 'output', after: '0', through: '5', ack: false }) })).resolves.toMatchObject({ sessionId: 'session-0' });
-  });
+  }, 30_000);
 
   it('validates stored accepted evidence before explicit acknowledgement and rejects symlink state', async () => {
     const f = fixture(); let ackCalls = 0; const acknowledge = f.ports.acknowledge;

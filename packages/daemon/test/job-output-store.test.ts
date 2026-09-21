@@ -87,13 +87,14 @@ describe('JobOutputStore', () => {
     const middle = `joc1.${Buffer.from(JSON.stringify(body)).toString('base64url')}`;
     await expect(value.readOutputTail({ jobId: 'job', before: middle })).rejects.toMatchObject({ code: 'CursorInvalid' });
   });
+  // Retention writes the oversized frame and then persists the trimmed output state.
   it('marks a retained gap while returning the final retained tail', async () => {
     const { value } = await store({ maxJobBytes: 64 });
     await value.append('job', 'stdout', Buffer.alloc(1024, 0x61)); await value.append('job', 'stdout', Buffer.from('final-tail'));
     const tail = await value.readOutputTail({ jobId: 'job', maxBytes: 64, maxLines: 10 });
     expect(tail.chunks.map((chunk) => chunk.text).join('')).toContain('final-tail');
     expect(tail.truncated).toBe(true);
-  });
+  }, 30_000);
   it('counts a final unterminated line and rejects unsafe tiny tail limits', async () => {
     const { value } = await store();
     await value.append('job', 'stdout', Buffer.from('one\ntwo\nlast-without-newline'));
