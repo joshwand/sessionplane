@@ -6,6 +6,7 @@
 
 - `pnpm build` — builds all packages in dependency order (~5s).
 - `pnpm test` — all unit/integration tests, no network or real ~/.claude.
+- `pnpm release:patch` / `release:minor` / `release:major` — require typecheck, build, and tests to pass before changing manifest versions, committing, tagging, or pushing. GitHub repeats verification before packaging the tagged release; see the README release instructions.
 - `VSAGENT_LIVE=1 npx vitest run test/live.test.ts` (from `packages/daemon`) — opt-in live tests driving a real CC session through the production daemon bundle; uses the developer's real ~/.claude and subscription, keeps turns tiny (haiku, one-liners).
 - `node packages/extension/runTest.mjs` — in-VS Code smoke test (downloads VS Code, activates extension, daemon must list sessions).
 - F5 in VS Code — "Run Extension" profile (no preLaunchTask, `--disable-extensions`); "Run Extension (with build)" variant runs the build task first.
