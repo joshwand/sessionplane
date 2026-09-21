@@ -5,7 +5,7 @@
 **Commands (repo root):**
 
 - `pnpm build` — builds all packages in dependency order (~5s).
-- `pnpm test` — all unit/integration tests, no network or real ~/.claude.
+- `pnpm test` — all unit/integration tests, no network or real ~/.claude. Daemon test files run in one worker because real durable writes and supervisor subprocesses contend under file-level parallelism; concurrency assertions inside individual tests remain enabled.
 - `pnpm release:patch` / `release:minor` / `release:major` — require typecheck, build, and tests to pass before changing manifest versions, committing, tagging, or pushing. GitHub repeats verification before packaging the tagged release; see the README release instructions.
 - `VSAGENT_LIVE=1 npx vitest run test/live.test.ts` (from `packages/daemon`) — opt-in live tests driving a real CC session through the production daemon bundle; uses the developer's real ~/.claude and subscription, keeps turns tiny (haiku, one-liners).
 - `node packages/extension/runTest.mjs` — in-VS Code smoke test (downloads VS Code, activates extension, daemon must list sessions).
