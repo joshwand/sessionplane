@@ -5,9 +5,11 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-20 21:49'
-updated_date: '2026-09-21 17:02'
+updated_date: '2026-09-21 21:17'
 labels: []
 dependencies: []
+references:
+  - _memory/knowledgeBase/designs/session-context-rehydration.md
 ---
 
 ## Description
@@ -35,6 +37,8 @@ sidebar needs to show token usage for each session (ux tbd!), but most important
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0c4e7-d094-71b2-b9d4-a2a6fc3e7860] Initial inspection: session header already renders contextUsage regardless of status; sidebar currently exposes context in tooltip only. Claude store derives bounded-tail usage; Codex catalog does not project context usage. Sidebar UX is explicitly TBD in task; awaiting confirmation of compact metadata count before implementation.
+
+[01a0c4e7-d094-71b2-b9d4-a2a6fc3e7860] UI merged via ee6b510/697ae4b. Chromium verified cold model/mode/context/spend hydration and unknown-session reset; narrow sidebar prompted reserving count width. Focused UI checks passed (309 webview, 22 extension tests and webview typecheck). User reported many unavailable readings: read-only live daemon census found 97 cold Codex missing and 80 Claude missing; all missing Claude files are small (60 no assistant, 20 no positive usage), so not a bounded-scan omission. Bounded usage-only tail inspection found historical last_token_usage in 96/97 missing Codex files. Canonical design now proposes a metadata-only local rollout fallback requiring approval because current design restricts recovery to app-server. Backend persistence checkpoint 5fb4efc/7156f73 remains in task86-data; freshness/remap follow-up in progress.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

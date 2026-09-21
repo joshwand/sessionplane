@@ -31,3 +31,29 @@ Observed spend remains a partial floor, never an invented lifetime cost.
 
 Implementation and verification are in progress under TASK-86. The approved
 behavior above is the acceptance contract; it is not yet a claim of delivery.
+
+## Proposed historical Codex metadata fallback — approval required
+
+The app-server's stored-thread projection does not currently provide the context
+reading needed for previously unobserved sessions. A metadata-only exception to
+the protocol-only recovery constraint would recover that reading from the local
+rollout path supplied by the app-server. Conversation rendering, pagination,
+search and lifecycle control would remain protocol-owned.
+
+The proposed reader would:
+
+- Read only validated local session files, in bounded backward chunks, with a
+  fixed total scan budget and a cache invalidated by file size and modification
+  time. It would never buffer a whole large transcript or modify provider files.
+- Extract the latest valid `token_count` context breakdown/window and available
+  saved composer metadata. Ignore unrelated content and tolerate unknown records.
+- Prefer current provider facts, then recoverable historical metadata, then
+  retained vsagent facts according to freshness. Missing or malformed evidence
+  would remain unavailable rather than become zero or a guessed permission mode.
+- Avoid resuming a thread, starting a turn, or changing its configuration merely
+  to display its saved state.
+
+This exception couples a small metadata adapter to Codex's persisted record
+format. Dedicated fixtures, bounded-read tests and graceful fallback would
+contain that compatibility risk. Implementation is not authorized until this
+exception is approved.
