@@ -10,9 +10,10 @@ the resulting thread history and context accounting remain authoritative.
 
 ## Current behavior
 
-The provider-aware command catalog offers only `/compact` for Codex. The composer
-dispatches that exact command through `sessions.command`; other slash-prefixed
-Codex submissions are blocked in the composer and ordinary daemon send routes.
+The provider-aware command catalog offers `/compact` and
+[`/rename <name>`](codex-rename-command.md) for Codex. The composer dispatches
+exact `/compact` through `sessions.command`; unimplemented slash-prefixed Codex
+submissions are blocked in the composer and ordinary daemon send routes.
 
 Codex app-server 0.153.3 exposes `thread/compact/start` with a `threadId`. It
 reports the resulting history boundary as a `contextCompaction` thread item and
@@ -38,7 +39,7 @@ machine is needed.
   back to an ordinary prompt or automatically resumes a detached session.
   After acknowledgement, terminal compaction errors use the existing session-error
   display; acknowledgement is acceptance, not completion.
-- `/compact anything` and every other slash-prefixed Codex submission remain
+- `/compact anything` and unsupported slash-prefixed Codex submissions remain
   blocked with provider-specific guidance.
 
 ## Contract and ownership
@@ -67,7 +68,7 @@ the draft. Claude `/compact` behavior is unchanged.
 
 Automated coverage must establish:
 
-- Codex autocomplete offers `/compact` and no unsupported built-ins.
+- Codex autocomplete offers `/compact` and `/rename` with no unsupported built-ins.
 - Exact command parsing cannot route `/compact` or its failure fallback through
   ordinary message send or `turn/start`.
 - An idle attached Codex runner calls `thread/compact/start` with the exact

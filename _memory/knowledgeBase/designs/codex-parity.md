@@ -51,14 +51,14 @@ inventing a message target.
 | --- | --- |
 | Claude file-history diff viewer | Not offered for Codex; native turn-diff work is separately scoped. |
 | Settings-tier inspector | States that the inspector applies to Claude sessions. |
-| Prompt history and slash commands | Native `/compact` is available for attached idle sessions; see [Codex `/compact` command](codex-compact-command.md). Other commands and Codex-native history/skills remain separately scoped. |
+| Prompt history and slash commands | Native `/compact` and `/rename <name>` are available for attached idle sessions; see [compaction](codex-compact-command.md) and [renaming](codex-rename-command.md). Other commands and Codex-native history/skills remain separately scoped. |
 | Fork-from-message | Hidden; native thread fork is separate work. |
 | PDF and text-file attachments | Hidden where no equivalent input contract exists. |
 | Cost readout | Token counts, not invented dollar values. |
 | Search | Provider-grouped results; no fabricated item jump. |
 | Missing CLI or authentication | Visible availability state, not an empty result. |
 
-Native rollback, archive/delete/rename, realtime, cloud tasks, structured output and
+Native rollback, archive/delete, realtime, cloud tasks, structured output and
 local-model routing are not implied by core-loop parity. Unsupported server requests
 must receive explicit, truthful outcomes rather than fabricated approval.
 
