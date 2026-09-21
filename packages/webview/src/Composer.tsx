@@ -484,7 +484,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const trimmedText = text.trim();
   const compactCommand = props.codex === true && trimmedText === '/compact';
   const renameName = /^\/rename\s+(.+)$/s.exec(trimmedText)?.[1]?.trim();
-  const renameCommand = props.codex === true && renameName !== undefined && renameName.length > 0;
+  // Bare rename asks Codex to infer a title. Its whitespace-only form has the
+  // same meaning after trimming, while a supplied name stays exactly as the
+  // user wrote it apart from surrounding whitespace.
+  const renameCommand = props.codex === true && (trimmedText === '/rename' || (renameName !== undefined && renameName.length > 0));
   const nativeCommand = compactCommand ? 'compact' : renameCommand ? 'rename' : undefined;
   const canInvokeNativeCommand =
     nativeCommand !== undefined &&
@@ -492,10 +495,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     props.onCommand !== undefined &&
     !commandLocked.current;
   const unavailableNativeCommand = nativeCommand !== undefined && !canInvokeNativeCommand;
-  const incompleteRenameCommand = props.codex === true && trimmedText === '/rename';
-  const unsupportedCommand =
-    (props.codex === true && text.trimStart().startsWith('/') && nativeCommand === undefined) ||
-    unavailableNativeCommand;
+  const slashText = text.trimStart();
+  const slashToken = /^\/([^\s]*)/.exec(slashText)?.[1];
+  const supportedSlashPrefix = slashToken !== undefined && ['compact', 'rename'].some((command) => command.startsWith(slashToken));
+  // A partial command must remain unsendable, but reporting it while the user
+  // types (for example, "/re") makes autocomplete feel broken. Whitespace
+  // commits a token; after that, only a complete native command is valid.
+  const completedSlashToken = /^\/[^\s]*\s/.test(slashText);
+  const invalidSlashCommand =
+    props.codex === true &&
+    slashText.startsWith('/') &&
+    nativeCommand === undefined &&
+    (!supportedSlashPrefix || completedSlashToken);
+  const unsupportedCommand = invalidSlashCommand || unavailableNativeCommand ||
+    (props.codex === true && slashText.startsWith('/') && nativeCommand === undefined);
 
   /** Focus the textarea and put the caret at one index, after React paints. */
   const focusAt = useCallback((position: number) => {
@@ -784,12 +797,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         sentTokens={props.sentTokens}
         onRemove={props.onRemoveAttachment}
       />
-      {unsupportedCommand && <div role="alert">{
+      {(unavailableNativeCommand || invalidSlashCommand) && <div role="alert">{
         unavailableNativeCommand
           ? `Codex /${nativeCommand} is available only while this attached session is idle.`
-          : incompleteRenameCommand
-            ? 'Use /rename <name> to rename this Codex conversation.'
-            : 'This Codex slash command is unavailable here. Only /compact and /rename <name> are supported.'
+          : invalidSlashCommand
+            ? 'This Codex slash command is unavailable here. Only /compact and /rename are supported.'
+            : null
       }</div>}
       <textarea
         ref={textareaRef}

@@ -81,15 +81,41 @@ it('autocompletes and submits a named Codex rename without sending a prompt', ()
   expect(onSend).not.toHaveBeenCalled();
   expect((input as HTMLTextAreaElement).value).toBe('');
 });
-it('keeps a bare Codex rename as a draft and explains its usage', () => {
+it('submits a bare Codex rename so the model can generate a title', () => {
   const onCommand = vi.fn();
   const view = render(<Composer codex running={false} busy={false} disabled={false} placeholder="Message" commands={[{ name: 'rename', source: 'builtin' }]} suggestions={undefined} attachments={[]} sentTokens={undefined} onQueryFiles={() => {}} onAttachFiles={() => {}} onCaptureSelection={() => {}} canCaptureSelection onRemoveAttachment={() => {}} onSend={() => {}} onCommand={onCommand} canRunCommands onInterrupt={() => {}} />);
   const input = view.getByRole('textbox');
   fireEvent.change(input, { target: { value: ' /rename   ' } });
   fireEvent.keyDown(input, { key: 'Enter' });
+  expect(onCommand).toHaveBeenCalledWith('rename', ' /rename   ');
+  expect((input as HTMLTextAreaElement).value).toBe('');
+});
+it('keeps supported Codex slash prefixes quiet but blocks their submission', () => {
+  const onCommand = vi.fn();
+  const view = render(<Composer codex running={false} busy={false} disabled={false} placeholder="Message" commands={[{ name: 'compact', source: 'builtin' }, { name: 'rename', source: 'builtin' }]} suggestions={undefined} attachments={[]} sentTokens={undefined} onQueryFiles={() => {}} onAttachFiles={() => {}} onCaptureSelection={() => {}} canCaptureSelection onRemoveAttachment={() => {}} onSend={() => {}} onCommand={onCommand} canRunCommands onInterrupt={() => {}} />);
+  const input = view.getByRole('textbox');
+  for (const value of ['/', '/r', '/re', '/comp']) {
+    fireEvent.change(input, { target: { value } });
+    expect((view.getByTitle('Send (Enter)') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(view.queryByRole('alert')).toBeNull();
+  }
   expect(onCommand).not.toHaveBeenCalled();
-  expect((input as HTMLTextAreaElement).value).toBe(' /rename   ');
-  expect(view.getByRole('alert').textContent).toContain('Use /rename <name>');
+  fireEvent.change(input, { target: { value: '/ ' } });
+  expect(view.getByRole('alert').textContent).toContain('unavailable');
+  fireEvent.change(input, { target: { value: '/re ' } });
+  expect(view.getByRole('alert').textContent).toContain('unavailable');
+  fireEvent.change(input, { target: { value: '/rex' } });
+  expect(view.getByRole('alert').textContent).toContain('unavailable');
+});
+it('does not interrupt and send an incomplete Codex slash command', () => {
+  const onInterruptAndSend = vi.fn();
+  const view = render(<Composer codex running busy disabled={false} placeholder="Message" commands={[{ name: 'rename', source: 'builtin' }]} suggestions={undefined} attachments={[]} sentTokens={undefined} onQueryFiles={() => {}} onAttachFiles={() => {}} onCaptureSelection={() => {}} canCaptureSelection onRemoveAttachment={() => {}} onSend={() => {}} onCommand={() => {}} canRunCommands onInterrupt={() => {}} onInterruptAndSend={onInterruptAndSend} />);
+  fireEvent.change(view.getByRole('textbox'), { target: { value: '/re' } });
+  expect(view.queryByRole('alert')).toBeNull();
+  expect((view.getByTitle('Interrupt turn and send draft') as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(view.getByTitle('Interrupt turn and send draft'));
+  expect(onInterruptAndSend).not.toHaveBeenCalled();
 });
 it('hides fork and backup diff while preserving file navigation', () => {
   const view = render(<SessionProvider value="codex"><ChatItemView item={{ kind: 'user', id: '12345678-1234-1234-1234-123456789abc', text: 'Hello' }} /><DiffCard filePath="test.ts" hunks={[]} toolUseId="tool" /></SessionProvider>);

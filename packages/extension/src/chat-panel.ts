@@ -633,7 +633,7 @@ export class ChatPanels {
     const validNativeCommand = message.type === 'sessionCommand' &&
       (message.command === 'compact'
         ? message.text.trim() === '/compact'
-        : renameName !== undefined && renameName.length > 0);
+        : message.command === 'rename' && (message.text.trim() === '/rename' || (renameName !== undefined && renameName.length > 0)));
     if (message.type === 'sessionCommand' && (!this.codexSessions.has(sessionId) || !validNativeCommand)) {
       void panel.webview.postMessage({
         type: 'commandFailed',
@@ -1163,12 +1163,19 @@ export class ChatPanels {
     name: string | undefined,
   ): Promise<void> {
     try {
-      await this.client.call(
-        'sessions.command',
-        command === 'rename'
-          ? { sessionId, command, name: name as string }
-          : { sessionId, command },
-      );
+      const params = command === 'rename'
+        ? name === undefined
+          ? { sessionId, command }
+          : { sessionId, command, name }
+        : { sessionId, command };
+      if (command === 'rename' && name === undefined) {
+        // A nameless rename asks the model to infer a title. It is a single
+        // bounded operation, but inference over a long conversation can
+        // legitimately exceed the ordinary interactive RPC deadline.
+        await this.client.call('sessions.command', params, 120_000);
+      } else {
+        await this.client.call('sessions.command', params);
+      }
       void panel.webview.postMessage({ type: 'commandAccepted' });
     } catch (error) {
       this.log(`session command failed for ${sessionId}/${command}: ${String(error)}`);

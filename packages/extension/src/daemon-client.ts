@@ -372,6 +372,7 @@ export class DaemonClient {
   call<M extends RpcMethod>(
     method: M,
     params: RpcRequestMap[M]['params'],
+    timeoutMs = RPC_TIMEOUT_MS,
   ): Promise<RpcRequestMap[M]['result']> {
     const socket = this.socket;
     if (socket === undefined || socket.readyState !== WebSocket.OPEN) {
@@ -382,7 +383,7 @@ export class DaemonClient {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.pending.delete(id)) reject(new Error(`rpc timeout: ${method}`));
-      }, RPC_TIMEOUT_MS);
+      }, timeoutMs);
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
     });
   }

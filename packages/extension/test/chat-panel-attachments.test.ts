@@ -498,4 +498,20 @@ describe('Codex host capability boundary', () => {
     expect(h.calls).toEqual([{ method: 'sessions.command', params: { sessionId: 's1', command: 'rename', name: 'Useful title' } }]);
     expect(h.posted).toContainEqual(expect.objectContaining({ type: 'commandFailed', text: draft }));
   });
+
+  it('routes a bare rename without a name and restores the raw draft on failure', async () => {
+    const h = harness((method) => {
+      if (method === 'sessions.command') throw new Error('native rename unavailable');
+      return { ok: true };
+    });
+    const internals = h.panels as unknown as {
+      codexSessions: Set<string>;
+      onViewMessage: (id: string, panel: unknown, message: unknown) => Promise<void>;
+    };
+    internals.codexSessions.add('s1');
+    const draft = ' /rename   ';
+    await internals.onViewMessage('s1', h.panel, { type: 'sessionCommand', command: 'rename', text: draft });
+    expect(h.calls).toEqual([{ method: 'sessions.command', params: { sessionId: 's1', command: 'rename' } }]);
+    expect(h.posted).toContainEqual(expect.objectContaining({ type: 'commandFailed', text: draft }));
+  });
 });
