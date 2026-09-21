@@ -335,26 +335,14 @@ async function connect() {
 }
 
 /**
- * Poll `quotaFailureInFlight` (whitebox: the daemon's own in-flight guard for
- * a quota switch — see server.ts) until it clears for `sessionId`, meaning
- * handleQuotaFailure's try/finally has fully run, replay and any queued
- * mid-switch sends included. Deliberately not a session.updated wait:
- * broadcastSessionStatus decorates asynchronously, so a notification racing
- * the switch can observe profileChainIndex already advanced while the
- * runner/replay it names are still in flight — exactly the false-positive
- * this helper exists to avoid. setImmediate rather than a fixed delay: each
- * iteration lets one full round of pending microtasks (the switch's own
- * synchronous continuations) drain before the next check.
+ * Whitebox the daemon's own completion waiter rather than inferring completion
+ * from `session.updated`: that notification can observe profileChainIndex
+ * before the replacement runner, replay, and queued mid-switch sends finish.
+ * The waiter resolves from handleQuotaFailure's finally after all of them.
  */
 async function waitForSwitchToSettle(server: DaemonServer, sessionId: string): Promise<void> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const inFlight = (server as any).quotaFailureInFlight as Set<string>;
-  for (let i = 0; i < 1000 && inFlight.has(sessionId); i++) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
-  if (inFlight.has(sessionId)) {
-    throw new Error(`quota switch for ${sessionId} never settled`);
-  }
+  type QuotaSwitchWaiter = { waitForQuotaSwitch(sessionId: string): Promise<void> };
+  return (server as unknown as QuotaSwitchWaiter).waitForQuotaSwitch(sessionId);
 }
 
 describe('provider fallback chain over RPC', () => {
@@ -674,6 +662,19 @@ describe('provider fallback chain over RPC', () => {
     // Starts handleQuotaFailure; quotaFailureInFlight is set synchronously
     // before this call returns control here.
     runners[0]?.fail('rate limited', QUOTA_ERROR);
+    let switchSettled = false;
+    let switchWaitError: unknown;
+    // Start waiting before observing the held replacement start. The old
+    // 1,000-setImmediate helper rejected here even though the switch was
+    // correctly waiting on this test-controlled gate.
+    const switchComplete = waitForSwitchToSettle(server, session.sessionId).then(
+      () => {
+        switchSettled = true;
+      },
+      (error: unknown) => {
+        switchWaitError = error;
+      },
+    );
 
     // Arrives while the switch is gated open on the second runner's start().
     const sendDuringSwitch = client.call('sessions.send', {
@@ -684,8 +685,19 @@ describe('provider fallback chain over RPC', () => {
     await sendDuringSwitch; // must resolve (not throw NotAttached), even though nothing is attached yet
     expect(runners[1]?.sent).toEqual([]); // not delivered yet — still gated behind the switch
 
-    releaseSecondStart?.();
-    await waitForSwitchToSettle(server, session.sessionId);
+    try {
+      for (let i = 0; i <= 1000; i++) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      expect(switchSettled).toBe(false);
+      expect(switchWaitError).toBeUndefined();
+    } finally {
+      // Always release the replacement start so teardown cannot wait on this
+      // test's gate if an assertion above fails.
+      releaseSecondStart?.();
+    }
+    await switchComplete;
+    expect(switchWaitError).toBeUndefined();
     expect(runners[1]?.sent).toEqual([{ text: 'hello there' }, { text: 'still there?' }]);
 
     client.close();
