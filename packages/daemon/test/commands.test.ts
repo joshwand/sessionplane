@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { listCommands } from '../src/commands.js';
 
 describe('listCommands', () => {
-  it('lists only the implemented native command for Codex', async () => {
+  it('lists the implemented native commands for Codex', async () => {
     await expect(listCommands('/nonexistent', undefined, 'codex')).resolves.toEqual([
       { name: 'compact', description: 'Compact the conversation context', source: 'builtin' },
+      { name: 'rename', description: 'Rename the conversation', source: 'builtin' },
     ]);
   });
 

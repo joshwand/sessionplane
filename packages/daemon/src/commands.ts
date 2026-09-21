@@ -67,7 +67,10 @@ export async function listCommands(
   projectPath?: string,
   provider: AgentProvider = 'claude',
 ): Promise<SlashCommand[]> {
-  if (provider === 'codex') return [{ name: 'compact', description: 'Compact the conversation context', source: 'builtin' }];
+  if (provider === 'codex') return [
+    { name: 'compact', description: 'Compact the conversation context', source: 'builtin' },
+    { name: 'rename', description: 'Rename the conversation', source: 'builtin' },
+  ];
   const results = await Promise.all([
     commandFiles(join(claudeDir, 'commands'), 'user'),
     skillCommands(join(claudeDir, 'skills'), 'user-skill'),

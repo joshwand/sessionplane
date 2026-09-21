@@ -27,6 +27,7 @@ class FakeCodexRunner implements Runner {
   startOptions: RunnerStartOptions | undefined;
   readonly sent: string[] = [];
   compacted = 0;
+  readonly renamed: string[] = [];
 
   constructor(private readonly events: RunnerEvents) {}
 
@@ -54,6 +55,11 @@ class FakeCodexRunner implements Runner {
     if (this.status !== 'idle') throw new Error('runner is busy');
     this.compacted += 1;
     this.emitStatus('running');
+  }
+
+  async rename(name: string): Promise<void> {
+    if (this.status !== 'idle') throw new Error('runner is busy');
+    this.renamed.push(name);
   }
 
   respondPermission(_requestId: string, _decision: PermissionDecision): boolean {
@@ -206,11 +212,28 @@ describe('Codex RPC integration', () => {
     expect(codexRunners[1]?.sent).toEqual(['Fix the failing test']);
     await expect(client.call('commands.list', { provider: 'codex' })).resolves.toEqual([
       { name: 'compact', description: 'Compact the conversation context', source: 'builtin' },
+      { name: 'rename', description: 'Rename the conversation', source: 'builtin' },
     ]);
+    await expect(client.call('sessions.command', { sessionId: session.sessionId, command: 'rename', name: '  Focused thread  ' })).resolves.toEqual({ ok: true });
+    expect(codexRunners[1]?.renamed).toEqual(['Focused thread']);
+    expect(codexRunners[1]?.sent).toEqual(['Fix the failing test']);
+    const pool = (server as unknown as { codexPool: { observers: Set<(notification: { method: string; params: unknown }) => void> } }).codexPool;
+    for (const observer of pool.observers) observer({ method: 'thread/name/updated', params: { threadId: session.sessionId, threadName: 'Focused thread' } });
+    await vi.waitFor(() => expect(client.notifications).toContainEqual(expect.objectContaining({
+      method: 'session.updated', params: expect.objectContaining({ session: expect.objectContaining({ sessionId: session.sessionId, title: 'Focused thread' }) }),
+    })));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const titleUpdates = client.notifications.filter(notification => notification.method === 'session.updated');
+    expect(titleUpdates.at(-1)).toEqual(expect.objectContaining({
+      params: expect.objectContaining({ session: expect.objectContaining({ sessionId: session.sessionId, title: 'Focused thread' }) }),
+    }));
+    await expect(client.call('sessions.command', { sessionId: session.sessionId, command: 'rename', name: ' \t ' }))
+      .rejects.toThrow('non-blank name');
     await expect(client.call('sessions.command', { sessionId: session.sessionId, command: 'compact' })).resolves.toEqual({ ok: true });
     expect(codexRunners[1]?.compacted).toBe(1);
     await expect(client.call('sessions.command', { sessionId: session.sessionId, command: 'compact' })).rejects.toThrow('busy');
     await expect(client.call('sessions.send', { sessionId: session.sessionId, text: '/compact' })).rejects.toThrow('supported session command');
+    await expect(client.call('sessions.send', { sessionId: session.sessionId, text: '/rename Focused thread' })).rejects.toThrow('supported session command');
     await expect(client.call('sessions.interruptAndSend', { sessionId: session.sessionId, text: '/compact anything' })).rejects.toThrow('supported session command');
     codexRunners[1]!.emitStatus('idle');
     expect(claudeRunnerSelections).toBe(0);
@@ -243,7 +266,7 @@ describe('Codex RPC integration', () => {
     client.close();
   });
 
-  it('rejects compact for detached and non-Codex sessions without invoking a runner', async () => {
+  it('rejects native commands for detached and non-Codex sessions without invoking a runner', async () => {
     const root = mkdtempSync(join(tmpdir(), 'vsagent-codex-command-rejections-'));
     roots.push(root);
     const server = new DaemonServer({
@@ -261,6 +284,8 @@ describe('Codex RPC integration', () => {
     const info = await server.listen();
     const client = await connect(info.port, info.token);
     await expect(client.call('sessions.command', { sessionId: 'claude-session', command: 'compact' }))
+      .rejects.toThrow('only for attached Codex sessions');
+    await expect(client.call('sessions.command', { sessionId: 'claude-session', command: 'rename', name: 'Nope' }))
       .rejects.toThrow('only for attached Codex sessions');
     await expect(client.call('sessions.command', { sessionId: 'detached-codex', command: 'compact' }))
       .rejects.toThrow('resume first');

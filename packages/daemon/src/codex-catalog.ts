@@ -79,7 +79,8 @@ export function codexThreadToSession(value: unknown): Session | undefined {
   if (sessionId === undefined) return undefined;
   const cwd = text(thread['cwd']) ?? '(unknown)';
   const preview = text(thread['preview'])?.trim();
-  const title = preview?.split('\n')[0]?.trim() || 'New Codex session';
+  const name = text(thread['name'])?.trim();
+  const title = name || preview?.split('\n')[0]?.trim() || 'New Codex session';
   const transcriptPath = text(thread['path']) ?? `codex:${sessionId}`;
   const session: Session = {
     sessionId,
