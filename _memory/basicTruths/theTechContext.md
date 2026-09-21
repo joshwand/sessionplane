@@ -43,6 +43,7 @@
 **Defect shapes:**
 
 - **Event-loop counts used as async deadlines.** A fixed number of `setImmediate` callbacks can finish before filesystem work settles, especially on CI. Await the operation's completion signal; retain the test timeout as the bound for a genuine hang. Provider-fallback tests use the daemon's quota-switch completion promise so they also wait for replay and queued sends.
+- **Wait deadlines equal to polling intervals.** Built-daemon job status is refreshed once per second, after supervisor status and durable metadata updates. Its lifecycle tests use explicit ten-second condition waits; Vitest's default one-second wait cannot reliably cover a child exit and a subsequent poll.
 - **Mutation across an await.** A helper that both decorates and remembers a record
   can overwrite a newer concurrent publication when called with a pre-await snapshot.
   Re-read the owning map after asynchronous work; ensure the replacement preserves

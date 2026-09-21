@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-21 18:02'
-updated_date: '2026-09-21 21:33'
+updated_date: '2026-09-21 22:57'
 labels: []
 dependencies: []
 type: bug
@@ -25,6 +25,7 @@ The v0.3.0 workflow failed on an outdated settings message assertion. Local rele
 - [x] #3 Regression coverage proves release checks stop failed releases and preserve successful ordering.
 - [x] #4 The ordinary pnpm test command passes in a single run without retry-based acceptance or disabling tests.
 - [x] #5 Fallback RPC tests wait for actual switch completion rather than a machine-dependent event-loop iteration limit.
+- [x] #6 Built lifecycle tests allow multiple production polling intervals and prove delayed child exit is observed through public RPCs.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -47,6 +48,8 @@ The v0.3.0 workflow failed on an outdated settings message assertion. Local rele
 7. Split the combined output-budget capacity/name/serialized-size integration test and set explicit disk-work deadlines for the heavy cases; retain durable writes and all assertions.
 
 8. Apply consistent explicit integration deadlines to bulk durable-write capacity/retention fixtures; preserve ordinary unit-test and production deadlines.
+
+9. Fix lifecycle test waits whose implicit1s deadline matches the production managed-job polling interval; audit neighboring waits and add delayed-exit regression.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -87,6 +90,16 @@ The v0.3.0 workflow failed on an outdated settings message assertion. Local rele
 [01a0c51e-f881-7cb2-9f0a-23b1268e8931] A busy orphan ticking fixture from the interrupted pre-merge run was found (supervisor3841/child3866), confirmed against temporary job.json/supervisor.json fake-thread records, then stopped. Initial broad cleanup was rejected by auto-review; the narrower actions were approved after identity evidence. No user services touched. Added remaining32-create registry sweep30s bound (65d724c). Latest run before cleanup had3timing failures; fresh typecheck/build/full tests now running after cleanup.
 
 [01a0c51e-f881-7cb2-9f0a-23b1268e8931] Final parent verification completed successfully after fixture cleanup and integration: pnpm typecheck, pnpm build, ordinary pnpm test. 2622passed/5existing live skips: protocol49, session-view73, transcript213, webview890, daemon988, extension409. Count increased from output-budget split (+2) and concurrently integrated TASK-87 coverage (+6); no tests removed. Fallback29 passed, including deterministic old-helper failure regression. TechContext documents completion-signal waits and per-case bulk-durability deadlines; systemArchitecture/component designs need no change because these are test-only changes. Failed v0.3.1 tag remains unchanged; no release published.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931; child /root/lifecycle_poll_waits] Auditing built daemon lifecycle polling waits in isolated worktree /private/tmp/vsagent-lifecycle-poll-waits; will add a public-RPC delayed-child-exit regression and retain production deadlines.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931] Verified v0.3.2 sole failure at built-job-lifecycle175. Installed Vitest2.1.9 vi.waitFor defaults1000ms; ManagedJobs initializes poll timer at1000ms and applies state after supervisor request and durable lifecycle write. Existing eventual10s constant unused on failing and neighboring waits. Delegated consistent explicit waits and deterministic child exit delay exceeding1s.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931; child /root/lifecycle_poll_waits] Committed e4bc04e in /private/tmp/vsagent-lifecycle-poll-waits. All 30 public-RPC process/poll/session vi.waitFor calls now share explicit eventual={timeout:10000,interval:100}; production deadlines and assertions unchanged. Delayed-exit public-RPC regression holds child exit 1250ms after release detection: old implicit1s line175 failed 1/5 (running); fixed file passed5/5 in15.17s and test process exited. Architecture/design documentation needs no worktree update: test-only timing boundary; main TechContext rationale was updated by parent.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931] Reviewed and integratede4bc04e. Agent old-wait regression failed exactly175 with1failed/4passed; fixed all30 condition waits use eventual10s/100ms. Parent independently ran built-job-lifecycle5/5passed in15.46s, clean exit. Fullchecks initially blocked by concurrentTASK87 UI/backend contract mismatch; backend47ecf81 has now merged, so rerunning fullchecks against completed integration. TechContext updated; no runtime architecture changes.
+
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931] Final parent sequence passed after concurrent TASK87 integration: pnpm typecheck, pnpm build, ordinary pnpm test. 2628passed/5existing live skips: protocol49,session-view73,transcript213,webview892,daemon991,extension410. Built lifecycle5/5passed including delayed-exit regression; no tests removed, increased counts come from concurrent rename coverage. Reviewed runtime architecture and detached-job design; test-only change does not change their contracts. TechContext records wait-versus-poll constraint. v0.3.2 unchanged; no release published.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -112,10 +125,17 @@ executor: codex
 session: 01a0c51e-f881-7cb2-9f0a-23b1268e8931
 reopened: v0.3.1 GitHub run35655116209 failed two provider-fallback tests via the shared 1000-setImmediate wait helper; all other daemon tests passed.
 ---
+
+created: 2026-09-21 21:48
+---
+executor: codex
+session: 01a0c51e-f881-7cb2-9f0a-23b1268e8931
+reopened: v0.3.2 run35658564115 has sole built-job-lifecycle failure at175; jobs state remains running at implicit1s wait deadline, while production polls every1s.
+---
 <!-- COMMENTS:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a0c51e-f881-7cb2-9f0a-23b1268e8931] Fixed stale settings assertion and added pre-tag release checks. Fixed CI provider-fallback race by awaiting daemon switch completion rather than1000event-loop callbacks; deterministic regression fails old helper and passes new. Bounded daemon workers and gave bulk durable-write integration cases explicit deadlines without reducing assertions. Final parent typecheck/build/full test sequence passed2622tests with5existing live skips. Updated README/TechContext. No release published.
+[01a0c51e-f881-7cb2-9f0a-23b1268e8931] Release commands verify before tagging. Fixed settings assertion, fallback completion waiting, daemon integration scheduling/durable test deadlines, and built lifecycle waits. Latest v0.3.2 failure reproduced at exact assertion with delayed child exit; all30 built lifecycle waits now allow10s across production1s polling. Old wait fails, fixed5-test file passes; final parent typecheck/build/full suite passed2628tests with5existing live skips. README/TechContext reconciled; production lifecycle behavior unchanged. No release published.
 <!-- SECTION:FINAL_SUMMARY:END -->
