@@ -11,6 +11,7 @@ import {
   type Options,
   type PermissionResult,
   type Query,
+  type SDKAssistantMessage,
   type SDKResultMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
@@ -93,9 +94,44 @@ export function structuredErrorOfResult(
   return error;
 }
 
+/** Text from an SDK assistant error, excluding ordinary assistant prose. */
+function errorTextOfAssistant(message: SDKAssistantMessage): string | undefined {
+  if (message.error === undefined) return undefined;
+  const text = message.message.content
+    .flatMap((block) => (block.type === 'text' ? [block.text.trim()] : []))
+    .filter((part) => part.length > 0)
+    .join(' ');
+  return text.length > 0 ? text : undefined;
+}
+
 /** Human-readable detail for a failed result, for the status event's `detail` string. */
-function detailOfResult(result: SDKResultMessage): string | undefined {
-  return result.subtype === 'success' ? undefined : result.errors.join('; ');
+function detailOfResult(
+  result: SDKResultMessage,
+  assistantError?: string,
+  assistantErrorText?: string,
+): string | undefined {
+  const failed = result.subtype !== 'success' || result.is_error;
+  if (!failed) return undefined;
+
+  const reported =
+    result.subtype === 'success'
+      ? result.result.trim()
+      : result.errors.map((error) => error.trim()).filter((error) => error.length > 0).join('; ');
+  const diagnostics: string[] = [];
+  if (result.subtype === 'success' && typeof result.api_error_status === 'number') {
+    diagnostics.push(`HTTP ${result.api_error_status}`);
+  }
+  if (assistantError !== undefined) diagnostics.push(`error ${assistantError}`);
+  if (result.subtype !== 'success') diagnostics.push(result.subtype);
+
+  const fallback = diagnostics.join('; ');
+  if (reported.length > 0) {
+    return fallback.length > 0 ? `${reported} (${fallback})` : reported;
+  }
+  if (assistantErrorText !== undefined) {
+    return fallback.length > 0 ? `${assistantErrorText} (${fallback})` : assistantErrorText;
+  }
+  return fallback.length > 0 ? `Claude SDK error: ${fallback}` : 'Claude SDK reported an error.';
 }
 
 /**
@@ -190,6 +226,8 @@ export class ClaudeSdkRunner implements Runner {
    * leak onto a later, unrelated one.
    */
   private lastAssistantError: string | undefined;
+  /** The error-bearing assistant message's text, never ordinary assistant prose. */
+  private lastAssistantErrorText: string | undefined;
 
   constructor(private readonly events: RunnerEvents) {}
 
@@ -306,7 +344,10 @@ export class ClaudeSdkRunner implements Runner {
             // error code, if any, is not: the result message that ends the
             // turn carries no code of its own, so it is captured here for
             // structuredErrorOfResult to attach to that result's status event.
-            if (message.error !== undefined) this.lastAssistantError = message.error;
+            if (message.error !== undefined) {
+              this.lastAssistantError = message.error;
+              this.lastAssistantErrorText = errorTextOfAssistant(message);
+            }
             break;
           case 'user':
             // Persisted to the transcript; SessionFeed delivers them.
@@ -326,7 +367,11 @@ export class ClaudeSdkRunner implements Runner {
             // Fire-and-forget: a stale meter is better than blocking the loop.
             void this.refreshContextUsage(message);
             if (structuredError !== undefined) {
-              this.setStatus('error', detailOfResult(message), structuredError);
+              this.setStatus(
+                'error',
+                detailOfResult(message, this.lastAssistantError, this.lastAssistantErrorText),
+                structuredError,
+              );
             } else {
               this.setStatus('idle');
             }
@@ -378,6 +423,7 @@ export class ClaudeSdkRunner implements Runner {
    */
   send(text: string, attachments?: readonly UserContentBlock[]): void {
     this.lastAssistantError = undefined;
+    this.lastAssistantErrorText = undefined;
     this.setStatus('running');
     const prose = text.trim() === '' ? [] : [{ type: 'text' as const, text }];
     const content =
