@@ -43,6 +43,14 @@ populate `profileFallbacks` on create/resume.** Parsing fallback settings alone 
 not enable fallback for UI-created sessions. TASK-31 tracks secure resolution and
 client wiring; TASK-31.4/TASK-32 retain real exhausted-key acceptance work.
 
+Claude failure diagnostics use the result's failure flag as well as its subtype:
+an API failure can arrive with subtype `success` and `is_error: true`. Failed-result
+text, or text from an explicitly error-marked assistant message when the result is
+empty, reaches the session error banner and `daemon.log`. Available HTTP status,
+SDK error code and harness failure subtype accompany the message or provide a
+fallback. Ordinary assistant prose is excluded, and cached error text/code reset
+on each send.
+
 TASK-31.5 remains In Progress: model text is absent for the CLI-auth row, and tests
 of the persistence primitives do not prove that the actual creation closure stores
 the picked profile end to end. These are acceptance gaps, not a claim that creation
