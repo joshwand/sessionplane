@@ -122,6 +122,48 @@ export function translateModelId(
   return modelIdFor(to, canonical);
 }
 
+/** The provider-specific id a switch to `to` would run on, and whether that came from `liveModel` rather than a fallback default. */
+export interface LiveModelTranslation {
+  model: string;
+  usedLive: boolean;
+}
+
+/**
+ * The model id a live switch to `to` should land on, given the model
+ * currently running (`liveModel`) and the profile it is currently running
+ * under (`from`, when known).
+ *
+ * With a `from` profile, translate by canonical name first (see
+ * `translateModelId`) — this is the only path that gets a coincidental id
+ * match right: two profiles can each have a catalog entry with the same
+ * `id` string for unrelated models, and only the canonical name tells them
+ * apart. When there is no `from` (a session created unprofiled, or with a
+ * profile that never got a chain entry) or the canonical translation comes
+ * up empty, fall back to matching `liveModel` against `to`'s own catalog
+ * directly: first by id, then by treating the live id itself as a canonical
+ * name (`modelIdFor`). Only once all of that comes up empty does this fall
+ * back to `fallback` — typically `to`'s own primary or subagent designation.
+ * `usedLive` says whether either match happened, so a caller can name it in
+ * a status message or preview.
+ */
+export function translateLiveModel(
+  from: ProviderProfile | undefined,
+  to: ProviderProfile,
+  liveModel: string | undefined,
+  fallback: string,
+): LiveModelTranslation {
+  if (from !== undefined && liveModel !== undefined) {
+    const translated = translateModelId(from, to, liveModel);
+    if (translated !== undefined) return { model: translated, usedLive: true };
+  }
+  if (liveModel !== undefined) {
+    if (entryForId(to, liveModel) !== undefined) return { model: liveModel, usedLive: true };
+    const byCanonical = modelIdFor(to, liveModel);
+    if (byCanonical !== undefined) return { model: byCanonical, usedLive: true };
+  }
+  return { model: fallback, usedLive: false };
+}
+
 /**
  * Everything wrong with a profile, as user-facing sentences. Empty means the
  * profile is usable. Both designations must name models the catalog actually

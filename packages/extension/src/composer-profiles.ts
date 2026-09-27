@@ -5,9 +5,8 @@
 // (Live switch section).
 
 import {
-  canonicalFor,
   entryForId,
-  modelIdFor,
+  translateLiveModel,
   type AgentProvider,
   type ProviderProfile,
 } from "@vsagent/protocol";
@@ -48,29 +47,18 @@ const CLI_AUTH_LABEL = "CLI's own auth";
 /**
  * The provider-specific model id a switch to `target` would run on, given
  * the model currently running (in `currentProfile`'s catalog terms, or bare
- * if the session is unprofiled). Prefers keeping the exact running model
- * when the target catalog already serves that id; otherwise translates by
- * canonical name; otherwise falls back to the target's own primary model.
+ * if the session is unprofiled). Shares `translateLiveModel` with the
+ * daemon's actual switch (`setProfile` in packages/daemon/src/server.ts) so
+ * this preview always names the model the switch will really land on.
  */
 function modelDetailFor(
   target: ProviderProfile,
   currentProfile: ProviderProfile | undefined,
   currentModel: string | undefined,
 ): string {
-  if (currentModel !== undefined) {
-    const direct = entryForId(target, currentModel);
-    if (direct !== undefined) return direct.displayName ?? direct.id;
-    if (currentProfile !== undefined) {
-      const canonical = canonicalFor(currentProfile, currentModel);
-      const translatedId = canonical === undefined ? undefined : modelIdFor(target, canonical);
-      if (translatedId !== undefined) {
-        const entry = entryForId(target, translatedId);
-        return entry?.displayName ?? translatedId;
-      }
-    }
-  }
-  const primaryEntry = entryForId(target, target.primaryModel);
-  return primaryEntry?.displayName ?? target.primaryModel;
+  const { model } = translateLiveModel(currentProfile, target, currentModel, target.primaryModel);
+  const entry = entryForId(target, model);
+  return entry?.displayName ?? model;
 }
 
 /**

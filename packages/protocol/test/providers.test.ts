@@ -5,6 +5,7 @@ import {
   canonicalFor,
   entryForId,
   modelIdFor,
+  translateLiveModel,
   translateModelId,
   validateProfile,
   withCatalogOverrides,
@@ -46,6 +47,44 @@ const beta: ProviderProfile = {
   subagentModel: 'beta-big-1',
 };
 
+/**
+ * A profile with no canonical overlap with alpha, used to force
+ * translateModelId to fail so translateLiveModel's direct-id fallback runs
+ * even when a `from` profile is supplied.
+ */
+const delta: ProviderProfile = {
+  id: 'delta',
+  displayName: 'Delta',
+  baseUrl: 'https://delta.example',
+  harnesses: ['claude'],
+  credentialEnvVar: 'DELTA_API_KEY',
+  catalog: [{ id: 'delta/model', canonical: 'delta-only' }],
+  primaryModel: 'delta/model',
+  subagentModel: 'delta/model',
+};
+
+/**
+ * A profile that coincidentally reuses one of alpha's ids ('alpha/big') for
+ * an unrelated model, alongside its own real entry for alpha's 'big'
+ * canonical under a different id. Exercises the case a reviewer flagged: a
+ * target catalog entry whose id equals the live id but whose canonical
+ * differs from the `from` profile's canonical for that id must not win over
+ * the correct canonical translation.
+ */
+const gamma: ProviderProfile = {
+  id: 'gamma',
+  displayName: 'Gamma',
+  baseUrl: 'https://gamma.example',
+  harnesses: ['claude'],
+  credentialEnvVar: 'GAMMA_API_KEY',
+  catalog: [
+    { id: 'alpha/big', canonical: 'huge', displayName: 'Coincidental Match' },
+    { id: 'gamma/big-model', canonical: 'big', displayName: 'Real Translation' },
+  ],
+  primaryModel: 'gamma/big-model',
+  subagentModel: 'gamma/big-model',
+};
+
 describe('provider profile lookups', () => {
   it('maps a provider-specific id to its canonical name and back', () => {
     expect(canonicalFor(alpha, 'alpha/big')).toBe('big');
@@ -78,6 +117,70 @@ describe('provider profile lookups', () => {
     expect(baseUrlFor(beta, 'claude')).toBe('https://beta.example');
     expect(baseUrlFor(beta, 'codex')).toBe('https://beta.example/openai/v1');
     expect(baseUrlFor(alpha, 'claude')).toBe('https://alpha.example/v1');
+  });
+});
+
+describe('translateLiveModel', () => {
+  it('prefers canonical translation over a coincidental id match in the target catalog', () => {
+    // gamma has an entry whose id equals alpha's live id ('alpha/big') but
+    // whose canonical ('huge') differs from alpha's canonical for that id
+    // ('big'). The correct result is gamma's real 'big' entry, reached by
+    // canonical translation, not the coincidental id match.
+    expect(translateLiveModel(alpha, gamma, 'alpha/big', gamma.primaryModel)).toEqual({
+      model: 'gamma/big-model',
+      usedLive: true,
+    });
+  });
+
+  it('translates by canonical name when a `from` profile is given', () => {
+    expect(translateLiveModel(alpha, beta, 'alpha/big', beta.primaryModel)).toEqual({
+      model: 'beta-big-1',
+      usedLive: true,
+    });
+  });
+
+  it('matches the live id directly against the target catalog when there is no `from`', () => {
+    expect(translateLiveModel(undefined, beta, 'beta-big-1', beta.primaryModel)).toEqual({
+      model: 'beta-big-1',
+      usedLive: true,
+    });
+  });
+
+  it('falls back to a direct id match when canonical translation fails but a `from` is given', () => {
+    // delta shares no canonical name with alpha, so translateModelId(delta,
+    // alpha, ...) fails; the live id happens to match one of alpha's ids
+    // directly, so that match must still win over the fallback default.
+    expect(translateLiveModel(delta, alpha, 'alpha/big', 'alpha/small')).toEqual({
+      model: 'alpha/big',
+      usedLive: true,
+    });
+  });
+
+  it('treats the live id as a canonical name against the target catalog when there is no `from`', () => {
+    // 'big' is not one of beta's catalog ids, but it is one of beta's
+    // canonical names.
+    expect(translateLiveModel(undefined, beta, 'big', beta.primaryModel)).toEqual({
+      model: 'beta-big-1',
+      usedLive: true,
+    });
+  });
+
+  it('falls back to the given default when nothing matches', () => {
+    expect(translateLiveModel(alpha, beta, 'alpha/small', beta.primaryModel)).toEqual({
+      model: beta.primaryModel,
+      usedLive: false,
+    });
+    expect(translateLiveModel(undefined, beta, 'nope', beta.primaryModel)).toEqual({
+      model: beta.primaryModel,
+      usedLive: false,
+    });
+  });
+
+  it('falls back to the given default when there is no live model at all', () => {
+    expect(translateLiveModel(alpha, beta, undefined, beta.primaryModel)).toEqual({
+      model: beta.primaryModel,
+      usedLive: false,
+    });
   });
 });
 
