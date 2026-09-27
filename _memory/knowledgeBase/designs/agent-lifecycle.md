@@ -1,7 +1,7 @@
 # Agent lifecycle
 
-Status: draft. Describes current behavior and open questions; nothing here is
-decided. Recommendations in section 6 are proposals for review, not approved
+Status: draft under review. Questions 6.1-6.4 are decided (see the Decision line in
+each); 6.5-6.8 remain open. Recommendations in section 6 are proposals for review, not approved
 design.
 
 ## 1. Purpose and scope
@@ -206,6 +206,8 @@ shown. It matches the terminal and TASK-94 acceptance, and `sessions.stopTask`
 already exists. Codex keeps its current per-turn interrupt; its child-thread scope is
 disclosed as unknown per [M3 detached work](m3-detached-work.md) section 2.2.
 
+Decision: B (turn only). Declare `perTaskStopAffordance`; add a Stop all tasks action beside per-task stop.
+
 ### 6.2 Do background tasks make a session busy?
 
 The getter's elevation is used for two different purposes: the sidebar and panel
@@ -231,6 +233,8 @@ Recommendation: B, with C as the first increment for TASK-93. Sending while back
 tasks run is safe for Claude: the input queue accepts it and task notifications
 interleave as additional turns.
 
+Decision: B (split turn state from background activity), with C as the first increment for TASK-93.
+
 ### 6.3 What does interrupt and send do when a notification-started turn begins?
 
 After the interrupt, a queued task notification may start a turn before or after the
@@ -253,6 +257,8 @@ Recommendation: A for Claude, relying on the `still_queued` uuids in the interru
 response to confirm the queue state, and keep B for Codex, whose runner stays busy
 until `turn/completed` and never starts turns on notifications.
 
+Decision: A for Claude (send after the interrupt is acknowledged), B for Codex with a descriptive timeout.
+
 ### 6.4 Are notification-started turns distinguished in status and UI?
 
 - A. No distinction (current).
@@ -267,6 +273,8 @@ report accurately, at the cost of relying on transcript entry types
 
 Recommendation: C first, then B once the entry types are confirmed stable across CLI
 versions.
+
+Decision: C first (transcript view), then B once the entry types are confirmed stable.
 
 ### 6.5 How does a panel recover from a stalled subscription?
 
