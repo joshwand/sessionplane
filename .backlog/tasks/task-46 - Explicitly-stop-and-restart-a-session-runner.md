@@ -4,9 +4,13 @@ title: Explicitly stop and restart a session runner
 status: To Do
 assignee: []
 created_date: '2026-08-31 07:04'
-labels: []
+updated_date: '2026-09-27 22:37'
+labels:
+  - lifecycle
 dependencies:
   - TASK-9
+documentation:
+  - _memory/knowledgeBase/designs/agent-lifecycle.md
 ordinal: 66000
 ---
 
@@ -34,3 +38,9 @@ Two design questions to settle with Alex before implementing: how a user-stopped
 - [ ] #8 Both actions are recorded in session history, distinguishable from a quota fallback and from a crash
 - [ ] #9 Any incompatible daemon RPC change receives explicit review
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Part of TASK-96. Decision 6.6: sessions.stop and sessions.restart on the extracted switchProfile path (already on main from TASK-31.7); stopped is a status detail on idle; Codex stop sends turn/interrupt before releasing its lease.
+<!-- SECTION:NOTES:END -->

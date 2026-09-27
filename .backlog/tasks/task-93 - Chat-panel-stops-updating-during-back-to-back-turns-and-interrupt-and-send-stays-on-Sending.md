@@ -7,9 +7,12 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-27 05:23'
-updated_date: '2026-09-27 06:04'
-labels: []
+updated_date: '2026-09-27 22:37'
+labels:
+  - lifecycle
 dependencies: []
+documentation:
+  - _memory/knowledgeBase/designs/agent-lifecycle.md
 type: bug
 ordinal: 195152
 ---
@@ -48,6 +51,8 @@ Observed on 2026-09-26: a Claude session driven by background-agent completion n
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Full workspace suite after the fix: pnpm -r test passes cleanly across all packages (protocol 64, session-view 73, transcript 213, webview 903, daemon 1061 passed plus 5 pre-existing skips, extension 431; 2745 passed total, 0 failed). Architecture note: systemArchitecture.md Composer interruption and queue paragraph still accurately describes the wait (interrupt plus idle); the fix only bounds that wait with a timeout and does not change the described behavior, so no architecture or design update is needed for this change. AC1 (root cause identified for a) is only partially met, evidence and recommendation recorded above; AC1 for b, AC3, and AC4 are met by the fix and regression test. Leaving status In Progress and ACs unchecked for the orchestrator to review and finalize.
 
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Merged the bounded interruptAndSend wait to main; daemon suite 1061 passed. systemArchitecture.md composer interruption paragraph updated with the 20s bound. Still open: (a) panel stall root cause (logs rotated away); and the underlying reason interrupt plus idle never completed during back-to-back turns. Hypothesis, unverified: the CLI starts a new turn from a queued background-agent notification right after the interrupt, so the runner never reports the idle the replacement waits for. The bound turns that into a clear failure after 20s instead of a hang, but interrupt and send still would not deliver in that situation.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Part of TASK-96. Interrupt and send cause identified by code reading (design 5.2): with the turn idle and background tasks running, the status getter reports running, interrupt emits no idle event, so the wait never releases. Decisions: 6.3 (Claude sends once the interrupt is acknowledged), with 6.2 increment C (check raw turn state). The panel stall moves to TASK-96.4 (watchdog); this task keeps interrupt and send delivery.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

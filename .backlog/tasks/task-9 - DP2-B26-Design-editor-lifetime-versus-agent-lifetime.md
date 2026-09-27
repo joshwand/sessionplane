@@ -4,11 +4,14 @@ title: DP2 / B26 Design editor lifetime versus agent lifetime
 status: To Do
 assignee: []
 created_date: '2026-08-24 06:04'
+updated_date: '2026-09-27 22:37'
 labels:
   - next
   - design
   - lifecycle
 dependencies: []
+documentation:
+  - _memory/knowledgeBase/designs/agent-lifecycle.md
 type: feature
 ordinal: 9000
 ---
@@ -26,3 +29,9 @@ Design with Alex which agent processes may outlive the VS Code Extension Develop
 - [ ] #3 The UI communicates ownership and unexpected process death
 - [ ] #4 Any incompatible daemon RPC change receives explicit review
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Part of TASK-96. Decision 6.7 (refuse restart while work is live) is TASK-96.5; runner detachment across daemon restarts is revisited here after design unknowns 7.1 and 7.2 are verified.
+<!-- SECTION:NOTES:END -->
