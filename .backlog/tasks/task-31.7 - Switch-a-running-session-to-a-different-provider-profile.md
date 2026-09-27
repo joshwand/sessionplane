@@ -1,10 +1,11 @@
 ---
 id: TASK-31.7
 title: Switch a running session to a different provider profile
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-08-31 00:02'
-updated_date: '2026-08-31 07:05'
+updated_date: '2026-09-27 02:20'
 labels: []
 dependencies:
   - TASK-31.4
@@ -42,8 +43,28 @@ Design, including the three decisions the manual path faces that the quota path 
 - [ ] #10 No secret is written to the profile fallback store or any log line
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Brief A (protocol + daemon, worktree): extract switchProfile(sessionId, entry, statusDetail) from handleQuotaFailure with existing fallback tests unchanged; add profiles.set RPC beside models.set; manual path installs chain [chosen, ...configured fallbacks minus chosen], translates model by canonical else target primaryModel with statusDetail saying which; unprofiled clears chain and reattaches under UNCONFIGURED; refuse while running or during in-flight quota switch; history record marked user-initiated; no secrets persisted or logged. (AC2-7, AC9, AC10 daemon side)
+2. Brief B (webview only, parallel with A): profile <select> in ComposerPickers beside model/permissions, fed by host message {type:profiles}, posts {type:setProfile}; disabled unless idle with tooltip; detail line shows resulting model; check toolbar at narrow widths. (AC1, AC3 UI)
+3. Brief C (extension, after A merges): push profiles list per session agent plus unprofiled row, handle setProfile by resolving profile/secret/fallbacks and calling profiles.set, update sessionProfiles on success. (AC1, AC8)
+4. Orchestrator: merge, full build + pnpm -r test, adversarial review, reconcile session-profile-selection.md and systemArchitecture.md.
+<!-- SECTION:PLAN:END -->
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 [89d2fc44-9323-4cbc-9aa8-a2bacc1bb991] TASK-46 (explicit stop/restart of a session runner) needs the same extraction this task lists as AC #9: the shared stop-and-reattach path inside handleQuotaFailure. Whichever task is picked up first should do the extraction; the other builds on it. Do not extract it twice.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-27 02:20
+---
+executor: claude
+session: f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05
+starting: delegating TASK-31.7 in three briefs (daemon+protocol, webview picker, extension wiring); cross-agent switching split out to TASK-31.8
+---
+<!-- COMMENTS:END -->
