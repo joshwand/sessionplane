@@ -4373,8 +4373,13 @@ export class DaemonServer {
     const priorLabel = priorProfile?.id ?? 'no profile (CLI auth)';
 
     const state = this.runnerState.get(sessionId);
-    const livePrimaryModel = state?.model;
-    const liveSubagentModel = this.liveSubagentModel.get(sessionId);
+    // Same fallback handleQuotaFailure uses for the designation genuinely in
+    // effect (see its own doc comment): a runner double or a substrate that
+    // never reports a model-changed event leaves `state?.model` unset, and
+    // the active chain entry's own declared default is the next best source
+    // — better than treating a known-active profile as if none were active.
+    const livePrimaryModel = state?.model ?? priorProfile?.primaryModel;
+    const liveSubagentModel = this.liveSubagentModel.get(sessionId) ?? priorProfile?.subagentModel;
 
     if (params.profile === undefined) {
       const statusDetail =
