@@ -43,7 +43,7 @@ import type {
   RpcMethod,
   RpcRequestMap,
 } from '@vsagent/protocol';
-import { entryForId, isPermissionMode, modelIdFor, PERMISSION_MODES, RpcErrorCodes, translateModelId, validateProfile } from '@vsagent/protocol';
+import { isPermissionMode, PERMISSION_MODES, RpcErrorCodes, translateLiveModel, validateProfile } from '@vsagent/protocol';
 
 import type {
   AgentProvider,
@@ -5085,36 +5085,6 @@ function backgroundAgentBusyReason(sessionId: string, external: ExternalSessionS
     `Session ${sessionId} is running as a Claude Code background agent${job}${state}, ` +
     `so the CLI will not resume it here.${blockedOn} ${BACKGROUND_AGENT_REMEDY}`
   );
-}
-
-/**
- * For a manual profiles.set switch: translate `liveModel` from `from`'s
- * catalog into `to`'s by canonical name (see translateModelId). Falls back to
- * matching `liveModel` against `to`'s own catalog directly (by id, then by
- * canonical name) when there is no `from` profile to translate from — a
- * session created unprofiled (CLI auth) or with a profile that never got a
- * chain entry has no `from` to translate through, but its live model can
- * still happen to be one `to` already lists. Only once both of those come up
- * empty does this fall back to `fallback` — `to`'s own primary/subagent
- * designation. `usedLive` says whether either match happened, so the caller
- * can name it in the recorded statusDetail.
- */
-function translateLiveModel(
-  from: ProviderProfile | undefined,
-  to: ProviderProfile,
-  liveModel: string | undefined,
-  fallback: string,
-): { model: string; usedLive: boolean } {
-  if (from !== undefined && liveModel !== undefined) {
-    const translated = translateModelId(from, to, liveModel);
-    if (translated !== undefined) return { model: translated, usedLive: true };
-  }
-  if (liveModel !== undefined) {
-    if (entryForId(to, liveModel) !== undefined) return { model: liveModel, usedLive: true };
-    const byCanonical = modelIdFor(to, liveModel);
-    if (byCanonical !== undefined) return { model: byCanonical, usedLive: true };
-  }
-  return { model: fallback, usedLive: false };
 }
 
 function mapRunnerStatus(status: RunnerStatus): SessionStatus {

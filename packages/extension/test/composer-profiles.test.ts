@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { OPENROUTER_PRESET, ZAI_PRESET } from "@vsagent/protocol";
+import { OPENROUTER_PRESET, translateLiveModel, ZAI_PRESET, type ProviderProfile } from "@vsagent/protocol";
 
 import { buildComposerProfileOptions } from "../src/composer-profiles.js";
 import type { ConfigurationReader } from "../src/preferences.js";
@@ -21,6 +21,43 @@ function secretsWith(stored: Record<string, string>): ProfileSecretStore {
     store: async () => undefined,
     delete: async () => undefined,
   };
+}
+
+// Two custom profiles that coincidentally reuse the same catalog id
+// ('shared-id') for two different models: custom-a's is canonically
+// 'model-a', custom-b's coincidental entry is an unrelated model, and
+// custom-b's *real* equivalent of 'model-a' lives under a different id.
+// A preview that matches on id before checking canonical name would land on
+// custom-b's unrelated model instead of its real translation.
+const customA: ProviderProfile = {
+  id: "custom-a",
+  displayName: "Custom A",
+  baseUrl: "https://a.example",
+  harnesses: ["codex"],
+  credentialEnvVar: "CUSTOM_A_KEY",
+  catalog: [{ id: "shared-id", canonical: "model-a" }],
+  primaryModel: "shared-id",
+  subagentModel: "shared-id",
+};
+
+const customB: ProviderProfile = {
+  id: "custom-b",
+  displayName: "Custom B",
+  baseUrl: "https://b.example",
+  harnesses: ["codex"],
+  credentialEnvVar: "CUSTOM_B_KEY",
+  catalog: [
+    { id: "shared-id", canonical: "unrelated-model", displayName: "Coincidental Match" },
+    { id: "b-real-id", canonical: "model-a", displayName: "Real Translation" },
+  ],
+  primaryModel: "b-real-id",
+  subagentModel: "b-real-id",
+};
+
+function customProfileDefinitions(): Record<string, unknown> {
+  const { id: _customAId, ...customAFields } = customA;
+  const { id: _customBId, ...customBFields } = customB;
+  return { "custom-a": customAFields, "custom-b": customBFields };
 }
 
 describe("buildComposerProfileOptions", () => {
@@ -88,6 +125,28 @@ describe("buildComposerProfileOptions", () => {
     const openrouterOption = result.profiles.find((p) => p.id === "openrouter");
     const primaryEntry = OPENROUTER_PRESET.catalog.find((e) => e.id === OPENROUTER_PRESET.primaryModel);
     expect(openrouterOption?.detail).toBe(primaryEntry?.displayName);
+  });
+
+  it("prefers canonical translation over a coincidental id match in the target catalog", async () => {
+    const result = await buildComposerProfileOptions(
+      { provider: "codex", activeProfileId: "custom-a", model: "shared-id" },
+      {
+        config: config({ providerProfiles: customProfileDefinitions() }),
+        secrets: secretsWith({ "custom-a": "key", "custom-b": "key" }),
+        ambient: {},
+      },
+    );
+
+    // The composer's own preview must land on custom-b's real translation of
+    // 'model-a', not the unrelated model that happens to share 'shared-id'.
+    const customBOption = result.profiles.find((p) => p.id === "custom-b");
+    expect(customBOption?.detail).toBe("Real Translation");
+
+    // And it must match what the daemon's actual switch (setProfile in
+    // packages/daemon/src/server.ts) would land on for the same inputs,
+    // since both now share translateLiveModel.
+    const shared = translateLiveModel(customA, customB, "shared-id", customB.primaryModel);
+    expect(shared).toEqual({ model: "b-real-id", usedLive: true });
   });
 
   it("marks a profile with no resolvable credential as unavailable, without prompting", async () => {
