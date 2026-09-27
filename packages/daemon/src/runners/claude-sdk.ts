@@ -38,6 +38,14 @@ import type {
 
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 
+// Declares to the SDK that this runner renders a per-task stop control --
+// stopTask() below, wrapping Query.stopTask -- so Query.interrupt() spares
+// running background tasks/subagents and only aborts the current turn.
+// Without this declaration the SDK fails closed: an interrupt kills every
+// background task, because a spared runaway task would otherwise be
+// unstoppable short of ending the whole session.
+const PER_TASK_STOP_AFFORDANCE = true;
+
 /**
  * The run's spend so far, in US dollars, as a result message reports it.
  *
@@ -267,6 +275,7 @@ export class ClaudeSdkRunner implements Runner {
       // switch to bypassPermissions. The selected initial mode remains
       // independent below, so normal starts keep their requested mode.
       allowDangerouslySkipPermissions: true,
+      perTaskStopAffordance: PER_TASK_STOP_AFFORDANCE,
       canUseTool: (toolName, input, { signal, agentID, toolUseID }) =>
         this.onCanUseTool(toolName, input, signal, agentID, toolUseID),
       // Load the same setting sources the interactive CLI would, so hooks,
@@ -626,6 +635,20 @@ export class ClaudeSdkRunner implements Runner {
   async stop(): Promise<void> {
     for (const pending of [...this.pendingPermissions.values()]) {
       pending.resolve({ behavior: 'deny', message: 'runner stopped' });
+    }
+    // With PER_TASK_STOP_AFFORDANCE declared, interrupt() below only ends the
+    // current turn and spares background tasks/subagents -- ending the
+    // session is the documented way to kill them, so each running task is
+    // stopped explicitly first.
+    if (this.queryHandle !== undefined) {
+      for (const task of this.taskTracker.list()) {
+        if (task.state !== 'running') continue;
+        try {
+          await this.queryHandle.stopTask(task.taskId);
+        } catch {
+          // Already settled, or the process is already gone.
+        }
+      }
     }
     // Task ids belong to the CLI process this runner drove; once it is gone
     // none of them address anything, so the list goes rather than going stale.

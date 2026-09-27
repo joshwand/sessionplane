@@ -1,10 +1,11 @@
 ---
 id: TASK-94
 title: Interrupt and send cancels the session's background agents
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-27 05:37'
-updated_date: '2026-09-27 22:37'
+updated_date: '2026-09-27 22:57'
 labels:
   - lifecycle
 dependencies: []
@@ -37,4 +38,17 @@ Using Interrupt and send in the composer on a Claude session that had background
 
 <!-- SECTION:NOTES:BEGIN -->
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Part of TASK-96 (agent lifecycle model). Cause confirmed from SDK docs: vsagent does not declare perTaskStopAffordance, so Query.interrupt kills background tasks (design section 4.1, 5.1). Decision 6.1: declare it so interrupt stops only the turn.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] (subagent task-94-implementer) Root cause: ClaudeSdkRunner never declared perTaskStopAffordance in Options, so the SDK's Query.interrupt() failed closed and killed background tasks/subagents on both interrupt() and stop(). Change: declared PER_TASK_STOP_AFFORDANCE=true (packages/daemon/src/runners/claude-sdk.ts, new const above PERMISSION_TIMEOUT_MS, wired into sdkOptions in start()) so interrupt() now only aborts the current turn. Updated stop() to explicitly call queryHandle.stopTask(taskId) for every task the tracker still marks running, before closing input/calling interrupt() -- ending the session must still kill background tasks (the documented fallback), and interrupt() alone no longer does that. Tests: added packages/daemon/test/claude-sdk-lifecycle.test.ts (2 tests) asserting the SDK query() call receives perTaskStopAffordance:true, and that stop() calls stopTask for a tracked running task. Ran full daemon suite: 1063 passed, 5 skipped, 0 failed. Remaining/out of scope: no 'Stop all tasks' UI/RPC added (that is TASK-96.2 per decision 6.1 option B); TASK-93's interruptAndSend waiting logic untouched. Proposed memory edits (not applied, for orchestrator to commit on main): in _memory/knowledgeBase/designs/agent-lifecycle.md section 4.1, the sentence 'vsagent does not set it (claude-sdk.ts:260-275).' is now stale -- vsagent declares it. Section 5.1 TASK-94 should note the fix is implemented: perTaskStopAffordance is now declared, and stop() explicitly stops tracked running tasks rather than relying on interrupt() to do so. Decision 6.1's 'add a Stop all tasks action beside per-task stop' remains open work for TASK-96.2. systemArchitecture.md line 31 (Runner abstraction) could gain a clause noting interrupt() now spares background tasks and stop() stops them explicitly, but no functional description there is currently wrong, so this is optional.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-27 22:45
+---
+executor: claude
+session: f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05 (subagent task-94-implementer)
+starting: implementing perTaskStopAffordance in claude-sdk.ts runner, checking stop(), adding daemon test
+---
+<!-- COMMENTS:END -->
