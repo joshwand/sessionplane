@@ -1,0 +1,366 @@
+# Agent lifecycle
+
+Status: draft. Describes current behavior and open questions; nothing here is
+decided. Recommendations in section 6 are proposals for review, not approved
+design.
+
+## 1. Purpose and scope
+
+vsagent drives several kinds of long-running work whose lifetimes nest and overlap:
+sessions, the turns within them, the runner process that executes turns, in-process
+subagents and background tasks started by a turn, recursive tasks below those,
+detached jobs, and the panel subscriptions that display all of it. Each has its own
+owner and its own way of ending, and today the rules for which user or system action
+may end which entity are implicit in code paths rather than stated anywhere.
+
+This document collects one lifecycle model across those entities for Claude and
+Codex, records the current action-by-entity behavior with code citations, explains
+two incidents (TASK-94 and TASK-93) in terms of that model, and lists the design
+questions that need an answer before TASK-93, TASK-94, TASK-46 and TASK-9 can be
+finished coherently.
+
+Out of scope: detached job internals (see
+[M3 detached work](m3-detached-work.md) sections 5 and 19), daemon ownership and
+single-instance startup (see [daemon lifecycle](daemon-lifecycle.md)), and
+transcript refresh mechanics (see [state refresh](state-refresh.md)).
+
+Citation conventions: paths are under `packages/`; `server.ts` means
+`daemon/src/server.ts`, `claude-sdk.ts` and `codex.ts` mean files under
+`daemon/src/runners/`. SDK citations refer to `@anthropic-ai/claude-agent-sdk`
+0.3.283 `sdk.d.ts`. Cells or statements marked (inferred) were not traced to code
+or docs.
+
+## 2. Entities and current states
+
+| Entity | Owner | Where state lives | How status is observed |
+| --- | --- | --- | --- |
+| Session | Daemon (attached) or external CLI (observed) | Transcript on disk (Claude JSONL; Codex thread via app-server); daemon maps `runners`, `created` | `SessionStatus` running, needs-input, idle, done, error, unknown (`protocol/src/types.ts:14-20`), derived in `decorate()` (`server.ts:1632-1653`) via `mapRunnerStatus` (`server.ts:5133`) or the Observer |
+| Turn | Runner | Claude: SDK stream inside one long-lived `query()`; Codex: app-server `turn/*` on the runner's thread | Claude: `message_start` sets running, `result` sets idle or error (`claude-sdk.ts:337-338, 355-378`). Codex: `turn/started` running, `turn/completed` idle (`codex.ts:529-534, ~568`) |
+| Runner | Daemon, one per attached session | `runners` map plus `runnerEpoch` (`server.ts:484-485, 4010-4012`) | `RunnerStatus` starting, running, needs-input, idle, error, exited. Late callbacks from a superseded runner are dropped by `isLive()` |
+| Runner process | Claude: CLI child spawned inside SDK `query()` (`claude-sdk.ts:304`). Codex: shared `codex app-server` child per pool key (`codex-pool.ts:17-72`) | OS process | Not observed directly; exit surfaces as runner error or exited |
+| In-process subagent or background task (Claude) | CLI process of the runner | CLI memory; sidecar transcripts on disk | SDK `task_started` / `task_notification` system messages into `TaskTracker` (`claude-sdk.ts:380-393`); cold path via sidecars and `coldTasks` (`server.ts:1666-1675`) |
+| Child thread (Codex subagent) | Codex app-server | Codex thread with `parentThreadId` (`generated/codex/v2/Thread.ts:31-35`) | Read-only discovery (`codex-task-discovery.ts:33+`); rendered through `subAgentActivity` (`codex-feed.ts:350`) |
+| Recursive task (any depth) | Provider of the owning runner | Provider plus bounded transcript observation | Recursive task projection, see [M3 detached work](m3-detached-work.md) section 2.1-2.2 |
+| Detached job | Job supervisor (detached process) | `jobs/*/state.json`, `supervisor.json` | Job registry; survives daemon restart (`job-resource-runtime.ts:78-90`) |
+| Panel subscription | Extension chat panel | Daemon subscription set and `SessionFeed` / `CodexFeed` | `sessions.subscribe`; dropped on `onDidDispose` (`extension/src/chat-panel.ts:616, 628`), feeds reaped (`server.ts:2254-2259`) |
+
+Status derivation details that matter below:
+
+- The Claude runner's `status` getter elevates idle to running while the task
+  tracker has running tasks (`claude-sdk.ts:234-242`). It never elevates out of
+  error or exited. The elevation applies only to reads of the getter; status events
+  emitted through `onStatus` carry the raw value set by `setStatus`
+  (`claude-sdk.ts:244-257`).
+- `setStatus` forces needs-input while any permission is pending, and emits nothing
+  when the new value equals the current raw value (`claude-sdk.ts:248-254`).
+- With no runner attached, sidecar-promotable statuses (idle, done, unknown) are
+  promoted to running when cold tasks are running (`server.ts:1666-1675`).
+- There is no status for a user-stopped session, and nothing distinguishes a turn the
+  user started from one the runner started on its own (for example on a background
+  task notification).
+
+## 3. Current action x entity matrix
+
+| Action | Session status | Runner and turn | Subagents and background tasks | Detached jobs | Panel subscription |
+| --- | --- | --- | --- | --- | --- |
+| `sessions.interrupt` | Recomputed via `mapRunnerStatus` (`server.ts:2408-2413`) | Claude: `queryHandle.interrupt()` then `setStatus('idle')` (`claude-sdk.ts:621-624`). Codex: `turn/interrupt {threadId, turnId}`, stays busy until `turn/completed` (`codex.ts:324-346`) | Claude: all background tasks killed, because vsagent does not declare `perTaskStopAffordance` (section 4.1). Codex: cascade to child threads undocumented (inferred none guaranteed) | None | None |
+| `sessions.interruptAndSend` | Replacement staged in `interruptSends`; released when interrupt confirmed and the same runner emits idle (`server.ts:2415-2486`, `4108-4113`, `4273-4296`); 20 s bound (`server.ts:380`); plain send when `runner.status === 'idle'` (`server.ts:2441-2444`) | As interrupt | As interrupt | Runner exit mid-handshake rejects (`server.ts:4082-4088`) | None; job completion delivery re-polled (`server.ts:2460, 4294`) |
+| `sessions.send` while busy | Daemon queues only during a quota or profile switch (`server.ts:2317-2352`); otherwise `runner.send()` | Claude: pushed onto the input `AsyncQueue` drained by the SDK (`claude-sdk.ts:424-438`). Codex: similar (inferred) | None | None | None |
+| Stop or close session | No `sessions.stop` or `sessions.close` RPC. Only worktree removal stops runners (`stopRunnersUnder`, `server.ts:3893-3929`) | Claude `stop()`: deny pending permissions, reset tracker, close input, interrupt, exited (`claude-sdk.ts:626-639`). Codex `stop()`: abort naming, deny approvals, close the pool lease, exited (`codex.ts:426-436`) | Claude: tracker cleared and background tasks killed by the interrupt. Codex: lease close drops ownership only (`codex-pool.ts:114-117`); no `turn/interrupt` is sent, so a running turn and its child threads may continue unowned in the shared app-server (inferred) | Untouched | None |
+| `sessions.stopTask` | No status effect; refused during quota failure (`server.ts:2488-2523`) | Claude: `queryHandle.stopTask(id)` if the tracker has it running (`claude-sdk.ts:614-619`) | Stops exactly the named task; SDK emits `task_notification` stopped (`sdk.d.ts:3206-3210`). Task ids do not survive a runner swap. Codex: no equivalent; `canStop=false` (TASK-17.2.7) | n/a | None |
+| Permission deny or timeout | Turn continues | Deny via `respondPermission` (`claude-sdk.ts:488-503`); timeout auto-denies (`claude-sdk.ts:462-467`) | None | None | `permission.resolved` |
+| Quota fallback, manual profile switch | `runnerEpoch` bumped first; new runner under next profile replays the buffered turn (`server.ts:4320-4370, 4584+, 4705-4746`) | Old runner stopped, new one attached | Tracker state dropped with the old runner; Claude tasks killed by the old runner's stop | None | Regenerated for the new runner |
+| Daemon restart (`vsagent.restartDaemon`) | Clients reconnect (`extension/src/daemon-client.ts:169-199, 272-273`) | `daemon.shutdown` replies first, then a deferred teardown that aborts a non-forced shutdown if live work appeared (`server.ts:2030-2048`). What the shutdown hook does to runners is not traced (inferred: runners stopped) | Unknown (inferred lost with runners) | Designed to survive (`job-resource-runtime.ts:78-90`) | Sockets closed; client respawns |
+| Daemon crash | Next start re-derives from disk via the Observer | Claude CLI child spawned inside `query()` without a detached flag (inferred: dies or is orphaned) | Presumed lost | Survive via `supervisor.json` | Fresh reconnect |
+| Close panel | None | None | None | None | `sessions.unsubscribe`; feed reaped when unreferenced |
+| Reload or quit VS Code | None | None; daemon keeps runners (`extension.ts:1483-1486`) | None | None | Client disposed |
+| External CLI on the same session | Observer reads `~/.claude/sessions/<pid>.json`, marks liveness observed and origin external (`observer.ts:1-27`, `server.ts:1646-1652, 1678-1679`) | No vsagent lock. The CLI's `--resume` guard refuses when a live interactive record claims the id (`observer.ts:29-37`); `sessions.resume` refuses while the external process is busy | n/a | n/a | Status and liveness change only; no takeover notice |
+
+## 4. Provider capabilities
+
+### 4.1 Claude Agent SDK
+
+- `Query.interrupt()` sends a control request with subtype `interrupt` and an
+  optional `cancel_queued`; the response lists still-queued message uuids
+  (`sdk.d.ts:2849-2857, 4548-4565`).
+- `perTaskStopAffordance?: boolean` (`sdk.d.ts:1785-1804`): when declared, an
+  interrupt spares running background agents and workflows and only aborts the
+  current turn. Without it the CLI fails closed and an interrupt kills background
+  tasks, on the reasoning that a spared task would otherwise be unstoppable from a
+  consumer that has no per-task stop. vsagent does not set it (`claude-sdk.ts:260-275`).
+  One-shot `-p` runs kill background tasks at result release regardless.
+- `Query.stopTask(taskId)` stops one task and emits a stopped `task_notification`
+  (`sdk.d.ts:3206-3210`). vsagent wraps it as `sessions.stopTask`.
+- `Query.backgroundTasks(toolUseId?)` moves one or all foreground tasks to the
+  background (the Ctrl+B equivalent); throws when background tasks are disabled
+  (`sdk.d.ts:3211-3225, 3855-3860`). Not used by vsagent.
+- `task_started`, `task_notification` and `background_tasks_changed` arrive as system
+  messages (`sdk.d.ts:3695-3699, 5918-5946`). vsagent feeds them to the task tracker,
+  not to `setStatus`.
+- Notification-started turns: the SDK docs do not say whether a background
+  completion starts a model turn. The TASK-93 session transcript
+  (`f5a5e4f3-...jsonl`) shows it does in practice: 18 `queue-operation` enqueues
+  carrying `<task-notification>` and 13 subagent hand-backs delivered as user
+  entries with `origin.kind = "peer"`, and of 29 such triggers, 28 were followed by
+  assistant entries with no human message in between. Consecutive turns without user
+  input are therefore normal for a session with background agents.
+- Terminal Escape in the interactive CLI interrupts the turn without stopping
+  background agents. Presumably it sends the same interrupt with the per-task
+  affordance declared, since the terminal has per-task stop UI (inferred).
+
+### 4.2 Codex app-server
+
+- One `codex app-server` child per pool key (executable, sorted env, config
+  overrides); sessions with identical keys share it, credential overlays get their
+  own (`codex-pool.ts:17-72`). Runner transports are pool leases (`server.ts:577`).
+  Closing a lease drops that thread's ownership and never kills the shared child;
+  pool shutdown SIGTERMs every child (`codex-app-server.ts:152-159`,
+  `codex-pool.ts:74-79`).
+- Interrupt is per thread and per turn: `turn/interrupt {threadId, turnId}`, deferred
+  until `turn/started` if no turn id is known yet (`codex.ts:324-346, 533`). The
+  runner stays busy until `turn/completed`.
+- Child threads (subagents) carry `parentThreadId` and are surfaced read-only. There
+  is no verified way to send input to, interrupt, or stop a specific child, and
+  nothing documents whether `turn/interrupt` cascades to children (TASK-17.2.7).
+- No notification-started turns: `turn/start` is issued only by user send
+  (`codex.ts:270`) and the naming helper (`codex.ts:658`); notifications for other
+  thread ids are discarded (`codex.ts:513`). Lines 535-731 were grepped, not read in
+  full.
+
+## 5. Incidents explained
+
+### 5.1 TASK-94: interrupt and send cancelled background agents
+
+Confirmed mechanism. `ClaudeSdkRunner.interrupt()` calls `queryHandle.interrupt()`
+(`claude-sdk.ts:621-623`), and because vsagent never declares
+`perTaskStopAffordance`, the CLI treats every interrupt as "stop everything" and
+kills running background agents (`sdk.d.ts:1785-1804`). The parent then received
+"was stopped by the user and won't be resumed". The same applies to plain
+`sessions.interrupt`, to `stop()` (`claude-sdk.ts:636`), and therefore to quota
+fallback and profile switches. The terminal's Escape does not do this, consistent
+with the terminal declaring the affordance (inferred).
+
+Fixing it by declaring the affordance is a contract change: once declared, the CLI
+assumes the consumer can stop tasks individually, so vsagent must offer a reachable
+per-task stop and a way to stop everything (question 6.1).
+
+### 5.2 TASK-93: interrupt and send stayed on Sending
+
+Two separate symptoms.
+
+(b) Interrupt and send never delivering. Confirmed in code, not yet reproduced
+against a real session:
+
+1. When the foreground turn has ended but background tasks still run, the runner's
+   raw status is idle while the `status` getter reports running
+   (`claude-sdk.ts:239`).
+2. `sessions.interruptAndSend` reads the getter (`server.ts:2441`), sees running, and
+   takes the interrupt path instead of a plain send.
+3. `interrupt()` calls `setStatus('idle')`, which is a no-op because the raw value is
+   already idle (`claude-sdk.ts:253`), so no idle event fires.
+4. `pending.yielded` is only set by an emitted idle event (`server.ts:4108-4113`),
+   so the replacement waits. Before 36c1e95 it waited indefinitely and the extension
+   RPC timed out at 30 s; now the daemon rejects at 20 s.
+5. Meanwhile the interrupt killed the background agents (5.1).
+
+If a later turn started (for example from a notification about the killed agents)
+and ended, its idle event would release the staged replacement, which matches the
+report that the queued message was eventually delivered (inferred). The earlier
+hypothesis, that a notification-started turn begins right after the interrupt and
+so idle never arrives, does not hold as stated: when the foreground turn is actually
+running, `interrupt()` emits idle immediately after the interrupt resolves, and a
+following notification turn would only delay the send, not block the release.
+
+The 20 s bound turns the hang into a visible failure, but interrupt and send still
+cannot deliver in the idle-with-background-tasks state. The fix depends on questions
+6.1 and 6.2.
+
+(a) Panel stopped showing new items. Unexplained. Daemon logs for the incident window
+had rotated away; review of `SessionFeed.drain` and `watchPath` found no permanent
+stall mechanism (TASK-93 notes). Reopening the panel created a fresh feed and
+recovered. Question 6.5 covers recovery independent of the root cause.
+
+## 6. Open design questions
+
+Ordered by how directly the answer unblocks TASK-94 and TASK-93.
+
+### 6.1 What does interrupt mean for Claude sessions?
+
+- A. Keep kill-all. Interrupt stops the turn and every background task. Simple and
+  already the behavior, but diverges from the terminal and loses delegated work the
+  user did not ask to stop (TASK-94).
+- B. Turn-only interrupt. Declare `perTaskStopAffordance`; interrupt stops the turn
+  and spares background tasks. Requires per-task Stop on task rows (already backed by
+  `sessions.stopTask`) and an explicit "Stop all tasks" or "Stop turn and tasks"
+  action, because the CLI then relies on the consumer for stopping runaway tasks.
+- C. Both, chosen per action: interrupt is turn-only, and a secondary action
+  (modifier, menu item, or second press while idle-with-tasks) stops tasks as well.
+
+Trade-offs: B and C need the task Stop affordance to be discoverable in the panel and
+dock, and every internal caller of `interrupt()` must be classified: `stop()`, quota
+fallback and profile switch intend to end the process and should keep kill-all
+semantics, which the runner's `stop()` provides by ending the process anyway.
+
+Recommendation: B, with a single "Stop all tasks" action added where the task list is
+shown. It matches the terminal and TASK-94 acceptance, and `sessions.stopTask`
+already exists. Codex keeps its current per-turn interrupt; its child-thread scope is
+disclosed as unknown per [M3 detached work](m3-detached-work.md) section 2.2.
+
+### 6.2 Do background tasks make a session busy?
+
+The getter's elevation is used for two different purposes: the sidebar and panel
+status (so a session with working subagents does not look finished) and control
+decisions (send, queue, interrupt and send).
+
+- A. Busy for everything (current). Sidebar is accurate, but interrupt and send takes
+  the interrupt path when there is no turn to interrupt, and the composer queues
+  messages that the CLI could accept.
+- B. Separate the two: expose turn state (foreground turn running or not) and
+  background activity (count of running tasks) as distinct fields. Controls key off
+  turn state; the sidebar shows running when either is active, with a distinguishable
+  "background work" presentation.
+- C. Keep one status but make interrupt and send check the raw status and send
+  directly when the turn is idle.
+
+Trade-offs: C is the smallest change and fixes 5.2(b) alone, but leaves the ambiguity
+in every other consumer (webview queueing, job completion delivery, orphan retirement
+which preserves running sessions). B changes `SessionStatus` or adds a field, which is
+a protocol change needing review.
+
+Recommendation: B, with C as the first increment for TASK-93. Sending while background
+tasks run is safe for Claude: the input queue accepts it and task notifications
+interleave as additional turns.
+
+### 6.3 What does interrupt and send do when a notification-started turn begins?
+
+After the interrupt, a queued task notification may start a turn before or after the
+replacement is sent.
+
+- A. Send immediately after the interrupt is acknowledged, without waiting for idle,
+  and let the SDK input queue order the replacement relative to notifications.
+- B. Wait for idle (current), bounded, and on timeout report what the session is
+  doing (for example "a background task result started a new turn") rather than a
+  bare timeout.
+- C. Interrupt again whenever a notification-started turn begins before the
+  replacement is delivered.
+
+Trade-offs: A delivers promptly but the replacement may be processed after a
+notification turn, which is ordinary queue behavior. C can loop while tasks keep
+completing and would discard their results from the user's view. B keeps today's
+guarantee that the replacement starts a fresh turn but still fails in busy sessions.
+
+Recommendation: A for Claude, relying on the `still_queued` uuids in the interrupt
+response to confirm the queue state, and keep B for Codex, whose runner stays busy
+until `turn/completed` and never starts turns on notifications.
+
+### 6.4 Are notification-started turns distinguished in status and UI?
+
+- A. No distinction (current).
+- B. Mark turns by origin (user, task notification, subagent hand-back, job
+  completion delivery) in the feed and status, from the transcript's queue and origin
+  entries.
+- C. Distinguish only in the transcript view, not in status.
+
+Trade-offs: B lets the composer explain why the session is busy and lets question 6.3
+report accurately, at the cost of relying on transcript entry types
+(`queue-operation`, `origin.kind`) that are CLI-internal and may change.
+
+Recommendation: C first, then B once the entry types are confirmed stable across CLI
+versions.
+
+### 6.5 How does a panel recover from a stalled subscription?
+
+- A. Manual only: closing and reopening the panel (current).
+- B. Liveness check: the panel compares its last item with the daemon feed cursor or
+  transcript size on an interval or on focus, and resubscribes on mismatch.
+- C. Daemon-side watchdog on `SessionFeed`: if the transcript grows while the feed
+  emits nothing for a bounded period, reset the reader and republish a snapshot.
+
+Trade-offs: B is client-only and also covers client-side stalls; C covers every
+subscriber but hides the failure unless logged. Neither explains 5.2(a).
+
+Recommendation: C with a logged event, plus longer daemon-log retention, so the next
+occurrence both recovers and leaves evidence. B only if C does not cover the next
+incident.
+
+### 6.6 Explicit session stop, close and restart (TASK-46)
+
+- A. `sessions.stop` and `sessions.restart` built on the stop-and-reattach sequence
+  extracted from quota fallback; stopped renders as a new status or a status detail.
+- B. Restart only; stop is expressed as "close" that detaches the runner and leaves
+  the session idle or done.
+- C. Stop, restart and close as three verbs, where close also releases the panel and
+  feeds.
+
+Open points for any option: how stopped differs from done in `SessionStatus`; whether
+stop during a turn interrupts or refuses (TASK-46 AC 6); and for Codex, whether stop
+must send `turn/interrupt` before releasing the lease, since lease close alone may
+leave the turn running in the shared app-server (section 3, inferred).
+
+Recommendation: A, with stopped as a status detail on idle rather than a new status
+value, and Codex stop interrupting its turn before releasing the lease.
+
+### 6.7 What does daemon restart do to live runners and background tasks (TASK-9)?
+
+- A. Refuse a non-forced restart while runners or background tasks are live
+  (current for runners through `hasLiveWork`; unclear for background tasks), and
+  state what a forced restart will end.
+- B. Graceful drain: stop accepting new turns, wait for turns and background tasks
+  up to a bound, then restart.
+- C. Detach runners so they outlive the daemon and are adopted after restart.
+
+Trade-offs: C matches the TASK-9 goal of work outliving its host but the SDK's CLI
+child is not spawned detached and there is no adoption protocol for an SDK `query()`
+stream. A and B are achievable now.
+
+Recommendation: A now, counting running background tasks as live work and listing
+affected sessions and tasks in the confirmation; after restart, mark sessions whose
+runner died mid-work with a visible status detail. Revisit C under TASK-9 once
+unknowns 7.1 and 7.2 are resolved.
+
+### 6.8 Ownership when an external CLI drives the same session
+
+- A. Observe only (current): external sessions are read-only while busy, with no
+  takeover notice.
+- B. Notify the panel when ownership changes (vsagent runner to external or back),
+  and disable the composer with a reason.
+- C. Offer explicit takeover that stops the external driver.
+
+Trade-offs: C needs to signal another process and risks losing its in-flight work;
+B is presentation only.
+
+Recommendation: B.
+
+## 7. Unknowns to verify before implementation
+
+1. What the `daemon.shutdown` hook does to runners and their CLI children
+   (`server.ts:2034-2048` and the registered `onShutdownRequested`).
+2. Whether the Claude CLI child survives or is orphaned when the daemon crashes, and
+   whether its background tasks keep running.
+3. Whether Terminal Escape declares `perTaskStopAffordance`, and whether declaring it
+   in vsagent changes any other CLI behavior.
+4. Whether `interrupt()` on a query with no active turn resolves promptly and what it
+   returns in `still_queued`.
+5. Whether task notifications arriving mid-turn are attached to the running turn
+   (the transcript shows `queue-operation` remove plus `queued_command` attachments)
+   or always start a new turn.
+6. Whether Codex `turn/interrupt` cascades to child threads, and what happens to a
+   running Codex turn after its lease is closed.
+7. Whether the stuck-Sending path in 5.2(b) reproduces with a real SDK session with
+   the foreground idle and one background agent running.
+
+## 8. Related tasks and designs
+
+- TASK-94: interrupt and send cancels background agents.
+- TASK-93: panel stall and interrupt and send timeout.
+- TASK-46: explicit stop and restart of a session runner.
+- TASK-9: editor lifetime versus agent lifetime.
+- TASK-17.2.7: nested cancellation scope decision.
+- [M3 detached work](m3-detached-work.md): section 2.2 (lifecycle, ownership and
+  controls), section 5 (ownership and restart survival), section 19 (component
+  ownership).
+- [Daemon lifecycle](daemon-lifecycle.md): single-daemon ownership and restart.
+- [State refresh](state-refresh.md): transcript and sidecar refresh.
+- [Detached job completion delivery](detached-job-completion-delivery.md).
+- [System architecture](../../basicTruths/systemArchitecture.md): composer
+  interruption and queue, runner abstraction, Claude observer.
