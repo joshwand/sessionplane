@@ -201,6 +201,11 @@ export interface DaemonServerOptions {
   detachedJobsEnabled?: boolean;
   /** Test seam for the ten-Hz job-event coalescing timer. */
   scheduleJobEventFlush?: (fn: () => void) => ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Overrides INTERRUPT_SEND_TIMEOUT_MS; tests use a short interval to
+   * exercise the timeout path without waiting on the real duration.
+   */
+  interruptSendTimeoutMs?: number;
   /** Test seam for the per-job supervisor entry point. */
   supervisorScript?: string;
   /** Explicit administrator/test roots for adopted-process log tailing. */
@@ -360,6 +365,20 @@ interface SessionCost {
  */
 const COST_DECIMALS = 6;
 
+/**
+ * Upper bound on how long sessions.interruptAndSend waits for its runner to
+ * confirm interruption and yield idle. Deliberately shorter than the
+ * extension RPC client's own timeout (30s, see daemon-client.ts's
+ * RPC_TIMEOUT_MS) so a stuck wait surfaces as this handler's own clear
+ * rejection — naming what it was waiting on — instead of the client giving
+ * up first and leaving this promise, and the staged replacement it guards,
+ * parked in the daemon with no one left listening. Back-to-back turns (a
+ * runner fed a new send before the previous one's interrupt+idle handshake
+ * completes) are exactly the case that can stall this wait indefinitely: see
+ * TASK-93.
+ */
+const INTERRUPT_SEND_TIMEOUT_MS = 20_000;
+
 export class DaemonServer {
   readonly sessions: SessionService;
   private readonly feeds = new Map<string, ChatFeed>();
@@ -374,7 +393,9 @@ export class DaemonServer {
     yielded: boolean;
     resolve: (result: RpcRequestMap['sessions.send']['result']) => void;
     reject: (error: Error) => void;
+    timeoutTimer: ReturnType<typeof setTimeout>;
   }>();
+  private readonly interruptSendTimeoutMs: number;
   /** Runner-reported model/mode/context per attached session; cleared on runner exit. */
   private readonly runnerState = new Map<string, RunnerState>();
   /**
@@ -689,6 +710,7 @@ export class DaemonServer {
     this.taskTreeEnabled = options.taskTreeEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
     this.detachedJobsEnabled = options.detachedJobsEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
     this.scheduleJobEventFlush = options.scheduleJobEventFlush ?? ((fn) => setTimeout(fn, 100));
+    this.interruptSendTimeoutMs = options.interruptSendTimeoutMs ?? INTERRUPT_SEND_TIMEOUT_MS;
     this.supervisorScript = options.supervisorScript ?? defaultSupervisorScript();
     this.adoptedJobLogRoots = options.adoptedJobLogRoots ?? [];
     this.adoptedJobIdentity = options.adoptedJobIdentity;
@@ -2422,6 +2444,22 @@ export class DaemonServer {
           return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
         }
         return await new Promise<RpcRequestMap['sessions.interruptAndSend']['result']>((resolve, reject) => {
+          // Bounds the whole handshake below (interrupt acknowledgement plus
+          // the runner's own idle event), not just one half of it: either
+          // side can be what a runner fed back-to-back turns never delivers.
+          // On firing, the pending entry is removed so a later, unrelated
+          // idle event cannot still find it and deliver the stale
+          // replacement as a surprise duplicate (see INTERRUPT_SEND_TIMEOUT_MS).
+          const timeoutTimer = setTimeout(() => {
+            const pending = this.interruptSends.get(p.sessionId);
+            if (pending?.runner !== runner) return;
+            this.interruptSends.delete(p.sessionId);
+            reject(new Error(
+              `interrupt-and-send timed out after ${this.interruptSendTimeoutMs}ms waiting for session ${p.sessionId} to interrupt and yield idle`,
+            ));
+            this.jobCompletionDelivery?.request();
+          }, this.interruptSendTimeoutMs);
+          timeoutTimer.unref?.();
           this.interruptSends.set(p.sessionId, {
             runner,
             text: p.text,
@@ -2430,6 +2468,7 @@ export class DaemonServer {
             yielded: false,
             resolve,
             reject,
+            timeoutTimer,
           });
           void runner.interrupt().then(() => {
             const pending = this.interruptSends.get(p.sessionId);
@@ -2439,6 +2478,7 @@ export class DaemonServer {
           }).catch((error: unknown) => {
             const pending = this.interruptSends.get(p.sessionId);
             if (pending?.runner !== runner) return;
+            clearTimeout(pending.timeoutTimer);
             this.interruptSends.delete(p.sessionId);
             reject(error instanceof Error ? error : new Error(String(error)));
             this.jobCompletionDelivery?.request();
@@ -4042,6 +4082,7 @@ export class DaemonServer {
         if (status === 'exited' || status === 'error') {
           const pending = this.interruptSends.get(activeSessionId);
           if (pending?.runner === runner) {
+            clearTimeout(pending.timeoutTimer);
             this.interruptSends.delete(activeSessionId);
             pending.reject(new Error('The interrupted session stopped before the replacement message could be sent.'));
           }
@@ -4233,6 +4274,7 @@ export class DaemonServer {
     const pending = this.interruptSends.get(sessionId);
     if (pending === undefined || pending.runner !== runner || this.runners.get(sessionId) !== runner ||
         !pending.interruptConfirmed || !pending.yielded) return;
+    clearTimeout(pending.timeoutTimer);
     this.interruptSends.delete(sessionId);
     try {
       if (this.profileChains.has(sessionId)) {
@@ -4256,6 +4298,7 @@ export class DaemonServer {
   private rejectInterruptSend(sessionId: string, message: string): void {
     const pending = this.interruptSends.get(sessionId);
     if (pending === undefined) return;
+    clearTimeout(pending.timeoutTimer);
     this.interruptSends.delete(sessionId);
     pending.reject(new Error(message));
     this.jobCompletionDelivery?.request();

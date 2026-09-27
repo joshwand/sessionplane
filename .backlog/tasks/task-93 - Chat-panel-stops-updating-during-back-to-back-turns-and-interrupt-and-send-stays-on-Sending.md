@@ -3,10 +3,11 @@ id: TASK-93
 title: >-
   Chat panel stops updating during back-to-back turns and interrupt-and-send
   stays on Sending
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-27 05:23'
-updated_date: '2026-09-27 05:34'
+updated_date: '2026-09-27 06:01'
 labels: []
 dependencies: []
 type: bug
@@ -37,4 +38,23 @@ Observed on 2026-09-26: a Claude session driven by background-agent completion n
 
 <!-- SECTION:NOTES:BEGIN -->
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] New evidence from the user: in another VS Code window the stuck Interrupt and send eventually surfaced "Could not send the message: rpc timeout: sessions.interruptAndSend". The extension RPC client timed out waiting for the daemon response, so the daemon did not resolve the call within the client timeout. Check whether the wait for interruption plus idle can outlast the client timeout during back-to-back turns, and whether a timed-out replacement stays staged in the daemon and is later sent as a duplicate. The first investigation agent was stopped by the user before reporting; no findings recorded from it.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Root cause (b) fixed: sessions.interruptAndSend in packages/daemon/src/server.ts (around line 2415) waited on runner.interrupt() resolving AND the runner reaching idle status (releaseInterruptSend, around line 4271) with no timeout of its own. The extension client (packages/extension/src/daemon-client.ts, RPC_TIMEOUT_MS=30000) times out after 30 seconds regardless. During back-to-back turns this handshake can hang indefinitely. Reproduced in packages/daemon/test/interrupt-send-timeout.test.ts with a runner whose interrupt() never resolves: pre-fix the RPC hung with no daemon-side bound. The daemon interruptSends map entry stayed live so a later idle event would still call runner.send() and deliver the staged replacement as an unrequested duplicate, matching the transcript timeline where the queued status message appears to have been delivered after a client-side timeout. Fix: added INTERRUPT_SEND_TIMEOUT_MS=20000 (under the client 30s) in server.ts. On firing it rejects with a named error and deletes the pending entry so no later idle event can deliver it. Committed as 36c1e95.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Root cause (a) not conclusively found: daemon.log only retains the current file plus one rotated file, about 1 minute apart, so the actual incident window (transcript activity 2026-09-27 02:21 to 04:08 UTC) has no daemon-log coverage; it was already overwritten by the time of investigation. Code review of packages/daemon/src/feed.ts (SessionFeed.drain and drainOnce) and packages/transcript/src/watch.ts (watchPath) found no obvious permanent-stall mechanism: fs.watch failures are caught, and a 5 second poll backstops mtime and size changes independent of fs.watch; JsonlTailReader detects inode rotation and truncation and resets. Closing and reopening the panel recovering it is consistent with a fresh feed or reader discarding whatever bad state the live one was in, but the exact state could not be pinned down without log coverage of the stall window. Recommend longer daemon-log retention or session-scoped debug logging around SessionFeed drain and watch lifecycle so a future occurrence is diagnosable.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] TASK-94 evidence, not fixed here, out of scope for TASK-93: ClaudeSdkRunner.interrupt() in packages/daemon/src/runners/claude-sdk.ts around lines 621 to 623 calls queryHandle.interrupt(), which aborts the SDK current turn wholesale. There is no path that interrupts only the foreground stream while leaving an in-flight Task-tool background subagent running; the whole turn, including delegated tool calls, goes down together. This looks like the mechanism TASK-94 describes. Tests: packages/daemon test/interrupt-send-timeout.test.ts (new, 1 test) plus test/runner-rpc.test.ts (26) and test/codex-rpc.test.ts (4) all pass. tsc -b is clean for @vsagent/daemon.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Full workspace suite after the fix: pnpm -r test passes cleanly across all packages (protocol 64, session-view 73, transcript 213, webview 903, daemon 1061 passed plus 5 pre-existing skips, extension 431; 2745 passed total, 0 failed). Architecture note: systemArchitecture.md Composer interruption and queue paragraph still accurately describes the wait (interrupt plus idle); the fix only bounds that wait with a timeout and does not change the described behavior, so no architecture or design update is needed for this change. AC1 (root cause identified for a) is only partially met, evidence and recommendation recorded above; AC1 for b, AC3, and AC4 are met by the fix and regression test. Leaving status In Progress and ACs unchecked for the orchestrator to review and finalize.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-27 05:38
+---
+executor: claude
+session: f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05
+starting: diagnosing stalled panel and interrupt-and-send timeout
+---
+<!-- COMMENTS:END -->
