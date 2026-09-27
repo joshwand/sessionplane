@@ -185,6 +185,12 @@ export interface ProfileSwitchRecord {
   statusDetail: string;
   /** ISO timestamp of the switch. */
   at: string;
+  /**
+   * Present and set to 'manual' only for a switch a user requested through
+   * `profiles.set`. Absent for an automatic quota fallback, matching every
+   * record written before this field existed.
+   */
+  kind?: 'manual';
 }
 
 /**
