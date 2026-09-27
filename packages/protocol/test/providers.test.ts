@@ -4,8 +4,10 @@ import {
   baseUrlFor,
   canonicalFor,
   entryForId,
+  isHttpUrl,
   modelIdFor,
   translateModelId,
+  validateModelDiscovery,
   validateProfile,
   withCatalogOverrides,
   type ProviderProfile,
@@ -124,6 +126,69 @@ describe('validateProfile', () => {
     });
     expect(problems.join('\n')).toContain("lists model id 'alpha/big' more than once");
     expect(problems.join('\n')).toContain("canonical name 'small'");
+  });
+
+  it('accepts a profile with no modelDiscovery', () => {
+    expect(validateProfile(alpha)).toEqual([]);
+  });
+
+  it('accepts a profile that opts into modelDiscovery with no url', () => {
+    expect(
+      validateProfile({ ...alpha, modelDiscovery: { kind: 'openai-compatible' } }),
+    ).toEqual([]);
+  });
+
+  it('accepts a profile whose modelDiscovery url is http or https', () => {
+    expect(
+      validateProfile({
+        ...alpha,
+        modelDiscovery: { kind: 'openai-compatible', url: 'http://localhost:1234/v1/models' },
+      }),
+    ).toEqual([]);
+    expect(
+      validateProfile({
+        ...alpha,
+        modelDiscovery: { kind: 'openai-compatible', url: 'https://gateway.example/v1/models' },
+      }),
+    ).toEqual([]);
+  });
+
+  it('rejects a profile whose modelDiscovery url does not parse as http(s)', () => {
+    const problems = validateProfile({
+      ...alpha,
+      modelDiscovery: { kind: 'openai-compatible', url: 'not-a-url' },
+    });
+    expect(problems).toEqual(["Profile 'alpha' has an invalid modelDiscovery url."]);
+  });
+
+  it('rejects an unknown modelDiscovery kind', () => {
+    const problems = validateProfile({
+      ...alpha,
+      // @ts-expect-error deliberately invalid kind for the runtime check
+      modelDiscovery: { kind: 'ollama-native' },
+    });
+    expect(problems).toEqual([
+      "Profile 'alpha' has an unknown modelDiscovery kind 'ollama-native'.",
+    ]);
+  });
+});
+
+describe('validateModelDiscovery', () => {
+  it('returns no problems when absent', () => {
+    expect(validateModelDiscovery(undefined, 'alpha')).toEqual([]);
+  });
+});
+
+describe('isHttpUrl', () => {
+  it('accepts http and https URLs', () => {
+    expect(isHttpUrl('http://localhost:1234/v1/models')).toBe(true);
+    expect(isHttpUrl('https://gateway.example/v1/models')).toBe(true);
+  });
+
+  it('rejects non-http(s) schemes and malformed strings', () => {
+    expect(isHttpUrl('ftp://example.com')).toBe(false);
+    expect(isHttpUrl('not-a-url')).toBe(false);
+    expect(isHttpUrl('')).toBe(false);
   });
 });
 

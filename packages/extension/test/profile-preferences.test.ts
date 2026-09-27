@@ -191,6 +191,99 @@ describe("resolveProfilePreferences", () => {
     expect(result.primaryProfile).toBeUndefined();
     expect(result.warnings.join("\n")).toContain("does not serve codex");
   });
+
+  it("accepts a preset override that opts into modelDiscovery", () => {
+    const result = resolve({
+      "claude.primaryProfile": "openrouter",
+      providerProfiles: {
+        openrouter: { modelDiscovery: { kind: "openai-compatible" } },
+      },
+    });
+    expect(result.primaryProfile?.modelDiscovery).toEqual({ kind: "openai-compatible" });
+  });
+
+  it("accepts a preset override that opts into modelDiscovery with an explicit url", () => {
+    const result = resolve({
+      "claude.primaryProfile": "openrouter",
+      providerProfiles: {
+        openrouter: {
+          modelDiscovery: { kind: "openai-compatible", url: "http://localhost:1234/v1/models" },
+        },
+      },
+    });
+    expect(result.primaryProfile?.modelDiscovery).toEqual({
+      kind: "openai-compatible",
+      url: "http://localhost:1234/v1/models",
+    });
+  });
+
+  it("rejects a preset override with an unknown modelDiscovery kind", () => {
+    const result = resolve({
+      "claude.primaryProfile": "openrouter",
+      providerProfiles: { openrouter: { modelDiscovery: { kind: "ollama-native" } } },
+    });
+    expect(result.primaryProfile?.modelDiscovery).toBeUndefined();
+    expect(result.warnings.join("\n")).toContain("invalid shape");
+  });
+
+  it("rejects a preset override with a non-http modelDiscovery url", () => {
+    const result = resolve({
+      "claude.primaryProfile": "openrouter",
+      providerProfiles: {
+        openrouter: { modelDiscovery: { kind: "openai-compatible", url: "not-a-url" } },
+      },
+    });
+    expect(result.primaryProfile?.modelDiscovery).toBeUndefined();
+    expect(result.warnings.join("\n")).toContain("invalid shape");
+  });
+
+  it("accepts a custom profile that opts into modelDiscovery", () => {
+    const result = resolve(
+      {
+        "codex.primaryProfile": "gateway",
+        providerProfiles: {
+          gateway: {
+            displayName: "Gateway",
+            baseUrl: "https://gateway.example/v1",
+            harnesses: ["codex"],
+            credentialEnvVar: "GATEWAY_KEY",
+            catalog: [{ id: "vendor/model", canonical: "model" }],
+            primaryModel: "vendor/model",
+            subagentModel: "vendor/model",
+            modelDiscovery: { kind: "openai-compatible" },
+          },
+        },
+      },
+      "codex",
+    );
+    expect(result.primaryProfile?.modelDiscovery).toEqual({ kind: "openai-compatible" });
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("rejects a custom profile with a malformed modelDiscovery shape", () => {
+    const result = resolve(
+      {
+        "codex.primaryProfile": "gateway",
+        providerProfiles: {
+          gateway: {
+            displayName: "Gateway",
+            baseUrl: "https://gateway.example/v1",
+            harnesses: ["codex"],
+            credentialEnvVar: "GATEWAY_KEY",
+            catalog: [{ id: "vendor/model", canonical: "model" }],
+            primaryModel: "vendor/model",
+            subagentModel: "vendor/model",
+            modelDiscovery: "openai-compatible",
+          },
+        },
+      },
+      "codex",
+    );
+    expect(result.primaryProfile).toBeUndefined();
+    expect(result.warnings.join("\n")).toContain(
+      "'gateway' was ignored: its definition is incomplete or invalid",
+    );
+  });
 });
 
 describe("resolveProfileDefinitions", () => {

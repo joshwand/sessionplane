@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-27 02:56'
-updated_date: '2026-09-27 03:44'
+updated_date: '2026-09-27 03:48'
 labels: []
 dependencies: []
 parent_task_id: TASK-90
@@ -40,6 +40,12 @@ Add a discovery adapter for OpenAI-compatible model-list endpoints at a user-con
 4. Tests with fake fetch: LiteLLM-style, LM Studio / llama.cpp / vLLM-style responses, auth header present/absent, malformed body falls back, url override.
 5. Service wiring into server/extension out of scope; separate task.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[9e10f589-1fe2-4b68-a14b-5dd9f53cf884 worktree agent] Checkpoint 1 (commit d055539): added ProviderProfile.modelDiscovery kind openai-compatible plus validateModelDiscovery and isHttpUrl in packages/protocol/src/providers.ts, and packages/daemon/src/discovery/openai-compatible.ts (buildOpenAiCompatibleModelsUrl and openAiCompatibleDiscoveryAdapter). 22 new daemon tests pass in test/discovery/openai-compatible.test.ts, existing model-discovery.test.ts (16 tests) still pass. Next: extension profile-preferences.ts parsing.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

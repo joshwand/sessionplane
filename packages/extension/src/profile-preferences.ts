@@ -3,11 +3,13 @@
 
 import {
   PROVIDER_PRESETS,
+  isHttpUrl,
   modelIdFor,
   validateProfile,
   withCatalogOverrides,
   type AgentProvider,
   type ModelCatalogEntry,
+  type ModelDiscoveryConfig,
   type ProviderProfile,
 } from "@vsagent/protocol";
 
@@ -103,6 +105,15 @@ function harnessUrls(
   return result;
 }
 
+function modelDiscoveryConfig(value: unknown): ModelDiscoveryConfig | undefined {
+  if (!isRecord(value)) return undefined;
+  if (value.kind !== "openai-compatible") return undefined;
+  if (value.url === undefined) return { kind: "openai-compatible" };
+  const url = nonemptyString(value.url);
+  if (url === undefined || !isHttpUrl(url)) return undefined;
+  return { kind: "openai-compatible", url };
+}
+
 function applyPresetOverride(
   preset: ProviderProfile,
   value: ProfileRecord,
@@ -130,6 +141,11 @@ function applyPresetOverride(
   }
   const environment = parsePlainEnvironmentMap(value.env, "profile env");
   if (!environment.ok) return undefined;
+  const discovery =
+    value.modelDiscovery === undefined
+      ? undefined
+      : modelDiscoveryConfig(value.modelDiscovery);
+  if (value.modelDiscovery !== undefined && discovery === undefined) return undefined;
   profile = {
     ...profile,
     ...(nonemptyString(value.displayName) !== undefined
@@ -155,6 +171,7 @@ function applyPresetOverride(
     ...(nonemptyString(value.subagentModel) !== undefined
       ? { subagentModel: nonemptyString(value.subagentModel)! }
       : {}),
+    ...(discovery !== undefined ? { modelDiscovery: discovery } : {}),
   };
   return profile;
 }
@@ -197,6 +214,11 @@ function customProfile(
   ) {
     return undefined;
   }
+  const discovery =
+    value.modelDiscovery === undefined
+      ? undefined
+      : modelDiscoveryConfig(value.modelDiscovery);
+  if (value.modelDiscovery !== undefined && discovery === undefined) return undefined;
   return {
     id,
     displayName,
@@ -209,6 +231,7 @@ function customProfile(
     ...(Object.keys(environment.values).length > 0 ? { env: environment.values } : {}),
     ...(urls !== undefined ? { harnessBaseUrl: urls } : {}),
     ...(anthropicCredentialVar !== undefined ? { anthropicCredentialVar } : {}),
+    ...(discovery !== undefined ? { modelDiscovery: discovery } : {}),
   };
 }
 
