@@ -50,6 +50,20 @@ const UNUSABLE = profile({
   primaryModel: 'unusable/model',
   subagentModel: 'unusable/model',
 });
+const SECONDARY2_ALT_MODEL = 'secondary2/haiku';
+// A second catalog entry, distinct from primaryModel, so a live model equal
+// to it is only kept if the target catalog is consulted directly (AC5) —
+// matching it would be indistinguishable from the ordinary fallback-to-
+// primaryModel path if it were the same id as primaryModel.
+const SECONDARY_WITH_ALT_MODEL = profile({
+  id: 'secondary2',
+  catalog: [
+    { id: 'secondary2/opus', canonical: 'claude-opus-4.1' },
+    { id: SECONDARY2_ALT_MODEL, canonical: 'claude-haiku-test' },
+  ],
+  primaryModel: 'secondary2/opus',
+  subagentModel: 'secondary2/opus',
+});
 
 const QUOTA_ERROR: RunnerStatusError = { httpStatus: 429 };
 
@@ -62,6 +76,14 @@ class CapturingRunner implements Runner {
   stopped = false;
   /** Awaited before start() reports 'idle', so a test can hold a switch open mid-flight. */
   gate: Promise<void> | undefined;
+  /**
+   * Awaited before stop() resolves, so a test can hold open the specific
+   * window between the old runner leaving `this.runners` and the
+   * replacement being registered — the gap `gate` above cannot reach, since
+   * the replacement is already registered (if not yet started) by the time
+   * a factory even constructs it.
+   */
+  stopGate: Promise<void> | undefined;
   readonly started: Promise<void>;
   private resolveStarted!: () => void;
   constructor(readonly events: RunnerEvents) {
@@ -84,6 +106,7 @@ class CapturingRunner implements Runner {
     return false;
   }
   async stop(): Promise<void> {
+    if (this.stopGate !== undefined) await this.stopGate;
     this.stopped = true;
     this.events.onStatus('exited');
   }
@@ -402,6 +425,146 @@ describe('profiles.set', () => {
     expect(onDisk).not.toContain(SECONDARY_SECRET);
     const parsed = JSON.parse(onDisk) as Record<string, { activeProfileId: string }>;
     expect(parsed[session.sessionId]?.activeProfileId).toBe('secondary');
+
+    client.close();
+  });
+
+  it('keeps the live model for an unprofiled-origin session when the target catalog already lists it', async () => {
+    const client = await connect();
+    // No `profile` param at all: created unprofiled (CLI auth), so there is
+    // no `from` profile and no chain to translate through.
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      model: SECONDARY2_ALT_MODEL,
+    });
+    const runner = runners[0];
+    if (runner === undefined) throw new Error('expected a runner');
+    // Simulate the provider confirming the live model, the same event a real
+    // runner fires; sessions.create alone never populates runnerState.model.
+    runner.events.onModelChanged?.(SECONDARY2_ALT_MODEL);
+
+    const switching = client.call<{ session: Record<string, unknown> }>('profiles.set', {
+      sessionId: session.sessionId,
+      profile: SECONDARY_WITH_ALT_MODEL,
+      profileSecret: SECONDARY_SECRET,
+    });
+    const secondRunner = await nextRunnerStarted();
+    const { session: updated } = await switching;
+
+    // SECONDARY2_ALT_MODEL is not SECONDARY_WITH_ALT_MODEL's primaryModel, so
+    // this only passes if the live model was matched against the target
+    // catalog directly rather than falling back to primaryModel.
+    expect(secondRunner.startedWith?.model).toBe(SECONDARY2_ALT_MODEL);
+    const last = (updated['profileHistory'] as { statusDetail: string }[]).slice(-1)[0];
+    expect(last?.statusDetail).toMatch(/kept model/);
+
+    client.close();
+  });
+
+  it('lets exactly one of two concurrent profiles.set calls switch, refusing the other, with one history record', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+    });
+
+    const first = client.call<{ session: Record<string, unknown> }>('profiles.set', {
+      sessionId: session.sessionId,
+      profile: SECONDARY,
+      profileSecret: SECONDARY_SECRET,
+    });
+    const second = client.call<{ session: Record<string, unknown> }>('profiles.set', {
+      sessionId: session.sessionId,
+      profile: THIRD,
+      profileSecret: THIRD_SECRET,
+    });
+
+    const [firstResult, secondResult] = await Promise.allSettled([first, second]);
+    const settled = [firstResult, secondResult];
+    const fulfilled = settled.filter((r) => r.status === 'fulfilled');
+    const rejected = settled.filter((r) => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason.message).toMatch(/not idle|in flight/);
+
+    const winner = (fulfilled[0] as PromiseFulfilledResult<{ session: Record<string, unknown> }>).value.session;
+    const history = winner['profileHistory'] as { profileId: string }[];
+    expect(history).toHaveLength(1);
+
+    client.close();
+  });
+
+  it('delivers a send issued during a manual switch to no profile to the new runner instead of losing it', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+    });
+    const firstRunner = runners[0];
+    if (firstRunner === undefined) throw new Error('expected a runner');
+    let releaseOldStop: (() => void) | undefined;
+    // Holds the switch open in the specific window where the old runner has
+    // already left `this.runners` (deleted before stop() is awaited) but the
+    // replacement has not yet been registered (attach() only registers it
+    // once oldRunner.stop() resolves) — the one window a plain runner===
+    // undefined send/interrupt/stopTask can actually land in.
+    firstRunner.stopGate = new Promise<void>((resolve) => {
+      releaseOldStop = resolve;
+    });
+
+    const switching = client.call<{ session: Record<string, unknown> }>('profiles.set', {
+      sessionId: session.sessionId,
+    });
+    // Give the switch a tick to reach the gated stop() call — it removes the
+    // old runner from `this.runners` synchronously before awaiting stop().
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const sendResult = await client.call<{ ok: boolean }>('sessions.send', {
+      sessionId: session.sessionId,
+      text: 'hello during switch',
+    });
+    expect(sendResult).toEqual({ ok: true });
+
+    releaseOldStop?.();
+    const secondRunner = await nextRunnerStarted();
+    await switching;
+
+    expect(secondRunner.sent.map((s) => s.text)).toContain('hello during switch');
+
+    client.close();
+  });
+
+  it('does not leave the switch-in-flight guard set when attach fails during a manual switch to no profile', async () => {
+    server.runnerFactory = (events) => {
+      const runner = new CapturingRunner(events);
+      if (runners.length === 1) {
+        runner.start = async () => {
+          throw new Error('boom');
+        };
+      }
+      pushRunner(runner);
+      return runner;
+    };
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+    });
+
+    await expect(client.call('profiles.set', { sessionId: session.sessionId })).rejects.toThrow();
+
+    // A later call must fail for a reason that reflects the failed switch
+    // (no runner left to switch) rather than the guard from the failed
+    // switch still reading as "in flight".
+    await expect(
+      client.call('profiles.set', {
+        sessionId: session.sessionId,
+        profile: SECONDARY,
+        profileSecret: SECONDARY_SECRET,
+      }),
+    ).rejects.toThrow(/has no runner/);
 
     client.close();
   });

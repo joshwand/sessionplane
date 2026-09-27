@@ -43,7 +43,7 @@ import type {
   RpcMethod,
   RpcRequestMap,
 } from '@vsagent/protocol';
-import { isPermissionMode, PERMISSION_MODES, RpcErrorCodes, translateModelId, validateProfile } from '@vsagent/protocol';
+import { entryForId, isPermissionMode, modelIdFor, PERMISSION_MODES, RpcErrorCodes, translateModelId, validateProfile } from '@vsagent/protocol';
 
 import type {
   AgentProvider,
@@ -2296,16 +2296,20 @@ export class DaemonServer {
           text: p.text,
           ...(validated !== undefined ? { attachments: validated.blocks } : {}),
         };
-        // A quota switch removes the old runner before the new one is ready
+        // A quota switch or a manual profiles.set switch (including one to no
+        // profile at all) removes the old runner before the new one is ready
         // to receive input, and for a window after that keeps handleQuotaFailure's
         // own replay send unissued while the new runner is already reachable
         // through `this.runners`. A send arriving in either window must be
         // queued rather than rejected (it would otherwise be dropped outright
         // by the runner === undefined check below) or sent straight through
         // (it would otherwise land on the new runner ahead of the still-unsent
-        // replay, reordering it). Only sessions with a chain configured can
-        // ever be mid-switch, so a session with none pays nothing here.
-        if (this.quotaFailureInFlight.has(p.sessionId) && this.profileChains.has(p.sessionId)) {
+        // replay, reordering it). Gated on quotaFailureInFlight alone, not
+        // also on profileChains: a manual switch to no profile clears the
+        // chain (applyProfileChain) before switchProfile even starts, so a
+        // chain-presence check here would miss exactly that switch's own
+        // in-flight window.
+        if (this.quotaFailureInFlight.has(p.sessionId)) {
           const queue = this.pendingSendsDuringSwitch.get(p.sessionId) ?? [];
           queue.push(entry);
           this.pendingSendsDuringSwitch.set(p.sessionId, queue);
@@ -2371,8 +2375,10 @@ export class DaemonServer {
         // the switch's own replay/queue rather than letting it land — the
         // replacement runner still gets attached (there is no way to stop
         // that once under way) but is interrupted the instant it does,
-        // instead of resuming a turn the user just asked to cancel.
-        if (this.quotaFailureInFlight.has(p.sessionId) && this.profileChains.has(p.sessionId)) {
+        // instead of resuming a turn the user just asked to cancel. Gated on
+        // quotaFailureInFlight alone (see the same note on sessions.send
+        // above) so a manual switch to no profile is covered too.
+        if (this.quotaFailureInFlight.has(p.sessionId)) {
           this.pendingSendsDuringSwitch.delete(p.sessionId);
           this.abandonedSwitches.add(p.sessionId);
           return { ok: true };
@@ -2447,8 +2453,10 @@ export class DaemonServer {
         // task is not running" rather than "nothing is attached" —
         // TaskNotFound over NotAttached, with no further effect on the
         // switch itself (unlike sessions.interrupt, this names one task, not
-        // a request to cancel the run).
-        if (this.quotaFailureInFlight.has(p.sessionId) && this.profileChains.has(p.sessionId)) {
+        // a request to cancel the run). Gated on quotaFailureInFlight alone
+        // (see the same note on sessions.send above) so a manual switch to
+        // no profile is covered too.
+        if (this.quotaFailureInFlight.has(p.sessionId)) {
           throw new RpcError(
             RpcErrorCodes.TaskNotFound,
             `session ${p.sessionId} has no running task ${p.taskId}`,
@@ -4360,88 +4368,109 @@ export class DaemonServer {
       );
     }
 
-    const session = await this.findSessionAnywhere(sessionId);
-    if (session === undefined) {
-      throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
-    }
-    const provider = session.provider ?? 'claude';
+    // Claimed here, synchronously in the same tick as the two checks above,
+    // rather than left to switchProfile's own claim further down: everything
+    // between here and the call to switchProfile below — findSessionAnywhere,
+    // profile/fallback validation — awaits or does enough work that a second
+    // profiles.set (or a quota failure) for the same session could otherwise
+    // run its own checks against a guard this call hasn't set yet, and both
+    // proceed. `guardOwnedHere` tracks whether this call or switchProfile is
+    // responsible for releasing it: once switchProfile is invoked, its own
+    // try/finally (see its doc comment) owns the release, and the catch
+    // below must leave the guard alone — by then a *later* call may already
+    // have legitimately claimed it while this call's own post-switch
+    // (finishProfileSwitch) awaits.
+    this.quotaFailureInFlight.add(sessionId);
+    let guardOwnedHere = true;
+    try {
+      const session = await this.findSessionAnywhere(sessionId);
+      if (session === undefined) {
+        throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
+      }
+      const provider = session.provider ?? 'claude';
 
-    const priorIndex = this.profileChainIndex.get(sessionId) ?? 0;
-    const priorEntry = this.profileChains.get(sessionId)?.[priorIndex];
-    const priorEnv = priorEntry?.env;
-    const priorProfile = priorEntry?.profile;
-    const priorLabel = priorProfile?.id ?? 'no profile (CLI auth)';
+      const priorIndex = this.profileChainIndex.get(sessionId) ?? 0;
+      const priorEntry = this.profileChains.get(sessionId)?.[priorIndex];
+      const priorEnv = priorEntry?.env;
+      const priorProfile = priorEntry?.profile;
+      const priorLabel = priorProfile?.id ?? 'no profile (CLI auth)';
 
-    const state = this.runnerState.get(sessionId);
-    // Same fallback handleQuotaFailure uses for the designation genuinely in
-    // effect (see its own doc comment): a runner double or a substrate that
-    // never reports a model-changed event leaves `state?.model` unset, and
-    // the active chain entry's own declared default is the next best source
-    // — better than treating a known-active profile as if none were active.
-    const livePrimaryModel = state?.model ?? priorProfile?.primaryModel;
-    const liveSubagentModel = this.liveSubagentModel.get(sessionId) ?? priorProfile?.subagentModel;
+      const state = this.runnerState.get(sessionId);
+      // Same fallback handleQuotaFailure uses for the designation genuinely in
+      // effect (see its own doc comment): a runner double or a substrate that
+      // never reports a model-changed event leaves `state?.model` unset, and
+      // the active chain entry's own declared default is the next best source
+      // — better than treating a known-active profile as if none were active.
+      const livePrimaryModel = state?.model ?? priorProfile?.primaryModel;
+      const liveSubagentModel = this.liveSubagentModel.get(sessionId) ?? priorProfile?.subagentModel;
 
-    if (params.profile === undefined) {
+      if (params.profile === undefined) {
+        const statusDetail =
+          `Switched from provider profile '${priorLabel}' to no profile (CLI auth) by user request.`;
+        this.applyProfileChain(sessionId, undefined);
+        guardOwnedHere = false;
+        const result = await this.switchProfile(sessionId, provider, undefined, statusDetail, {
+          index: 0,
+          ...(livePrimaryModel !== undefined ? { primaryModel: livePrimaryModel } : {}),
+          kind: 'manual',
+        });
+        return this.finishProfileSwitch(sessionId, result);
+      }
+
+      const target = params.profile;
+      const problems = validateProfile(target);
+      if (!target.harnesses.includes(provider)) {
+        problems.push(`Profile '${target.id}' does not serve the '${provider}' harness.`);
+      }
+      if (problems.length > 0) {
+        throw new RpcError(RpcErrorCodes.InvalidParams, problems.join(' '));
+      }
+      for (const fallback of params.profileFallbacks ?? []) {
+        const fallbackProblems = validateProfile(fallback.profile);
+        if (!fallback.profile.harnesses.includes(provider)) {
+          fallbackProblems.push(`Profile '${fallback.profile.id}' does not serve the '${provider}' harness.`);
+        }
+        if (fallbackProblems.length > 0) {
+          throw new RpcError(RpcErrorCodes.InvalidParams, fallbackProblems.join(' '));
+        }
+      }
+
+      const chosen: ProfileFallbackEntry = {
+        profile: target,
+        ...(params.profileSecret !== undefined ? { secret: params.profileSecret } : {}),
+        ...(priorEnv !== undefined ? { env: priorEnv } : {}),
+      };
+      const restFallbacks: ProfileFallbackEntry[] = (params.profileFallbacks ?? [])
+        .filter((fallback) => fallback.profile.id !== target.id)
+        .map((fallback) => ({
+          profile: fallback.profile,
+          ...(fallback.profileSecret !== undefined ? { secret: fallback.profileSecret } : {}),
+          ...(priorEnv !== undefined ? { env: priorEnv } : {}),
+        }));
+      const chain: ProfileFallbackEntry[] = [chosen, ...restFallbacks];
+
+      const primaryTranslation = translateLiveModel(priorProfile, target, livePrimaryModel, target.primaryModel);
+      const subagentTranslation = translateLiveModel(priorProfile, target, liveSubagentModel, target.subagentModel);
+      const modelNote = primaryTranslation.usedLive
+        ? `kept model '${primaryTranslation.model}'`
+        : `started on '${target.id}''s primary model '${primaryTranslation.model}' ` +
+          `(no catalog equivalent for '${livePrimaryModel ?? 'none'}')`;
       const statusDetail =
-        `Switched from provider profile '${priorLabel}' to no profile (CLI auth) by user request.`;
-      this.applyProfileChain(sessionId, undefined);
-      const result = await this.switchProfile(sessionId, provider, undefined, statusDetail, {
+        `Switched from provider profile '${priorLabel}' to '${target.id}' by user request: ${modelNote}`;
+
+      this.applyProfileChain(sessionId, chain);
+      guardOwnedHere = false;
+      const result = await this.switchProfile(sessionId, provider, chosen, statusDetail, {
         index: 0,
-        ...(livePrimaryModel !== undefined ? { primaryModel: livePrimaryModel } : {}),
+        primaryModel: primaryTranslation.model,
+        subagentModel: subagentTranslation.model,
         kind: 'manual',
       });
       return this.finishProfileSwitch(sessionId, result);
+    } catch (error) {
+      if (guardOwnedHere) this.quotaFailureInFlight.delete(sessionId);
+      throw error;
     }
-
-    const target = params.profile;
-    const problems = validateProfile(target);
-    if (!target.harnesses.includes(provider)) {
-      problems.push(`Profile '${target.id}' does not serve the '${provider}' harness.`);
-    }
-    if (problems.length > 0) {
-      throw new RpcError(RpcErrorCodes.InvalidParams, problems.join(' '));
-    }
-    for (const fallback of params.profileFallbacks ?? []) {
-      const fallbackProblems = validateProfile(fallback.profile);
-      if (!fallback.profile.harnesses.includes(provider)) {
-        fallbackProblems.push(`Profile '${fallback.profile.id}' does not serve the '${provider}' harness.`);
-      }
-      if (fallbackProblems.length > 0) {
-        throw new RpcError(RpcErrorCodes.InvalidParams, fallbackProblems.join(' '));
-      }
-    }
-
-    const chosen: ProfileFallbackEntry = {
-      profile: target,
-      ...(params.profileSecret !== undefined ? { secret: params.profileSecret } : {}),
-      ...(priorEnv !== undefined ? { env: priorEnv } : {}),
-    };
-    const restFallbacks: ProfileFallbackEntry[] = (params.profileFallbacks ?? [])
-      .filter((fallback) => fallback.profile.id !== target.id)
-      .map((fallback) => ({
-        profile: fallback.profile,
-        ...(fallback.profileSecret !== undefined ? { secret: fallback.profileSecret } : {}),
-        ...(priorEnv !== undefined ? { env: priorEnv } : {}),
-      }));
-    const chain: ProfileFallbackEntry[] = [chosen, ...restFallbacks];
-
-    const primaryTranslation = translateLiveModel(priorProfile, target, livePrimaryModel, target.primaryModel);
-    const subagentTranslation = translateLiveModel(priorProfile, target, liveSubagentModel, target.subagentModel);
-    const modelNote = primaryTranslation.usedLive
-      ? `kept model '${primaryTranslation.model}'`
-      : `started on '${target.id}''s primary model '${primaryTranslation.model}' ` +
-        `(no catalog equivalent for '${livePrimaryModel ?? 'none'}')`;
-    const statusDetail =
-      `Switched from provider profile '${priorLabel}' to '${target.id}' by user request: ${modelNote}`;
-
-    this.applyProfileChain(sessionId, chain);
-    const result = await this.switchProfile(sessionId, provider, chosen, statusDetail, {
-      index: 0,
-      primaryModel: primaryTranslation.model,
-      subagentModel: subagentTranslation.model,
-      kind: 'manual',
-    });
-    return this.finishProfileSwitch(sessionId, result);
   }
 
   /**
@@ -5060,10 +5089,14 @@ function backgroundAgentBusyReason(sessionId: string, external: ExternalSessionS
 
 /**
  * For a manual profiles.set switch: translate `liveModel` from `from`'s
- * catalog into `to`'s by canonical name (see translateModelId), or fall back
- * to `fallback` — `to`'s own primary/subagent designation — when there is no
- * `from` profile to translate from (an unprofiled session) or no canonical
- * equivalent in `to`'s catalog. `usedLive` says which happened, so the caller
+ * catalog into `to`'s by canonical name (see translateModelId). Falls back to
+ * matching `liveModel` against `to`'s own catalog directly (by id, then by
+ * canonical name) when there is no `from` profile to translate from — a
+ * session created unprofiled (CLI auth) or with a profile that never got a
+ * chain entry has no `from` to translate through, but its live model can
+ * still happen to be one `to` already lists. Only once both of those come up
+ * empty does this fall back to `fallback` — `to`'s own primary/subagent
+ * designation. `usedLive` says whether either match happened, so the caller
  * can name it in the recorded statusDetail.
  */
 function translateLiveModel(
@@ -5075,6 +5108,11 @@ function translateLiveModel(
   if (from !== undefined && liveModel !== undefined) {
     const translated = translateModelId(from, to, liveModel);
     if (translated !== undefined) return { model: translated, usedLive: true };
+  }
+  if (liveModel !== undefined) {
+    if (entryForId(to, liveModel) !== undefined) return { model: liveModel, usedLive: true };
+    const byCanonical = modelIdFor(to, liveModel);
+    if (byCanonical !== undefined) return { model: byCanonical, usedLive: true };
   }
   return { model: fallback, usedLive: false };
 }
