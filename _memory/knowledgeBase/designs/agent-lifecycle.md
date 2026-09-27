@@ -379,6 +379,10 @@ Decision: B (notify on ownership change and disable the composer with a reason),
    running Codex turn after its lease is closed.
 7. Whether the stuck-Sending path in 5.2(b) reproduces with a real SDK session with
    the foreground idle and one background agent running.
+8. Whether CLI process exit ends background work the task tracker has not yet seen
+   (no `task_started` received when `ClaudeSdkRunner.stop()` runs).
+9. Whether the SDK emits `task_started` for a Bash command started with
+   `run_in_background` in a daemon-hosted session (TASK-96.7).
 
 ## 8. Related tasks and designs
 
