@@ -9,7 +9,8 @@ import type { AgentProvider, ProviderProfile, Session } from '@vsagent/protocol'
 import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from '@vsagent/session-view';
 
 import { pickAgentAndProfile, resolvePickedProfile } from './agent-profile-picker.js';
-import { ChatPanels } from './chat-panel.js';
+import { ChatPanels, type SetProfileResolution } from './chat-panel.js';
+import { buildComposerProfileOptions } from './composer-profiles.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
 import {
   clearEnvironmentSecret,
@@ -635,16 +636,22 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     };
   };
 
+  /**
+   * A normal panel has the session's cwd from sessions.subscribe before its
+   * composer can act. If it does not, read the daemon's session list instead
+   * of silently resolving global/window configuration against the wrong
+   * project. Shared by every SessionProfileAccess callback below that needs
+   * a resource-scoped configuration.
+   */
+  const resolveSessionCwd = async (sessionId: string, knownCwd: string | undefined): Promise<string | undefined> => {
+    if (knownCwd !== undefined) return knownCwd;
+    const sessions = await client!.call('sessions.list', {});
+    return sessions.find((session) => session.sessionId === sessionId)?.project.rootPath;
+  };
+
   panels = new ChatPanels(context, client, (m) => output.appendLine(m), {
     resolve: async (sessionId, knownCwd) => {
-      // A normal panel has this from sessions.subscribe before its composer can
-      // submit. If it does not, read the daemon's catalog instead of silently
-      // resolving global/window configuration against the wrong project.
-      let cwd = knownCwd;
-      if (cwd === undefined) {
-        const sessions = await client!.call('sessions.list', {});
-        cwd = sessions.find((session) => session.sessionId === sessionId)?.project.rootPath;
-      }
+      const cwd = await resolveSessionCwd(sessionId, knownCwd);
       if (cwd === undefined) {
         throw new Error(`Could not determine the working directory for session ${sessionId}; it cannot be resumed safely.`);
       }
@@ -670,6 +677,53 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     },
     copy: (sourceSessionId, targetSessionId) =>
       sessionProfiles.copy(sourceSessionId, targetSessionId).then(() => undefined),
+    options: async (session, knownCwd) => {
+      const cwd = await resolveSessionCwd(session.sessionId, knownCwd);
+      // With no resolvable cwd, this degrades to window/user-scoped
+      // configuration rather than blocking the composer's model list too;
+      // an unresolved cwd is the same "cannot resolve safely" case `resolve`
+      // treats as fatal only because a resume launches a real runner.
+      const configuration = vscode.workspace.getConfiguration(
+        CONFIG_SECTION,
+        cwd === undefined ? undefined : vscode.Uri.file(cwd),
+      );
+      return buildComposerProfileOptions(session, { config: configuration, secrets: context.secrets });
+    },
+    setProfile: async (sessionId, profileId, provider, knownCwd): Promise<SetProfileResolution> => {
+      const cwd = await resolveSessionCwd(sessionId, knownCwd);
+      if (cwd === undefined) {
+        return { ok: false, error: `Could not determine the working directory for session ${sessionId}.` };
+      }
+      if (profileId === null) return { ok: true };
+      const configuration = vscode.workspace.getConfiguration(CONFIG_SECTION, vscode.Uri.file(cwd));
+      const prefs = resolveProfilePreferences(configuration, provider);
+      const profile = prefs.profiles.find(
+        (candidate) => candidate.id === profileId && candidate.harnesses.includes(provider),
+      );
+      if (profile === undefined) {
+        return {
+          ok: false,
+          error: `Provider profile '${profileId}' is not available in this project's settings.`,
+        };
+      }
+      try {
+        // Fallback resolution is not wired up yet anywhere in the extension
+        // (sessions.create does not populate profileFallbacks either; see
+        // TASK-31), so a manual switch installs only the chosen profile —
+        // no chain — until that lands.
+        const launch = await resolveLaunchEnvironment(configuration, profile);
+        const credential = await resolveProfileCredential(context.secrets, profile);
+        return {
+          ok: true,
+          profile: launch.profile ?? profile,
+          ...(credential.secret !== undefined ? { profileSecret: credential.secret } : {}),
+        };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    persistProfile: (sessionId, profileId) =>
+      profileId === null ? sessionProfiles.delete(sessionId) : sessionProfiles.set(sessionId, profileId),
   });
   context.subscriptions.push(
     vscode.workspace.registerTextDocumentContentProvider(FILE_HISTORY_SCHEME, new FileHistoryContentProvider(client)),
