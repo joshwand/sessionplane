@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-27 02:56'
-updated_date: '2026-09-27 03:48'
+updated_date: '2026-09-27 03:57'
 labels: []
 dependencies: []
 parent_task_id: TASK-90
@@ -45,6 +45,8 @@ Add a discovery adapter for OpenAI-compatible model-list endpoints at a user-con
 
 <!-- SECTION:NOTES:BEGIN -->
 [9e10f589-1fe2-4b68-a14b-5dd9f53cf884 worktree agent] Checkpoint 1 (commit d055539): added ProviderProfile.modelDiscovery kind openai-compatible plus validateModelDiscovery and isHttpUrl in packages/protocol/src/providers.ts, and packages/daemon/src/discovery/openai-compatible.ts (buildOpenAiCompatibleModelsUrl and openAiCompatibleDiscoveryAdapter). 22 new daemon tests pass in test/discovery/openai-compatible.test.ts, existing model-discovery.test.ts (16 tests) still pass. Next: extension profile-preferences.ts parsing.
+
+[9e10f589-1fe2-4b68-a14b-5dd9f53cf884 worktree agent] Final: commits d055539 (protocol field + daemon adapter/tests) and 25f17ad (extension parser + protocol validation tests) on branch worktree-agent-afa587272fe393a1e, worktree /Users/dev/work/vsagent/.claude/worktrees/agent-afa587272fe393a1e. pnpm -r build clean. Full suites: protocol 57/57, extension 430/430, daemon 1052 passed/5 skipped (one built-job-lifecycle.test.ts timing flake reproduced as passing in isolation, unrelated to this change: job-supervisor/process-recovery code untouched here). Not wired into server.ts or extension.ts per scope. Architecture/design docs not touched from the worktree per AGENTS.md; orchestrator should reconcile _memory/basicTruths/systemArchitecture.md and _memory/knowledgeBase/designs/ for the new modelDiscovery field and openai-compatible adapter on main after merge.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
