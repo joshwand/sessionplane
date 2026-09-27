@@ -47,6 +47,10 @@ connection leases are isolated by environment/configuration. Daemon quota fallba
 can stop/reattach and replay with compatible model translation, but the extension
 still does not supply the configured fallback chain on create/resume. Manual live
 profile switching is not implemented. See [provider profiles](../knowledgeBase/designs/session-profile-selection.md).
+Shipped preset catalogs can be overlaid with live provider model lists by the daemon's
+`ModelDiscoveryService` (adapter interface, TTL cache, fallback to the shipped catalog,
+merge via `withCatalogOverrides()`). No adapter or caller is wired yet. See
+[model catalog discovery](../knowledgeBase/designs/model-catalog-discovery.md).
 
 **Settings editor:** a singleton VS Code webview edits Providers and Environment
 through typed messages in `session-view`. The extension's settings service validates

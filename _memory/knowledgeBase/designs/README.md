@@ -20,6 +20,7 @@ documentation check before task completion.
 - [Detached work and recursive tasks](m3-detached-work.md) (formerly Backlog `doc-1`)
 - [Custom settings window](custom-settings-window.md)
 - [Session profile selection](session-profile-selection.md)
+- [Model catalog discovery](model-catalog-discovery.md)
 - [State refresh](state-refresh.md)
 - [Transcript search](transcript-search.md)
 - [Web and remote MVP](web-remote-mvp.md)
