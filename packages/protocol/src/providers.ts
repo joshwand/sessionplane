@@ -78,7 +78,30 @@ export interface ProviderProfile {
    * for fan-out even when the main loop stays on the expensive one.
    */
   subagentModel: string;
+  /**
+   * Opt-in live model-catalog discovery for this profile. Absent means no
+   * discovery adapter is ever consulted for it: compatibility with a
+   * provider-specific endpoint is never inferred from `baseUrl`, the harness
+   * list, or the preset id, since guessing wrong means sending a request to
+   * an endpoint that did not ask for it.
+   */
+  modelDiscovery?: ModelDiscoveryConfig;
 }
+
+/**
+ * How a profile's live model catalog should be discovered. `kind` selects
+ * the adapter; each adapter defines its own optional fields beyond that.
+ *
+ * `openai-compatible` targets a model-list endpoint that speaks the OpenAI
+ * `GET /v1/models` shape, covering both remote OpenAI-compatible services
+ * and local servers such as LM Studio, llama.cpp server, and vLLM. `url`
+ * overrides the endpoint; when absent, the adapter derives one from the
+ * profile's `baseUrl`.
+ */
+export type ModelDiscoveryConfig = {
+  kind: 'openai-compatible';
+  url?: string;
+};
 
 /** The endpoint `harness` should use for `profile`. */
 export function baseUrlFor(profile: ProviderProfile, harness: AgentProvider): string {
@@ -202,6 +225,35 @@ export function validateProfile(profile: ProviderProfile): string[] {
     problems.push(
       `Profile '${profile.id}' designates subagent model '${profile.subagentModel}', which is not in its catalog.`,
     );
+  }
+  problems.push(...validateModelDiscovery(profile.modelDiscovery, profile.id));
+  return problems;
+}
+
+/** Whether `value` parses as an absolute http or https URL. */
+export function isHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/** Validate a profile's optional modelDiscovery configuration. */
+export function validateModelDiscovery(
+  modelDiscovery: ModelDiscoveryConfig | undefined,
+  profileId: string,
+): string[] {
+  if (modelDiscovery === undefined) return [];
+  const problems: string[] = [];
+  if (modelDiscovery.kind !== 'openai-compatible') {
+    problems.push(
+      `Profile '${profileId}' has an unknown modelDiscovery kind '${String((modelDiscovery as { kind: unknown }).kind)}'.`,
+    );
+  }
+  if (modelDiscovery.url !== undefined && !isHttpUrl(modelDiscovery.url)) {
+    problems.push(`Profile '${profileId}' has an invalid modelDiscovery url.`);
   }
   return problems;
 }
