@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-27 05:23'
+updated_date: '2026-09-27 05:34'
 labels: []
 dependencies: []
 type: bug
@@ -31,3 +32,9 @@ Observed on 2026-09-26: a Claude session driven by background-agent completion n
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] New evidence from the user: in another VS Code window the stuck Interrupt and send eventually surfaced "Could not send the message: rpc timeout: sessions.interruptAndSend". The extension RPC client timed out waiting for the daemon response, so the daemon did not resolve the call within the client timeout. Check whether the wait for interruption plus idle can outlast the client timeout during back-to-back turns, and whether a timed-out replacement stays staged in the daemon and is later sent as a duplicate. The first investigation agent was stopped by the user before reporting; no findings recorded from it.
+<!-- SECTION:NOTES:END -->
