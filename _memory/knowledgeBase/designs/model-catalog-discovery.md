@@ -1,9 +1,10 @@
 # Model catalog discovery
 
 Status: discovery core implemented in `packages/daemon/src/model-discovery.ts`
-(TASK-90). No provider adapter is implemented and nothing calls the service yet;
-adapters are TASK-90.1 to TASK-90.5, and the settings-UI model pickers that consume
-discovered catalogs are TASK-89.
+(TASK-90). The OpenAI-compatible adapter is implemented (TASK-90.4). Nothing
+registers adapters or calls the service yet. The remaining adapters are TASK-90.1,
+90.2, 90.3 and 90.5, and the settings-UI model pickers that consume discovered
+catalogs are TASK-89.
 
 ## Problem
 
@@ -73,10 +74,34 @@ A model with a scoped canonical can be picked within its own profile. Fallback s
 any other profile, because no other catalog shares that canonical. It starts failing
 over once a shipped preset or a provider-declared canonical names it.
 
+## OpenAI-compatible adapter
+
+`packages/daemon/src/discovery/openai-compatible.ts` covers any server with an OpenAI
+`GET /models` list, including LiteLLM proxies, LM Studio, llama.cpp server and vLLM.
+
+- Opt-in is explicit. A profile carries `modelDiscovery: { kind: 'openai-compatible';
+  url?: string }`, set in the `vsagent.providerProfiles` settings JSON for a custom
+  profile or a preset override. It is validated by `validateProfile` and by the
+  extension parser. The adapter never infers compatibility from the URL, the harness
+  list or the preset ID. The settings editor has no control for it yet.
+- Endpoint: `url` when set. Otherwise the Codex harness endpoint
+  (`baseUrlFor(profile, 'codex')`), because that is the profile's OpenAI-shaped route.
+  The adapter appends `/models` when that path already ends in a version segment such
+  as `/v1` or `/v4`, and `/v1/models` otherwise.
+- Credential: optional, because local servers usually need none. A Bearer token is sent
+  only when the request origin matches one of the profile's own endpoints, so an
+  override `url` on another host never receives the key.
+- Parsing: a body without a `data` array is a failure, so the service falls back.
+  Entries without a string id are skipped and duplicate ids are dropped. No canonical is
+  declared, so every newly discovered model gets a profile-scoped canonical.
+
 ## Remaining work
 
 - Provider adapters: TASK-90.1 (OpenRouter), TASK-90.2 (Z.ai spike), TASK-90.3
-  (Anthropic), TASK-90.4 (OpenAI-compatible servers), TASK-90.5 (Ollama-native).
+  (Anthropic), TASK-90.5 (Ollama-native).
+- `vsagent.providerProfiles` can be set from workspace settings, and it is not
+  restricted under workspace trust. When discovery is wired in, decide whether
+  `modelDiscovery` (and profile endpoints generally) should need a trusted workspace.
 - Wiring: the service is not yet constructed by the daemon server or exposed over RPC.
   Where the merged catalog reaches the extension's picker and the fallback chain is
   still to be decided with TASK-89.
