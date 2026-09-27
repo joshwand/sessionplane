@@ -46,6 +46,15 @@ const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 // unstoppable short of ending the whole session.
 const PER_TASK_STOP_AFFORDANCE = true;
 
+// How long stop() waits for running tasks' stopTask control requests to
+// confirm before proceeding anyway. Query.stopTask carries no timeout or
+// AbortSignal of its own, so a wedged or already-exited CLI would otherwise
+// hang stop() forever and, with it, the input.close()/interrupt() that must
+// follow. A couple of seconds is well past a healthy control-request round
+// trip and short enough that stop()'s unbounded callers (worktree removal,
+// daemon close) do not stall noticeably waiting on a dead process.
+const STOP_TASKS_TIMEOUT_MS = 2000;
+
 /**
  * The run's spend so far, in US dollars, as a result message reports it.
  *
@@ -639,14 +648,31 @@ export class ClaudeSdkRunner implements Runner {
     // With PER_TASK_STOP_AFFORDANCE declared, interrupt() below only ends the
     // current turn and spares background tasks/subagents -- ending the
     // session is the documented way to kill them, so each running task is
-    // stopped explicitly first.
+    // stopped explicitly first. Calls go out concurrently and are raced
+    // against STOP_TASKS_TIMEOUT_MS: stopTask has no timeout of its own, and
+    // a wedged or already-exited CLI must not block the input.close() and
+    // interrupt() below, which have to run regardless of whether every stop
+    // confirmed.
     if (this.queryHandle !== undefined) {
-      for (const task of this.taskTracker.list()) {
-        if (task.state !== 'running') continue;
+      const handle = this.queryHandle;
+      const runningTaskIds = this.taskTracker
+        .list()
+        .filter((task) => task.state === 'running')
+        .map((task) => task.taskId);
+      if (runningTaskIds.length > 0) {
+        // allSettled: one task's rejection (already settled, or the process
+        // is already gone) must not stop the others from being requested.
+        const stopCalls = Promise.allSettled(
+          runningTaskIds.map((taskId) => handle.stopTask(taskId)),
+        );
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const bound = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, STOP_TASKS_TIMEOUT_MS);
+        });
         try {
-          await this.queryHandle.stopTask(task.taskId);
-        } catch {
-          // Already settled, or the process is already gone.
+          await Promise.race([stopCalls, bound]);
+        } finally {
+          clearTimeout(timer);
         }
       }
     }
@@ -658,7 +684,8 @@ export class ClaudeSdkRunner implements Runner {
     try {
       await this.queryHandle?.interrupt();
     } catch {
-      // Already finished.
+      // The query already ended -- process exited or turn already
+      // settled -- so there is nothing left to interrupt.
     }
     this.setStatus('exited');
     await this.consumeLoop?.catch(() => undefined);
