@@ -43,7 +43,7 @@ import type {
   RpcMethod,
   RpcRequestMap,
 } from '@vsagent/protocol';
-import { isPermissionMode, PERMISSION_MODES, RpcErrorCodes, validateProfile } from '@vsagent/protocol';
+import { isPermissionMode, PERMISSION_MODES, RpcErrorCodes, translateModelId, validateProfile } from '@vsagent/protocol';
 
 import type {
   AgentProvider,
@@ -4277,11 +4277,102 @@ export class DaemonServer {
     // that would leave two live runners on one session id and send the
     // buffered turn twice. The second caller to arrive while a switch for
     // this session is still in flight is dropped; the switch already under
-    // way will itself fail over again if it also errors.
+    // way will itself fail over again if it also errors. The same guard
+    // covers a manual profiles.set switch too. switchProfile owns adding to
+    // and removing from `quotaFailureInFlight` (see its own doc comment for
+    // why that has to stay inside the same synchronous tail as attach() and
+    // the turn replay, rather than in a `finally` here after awaiting it) —
+    // this is a read-only check.
     if (this.quotaFailureInFlight.has(sessionId)) return;
+    const reason = detail === undefined || detail.trim() === '' ? 'no detail reported' : detail;
+    const state = this.runnerState.get(sessionId);
+    const primaryModel = state?.model ?? current.profile.primaryModel;
+    // The designation genuinely in effect, not the current entry's declared
+    // default: after an earlier hop the two can differ (see
+    // liveSubagentModel's doc comment), and translating from the wrong one
+    // sends nextFallbackEntry looking for an equivalent of a model this
+    // session was never actually running the subagent under.
+    const subagentModel = this.liveSubagentModel.get(sessionId) ?? current.profile.subagentModel;
+    const selection = nextFallbackEntry(chain, index, primaryModel, subagentModel);
+
+    if (selection === undefined) {
+      const exhausted =
+        `provider fallback exhausted after ${chain.length} profile(s) in the chain, last on ` +
+        `'${current.profile.id}': ${reason}`;
+      this.failFallback(sessionId, exhausted + this.describeUndeliveredSends(sessionId));
+      return;
+    }
+
+    const switchDetail =
+      `Switched from provider profile '${current.profile.id}' to ` +
+      `'${selection.entry.profile.id}' after quota exhaustion: ${reason}`;
+    log('info', switchDetail);
+
+    const result = await this.switchProfile(sessionId, provider, selection.entry, switchDetail, {
+      index: selection.index,
+      primaryModel: selection.primaryModel,
+      subagentModel: selection.subagentModel,
+      kind: 'quota',
+    });
+    if (!result.ok) {
+      this.failFallback(sessionId, result.reason + this.describeUndeliveredSends(sessionId));
+    }
+  }
+
+  /**
+   * Everything a provider-profile switch does from the history record onward,
+   * shared between an automatic quota fallback (handleQuotaFailure) and a
+   * user-initiated profiles.set: append the profileHistory/profileFallbackStore
+   * record (skipped when `entry` is undefined — see below), move
+   * profileChainIndex to `opts.index`, stop the old runner, attach a new one
+   * under `entry`, then replay whatever turn was buffered or queued for this
+   * session while the old runner was live.
+   *
+   * What stays with the caller: classifying the failure and choosing the next
+   * chain entry via nextFallbackEntry (quota), vs. validating the requested
+   * profile and installing a chain through applyProfileChain (manual); and
+   * what a caller does with a `{ ok: false }` result (quota calls
+   * failFallback; profiles.set turns it into an RpcError). A caller only
+   * ever needs to *read* `quotaFailureInFlight` to decide whether to call
+   * this at all — adding to it, bumping `runnerEpoch`, and (on every path
+   * out) removing from it again are this method's own job, all the way
+   * through the reattach and turn replay below.
+   *
+   * The guard's own add/delete live here too, wrapping the whole method in a
+   * try/finally, rather than in a caller-side `finally` around an
+   * `await this.switchProfile(...)`: `await`ing an already-resolved promise
+   * still defers the continuation by one microtask, so a caller-side
+   * `finally` would clear `quotaFailureInFlight` one tick later than this
+   * method's own synchronous reattach-and-replay tail finishes. A second
+   * quota failure arriving the instant the replacement runner reports
+   * started — before that extra tick ran — would see the guard still set and
+   * silently drop it. Clearing it here, as literally the last thing this
+   * method's try block does before returning, keeps the same timing the
+   * unified method had before this was two call sites.
+   *
+   * `entry` is undefined only for a manual switch to the unprofiled row:
+   * there is no profile id to record as `activeProfileId`, so no
+   * profileHistory/profileFallbackStore write happens for it — the session
+   * simply has no chain and nothing to report, the same position every
+   * session was in before profiles existed.
+   */
+  private async switchProfile(
+    sessionId: string,
+    provider: AgentProvider,
+    entry: ProfileFallbackEntry | undefined,
+    statusDetail: string,
+    opts: {
+      /** Position `entry` now occupies in the chain installed for this session. */
+      index: number;
+      primaryModel?: string;
+      subagentModel?: string;
+      /** Whether this switch was requested by a user (profiles.set) or the quota fallback path. */
+      kind: 'quota' | 'manual';
+    },
+  ): Promise<{ ok: true; attachedSessionId: string } | { ok: false; reason: string }> {
     this.quotaFailureInFlight.add(sessionId);
     try {
-      // Bump the epoch here, before any await below, rather than waiting for
+      // Bumped here, before any await below, rather than waiting for
       // attach()'s own bump partway through this method. findSessionAnywhere
       // and oldRunner.stop() below both yield, and through that whole window
       // the superseded runner's closures would otherwise still pass
@@ -4291,67 +4382,43 @@ export class DaemonServer {
       // switch would complete silently with the user's turn gone.
       const epoch = ++this.nextRunnerEpoch;
       this.runnerEpoch.set(sessionId, epoch);
-      const reason = detail === undefined || detail.trim() === '' ? 'no detail reported' : detail;
-      const state = this.runnerState.get(sessionId);
-      const primaryModel = state?.model ?? current.profile.primaryModel;
-      // The designation genuinely in effect, not the current entry's declared
-      // default: after an earlier hop the two can differ (see
-      // liveSubagentModel's doc comment), and translating from the wrong one
-      // sends nextFallbackEntry looking for an equivalent of a model this
-      // session was never actually running the subagent under.
-      const subagentModel = this.liveSubagentModel.get(sessionId) ?? current.profile.subagentModel;
-      const selection = nextFallbackEntry(chain, index, primaryModel, subagentModel);
-
-      if (selection === undefined) {
-        const exhausted =
-          `provider fallback exhausted after ${chain.length} profile(s) in the chain, last on ` +
-          `'${current.profile.id}': ${reason}`;
-        this.failFallback(sessionId, exhausted + this.describeUndeliveredSends(sessionId));
-        return;
+      if (entry !== undefined) {
+        const history = this.profileHistoryEntries.get(sessionId) ?? [];
+        history.push({
+          profileId: entry.profile.id,
+          statusDetail,
+          at: new Date().toISOString(),
+          ...(opts.kind === 'manual' ? { kind: 'manual' as const } : {}),
+        });
+        this.profileHistoryEntries.set(sessionId, history);
+        this.profileChainIndex.set(sessionId, opts.index);
+        // Persist the switch: activeProfileId and profileHistory must outlive
+        // both the runner and this daemon process, since a session's transcript
+        // is usually read after it has ended. The record is dropped only when
+        // the session itself is removed (see publishRemoved) or when a new chain
+        // is installed over it (see applyProfileChain). Only the profile id and
+        // the prose statusDetail above are written — never a secret, since
+        // profileChains/profileFallbackEntry.secret itself never reaches this
+        // store.
+        this.profileFallbackStore.set(sessionId, {
+          activeProfileId: entry.profile.id,
+          profileHistory: [...history],
+        });
+        await this.writeProfileFallbackStore();
       }
-
-      const switchDetail =
-        `Switched from provider profile '${current.profile.id}' to ` +
-        `'${selection.entry.profile.id}' after quota exhaustion: ${reason}`;
-      log('info', switchDetail);
-      const history = this.profileHistoryEntries.get(sessionId) ?? [];
-      history.push({
-        profileId: selection.entry.profile.id,
-        statusDetail: switchDetail,
-        at: new Date().toISOString(),
-      });
-      this.profileHistoryEntries.set(sessionId, history);
-      this.profileChainIndex.set(sessionId, selection.index);
-      // Persist the switch: activeProfileId and profileHistory must outlive
-      // both the runner and this daemon process, since a session's transcript
-      // is usually read after it has ended. The record is dropped only when
-      // the session itself is removed (see publishRemoved) or when a new chain
-      // is installed over it (see applyProfileChain). Only the profile id and
-      // the prose statusDetail above are written — never a secret, since
-      // profileChains itself never reaches this store.
-      this.profileFallbackStore.set(sessionId, {
-        activeProfileId: selection.entry.profile.id,
-        profileHistory: [...history],
-      });
-      await this.writeProfileFallbackStore();
 
       const session = await this.findSessionAnywhere(sessionId);
       const cwd = session?.project.rootPath;
       if (cwd === undefined || cwd === UNKNOWN_PROJECT_ROOT) {
-        this.failFallback(
-          sessionId,
-          `${switchDetail} (could not reattach: no known working directory)` +
-            this.describeUndeliveredSends(sessionId),
-        );
-        return;
+        return { ok: false, reason: `${statusDetail} (could not reattach: no known working directory)` };
       }
 
+      const state = this.runnerState.get(sessionId);
       const permissionMode = state?.permissionMode;
       // A session whose only turn ever attempted is the one that just
       // failed has never been written to a substrate under any profile;
-      // the fallback must launch the same way (`sessionId:`, not
-      // `resume:`) or it resumes a session id the new provider has never
-      // heard of.
+      // the switch must launch the same way (`sessionId:`, not `resume:`) or
+      // it resumes a session id the new provider has never heard of.
       const wasFresh = this.runnerFresh.get(sessionId) === true;
       // The exhausted runner's own consume loop does not end just because
       // this switch stopped tracking it: dispose it explicitly so its
@@ -4369,8 +4436,8 @@ export class DaemonServer {
         // Bounded by QUOTA_SWITCH_STOP_TIMEOUT_MS (see its doc comment): a
         // wedged subprocess must not be allowed to hold up the switch
         // indefinitely. Safe to proceed regardless of which side of the race
-        // wins, because the epoch bump at the top of this method has already
-        // made this runner's own event callbacks dead to this session.
+        // wins, because the caller's epoch bump has already made this runner's
+        // own event callbacks dead to this session.
         await Promise.race([
           oldRunner.stop().catch(() => undefined),
           new Promise<void>((resolveTimeout) => {
@@ -4381,17 +4448,17 @@ export class DaemonServer {
 
       const resolvedNext = resolveProfile({
         harness: provider,
-        profile: selection.entry.profile,
-        ...(selection.entry.secret !== undefined ? { secret: selection.entry.secret } : {}),
-        ...(selection.entry.env !== undefined ? { env: selection.entry.env } : {}),
-        primaryModel: selection.primaryModel,
-        subagentModel: selection.subagentModel,
+        ...(entry !== undefined ? { profile: entry.profile } : {}),
+        ...(entry?.secret !== undefined ? { secret: entry.secret } : {}),
+        ...(entry?.env !== undefined ? { env: entry.env } : {}),
+        ...(opts.primaryModel !== undefined ? { primaryModel: opts.primaryModel } : {}),
+        ...(opts.subagentModel !== undefined ? { subagentModel: opts.subagentModel } : {}),
       });
       const start: RunnerStartOptions = {
         sessionId,
         cwd,
         profile: resolvedNext,
-        model: selection.primaryModel,
+        ...(opts.primaryModel !== undefined ? { model: opts.primaryModel } : {}),
         ...(wasFresh ? { fresh: true } : {}),
       };
       if (permissionMode !== undefined) start.permissionMode = permissionMode;
@@ -4400,12 +4467,7 @@ export class DaemonServer {
       try {
         attachedSessionId = await this.attach(sessionId, start, provider);
       } catch (attachError) {
-        this.failFallback(
-          sessionId,
-          `${switchDetail} (reattach failed: ${describeError(attachError)})` +
-            this.describeUndeliveredSends(sessionId),
-        );
-        return;
+        return { ok: false, reason: `${statusDetail} (reattach failed: ${describeError(attachError)})` };
       }
 
       if (this.abandonedSwitches.delete(sessionId)) {
@@ -4419,12 +4481,12 @@ export class DaemonServer {
         this.pendingSendsDuringSwitch.delete(sessionId);
         this.bufferedTurns.delete(attachedSessionId);
         await this.runners.get(attachedSessionId)?.interrupt();
-        return;
+        return { ok: true, attachedSessionId };
       }
 
-      // Replay the turn that was in flight when the old profile ran out,
-      // through the session id attach() actually returned: a provider that
-      // names its own session id (Codex) moves bufferedTurns to that id as
+      // Replay the turn that was in flight when the old profile stopped being
+      // usable, through the session id attach() actually returned: a provider
+      // that names its own session id (Codex) moves bufferedTurns to that id as
       // part of the remap, so looking it up under the pre-remap `sessionId`
       // here would silently drop the turn.
       const buffered = this.bufferedTurns.get(attachedSessionId);
@@ -4440,12 +4502,13 @@ export class DaemonServer {
         this.pendingSendsDuringSwitch.delete(sessionId);
         const newRunner = this.runners.get(attachedSessionId);
         let lastSent: { text: string; attachments?: readonly UserContentBlock[] } | undefined;
-        for (const entry of queued) {
-          newRunner?.send(entry.text, entry.attachments);
-          lastSent = entry;
+        for (const queuedEntry of queued) {
+          newRunner?.send(queuedEntry.text, queuedEntry.attachments);
+          lastSent = queuedEntry;
         }
         if (lastSent !== undefined) this.bufferedTurns.set(attachedSessionId, lastSent);
       }
+      return { ok: true, attachedSessionId };
     } finally {
       this.quotaFailureInFlight.delete(sessionId);
       this.jobCompletionDelivery?.request();

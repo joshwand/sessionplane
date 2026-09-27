@@ -372,6 +372,35 @@ export interface RpcRequestMap {
     result: { ok: true };
   };
   /**
+   * Move a live session onto a different provider profile, or to no profile
+   * at all (absent `profile`, meaning the CLI's own auth). Unlike
+   * `sessions.setModel`, this cannot apply to the current runner: base URL
+   * and credential are process environment, so the runner is stopped and a
+   * new one attached under the target profile, keeping the conversation.
+   *
+   * Refused with SessionNotIdle — not queued — unless the runner is idle,
+   * and refused the same way while a quota fallback switch for this session
+   * is already in flight: a manual switch that arrived mid-quota-switch is
+   * dropped rather than stacked behind it.
+   *
+   * `profile`/`profileSecret`/`profileFallbacks` mirror sessions.create's own
+   * fields for the same reason: the daemon never persists a credential, so
+   * this resupplies one every call. On success the fallback chain becomes
+   * `[profile, ...profileFallbacks minus profile]` in the order given;
+   * absent `profile` clears any chain the session had. The switch is
+   * recorded in the returned session's `profileHistory` with `kind: 'manual'`,
+   * distinguishing it from an automatic quota fallback.
+   */
+  'profiles.set': {
+    params: {
+      sessionId: string;
+      profile?: ProviderProfile;
+      profileSecret?: string;
+      profileFallbacks?: ProfileFallbackParam[];
+    };
+    result: { session: Session };
+  };
+  /**
    * Models available for selection. Served by the session's runner when
    * attached, otherwise any attached runner, otherwise a daemon-lifetime
    * cache; never throws for a missing runner — the list is just empty.
@@ -596,4 +625,5 @@ export const RpcErrorCodes = {
   JobOutputUnavailable: -32020, // adopted output path is unsafe/unavailable or the store cannot read it
   JobLimitExceeded: -32021, // job, command, output/read, environment, or sampling ceiling exceeded
   SamplingTargetUnavailable: -32022, // target session cannot accept a durable visible delivery
+  SessionNotIdle: -32023, // profiles.set refused: the runner is not idle, or a quota switch is in flight
 } as const;
