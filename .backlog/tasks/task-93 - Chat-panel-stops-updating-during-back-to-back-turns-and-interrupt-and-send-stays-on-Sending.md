@@ -3,10 +3,11 @@ id: TASK-93
 title: >-
   Chat panel stops updating during back-to-back turns and interrupt-and-send
   stays on Sending
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-27 05:23'
-updated_date: '2026-09-27 05:34'
+updated_date: '2026-09-27 05:38'
 labels: []
 dependencies: []
 type: bug
@@ -38,3 +39,14 @@ Observed on 2026-09-26: a Claude session driven by background-agent completion n
 <!-- SECTION:NOTES:BEGIN -->
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] New evidence from the user: in another VS Code window the stuck Interrupt and send eventually surfaced "Could not send the message: rpc timeout: sessions.interruptAndSend". The extension RPC client timed out waiting for the daemon response, so the daemon did not resolve the call within the client timeout. Check whether the wait for interruption plus idle can outlast the client timeout during back-to-back turns, and whether a timed-out replacement stays staged in the daemon and is later sent as a duplicate. The first investigation agent was stopped by the user before reporting; no findings recorded from it.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-27 05:38
+---
+executor: claude
+session: f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05
+starting: diagnosing stalled panel and interrupt-and-send timeout
+---
+<!-- COMMENTS:END -->
