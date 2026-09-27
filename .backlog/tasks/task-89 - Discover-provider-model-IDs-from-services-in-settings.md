@@ -4,10 +4,12 @@ title: Discover provider model IDs from services in settings
 status: To Do
 assignee: []
 created_date: '2026-09-21 21:47'
+updated_date: '2026-09-27 02:36'
 labels:
   - settings
   - providers
-dependencies: []
+dependencies:
+  - TASK-90
 references:
   - _memory/knowledgeBase/designs/custom-settings-window.md
   - packages/protocol/src/provider-presets.ts
@@ -21,17 +23,17 @@ ordinal: 185152
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Follow-up to TASK-67: populate primary/subagent model pickers from configured providers rather than relying on shipped catalogs or manual IDs. Cover Anthropic, OpenRouter, and supported OpenAI-compatible model-list endpoints, including compatible local servers. Verify support per provider; do not assume Z.ai supports discovery. Ollama-native discovery is an optional adapter. Existing session-level Claude supportedModels and Codex model/list paths require started runners and are separate from settings discovery. Keep discovered catalogs separate from persisted choices. Automatic harness compatibility guarantees, inference-based connection testing, and cross-provider canonical equivalence/fallback mapping are outside scope.
+Follow-up to TASK-67: populate the primary and subagent model pickers in the custom settings window with current provider model IDs. TASK-89 owns the settings-window UI only — the pickers, their loading/error/stale-cache states, and preservation of manual IDs and saved selections. It consumes the catalog-discovery service delivered by TASK-90 rather than implementing its own fetching or caching; TASK-90 owns endpoint access, credential handling, per-endpoint/credential caching, and non-text-model filtering. Existing session-level Claude supportedModels and Codex model/list paths require started runners and are separate from settings discovery. Automatic harness compatibility guarantees, inference-based connection testing, and cross-provider canonical equivalence/fallback mapping are outside scope. Depends on TASK-90 for the discovery service this task consumes.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Users can load and refresh IDs and available display names using the configured endpoint and credentials without starting a runner; large catalogs are searchable in both model pickers.
-- [ ] #2 Loading, authentication failure, timeout and unsupported discovery states are clear; a last-successful cached list remains usable and is isolated by endpoint and credential context.
+- [ ] #1 Users can populate and refresh both the primary and subagent model pickers from TASK-90's catalog-discovery service without starting a runner and without the UI layer making its own endpoint calls or handling credentials directly; large catalogs are searchable in both pickers.
+- [ ] #2 The UI clearly surfaces the loading, authentication-failure, timeout and unsupported-discovery states reported by the discovery service, and remains usable when the discovery service is serving a stale cached list.
 - [ ] #3 Manual IDs and saved selections survive errors or disappearance from remote results; refresh does not modify saved selections, defaults or canonical equivalence mappings.
-- [ ] #4 Discovery excludes known unsuitable non-text models where metadata supports filtering, without claiming verified Claude/Codex compatibility; unsupported servers retain manual entry.
+- [ ] #4 Discovery excludes known unsuitable non-text models per the filtering applied by the discovery service; TASK-89's part is limited to ensuring unsupported servers retain manual entry in the UI.
 - [ ] #5 Credentials remain in the extension host and go only to the intended discovery endpoint, never webview snapshots, model caches or logs.
-- [ ] #6 Tests cover discovery responses, failures, endpoint/credential changes, preserved selections/manual IDs and UI states; canonical settings design and architecture are reconciled at completion.
+- [ ] #6 Tests cover UI states (loading, authentication failure, timeout, unsupported discovery, stale cache), preserved selections/defaults/canonical mappings, and manual IDs; discovery-response and failure-path tests belong to TASK-90. Canonical settings design and architecture are reconciled at completion.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -44,4 +46,6 @@ Follow-up to TASK-67: populate primary/subagent model pickers from configured pr
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0b1db-108a-70c0-bed3-f87004e4c4a3] executor: codex; requested follow-up captured only, no implementation started.
+
+[8e4c1148-460e-4488-a78e-e61c4cc84bec] Rescoped to settings-UI-only per user-approved edit: TASK-89 now consumes TASK-90's catalog-discovery service (fetching, credentials, caching, non-text filtering) instead of implementing its own; added dependency on TASK-90. No implementation performed.
 <!-- SECTION:NOTES:END -->
