@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:02'
-updated_date: '2026-09-27 02:42'
+updated_date: '2026-09-27 02:54'
 labels: []
 dependencies:
   - TASK-31.4
@@ -49,4 +49,6 @@ Design, including the three decisions the manual path faces that the quota path 
 [89d2fc44-9323-4cbc-9aa8-a2bacc1bb991] TASK-46 (explicit stop/restart of a session runner) needs the same extraction this task lists as AC #9: the shared stop-and-reattach path inside handleQuotaFailure. Whichever task is picked up first should do the extraction; the other builds on it. Do not extract it twice.
 
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05 / daemon-brief] Checkpoint 1 done, committed 1fcf56a on this worktree branch. Extracted switchProfile(sessionId, provider, entry, statusDetail, opts) from handleQuotaFailure in packages/daemon/src/server.ts (history record, profileFallbackStore write, chain index, stop old runner, attach new, replay/flush). handleQuotaFailure keeps classification/nextFallbackEntry/exhaustion message. switchProfile owns the quotaFailureInFlight guard add/delete and runnerEpoch bump itself rather than a caller-side finally, to avoid a one-microtask-tick regression that broke the chain-exhaustion test (found and fixed in this checkpoint). Added profiles.set RPC shape and SessionNotIdle error code to packages/protocol/src/rpc.ts, and ProfileSwitchRecord.kind of type manual to packages/protocol/src/types.ts. provider-fallback-rpc.test.ts plus provider-fallback.test.ts, 45 tests, pass unchanged. Next: profiles.set daemon handler and new tests.
+
+Daemon-brief work finished (protocol + daemon scope only): checkpoints 1-3 committed on this worktree branch as 1fcf56a, 523a2d7, 583105a. Full daemon suite run once: 5 pre-existing failing test files (test/jobs-rpc.test.ts, test/managed-jobs-rpc.test.ts, 27 tests) fail identically against the v0.3.4 baseline server.ts, confirmed by swapping the baseline file back in and rerunning them in isolation, so they are environmental (a job-supervisor process spawn issue in this sandbox), not a regression from this change. All provider-fallback and new profiles.set tests pass: 52/52. Typecheck clean on protocol and daemon. Extension/webview wiring (AC1, AC3 UI disabled state, AC8 SessionProfiles update) is out of this briefs scope and untouched.
 <!-- SECTION:NOTES:END -->
