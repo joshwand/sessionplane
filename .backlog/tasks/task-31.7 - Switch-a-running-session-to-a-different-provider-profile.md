@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:02'
-updated_date: '2026-09-27 04:08'
+updated_date: '2026-09-27 05:23'
 labels: []
 dependencies:
   - TASK-31.4
@@ -74,6 +74,8 @@ Investigated defect 2 (suspected) and could not reproduce it; verdict: cannot ha
 Verification: pnpm -r build clean; workspace pnpm -r test: 2700 tests passed, 5 skipped, 0 failures (protocol 56, session-view 73, transcript 213, webview 903, daemon 1030/5 skipped, extension 425). Daemon quota-fallback tests (profile-set-rpc, provider-fallback-rpc, provider-fallback) pass unchanged.
 
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Integrated on main through the review-fix merge. Workspace: pnpm -r build exit 0; pnpm -r test protocol 56, session-view 73, transcript 213, webview 903, daemon 1030 (5 skipped), extension 431, 0 failures. Two adversarial reviews; all confirmed defects fixed with pre-fix-failing tests. Updated _memory/knowledgeBase/designs/session-profile-selection.md (live switch now implemented, deviations) and systemArchitecture.md (provider profiles paragraph). Open: AC6 end to end (extension passes no profileFallbacks; blocked on TASK-31 fallback resolution, awaiting user decision); no manual check in a running VS Code yet. Incidental finding: daemon resume() broadcasts idle after attach regardless of the runner settled status (server.ts ~3436), which can show a busy resumed Codex thread as idle; not fixed.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] User decision: AC6 end to end waits for TASK-31 fallback resolution; not widening this task.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
