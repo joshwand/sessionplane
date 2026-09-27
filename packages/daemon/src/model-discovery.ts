@@ -239,10 +239,11 @@ export function mergeDiscoveredCatalog(
   for (const entry of discovered) {
     const shipped = shippedById.get(entry.id);
     if (shipped !== undefined) {
+      const displayName = shipped.displayName ?? entry.displayName;
       overrides.push({
         id: entry.id,
         canonical: shipped.canonical,
-        displayName: shipped.displayName ?? entry.displayName,
+        ...(displayName !== undefined ? { displayName } : {}),
       });
       continue;
     }
@@ -252,7 +253,11 @@ export function mergeDiscoveredCatalog(
       canonical = scopedCanonical(profile.id, entry.id);
     }
     usedCanonicals.add(canonical);
-    overrides.push({ id: entry.id, canonical, displayName: entry.displayName });
+    overrides.push({
+      id: entry.id,
+      canonical,
+      ...(entry.displayName !== undefined ? { displayName: entry.displayName } : {}),
+    });
   }
 
   return withCatalogOverrides(profile, overrides);
