@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-27 05:23'
-updated_date: '2026-09-27 05:58'
+updated_date: '2026-09-27 06:01'
 labels: []
 dependencies: []
 type: bug
@@ -44,6 +44,8 @@ Observed on 2026-09-26: a Claude session driven by background-agent completion n
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Root cause (a) not conclusively found: daemon.log only retains the current file plus one rotated file, about 1 minute apart, so the actual incident window (transcript activity 2026-09-27 02:21 to 04:08 UTC) has no daemon-log coverage; it was already overwritten by the time of investigation. Code review of packages/daemon/src/feed.ts (SessionFeed.drain and drainOnce) and packages/transcript/src/watch.ts (watchPath) found no obvious permanent-stall mechanism: fs.watch failures are caught, and a 5 second poll backstops mtime and size changes independent of fs.watch; JsonlTailReader detects inode rotation and truncation and resets. Closing and reopening the panel recovering it is consistent with a fresh feed or reader discarding whatever bad state the live one was in, but the exact state could not be pinned down without log coverage of the stall window. Recommend longer daemon-log retention or session-scoped debug logging around SessionFeed drain and watch lifecycle so a future occurrence is diagnosable.
 
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] TASK-94 evidence, not fixed here, out of scope for TASK-93: ClaudeSdkRunner.interrupt() in packages/daemon/src/runners/claude-sdk.ts around lines 621 to 623 calls queryHandle.interrupt(), which aborts the SDK current turn wholesale. There is no path that interrupts only the foreground stream while leaving an in-flight Task-tool background subagent running; the whole turn, including delegated tool calls, goes down together. This looks like the mechanism TASK-94 describes. Tests: packages/daemon test/interrupt-send-timeout.test.ts (new, 1 test) plus test/runner-rpc.test.ts (26) and test/codex-rpc.test.ts (4) all pass. tsc -b is clean for @vsagent/daemon.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Full workspace suite after the fix: pnpm -r test passes cleanly across all packages (protocol 64, session-view 73, transcript 213, webview 903, daemon 1061 passed plus 5 pre-existing skips, extension 431; 2745 passed total, 0 failed). Architecture note: systemArchitecture.md Composer interruption and queue paragraph still accurately describes the wait (interrupt plus idle); the fix only bounds that wait with a timeout and does not change the described behavior, so no architecture or design update is needed for this change. AC1 (root cause identified for a) is only partially met, evidence and recommendation recorded above; AC1 for b, AC3, and AC4 are met by the fix and regression test. Leaving status In Progress and ACs unchecked for the orchestrator to review and finalize.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
