@@ -14,7 +14,7 @@ import {
   type Session,
 } from '@vsagent/protocol';
 
-import type { ModelChoice } from './bridge.js';
+import type { ComposerProfileOption, ModelChoice } from './bridge.js';
 
 // The context readout's own formatting lives in context-meter.ts, which the
 // sidebar row model also reads; re-exported here so the callers that have
@@ -30,6 +30,15 @@ export { contextMeterText, formatTokens } from './context-meter.js';
  */
 const MODEL_PICKER_TITLE = 'Model for the next turn';
 const PERMISSION_PICKER_LABEL = 'Permission mode';
+/**
+ * A profile switch cannot apply to the running turn the way a model change
+ * can: base URL and credential are process environment, so the runner has to
+ * be stopped and reattached. The picker carries this explanation always,
+ * rather than only while it happens to be disabled, matching how the model
+ * and permission pickers state what they do rather than why they are enabled.
+ */
+const PROFILE_PICKER_TITLE =
+  'Provider profile for this session — switching stops and restarts the session runner, so it is only available while idle';
 
 /** Joins the mode name to the active mode's own description, when it has one. */
 export function permissionPickerTitle(description: string | undefined): string {
@@ -88,8 +97,16 @@ export interface ComposerPickersProps {
   session: Session | undefined;
   permissionMode: string;
   models: ModelChoice[];
+  /**
+   * Undefined until the host's `profiles` message arrives for this session —
+   * distinct from an empty/unprofiled-only list, which is a real answer that
+   * hides the picker rather than disabling it for want of data.
+   */
+  profiles: ComposerProfileOption[] | undefined;
+  currentProfileId: string | null;
   onSetPermissionMode: (mode: string) => void;
   onSetModel: (model: string) => void;
+  onSetProfile: (profileId: string | null) => void;
 }
 
 export interface ComposerReadoutsProps {
@@ -163,6 +180,25 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
     options.unshift({ value: current, displayName: current });
   }
 
+  // Optimistic profile selection, re-synced whenever a new `profiles` message
+  // arrives — including one that re-sends the prior current id, which is how
+  // a refused or failed switch reverts the control.
+  const [profileId, setProfileId] = useState<string | null>(props.currentProfileId);
+  useEffect(() => {
+    setProfileId(props.currentProfileId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.profiles, props.currentProfileId]);
+
+  const profileOptions = props.profiles ?? [];
+  // Real profiles, excluding the always-present unprofiled (CLI-auth) row.
+  // Shown only once at least one exists — a picker offering nothing but the
+  // state every session was already in before profiles existed is not worth
+  // the toolbar space it would take from the model and permission pickers.
+  const hasRealProfiles = profileOptions.some((p) => p.id !== null);
+  const profilesLoaded = props.profiles !== undefined;
+  const sessionRunning = props.session !== undefined && props.session.status !== 'idle';
+  const profileDisabled = props.session === undefined || !profilesLoaded || sessionRunning;
+
   const codexDescriptions: Record<string, string> = {
     default: 'Prompt for untrusted actions; workspace-write sandbox',
     auto: 'Codex automatically reviews approval requests; workspace-write sandbox',
@@ -218,6 +254,35 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
           </option>
         ))}
       </select>
+      {hasRealProfiles && (
+        <>
+          <label className="picker-label" htmlFor="profile-select">
+            Provider profile
+          </label>
+          <select
+            id="profile-select"
+            title={PROFILE_PICKER_TITLE}
+            value={profileId ?? ''}
+            disabled={profileDisabled}
+            onChange={(e) => {
+              const next = e.target.value === '' ? null : e.target.value;
+              setProfileId(next);
+              props.onSetProfile(next);
+            }}
+          >
+            {profileOptions.map((p) => (
+              <option
+                key={p.id ?? ''}
+                value={p.id ?? ''}
+                disabled={p.unavailableReason !== undefined}
+                title={[p.detail, p.unavailableReason].filter((s) => s !== undefined).join(' — ') || undefined}
+              >
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
     </div>
   );
 }
