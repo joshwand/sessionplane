@@ -63,7 +63,7 @@ Status derivation details that matter below:
 
 | Action | Session status | Runner and turn | Subagents and background tasks | Detached jobs | Panel subscription |
 | --- | --- | --- | --- | --- | --- |
-| `sessions.interrupt` | Recomputed via `mapRunnerStatus` (`server.ts:2408-2413`) | Claude: `queryHandle.interrupt()` then `setStatus('idle')` (`claude-sdk.ts:621-624`). Codex: `turn/interrupt {threadId, turnId}`, stays busy until `turn/completed` (`codex.ts:324-346`) | Claude: all background tasks killed, because vsagent does not declare `perTaskStopAffordance` (section 4.1). Codex: cascade to child threads undocumented (inferred none guaranteed) | None | None |
+| `sessions.interrupt` | Recomputed via `mapRunnerStatus` (`server.ts:2408-2413`) | Claude: `queryHandle.interrupt()` then `setStatus('idle')` (`claude-sdk.ts:621-624`). Codex: `turn/interrupt {threadId, turnId}`, stays busy until `turn/completed` (`codex.ts:324-346`) | Claude: background tasks spared, because the runner declares `perTaskStopAffordance` (section 4.1); before TASK-94 they were all killed. Codex: cascade to child threads undocumented (inferred none guaranteed) | None | None |
 | `sessions.interruptAndSend` | Replacement staged in `interruptSends`; released when interrupt confirmed and the same runner emits idle (`server.ts:2415-2486`, `4108-4113`, `4273-4296`); 20 s bound (`server.ts:380`); plain send when `runner.status === 'idle'` (`server.ts:2441-2444`) | As interrupt | As interrupt | Runner exit mid-handshake rejects (`server.ts:4082-4088`) | None; job completion delivery re-polled (`server.ts:2460, 4294`) |
 | `sessions.send` while busy | Daemon queues only during a quota or profile switch (`server.ts:2317-2352`); otherwise `runner.send()` | Claude: pushed onto the input `AsyncQueue` drained by the SDK (`claude-sdk.ts:424-438`). Codex: similar (inferred) | None | None | None |
 | Stop or close session | No `sessions.stop` or `sessions.close` RPC. Only worktree removal stops runners (`stopRunnersUnder`, `server.ts:3893-3929`) | Claude `stop()`: deny pending permissions, reset tracker, close input, interrupt, exited (`claude-sdk.ts:626-639`). Codex `stop()`: abort naming, deny approvals, close the pool lease, exited (`codex.ts:426-436`) | Claude: tracker cleared and background tasks killed by the interrupt. Codex: lease close drops ownership only (`codex-pool.ts:114-117`); no `turn/interrupt` is sent, so a running turn and its child threads may continue unowned in the shared app-server (inferred) | Untouched | None |
@@ -87,7 +87,8 @@ Status derivation details that matter below:
   interrupt spares running background agents and workflows and only aborts the
   current turn. Without it the CLI fails closed and an interrupt kills background
   tasks, on the reasoning that a spared task would otherwise be unstoppable from a
-  consumer that has no per-task stop. vsagent does not set it (`claude-sdk.ts:260-275`).
+  consumer that has no per-task stop. `ClaudeSdkRunner` declares it
+  (`PER_TASK_STOP_AFFORDANCE` in `claude-sdk.ts`).
   One-shot `-p` runs kill background tasks at result release regardless.
 - `Query.stopTask(taskId)` stops one task and emits a stopped `task_notification`
   (`sdk.d.ts:3206-3210`). vsagent wraps it as `sessions.stopTask`.
@@ -139,6 +140,18 @@ kills running background agents (`sdk.d.ts:1785-1804`). The parent then received
 `sessions.interrupt`, to `stop()` (`claude-sdk.ts:636`), and therefore to quota
 fallback and profile switches. The terminal's Escape does not do this, consistent
 with the terminal declaring the affordance (inferred).
+
+Resolution. The runner now declares `perTaskStopAffordance`, so `sessions.interrupt`
+and `sessions.interruptAndSend` end only the current turn. Because interrupt no
+longer ends background work, `ClaudeSdkRunner.stop()` stops every tracked running
+task itself: it issues all `Query.stopTask` calls concurrently and waits at most
+`STOP_TASKS_TIMEOUT_MS` (2 seconds), since `stopTask` has no timeout of its own and
+a wedged CLI must not block the input close and interrupt that follow. Stop therefore
+still ends background work on session teardown, profile switch and quota fallback.
+Open: background work the task tracker has not yet seen (no `task_started` received
+when `stop()` runs) is neither interrupted nor explicitly stopped; whether CLI process
+exit ends it is unverified. Background agents surviving a live interrupt is covered by
+unit tests of the option wiring, not yet by a live reproduction.
 
 Fixing it by declaring the affordance is a contract change: once declared, the CLI
 assumes the consumer can stop tasks individually, so vsagent must offer a reachable
@@ -207,6 +220,8 @@ already exists. Codex keeps its current per-turn interrupt; its child-thread sco
 disclosed as unknown per [M3 detached work](m3-detached-work.md) section 2.2.
 
 Decision: B (turn only). Declare `perTaskStopAffordance`; add a Stop all tasks action beside per-task stop.
+
+Status: the declaration is implemented (TASK-94). The Stop all tasks action remains open (TASK-96.2).
 
 ### 6.2 Do background tasks make a session busy?
 
