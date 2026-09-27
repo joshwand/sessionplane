@@ -70,7 +70,7 @@ Status derivation details that matter below:
 | `sessions.stopTask` | No status effect; refused during quota failure (`server.ts:2488-2523`) | Claude: `queryHandle.stopTask(id)` if the tracker has it running (`claude-sdk.ts:614-619`) | Stops exactly the named task; SDK emits `task_notification` stopped (`sdk.d.ts:3206-3210`). Task ids do not survive a runner swap. Codex: no equivalent; `canStop=false` (TASK-17.2.7) | n/a | None |
 | Permission deny or timeout | Turn continues | Deny via `respondPermission` (`claude-sdk.ts:488-503`); timeout auto-denies (`claude-sdk.ts:462-467`) | None | None | `permission.resolved` |
 | Quota fallback, manual profile switch | `runnerEpoch` bumped first; new runner under next profile replays the buffered turn (`server.ts:4320-4370, 4584+, 4705-4746`) | Old runner stopped, new one attached | Tracker state dropped with the old runner; Claude tasks killed by the old runner's stop | None | Regenerated for the new runner |
-| Daemon restart (`vsagent.restartDaemon`) | Clients reconnect (`extension/src/daemon-client.ts:169-199, 272-273`) | `daemon.shutdown` replies first, then a deferred teardown that aborts a non-forced shutdown if live work appeared (`server.ts:2030-2048`). What the shutdown hook does to runners is not traced (inferred: runners stopped) | Unknown (inferred lost with runners) | Designed to survive (`job-resource-runtime.ts:78-90`) | Sockets closed; client respawns |
+| Daemon restart (`vsagent.restartDaemon`) | Clients reconnect (`extension/src/daemon-client.ts:169-199, 272-273`) | `daemon.shutdown` replies first, then a deferred teardown that aborts a non-forced shutdown if live work appeared (`server.ts:2030-2048`). The shutdown hook (`main.ts:125` `onShutdownRequested` to `shutdown()` to `DaemonServer.close()`, `server.ts:4883`) waits out in-flight quota switches, disposes managed and adopted jobs, then awaits `stop()` on every runner in turn (`server.ts:4936`) before closing feeds and sockets | Claude: ended, because `ClaudeSdkRunner.stop()` stops each tracked running task (bounded by `STOP_TASKS_TIMEOUT_MS`) and then ends the query (section 5.1) | Designed to survive (`job-resource-runtime.ts:78-90`) | Sockets closed; client respawns |
 | Daemon crash | Next start re-derives from disk via the Observer | Claude CLI child spawned inside `query()` without a detached flag (inferred: dies or is orphaned) | Presumed lost | Survive via `supervisor.json` | Fresh reconnect |
 | Close panel | None | None | None | None | `sessions.unsubscribe`; feed reaped when unreferenced |
 | Reload or quit VS Code | None | None; daemon keeps runners (`extension.ts:1483-1486`) | None | None | Client disposed |
@@ -343,7 +343,7 @@ stream. A and B are achievable now.
 Recommendation: A now, counting running background tasks as live work and listing
 affected sessions and tasks in the confirmation; after restart, mark sessions whose
 runner died mid-work with a visible status detail. Revisit C under TASK-9 once
-unknowns 7.1 and 7.2 are resolved.
+unknown 7.1 (daemon crash) is resolved.
 
 Decision: A (refuse a non-forced restart while runners or background tasks are live; forced restart lists what it ends; sessions cut off mid-work get a visible status detail).
 
@@ -364,25 +364,47 @@ Decision: B (notify on ownership change and disable the composer with a reason),
 
 ## 7. Unknowns to verify before implementation
 
-1. What the `daemon.shutdown` hook does to runners and their CLI children
-   (`server.ts:2034-2048` and the registered `onShutdownRequested`).
-2. Whether the Claude CLI child survives or is orphaned when the daemon crashes, and
-   whether its background tasks keep running.
-3. Whether Terminal Escape declares `perTaskStopAffordance`, and whether declaring it
-   in vsagent changes any other CLI behavior.
-4. Whether `interrupt()` on a query with no active turn resolves promptly and what it
-   returns in `still_queued`.
-5. Whether task notifications arriving mid-turn are attached to the running turn
-   (the transcript shows `queue-operation` remove plus `queued_command` attachments)
-   or always start a new turn.
-6. Whether Codex `turn/interrupt` cascades to child threads, and what happens to a
-   running Codex turn after its lease is closed.
-7. Whether the stuck-Sending path in 5.2(b) reproduces with a real SDK session with
-   the foreground idle and one background agent running.
-8. Whether CLI process exit ends background work the task tracker has not yet seen
-   (no `task_started` received when `ClaudeSdkRunner.stop()` runs).
-9. Whether the SDK emits `task_started` for a Bash command started with
-   `run_in_background` in a daemon-hosted session (TASK-96.7).
+Each item needs a live session; the static evidence is recorded with it.
+
+1. Daemon crash. The SDK spawns the CLI child with piped stdio and without
+   `detached` (`sdk.mjs`), so it is an ordinary child in the daemon's process group.
+   Whether it exits on stdin EOF when the daemon dies, and whether its background
+   tasks die with it, is decided inside the compiled CLI. Check: `kill -9` the daemon
+   during a turn with a background agent running and watch the CLI process and the
+   agent.
+2. Side effects of `perTaskStopAffordance`. The SDK forwards the option unchanged in
+   its initialize request; any CLI behaviour besides sparing background tasks on
+   interrupt is not visible from the JS wrapper. Whether the terminal CLI declares it
+   for Escape is likewise not visible. Check: compare a session with and without the
+   option for turn completion and notification behaviour.
+3. Interrupt with no active turn. `Query.interrupt()` returns `{still_queued,
+   cancelled}` passed through from the CLI's control response; promptness and
+   contents when no turn runs are CLI-side. Check: call `interrupt()` between turns
+   and record the latency and response. Needed by TASK-93.
+4. Task notifications arriving mid-turn. The SDK has `queued_command` attachments and
+   fold-in-flight handling for queued prompts, but nothing states whether a task
+   notification joins the running turn or always starts a new one. Check: let a
+   background agent finish during a foreground turn and inspect the transcript.
+   Needed by TASK-96.3.
+5. Codex cascade. vsagent sends `turn/interrupt` only for its own thread and turn
+   (`codex.ts:324-337`), and the generated v2 schema has a separate `interruptAgent`
+   collab tool (`generated/codex/v2/CollabAgentTool.ts`), which suggests children are
+   interrupted explicitly rather than by cascade. The app-server behaviour, and what
+   happens to a running turn after its lease closes, is not visible from the client.
+   Check: interrupt a parent turn that has spawned a child agent and watch the child.
+6. Stuck Sending reproduction. Section 5.2(b) traces the path from code; no test drives
+   an idle foreground with a running background task through `sessions.interruptAndSend`.
+   Check: that exact sequence in a real session, watching for the 20-second bound.
+   Needed by TASK-93.
+7. Background work the tracker has not seen. `ClaudeSdkRunner.stop()` stops only tasks
+   the tracker has as running. Whether CLI exit ends work whose `task_started` had not
+   arrived is unverified. Check: stop a runner immediately after a background tool
+   call is issued and look for the surviving process.
+8. Background Bash reporting. `TaskTracker` classifies a `task_started` without a
+   subagent type (for example `task_type: 'shell'`) as a `tool-run`, and its tests
+   cover that event, but nothing shows the CLI emitting it for a Bash call with
+   `run_in_background` in a daemon-hosted session. Check: run such a command and look
+   for `task_started`. First step of TASK-96.7.
 
 ## 8. Related tasks and designs
 
