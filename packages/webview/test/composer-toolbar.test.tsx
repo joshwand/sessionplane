@@ -16,7 +16,7 @@ import {
   readCostUsd,
   spendText,
 } from '../src/ComposerToolbar.js';
-import type { ModelChoice } from '../src/bridge.js';
+import type { ComposerProfileOption, ModelChoice } from '../src/bridge.js';
 
 afterEach(cleanup);
 
@@ -35,12 +35,21 @@ const models: ModelChoice[] = [
   { value: 'opus', displayName: 'Opus' },
 ];
 
+const profiles: ComposerProfileOption[] = [
+  { id: null, label: 'CLI auth' },
+  { id: 'work', label: 'Work', detail: 'sonnet' },
+  { id: 'personal', label: 'Personal', detail: 'opus', unavailableReason: 'missing credential' },
+];
+
 function renderToolbar(overrides: {
   session?: Session | undefined;
   permissionMode?: string;
   models?: ModelChoice[];
+  profiles?: ComposerProfileOption[] | undefined;
+  currentProfileId?: string | null;
   onSetPermissionMode?: (mode: string) => void;
   onSetModel?: (model: string) => void;
+  onSetProfile?: (profileId: string | null) => void;
   settingsOpen?: boolean;
   onToggleSettings?: () => void;
 } = {}) {
@@ -53,8 +62,11 @@ function renderToolbar(overrides: {
         session={session}
         permissionMode={overrides.permissionMode ?? 'default'}
         models={overrides.models ?? models}
+        profiles={'profiles' in overrides ? overrides.profiles : profiles}
+        currentProfileId={overrides.currentProfileId ?? null}
         onSetPermissionMode={overrides.onSetPermissionMode ?? (() => undefined)}
         onSetModel={overrides.onSetModel ?? (() => undefined)}
+        onSetProfile={overrides.onSetProfile ?? (() => undefined)}
       />
       <ComposerReadouts
         session={session}
@@ -230,6 +242,135 @@ describe('ComposerToolbar: model picker', () => {
       'sonnet',
       'opus',
     ]);
+  });
+});
+
+describe('ComposerToolbar: provider profile picker', () => {
+  it('renders every profile plus the unprofiled row, with the current one selected', () => {
+    const { container } = renderToolbar({ currentProfileId: 'work' });
+    const picker = select(container, 'profile-select');
+    expect([...picker.options].map((o) => o.value)).toEqual(['', 'work', 'personal']);
+    expect([...picker.options].map((o) => o.textContent)).toEqual(['CLI auth', 'Work', 'Personal']);
+    expect(picker.value).toBe('work');
+  });
+
+  it('shows the target model as option detail', () => {
+    const { container } = renderToolbar();
+    const picker = select(container, 'profile-select');
+    const work = [...picker.options].find((o) => o.value === 'work');
+    expect(work?.title).toContain('sonnet');
+  });
+
+  it('disables an option with an unavailable reason, naming it on the title', () => {
+    const { container } = renderToolbar();
+    const picker = select(container, 'profile-select');
+    const personal = [...picker.options].find((o) => o.value === 'personal');
+    expect(personal?.disabled).toBe(true);
+    expect(personal?.title).toContain('missing credential');
+  });
+
+  it('posts setProfile on change and updates the selection optimistically', () => {
+    const onSetProfile = vi.fn();
+    const { container } = renderToolbar({ currentProfileId: null, onSetProfile });
+    const picker = select(container, 'profile-select');
+    fireEvent.change(picker, { target: { value: 'work' } });
+    expect(onSetProfile).toHaveBeenCalledWith('work');
+    expect(picker.value).toBe('work');
+  });
+
+  it('posts null when switching back to the unprofiled row', () => {
+    const onSetProfile = vi.fn();
+    const { container } = renderToolbar({ currentProfileId: 'work', onSetProfile });
+    fireEvent.change(select(container, 'profile-select'), { target: { value: '' } });
+    expect(onSetProfile).toHaveBeenCalledWith(null);
+  });
+
+  it('is disabled while the session is running, with a tooltip explaining why', () => {
+    const { container } = renderToolbar({ session: { ...baseSession, status: 'running' } });
+    const picker = select(container, 'profile-select');
+    expect(picker.disabled).toBe(true);
+    expect(picker.title).toContain('restarts');
+    expect(picker.title).toContain('idle');
+  });
+
+  it('is disabled without a session', () => {
+    const { container } = renderToolbar({ session: undefined });
+    expect(select(container, 'profile-select').disabled).toBe(true);
+  });
+
+  it('is disabled before any profiles message has arrived', () => {
+    const { container } = renderToolbar({ profiles: undefined });
+    // No message yet means no real profile is known, so the picker itself is
+    // absent — same as the only-unprofiled case, since there is nothing to pick.
+    expect(container.querySelector('#profile-select')).toBeNull();
+  });
+
+  it('is hidden entirely when only the unprofiled row exists', () => {
+    const { container } = renderToolbar({ profiles: [{ id: null, label: 'CLI auth' }] });
+    expect(container.querySelector('#profile-select')).toBeNull();
+  });
+
+  it('re-syncs to a new current profile when a fresh profiles message arrives', () => {
+    const { container, rerender } = render(
+      <ComposerPickers
+        session={baseSession}
+        permissionMode="default"
+        models={models}
+        profiles={profiles}
+        currentProfileId="work"
+        onSetPermissionMode={() => undefined}
+        onSetModel={() => undefined}
+        onSetProfile={() => undefined}
+      />,
+    );
+    expect(select(container, 'profile-select').value).toBe('work');
+    rerender(
+      <ComposerPickers
+        session={baseSession}
+        permissionMode="default"
+        models={models}
+        profiles={[...profiles]}
+        currentProfileId="personal"
+        onSetPermissionMode={() => undefined}
+        onSetModel={() => undefined}
+        onSetProfile={() => undefined}
+      />,
+    );
+    expect(select(container, 'profile-select').value).toBe('personal');
+  });
+
+  it('reverts an optimistic pick when the host re-sends the prior current id', () => {
+    const onSetProfile = vi.fn();
+    const { container, rerender } = render(
+      <ComposerPickers
+        session={{ ...baseSession, status: 'idle' }}
+        permissionMode="default"
+        models={models}
+        profiles={profiles}
+        currentProfileId="work"
+        onSetPermissionMode={() => undefined}
+        onSetModel={() => undefined}
+        onSetProfile={onSetProfile}
+      />,
+    );
+    const picker = select(container, 'profile-select');
+    fireEvent.change(picker, { target: { value: 'personal' } });
+    expect(picker.value).toBe('personal');
+    // The switch was refused; the host re-sends the same profiles list and the
+    // current id it always had, and the control snaps back to it.
+    rerender(
+      <ComposerPickers
+        session={{ ...baseSession, status: 'idle' }}
+        permissionMode="default"
+        models={models}
+        profiles={[...profiles]}
+        currentProfileId="work"
+        onSetPermissionMode={() => undefined}
+        onSetModel={() => undefined}
+        onSetProfile={onSetProfile}
+      />,
+    );
+    expect(picker.value).toBe('work');
   });
 });
 

@@ -769,10 +769,15 @@ pre.stderr { color: var(--va-error); }
 }
 
 /* The pickers absorb what the footer cannot fit, down to a floor that still
-   shows the head of the option in force. */
+   shows the head of the option in force. Three of them (model, permissions,
+   provider profile) now compete for that shrinking space, so the selected
+   option's text also clips with an ellipsis instead of running under the
+   next pill unreadably. */
 .toolbar-pickers select {
   flex: 0 1 auto;
   min-width: 4.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .toolbar-readouts {
