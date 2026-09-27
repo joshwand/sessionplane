@@ -1,9 +1,11 @@
 ---
 id: TASK-90.4
 title: OpenAI-compatible server model-catalog discovery adapter
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-27 02:56'
+updated_date: '2026-09-27 03:44'
 labels: []
 dependencies: []
 parent_task_id: TASK-90
@@ -28,3 +30,24 @@ Add a discovery adapter for OpenAI-compatible model-list endpoints at a user-con
 - [ ] #3 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #4 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Protocol: optional ProviderProfile.modelDiscovery { kind: 'openai-compatible'; url?: string } (explicit opt-in; no inference from URL or harness). Default url = baseUrl joined with /v1/models (named constant); validate in validateProfile / any zod schema.
+2. Extension settings parser (profile-preferences.ts) accepts the field from JSON settings; no settings-UI control in this task.
+3. Daemon adapter packages/daemon/src/discovery/openai-compatible.ts: handles profiles whose modelDiscovery.kind is openai-compatible; credential optional (local servers need none; send Bearer when present); parses {data:[{id}]} strictly, ignores malformed items; no canonical (scoped canonical per TASK-90 policy).
+4. Tests with fake fetch: LiteLLM-style, LM Studio / llama.cpp / vLLM-style responses, auth header present/absent, malformed body falls back, url override.
+5. Service wiring into server/extension out of scope; separate task.
+<!-- SECTION:PLAN:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-27 03:44
+---
+executor: claude
+session: 9e10f589-1fe2-4b68-a14b-5dd9f53cf884
+starting: delegate OpenAI-compatible /v1/models adapter to worktree agent
+---
+<!-- COMMENTS:END -->
