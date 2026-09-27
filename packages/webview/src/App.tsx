@@ -7,6 +7,7 @@ import {
   onHostMessage,
   vscodeApi,
   type CommandInfo,
+  type ComposerProfileOption,
   type FileSuggestionState,
   type ModelChoice,
   type SettingsEntry,
@@ -115,6 +116,10 @@ export function App(): JSX.Element {
   const [permissions, setPermissions] = useState<PermissionRequestState[]>([]);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [models, setModels] = useState<ModelChoice[]>([]);
+  // undefined means no 'profiles' message has arrived for this session yet —
+  // distinct from an answer that carries only the unprofiled row.
+  const [profiles, setProfiles] = useState<ComposerProfileOption[] | undefined>(undefined);
+  const [currentProfileId, setCurrentProfileId] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<FileSuggestionState | undefined>();
   /** Attachments the next turn will carry, in the order they were added. */
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
@@ -513,6 +518,8 @@ export function App(): JSX.Element {
             // catalog masquerade as choices for this cold session while its
             // host fetch is in flight.
             setModels([]);
+            setProfiles(undefined);
+            setCurrentProfileId(null);
             setSettings(undefined);
             setSettingsError(undefined);
           } else if (message.session.permissionMode !== undefined) {
@@ -605,6 +612,8 @@ export function App(): JSX.Element {
             confirmedPermissionModeRef.current = mode;
             setPermissionMode(mode);
             setModels([]);
+            setProfiles(undefined);
+            setCurrentProfileId(null);
             setSettings(undefined);
             setSettingsError(undefined);
           } else if (message.session.permissionMode !== undefined) {
@@ -699,6 +708,10 @@ export function App(): JSX.Element {
           break;
         case 'models':
           setModels(message.models);
+          break;
+        case 'profiles':
+          setProfiles(message.profiles);
+          setCurrentProfileId(message.currentProfileId);
           break;
         case 'fileSuggestions':
           setSuggestions({
@@ -1161,12 +1174,15 @@ export function App(): JSX.Element {
               session={session}
               permissionMode={permissionMode}
               models={models}
+              profiles={profiles}
+              currentProfileId={currentProfileId}
               onSetPermissionMode={(mode) => {
                 setPermissionMode(mode);
                 pendingPermissionModeRef.current = mode;
                 vscodeApi().postMessage({ type: 'setPermissionMode', mode });
               }}
               onSetModel={(model) => vscodeApi().postMessage({ type: 'setModel', model })}
+              onSetProfile={(profileId) => vscodeApi().postMessage({ type: 'setProfile', profileId })}
             />
           }
           readouts={

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:02'
-updated_date: '2026-09-27 02:20'
+updated_date: '2026-09-27 02:29'
 labels: []
 dependencies:
   - TASK-31.4
@@ -56,6 +56,8 @@ Design, including the three decisions the manual path faces that the quota path 
 
 <!-- SECTION:NOTES:BEGIN -->
 [89d2fc44-9323-4cbc-9aa8-a2bacc1bb991] TASK-46 (explicit stop/restart of a session runner) needs the same extraction this task lists as AC #9: the shared stop-and-reattach path inside handleQuotaFailure. Whichever task is picked up first should do the extraction; the other builds on it. Do not extract it twice.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05 / webview-brief] Implemented the webview half only: bridge.ts ComposerProfileOption type and the profiles/setProfile message contract (host to webview type profiles with profiles and currentProfileId; webview to host type setProfile with profileId); a profile select id=profile-select in ComposerPickers (ComposerToolbar.tsx) mirroring the model select, hidden unless a real non-unprofiled profile exists, disabled unless the session is idle with a tooltip explaining the restart, with optimistic selection that re-syncs and reverts on a fresh profiles message; App.tsx wiring (state, session-switch reset, message handler, postMessage callback); style.css text-overflow ellipsis on toolbar-pickers select for the third picker at narrow widths. 11 new tests plus the 26 existing composer-toolbar tests pass unchanged (37 of 37); full webview suite 903 of 903; tsc noEmit clean. Did not touch packages/extension (host side, separate brief) or packages/daemon/protocol. Commits on branch worktree-agent-ae622455eb59a1a34: 04666ca (message contract and picker), 5c373ff (tests and CSS).
 <!-- SECTION:NOTES:END -->
 
 ## Comments

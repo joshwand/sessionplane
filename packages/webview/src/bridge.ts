@@ -51,6 +51,21 @@ export interface ModelChoice {
   description?: string;
 }
 
+/**
+ * One row of the composer's provider-profile picker: the profiles serving the
+ * session's own agent, plus an unprofiled (CLI-auth) row with `id: null`. The
+ * host filters by agent; the webview shows whatever it is sent.
+ */
+export interface ComposerProfileOption {
+  /** `null` marks the CLI-auth row — no profile, no stored credential. */
+  id: string | null;
+  label: string;
+  /** The model the switch would run on, shown so the choice is visible before the click. */
+  detail?: string;
+  /** Set when the option cannot be chosen right now (e.g. missing credential); disables the row. */
+  unavailableReason?: string;
+}
+
 /** One curated row of the resolved settings chain, with the tier that supplied it. */
 export interface SettingsEntry {
   key: string;
@@ -93,6 +108,13 @@ export type HostMessage =
   | { type: 'permissionResolved'; requestId: string }
   | { type: 'commands'; commands: CommandInfo[] }
   | { type: 'models'; models: ModelChoice[] }
+  /**
+   * The provider profiles serving this session's agent, plus an unprofiled
+   * row, with `currentProfileId` naming the one the session is attached under
+   * (`null` for unprofiled). Sent alongside `models` on session load and again
+   * whenever the set or the current profile changes.
+   */
+  | { type: 'profiles'; profiles: ComposerProfileOption[]; currentProfileId: string | null }
   /**
    * Answer to one queryFiles, echoing the query it answers so a reply that
    * arrives after the user typed on can be discarded rather than repopulating
@@ -250,6 +272,12 @@ export type ViewMessage =
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }
+  /**
+   * Switch the session to a different provider profile (`null` for
+   * unprofiled/CLI-auth). Unlike setModel this stops and reattaches the
+   * runner, so the host only accepts it while the session is idle.
+   */
+  | { type: 'setProfile'; profileId: string | null }
   /** Read the session's resolved settings chain; answered with a 'settings' message. */
   | { type: 'getSettings' }
   /** Branch the session at this transcript message uuid (inclusive). */
