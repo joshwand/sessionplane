@@ -32,7 +32,14 @@ const AGENT_LABELS: Readonly<Record<AgentProvider, string>> = {
   codex: "Codex CLI",
 };
 
-async function credentialStatusForProfile(
+/**
+ * Resolve where a profile's credential comes from, checking scoped
+ * session/profile environment before the client-side stored-or-ambient
+ * status. Shared with the composer's live profile-switch picker
+ * (composer-profiles.ts), which needs the same missing-credential detection
+ * the creation picker already does, without prompting from the composer.
+ */
+export async function credentialStatusForProfile(
   profile: ProviderProfile,
   deps: Pick<PickAgentAndProfileDeps, "config" | "secrets" | "ambient">,
   warnings: Set<string>,

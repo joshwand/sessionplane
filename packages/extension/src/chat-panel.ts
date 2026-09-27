@@ -6,7 +6,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 
 import * as vscode from 'vscode';
 
-import type { Attachment, ChainSummary, ChatItem, DetachedJob, ProviderProfile, RpcRequestMap, Session, TaskNode, TaskRef } from '@vsagent/protocol';
+import type { AgentProvider, Attachment, ChainSummary, ChatItem, DetachedJob, ProviderProfile, RpcRequestMap, Session, TaskNode, TaskRef } from '@vsagent/protocol';
 import { FILE_SEARCH_LIMIT, RpcErrorCodes } from '@vsagent/protocol';
 
 import { DaemonRpcError, type DaemonClient } from './daemon-client.js';
@@ -93,6 +93,7 @@ type ViewMessage =
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }
+  | { type: 'setProfile'; profileId: string | null }
   | { type: 'getSettings' }
   | { type: 'forkFrom'; atUuid: string }
   | { type: 'loadEarlier'; cursor: string }
@@ -127,6 +128,27 @@ export interface JumpTarget {
   cursor: string;
 }
 
+/** One row of the composer's provider-profile picker; mirrors the webview's ComposerProfileOption. */
+export interface ComposerProfileOption {
+  /** `null` marks the CLI-auth row: no profile, no stored credential. */
+  id: string | null;
+  label: string;
+  /** The model the switch would run on, when known. */
+  detail?: string;
+  /** Set when the row cannot be chosen right now (e.g. missing credential). */
+  unavailableReason?: string;
+}
+
+/** Outcome of resolving a composer profile pick against cwd-scoped settings. */
+export type SetProfileResolution =
+  | {
+      ok: true;
+      profile?: ProviderProfile;
+      profileSecret?: string;
+      profileFallbacks?: RpcRequestMap['profiles.set']['params']['profileFallbacks'];
+    }
+  | { ok: false; error: string };
+
 /** Profile launch context is client-owned because the daemon deliberately does not persist secrets. */
 export interface SessionProfileAccess {
   resolve(
@@ -134,6 +156,23 @@ export interface SessionProfileAccess {
     cwd?: string,
   ): Promise<{ profile?: ProviderProfile; profileSecret?: string; env?: Record<string, string> } | undefined>;
   copy?(sourceSessionId: string, targetSessionId: string): Promise<void> | void;
+  /**
+   * Composer profile-select rows serving this session's agent, from
+   * cwd-scoped resolved profile preferences, plus an unprofiled row.
+   */
+  options?(
+    session: Pick<Session, 'sessionId' | 'provider' | 'model' | 'activeProfileId'>,
+    cwd?: string,
+  ): Promise<{ profiles: ComposerProfileOption[]; currentProfileId: string | null }>;
+  /** Resolve a composer profile pick (`null` = unprofiled) against cwd-scoped settings. */
+  setProfile?(
+    sessionId: string,
+    profileId: string | null,
+    provider: AgentProvider,
+    cwd?: string,
+  ): Promise<SetProfileResolution>;
+  /** Persist (or, for `null`, clear) the session's stored profile mapping after a successful switch. */
+  persistProfile?(sessionId: string, profileId: string | null): Promise<void>;
 }
 
 export class ChatPanels {
@@ -282,6 +321,11 @@ export class ChatPanels {
       this.emptyModelLists.delete(session.sessionId);
       void this.postModels(session.sessionId, panel);
     }
+    // The active profile can change out from under the composer (a daemon
+    // quota fallback, or the tail of this panel's own setProfile handling),
+    // so every session update re-syncs the picker rather than only the ones
+    // this panel caused itself.
+    void this.postProfiles(session, panel);
   }
 
   /**
@@ -320,6 +364,26 @@ export class ChatPanels {
       else this.emptyModelLists.delete(sessionId);
     } catch (error) {
       this.log(`models list failed for ${sessionId}: ${String(error)}`);
+    }
+  }
+
+  /**
+   * Fetch and post the composer's provider-profile rows; best-effort, same
+   * shape of failure handling as postModels. A missing `sessionProfiles`
+   * (tests, or a build predating profile support) simply sends nothing —
+   * the composer's picker stays hidden rather than showing a broken one.
+   */
+  private async postProfiles(session: Session, panel: vscode.WebviewPanel): Promise<void> {
+    try {
+      const result = await this.sessionProfiles?.options?.(session, this.sessionRoots.get(session.sessionId));
+      if (result === undefined) return;
+      void panel.webview.postMessage({
+        type: 'profiles',
+        profiles: result.profiles,
+        currentProfileId: result.currentProfileId,
+      });
+    } catch (error) {
+      this.log(`profiles list failed for ${session.sessionId}: ${String(error)}`);
     }
   }
 
@@ -794,6 +858,48 @@ export class ChatPanels {
           });
         }
         break;
+      case 'setProfile': {
+        const provider: AgentProvider = this.codexSessions.has(sessionId) ? 'codex' : 'claude';
+        try {
+          await this.ensureResumed(sessionId);
+          const resolved = await this.sessionProfiles?.setProfile?.(
+            sessionId,
+            message.profileId,
+            provider,
+            this.sessionRoots.get(sessionId),
+          );
+          if (resolved === undefined) throw new Error('Provider profile switching is not available.');
+          if (!resolved.ok) throw new Error(resolved.error);
+          const params: RpcRequestMap['profiles.set']['params'] = { sessionId };
+          if (resolved.profile !== undefined) params.profile = resolved.profile;
+          if (resolved.profileSecret !== undefined) params.profileSecret = resolved.profileSecret;
+          if (resolved.profileFallbacks !== undefined) params.profileFallbacks = resolved.profileFallbacks;
+          const { session } = await this.client.call('profiles.set', params);
+          // A successful switch is remembered under the switched-to profile
+          // (or cleared, for unprofiled) so a later restart re-resolves that
+          // one rather than the profile the session was created with (AC8).
+          await this.sessionProfiles?.persistProfile?.(sessionId, message.profileId);
+          if (this.stillOpen(sessionId, panel)) await this.postProfiles(session, panel);
+        } catch (error) {
+          this.log(`set profile failed for ${sessionId}: ${String(error)}`);
+          void panel.webview.postMessage({
+            type: 'error',
+            message: `Could not switch provider profile: ${errorMessage(error)}`,
+          });
+          // A refusal (SessionNotIdle, an unknown profile, a mid-quota-switch
+          // race) never mutates the session, so re-reading its current state
+          // and re-posting profiles reverts the composer's optimistic pick
+          // back to what is actually running.
+          try {
+            const sessions = await this.client.call('sessions.list', {});
+            const current = sessions.find((candidate) => candidate.sessionId === sessionId);
+            if (current !== undefined && this.stillOpen(sessionId, panel)) await this.postProfiles(current, panel);
+          } catch (revertError) {
+            this.log(`profile revert fetch failed for ${sessionId}: ${String(revertError)}`);
+          }
+        }
+        break;
+      }
     }
   }
 
@@ -844,6 +950,7 @@ export class ChatPanels {
       void panel.webview.postMessage({ type: 'commands', commands });
       // Best-effort: the model picker degrades to the current model without it.
       await this.postModels(sessionId, panel);
+      await this.postProfiles(snapshot.session, panel);
     } catch (error) {
       this.log(`subscribe failed for ${sessionId}: ${String(error)}`);
       if (!this.stillOpen(sessionId, panel)) return;
