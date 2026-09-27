@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:02'
-updated_date: '2026-09-27 04:04'
+updated_date: '2026-09-27 04:08'
 labels: []
 dependencies:
   - TASK-31.4
@@ -72,6 +72,8 @@ Daemon-brief work finished (protocol + daemon scope only): checkpoints 1-3 commi
 Investigated defect 2 (suspected) and could not reproduce it; verdict: cannot happen, no code changed. Evidence: chat-panel.ts setProfile (~861-869) awaits ensureResumed(sessionId) fully before calling sessionProfiles.setProfile/profiles.set -- strictly sequential, no concurrency. ensureResumed (chat-panel.ts:906-910) awaits the sessions.resume RPC and only adds to this.resumed after it resolves. The daemon's resume() (server.ts:3372-3436) awaits this.attach() before returning {ok:true}, and attach() (server.ts ~4146-4148) awaits runner.start() before returning -- so the RPC response the extension is waiting on is not sent until the runner's status has fully settled. ClaudeSdkRunner.start() (runners/claude-sdk.ts:263-307) has no await in its body and calls setStatus('idle') (line 306) synchronously, so a Claude runner is already idle by the time start() resolves. CodexRunner.start() (runners/codex.ts:168-240) sets idle directly for a fresh thread (line 237) or resumedThreadStatus(result) ?? 'idle' for a resumed one (line 240), which reads the real thread's own reported status (codex.ts:75-82: idle/running/needs-input from the server's thread.status); a genuine non-idle result reflects the thread truly being mid-turn, so profiles.set correctly refusing with SessionNotIdle in that case is intended, not a race. One unrelated observation for the record: resume() (server.ts:3436) unconditionally broadcasts status 'idle' to subscribers after attach(), regardless of the runner's true settled status -- a cosmetic mismatch for other UI surfaces (e.g. the session list) if a resumed Codex thread is genuinely non-idle, but it does not affect the setProfile call path since that reads the runner's live status via a fresh RPC, not the cached broadcast. Left unfixed since it is outside this brief's scope and not what was asked to verify.
 
 Verification: pnpm -r build clean; workspace pnpm -r test: 2700 tests passed, 5 skipped, 0 failures (protocol 56, session-view 73, transcript 213, webview 903, daemon 1030/5 skipped, extension 425). Daemon quota-fallback tests (profile-set-rpc, provider-fallback-rpc, provider-fallback) pass unchanged.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Integrated on main through the review-fix merge. Workspace: pnpm -r build exit 0; pnpm -r test protocol 56, session-view 73, transcript 213, webview 903, daemon 1030 (5 skipped), extension 431, 0 failures. Two adversarial reviews; all confirmed defects fixed with pre-fix-failing tests. Updated _memory/knowledgeBase/designs/session-profile-selection.md (live switch now implemented, deviations) and systemArchitecture.md (provider profiles paragraph). Open: AC6 end to end (extension passes no profileFallbacks; blocked on TASK-31 fallback resolution, awaiting user decision); no manual check in a running VS Code yet. Incidental finding: daemon resume() broadcasts idle after attach regardless of the runner settled status (server.ts ~3436), which can show a busy resumed Codex thread as idle; not fixed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

@@ -56,10 +56,38 @@ of the persistence primitives do not prove that the actual creation closure stor
 the picked profile end to end. These are acceptance gaps, not a claim that creation
 selection is absent. TASK-31.6 is Done. 
 
-## Live switch: proposed profile picker beside the model picker
+## Live switch: profile picker beside the model picker
 
-The remainder of this section is the unimplemented TASK-31.7 design. There is no
-`profiles.set` RPC or composer profile selector in the current implementation.
+TASK-31.7 implements this section for profiles serving the session's own agent.
+Implemented behavior and deviations from the original proposal:
+
+- The RPC neighbour is `sessions.setModel` (there is no `models.set`). `profiles.set`
+  refuses with `RpcErrorCodes.SessionNotIdle` when the runner is not idle or a
+  switch is already in flight; the guard is claimed synchronously with that check.
+- `switchProfile` in `server.ts` is the shared stop/reattach path for quota and
+  manual switches; it owns the in-flight guard and `runnerEpoch` bump. Sends,
+  interrupts and task stops arriving during any switch (including to unprofiled)
+  are queued and flushed like the quota path.
+- `ProfileSwitchRecord.kind` is `'manual'` for user switches and absent for quota
+  records.
+- Model choice uses one shared `translateLiveModel` in `protocol/providers.ts`,
+  called by both the daemon and the composer preview so the option `detail` equals
+  the model the switch produces: canonical translation from the prior profile,
+  then a direct id match in the target catalog, then the live id as a canonical,
+  then the target's primary model.
+- The extension (`composer-profiles.ts`, `chat-panel.ts`) pushes a `profiles`
+  message with the unprofiled row plus profiles whose harnesses include the
+  session's agent; profiles with unresolvable credentials are listed but
+  disabled. On success it records the new id in `SessionProfiles` (cleared for
+  unprofiled); on failure it re-sends the unchanged current id so the picker
+  reverts. The picker is hidden unless at least one real profile exists.
+- The extension does not pass `profileFallbacks`, because fallback resolution is
+  not wired on create/resume either (TASK-31). After a manual switch the chain is
+  therefore only the chosen profile until that wiring exists.
+- Switching across agents (Claude to Codex or back) is TASK-31.8 and is not
+  offered.
+
+The original proposal follows.
 
 `ComposerPickers` (`webview/src/ComposerToolbar.tsx`) already renders a model
 `<select>` and a permissions `<select>` wired through `bridge.ts` to RPC `models.set`.
@@ -145,14 +173,15 @@ switch is in flight is refused with a message rather than queued.
 - TASK-31.4/TASK-32: real quota-exhaustion/fallback acceptance; synthetic RPC tests
   are not evidence of a real exhausted-key transition.
 - TASK-31.5: CLI-auth model display and creation-path persistence verification.
-- TASK-31.7: shared stop/reattach extraction, `profiles.set`, idle-only composer
-  selector, visible manual-switch history and fallback-chain semantics described
-  above. Coordinate the extraction with TASK-46 rather than implementing it twice.
+- TASK-31.7: extension-side `profileFallbacks` for manual switches (shares the
+  TASK-31 fallback-resolution gap) and a manual check in a running VS Code.
+  TASK-46 should reuse `switchProfile` rather than extracting it again.
+- TASK-31.8: cross-agent switching, with a context-transfer design still open.
 
 Source owners: extension `agent-profile-picker.ts`, `profile-preferences.ts`,
 `environment-settings.ts`, `session-profiles.ts`, `extension.ts`; daemon
 `provider-profile.ts`, `provider-fallback.ts`, `profile-fallback-store.ts`, `server.ts`;
-webview `SessionHeader.tsx`. TASK-67's custom settings window remains a separate
+webview `SessionHeader.tsx`, `ComposerToolbar.tsx`; extension `composer-profiles.ts`, `chat-panel.ts`. TASK-67's custom settings window remains a separate
 proposed design, not the current provider configuration UI.
 
 ## Open questions
@@ -161,6 +190,6 @@ proposed design, not the current provider configuration UI.
   rather than always sorting the settings default first? Cheap to add later on top of
   the same picker; deliberately not in the first cut.
 - Should `vsagent.newSession` have a keybinding? None exists today.
-- The composer already has two `<select>` elements. A third may crowd the toolbar at
-  narrow widths; the visual spec in `sidebar-visual-spec.md` does not cover the
-  composer, so this needs a look at real widths before implementation.
+- The composer now has three `<select>` elements. They share a shrink rule with a
+  minimum width and ellipsis; real narrow-width appearance has not been checked in
+  a running panel.

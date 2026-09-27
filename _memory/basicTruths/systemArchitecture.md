@@ -46,7 +46,10 @@ provider variables; secrets stay out of persisted profile-history metadata. Code
 connection leases are isolated by environment/configuration. Daemon quota fallback
 can stop/reattach and replay with compatible model translation, but the extension
 still does not supply the configured fallback chain on create/resume. Manual live
-profile switching is not implemented. See [provider profiles](../knowledgeBase/designs/session-profile-selection.md).
+switching between profiles of the same agent goes through `profiles.set` and the
+composer's idle-only profile picker; quota and manual switches share the daemon's
+`switchProfile` stop/reattach path, and the preview and switch share one model
+translation in `protocol`. Cross-agent switching is not implemented. See [provider profiles](../knowledgeBase/designs/session-profile-selection.md).
 Shipped preset catalogs can be overlaid with live provider model lists by the daemon's
 `ModelDiscoveryService` (adapter interface, TTL cache, fallback to the shipped catalog,
 merge via `withCatalogOverrides()`). No adapter or caller is wired yet. See
