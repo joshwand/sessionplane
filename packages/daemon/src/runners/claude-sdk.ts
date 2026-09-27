@@ -38,6 +38,23 @@ import type {
 
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 
+// Declares to the SDK that this runner renders a per-task stop control --
+// stopTask() below, wrapping Query.stopTask -- so Query.interrupt() spares
+// running background tasks/subagents and only aborts the current turn.
+// Without this declaration the SDK fails closed: an interrupt kills every
+// background task, because a spared runaway task would otherwise be
+// unstoppable short of ending the whole session.
+const PER_TASK_STOP_AFFORDANCE = true;
+
+// How long stop() waits for running tasks' stopTask control requests to
+// confirm before proceeding anyway. Query.stopTask carries no timeout or
+// AbortSignal of its own, so a wedged or already-exited CLI would otherwise
+// hang stop() forever and, with it, the input.close()/interrupt() that must
+// follow. A couple of seconds is well past a healthy control-request round
+// trip and short enough that stop()'s unbounded callers (worktree removal,
+// daemon close) do not stall noticeably waiting on a dead process.
+const STOP_TASKS_TIMEOUT_MS = 2000;
+
 /**
  * The run's spend so far, in US dollars, as a result message reports it.
  *
@@ -267,6 +284,7 @@ export class ClaudeSdkRunner implements Runner {
       // switch to bypassPermissions. The selected initial mode remains
       // independent below, so normal starts keep their requested mode.
       allowDangerouslySkipPermissions: true,
+      perTaskStopAffordance: PER_TASK_STOP_AFFORDANCE,
       canUseTool: (toolName, input, { signal, agentID, toolUseID }) =>
         this.onCanUseTool(toolName, input, signal, agentID, toolUseID),
       // Load the same setting sources the interactive CLI would, so hooks,
@@ -627,6 +645,37 @@ export class ClaudeSdkRunner implements Runner {
     for (const pending of [...this.pendingPermissions.values()]) {
       pending.resolve({ behavior: 'deny', message: 'runner stopped' });
     }
+    // With PER_TASK_STOP_AFFORDANCE declared, interrupt() below only ends the
+    // current turn and spares background tasks/subagents -- ending the
+    // session is the documented way to kill them, so each running task is
+    // stopped explicitly first. Calls go out concurrently and are raced
+    // against STOP_TASKS_TIMEOUT_MS: stopTask has no timeout of its own, and
+    // a wedged or already-exited CLI must not block the input.close() and
+    // interrupt() below, which have to run regardless of whether every stop
+    // confirmed.
+    if (this.queryHandle !== undefined) {
+      const handle = this.queryHandle;
+      const runningTaskIds = this.taskTracker
+        .list()
+        .filter((task) => task.state === 'running')
+        .map((task) => task.taskId);
+      if (runningTaskIds.length > 0) {
+        // allSettled: one task's rejection (already settled, or the process
+        // is already gone) must not stop the others from being requested.
+        const stopCalls = Promise.allSettled(
+          runningTaskIds.map((taskId) => handle.stopTask(taskId)),
+        );
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const bound = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, STOP_TASKS_TIMEOUT_MS);
+        });
+        try {
+          await Promise.race([stopCalls, bound]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    }
     // Task ids belong to the CLI process this runner drove; once it is gone
     // none of them address anything, so the list goes rather than going stale.
     this.taskTracker.reset();
@@ -635,7 +684,8 @@ export class ClaudeSdkRunner implements Runner {
     try {
       await this.queryHandle?.interrupt();
     } catch {
-      // Already finished.
+      // The query already ended -- process exited or turn already
+      // settled -- so there is nothing left to interrupt.
     }
     this.setStatus('exited');
     await this.consumeLoop?.catch(() => undefined);
