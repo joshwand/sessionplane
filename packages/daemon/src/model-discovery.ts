@@ -138,9 +138,9 @@ export interface ModelDiscoveryServiceOptions {
  * within a cache TTL window will refetch rather than serving the old result.
  *
  * Concurrent calls with the same cache key await a shared in-flight promise
- * rather than each issuing a fetch. Failed fetches are not cached but also
- * not deduplicated: a concurrent caller during a failed fetch will retry
- * independently after that promise settles.
+ * rather than each issuing a fetch. When that shared fetch fails, every
+ * waiting caller receives the shipped profile; the failure is not cached, so
+ * the next lookup after it settles fetches again.
  *
  * Every failure (adapter.handles() throwing, fetch/merge error, or timeout)
  * is reported through the optional logger and the shipped profile is returned
