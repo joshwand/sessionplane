@@ -28,39 +28,78 @@ function jsonResponse(body: unknown, ok = true, status = 200) {
 
 describe('buildOpenAiCompatibleModelsUrl', () => {
   it('joins a bare base URL with /v1/models', () => {
-    expect(buildOpenAiCompatibleModelsUrl('http://localhost:1234')).toBe(
+    expect(buildOpenAiCompatibleModelsUrl(profile({ id: 'p1', baseUrl: 'http://localhost:1234' }))).toBe(
       'http://localhost:1234/v1/models',
     );
   });
 
   it('strips a trailing slash before joining', () => {
-    expect(buildOpenAiCompatibleModelsUrl('http://localhost:1234/')).toBe(
+    expect(buildOpenAiCompatibleModelsUrl(profile({ id: 'p1', baseUrl: 'http://localhost:1234/' }))).toBe(
       'http://localhost:1234/v1/models',
     );
   });
 
   it('does not double the /v1 segment when baseUrl already ends in /v1', () => {
-    expect(buildOpenAiCompatibleModelsUrl('http://localhost:1234/v1')).toBe(
+    expect(buildOpenAiCompatibleModelsUrl(profile({ id: 'p1', baseUrl: 'http://localhost:1234/v1' }))).toBe(
       'http://localhost:1234/v1/models',
     );
   });
 
   it('does not double /v1 when baseUrl ends in /v1/', () => {
-    expect(buildOpenAiCompatibleModelsUrl('http://localhost:1234/v1/')).toBe(
+    expect(buildOpenAiCompatibleModelsUrl(profile({ id: 'p1', baseUrl: 'http://localhost:1234/v1/' }))).toBe(
       'http://localhost:1234/v1/models',
+    );
+  });
+
+  it('handles uppercase /V1 version segment', () => {
+    expect(buildOpenAiCompatibleModelsUrl(profile({ id: 'p1', baseUrl: 'http://localhost:1234/V1' }))).toBe(
+      'http://localhost:1234/V1/models',
+    );
+  });
+
+  it('handles /v4 version segment', () => {
+    expect(buildOpenAiCompatibleModelsUrl(profile({ id: 'p1', baseUrl: 'http://localhost:1234/v4' }))).toBe(
+      'http://localhost:1234/v4/models',
+    );
+  });
+
+  it('uses harnessBaseUrl.codex when available (Z.ai-style split routes)', () => {
+    expect(
+      buildOpenAiCompatibleModelsUrl(
+        profile({
+          id: 'p1',
+          baseUrl: 'https://api.z.ai/api/anthropic',
+          harnessBaseUrl: { codex: 'https://api.z.ai/api/paas/v4' },
+        }),
+      ),
+    ).toBe('https://api.z.ai/api/paas/v4/models');
+  });
+
+  it('preserves query string on the base URL', () => {
+    expect(buildOpenAiCompatibleModelsUrl(profile({ id: 'p1', baseUrl: 'http://localhost:1234?key=value' }))).toBe(
+      'http://localhost:1234/v1/models?key=value',
+    );
+  });
+
+  it('handles path prefix on base URL', () => {
+    expect(buildOpenAiCompatibleModelsUrl(profile({ id: 'p1', baseUrl: 'http://localhost:4000/litellm' }))).toBe(
+      'http://localhost:4000/litellm/v1/models',
     );
   });
 
   it('prefers an explicit override URL over the derived one', () => {
     expect(
-      buildOpenAiCompatibleModelsUrl('http://localhost:1234', 'http://localhost:9999/custom/models'),
+      buildOpenAiCompatibleModelsUrl(
+        profile({ id: 'p1', baseUrl: 'http://localhost:1234' }),
+        'http://localhost:9999/custom/models',
+      ),
     ).toBe('http://localhost:9999/custom/models');
   });
 
   it('ignores a blank override URL and derives one instead', () => {
-    expect(buildOpenAiCompatibleModelsUrl('http://localhost:1234', '   ')).toBe(
-      'http://localhost:1234/v1/models',
-    );
+    expect(
+      buildOpenAiCompatibleModelsUrl(profile({ id: 'p1', baseUrl: 'http://localhost:1234' }), '   '),
+    ).toBe('http://localhost:1234/v1/models');
   });
 });
 
@@ -162,6 +201,64 @@ describe('openAiCompatibleDiscoveryAdapter', () => {
     await openAiCompatibleDiscoveryAdapter.fetch({
       profile: profile({ id: 'local' }),
       credential: undefined,
+      fetchImpl,
+      signal: new AbortController().signal,
+    });
+    expect(receivedHeaders).toEqual({});
+  });
+
+  it('sends Authorization header for override URL on the same origin as baseUrl', async () => {
+    let receivedHeaders: Record<string, string> | undefined;
+    const fetchImpl = async (_url: string, init?: { headers?: Record<string, string> }) => {
+      receivedHeaders = init?.headers;
+      return jsonResponse({ data: [{ id: 'model' }] });
+    };
+    await openAiCompatibleDiscoveryAdapter.fetch({
+      profile: profile({
+        id: 'sameOrigin',
+        baseUrl: 'http://localhost:8080/api',
+        modelDiscovery: { kind: 'openai-compatible', url: 'http://localhost:8080/models' },
+      }),
+      credential: 'secret-key',
+      fetchImpl,
+      signal: new AbortController().signal,
+    });
+    expect(receivedHeaders).toEqual({ Authorization: 'Bearer secret-key' });
+  });
+
+  it('sends Authorization header for override URL matching a harnessBaseUrl origin', async () => {
+    let receivedHeaders: Record<string, string> | undefined;
+    const fetchImpl = async (_url: string, init?: { headers?: Record<string, string> }) => {
+      receivedHeaders = init?.headers;
+      return jsonResponse({ data: [{ id: 'model' }] });
+    };
+    await openAiCompatibleDiscoveryAdapter.fetch({
+      profile: profile({
+        id: 'harnessOrigin',
+        baseUrl: 'https://api.z.ai/api/anthropic',
+        harnessBaseUrl: { codex: 'https://api.z.ai/api/paas/v4' },
+        modelDiscovery: { kind: 'openai-compatible', url: 'https://api.z.ai/api/paas/v4/models' },
+      }),
+      credential: 'secret-key',
+      fetchImpl,
+      signal: new AbortController().signal,
+    });
+    expect(receivedHeaders).toEqual({ Authorization: 'Bearer secret-key' });
+  });
+
+  it('does not send Authorization header for override URL on a foreign origin', async () => {
+    let receivedHeaders: Record<string, string> | undefined;
+    const fetchImpl = async (_url: string, init?: { headers?: Record<string, string> }) => {
+      receivedHeaders = init?.headers;
+      return jsonResponse({ data: [{ id: 'model' }] });
+    };
+    await openAiCompatibleDiscoveryAdapter.fetch({
+      profile: profile({
+        id: 'foreignOrigin',
+        baseUrl: 'http://localhost:8080',
+        modelDiscovery: { kind: 'openai-compatible', url: 'http://example.com/models' },
+      }),
+      credential: 'secret-key',
       fetchImpl,
       signal: new AbortController().signal,
     });

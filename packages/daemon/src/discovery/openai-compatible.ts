@@ -9,37 +9,45 @@
 // `baseUrl`, the harness list, or the preset id: a wrong guess means sending
 // a request to an endpoint that never asked for it.
 
+import type { ProviderProfile } from '@vsagent/protocol';
+import { baseUrlFor } from '@vsagent/protocol';
+
 import type { CatalogDiscoveryAdapter, DiscoveredCatalogEntry } from '../model-discovery.js';
 
 /** Name under which this adapter is registered and cached. */
 export const OPENAI_COMPATIBLE_ADAPTER_NAME = 'openai-compatible';
 
-/** API version path segment used by the OpenAI models endpoint. */
-const OPENAI_API_VERSION_SEGMENT = 'v1';
-
 /** Path segment for the model-list endpoint under the API version. */
 const OPENAI_MODELS_SEGMENT = 'models';
 
-/** `v1/models`, joined under a profile's base URL when no override is given. */
-const DEFAULT_MODELS_PATH = `${OPENAI_API_VERSION_SEGMENT}/${OPENAI_MODELS_SEGMENT}`;
-
-/** Suffix a base URL may already end with, so it is not doubled. */
-const API_VERSION_SUFFIX = `/${OPENAI_API_VERSION_SEGMENT}`;
+/** Regex matching a version path segment: /v followed by one or more digits, case-insensitive. */
+const API_VERSION_PATTERN = /\/v\d+$/i;
 
 /**
  * The URL this adapter fetches for `profile`: the explicit
- * `modelDiscovery.url` override when set, otherwise `baseUrl` joined with
- * `/v1/models`. Handles a trailing slash on `baseUrl` and a `baseUrl` that
- * already ends in `/v1`, so the result is never `/v1/v1/models`.
+ * `modelDiscovery.url` override when set, otherwise the OpenAI-compatible
+ * endpoint (codex harness base) joined with `/models` or `/v1/models`.
+ *
+ * If the base path already ends in a version segment like `/v1` or `/v4`,
+ * appends `/models`. Otherwise appends `/v1/models`.
+ *
+ * Uses the WHATWG URL class for robust URL parsing and construction.
  */
-export function buildOpenAiCompatibleModelsUrl(baseUrl: string, overrideUrl?: string): string {
+export function buildOpenAiCompatibleModelsUrl(profile: ProviderProfile, overrideUrl?: string): string {
   if (overrideUrl !== undefined && overrideUrl.trim() !== '') return overrideUrl.trim();
 
-  const trimmedBase = baseUrl.replace(/\/+$/, '');
-  if (trimmedBase.endsWith(API_VERSION_SUFFIX)) {
-    return `${trimmedBase}/${OPENAI_MODELS_SEGMENT}`;
+  const baseUrl = baseUrlFor(profile, 'codex');
+  const url = new URL(baseUrl);
+
+  // Trim trailing slashes from the pathname, then check for version segment.
+  const pathname = url.pathname.replace(/\/+$/, '');
+  if (API_VERSION_PATTERN.test(pathname)) {
+    url.pathname = pathname + '/' + OPENAI_MODELS_SEGMENT;
+  } else {
+    url.pathname = pathname + '/v1/' + OPENAI_MODELS_SEGMENT;
   }
-  return `${trimmedBase}/${DEFAULT_MODELS_PATH}`;
+
+  return url.toString();
 }
 
 /** Shape of one entry in an OpenAI-style model list. Extra fields are ignored. */
@@ -87,6 +95,12 @@ function parseOpenAiModelList(body: unknown): DiscoveredCatalogEntry[] {
  * model identity, so ModelDiscoveryService's scoped-canonical policy (see
  * mergeDiscoveredCatalog in model-discovery.ts) applies uniformly. Sets no
  * `displayName`, since the OpenAI list shape carries no display-name field.
+ *
+ * Sends Authorization header only when the request URL's origin (scheme, host,
+ * port) matches the origin of `profile.baseUrl` or any value in
+ * `profile.harnessBaseUrl`. For an override URL on another origin, no
+ * Authorization header is sent. This prevents a profile's credential from being
+ * transmitted to hosts that the profile was never configured to use.
  */
 export const openAiCompatibleDiscoveryAdapter: CatalogDiscoveryAdapter = {
   name: OPENAI_COMPATIBLE_ADAPTER_NAME,
@@ -95,9 +109,41 @@ export const openAiCompatibleDiscoveryAdapter: CatalogDiscoveryAdapter = {
     return profile.modelDiscovery?.kind === 'openai-compatible';
   },
   async fetch({ profile, credential, fetchImpl, signal }) {
-    const url = buildOpenAiCompatibleModelsUrl(profile.baseUrl, profile.modelDiscovery?.url);
-    const headers: Record<string, string> =
-      credential !== undefined && credential !== '' ? { Authorization: `Bearer ${credential}` } : {};
+    const url = buildOpenAiCompatibleModelsUrl(profile, profile.modelDiscovery?.url);
+
+    // Determine whether to send the credential as Authorization header.
+    // Only send it if the URL's origin matches baseUrl or a harnessBaseUrl.
+    let shouldSendAuth = false;
+    if (credential !== undefined && credential !== '') {
+      try {
+        const requestUrl = new URL(url);
+        const requestOrigin = requestUrl.origin;
+
+        // Check baseUrl origin
+        const baseUrlObj = new URL(profile.baseUrl);
+        if (baseUrlObj.origin === requestOrigin) {
+          shouldSendAuth = true;
+        }
+
+        // Check harnessBaseUrl origins
+        if (!shouldSendAuth && profile.harnessBaseUrl) {
+          for (const harnessUrl of Object.values(profile.harnessBaseUrl)) {
+            const harnessUrlObj = new URL(harnessUrl);
+            if (harnessUrlObj.origin === requestOrigin) {
+              shouldSendAuth = true;
+              break;
+            }
+          }
+        }
+      } catch {
+        // If URL parsing fails, don't send auth as a safety measure
+        shouldSendAuth = false;
+      }
+    }
+
+    const headers: Record<string, string> = shouldSendAuth
+      ? { Authorization: `Bearer ${credential}` }
+      : {};
 
     const response = await fetchImpl(url, { headers, signal });
     if (!response.ok) {
