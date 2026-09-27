@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-27 05:23'
-updated_date: '2026-09-27 06:01'
+updated_date: '2026-09-27 06:04'
 labels: []
 dependencies: []
 type: bug
@@ -46,6 +46,8 @@ Observed on 2026-09-26: a Claude session driven by background-agent completion n
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] TASK-94 evidence, not fixed here, out of scope for TASK-93: ClaudeSdkRunner.interrupt() in packages/daemon/src/runners/claude-sdk.ts around lines 621 to 623 calls queryHandle.interrupt(), which aborts the SDK current turn wholesale. There is no path that interrupts only the foreground stream while leaving an in-flight Task-tool background subagent running; the whole turn, including delegated tool calls, goes down together. This looks like the mechanism TASK-94 describes. Tests: packages/daemon test/interrupt-send-timeout.test.ts (new, 1 test) plus test/runner-rpc.test.ts (26) and test/codex-rpc.test.ts (4) all pass. tsc -b is clean for @vsagent/daemon.
 
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Full workspace suite after the fix: pnpm -r test passes cleanly across all packages (protocol 64, session-view 73, transcript 213, webview 903, daemon 1061 passed plus 5 pre-existing skips, extension 431; 2745 passed total, 0 failed). Architecture note: systemArchitecture.md Composer interruption and queue paragraph still accurately describes the wait (interrupt plus idle); the fix only bounds that wait with a timeout and does not change the described behavior, so no architecture or design update is needed for this change. AC1 (root cause identified for a) is only partially met, evidence and recommendation recorded above; AC1 for b, AC3, and AC4 are met by the fix and regression test. Leaving status In Progress and ACs unchecked for the orchestrator to review and finalize.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Merged the bounded interruptAndSend wait to main; daemon suite 1061 passed. systemArchitecture.md composer interruption paragraph updated with the 20s bound. Still open: (a) panel stall root cause (logs rotated away); and the underlying reason interrupt plus idle never completed during back-to-back turns. Hypothesis, unverified: the CLI starts a new turn from a queued background-agent notification right after the interrupt, so the runner never reports the idle the replacement waits for. The bound turns that into a clear failure after 20s instead of a hang, but interrupt and send still would not deliver in that situation.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
