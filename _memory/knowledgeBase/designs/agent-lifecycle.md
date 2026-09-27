@@ -1,7 +1,7 @@
 # Agent lifecycle
 
-Status: draft under review. Questions 6.1-6.4 are decided (see the Decision line in
-each); 6.5-6.8 remain open. Recommendations in section 6 are proposals for review, not approved
+Status: draft under review. All questions in section 6 are decided (see the Decision
+line in each); section 7 unknowns remain to verify before implementation. Recommendations in section 6 are proposals for review, not approved
 design.
 
 ## 1. Purpose and scope
@@ -291,6 +291,8 @@ Recommendation: C with a logged event, plus longer daemon-log retention, so the 
 occurrence both recovers and leaves evidence. B only if C does not cover the next
 incident.
 
+Decision: C (daemon-side watchdog with a logged event) plus longer daemon-log retention.
+
 ### 6.6 Explicit session stop, close and restart (TASK-46)
 
 - A. `sessions.stop` and `sessions.restart` built on the stop-and-reattach sequence
@@ -307,6 +309,8 @@ leave the turn running in the shared app-server (section 3, inferred).
 
 Recommendation: A, with stopped as a status detail on idle rather than a new status
 value, and Codex stop interrupting its turn before releasing the lease.
+
+Decision: A (`sessions.stop` and `sessions.restart`; stopped is a status detail on idle; Codex stop interrupts its turn before releasing the lease).
 
 ### 6.7 What does daemon restart do to live runners and background tasks (TASK-9)?
 
@@ -326,6 +330,8 @@ affected sessions and tasks in the confirmation; after restart, mark sessions wh
 runner died mid-work with a visible status detail. Revisit C under TASK-9 once
 unknowns 7.1 and 7.2 are resolved.
 
+Decision: A (refuse a non-forced restart while runners or background tasks are live; forced restart lists what it ends; sessions cut off mid-work get a visible status detail).
+
 ### 6.8 Ownership when an external CLI drives the same session
 
 - A. Observe only (current): external sessions are read-only while busy, with no
@@ -338,6 +344,8 @@ Trade-offs: C needs to signal another process and risks losing its in-flight wor
 B is presentation only.
 
 Recommendation: B.
+
+Decision: B (notify on ownership change and disable the composer with a reason), with a hard constraint: the lock must follow verified liveness of the external process (pid plus process start time, as the Observer already validates), never a stale session record. When the external process is dead, the lock clears and resume works, including after a crash that left its session file behind. A test covers resuming a session whose terminal CLI died without cleaning up.
 
 ## 7. Unknowns to verify before implementation
 
