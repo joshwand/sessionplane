@@ -16,6 +16,8 @@
 // TASK-90.5) that each register a CatalogDiscoveryAdapter with a
 // ModelDiscoveryService built here.
 
+import { createHash } from 'node:crypto';
+
 import { withCatalogOverrides, type ModelCatalogEntry, type ProviderProfile } from '@vsagent/protocol';
 
 /** How long a fetched catalog is reused before a lookup refetches it. */
@@ -130,10 +132,24 @@ export interface ModelDiscoveryServiceOptions {
  * lookup while a provider stays down; that is preferable to a stale-empty
  * cache entry silently outliving a since-recovered endpoint, since lookups
  * are infrequent (session start / profile picker) rather than hot-path.
+ *
+ * The cache key incorporates the adapter name, profile id, and a credential
+ * fingerprint (SHA-256 hash or 'none'). This ensures that a rotated credential
+ * within a cache TTL window will refetch rather than serving the old result.
+ *
+ * Concurrent calls with the same cache key await a shared in-flight promise
+ * rather than each issuing a fetch. Failed fetches are not cached but also
+ * not deduplicated: a concurrent caller during a failed fetch will retry
+ * independently after that promise settles.
+ *
+ * Every failure (adapter.handles() throwing, fetch/merge error, or timeout)
+ * is reported through the optional logger and the shipped profile is returned
+ * unchanged. No error rejects the promise returned by resolveCatalog.
  */
 export class ModelDiscoveryService {
   private readonly adapters: CatalogDiscoveryAdapter[] = [];
   private readonly cache = new Map<string, CacheEntry>();
+  private readonly pendingFetches = new Map<string, Promise<DiscoveredCatalogEntry[] | undefined>>();
   private readonly ttlMs: number;
   private readonly timeoutMs: number;
   private readonly fetchImpl: DiscoveryFetch;
@@ -152,6 +168,11 @@ export class ModelDiscoveryService {
     this.adapters.push(adapter);
   }
 
+  private credentialFingerprint(credential: string | undefined): string {
+    if (credential === undefined) return 'none';
+    return createHash('sha256').update(credential).digest('hex').slice(0, 8);
+  }
+
   /**
    * The profile's effective catalog: shipped presets overlaid with whatever
    * a matching adapter discovers live, or the shipped profile unchanged if
@@ -162,26 +183,42 @@ export class ModelDiscoveryService {
     profile: ProviderProfile,
     credential: string | undefined,
   ): Promise<ProviderProfile> {
-    const adapter = this.adapters.find((candidate) => candidate.handles(profile));
-    if (adapter === undefined) return profile;
-    if (adapter.requiresCredential && (credential === undefined || credential === '')) {
+    try {
+      const adapter = this.adapters.find((candidate) => candidate.handles(profile));
+      if (adapter === undefined) return profile;
+      if (adapter.requiresCredential && (credential === undefined || credential === '')) {
+        return profile;
+      }
+
+      const fingerprint = this.credentialFingerprint(credential);
+      const cacheKey = `${adapter.name}:${profile.id}:${fingerprint}`;
+      const cached = this.cache.get(cacheKey);
+      const now = this.clock();
+      let discovered: DiscoveredCatalogEntry[];
+      if (cached !== undefined && now - cached.fetchedAt < this.ttlMs) {
+        discovered = cached.entries;
+      } else {
+        let pending = this.pendingFetches.get(cacheKey);
+        if (pending === undefined) {
+          pending = this.fetchWithFallback(adapter, profile, credential).finally(() => {
+            this.pendingFetches.delete(cacheKey);
+          });
+          this.pendingFetches.set(cacheKey, pending);
+        }
+        const fetched = await pending;
+        if (fetched === undefined) return profile;
+        this.cache.set(cacheKey, { fetchedAt: now, entries: fetched });
+        discovered = fetched;
+      }
+
+      return mergeDiscoveredCatalog(profile, discovered);
+    } catch (error) {
+      this.logger?.warn(
+        `model discovery failed for profile '${profile.id}'`,
+        error,
+      );
       return profile;
     }
-
-    const cacheKey = `${adapter.name}:${profile.id}`;
-    const cached = this.cache.get(cacheKey);
-    const now = this.clock();
-    let discovered: DiscoveredCatalogEntry[];
-    if (cached !== undefined && now - cached.fetchedAt < this.ttlMs) {
-      discovered = cached.entries;
-    } else {
-      const fetched = await this.fetchWithFallback(adapter, profile, credential);
-      if (fetched === undefined) return profile;
-      this.cache.set(cacheKey, { fetchedAt: now, entries: fetched });
-      discovered = fetched;
-    }
-
-    return mergeDiscoveredCatalog(profile, discovered);
   }
 
   private async fetchWithFallback(

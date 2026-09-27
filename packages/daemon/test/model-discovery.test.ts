@@ -218,4 +218,78 @@ describe('ModelDiscoveryService', () => {
     const resolved = await service.resolveCatalog(base, undefined);
     expect(resolved).toEqual(base);
   });
+
+  it('returns the shipped profile and does not reject when adapter.handles throws', async () => {
+    const base = profile({ id: 'fake-provider' });
+    const badAdapter: CatalogDiscoveryAdapter = {
+      name: 'bad',
+      requiresCredential: false,
+      handles: () => {
+        throw new Error('handles threw');
+      },
+      fetch: async () => [],
+    };
+    const service = new ModelDiscoveryService();
+    service.registerAdapter(badAdapter);
+
+    const resolved = await service.resolveCatalog(base, undefined);
+    expect(resolved).toEqual(base);
+  });
+
+  it('deduplicates concurrent calls with the same cache key', async () => {
+    const base = profile({ id: 'fake-provider' });
+    let fetchCount = 0;
+    const delayedAdapter = fakeAdapter({
+      fetch: async () => {
+        fetchCount += 1;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return [{ id: 'fake-provider/new' }];
+      },
+    });
+    const service = new ModelDiscoveryService();
+    service.registerAdapter(delayedAdapter);
+
+    const [result1, result2] = await Promise.all([
+      service.resolveCatalog(base, undefined),
+      service.resolveCatalog(base, undefined),
+    ]);
+
+    expect(fetchCount).toBe(1);
+    expect(result1.catalog).toContainEqual({
+      id: 'fake-provider/new',
+      canonical: scopedCanonical('fake-provider', 'fake-provider/new'),
+      displayName: undefined,
+    });
+    expect(result2).toEqual(result1);
+  });
+
+  it('refetches with a different credential within the TTL', async () => {
+    const base = profile({ id: 'fake-provider' });
+    let callCount = 0;
+    const credentialAdapter = fakeAdapter({
+      requiresCredential: true,
+      fetch: async ({ credential }) => {
+        callCount += 1;
+        return [{ id: 'fake-provider/model', canonical: `model-cred-${credential?.slice(0, 3)}` }];
+      },
+    });
+    let now = 1000;
+    const service = new ModelDiscoveryService({ clock: () => now, ttlMs: 10000 });
+    service.registerAdapter(credentialAdapter);
+
+    const result1 = await service.resolveCatalog(base, 'cred-alpha');
+    const result2 = await service.resolveCatalog(base, 'cred-alpha');
+    const result3 = await service.resolveCatalog(base, 'cred-beta');
+
+    expect(callCount).toBe(2);
+    expect(result1.catalog).toContainEqual({
+      id: 'fake-provider/model',
+      canonical: 'model-cred-cre',
+    });
+    expect(result2).toEqual(result1);
+    expect(result3.catalog).toContainEqual({
+      id: 'fake-provider/model',
+      canonical: 'model-cred-cre',
+    });
+  });
 });
