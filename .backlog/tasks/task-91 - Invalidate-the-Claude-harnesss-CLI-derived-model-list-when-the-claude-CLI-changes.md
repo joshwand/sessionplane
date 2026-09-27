@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-27 02:49'
+updated_date: '2026-09-27 02:58'
 labels:
   - models
   - claude
@@ -24,7 +25,7 @@ The Claude Agent SDK's model list for a running session comes from the user's in
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 A CLI update (new binary, moved path, or changed reported version) is picked up by the running daemon without requiring a daemon restart
-- [ ] #2 The design records which invalidation trigger was chosen and why, evaluating at least a TTL, detecting a change in the resolved claude binary's mtime or reported version, and an explicit user-facing refresh action
+- [ ] #2 Invalidation is triggered automatically by detecting a change in the resolved claude binary (its mtime and/or its reported version), checked before serving a cached model list, plus a user-visible manual refresh action as an escape hatch for anything the automatic check misses; the implementation documents what it built
 - [ ] #3 ClaudeSdkRunner.modelListCache, the daemon's listModels() fallback cache, and the resolvedClaudePath memoisation are all invalidated together under the chosen trigger, not just one of the three
 - [ ] #4 A user-visible action exists to force an immediate model-list refresh without restarting the daemon
 - [ ] #5 The existing fallback behavior is preserved: a dead or busy runner still falls back to the last known good model list rather than surfacing an empty list or error
@@ -42,4 +43,6 @@ The Claude Agent SDK's model list for a running session comes from the user's in
 
 <!-- SECTION:NOTES:BEGIN -->
 [8e4c1148-460e-4488-a78e-e61c4cc84bec] Created after correcting a false premise in TASK-90 (which had wrongly attributed this staleness to the pinned @anthropic-ai/claude-agent-sdk npm dependency). Verified the true mechanism by reading claude-sdk.ts and server.ts directly: the model list is CLI-derived and cached at three separate, never-invalidated points.
+
+[8e4c1148-460e-4488-a78e-e61c4cc84bec] Decision recorded for acceptance criterion #2: the user chose automatic invalidation via detecting a change in the resolved claude binary (mtime and/or reported version), checked before serving a cached model list, invalidating all three cache sites (ClaudeSdkRunner.modelListCache, listModels() fallback cache, resolvedClaudePath memoisation) together, plus a user-visible manual refresh action as an escape hatch. Rationale: this self-heals the observed staleness with no polling and no arbitrary staleness window, and the manual action covers any case the automatic detection misses. Criterion #2 reworded from an open evaluation among TTL/mtime-or-version/manual-refresh to the decided approach; the requirement that the implementation documents what it built is preserved. No implementation performed; status unchanged.
 <!-- SECTION:NOTES:END -->
