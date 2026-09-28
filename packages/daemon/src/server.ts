@@ -108,9 +108,12 @@ import { Observer, isBackgroundDriver, type ExternalSessionState } from './obser
 import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
 import { BUSY_RUNNER_STATUSES } from './idle.js';
 import { readEffectiveSettings, withClaudeConfigDir } from './settings.js';
-import { ClaudeSdkRunner } from './runners/claude-sdk.js';
+import { ClaudeSdkRunner, findClaudeExecutable } from './runners/claude-sdk.js';
 import { CodexRunner } from './runners/codex.js';
 import { CodexConnectionPool } from './runners/codex-pool.js';
+import { isCodexInstalled } from './runners/codex-executable.js';
+import { readAuthRequired } from './auth-status.js';
+import { fetchClaudeModelListAtStartup, fetchCodexModelListAtStartup } from './model-list-fetch.js';
 import type {
   ModelChoice,
   Runner,
@@ -221,6 +224,16 @@ export interface DaemonServerOptions {
   adoptedJobPollMs?: number;
   /** Overrides the interested-root reconciliation interval. */
   taskRefreshMs?: number;
+  /**
+   * Test seam for the startup model-list catalog fetch (TASK-97 AC #3):
+   * overrides which providers listen() tries to fetch a list for when none
+   * is cached, and with what. Omit to use the real per-provider fetchers,
+   * gated on that provider actually being installed/configured/authorized
+   * for this daemon (see fetchDefaultModelListFetchers). Supplying this
+   * option replaces that gating entirely -- a test-supplied entry always
+   * runs, whether or not the real CLI is present on the test machine.
+   */
+  modelListFetchers?: Partial<Record<AgentProvider, () => Promise<ModelChoice[]>>>;
 }
 
 /** Placeholder rootPath for sessions whose transcript never recorded a cwd. */
@@ -609,6 +622,14 @@ export class DaemonServer {
   private readonly modelListCache = new Map<AgentProvider, ModelChoice[]>();
   private readonly modelListStorePath: string;
   private modelListWrites: Promise<void> = Promise.resolve();
+  /** See DaemonServerOptions.modelListFetchers; undefined means "compute the real gated set". */
+  private readonly modelListFetcherOverrides: Partial<Record<AgentProvider, () => Promise<ModelChoice[]>>> | undefined;
+  /**
+   * listen() never awaits this (a wedged fetch must not delay or fail
+   * startup), but tests need to know when the background pass has settled;
+   * kept for the same reason modelListWrites is, and accessed the same way.
+   */
+  private modelListFetchStartup: Promise<void> = Promise.resolve();
   /** Sessions we started that have no transcript on disk yet. */
   private readonly runnerNotices = new Map<string, ChatItem[]>();
   private readonly created = new Map<string, Session>();
@@ -703,6 +724,7 @@ export class DaemonServer {
     });
     this.profileFallbackStorePath = profileFallbackStorePath(env);
     this.modelListStorePath = modelListStorePath(env);
+    this.modelListFetcherOverrides = options.modelListFetchers;
     this.sessions = new SessionService(env, {
       onDiffStatUpdate: (sessionId) => void this.pushSessionUpdate(sessionId),
       onSessionsRemoved: (sessionIds) => this.publishRemoved(sessionIds),
@@ -1926,6 +1948,11 @@ export class DaemonServer {
   async listen(port = 0): Promise<DaemonServerInfo> {
     await this.restoreProfileFallbackStore();
     await this.restoreModelListStore();
+    // Best-effort catalog fetch for any provider with nothing cached yet
+    // (TASK-97 AC #3): never awaited, so a wedged or slow CLI cannot delay
+    // this listen() call or fail it -- see fetchMissingModelListsAtStartup.
+    // Stashed (not just `void`-discarded) so a test can await it directly.
+    this.modelListFetchStartup = this.fetchMissingModelListsAtStartup();
     await this.initializeTaskTree();
     await this.initializeDetachedJobs();
     const http = createServer((req, res) => {
@@ -3482,6 +3509,56 @@ export class DaemonServer {
   private async restoreModelListStore(): Promise<void> {
     const loaded = await loadModelListStore(this.modelListStorePath);
     for (const [provider, models] of loaded) this.modelListCache.set(provider, models);
+  }
+
+  /**
+   * The real per-provider fetchers, gated on each provider actually being
+   * usable on this machine/daemon so a fetch is never attempted (and never
+   * logged as a failure) for a provider nobody configured:
+   * - claude: skipped when the CLI is not on PATH, or when readAuthRequired
+   *   reports this Claude installation needs re-authentication (the same
+   *   signal sessions.ts and observer.ts use elsewhere) -- a fetch would
+   *   only fail anyway, noisily, on every restart until the user re-authed.
+   * - codex: skipped when this daemon has no codexHome (the same switch
+   *   SessionService uses to decide whether Codex discovery runs at all) or
+   *   the codex CLI is not on PATH.
+   */
+  private async computeDefaultModelListFetchers(): Promise<Partial<Record<AgentProvider, () => Promise<ModelChoice[]>>>> {
+    const fetchers: Partial<Record<AgentProvider, () => Promise<ModelChoice[]>>> = {};
+    if (findClaudeExecutable() !== undefined && !(await readAuthRequired(this.env.claudeDir))) {
+      fetchers.claude = fetchClaudeModelListAtStartup;
+    }
+    if (this.env.codexHome !== undefined && isCodexInstalled()) {
+      fetchers.codex = fetchCodexModelListAtStartup;
+    }
+    return fetchers;
+  }
+
+  /**
+   * Fetch and save a model list for any provider restoreModelListStore()
+   * left with nothing cached (TASK-97 AC #3), so a 'done' session's model
+   * picker is populated on a fresh install without starting that session.
+   * Never throws and is never awaited by its caller: each provider's fetch
+   * is independently caught, so one provider's failure or timeout cannot
+   * affect the other, and a failure here leaves that provider's cache empty
+   * (exactly as if this fetch had never run) rather than touching the store.
+   */
+  private async fetchMissingModelListsAtStartup(): Promise<void> {
+    const fetchers = this.modelListFetcherOverrides ?? await this.computeDefaultModelListFetchers();
+    await Promise.allSettled(
+      (Object.entries(fetchers) as [AgentProvider, () => Promise<ModelChoice[]>][])
+        .filter(([provider]) => !this.modelListCache.has(provider))
+        .map(async ([provider, fetch]) => {
+          try {
+            const models = await fetch();
+            if (models.length === 0) return;
+            this.modelListCache.set(provider, models);
+            await this.writeModelListStore();
+          } catch (error) {
+            log('error', `startup model list fetch failed for ${provider}: ${describeError(error)}`);
+          }
+        }),
+    );
   }
 
   /** Persist the current modelListCache in full. Errors are logged, not thrown: the

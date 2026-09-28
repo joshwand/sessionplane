@@ -158,7 +158,8 @@ function detailOfResult(
  * version identical to what the user runs in their terminal.
  */
 let resolvedClaudePath: string | null | undefined;
-function findClaudeExecutable(): string | undefined {
+/** The absolute path `claude` would launch from, or undefined when it is not installed. */
+export function findClaudeExecutable(): string | undefined {
   if (resolvedClaudePath !== undefined) return resolvedClaudePath ?? undefined;
   const override = process.env['VSAGENT_CLAUDE_EXECUTABLE'];
   if (override !== undefined && existsSync(override)) {
@@ -213,6 +214,106 @@ class AsyncQueue<T> implements AsyncIterable<T> {
         });
       },
     };
+  }
+}
+
+/**
+ * Read Claude's model catalog without running a turn, for a fresh install
+ * with nothing in model-list-cache.json yet (TASK-97 AC #3). Starts an SDK
+ * `query()` whose prompt is an async iterable that never yields a message —
+ * the same streaming-input shape ClaudeSdkRunner.start() uses, just with
+ * nothing ever pushed onto it — then reads `supportedModels()`, which
+ * resolves from the CLI's `initialize` handshake response (its
+ * `availableModels`, narrowed to the given folder) rather than from any
+ * model turn or Anthropic API call: the SDK's own docs for the `prewarm()`
+ * spare-process pool describe `supportedModels()` on a claimed spare as
+ * "wait[ing] for the claim's answer and then describ[ing] the claimed
+ * session... as they would after a cold `query()`", i.e. answered by the
+ * handshake a session start always performs, not by a turn. No prompt is
+ * ever sent here, so no turn can run and no message/completion API call is
+ * made. The generator is drained in the background purely to keep the SDK's
+ * read loop pumping the process's stdout while the control request is in
+ * flight; it is never iterated by a caller and discards everything it sees.
+ * `cwd` should be a directory outside any project (see model-list-fetch.ts),
+ * matching prewarm()'s own "private parking directory, never the session's
+ * own" pattern.
+ *
+ * Only `settingSources: ['user']` is loaded — never 'project'/'local' — so
+ * this can only ever read `~/.claude/settings.json`. sdk.d.ts documents
+ * `settingSources` as gating which settings.json files are read at all
+ * ("When omitted, all sources are loaded... Pass [] to disable filesystem
+ * settings"), so a source left out is never consulted, hooks included; a
+ * project's own SessionStart hook (e.g. one committed under a repo that
+ * happens to be `cwd`) can therefore never fire here. 'user' stays in
+ * because sdk.d.ts also says a claimed spare's `supportedModels()` narrows
+ * by "the folder's `availableModels`", which can be user-level policy, so
+ * dropping 'user' too could silently under-report the catalog. This does
+ * not suppress a hook the user has configured at the user level (sdk.d.ts:
+ * "SessionStart and Setup hook events are always emitted" and there is no
+ * Options flag to disable hook execution itself, only which settings files
+ * are read) — an accepted, narrow exposure to the user's own global config,
+ * not a project's. `persistSession: false` (sdk.d.ts: "Sessions will not be
+ * saved to ~/.claude/projects/ and cannot be resumed later") stops this
+ * fetch from ever writing a transcript file, so it can never appear as a
+ * session vsagent would list.
+ *
+ * `timeoutMs` bounds the whole fetch, including cleanup: on expiry the
+ * passed-in `AbortController` is aborted first (Options.abortController:
+ * "When aborted, the query will stop and clean up resources", i.e. the CLI
+ * child process itself is torn down) so the process cannot outlive this
+ * call even though `supportedModels()` never settles on its own, and the
+ * same input-close/interrupt/drain cleanup below still runs afterwards.
+ */
+export async function fetchClaudeModelList(cwd: string, timeoutMs: number): Promise<ModelChoice[]> {
+  const input = new AsyncQueue<SDKUserMessage>();
+  const abortController = new AbortController();
+  const sdkOptions: Options = {
+    cwd,
+    settingSources: ['user'],
+    persistSession: false,
+    abortController,
+  };
+  const claudePath = findClaudeExecutable();
+  if (claudePath !== undefined) sdkOptions.pathToClaudeCodeExecutable = claudePath;
+  const handle = query({ prompt: input, options: sdkOptions });
+  const drain = (async () => {
+    try {
+      for await (const _message of handle) {
+        // Discarded: this fetch never sends a prompt, so no turn message
+        // should ever arrive here, but the SDK's stdout reader still needs
+        // to be pumped for supportedModels()'s control response to resolve.
+      }
+    } catch {
+      // The process exited or was interrupted below; nothing to act on.
+    }
+  })();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const models = await new Promise<Awaited<ReturnType<typeof handle.supportedModels>>>((resolve, reject) => {
+      timer = setTimeout(() => {
+        // Aborting settles this promise by rejecting it below (the
+        // supportedModels() call this races never resolves an aborted
+        // process's request), which is what lets the finally block run and
+        // tear the process down for certain instead of leaving it parked.
+        abortController.abort();
+        reject(new Error(`claude model list fetch timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      handle.supportedModels().then(resolve, reject);
+    });
+    return models.map((info) => {
+      const choice: ModelChoice = { value: info.value, displayName: info.displayName };
+      if (info.description.length > 0) choice.description = info.description;
+      return choice;
+    });
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    input.close();
+    try {
+      await handle.interrupt();
+    } catch {
+      // Already ended (aborted, process exited, or nothing to interrupt); fine either way.
+    }
+    await drain.catch(() => undefined);
   }
 }
 
