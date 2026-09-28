@@ -1,10 +1,11 @@
 ---
 id: TASK-99
 title: Daemon rechecks cold subagents marked running and pushes closed
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-28 17:45'
-updated_date: '2026-09-28 18:15'
+updated_date: '2026-09-28 18:34'
 labels:
   - bug
   - daemon
@@ -33,8 +34,16 @@ For sessions with no live runner, packages/daemon/src/cold-tasks.ts marks a suba
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Fix overlay() in server.ts to prefer runnerState.tasks only while this.runners has the session, else fall back to ColdTaskCache; add daemon tests for the public event path and a planted stale runnerState entry.
+<!-- SECTION:PLAN:END -->
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 [d0516402-3756-4f0b-8e49-57b1e704c6f1] Orchestrator: branch task-99-cold-subagent-recheck (b895e08) not merged; it split the existing 15s tick into a dedicated timer but did not explain the observed bug. Follow-up investigation: the tick and ColdTaskCache work; overlay() in server.ts (~1750-1756) prefers runnerState.tasks whenever an entry exists, and a runner removed from this.runners on 'error' can still fire onTasksChanged (guarded only by isLive() epoch, ~4119-4125, 4245-4249) and recreate runnerState with subagents 'running'. Nothing clears it again, so ColdTaskCache is bypassed forever. In f5a5e4f3 the runner errored at 17:29/17:32Z (the TASK-102 false error) yet a subagent sidecar was written at 17:36Z. Revised scope: fall back to ColdTaskCache when the runner is no longer in this.runners; AC3 (timer stops) dropped as the existing shared tick already covers recheck.
+
+[d0516402-3756-4f0b-8e49-57b1e704c6f1] Implementer (worktree agent-aba18258bb8fb5654, commit 08ab369): overlay() now trusts runnerState.tasks only while the runner is in this.runners. Found updateRunnerState (~3112) already refuses to recreate runnerState for a detached runner, so the late-onTasksChanged resurrection path does not reproduce; the incident's exact mechanism is not pinned down. New test detached-runner-cold-fallback.test.ts fails without the fix (verified by revert). Merged to main as 16116de. Orchestrator ran pnpm -r build and pnpm -r test: protocol 64, session-view 73, transcript 213, webview 912, daemon 1087 (+5 skipped), extension 436; 0 failures. Superseded branch task-99-cold-subagent-recheck (timer split) not merged.
 <!-- SECTION:NOTES:END -->
