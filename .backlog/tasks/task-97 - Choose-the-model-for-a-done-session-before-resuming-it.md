@@ -4,6 +4,7 @@ title: Choose the model for a done session before resuming it
 status: To Do
 assignee: []
 created_date: '2026-09-28 17:40'
+updated_date: '2026-09-28 17:45'
 labels: []
 dependencies: []
 type: bug
@@ -30,3 +31,9 @@ The composer model picker is disabled for a session with no live process (status
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[c8ace180-6846-4cd7-a0b8-fdae01380553] Review of merged 242ee42 (per-provider model list cache): (1) defect: cache is keyed by provider only, so a live profiled Claude runner's custom catalog can be cached and persisted as the shared claude list and served to unprofiled sessions; key by provider plus profile id, or exclude runners whose profile differs. (2) risk: when findSessionAnywhere misses (possibly right after sessions.fork) provider defaults to claude while the session's own runner is still used regardless of provider, so Codex models could be cached as claude. (3) risk: listModels calls findSessionAnywhere for every live runner on each models.list, which for Codex issues a live thread/read; store provider (and profile) with the runner at attach instead. (4) risk: model-list-store writes non-atomically (same as profile-fallback-store); use temp file plus rename. Tests cover none of these. Fix after the apply-on-send increment merges (same file).
+<!-- SECTION:NOTES:END -->
