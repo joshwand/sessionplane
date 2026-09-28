@@ -158,7 +158,8 @@ function detailOfResult(
  * version identical to what the user runs in their terminal.
  */
 let resolvedClaudePath: string | null | undefined;
-function findClaudeExecutable(): string | undefined {
+/** The absolute path `claude` would launch from, or undefined when it is not installed. */
+export function findClaudeExecutable(): string | undefined {
   if (resolvedClaudePath !== undefined) return resolvedClaudePath ?? undefined;
   const override = process.env['VSAGENT_CLAUDE_EXECUTABLE'];
   if (override !== undefined && existsSync(override)) {
@@ -213,6 +214,69 @@ class AsyncQueue<T> implements AsyncIterable<T> {
         });
       },
     };
+  }
+}
+
+/**
+ * Read Claude's model catalog without running a turn, for a fresh install
+ * with nothing in model-list-cache.json yet (TASK-97 AC #3). Starts an SDK
+ * `query()` whose prompt is an async iterable that never yields a message —
+ * the same streaming-input shape ClaudeSdkRunner.start() uses, just with
+ * nothing ever pushed onto it — then reads `supportedModels()`, which
+ * resolves from the CLI's `initialize` handshake response (its
+ * `availableModels`, narrowed to the given folder) rather than from any
+ * model turn or Anthropic API call: the SDK's own docs for the `prewarm()`
+ * spare-process pool describe `supportedModels()` on a claimed spare as
+ * "wait[ing] for the claim's answer and then describ[ing] the claimed
+ * session... as they would after a cold `query()`", i.e. answered by the
+ * handshake a session start always performs, not by a turn. No prompt is
+ * ever sent here, so no turn can run and no message/completion API call is
+ * made. The generator is drained in the background purely to keep the SDK's
+ * read loop pumping the process's stdout while the control request is in
+ * flight; it is never iterated by a caller and discards everything it sees.
+ * `cwd` should be a directory outside any project (see model-list-fetch.ts),
+ * matching prewarm()'s own "private parking directory, never the session's
+ * own" pattern, so this never reads or fires a project's own settings/hooks.
+ * Uses the same settingSources and no-profile launch environment an
+ * unprofiled ClaudeSdkRunner.start() uses; the caller is responsible for its
+ * own timeout, since a query() that never gets its initialize response would
+ * otherwise hang this forever.
+ */
+export async function fetchClaudeModelList(cwd: string): Promise<ModelChoice[]> {
+  const input = new AsyncQueue<SDKUserMessage>();
+  const sdkOptions: Options = {
+    cwd,
+    settingSources: ['user', 'project', 'local'],
+  };
+  const claudePath = findClaudeExecutable();
+  if (claudePath !== undefined) sdkOptions.pathToClaudeCodeExecutable = claudePath;
+  const handle = query({ prompt: input, options: sdkOptions });
+  const drain = (async () => {
+    try {
+      for await (const _message of handle) {
+        // Discarded: this fetch never sends a prompt, so no turn message
+        // should ever arrive here, but the SDK's stdout reader still needs
+        // to be pumped for supportedModels()'s control response to resolve.
+      }
+    } catch {
+      // The process exited or was interrupted below; nothing to act on.
+    }
+  })();
+  try {
+    const models = await handle.supportedModels();
+    return models.map((info) => {
+      const choice: ModelChoice = { value: info.value, displayName: info.displayName };
+      if (info.description.length > 0) choice.description = info.description;
+      return choice;
+    });
+  } finally {
+    input.close();
+    try {
+      await handle.interrupt();
+    } catch {
+      // Already ended (process exited, or nothing to interrupt); fine either way.
+    }
+    await drain.catch(() => undefined);
   }
 }
 

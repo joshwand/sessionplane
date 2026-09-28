@@ -59,6 +59,27 @@ function record(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 }
 
+/**
+ * Shared by CodexRunner.listModels() (a live thread's own transport) and the
+ * startup catalog fetch in model-list-fetch.ts (a disposable transport with
+ * no thread at all): 'model/list' answers the same shape either way, so both
+ * parse it identically.
+ */
+export function parseCodexModelList(result: unknown): ModelChoice[] {
+  const data = Array.isArray(record(result)['data']) ? record(result)['data'] as unknown[] : [];
+  return data.flatMap((raw): ModelChoice[] => {
+    const item = record(raw);
+    const value = typeof item['id'] === 'string' ? item['id'] : typeof item['model'] === 'string' ? item['model'] : undefined;
+    if (value === undefined) return [];
+    const choice: ModelChoice = {
+      value,
+      displayName: typeof item['displayName'] === 'string' ? item['displayName'] : value,
+    };
+    if (typeof item['description'] === 'string') choice.description = item['description'];
+    return [choice];
+  });
+}
+
 function stringAt(value: unknown, ...path: string[]): string | undefined {
   let current = value;
   for (const part of path) current = record(current)[part];
@@ -404,19 +425,7 @@ export class CodexRunner implements Runner {
 
   async listModels(): Promise<ModelChoice[]> {
     if (this.transport === undefined) throw new Error('runner not started');
-    const result = record(await this.transport.request('model/list', {}));
-    const data = Array.isArray(result['data']) ? result['data'] : [];
-    return data.flatMap((raw): ModelChoice[] => {
-      const item = record(raw);
-      const value = typeof item['id'] === 'string' ? item['id'] : typeof item['model'] === 'string' ? item['model'] : undefined;
-      if (value === undefined) return [];
-      const choice: ModelChoice = {
-        value,
-        displayName: typeof item['displayName'] === 'string' ? item['displayName'] : value,
-      };
-      if (typeof item['description'] === 'string') choice.description = item['description'];
-      return [choice];
-    });
+    return parseCodexModelList(await this.transport.request('model/list', {}));
   }
 
   tasks(): TaskSummary[] { return this.trackedTasks; }
