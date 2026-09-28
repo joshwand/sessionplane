@@ -73,6 +73,11 @@ import {
   saveProfileFallbackStore,
   type PersistedProfileState,
 } from './profile-fallback-store.js';
+import {
+  loadModelListStore,
+  modelListStorePath,
+  saveModelListStore,
+} from './model-list-store.js';
 import { buildActivity, type ActivityInput } from './activity.js';
 import { ColdTaskCache } from './cold-tasks.js';
 import { SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
@@ -585,7 +590,15 @@ export class DaemonServer {
   /** True while a waiting-tick pass is in flight, so passes cannot overlap. */
   private refreshingWaiting = false;
   /** Last non-empty model list any runner produced; served after runners exit. */
-  private modelListCache: ModelChoice[] | undefined;
+  /**
+   * Last known model list per provider. Populated from a live runner's
+   * listModels() and mirrored to modelListStorePath on every update, so a
+   * 'done' session (no runner anywhere) still serves the models its
+   * provider last reported, including across a daemon restart.
+   */
+  private readonly modelListCache = new Map<AgentProvider, ModelChoice[]>();
+  private readonly modelListStorePath: string;
+  private modelListWrites: Promise<void> = Promise.resolve();
   /** Sessions we started that have no transcript on disk yet. */
   private readonly runnerNotices = new Map<string, ChatItem[]>();
   private readonly created = new Map<string, Session>();
@@ -679,6 +692,7 @@ export class DaemonServer {
       ...(env.codexHome === undefined ? {} : { env: { CODEX_HOME: env.codexHome } }),
     });
     this.profileFallbackStorePath = profileFallbackStorePath(env);
+    this.modelListStorePath = modelListStorePath(env);
     this.sessions = new SessionService(env, {
       onDiffStatUpdate: (sessionId) => void this.pushSessionUpdate(sessionId),
       onSessionsRemoved: (sessionIds) => this.publishRemoved(sessionIds),
@@ -1886,6 +1900,7 @@ export class DaemonServer {
 
   async listen(port = 0): Promise<DaemonServerInfo> {
     await this.restoreProfileFallbackStore();
+    await this.restoreModelListStore();
     await this.initializeTaskTree();
     await this.initializeDetachedJobs();
     const http = createServer((req, res) => {
@@ -3037,32 +3052,44 @@ export class DaemonServer {
   }
 
   /**
-   * Available models, preferring the target session's runner, then any
-   * attached runner, then the daemon-lifetime cache. Missing runners are not
-   * an error: callers get whatever list is known, possibly empty.
+   * Available models for the target session's provider, preferring that
+   * session's own runner, then any other attached runner of the same
+   * provider, then the per-provider persisted cache. Runners of a different
+   * provider are never consulted, so a Codex session is never shown Claude's
+   * models or vice versa. Missing runners are not an error: callers get
+   * whatever list is known, possibly empty. `sessionId` absent (no session
+   * context) defaults to 'claude', matching the rest of the daemon's
+   * `session.provider ?? 'claude'` convention.
    */
   private async listModels(sessionId?: string): Promise<ModelChoice[]> {
+    const provider = sessionId === undefined
+      ? 'claude'
+      : (await this.findSessionAnywhere(sessionId))?.provider ?? 'claude';
     const candidates: Runner[] = [];
     if (sessionId !== undefined) {
       const own = this.runners.get(sessionId);
       if (own !== undefined) candidates.push(own);
     }
-    for (const runner of this.runners.values()) {
-      if (!candidates.includes(runner)) candidates.push(runner);
+    for (const [runnerSessionId, runner] of this.runners) {
+      if (candidates.includes(runner)) continue;
+      const runnerProvider = (await this.findSessionAnywhere(runnerSessionId))?.provider ?? 'claude';
+      if (runnerProvider !== provider) continue;
+      candidates.push(runner);
     }
     for (const runner of candidates) {
       if (runner.listModels === undefined) continue;
       try {
         const models = await runner.listModels();
         if (models.length > 0) {
-          this.modelListCache = models;
+          this.modelListCache.set(provider, models);
+          void this.writeModelListStore();
           return models;
         }
       } catch {
         // A dead or busy runner cannot enumerate models; try the next one.
       }
     }
-    return this.modelListCache ?? [];
+    return this.modelListCache.get(provider) ?? [];
   }
 
   /** Record runner-reported facts and push the refreshed session to clients. */
@@ -3389,6 +3416,30 @@ export class DaemonServer {
   private forgetPersistedProfileFallback(sessionId: string): void {
     if (!this.profileFallbackStore.delete(sessionId)) return;
     void this.writeProfileFallbackStore();
+  }
+
+  /**
+   * Read modelListStorePath and populate modelListCache from it. Called once,
+   * from listen(), before this daemon accepts any connection, mirroring
+   * restoreProfileFallbackStore(): a models.list answered before this runs
+   * would report empty even though the file has a cached list.
+   */
+  private async restoreModelListStore(): Promise<void> {
+    const loaded = await loadModelListStore(this.modelListStorePath);
+    for (const [provider, models] of loaded) this.modelListCache.set(provider, models);
+  }
+
+  /** Persist the current modelListCache in full. Errors are logged, not thrown: the
+   *  in-memory cache stays correct either way, and a failed write here should not
+   *  fail the RPC that triggered it. */
+  private writeModelListStore(): Promise<void> {
+    const snapshot = new Map(this.modelListCache);
+    this.modelListWrites = this.modelListWrites
+      .then(() => saveModelListStore(this.modelListStorePath, snapshot))
+      .catch((error) => {
+        log('error', `failed to write ${this.modelListStorePath}: ${String(error)}`);
+      });
+    return this.modelListWrites;
   }
 
   /**
@@ -5041,6 +5092,7 @@ export class DaemonServer {
     // Runner shutdown and completed RPCs can enqueue final persistence updates.
     // Do not leave writes recreating state files after close() has returned.
     await this.profileFallbackWrites;
+    await this.modelListWrites;
   }
 }
 
