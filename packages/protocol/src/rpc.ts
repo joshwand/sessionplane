@@ -103,6 +103,15 @@ export interface RpcRequestMap {
       profileFallbacks?: ProfileFallbackParam[];
       /** Cwd-scoped session variables, resolved by the client. */
       env?: Record<string, string>;
+      /**
+       * Start the resumed runner on this model instead of the one the
+       * session was last recorded with. This is how a model picked while the
+       * session had no live runner (status done) takes effect: the client
+       * stores the pick and passes it here on the next resume, normally
+       * triggered by the next send, rather than resuming immediately just to
+       * apply it.
+       */
+      model?: string;
     };
     result: { ok: true };
   };
