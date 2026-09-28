@@ -3559,10 +3559,11 @@ export class DaemonServer {
     if (session.permissionMode !== undefined) start.permissionMode = session.permissionMode;
     // A resumed session comes back under a profile only when the client sends
     // it again — the daemon never keeps the secret. The model is not defaulted
-    // from the profile here: the session already has one on record, unless the
-    // caller passes an explicit model (e.g. a pick made while the session had
-    // no live runner), which is validated against the profile's catalog the
-    // same way sessions.create validates one.
+    // from the profile here: the session already has one on record. An
+    // explicit `model` (e.g. a pick made while the session had no live runner)
+    // is the one exception — it is carried into both the resolved profile
+    // (so a profiled resume's primaryModel reflects it) and the runner start
+    // options directly, the same override sessions.create makes.
     const resolvedProfile = this.resolveRequestedProfile(
       provider,
       params?.profile,
@@ -3571,8 +3572,7 @@ export class DaemonServer {
       params?.env,
     );
     if (resolvedProfile !== undefined) start.profile = resolvedProfile;
-    const requestedModel = params?.model ?? resolvedProfile?.primaryModel;
-    if (requestedModel !== undefined) start.model = requestedModel;
+    if (params?.model !== undefined) start.model = params.model;
     // Validated up front, alongside the primary profile, and installed before
     // attach() so a quota failure on the very first turn has a chain to fall
     // back through from the start.
