@@ -51,6 +51,28 @@ describe('BackgroundWorkDock', () => {
     expect(queryAllByText(/unread by agent/)).toHaveLength(2);
   });
 
+  it('shows a running background tool run beside a running subagent, each with its own badge and stop control', () => {
+    const agent = { ...task('agent'), control: { canStop: true, canOpenTranscript: true, stopScope: 'task' as const }, executionId: 'exec-agent' };
+    const toolRun = {
+      ...task('run'),
+      summary: { ...task('run').summary, kind: 'tool-run' as const },
+      control: { canStop: true, canOpenTranscript: true, stopScope: 'task' as const },
+      executionId: 'exec-run',
+    };
+    const { getByRole, getAllByText } = render(<BackgroundWorkDock state={state([agent, toolRun], [])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
+    fireEvent.click(getByRole('button', { name: /background work.*2 agent/i }));
+    expect(getAllByText('AGENT')).toHaveLength(1);
+    expect(getAllByText('RUN')).toHaveLength(1);
+    expect(getAllByText('Stop task')).toHaveLength(2);
+  });
+
+  it('keeps a settled background tool run in the dock, the same as a settled subagent', () => {
+    const settledAgent = { ...task('agent'), summary: { ...task('agent').summary, state: 'ok' as const } };
+    const settledRun = { ...task('run'), summary: { ...task('run').summary, kind: 'tool-run' as const, state: 'ok' as const } };
+    const { getByRole } = render(<BackgroundWorkDock state={state([settledAgent, settledRun], [])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
+    expect(getByRole('button', { name: /background work.*2 agent/i })).toBeTruthy();
+  });
+
   it('opens canonical agent navigation and reads output without an acknowledgement action', () => {
     const opened: string[] = []; const read: string[] = [];
     const { container, getByRole } = render(<BackgroundWorkDock state={state()} output={{}} onReadOutput={(id) => read.push(id)} onOpenTranscript={(ref) => opened.push(ref.taskKey)} />);

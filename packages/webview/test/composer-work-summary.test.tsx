@@ -178,6 +178,40 @@ describe('ComposerWorkSummary', () => {
     expect(list.textContent).toContain('Closed agent two');
   });
 
+  it('shows a running tool run alongside a running subagent in the session fallback list', () => {
+    const agent = sessionTask('agent-1', 'running', { label: 'Explore agent' });
+    const toolRun = sessionTask('run-1', 'running', { kind: 'tool-run', label: 'pnpm -r test' });
+    const session: Session = {
+      sessionId: 's1', provider: 'codex', project: { rootPath: '/tmp/project', name: 'project' }, title: 'Fallback tasks', status: 'running', liveness: 'attached', lastActivityAt: '2026-01-01T00:00:00.000Z', transcriptPath: '/tmp/s1.jsonl', tasks: [agent, toolRun],
+    };
+    const { getByText, getByRole } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [] });
+    dispatch({ type: 'workProjectionSnapshot', tasks: [], discoveryComplete: false, jobs: [], taskTree: 'unsupported', detachedJobs: 'unsupported' });
+
+    fireEvent.click(getByText('Agents · 2 active in this session'));
+    const list = getByRole('list', { name: 'Current-session agents' });
+    expect(list.textContent).toContain('Explore agent');
+    expect(list.textContent).toContain('pnpm -r test');
+  });
+
+  it('sends a settled tool run behind the same show-closed control as a settled subagent', () => {
+    const active = sessionTask('active', 'running', { label: 'Active agent' });
+    const closedRun = sessionTask('closed-run', 'ok', { kind: 'tool-run', label: 'pnpm -r test' });
+    const session: Session = {
+      sessionId: 's1', provider: 'codex', project: { rootPath: '/tmp/project', name: 'project' }, title: 'Fallback tasks', status: 'running', liveness: 'attached', lastActivityAt: '2026-01-01T00:00:00.000Z', transcriptPath: '/tmp/s1.jsonl', tasks: [active, closedRun],
+    };
+    const { getByText, getByRole } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [] });
+    dispatch({ type: 'workProjectionSnapshot', tasks: [], discoveryComplete: false, jobs: [], taskTree: 'unsupported', detachedJobs: 'unsupported' });
+
+    fireEvent.click(getByText('Agents · 1 active in this session'));
+    const list = getByRole('list', { name: 'Current-session agents' });
+    expect(list.textContent).not.toContain('pnpm -r test');
+    expect(list.textContent).toContain('Show 1 closed');
+    fireEvent.click(getByText('Show 1 closed'));
+    expect(list.textContent).toContain('pnpm -r test');
+  });
+
   it('uses the existing read-only sidecar reader for a Claude fallback subagent', () => {
     const active = sessionTask('agent-sidecar', 'running', { label: 'Read sidecar', toolUseId: 'toolu_agent' });
     const session: Session = {

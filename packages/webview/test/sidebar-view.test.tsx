@@ -2307,7 +2307,9 @@ describe('Sidebar nested task rows', () => {
       sessions: [
         session('a', {
           liveness: 'attached',
-          tasks: [{ taskId: 't1', kind: 'tool-run', label: 'pnpm -r test', state: 'ok' }],
+          // A settled tool run never gets a row at all (see below), so a
+          // settled subagent is what proves this rule instead.
+          tasks: [{ taskId: 't1', kind: 'subagent', label: 'pnpm -r test', state: 'ok' }],
         }),
       ],
     });
@@ -2420,14 +2422,15 @@ describe('Sidebar nested task rows', () => {
     expect(document.querySelector('.sidebar-message.is-error')).toBeNull();
   });
 
-  it('hands the stop back when the task ends', () => {
+  it('drops a tool run’s row once it settles, rather than leaving it behind minus its control', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [busySession()] });
     fireEvent.click(twisty('a'));
     fireEvent.click(taskRow('t2').querySelector('.sidebar-task-stop') as HTMLButtonElement);
 
-    // The task stopping is the answer: the row keeps its place and loses the
-    // control, which is what clears the pending ask.
+    // A subagent row stays put once it settles (see the running/settled naming
+    // test); a tool run has no sidecar and nothing else to tell it apart once
+    // it is done, so it disappears from the tree entirely instead.
     push({
       type: 'sessionUpsert',
       session: busySession('a', {
@@ -2436,8 +2439,7 @@ describe('Sidebar nested task rows', () => {
         ],
       }),
     });
-    expect(taskRow('t2').querySelector('.sidebar-task-stop')).toBeNull();
-    expect(taskRow('t2').querySelector('.sidebar-task-detail')?.textContent).toBe('stopped');
+    expect(document.querySelector('[data-task-id="t2"]')).toBeNull();
   });
 
   it('drops the repeats of a held shortcut, which would each post an RPC', () => {
@@ -2497,14 +2499,19 @@ describe('Sidebar nested task rows', () => {
     );
 
     // A settled row's detail line already says how it ended, so the name does
-    // not repeat the state word in front of it.
+    // not repeat the state word in front of it. A settled subagent proves
+    // this; a settled tool run has no row left to check it on (it drops out
+    // of the tree once it settles — see the row-removal test above).
     push({
       type: 'sessionUpsert',
       session: busySession('a', {
-        tasks: [{ taskId: 't2', kind: 'tool-run', label: 'pnpm -r test', state: 'error' }],
+        tasks: [
+          { taskId: 't1', kind: 'subagent', label: 'map v1 call sites', state: 'error' },
+          { taskId: 't2', kind: 'tool-run', label: 'pnpm -r test', state: 'running' },
+        ],
       }),
     });
-    expect(taskRow('t2').getAttribute('aria-label')).toBe('tool run, pnpm -r test, failed');
+    expect(taskRow('t1').getAttribute('aria-label')).toBe('subagent, map v1 call sites, failed');
   });
 
   it('leaves the stop control naming only itself', () => {

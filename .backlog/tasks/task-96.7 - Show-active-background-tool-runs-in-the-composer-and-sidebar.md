@@ -1,9 +1,11 @@
 ---
 id: TASK-96.7
 title: Show active background tool runs in the composer and sidebar
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-27 23:28'
+updated_date: '2026-09-28 18:42'
 labels:
   - lifecycle
 dependencies: []
@@ -33,3 +35,20 @@ Background tool runs (for example a Bash command started with run_in_background 
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[c8ace180-6846-4cd7-a0b8-fdae01380553] Implemented composer + sidebar tool-run visibility (webview/session-view only; daemon root-cause criterion #1 left to the other session). Composer: work-projection.ts backgroundWorkTask() (dock selection) and the useSessionTasks fallback loop now include kind tool-run alongside subagent; ComposerWorkSummary.tsx sessionAgents() likewise, with a RUN/AGENT badge on each session-fallback row; BackgroundWorkDock.tsx badges rows AGENT/RUN and broadens backgroundDescendants(). Aggregate WorkSummary counts (activeTaskCount etc.) for the ready task-tree path stay subagent-only, matching an existing locked test (work-projection.test.ts:66-70); only the session-fallback counting path was broadened, since that is where the reported bug (background Bash invisible) actually occurs. Sidebar: session-view.ts sessionTaskRows() now filters out a tool-run task unless state===running (subagent rows unaffected); hasTaskRows() reuses the same filter. Updated TASK-4-era tests that had assumed a settled tool-run keeps its row (sidebar-model.test.ts busy() fixture, sidebar-view.test.tsx "offers a settled task neither affordance" / "hands the stop back" / "names a task row" tests) and added new coverage: session-view-tree.test.ts (2 tests), background-work-dock.test.tsx (2 tests), composer-work-summary.test.tsx (2 tests). Verified: pnpm -r build clean; pnpm --filter @vsagent/webview test → 48 files / 916 tests passed. Memory: proposing two sentence-level edits to _memory/knowledgeBase/designs/m3-detached-work.md (not applied, per instructions) — see final report for exact text. Left In Progress; not checking acceptance criteria or moving to Done.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-28 18:27
+---
+executor: claude
+session: c8ace180-6846-4cd7-a0b8-fdae01380553 (worktree agent)
+starting: implement composer/sidebar tool-run visibility per TASK-96.7 revised decision
+---
+<!-- COMMENTS:END -->

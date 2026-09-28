@@ -1313,12 +1313,15 @@ describe('tree structure', () => {
 });
 
 describe('nested task rows', () => {
+  // Both tasks running: a settled tool run has no row at all (see the
+  // active-only tests below), so a fixture meant to nest two visible task
+  // rows needs a live one of each kind rather than a settled tool run.
   const busy = (): Session =>
     session('a', {
       liveness: 'attached',
       tasks: [
         task({ taskId: 't1' }),
-        task({ taskId: 't2', kind: 'tool-run', label: 'pnpm -r test', state: 'ok' }),
+        task({ taskId: 't2', kind: 'tool-run', label: 'pnpm -r test', state: 'running' }),
       ],
     });
 

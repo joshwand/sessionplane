@@ -185,6 +185,7 @@ export interface WorkSummary {
 
 /** Facts for the dock; presentation never re-counts or re-classifies projection data. */
 export interface BackgroundWorkSelection {
+  /** Background subagents and background tool runs alike; kind is on `summary.kind`. */
   agents: readonly TaskNode[];
   jobs: readonly DetachedJob[];
   attentionJobs: readonly DetachedJob[];
@@ -201,12 +202,18 @@ export interface BackgroundWorkSelection {
 const agentTask = (node: TaskNode): boolean => node.summary.kind === 'subagent';
 const activeTask = (node: TaskNode): boolean => agentTask(node) && node.summary.state === 'running';
 const activeJob = (job: DetachedJob): boolean => ['starting', 'running', 'stopping'].includes(job.state);
+// The background-work area (dock and composer) shows a running tool run
+// next to a running subagent, each with its own stop control; the aggregate
+// counts below stay subagent-scoped so an existing "N agents" figure keeps
+// meaning what it always has.
+const backgroundWorkTask = (node: TaskNode): boolean =>
+  node.summary.kind === 'subagent' || node.summary.kind === 'tool-run';
 
 /** Explicit background lifetime is required; unknown lifetime remains in the task tree. */
 export function selectBackgroundWork(state: WorkProjectionState): BackgroundWorkSelection {
   const seen = new Set<string>();
   const agents = state.tasks.filter((node) => {
-    if (!agentTask(node) || node.lifetime !== 'background') return false;
+    if (!backgroundWorkTask(node) || node.lifetime !== 'background') return false;
     const key = taskKey(node.ref);
     if (seen.has(key)) return false;
     seen.add(key);
@@ -235,8 +242,11 @@ export function selectWorkSummary(state: WorkProjectionState, sessionTasks?: rea
   const fallbackTaskIds = new Set<string>();
   let fallbackActiveTaskCount = 0;
   const useSessionTasks = state.taskTree !== 'ready' && sessionTasks !== undefined;
+  // The compat feed is the only surface available while the recursive tree
+  // is unready, so a background tool run has to count here too or it is
+  // invisible everywhere, which is the bug this fallback exists to avoid.
   if (useSessionTasks) for (const task of sessionTasks) {
-    if (task.kind !== 'subagent' || fallbackTaskIds.has(task.taskId)) continue;
+    if (!(task.kind === 'subagent' || task.kind === 'tool-run') || fallbackTaskIds.has(task.taskId)) continue;
     fallbackTaskIds.add(task.taskId);
     if (task.state === 'running') fallbackActiveTaskCount += 1;
   }
