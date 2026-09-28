@@ -5139,6 +5139,7 @@ export class DaemonServer {
       this.rejectInterruptSend(sessionId, 'The daemon closed before the replacement message could be sent.');
     }
     this.runners.clear();
+    this.runnerContext.clear();
     this.runnerState.clear();
     this.sessionCost.clear();
     this.statusDetail.clear();

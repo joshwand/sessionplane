@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:40'
-updated_date: '2026-09-28 18:02'
+updated_date: '2026-09-28 18:23'
 labels: []
 dependencies: []
 type: bug
@@ -57,6 +57,22 @@ Memory: proposed additions for session-profile-selection.md and systemArchitectu
 Verified: pnpm --filter vsagent exec vitest run test/chat-panel-model-pick.test.ts -- 5 passed. Full extension suite: 417 passed, 6 failed (same pre-existing webview-dist-not-built failures noted in the prior entry, unrelated). tsc build clean.
 
 Second point raised in review, investigated and intentionally left unfixed: daemon resume() (server.ts ~line 3526) returns `{ok:true}` early when `this.runners.has(sessionId)` is already true, before even reading `params.model` -- so if a pending pick reaches ensureResumed() in a window where the daemon already has a live runner for that session (e.g. another window/client resumed it first), the model is silently never applied. ensureResumed() does not check the resume response content and unconditionally deletes the pending model on any successful call, so the pick is dropped with no error in that race. Confirmed this is real but did not fix it: closing it needs the daemon to notice the already-attached case and issue a sessions.setModel-equivalent switch instead (or the extension to detect early-return and retry via setModel), which is is more than a trivial change and needs its own test coverage -- flagging for a follow-up rather than expanding this task past its ~15-tool-call review-fix budget.
+
+[c8ace180-6846-4cd7-a0b8-fdae01380553 + subagent] Review-fix pass on the merged per-provider model list cache (commits bccf788, d72b396 on branch task-97-model-list-fixes, worktree .claude/worktrees/task-97-model-list-fixes):
+
+1) Keyed cache by provider+profile: added runnerContext (Map<sessionId, {provider, profileId}>) recorded by attach() alongside every this.runners.set/.delete. listModels() now scopes candidates to same provider AND same profileId (undefined = unprofiled group); only the unprofiled group ever feeds or reads modelListCache/model-list-cache.json. A profiled runner's catalog is served live to its own session but never persisted or given to another profile/unprofiled session.
+2) listModels() calls findSessionAnywhere at most once, only when the target has no own runner (uses runnerContext for a live target, and for other live runners in the candidate loop -- no per-runner findSessionAnywhere fan-out, so no more per-Codex-runner live thread reads on every models.list).
+3) When findSessionAnywhere misses for a runner-less target, provider is no longer defaulted to 'claude': returns [] and never writes the cache. Own-runner provider/profile come from runnerContext, not a guess.
+4) model-list-store.ts and profile-fallback-store.ts: saveModelListStore/saveProfileFallbackStore now write to a temp file in the same dir and rename into place (atomic), instead of writeFile in place.
+5) resume() (server.ts): the already-attached early return now applies params.model via a new setRunnerModel() helper (also used by sessions.setModel) when it differs from the runner's current model, instead of silently dropping it when another client won the race to resume first.
+
+Tests: packages/daemon/test/model-list-profile-scope.test.ts (new, 4 cases: profiled runner never pollutes/serves the shared cache in memory or on disk; two live unprofiled runners of the same provider fall through to each other; unknown session returns [] and leaves the cache file untouched; saveModelListStore leaves no .tmp file behind). packages/daemon/test/runner-rpc.test.ts: added "sessions.resume with a model on an already-attached session switches the model instead of dropping it".
+
+Verified: pnpm --filter @vsagent/daemon build clean; pnpm --filter @vsagent/daemon test -- 1081 passed, 5 skipped (up from 1076/5 before this pass, no regressions).
+
+Documentation: grepped _memory/basicTruths/systemArchitecture.md for "models.list"/"modelListCache" -- no sentence describes the daemon's models.list RPC or its per-provider cache (the one hit, ModelDiscoveryService/model-catalog-discovery, is a different, unwired feature). No architecture update needed for this pass.
+
+Not done / still open: none of the 5 review findings from the prior note remain outstanding. Not independently re-verified: the extension-side chat-panel.ts postModels routing (confirmed by reading the code that a profiled session with a resolved profile never calls models.list at all, so daemon-side profile scoping mainly protects the edge case of a profiled session with no resolved profile, or another session sharing that profile) -- no extension-side test was added or run in this pass, out of scope per the brief (daemon-only files).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
