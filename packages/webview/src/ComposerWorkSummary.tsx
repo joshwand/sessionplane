@@ -1,7 +1,7 @@
 // Compact, shared-projection summary above the composer. The fallback for an
 // unavailable task tree can inspect only direct current-session subagents.
 
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 
 import { formatDuration, type TaskSummary } from '@vsagent/protocol';
 
@@ -68,6 +68,22 @@ function sessionAgents(tasks: readonly TaskSummary[] | undefined): TaskSummary[]
   });
 }
 
+function SessionAgentRow({ task, onInspectSessionTask }: { task: TaskSummary; onInspectSessionTask: ((task: TaskSummary) => void) | undefined }): JSX.Element {
+  const progress = taskProgress(task);
+  return (
+    <li className="composer-work-agent-detail">
+      <span className="composer-work-agent-label">{task.label}</span>
+      <span className="composer-work-agent-state">{taskStateLabel(task.state)}</span>
+      {progress.length > 0 && <span className="composer-work-agent-progress">{progress}</span>}
+      {onInspectSessionTask !== undefined && (
+        <button type="button" className="composer-work-agent-open" onClick={() => onInspectSessionTask(task)}>
+          Inspect
+        </button>
+      )}
+    </li>
+  );
+}
+
 /** Uses the dock's canonical counts; it never reduces task or job records itself. */
 export function ComposerWorkSummary({ permissionCount, state, sessionTasks, sessionKey, onInspectSessionTask, onOpenBackgroundWork }: ComposerWorkSummaryProps): JSX.Element | null {
   const summary = useMemo(() => selectComposerWorkSummary(state, sessionTasks), [state, sessionTasks]);
@@ -75,6 +91,29 @@ export function ComposerWorkSummary({ permissionCount, state, sessionTasks, sess
   const [openedSessionKey, setOpenedSessionKey] = useState<string | undefined>();
   const sessionDetailsId = useId();
   const fallbackAgents = useMemo(() => sessionAgents(sessionTasks), [sessionTasks]);
+  // Agents settle out of 'running' as soon as they finish, but a chip the
+  // user is currently watching should not have rows disappear out from
+  // under them. Once an agent is seen running while the disclosure is open
+  // this UI session, keep showing it after it settles; everything else
+  // (closed before or without ever being watched open) waits behind the
+  // 'show N closed' control.
+  const [watchedAgentIds, setWatchedAgentIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [showClosedAgents, setShowClosedAgents] = useState(false);
+  useEffect(() => {
+    setWatchedAgentIds(new Set());
+    setShowClosedAgents(false);
+  }, [sessionKey]);
+  useEffect(() => {
+    if (!(sessionDetailsOpen && openedSessionKey === sessionKey)) return;
+    const runningIds = fallbackAgents.filter((agent) => agent.state === 'running').map((agent) => agent.taskId);
+    if (runningIds.length === 0) return;
+    setWatchedAgentIds((previous) => {
+      if (runningIds.every((id) => previous.has(id))) return previous;
+      return new Set([...previous, ...runningIds]);
+    });
+  }, [sessionDetailsOpen, openedSessionKey, sessionKey, fallbackAgents]);
+  const visibleFallbackAgents = fallbackAgents.filter((agent) => agent.state === 'running' || watchedAgentIds.has(agent.taskId));
+  const closedFallbackAgents = fallbackAgents.filter((agent) => agent.state !== 'running' && !watchedAgentIds.has(agent.taskId));
   const agentsKnown = summary.taskAvailability === 'ready';
   const jobsKnown = summary.jobAvailability === 'ready';
   const agentCountKnown = (agentsKnown && !summary.partialTasks) || summary.agentSource === 'session';
@@ -113,21 +152,19 @@ export function ComposerWorkSummary({ permissionCount, state, sessionTasks, sess
             </button>
             {sessionDetailsOpen && openedSessionKey === sessionKey && (
               <ul id={sessionDetailsId} className="composer-work-agent-details" aria-label="Current-session agents">
-              {fallbackAgents.map((task) => {
-                const progress = taskProgress(task);
-                return (
-                  <li key={task.taskId} className="composer-work-agent-detail">
-                    <span className="composer-work-agent-label">{task.label}</span>
-                    <span className="composer-work-agent-state">{taskStateLabel(task.state)}</span>
-                    {progress.length > 0 && <span className="composer-work-agent-progress">{progress}</span>}
-                    {onInspectSessionTask !== undefined && (
-                      <button type="button" className="composer-work-agent-open" onClick={() => onInspectSessionTask(task)}>
-                        Inspect
-                      </button>
-                    )}
-                  </li>
-                );
-              })}
+              {visibleFallbackAgents.map((task) => (
+                <SessionAgentRow key={task.taskId} task={task} onInspectSessionTask={onInspectSessionTask} />
+              ))}
+              {closedFallbackAgents.length > 0 && !showClosedAgents && (
+                <li className="composer-work-agent-closed-toggle">
+                  <button type="button" className="composer-work-agent-show-closed" onClick={() => setShowClosedAgents(true)}>
+                    Show {closedFallbackAgents.length} closed
+                  </button>
+                </li>
+              )}
+              {showClosedAgents && closedFallbackAgents.map((task) => (
+                <SessionAgentRow key={task.taskId} task={task} onInspectSessionTask={onInspectSessionTask} />
+              ))}
               </ul>
             )}
           </div>

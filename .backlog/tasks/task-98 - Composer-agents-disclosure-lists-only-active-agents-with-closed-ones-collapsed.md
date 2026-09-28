@@ -3,9 +3,11 @@ id: TASK-98
 title: >-
   Composer agents disclosure lists only active agents, with closed ones
   collapsed
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-28 17:45'
+updated_date: '2026-09-28 17:52'
 labels:
   - bug
   - webview
@@ -32,3 +34,24 @@ In an idle session the composer chip 'Agents · N active in this session' counts
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Read ComposerWorkSummary.tsx and composer-work-summary.test.tsx. 2. Track agent ids seen while disclosure open (ref/state) to partition running+settled-while-open vs closed. 3. Add show-N-closed control. 4. Add/update tests: active-only, settled-while-open, show-closed expansion. 5. Run narrow vitest, then full webview test + typecheck/build. 6. Report on _memory design reconciliation (no edits in worktree).
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[d0516402-3756-4f0b-8e49-57b1e704c6f1 / claude worktree agent agent-abbedb205fc97deb3] Implemented on branch task-98-composer-agents-disclosure (commits b6cbdb2, 185d721). ComposerWorkSummary.tsx: fallbackAgents now split into visibleFallbackAgents (state==running or previously seen running while the disclosure was open this UI session, tracked via watchedAgentIds state reset on sessionKey change) and closedFallbackAgents (shown behind a new 'Show N closed' control, showClosedAgents state). Extracted SessionAgentRow to avoid duplicating row markup. Added test 'hides closed agents behind a show-closed control and keeps settled-while-watched rows visible' to composer-work-summary.test.tsx; kept the existing settled-while-open retention test passing unchanged. Verified: narrow vitest file 10/10 passed; pnpm --filter @vsagent/webview test 47 files / 909 tests passed; pnpm --filter @vsagent/webview build (tsc --noEmit + vite build) passed after fixing an exactOptionalPropertyTypes mismatch on SessionAgentRow's onInspectSessionTask prop. Did not run pnpm -r test workspace-wide (not requested; ran the webview-scoped equivalents instead). Memory: checked _memory/knowledgeBase/designs (no file describes ComposerWorkSummary's session-agent disclosure specifically) and _memory/basicTruths/systemArchitecture.md line ~105-113 ('Shared work UI'), which already describes the composer's scoped agent count and expandable agent details generically and remains accurate after this filtering change (it does not claim the list shows every historical agent). No design/architecture edit made; none appears needed. Task left In Progress per instructions; not moved to Done.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-28 17:46
+---
+executor: claude / session: d0516402-3756-4f0b-8e49-57b1e704c6f1 (worktree agent agent-abbedb205fc97deb3) / starting: implement running+settled-while-open agent list with show-N-closed control in ComposerWorkSummary.tsx
+---
+<!-- COMMENTS:END -->

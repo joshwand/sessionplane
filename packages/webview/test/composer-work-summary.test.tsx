@@ -149,6 +149,35 @@ describe('ComposerWorkSummary', () => {
     expect(returnedSummary.getAttribute('aria-expanded')).toBe('true');
   });
 
+  it('hides closed agents behind a show-closed control and keeps settled-while-watched rows visible', () => {
+    const active = sessionTask('active-thread', 'running', { label: 'Active agent' });
+    const closedOne = sessionTask('closed-one', 'ok', { label: 'Closed agent one' });
+    const closedTwo = sessionTask('closed-two', 'error', { label: 'Closed agent two' });
+    const session: Session = {
+      sessionId: 's1', provider: 'codex', project: { rootPath: '/tmp/project', name: 'project' }, title: 'Fallback tasks', status: 'running', liveness: 'attached', lastActivityAt: '2026-01-01T00:00:00.000Z', transcriptPath: '/tmp/s1.jsonl', tasks: [active, closedOne, closedTwo],
+    };
+    const { getByText, getByRole } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [] });
+    dispatch({ type: 'workProjectionSnapshot', tasks: [], discoveryComplete: false, jobs: [], taskTree: 'unsupported', detachedJobs: 'unsupported' });
+
+    fireEvent.click(getByText('Agents · 1 active in this session'));
+    const list = getByRole('list', { name: 'Current-session agents' });
+    expect(list.textContent).toContain('Active agent');
+    expect(list.textContent).not.toContain('Closed agent one');
+    expect(list.textContent).not.toContain('Closed agent two');
+    expect(list.textContent).toContain('Show 2 closed');
+
+    // Settles while the disclosure is open: stays visible without joining the closed bucket.
+    dispatch({ type: 'session', session: { ...session, tasks: [{ ...active, state: 'ok' }, closedOne, closedTwo] } });
+    expect(list.textContent).toContain('Active agent');
+    expect(list.textContent).toContain('completed');
+    expect(list.textContent).not.toContain('Closed agent one');
+
+    fireEvent.click(getByText('Show 2 closed'));
+    expect(list.textContent).toContain('Closed agent one');
+    expect(list.textContent).toContain('Closed agent two');
+  });
+
   it('uses the existing read-only sidecar reader for a Claude fallback subagent', () => {
     const active = sessionTask('agent-sidecar', 'running', { label: 'Read sidecar', toolUseId: 'toolu_agent' });
     const session: Session = {
