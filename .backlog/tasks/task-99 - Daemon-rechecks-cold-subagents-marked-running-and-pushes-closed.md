@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:45'
-updated_date: '2026-09-28 18:35'
+updated_date: '2026-09-28 18:37'
 labels:
   - bug
   - daemon
@@ -48,4 +48,6 @@ Fix overlay() in server.ts to prefer runnerState.tasks only while this.runners h
 [d0516402-3756-4f0b-8e49-57b1e704c6f1] Implementer (worktree agent-aba18258bb8fb5654, commit 08ab369): overlay() now trusts runnerState.tasks only while the runner is in this.runners. Found updateRunnerState (~3112) already refuses to recreate runnerState for a detached runner, so the late-onTasksChanged resurrection path does not reproduce; the incident's exact mechanism is not pinned down. New test detached-runner-cold-fallback.test.ts fails without the fix (verified by revert). Merged to main as 16116de. Orchestrator ran pnpm -r build and pnpm -r test: protocol 64, session-view 73, transcript 213, webview 912, daemon 1087 (+5 skipped), extension 436; 0 failures. Superseded branch task-99-cold-subagent-recheck (timer split) not merged.
 
 [d0516402-3756-4f0b-8e49-57b1e704c6f1] Docs: updated _memory/basicTruths/systemArchitecture.md (runner abstraction / composer interruption / recursive tasks paragraphs). No design file covers this behavior; no design update needed.
+
+[d0516402-3756-4f0b-8e49-57b1e704c6f1] User decision: keep TASK-99 open and wait for recurrence; add a daemon log line when overlay() ignores runnerState.tasks for a detached runner so the next occurrence shows its source.
 <!-- SECTION:NOTES:END -->
