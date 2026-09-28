@@ -9,8 +9,9 @@
 // statusDetail, at }` and PersistedProfileState adds only another profile id
 // string, never a credential from the (never-persisted) profile chain.
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 import type { ProfileSwitchRecord } from '@vsagent/protocol';
 
@@ -44,12 +45,19 @@ export async function loadProfileFallbackStore(
   }
 }
 
-/** Overwrite the store with `entries`. Creates the containing directory if needed. */
+/**
+ * Overwrite the store with `entries`. Creates the containing directory if
+ * needed. Writes to a temp file in the same directory and renames it into
+ * place, so a crash or concurrent read mid-write never observes a partial
+ * file: rename is atomic on the same filesystem, unlike writeFile in place.
+ */
 export async function saveProfileFallbackStore(
   path: string,
   entries: Map<string, PersistedProfileState>,
 ): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const shape: ProfileFallbackStoreShape = Object.fromEntries(entries);
-  await writeFile(path, JSON.stringify(shape, null, 2));
+  const tempPath = join(dirname(path), `.${randomUUID()}.tmp`);
+  await writeFile(tempPath, JSON.stringify(shape, null, 2));
+  await rename(tempPath, path);
 }
