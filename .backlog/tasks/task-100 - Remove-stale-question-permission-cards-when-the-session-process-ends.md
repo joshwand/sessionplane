@@ -1,9 +1,11 @@
 ---
 id: TASK-100
 title: Remove stale question/permission cards when the session process ends
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-28 17:45'
+updated_date: '2026-09-28 17:54'
 labels:
   - bug
   - webview
@@ -30,3 +32,34 @@ An AskUserQuestion card stayed rendered as 'BLOCKING Waiting on you' after sessi
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Read App.tsx permission handling and permissions.tsx card component and daemon server.ts subscribe/broadcast.
+2. Find where webview tracks session status (idle/exited/errored) to gate card removal.
+3. Change subscribe/reconnect handling to replace pending permissions from daemon list rather than only append/remove.
+4. Remove cards for sessions whose status is idle/exited/errored.
+5. Add unanswered-question indicator when Submit is disabled in permissions.tsx.
+6. Add/extend webview tests for reconnect resync, removal on session end, unanswered-question indicator.
+7. Run narrow vitest, then full webview+daemon suites and typecheck once.
+8. Report on _memory design/architecture doc coverage (no direct edits per brief).
+9. Commit at verified checkpoints.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[d0516402-3756-4f0b-8e49-57b1e704c6f1 / claude-implementer subagent] Verified checkpoint committed (758fbe8): sessions.subscribe RPC now returns pendingPermissions (protocol/rpc.ts, daemon/server.ts); webview App.tsx replaces permissions state from it on every 'snapshot' and clears all cards when session status is idle/done/error (on both 'snapshot' and 'session' messages, via isPermissionTerminalStatus helper); extension chat-panel.ts forwards pendingPermissions to the webview. permissions.tsx AskUserQuestion card shows 'Still needs an answer: ...' listing unanswered question headers while Submit is disabled. Added/updated tests: permission-cards-app.test.tsx (reconnect resync replaces not appends; card dropped on session status error), permissions.test.tsx (unanswered hint shown/hidden). All new/touched tests pass narrowly. Still to do: run full webview/daemon/extension suites and typecheck once, check protocol package tests for the rpc.ts type change, review _memory design docs for permission-card coverage.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-28 17:46
+---
+executor: claude
+session: d0516402-3756-4f0b-8e49-57b1e704c6f1 (subagent claude-implementer)
+starting: reviewing App.tsx/permissions.tsx and daemon server.ts to reconcile pending-permission state on subscribe and remove cards on session end
+---
+<!-- COMMENTS:END -->
