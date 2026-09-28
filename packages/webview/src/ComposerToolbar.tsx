@@ -33,12 +33,13 @@ const PERMISSION_PICKER_LABEL = 'Permission mode';
 /**
  * A profile switch cannot apply to the running turn the way a model change
  * can: base URL and credential are process environment, so the runner has to
- * be stopped and reattached. The picker carries this explanation always,
- * rather than only while it happens to be disabled, matching how the model
- * and permission pickers state what they do rather than why they are enabled.
+ * be stopped and reattached (and resumed first, if it is not already live).
+ * The picker carries this explanation always, rather than only while it
+ * happens to be disabled, matching how the model and permission pickers
+ * state what they do rather than why they are enabled.
  */
 const PROFILE_PICKER_TITLE =
-  'Provider profile for this session — switching stops and restarts the session runner, so it is only available while idle';
+  'Provider profile for this session — switching stops and restarts the session runner, so it is only available while no turn is in flight';
 
 /** Joins the mode name to the active mode's own description, when it has one. */
 export function permissionPickerTitle(description: string | undefined): string {
@@ -196,8 +197,17 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
   // the toolbar space it would take from the model and permission pickers.
   const hasRealProfiles = profileOptions.some((p) => p.id !== null);
   const profilesLoaded = props.profiles !== undefined;
-  const sessionRunning = props.session !== undefined && props.session.status !== 'idle';
-  const profileDisabled = props.session === undefined || !profilesLoaded || sessionRunning;
+  // A switch has to stop and reattach the runner, so it is unsafe only while a
+  // turn is actually in flight ('running' or 'needs-input'). 'idle', 'done'
+  // and 'error' all have no live turn to interrupt — 'error' in particular is
+  // a main reason to switch, since it can mean an auth or quota failure on
+  // the current profile. 'unknown' stays disabled too: it can mean an
+  // external CLI, not vsagent, owns the session (see TASK-96.6), so we do not
+  // know it is safe to stop and reattach the runner.
+  const sessionStatus = props.session?.status;
+  const turnInFlight = sessionStatus === 'running' || sessionStatus === 'needs-input';
+  const profileDisabled =
+    props.session === undefined || !profilesLoaded || turnInFlight || sessionStatus === 'unknown';
 
   const codexDescriptions: Record<string, string> = {
     default: 'Prompt for untrusted actions; workspace-write sandbox',
