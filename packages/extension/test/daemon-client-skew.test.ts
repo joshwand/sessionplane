@@ -251,6 +251,33 @@ describe('DaemonClient restartDaemon respawn-race handling (TASK-104)', () => {
     expect(killSpy).toHaveBeenCalledWith(process.pid, 0);
   });
 
+  it('refuses to restart at all when the currently running daemon is newer than this bundle', async () => {
+    // This is the exact TASK-104 scenario from the other side: a window
+    // running an OLDER extension must not kill a newer daemon and respawn
+    // its own stale bundle in its place. The fix is reloading that window,
+    // not downgrading the daemon, so restartDaemon must bail before ever
+    // calling daemon.shutdown.
+    writeDaemonInfo(NEWER_BUILD_ID);
+    rpcResponses['daemon.shutdown'] = { result: null };
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    const client = new DaemonClient({
+      daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
+      vsagentDir: join(root, '.vsagent'),
+    });
+    clients.push(client);
+    await client.connect();
+    const callSpy = vi.spyOn(client, 'call');
+
+    await expect(client.restartDaemon()).rejects.toThrow(
+      /running a newer build.*reload this window/i,
+    );
+
+    expect(callSpy).not.toHaveBeenCalledWith('daemon.shutdown', expect.anything());
+    expect(killSpy).not.toHaveBeenCalled();
+    // Nothing was torn down, so the existing connection is untouched.
+    expect(client.connected).toBe(true);
+  });
+
   it('throws a named error identifying the respawning build when the attempt bound is exhausted', async () => {
     writeDaemonInfo(BUNDLED_BUILD_ID);
     rpcResponses['daemon.shutdown'] = { result: null };

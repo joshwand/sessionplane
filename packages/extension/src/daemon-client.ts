@@ -201,9 +201,26 @@ export class DaemonClient {
    * into the same clean teardown. If another window's older extension wins the
    * respawn race and reconnect() adopts its daemon instead, that daemon is
    * shut down too (ensureLatestBuild), up to a bounded number of attempts.
+   *
+   * If the daemon already running is newer than this bundle, nothing is shut
+   * down at all: this is the same scenario that caused TASK-104 in the first
+   * place, where a window running an older extension would otherwise kill a
+   * newer daemon and respawn its own stale bundle in its place. The caller's
+   * own extension is the outdated one here, so the fix is to reload it, not
+   * to downgrade the daemon.
    */
   async restartDaemon(force = false): Promise<void> {
     const info = await this.readInfo();
+    if (info !== undefined) {
+      const expected = await this.readExpectedBuildId();
+      if (expected !== undefined && isNewerBuild(info.buildId, expected)) {
+        throw new Error(
+          `vsagent daemon is running a newer build (${info.buildId}) than this window's ` +
+            `vsagent extension (${expected}). Reload this window to pick up the newer ` +
+            'extension before restarting.',
+        );
+      }
+    }
     await this.shutdownAndWait(info, force);
     this.reportedSkewFor = undefined;
     await this.connect();
