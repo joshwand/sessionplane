@@ -258,6 +258,25 @@ export class ClaudeSdkRunner implements Runner {
     return this.statusValue;
   }
 
+  /**
+   * The raw turn state, unlike `status` above: never elevated by a running
+   * background task, so a caller deciding whether there is a turn to
+   * interrupt (as opposed to whether the session merely looks busy) reads
+   * this instead. `needs-input` counts as active — a turn mid-permission
+   * prompt still has a live turn behind it.
+   */
+  get turnActive(): boolean {
+    return this.statusValue === 'running' || this.statusValue === 'needs-input';
+  }
+
+  /**
+   * The SDK's own input queue accepts a send right after `interrupt()`
+   * resolves and orders it against whatever a background task notification
+   * starts next (decision 6.3.A) — no need to wait for an idle event that
+   * back-to-back turns may never produce (TASK-93).
+   */
+  readonly sendsAfterInterruptAck = true;
+
   private setStatus(status: RunnerStatus, detail?: string, error?: RunnerStatusError): void {
     // A root turn can report running/idle while a nested tool request remains
     // parked. Keep the runner visibly actionable until every request settles;

@@ -379,22 +379,31 @@ const COST_DECIMALS = 6;
  */
 const INTERRUPT_SEND_TIMEOUT_MS = 20_000;
 
+/**
+ * A replacement turn staged by sessions.interruptAndSend. `interruptConfirmed`
+ * and `yielded` only matter on the wait-for-idle path (decision 6.3.B,
+ * Codex and any runner without `sendsAfterInterruptAck`); the send-after-ack
+ * path (6.3.A, Claude) delivers as soon as `interrupt()` resolves and never
+ * needs `yielded` to become true.
+ */
+interface PendingInterruptSend {
+  runner: Runner;
+  text: string;
+  attachments?: UserContentBlock[];
+  estimate?: RpcRequestMap['sessions.send']['result']['attachedTokens'];
+  interruptConfirmed: boolean;
+  yielded: boolean;
+  resolve: (result: RpcRequestMap['sessions.send']['result']) => void;
+  reject: (error: Error) => void;
+  timeoutTimer: ReturnType<typeof setTimeout>;
+}
+
 export class DaemonServer {
   readonly sessions: SessionService;
   private readonly feeds = new Map<string, ChatFeed>();
   private readonly runners = new Map<string, Runner>();
-  /** A replacement turn that must wait for its interrupted runner to yield. */
-  private readonly interruptSends = new Map<string, {
-    runner: Runner;
-    text: string;
-    attachments?: UserContentBlock[];
-    estimate?: RpcRequestMap['sessions.send']['result']['attachedTokens'];
-    interruptConfirmed: boolean;
-    yielded: boolean;
-    resolve: (result: RpcRequestMap['sessions.send']['result']) => void;
-    reject: (error: Error) => void;
-    timeoutTimer: ReturnType<typeof setTimeout>;
-  }>();
+  /** A replacement turn staged behind an interrupt; see PendingInterruptSend. */
+  private readonly interruptSends = new Map<string, PendingInterruptSend>();
   private readonly interruptSendTimeoutMs: number;
   /** Runner-reported model/mode/context per attached session; cleared on runner exit. */
   private readonly runnerState = new Map<string, RunnerState>();
@@ -2436,26 +2445,43 @@ export class DaemonServer {
         }
         const runner = this.runners.get(p.sessionId);
         if (runner === undefined) throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner; resume first`);
-        // A stale UI can offer the control just after the prior turn yielded.
-        // In that case deliver normally; there is no turn left to interrupt.
-        if (runner.status === 'idle') {
+        // A stale UI can offer the control just after the prior turn yielded,
+        // or the session merely looks busy because a background task is
+        // still running with no turn left to interrupt (design 6.2
+        // increment C). Either way there is nothing to interrupt; deliver
+        // normally. `turnActive` reads the runner's raw turn state where it
+        // reports one; a runner (or test fake) that omits the field falls
+        // back to the old status-based check.
+        const turnActive = runner.turnActive ?? (runner.status !== 'idle');
+        if (!turnActive) {
           if (this.profileChains.has(p.sessionId)) this.bufferedTurns.set(p.sessionId, { text: p.text, ...(validated !== undefined ? { attachments: validated.blocks } : {}) });
           runner.send(p.text, validated?.blocks);
           return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
         }
         return await new Promise<RpcRequestMap['sessions.interruptAndSend']['result']>((resolve, reject) => {
-          // Bounds the whole handshake below (interrupt acknowledgement plus
-          // the runner's own idle event), not just one half of it: either
-          // side can be what a runner fed back-to-back turns never delivers.
-          // On firing, the pending entry is removed so a later, unrelated
-          // idle event cannot still find it and deliver the stale
+          // Decision 6.3: Claude's own input queue accepts a send right
+          // after interrupt() resolves and orders it against whatever a
+          // background task notification starts next (6.3.A), so that path
+          // never waits for an idle event. Codex, and any runner that
+          // doesn't declare sendsAfterInterruptAck, stays on the
+          // wait-for-idle path (6.3.B) because its turn stays live past the
+          // acknowledgement until its own terminal event.
+          const sendAfterAck = runner.sendsAfterInterruptAck === true;
+          // Bounds the whole wait -- the interrupt acknowledgement alone on
+          // the send-after-ack path, or that plus the runner's own idle
+          // event on the wait-for-idle path -- not just one half of it:
+          // either side can be what a runner fed back-to-back turns never
+          // delivers. On firing, the pending entry is removed so a later,
+          // unrelated idle event cannot still find it and deliver the stale
           // replacement as a surprise duplicate (see INTERRUPT_SEND_TIMEOUT_MS).
           const timeoutTimer = setTimeout(() => {
             const pending = this.interruptSends.get(p.sessionId);
             if (pending?.runner !== runner) return;
             this.interruptSends.delete(p.sessionId);
             reject(new Error(
-              `interrupt-and-send timed out after ${this.interruptSendTimeoutMs}ms waiting for session ${p.sessionId} to interrupt and yield idle`,
+              sendAfterAck
+                ? `interrupt-and-send timed out after ${this.interruptSendTimeoutMs}ms: session ${p.sessionId}'s interrupt did not resolve`
+                : `interrupt-and-send timed out after ${this.interruptSendTimeoutMs}ms: the turn on session ${p.sessionId} has not finished after interrupt`,
             ));
             this.jobCompletionDelivery?.request();
           }, this.interruptSendTimeoutMs);
@@ -2473,6 +2499,12 @@ export class DaemonServer {
           void runner.interrupt().then(() => {
             const pending = this.interruptSends.get(p.sessionId);
             if (pending?.runner !== runner) return;
+            if (sendAfterAck) {
+              clearTimeout(pending.timeoutTimer);
+              this.interruptSends.delete(p.sessionId);
+              this.deliverPendingReplacement(p.sessionId, runner, pending);
+              return;
+            }
             pending.interruptConfirmed = true;
             void this.releaseInterruptSend(p.sessionId, runner);
           }).catch((error: unknown) => {
@@ -4269,13 +4301,24 @@ export class DaemonServer {
     return activeSessionId;
   }
 
-  /** Delivers a staged replacement only after the same runner actually yielded. */
+  /** Delivers a staged replacement only after the same runner actually yielded (decision 6.3.B, the wait-for-idle path). */
   private async releaseInterruptSend(sessionId: string, runner: Runner): Promise<void> {
     const pending = this.interruptSends.get(sessionId);
     if (pending === undefined || pending.runner !== runner || this.runners.get(sessionId) !== runner ||
         !pending.interruptConfirmed || !pending.yielded) return;
     clearTimeout(pending.timeoutTimer);
     this.interruptSends.delete(sessionId);
+    this.deliverPendingReplacement(sessionId, runner, pending);
+  }
+
+  /**
+   * Sends a staged interrupt-and-send replacement and resolves/rejects its
+   * caller. Shared by the wait-for-idle path (releaseInterruptSend, decision
+   * 6.3.B) and the send-after-ack path (decision 6.3.A), which calls this
+   * directly once `interrupt()` resolves. The caller must already have
+   * cleared the timeout and removed the pending entry from interruptSends.
+   */
+  private deliverPendingReplacement(sessionId: string, runner: Runner, pending: PendingInterruptSend): void {
     try {
       if (this.profileChains.has(sessionId)) {
         this.bufferedTurns.set(sessionId, {
