@@ -96,8 +96,20 @@ export type WorkProjectionEvent =
 
 /** Host -> webview. */
 export type HostMessage =
-  /** `earlier` present means the snapshot is a tail window; page back with loadEarlier. */
-  | { type: 'snapshot'; session: Session; items: ChatItem[]; earlier?: { cursor: string } }
+  /**
+   * `earlier` present means the snapshot is a tail window; page back with
+   * loadEarlier. `pendingPermissions` is the daemon's authoritative pending set
+   * at subscribe time; the webview replaces its own list with it rather than
+   * appending, so a permission.resolved notification missed while disconnected
+   * cannot leave a stale card behind.
+   */
+  | {
+      type: 'snapshot';
+      session: Session;
+      items: ChatItem[];
+      earlier?: { cursor: string };
+      pendingPermissions?: { requestId: string; toolName: string; input: unknown }[];
+    }
   /** A backward page: prepend items; absent `earlier` means the beginning was reached. */
   | { type: 'earlier'; items: ChatItem[]; earlier?: { cursor: string } }
   | { type: 'append'; item: ChatItem }

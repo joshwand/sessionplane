@@ -66,8 +66,11 @@ describe('PermissionCard: AskUserQuestion', () => {
     expect(submit.disabled).toBe(true);
     fireEvent.click(screen.getByLabelText(/luxon/));
     expect(submit.disabled).toBe(true);
+    expect(screen.getByText(/Still needs an answer/).textContent).toContain('Features');
+    expect(screen.getByText(/Still needs an answer/).textContent).not.toContain('Library');
     fireEvent.click(screen.getByLabelText(/caching/));
     expect(submit.disabled).toBe(false);
+    expect(screen.queryByText(/Still needs an answer/)).toBeNull();
   });
 
   it('submits allow with answers merged into updatedInput, multi-select comma-separated', () => {

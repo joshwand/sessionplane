@@ -13,6 +13,7 @@ import type {
   DetachedJobOutputChunk,
   DetachedJobState,
   FileSuggestion,
+  PermissionRequestPayload,
   PermissionResponse,
   ProjectRef,
   SearchHit,
@@ -64,6 +65,13 @@ export interface RpcRequestMap {
       cursor: string;
       session: Session;
       earlier?: { cursor: string };
+      /**
+       * The daemon's authoritative pending-permission set for this session at
+       * subscribe time. A fresh subscriber replaces whatever it had rather than
+       * appending to it, so a permission.resolved notification missed while
+       * disconnected cannot leave a stale card behind.
+       */
+      pendingPermissions: PermissionRequestPayload[];
     };
   };
   /**

@@ -78,6 +78,16 @@ const LIST_BOTTOM_GAP_PX = 8;
 const SUBAGENT_FOLLOW_POLL_MS = 3_000;
 
 /**
+ * A session in one of these statuses has no runner left to answer a pending
+ * permission or question: 'idle' has no turn in flight, 'done' ended
+ * normally, and 'error' crashed or needs auth. A card still shown for one of
+ * them is necessarily stale, whatever broadcast it was waiting on.
+ */
+function isPermissionTerminalStatus(status: Session['status']): boolean {
+  return status === 'idle' || status === 'done' || status === 'error';
+}
+
+/**
  * How long a jumped-to row stays marked. Long enough to find on a page that
  * just moved under a backward-paging scroll, short enough that it reads as a
  * pointer at where you landed rather than a permanent state of that row.
@@ -535,6 +545,16 @@ export function App(): JSX.Element {
           setSession(message.session);
           resetStatus(message.session.status);
           noteSessionForStatusLine(message.session);
+          // The daemon's subscribe reply carries its authoritative pending set;
+          // replacing rather than appending means a permission.resolved
+          // notification missed while disconnected cannot leave a stale card,
+          // and a session that is idle/done/error at subscribe time starts
+          // with no cards regardless of what an earlier panel instance held.
+          setPermissions(
+            isPermissionTerminalStatus(message.session.status)
+              ? []
+              : (message.pendingPermissions ?? []),
+          );
           setItems(message.items);
           // A fresh window has no pages above it yet.
           setPageSeams(new Set());
@@ -630,6 +650,13 @@ export function App(): JSX.Element {
           noteStatus(message.session.status);
           noteSessionForStatusLine(message.session);
           if (message.session.status !== 'running') setLive(undefined);
+          // A card left over from a missed permission.resolved broadcast (the
+          // process that owned it exited or errored mid-flight, or the panel
+          // was briefly disconnected) is worse than no card: it blocks the
+          // composer on a question nobody can still answer. Once the session
+          // itself reports idle/done/error, no answer is coming and any card
+          // still shown is stale.
+          if (isPermissionTerminalStatus(message.session.status)) setPermissions([]);
           break;
         case 'subagentTranscript':
           setTranscripts((prev) =>

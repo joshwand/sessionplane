@@ -1298,6 +1298,11 @@ pre.stderr { color: var(--va-error); }
 .ask-card .ask-question {
   margin: 8px 0 10px;
 }
+.ask-unanswered-hint {
+  font: var(--va-font-mono-small);
+  color: var(--va-blocking-text);
+  margin: 2px 0 8px;
+}
 .ask-question-title {
   display: flex;
   align-items: baseline;
