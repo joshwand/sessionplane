@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:45'
-updated_date: '2026-09-28 18:37'
+updated_date: '2026-09-28 19:02'
 labels:
   - bug
   - daemon
@@ -50,4 +50,6 @@ Fix overlay() in server.ts to prefer runnerState.tasks only while this.runners h
 [d0516402-3756-4f0b-8e49-57b1e704c6f1] Docs: updated _memory/basicTruths/systemArchitecture.md (runner abstraction / composer interruption / recursive tasks paragraphs). No design file covers this behavior; no design update needed.
 
 [d0516402-3756-4f0b-8e49-57b1e704c6f1] User decision: keep TASK-99 open and wait for recurrence; add a daemon log line when overlay() ignores runnerState.tasks for a detached runner so the next occurrence shows its source.
+
+[d0516402-3756-4f0b-8e49-57b1e704c6f1] Diagnostic: overlay() now logs once per session '[warn] ignoring stale runner tasks: session=<id>, running=<n>' when a detached runner's list is ignored (f466bc2, test isolation fix 1e0f2ef), merged as 02e78cd. Daemon suite on main: 1094 passed, 5 skipped (a first run had 3 failures in job/task-tree subprocess tests while another agent's suite ran concurrently; all 3 files pass alone and the rerun was clean). Lead for the incident: attach() on resume does not clear an existing runnerState.tasks, so a resumed runner can publish the previous runner's stale 'running' rows as live until its first onTasksChanged; found via test contamination, not yet confirmed as the f5a5e4f3 trigger.
 <!-- SECTION:NOTES:END -->
