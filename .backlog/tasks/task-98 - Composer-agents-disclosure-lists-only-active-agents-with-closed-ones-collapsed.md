@@ -3,9 +3,11 @@ id: TASK-98
 title: >-
   Composer agents disclosure lists only active agents, with closed ones
   collapsed
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-28 17:45'
+updated_date: '2026-09-28 17:46'
 labels:
   - bug
   - webview
@@ -32,3 +34,18 @@ In an idle session the composer chip 'Agents · N active in this session' counts
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Read ComposerWorkSummary.tsx and composer-work-summary.test.tsx. 2. Track agent ids seen while disclosure open (ref/state) to partition running+settled-while-open vs closed. 3. Add show-N-closed control. 4. Add/update tests: active-only, settled-while-open, show-closed expansion. 5. Run narrow vitest, then full webview test + typecheck/build. 6. Report on _memory design reconciliation (no edits in worktree).
+<!-- SECTION:PLAN:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-28 17:46
+---
+executor: claude / session: d0516402-3756-4f0b-8e49-57b1e704c6f1 (worktree agent agent-abbedb205fc97deb3) / starting: implement running+settled-while-open agent list with show-N-closed control in ComposerWorkSummary.tsx
+---
+<!-- COMMENTS:END -->
