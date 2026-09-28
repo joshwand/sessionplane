@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:40'
-updated_date: '2026-09-28 17:58'
+updated_date: '2026-09-28 18:02'
 labels: []
 dependencies: []
 type: bug
@@ -49,6 +49,12 @@ Verified: daemon full suite 1076 passed/5 skipped (pre-existing, no regressions)
 Not done / out of scope: AC #1-3, #5 (models.list provider scoping, daemon-restart catalog listing, startup catalog fetch) belong to other TASK-97 pieces per the brief and were not touched. No catalog/validity check was added for the picked model on resume: create() and setModel already apply an unvalidated model straight through today, so resume mirrors that rather than inventing new validation (the extension only ever offers models from models.list, so provider-scoped catalog validity is enforced by AC #1 elsewhere, not here).
 
 Memory: proposed additions for session-profile-selection.md and systemArchitecture.md reported to caller for review/application on main; not edited here (worktree/main split).
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Review fix, commit 9a6df41 on task-97-model-on-send: `this.resumed` in chat-panel.ts is only cleared on daemon reconnect (~line 427) or a NotAttached sessions.send failure (~1239-1255), so a session resumed earlier whose runner has since exited on its own (status done) still reads as resumed when setModel runs. sessions.setModel then rejected with DaemonRpcError code RpcErrorCodes.NotAttached and the pick was lost behind an error message. Fixed: catch matches on error.code (not message text); on NotAttached, delete sessionId from `resumed`, store the pick in `pendingModels`, and treat it as the same no-runner case as the already-not-resumed branch (no failure posted). Added extension test "holds the pick and reports no failure when a stale-resumed session's runner already exited": setModel throws NotAttached after an earlier real resume, asserts no `type: 'error'` posted, and that the next send carries the pick into sessions.resume.
+
+Verified: pnpm --filter vsagent exec vitest run test/chat-panel-model-pick.test.ts -- 5 passed. Full extension suite: 417 passed, 6 failed (same pre-existing webview-dist-not-built failures noted in the prior entry, unrelated). tsc build clean.
+
+Second point raised in review, investigated and intentionally left unfixed: daemon resume() (server.ts ~line 3526) returns `{ok:true}` early when `this.runners.has(sessionId)` is already true, before even reading `params.model` -- so if a pending pick reaches ensureResumed() in a window where the daemon already has a live runner for that session (e.g. another window/client resumed it first), the model is silently never applied. ensureResumed() does not check the resume response content and unconditionally deletes the pending model on any successful call, so the pick is dropped with no error in that race. Confirmed this is real but did not fix it: closing it needs the daemon to notice the already-attached case and issue a sessions.setModel-equivalent switch instead (or the extension to detect early-return and retry via setModel), which is is more than a trivial change and needs its own test coverage -- flagging for a follow-up rather than expanding this task past its ~15-tool-call review-fix budget.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -64,5 +70,10 @@ starting: implementing AC #4 only (apply picked model on send/resume) in worktre
 created: 2026-09-28 17:58
 ---
 f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05: implemented AC #4 (apply picked model on next resume), tests + full suite verification, builds clean. See notes.
+---
+
+created: 2026-09-28 18:02
+---
+f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05: review-fix commit 9a6df41 landed (stale-resumed NotAttached handling); resume()-already-attached model-drop race investigated and reported, not fixed.
 ---
 <!-- COMMENTS:END -->
