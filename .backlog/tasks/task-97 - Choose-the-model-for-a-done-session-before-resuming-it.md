@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:40'
-updated_date: '2026-09-28 18:23'
+updated_date: '2026-09-28 18:26'
 labels: []
 dependencies: []
 type: bug
@@ -20,10 +20,10 @@ The composer model picker is disabled for a session with no live process (status
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 models.list returns only the session provider's models and never crosses providers
-- [ ] #2 A done session's model picker lists its provider's models after a daemon restart without starting that session
+- [x] #1 models.list returns only the session provider's models and never crosses providers
+- [x] #2 A done session's model picker lists its provider's models after a daemon restart without starting that session
 - [ ] #3 When no list is saved for a provider, the daemon fetches and saves one at startup using a short-lived process
-- [ ] #4 Picking a model on a done session does not start a process; the next send resumes the session on the picked model
+- [x] #4 Picking a model on a done session does not start a process; the next send resumes the session on the picked model
 - [ ] #5 Tests cover each of the above
 <!-- AC:END -->
 
@@ -73,6 +73,8 @@ Verified: pnpm --filter @vsagent/daemon build clean; pnpm --filter @vsagent/daem
 Documentation: grepped _memory/basicTruths/systemArchitecture.md for "models.list"/"modelListCache" -- no sentence describes the daemon's models.list RPC or its per-provider cache (the one hit, ModelDiscoveryService/model-catalog-discovery, is a different, unwired feature). No architecture update needed for this pass.
 
 Not done / still open: none of the 5 review findings from the prior note remain outstanding. Not independently re-verified: the extension-side chat-panel.ts postModels routing (confirmed by reading the code that a profiled session with a resolved profile never calls models.list at all, so daemon-side profile scoping mainly protects the edge case of a profiled session with no resolved profile, or another session sharing that profile) -- no extension-side test was added or run in this pass, out of scope per the brief (daemon-only files).
+
+[c8ace180-6846-4cd7-a0b8-fdae01380553] Merged review fixes (2e548c5): model lists scoped by provider and profile via per-runner context recorded at attach; profiled catalogs never cached; unknown sessions get [] without touching the cache; atomic store writes; resume with model on an attached runner applies it. Orchestrator added runnerContext.clear() on close. Daemon suite on main: 1085 passed, 5 skipped. Remaining: AC #3 (fetch list at daemon start when none saved), AC #5 for it; live check in VS Code.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
