@@ -138,3 +138,123 @@ describe('ClaudeSdkRunner failed result diagnostics', () => {
     });
   });
 });
+
+// TASK-102: denying a pending permission on vsagent's own interrupt() gives
+// the CLI an abort reason of 'permission-stop', which the CLI (v2.1.283)
+// reports as a turn-ending result of subtype 'error_during_execution' rather
+// than a plain abort. That result arrives on the consume loop after
+// interrupt() has already set the runner idle, so it must not be read as a
+// fresh failure. interrupt() sets a private flag when a permission request
+// was pending; these tests set that flag directly (the same way the
+// suite above reaches the private `consume` method) rather than driving the
+// full SDK permission callback, which claude-sdk-permissions.test.ts already
+// covers end to end for interrupt() itself.
+function setInterruptedWithPendingPermission(runner: ClaudeSdkRunner, value: boolean): void {
+  (runner as unknown as { interruptedWithPendingPermission: boolean }).interruptedWithPendingPermission = value;
+}
+
+/**
+ * Stands in for the `setStatus('idle')` that interrupt() itself performs
+ * (claude-sdk.ts ~718) after denying pending permissions -- exercised end to
+ * end, with the SDK's canUseTool callback and a real pendingPermissions
+ * entry, in claude-sdk-permissions.test.ts's TASK-93 case. These tests only
+ * need that one side effect reproduced so the suppressed result's status is
+ * asserted against a runner in the same state production code leaves it in.
+ */
+function setStatusDirectly(runner: ClaudeSdkRunner, status: string): void {
+  (runner as unknown as { setStatus(status: string): void }).setStatus(status);
+}
+
+describe('ClaudeSdkRunner interrupt-then-error_during_execution (TASK-102)', () => {
+  it('treats error_during_execution as an ordinary interrupt when it follows a vsagent interrupt with a pending permission', async () => {
+    const { runner, statuses } = capture();
+    runner.send('turn');
+    setStatusDirectly(runner, 'idle'); // what interrupt() itself already did
+    setInterruptedWithPendingPermission(runner, true);
+    await consume(runner, [
+      result({
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors: ['[ede_diagnostic] result_type=user stop_reason=tool_use'],
+      }),
+    ]);
+
+    // The suppressed result must not touch status at all: interrupt() already
+    // left it at 'idle', and the consume loop ending afterward is the only
+    // other transition (production's Query never ends on an ordinary
+    // interrupt; this fake handle's finite message list does).
+    expect(statuses).toEqual([
+      { status: 'running', detail: undefined, error: undefined },
+      { status: 'idle', detail: undefined, error: undefined },
+      { status: 'exited', detail: undefined, error: undefined },
+    ]);
+  });
+
+  it('still surfaces error_during_execution as an error when no vsagent interrupt preceded it', async () => {
+    const { runner, statuses } = capture();
+    runner.send('turn');
+    await consume(runner, [
+      result({
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors: ['[ede_diagnostic] result_type=user stop_reason=tool_use'],
+      }),
+    ]);
+
+    expect(latestError(statuses)).toMatchObject({
+      status: 'error',
+      error: { errorType: 'error_during_execution' },
+    });
+  });
+
+  it('suppresses a stale error_during_execution that arrives mid-replacement-turn without a spurious running->idle blip', async () => {
+    const { runner, statuses } = capture();
+    runner.send('turn');
+    setInterruptedWithPendingPermission(runner, true);
+
+    // interrupt-and-send's sendsAfterInterruptAck path (decision 6.3.A) sends
+    // the replacement as soon as interrupt() resolves, without waiting for
+    // idle -- so the replacement turn's own send() can happen, and even
+    // start producing deltas (the message_start below), before the
+    // interrupted turn's stale result arrives on the consume loop. The flag
+    // must survive that send() and still catch the stale result when it
+    // does arrive, and suppressing it must leave status alone rather than
+    // forcing 'idle' mid-turn -- a real 'idle' belongs only to the
+    // replacement turn's own result, once.
+    runner.send('replacement turn');
+    await consume(runner, [
+      { type: 'stream_event', event: { type: 'message_start' } }, // replacement turn visibly under way
+      result({ subtype: 'error_during_execution', is_error: true, errors: [] }), // stale: closes the interrupted turn
+      { type: 'assistant', message: { content: [{ type: 'text', text: 'replacement answer' }] } },
+      result({ subtype: 'success', is_error: false, result: 'replacement answer' }), // the replacement turn's own result
+    ]);
+
+    // Exactly one running->idle transition overall (from the initial send,
+    // through the message_start and the suppressed stale result, to the
+    // replacement's real completion) -- no idle in between, and no error.
+    // The trailing 'exited' is this fake handle's finite message list ending
+    // the consume loop, not part of the behavior under test.
+    expect(statuses).toEqual([
+      { status: 'running', detail: undefined, error: undefined },
+      { status: 'idle', detail: undefined, error: undefined },
+      { status: 'exited', detail: undefined, error: undefined },
+    ]);
+  });
+
+  it('still surfaces a second, genuine error_during_execution on the replacement turn', async () => {
+    const { runner, statuses } = capture();
+    runner.send('turn');
+    setInterruptedWithPendingPermission(runner, true);
+
+    runner.send('replacement turn');
+    await consume(runner, [
+      result({ subtype: 'error_during_execution', is_error: true, errors: [] }), // stale: suppressed
+      result({ subtype: 'error_during_execution', is_error: true, errors: ['a real failure'] }), // replacement turn's own
+    ]);
+
+    expect(latestError(statuses)).toMatchObject({
+      status: 'error',
+      error: { errorType: 'error_during_execution' },
+    });
+  });
+});

@@ -245,6 +245,38 @@ export class ClaudeSdkRunner implements Runner {
   private lastAssistantError: string | undefined;
   /** The error-bearing assistant message's text, never ordinary assistant prose. */
   private lastAssistantErrorText: string | undefined;
+  /**
+   * Set in interrupt() when a permission request was still pending at the
+   * time -- the case where denying it with `interrupt: true` gives the CLI
+   * an abort reason of 'permission-stop', which it then reports as a
+   * subtype 'error_during_execution' result rather than a plain abort. That
+   * result arrives asynchronously, after interrupt() has already set the
+   * runner idle, so without this flag it would read as a fresh failure and
+   * override 'idle' back to 'error'.
+   *
+   * Cleared on the next `result` message the consume loop sees, whatever its
+   * subtype -- that is the result closing out the interrupted turn, since a
+   * turn cannot end without a `result` message closing it out. Deliberately
+   * NOT cleared by send(): decision 6.3.A lets a replacement turn be queued
+   * and even start before this stale result arrives (interrupt-and-send's
+   * `sendsAfterInterruptAck` path sends right after `interrupt()` resolves,
+   * without waiting for idle), and clearing on send() would let that
+   * in-flight stale result land during the replacement turn and be misread
+   * as a fresh failure on it. Bounded to exactly one result either way, so a
+   * genuine second failure -- on the replacement turn or otherwise -- is
+   * never swallowed. Also cleared when the consume loop ends (exit or
+   * throw), so it cannot outlive a crashed CLI with no result left to
+   * consume it.
+   *
+   * When it suppresses a result, that result's status is left alone rather
+   * than forced to 'idle': interrupt() already set status appropriately --
+   * 'idle' for a plain interrupt, or unchanged (still 'running') if a
+   * replacement turn is already under way on the sendsAfterInterruptAck
+   * path. Forcing 'idle' here would, in the replacement-turn case, fire a
+   * bogus running -> idle transition mid-turn and then dedup away the
+   * replacement's real completion once it actually arrives.
+   */
+  private interruptedWithPendingPermission = false;
 
   constructor(private readonly events: RunnerEvents) {}
 
@@ -390,7 +422,22 @@ export class ClaudeSdkRunner implements Runner {
             // Persisted to the transcript; SessionFeed delivers them.
             break;
           case 'result': {
-            const structuredError = structuredErrorOfResult(message, this.lastAssistantError);
+            // The first result after interrupt() denied a pending permission
+            // is the one closing out the interrupted turn -- possibly the
+            // CLI's 'permission-stop'-abort report, subtype
+            // 'error_during_execution', rather than a plain abort (see the
+            // flag's own comment). Consumed here regardless of this result's
+            // subtype, since only that first result can be the interrupted
+            // turn's; a later result (a replacement turn's own, say) is
+            // never mistaken for it even if send() queued that turn before
+            // this stale one arrived.
+            const closesInterruptedTurn = this.interruptedWithPendingPermission;
+            this.interruptedWithPendingPermission = false;
+            const suppressAsInterrupt =
+              closesInterruptedTurn && message.subtype === 'error_during_execution';
+            const structuredError = suppressAsInterrupt
+              ? undefined
+              : structuredErrorOfResult(message, this.lastAssistantError);
             this.noteCost(message);
             // A turn cannot end with a foreground subagent still going, so
             // anything the tracker still calls running finished without a
@@ -409,9 +456,19 @@ export class ClaudeSdkRunner implements Runner {
                 detailOfResult(message, this.lastAssistantError, this.lastAssistantErrorText),
                 structuredError,
               );
-            } else {
+            } else if (!suppressAsInterrupt) {
               this.setStatus('idle');
             }
+            // suppressAsInterrupt: this result belongs to the turn
+            // interrupt() already ended, and interrupt() already set status
+            // itself -- 'idle' for a plain interrupt, or left at 'running'
+            // if interrupt-and-send's sendsAfterInterruptAck path already
+            // started a replacement turn. Calling setStatus('idle') here
+            // regardless would, in that replacement case, fire a bogus
+            // running -> idle transition mid-turn (server.ts's onStatus
+            // reacts to it: clears bufferedTurns, releases any interruptSend,
+            // requests job completion delivery) and then dedup silently
+            // against the replacement's real completion once it arrives.
             break;
           }
           case 'system':
@@ -433,8 +490,14 @@ export class ClaudeSdkRunner implements Runner {
             break;
         }
       }
+      // A crashed or ended query has no more results coming, so nothing is
+      // left to consume the flag; clearing it here (rather than leaving it
+      // set on a runner instance that could in principle be reused) is
+      // belt-and-braces against it outliving this consume loop.
+      this.interruptedWithPendingPermission = false;
       this.setStatus('exited');
     } catch (error) {
+      this.interruptedWithPendingPermission = false;
       // The status detail carries the one-line text a client can render; the
       // log gets the stack, which is the part that says where it broke.
       log('error', `claude-sdk consume loop failed: ${describeError(error)}`);
@@ -663,6 +726,15 @@ export class ClaudeSdkRunner implements Runner {
     // even though the turn asking for permission has already been
     // interrupted. Deny every pending request first, the same way stop()
     // does, so nothing is left outstanding by the time status is set.
+    //
+    // Denying with `interrupt: true` gives the CLI an abort reason of
+    // 'permission-stop', which the CLI (as of v2.1.283) reports not as a
+    // plain abort but as a turn-ending result of subtype
+    // 'error_during_execution'. That result is still in flight when this
+    // method returns and arrives later on the consume loop; recorded here so
+    // it can be read as the ordinary interrupt it is rather than a fresh
+    // failure (see the 'result' case in consume()).
+    if (this.pendingPermissions.size > 0) this.interruptedWithPendingPermission = true;
     for (const pending of [...this.pendingPermissions.values()]) {
       pending.resolve({ behavior: 'deny', message: 'the turn was interrupted', interrupt: true } as PermissionResult);
     }
