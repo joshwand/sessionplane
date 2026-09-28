@@ -636,6 +636,10 @@ describe('model and context RPC plumbing', () => {
   // a transcript from another Claude Code version can.
   const ALIEN_MODE_SESSION = 'eeeeeeee-1111-2222-3333-444444444444';
   const ALIEN_PERMISSION_MODE = 'someFutureMode';
+  // A cold session with no runner yet, used for the sessions.resume model param
+  // test — distinct from SESSION so it is not already attached by an earlier
+  // test in this shared-server describe block.
+  const MODEL_PICK_SESSION = 'ffffffff-1111-2222-3333-444444444444';
 
   beforeAll(async () => {
     const projectDir = join(fixtureRoot, '.claude', 'projects', '-Users-test-beta');
@@ -662,6 +666,18 @@ describe('model and context RPC plumbing', () => {
         sessionId: ALIEN_MODE_SESSION,
         cwd: '/Users/test/beta',
         permissionMode: ALIEN_PERMISSION_MODE,
+        timestamp: '2026-08-01T00:00:00.000Z',
+        message: { role: 'user', content: 'hello' },
+      }) + '\n',
+    );
+    writeFileSync(
+      join(projectDir, `${MODEL_PICK_SESSION}.jsonl`),
+      JSON.stringify({
+        type: 'user',
+        uuid: 'u1',
+        parentUuid: null,
+        sessionId: MODEL_PICK_SESSION,
+        cwd: '/Users/test/beta',
         timestamp: '2026-08-01T00:00:00.000Z',
         message: { role: 'user', content: 'hello' },
       }) + '\n',
@@ -825,6 +841,14 @@ describe('model and context RPC plumbing', () => {
     expect(snapshot.session.model).not.toBe('model-from-dead-runner');
     expect(snapshot.session.permissionMode).not.toBe('plan');
     expect(snapshot.session.liveness).not.toBe('attached');
+    client.close();
+  });
+
+  it('sessions.resume with a model starts the runner on that model', async () => {
+    const client = await connectModelServer();
+    await client.call('sessions.resume', { sessionId: MODEL_PICK_SESSION, model: 'opus' });
+    expect(modelRunner?.startOptions?.sessionId).toBe(MODEL_PICK_SESSION);
+    expect(modelRunner?.startOptions?.model).toBe('opus');
     client.close();
   });
 });

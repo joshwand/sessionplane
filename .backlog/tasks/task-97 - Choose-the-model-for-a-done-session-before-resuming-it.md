@@ -1,9 +1,11 @@
 ---
 id: TASK-97
 title: Choose the model for a done session before resuming it
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-28 17:40'
+updated_date: '2026-09-28 17:41'
 labels: []
 dependencies: []
 type: bug
@@ -30,3 +32,14 @@ The composer model picker is disabled for a session with no live process (status
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-28 17:41
+---
+executor: claude
+session: f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05
+starting: implementing AC #4 only (apply picked model on send/resume) in worktree task-97-model-on-send
+---
+<!-- COMMENTS:END -->

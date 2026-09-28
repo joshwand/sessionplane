@@ -184,6 +184,14 @@ export class ChatPanels {
   // click has finished opening it, including a cold webview initialization.
   private opening: Promise<void> = Promise.resolve();
   private readonly resumed = new Set<string>();
+  /**
+   * A model picked on a session with no live runner. Setting the composer
+   * model normally goes straight to the running runner; on a done session
+   * that would force an immediate resume just to apply it. Instead the pick
+   * is held here and passed to sessions.resume the next time the session is
+   * resumed (normally the next send), so the first turn runs on it.
+   */
+  private readonly pendingModels = new Map<string, string>();
   /** Sessions whose last posted models list was empty; refetched once attached. */
   private readonly emptyModelLists = new Set<string>();
   /** Toasts awaiting a choice in this VS Code window. */
@@ -309,7 +317,13 @@ export class ChatPanels {
   routeSessionUpdate(session: Session): void {
     const panel = this.panels.get(session.sessionId);
     if (panel === undefined) return;
-    void panel.webview.postMessage({ type: 'session', session });
+    // Until the session resumes, the composer shows the pending pick rather
+    // than the last recorded model: otherwise a session.updated arriving from
+    // some other cause (a daemon restart's list refresh, another window) would
+    // revert the picker to the stale value the pick is meant to replace.
+    const pendingModel = this.pendingModels.get(session.sessionId);
+    const outgoing = pendingModel !== undefined ? { ...session, model: pendingModel } : session;
+    void panel.webview.postMessage({ type: 'session', session: outgoing });
     // The tab was labelled from the title the session had when the panel
     // subscribed, which for a new session is a placeholder. Every later update
     // carries the current title, so the tab follows a rename however many
@@ -844,8 +858,16 @@ export class ChatPanels {
         await this.postSettings(sessionId, panel);
         break;
       case 'setModel':
+        // A session with no live runner is not resumed just to apply a model
+        // pick: the pick is remembered and carried into sessions.resume the
+        // next time this session resumes (normally the next send), so the
+        // first turn on it runs on the picked model. A session already
+        // resumed keeps today's path of switching the live runner directly.
+        if (!this.resumed.has(sessionId)) {
+          this.pendingModels.set(sessionId, message.model);
+          break;
+        }
         try {
-          await this.ensureResumed(sessionId);
           await this.client.call('sessions.setModel', {
             sessionId,
             model: message.model,
@@ -906,8 +928,14 @@ export class ChatPanels {
   private async ensureResumed(sessionId: string): Promise<void> {
     if (this.resumed.has(sessionId)) return;
     const launch = await this.sessionProfiles?.resolve(sessionId, this.sessionRoots.get(sessionId));
-    await this.client.call('sessions.resume', { sessionId, ...launch });
+    const pendingModel = this.pendingModels.get(sessionId);
+    const resumeParams: RpcRequestMap['sessions.resume']['params'] = { sessionId, ...launch };
+    if (pendingModel !== undefined) resumeParams.model = pendingModel;
+    await this.client.call('sessions.resume', resumeParams);
     this.resumed.add(sessionId);
+    // Cleared only after the resume succeeds: a failed resume leaves the pick
+    // in place so the next attempt still carries it.
+    if (pendingModel !== undefined) this.pendingModels.delete(sessionId);
   }
 
   /**
@@ -931,6 +959,11 @@ export class ChatPanels {
       else this.codexSessions.delete(sessionId);
       if (this.lastFocusedSessionId === sessionId) void vscode.commands.executeCommand('setContext', 'vsagent.codexChat', snapshot.session.provider === 'codex');
       this.setPanelTitle(panel, snapshot.session.title);
+      // Reopening a panel after a pick made while the session was done should
+      // still show that pick rather than the last recorded model; see the
+      // matching override in routeSessionUpdate.
+      const pendingModel = this.pendingModels.get(sessionId);
+      const snapshotSession = pendingModel !== undefined ? { ...snapshot.session, model: pendingModel } : snapshot.session;
       const snapshotMessage: {
         type: 'snapshot';
         session: Session;
@@ -938,7 +971,7 @@ export class ChatPanels {
         earlier?: { cursor: string };
       } = {
         type: 'snapshot',
-        session: snapshot.session,
+        session: snapshotSession,
         items: snapshot.items,
       };
       if (snapshot.earlier !== undefined) snapshotMessage.earlier = snapshot.earlier;
