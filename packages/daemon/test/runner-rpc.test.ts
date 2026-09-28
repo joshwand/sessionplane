@@ -851,4 +851,19 @@ describe('model and context RPC plumbing', () => {
     expect(modelRunner?.startOptions?.model).toBe('opus');
     client.close();
   });
+
+  it('sessions.resume with a model on an already-attached session switches the model instead of dropping it', async () => {
+    const client = await connectModelServer();
+    // MODEL_PICK_SESSION's runner is already attached, from the previous
+    // test in this shared-server block. A resume with a different model
+    // must reach the live runner's setModel rather than the early
+    // `{ ok: true }` this used to return before even reading params.model.
+    const attachedRunner = modelRunner;
+    expect(attachedRunner).toBeDefined();
+    await client.call('sessions.resume', { sessionId: MODEL_PICK_SESSION, model: 'sonnet' });
+    // No new runner was started: the factory was never invoked again.
+    expect(modelRunner).toBe(attachedRunner);
+    expect(attachedRunner?.model).toBe('sonnet');
+    client.close();
+  });
 });
