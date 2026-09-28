@@ -267,6 +267,15 @@ describe('a runner detached by an error', () => {
     expect(logContent).toContain(`session=${SESSION}`);
     expect(logContent).toContain('running=1');
 
+    // This test plants runnerState directly (bypassing the normal
+    // attach()/onTasksChanged path), so nothing else clears it once the
+    // assertions above are done. Left behind, it survives into the next
+    // test's resume(): attach() never wipes stale runnerState.tasks, so a
+    // fresh runner would come up already "reporting" this test's running
+    // task until its own onTasksChanged fires. Clear it here to leave the
+    // session exactly as later tests expect to find it.
+    internals.runnerState.delete(SESSION);
+
     client.close();
   }, 30_000);
 
