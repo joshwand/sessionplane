@@ -873,6 +873,17 @@ export class ChatPanels {
             model: message.model,
           });
         } catch (error) {
+          // `resumed` is only cleared on daemon reconnect or a NotAttached
+          // send failure, so a session whose runner exited on its own (status
+          // done) can still read as resumed here. sessions.setModel then
+          // fails NotAttached; that is not a real failure to report, it is
+          // this same "no live runner" case arriving late — hold the pick
+          // and let the next resume carry it, exactly as the branch above.
+          if (error instanceof DaemonRpcError && error.code === RpcErrorCodes.NotAttached) {
+            this.resumed.delete(sessionId);
+            this.pendingModels.set(sessionId, message.model);
+            break;
+          }
           this.log(`set model failed for ${sessionId}: ${String(error)}`);
           void panel.webview.postMessage({
             type: 'error',
