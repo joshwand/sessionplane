@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:40'
-updated_date: '2026-09-28 18:40'
+updated_date: '2026-09-28 18:49'
 labels: []
 dependencies: []
 type: bug
@@ -93,6 +93,17 @@ Verified: pnpm --filter @vsagent/daemon build (tsc -b + esbuild) clean; pnpm --f
 Not independently verified: no live VS Code / real daemon check (brief explicitly excluded starting the daemon or spending API tokens); the Claude "no turn" claim rests on the SDK's own doc comment for supportedModels() on Query (verified in sdk.d.ts) rather than a runtime trace of network calls, since exercising the real CLI was out of scope here.
 
 Documentation: proposed addition for _memory/basicTruths/systemArchitecture.md (not edited here per worktree/main split) -- in the paragraph describing the daemon's per-provider model list cache (models.list / modelListCache, added by the profile-scoping pass on main): "When restoreModelListStore() finds no saved list for a provider, the daemon fetches one in the background at startup with a short-lived, disposable process (no session, no profile) and saves it through the same cache/store path, bounded by a timeout and gated on that provider being installed/authorized, so a done session's model picker is populated on a fresh install without ever starting that session."
+
+[c8ace180-6846-4cd7-a0b8-fdae01380553 + subagent task-97-startup-model-fetch] Review fix, commit a1ba918 on task-97-startup-model-fetch: two issues from a review of the prior AC #3 commit (cc83557).
+
+1) Process leak on timeout: withTimeout in model-list-fetch.ts only raced the OUTER fetchClaudeModelList(cwd) promise, so on expiry `await handle.supportedModels()` inside it stayed pending forever -- its own finally (input.close/interrupt/drain) never ran, and the CLI child process lived on for the daemon's whole remaining lifetime. Fixed: fetchClaudeModelList(cwd, timeoutMs) now owns the timeout and an AbortController passed via Options.abortController; on expiry it calls abortController.abort() (sdk.d.ts: "When aborted, the query will stop and clean up resources") before rejecting, so the CLI child is torn down for certain, then the same input.close()/interrupt()/drain cleanup runs in the finally as before. Confirmed via sdk.d.ts that Options.abortController exists and is documented to stop+clean up the query on abort.
+   Codex path checked and left unchanged: fetchCodexModelListAtStartup's withTimeout wraps the outer promise the same way, but this is safe there -- transport.close() runs in a finally regardless of which promise rejects first, sends SIGTERM to the app-server child immediately (codex-app-server.ts close()), and also rejects any still-pending request() promise via its internal fail(), so nothing is left dangling as either a live process or an unsettled promise.
+
+2) Side effects from settings: settingSources ['user','project','local'] plus default persistSession meant a home-directory fetch could still fire a project's SessionStart hook (if cwd happened to be inside a project) and would write a transcript under ~/.claude/projects that vsagent would then list as a session. Checked sdk.d.ts: settingSources gates which settings.json files are read at all ("When omitted, all sources are loaded... Pass [] to disable filesystem settings"), so dropping 'project'/'local' means a project's own hooks config is never read here, hook execution included -- there is no separate flag to disable hook execution once a source is loaded (sdk.d.ts: "SessionStart and Setup hook events are always emitted"). Chose settingSources: ['user'] (not []): sdk.d.ts documents supportedModels() on a claimed spare as narrowing by "the folder's availableModels", which can be a user-level policy, so dropping 'user' too risked under-reporting the catalog. This does not suppress a hook the user has configured at the GLOBAL/user level -- accepted as a narrow, user-owned exposure, not a project's. Also set persistSession: false (sdk.d.ts: "Sessions will not be saved to ~/.claude/projects/ and cannot be resumed later"), which directly stops this fetch from ever producing a transcript file.
+
+Tests: packages/daemon/test/fetch-claude-model-list.test.ts (new): mocks '@anthropic-ai/claude-agent-sdk' query() with a fake handle whose supportedModels() never resolves; asserts fetchClaudeModelList(tmpdir(), 30) rejects with a timeout message, the AbortController passed in Options was aborted, and interrupt() was called -- exercises exactly the leak path that was broken. Existing model-list-startup-fetch.test.ts (5 cases, injected fetchers) re-run unaffected by the internal fetchClaudeModelList signature change.
+
+Verified: pnpm --filter @vsagent/daemon exec vitest run test/fetch-claude-model-list.test.ts test/model-list-startup-fetch.test.ts -- 6 passed. Full suite: pnpm --filter @vsagent/daemon test -- 1091 passed / 5 skipped (up from 1090/5 before this pass, +1 for the new file, no regressions). tsc -b clean.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
