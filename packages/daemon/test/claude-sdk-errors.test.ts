@@ -187,29 +187,38 @@ describe('ClaudeSdkRunner interrupt-then-error_during_execution (TASK-102)', () 
     });
   });
 
-  it('does not suppress a later, unrelated error_during_execution once the flag has been consumed', async () => {
+  it('suppresses a stale error_during_execution that arrives during the interrupt-and-send replacement turn, which still runs', async () => {
     const { runner, statuses } = capture();
     runner.send('turn');
     setInterruptedWithPendingPermission(runner, true);
-    await consume(runner, [result({ subtype: 'error_during_execution', is_error: true, errors: [] })]);
+
+    // interrupt-and-send's sendsAfterInterruptAck path (decision 6.3.A) sends
+    // the replacement as soon as interrupt() resolves, without waiting for
+    // idle -- so the replacement turn's own send() can happen, and even
+    // start producing deltas, before the interrupted turn's stale result
+    // arrives on the consume loop. The flag must survive that send() and
+    // still catch the stale result when it does arrive.
+    runner.send('replacement turn');
+    await consume(runner, [
+      result({ subtype: 'error_during_execution', is_error: true, errors: [] }), // stale: closes the interrupted turn
+      { type: 'assistant', message: { content: [{ type: 'text', text: 'replacement answer' }] } },
+      result({ subtype: 'success', is_error: false, result: 'replacement answer' }), // the replacement turn's own result
+    ]);
+
     expect(statuses.some((status) => status.status === 'error')).toBe(false);
-
-    runner.send('next turn');
-    await consume(runner, [result({ subtype: 'error_during_execution', is_error: true, errors: [] })]);
-
-    expect(latestError(statuses)).toMatchObject({
-      status: 'error',
-      error: { errorType: 'error_during_execution' },
-    });
+    expect(statuses).toContainEqual({ status: 'idle', detail: undefined, error: undefined });
   });
 
-  it('clears the flag at the start of the next turn even if no error result ever consumed it', async () => {
+  it('still surfaces a second, genuine error_during_execution on the replacement turn', async () => {
     const { runner, statuses } = capture();
     runner.send('turn');
     setInterruptedWithPendingPermission(runner, true);
 
-    runner.send('next turn');
-    await consume(runner, [result({ subtype: 'error_during_execution', is_error: true, errors: [] })]);
+    runner.send('replacement turn');
+    await consume(runner, [
+      result({ subtype: 'error_during_execution', is_error: true, errors: [] }), // stale: suppressed
+      result({ subtype: 'error_during_execution', is_error: true, errors: ['a real failure'] }), // replacement turn's own
+    ]);
 
     expect(latestError(statuses)).toMatchObject({
       status: 'error',

@@ -252,9 +252,18 @@ export class ClaudeSdkRunner implements Runner {
    * subtype 'error_during_execution' result rather than a plain abort. That
    * result arrives asynchronously, after interrupt() has already set the
    * runner idle, so without this flag it would read as a fresh failure and
-   * override 'idle' back to 'error'. Cleared as soon as such a result is
-   * consumed, and also at the start of the next turn (send()) so a stale
-   * flag never survives to be misread against later, unrelated turns.
+   * override 'idle' back to 'error'.
+   *
+   * Cleared on the next `result` message the consume loop sees, whatever its
+   * subtype -- that is the result closing out the interrupted turn, since a
+   * turn cannot end without a `result` message closing it out. Deliberately NOT cleared by send(): decision 6.3.A lets a
+   * replacement turn be queued and even start before this stale result
+   * arrives (interrupt-and-send's `sendsAfterInterruptAck` path sends right
+   * after `interrupt()` resolves, without waiting for idle), and clearing on
+   * send() would let that in-flight stale result land during the
+   * replacement turn and be misread as a fresh failure on it. Bounded to one
+   * result either way, so a genuine second failure -- on the replacement
+   * turn or otherwise -- is never swallowed.
    */
   private interruptedWithPendingPermission = false;
 
@@ -402,15 +411,19 @@ export class ClaudeSdkRunner implements Runner {
             // Persisted to the transcript; SessionFeed delivers them.
             break;
           case 'result': {
-            // A result that ends the turn vsagent's own interrupt() just cut
-            // off, reported via the CLI's 'permission-stop' abort reason as
-            // subtype 'error_during_execution' rather than a plain abort --
-            // see the flag's own comment. Read as an ordinary interrupt: no
-            // error surfaced, and the flag consumed so it cannot also
-            // swallow some later, unrelated failure.
+            // The first result after interrupt() denied a pending permission
+            // is the one closing out the interrupted turn -- possibly the
+            // CLI's 'permission-stop'-abort report, subtype
+            // 'error_during_execution', rather than a plain abort (see the
+            // flag's own comment). Consumed here regardless of this result's
+            // subtype, since only that first result can be the interrupted
+            // turn's; a later result (a replacement turn's own, say) is
+            // never mistaken for it even if send() queued that turn before
+            // this stale one arrived.
+            const closesInterruptedTurn = this.interruptedWithPendingPermission;
+            this.interruptedWithPendingPermission = false;
             const suppressAsInterrupt =
-              this.interruptedWithPendingPermission && message.subtype === 'error_during_execution';
-            if (suppressAsInterrupt) this.interruptedWithPendingPermission = false;
+              closesInterruptedTurn && message.subtype === 'error_during_execution';
             const structuredError = suppressAsInterrupt
               ? undefined
               : structuredErrorOfResult(message, this.lastAssistantError);
@@ -484,7 +497,6 @@ export class ClaudeSdkRunner implements Runner {
   send(text: string, attachments?: readonly UserContentBlock[]): void {
     this.lastAssistantError = undefined;
     this.lastAssistantErrorText = undefined;
-    this.interruptedWithPendingPermission = false;
     this.setStatus('running');
     const prose = text.trim() === '' ? [] : [{ type: 'text' as const, text }];
     const content =
