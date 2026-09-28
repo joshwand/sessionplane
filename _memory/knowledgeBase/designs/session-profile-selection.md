@@ -106,11 +106,13 @@ are peers. `models.set` changes the model for subsequent turns on the same runne
 profile change cannot: base URL and credential are process environment, so the runner
 has to be stopped and reattached. That makes the switch:
 
-- **Disabled while the session is running.** The quota path can restart mid-turn
+- **Disabled while a turn is in flight.** The quota path can restart mid-turn
   because it owns the failure and replays the buffered turn; a user-initiated restart
   mid-turn would discard output the user is watching. The `<select>` is disabled
-  unless the session status is idle, with a `title` explaining why, matching how the
-  existing pickers already disable when there is no session.
+  while the status is `running` or `needs-input`, and for `unknown`, which can mean
+  an external CLI owns the session. It is enabled for `idle`, `done` and `error`; the
+  extension resumes a done session before switching, and an error is often the
+  reason to switch. Its `title` explains that switching restarts the runner.
 - **Announced in the transcript.** The switch appends a `ProfileSwitchRecord` with a
   `statusDetail` naming it as a manual switch, so the session's `profileHistory` reads
   the same whether the daemon or the user moved it.
