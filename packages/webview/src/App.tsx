@@ -550,11 +550,13 @@ export function App(): JSX.Element {
           // notification missed while disconnected cannot leave a stale card,
           // and a session that is idle/done/error at subscribe time starts
           // with no cards regardless of what an earlier panel instance held.
-          setPermissions(
-            isPermissionTerminalStatus(message.session.status)
-              ? []
-              : (message.pendingPermissions ?? []),
-          );
+          if (isPermissionTerminalStatus(message.session.status)) {
+            setPermissions([]);
+          } else if (message.pendingPermissions !== undefined) {
+            setPermissions(message.pendingPermissions);
+          }
+          // else: leave existing permissions unchanged when session is not terminal
+          // and daemon doesn't provide pendingPermissions (older daemon)
           setItems(message.items);
           // A fresh window has no pages above it yet.
           setPageSeams(new Set());

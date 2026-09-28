@@ -76,4 +76,16 @@ describe('permission card reconciliation', () => {
     dispatch({ type: 'session', session: session({ status: 'error' }) });
     expect(screen.queryByText('Waiting on you')).toBeNull();
   });
+
+  it('keeps pending permission cards when snapshot omits pendingPermissions (older daemon)', () => {
+    render(<App />);
+    dispatch({ type: 'snapshot', session: session(), items: [] });
+    dispatch({ type: 'permission', requestId: 'r1', toolName: 'Bash', input: { command: 'ls' } });
+    expect(screen.getByText('Waiting on you')).toBeTruthy();
+
+    // A snapshot from an older daemon without pendingPermissions field arrives
+    // while the session is still running. The card should remain.
+    dispatch({ type: 'snapshot', session: session(), items: [] });
+    expect(screen.getByText('Waiting on you')).toBeTruthy();
+  });
 });
