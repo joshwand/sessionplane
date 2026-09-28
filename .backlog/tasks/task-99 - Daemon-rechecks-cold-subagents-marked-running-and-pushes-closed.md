@@ -4,6 +4,7 @@ title: Daemon rechecks cold subagents marked running and pushes closed
 status: To Do
 assignee: []
 created_date: '2026-09-28 17:45'
+updated_date: '2026-09-28 18:15'
 labels:
   - bug
   - daemon
@@ -21,8 +22,9 @@ For sessions with no live runner, packages/daemon/src/cold-tasks.ts marks a suba
 <!-- AC:BEGIN -->
 - [ ] #1 While any cold session has a subagent reported running, the daemon periodically rechecks it without client polling
 - [ ] #2 When a sidecar goes quiet past the window, clients receive a pushed update with state closed
-- [ ] #3 The timer stops when no cold task is running
-- [ ] #4 Daemon tests cover the running-to-closed push with fake timers
+- [ ] #3 overlay() ignores runnerState.tasks for a session whose runner is no longer in this.runners, falling back to ColdTaskCache
+- [ ] #4 A late onTasksChanged from a detached runner cannot leave subagents reported running indefinitely
+- [ ] #5 Daemon tests cover a detached runner's late onTasksChanged falling back to cold-task state and the running-to-closed push
 <!-- AC:END -->
 
 ## Definition of Done
@@ -30,3 +32,9 @@ For sessions with no live runner, packages/daemon/src/cold-tasks.ts marks a suba
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[d0516402-3756-4f0b-8e49-57b1e704c6f1] Orchestrator: branch task-99-cold-subagent-recheck (b895e08) not merged; it split the existing 15s tick into a dedicated timer but did not explain the observed bug. Follow-up investigation: the tick and ColdTaskCache work; overlay() in server.ts (~1750-1756) prefers runnerState.tasks whenever an entry exists, and a runner removed from this.runners on 'error' can still fire onTasksChanged (guarded only by isLive() epoch, ~4119-4125, 4245-4249) and recreate runnerState with subagents 'running'. Nothing clears it again, so ColdTaskCache is bypassed forever. In f5a5e4f3 the runner errored at 17:29/17:32Z (the TASK-102 false error) yet a subagent sidecar was written at 17:36Z. Revised scope: fall back to ColdTaskCache when the runner is no longer in this.runners; AC3 (timer stops) dropped as the existing shared tick already covers recheck.
+<!-- SECTION:NOTES:END -->
