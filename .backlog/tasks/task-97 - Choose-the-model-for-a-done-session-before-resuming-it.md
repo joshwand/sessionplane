@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:40'
-updated_date: '2026-09-28 18:26'
+updated_date: '2026-09-28 18:40'
 labels: []
 dependencies: []
 type: bug
@@ -75,6 +75,24 @@ Documentation: grepped _memory/basicTruths/systemArchitecture.md for "models.lis
 Not done / still open: none of the 5 review findings from the prior note remain outstanding. Not independently re-verified: the extension-side chat-panel.ts postModels routing (confirmed by reading the code that a profiled session with a resolved profile never calls models.list at all, so daemon-side profile scoping mainly protects the edge case of a profiled session with no resolved profile, or another session sharing that profile) -- no extension-side test was added or run in this pass, out of scope per the brief (daemon-only files).
 
 [c8ace180-6846-4cd7-a0b8-fdae01380553] Merged review fixes (2e548c5): model lists scoped by provider and profile via per-runner context recorded at attach; profiled catalogs never cached; unknown sessions get [] without touching the cache; atomic store writes; resume with model on an attached runner applies it. Orchestrator added runnerContext.clear() on close. Daemon suite on main: 1085 passed, 5 skipped. Remaining: AC #3 (fetch list at daemon start when none saved), AC #5 for it; live check in VS Code.
+
+[c8ace180-6846-4cd7-a0b8-fdae01380553 + subagent task-97-startup-model-fetch] Implemented AC #3 (startup model-list fetch when none saved), worktree .claude/worktrees/task-97-startup-model-fetch, branch task-97-startup-model-fetch, commit cc83557.
+
+packages/daemon/src/runners/claude-sdk.ts: exported findClaudeExecutable; added fetchClaudeModelList(cwd) which starts a bare SDK query() whose prompt is an async iterable that never yields, reads queryHandle.supportedModels(), then closes input and interrupts. No prompt is ever sent, so no turn runs and no Anthropic API call is made -- confirmed from sdk.d.ts: supportedModels() is documented (in the prewarm()/claim() doc block, same Query interface) as resolving from the CLI's initialize handshake response ("wait for the claim's answer and then describe the claimed session... as they would after a cold query()"), not from a turn. The generator is drained in the background only to keep the SDK's stdout reader pumping for the control response; never iterated by a caller.
+
+packages/daemon/src/runners/codex.ts: extracted the model/list response parser out of CodexRunner.listModels into exported parseCodexModelList(result), reused by both the live-runner path and the new startup fetch -- a fresh CodexAppServerTransport issuing one model/list request with no thread created.
+
+packages/daemon/src/model-list-fetch.ts (new): real per-provider fetchers (fetchClaudeModelListAtStartup, fetchCodexModelListAtStartup), each bounded by STARTUP_MODEL_LIST_FETCH_TIMEOUT_MS (20s).
+
+packages/daemon/src/server.ts: listen() calls fetchMissingModelListsAtStartup() (stashed, not awaited) right after restoreModelListStore(). computeDefaultModelListFetchers() gates claude on findClaudeExecutable() + !readAuthRequired(), and codex on env.codexHome being set + isCodexInstalled() -- mirrors the same checks sessions.ts/observer.ts already use elsewhere. Each provider fetch is independently caught (Promise.allSettled); failure or timeout logs and leaves that provider's cache untouched, never fails or delays listen(). DaemonServerOptions.modelListFetchers lets tests inject fakes per provider, bypassing the availability gate entirely (a test-supplied entry always runs).
+
+Tests: packages/daemon/test/model-list-startup-fetch.test.ts (new, 5 cases, all with injected fakes -- no real Claude/Codex process spawned): empty store fetches+saves one list per configured provider; a saved provider is not re-fetched; a failing fetch leaves that provider's cache empty without affecting the other or startup; a fetch that never resolves does not delay listen() (asserted <2s) and leaves the cache file absent; models.list for a done session (no runner, no sessionId) returns the fetched list straight from the persisted cache.
+
+Verified: pnpm --filter @vsagent/daemon build (tsc -b + esbuild) clean; pnpm --filter @vsagent/daemon test -- 1090 passed / 5 skipped (up from 1085/5 before this pass, no regressions).
+
+Not independently verified: no live VS Code / real daemon check (brief explicitly excluded starting the daemon or spending API tokens); the Claude "no turn" claim rests on the SDK's own doc comment for supportedModels() on Query (verified in sdk.d.ts) rather than a runtime trace of network calls, since exercising the real CLI was out of scope here.
+
+Documentation: proposed addition for _memory/basicTruths/systemArchitecture.md (not edited here per worktree/main split) -- in the paragraph describing the daemon's per-provider model list cache (models.list / modelListCache, added by the profile-scoping pass on main): "When restoreModelListStore() finds no saved list for a provider, the daemon fetches one in the background at startup with a short-lived, disposable process (no session, no profile) and saves it through the same cache/store path, bounded by a timeout and gated on that provider being installed/authorized, so a done session's model picker is populated on a fresh install without ever starting that session."
 <!-- SECTION:NOTES:END -->
 
 ## Comments
