@@ -1,9 +1,11 @@
 ---
 id: TASK-102
 title: Treat the CLI's error after a vsagent interrupt as a normal interrupt
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-28 17:55'
+updated_date: '2026-09-28 18:03'
 labels:
   - bug
   - daemon
@@ -30,3 +32,24 @@ When vsagent interrupts a Claude turn while a permission request is pending, Cla
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Read claude-sdk.ts interrupt/result handling, server.ts onStatus, TASK-93 interrupt-and-send path. 2. Add explicit runner-state flag set in interrupt() when permission was pending, cleared at next turn. 3. When error_during_execution arrives while flag set, treat as normal interrupt: no error, idle, queued message delivered. 4. Add tests for both paths. 5. Run narrow vitest then daemon full test+typecheck. 6. Check systemArchitecture.md wording.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[d0516402-3756-4f0b-8e49-57b1e704c6f1 / subagent worktree-agent-a7aef7753fe367b08] Implemented: added private interruptedWithPendingPermission flag on ClaudeSdkRunner, set in interrupt() only when a permission was pending, cleared when it suppresses an error_during_execution result or at the next send(). In the 'result' case, when the flag is set and subtype is error_during_execution, structuredErrorOfResult is skipped so status resolves to idle instead of error; other error_during_execution results are unaffected. No server.ts change needed: Claude's sendsAfterInterruptAck path already delivers a staged interruptAndSend replacement synchronously right after interrupt() resolves, before the stale CLI result can arrive -- keeping the runner off the 'error' path just keeps it registered in this.runners for that delivery and anything sent afterward. Tests added to packages/daemon/test/claude-sdk-errors.test.ts (4 new, covering AC1-AC4: suppressed-as-interrupt, unrelated error still surfaces, flag consumed once, flag cleared at next turn). pnpm --filter @vsagent/daemon test: 1079 passed, 5 skipped, 0 failed. pnpm -r build (tsc -b, includes daemon typecheck): clean. Commit 4e8ec63 on branch worktree-agent-a7aef7753fe367b08. Did NOT edit _memory/ per brief instruction -- see final summary for the wording change systemArchitecture.md needs; not yet applied.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-28 17:56
+---
+executor: claude / session: d0516402-3756-4f0b-8e49-57b1e704c6f1 (subagent worktree-agent-a7aef7753fe367b08) / starting: add runner-state flag to distinguish vsagent-initiated interrupt from real error_during_execution errors
+---
+<!-- COMMENTS:END -->
