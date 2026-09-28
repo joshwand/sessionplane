@@ -188,6 +188,8 @@ The 20 s bound turns the hang into a visible failure, but interrupt and send sti
 cannot deliver in the idle-with-background-tasks state. The fix depends on questions
 6.1 and 6.2.
 
+Resolution (b), TASK-93. `sessions.interruptAndSend` reads `Runner.turnActive` instead of `status`. With no active turn (the idle-with-background-tasks state above) it sends directly without interrupting, queued behind any in-flight profile switch as `sessions.send` is. With an active turn, a runner declaring `Runner.sendsAfterInterruptAck` (Claude) sends as soon as `interrupt()` resolves, without waiting for idle; Codex keeps waiting for idle under the 20 s bound, and its timeout message says the turn has not finished after interrupt. `ClaudeSdkRunner.interrupt()` denies pending permission requests first, since a pending request otherwise holds status at needs-input. Not yet reproduced against a live session (unknown 7.6).
+
 (a) Panel stopped showing new items. Unexplained. Daemon logs for the incident window
 had rotated away; review of `SessionFeed.drain` and `watchPath` found no permanent
 stall mechanism (TASK-93 notes). Reopening the panel created a fresh feed and
@@ -250,6 +252,8 @@ interleave as additional turns.
 
 Decision: B (split turn state from background activity), with C as the first increment for TASK-93.
 
+Status: increment C is implemented as `Runner.turnActive`, read by `sessions.interruptAndSend` (TASK-93). The status split itself remains open (TASK-96.1).
+
 ### 6.3 What does interrupt and send do when a notification-started turn begins?
 
 After the interrupt, a queued task notification may start a turn before or after the
@@ -273,6 +277,8 @@ response to confirm the queue state, and keep B for Codex, whose runner stays bu
 until `turn/completed` and never starts turns on notifications.
 
 Decision: A for Claude (send after the interrupt is acknowledged), B for Codex with a descriptive timeout.
+
+Status: implemented (TASK-93) through the `Runner.sendsAfterInterruptAck` capability, which Claude declares and Codex does not. The `still_queued` check in the recommendation was not used.
 
 ### 6.4 Are notification-started turns distinguished in status and UI?
 

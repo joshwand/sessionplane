@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-27 05:23'
-updated_date: '2026-09-28 02:12'
+updated_date: '2026-09-28 02:14'
 labels:
   - lifecycle
 dependencies: []
@@ -27,8 +27,8 @@ Observed on 2026-09-26: a Claude session driven by background-agent completion n
 <!-- AC:BEGIN -->
 - [ ] #1 Root cause of the panel no longer showing new items is identified and recorded in the task
 - [ ] #2 An open panel keeps showing new items while a session runs consecutive turns without user input
-- [ ] #3 Interrupt and send either delivers promptly or shows the user what it is waiting on; it never sits on Sending with no feedback
-- [ ] #4 A regression test reproduces the failure before the fix
+- [x] #3 Interrupt and send either delivers promptly or shows the user what it is waiting on; it never sits on Sending with no feedback
+- [x] #4 A regression test reproduces the failure before the fix
 <!-- AC:END -->
 
 ## Definition of Done
@@ -63,6 +63,8 @@ Observed on 2026-09-26: a Claude session driven by background-agent completion n
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05, worktree agent-a5ef5eed89310e7c2] Correction on the earlier live-check note: the throwaway /tmp script used a plain string prompt (query({ prompt: 'Say the single word: pong', ... })), not the long-lived async-iterable prompt the daemon actually uses to drive a session. A string prompt's query closes once its result arrives, which is the more likely explanation for 'Query closed before response received' on the follow-up interrupt() call, rather than that being a general property of calling interrupt() with no active turn. The script does not answer design unknown 7.3 as previously claimed; that unknown remains open. The corresponding agent-lifecycle.md 7.3 text I proposed in my report to the orchestrator should not be applied; if the orchestrator has not yet edited memory, treat this correction as superseding that proposal.
 
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05, worktree agent-a5ef5eed89310e7c2] Addressed two review findings on top of commits fe5b0a7/f61541d/b477346, committed as b751857 on branch task-93-interrupt-send-delivery: (1) server.ts's new interruptAndSend direct-send branch (turnActive false) now checks quotaFailureInFlight and queues via a shared queueSendDuringSwitch helper (also used by sessions.send), instead of sending straight to a possibly-superseded runner mid quota/profile switch. (2) claude-sdk.ts's interrupt() now denies every pending permission (deny, interrupt: true, message 'the turn was interrupted') before/alongside the SDK interrupt, so setStatus('idle') is no longer silently overridden back to needs-input by the pending-permission guard. New/updated tests: interrupt-send-turn-active.test.ts gained a quota-switch-in-flight case; claude-sdk-permissions.test.ts gained an interrupt-denies-pending-permission case. pnpm --filter @vsagent/daemon test: 1072 passed, 5 skipped (up from 1070/5); tsc -b clean.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Merged to main (bff3272): turnActive direct send, Claude send-after-interrupt-ack, Codex descriptive timeout, switch queueing on the direct path, interrupt denies pending permissions. Sonnet review found no defects; its two risks fixed in b751857. Orchestrator reran daemon suite on main: 1072 passed, 5 skipped. Memory updated: systemArchitecture.md composer interruption paragraph; agent-lifecycle.md 5.2 resolution, 6.2 and 6.3 status. Unknown 7.3 stays open (live script used a string prompt). Remaining: AC #1 and #2 (panel stall) moved to TASK-96.4; live check of interrupt and send with background agents running is pending in VS Code.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
