@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:45'
-updated_date: '2026-09-28 17:52'
+updated_date: '2026-09-28 17:58'
 labels:
   - bug
   - webview
@@ -45,6 +45,8 @@ In an idle session the composer chip 'Agents · N active in this session' counts
 
 <!-- SECTION:NOTES:BEGIN -->
 [d0516402-3756-4f0b-8e49-57b1e704c6f1 / claude worktree agent agent-abbedb205fc97deb3] Implemented on branch task-98-composer-agents-disclosure (commits b6cbdb2, 185d721). ComposerWorkSummary.tsx: fallbackAgents now split into visibleFallbackAgents (state==running or previously seen running while the disclosure was open this UI session, tracked via watchedAgentIds state reset on sessionKey change) and closedFallbackAgents (shown behind a new 'Show N closed' control, showClosedAgents state). Extracted SessionAgentRow to avoid duplicating row markup. Added test 'hides closed agents behind a show-closed control and keeps settled-while-watched rows visible' to composer-work-summary.test.tsx; kept the existing settled-while-open retention test passing unchanged. Verified: narrow vitest file 10/10 passed; pnpm --filter @vsagent/webview test 47 files / 909 tests passed; pnpm --filter @vsagent/webview build (tsc --noEmit + vite build) passed after fixing an exactOptionalPropertyTypes mismatch on SessionAgentRow's onInspectSessionTask prop. Did not run pnpm -r test workspace-wide (not requested; ran the webview-scoped equivalents instead). Memory: checked _memory/knowledgeBase/designs (no file describes ComposerWorkSummary's session-agent disclosure specifically) and _memory/basicTruths/systemArchitecture.md line ~105-113 ('Shared work UI'), which already describes the composer's scoped agent count and expandable agent details generically and remains accurate after this filtering change (it does not claim the list shows every historical agent). No design/architecture edit made; none appears needed. Task left In Progress per instructions; not moved to Done.
+
+[d0516402-3756-4f0b-8e49-57b1e704c6f1] Adversarial review (Sonnet) found no defects; merged to main as 1fe5815. Orchestrator reran composer-work-summary.test.tsx (10/10) and webview build (ok). Note: an agent watched while running keeps showing after it settles with the disclosure closed; accepted as intended. Live VS Code check pending.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
