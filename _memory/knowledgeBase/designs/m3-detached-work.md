@@ -38,9 +38,10 @@ Non-goals for M3:
 | Term | Meaning | Lifetime | Home | Control handle |
 | --- | --- | --- | --- | --- |
 | Blocking work | A permission, approval, or answer that prevents a turn from proceeding | Until answered | Composer edge | Existing permission/request APIs |
-| Delegated task | A subagent or tool run assigned by a session or another subagent | Provider-owned; may outlive the initiating turn; history remains readable | Transcript fold; subagents also nest in the sidebar | Canonical task reference and provider-verified controls |
+| Delegated task | A subagent or tool run assigned by a session or another subagent | Provider-owned; may outlive the initiating turn; history remains readable | Transcript fold; also nests in the sidebar: a subagent's row for its whole lifecycle, a tool run's row only while it runs | Canonical task reference and provider-verified controls |
 | Nested subagent | A delegated subagent whose immediate parent is another task | Its own reported lifecycle, independent of parent completion | Recursive task tree and transcript breadcrumbs | Same task contract at every depth |
 | Background subagent | A delegated agent explicitly reported as non-blocking background work | May survive turns; restart survival depends on its provider | Task tree plus a linked dock row | Session/task APIs, never process-job APIs |
+| Background tool run | A tool run explicitly reported as non-blocking background work | May survive turns | Task tree plus a linked dock row, beside background subagents, with a RUN badge | Session/task APIs, never process-job APIs |
 | Detached job | A daemon registry record for a persistent shell/watcher/process observation | Until stopped or terminal and retained | Detached dock; summarized in composer eyebrow | `jobId`; `jobs.*` |
 | Managed job | A detached process spawned by vsagent with redirected output and a verified process identity | Process lifetime plus retained record | Detached dock | Fully controllable |
 | Adopted job | A record observing an already-running user process | Until observation is removed or the process exits | Detached dock | Observe-only by default |

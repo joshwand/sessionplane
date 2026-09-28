@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-27 23:28'
-updated_date: '2026-09-28 18:42'
+updated_date: '2026-09-28 18:44'
 labels:
   - lifecycle
 dependencies: []
@@ -24,10 +24,10 @@ Background tool runs (for example a Bash command started with run_in_background 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Root cause recorded: whether the daemon receives and tracks background Bash as a tool-run task
-- [ ] #2 A running background tool run appears in the composer background-work area next to active subagents, with its stop control
-- [ ] #3 A running background tool run appears under its session in the sidebar and is removed once it settles
-- [ ] #4 Settled tool runs do not appear as sidebar rows; subagent rows are unchanged
-- [ ] #5 Tests cover tool-run visibility in the composer and the active-only sidebar rule
+- [x] #2 A running background tool run appears in the composer background-work area next to active subagents, with its stop control
+- [x] #3 A running background tool run appears under its session in the sidebar and is removed once it settles
+- [x] #4 Settled tool runs do not appear as sidebar rows; subagent rows are unchanged
+- [x] #5 Tests cover tool-run visibility in the composer and the active-only sidebar rule
 <!-- AC:END -->
 
 ## Definition of Done
@@ -40,6 +40,8 @@ Background tool runs (for example a Bash command started with run_in_background 
 
 <!-- SECTION:NOTES:BEGIN -->
 [c8ace180-6846-4cd7-a0b8-fdae01380553] Implemented composer + sidebar tool-run visibility (webview/session-view only; daemon root-cause criterion #1 left to the other session). Composer: work-projection.ts backgroundWorkTask() (dock selection) and the useSessionTasks fallback loop now include kind tool-run alongside subagent; ComposerWorkSummary.tsx sessionAgents() likewise, with a RUN/AGENT badge on each session-fallback row; BackgroundWorkDock.tsx badges rows AGENT/RUN and broadens backgroundDescendants(). Aggregate WorkSummary counts (activeTaskCount etc.) for the ready task-tree path stay subagent-only, matching an existing locked test (work-projection.test.ts:66-70); only the session-fallback counting path was broadened, since that is where the reported bug (background Bash invisible) actually occurs. Sidebar: session-view.ts sessionTaskRows() now filters out a tool-run task unless state===running (subagent rows unaffected); hasTaskRows() reuses the same filter. Updated TASK-4-era tests that had assumed a settled tool-run keeps its row (sidebar-model.test.ts busy() fixture, sidebar-view.test.tsx "offers a settled task neither affordance" / "hands the stop back" / "names a task row" tests) and added new coverage: session-view-tree.test.ts (2 tests), background-work-dock.test.tsx (2 tests), composer-work-summary.test.tsx (2 tests). Verified: pnpm -r build clean; pnpm --filter @vsagent/webview test → 48 files / 916 tests passed. Memory: proposing two sentence-level edits to _memory/knowledgeBase/designs/m3-detached-work.md (not applied, per instructions) — see final report for exact text. Left In Progress; not checking acceptance criteria or moving to Done.
+
+[c8ace180-6846-4cd7-a0b8-fdae01380553] Merged webview/session-view part to main. Orchestrator reran session-view (75) and webview (916) tests on main, all passing. m3-detached-work.md terminology table updated. Remaining: AC #1, whether the daemon receives task_started for a run_in_background Bash call in a daemon-hosted session (design unknown 7.8); composer aggregate counts in the ready-tree path stay subagent-only by design of work-projection tests; live check in VS Code.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
