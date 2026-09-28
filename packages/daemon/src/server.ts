@@ -1754,11 +1754,25 @@ export class DaemonServer {
     // read-only. Either branch replaces whatever the incoming record carried,
     // which is what keeps a dead runner's list from being broadcast back by
     // the waiting tick.
-    const tasks = state?.tasks ?? this.coldTasks.peek(session.sessionId);
+    //
+    // runnerState can outlive detachment: a runner removed from `this.runners`
+    // on 'error' or 'exited' is only guarded against its OWN stale events by
+    // the epoch check in attach() (isLive()), which is deliberately not tied
+    // to `this.runners` membership so a runner that legitimately self-recovers
+    // can keep reporting without a fresh attach() call. That means a detached
+    // runner can still fire onTasksChanged and recreate runnerState with
+    // subagents 'running', with nothing left to clear it again. Trusting
+    // runnerState.tasks only while the runner is still in `this.runners`
+    // keeps that late report from shadowing ColdTaskCache forever: once the
+    // runner is gone, cold-task state (and its periodic recheck) takes back
+    // over, so a quiet sidecar still closes out.
+    const runnerAttached = this.runners.has(session.sessionId);
+    const liveTasks = runnerAttached ? state?.tasks : undefined;
+    const tasks = liveTasks ?? this.coldTasks.peek(session.sessionId);
     if (tasks !== undefined) {
       if (merged === session) merged = { ...session };
       merged.tasks =
-        state?.tasks === undefined
+        liveTasks === undefined
           ? tasks
           : tasks.map((task) => ({ ...task, origin: task.origin ?? 'runner' }));
     } else if (merged.tasks !== undefined) {

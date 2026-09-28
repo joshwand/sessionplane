@@ -374,6 +374,33 @@ describe('Session.tasks', () => {
     client.close();
   });
 
+  it('ignores a detached runner reporting a task running after it errored out', async () => {
+    const client = await connect();
+    await client.call('sessions.resume', { sessionId: SESSION });
+    const runner = lastRunner!;
+    // 'error' detaches the runner (removed from this.runners) the same way
+    // 'exited' does, but — unlike 'exited' — the runner is deliberately left
+    // free to keep firing events afterwards: self-recovery depends on that.
+    // updateRunnerState's own guard (it only creates a fresh runnerState
+    // entry while this.runners still has the session) already keeps this
+    // particular path — a late onTasksChanged arriving after runnerState was
+    // deleted alongside this.runners — from resurrecting a 'running' claim.
+    // overlay()'s own fallback (proven separately in
+    // detached-runner-cold-fallback.test.ts, which plants a stale entry
+    // directly since it survives detachment by a route this test doesn't
+    // reach) is what covers a stale entry that gets there some other way.
+    runner.events.onStatus('error', 'boom');
+    runner.emitTasks([RUNNING_TASK]);
+    const sessions = await client.call<{ sessionId: string; tasks?: TaskSummary[] }[]>(
+      'sessions.list',
+      {},
+    );
+    const tasks = sessions.find((s) => s.sessionId === SESSION)?.tasks ?? [];
+    expect(tasks.every((task) => task.state === 'closed')).toBe(true);
+    expect(tasks.every((task) => task.origin === 'transcript')).toBe(true);
+    client.close();
+  });
+
   it('keeps a dead runner from putting a live list back, in either event order', async () => {
     const client = await connect();
     await client.call('sessions.resume', { sessionId: SESSION });
