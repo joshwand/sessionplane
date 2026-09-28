@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:45'
-updated_date: '2026-09-28 18:34'
+updated_date: '2026-09-28 18:35'
 labels:
   - bug
   - daemon
@@ -46,4 +46,6 @@ Fix overlay() in server.ts to prefer runnerState.tasks only while this.runners h
 [d0516402-3756-4f0b-8e49-57b1e704c6f1] Orchestrator: branch task-99-cold-subagent-recheck (b895e08) not merged; it split the existing 15s tick into a dedicated timer but did not explain the observed bug. Follow-up investigation: the tick and ColdTaskCache work; overlay() in server.ts (~1750-1756) prefers runnerState.tasks whenever an entry exists, and a runner removed from this.runners on 'error' can still fire onTasksChanged (guarded only by isLive() epoch, ~4119-4125, 4245-4249) and recreate runnerState with subagents 'running'. Nothing clears it again, so ColdTaskCache is bypassed forever. In f5a5e4f3 the runner errored at 17:29/17:32Z (the TASK-102 false error) yet a subagent sidecar was written at 17:36Z. Revised scope: fall back to ColdTaskCache when the runner is no longer in this.runners; AC3 (timer stops) dropped as the existing shared tick already covers recheck.
 
 [d0516402-3756-4f0b-8e49-57b1e704c6f1] Implementer (worktree agent-aba18258bb8fb5654, commit 08ab369): overlay() now trusts runnerState.tasks only while the runner is in this.runners. Found updateRunnerState (~3112) already refuses to recreate runnerState for a detached runner, so the late-onTasksChanged resurrection path does not reproduce; the incident's exact mechanism is not pinned down. New test detached-runner-cold-fallback.test.ts fails without the fix (verified by revert). Merged to main as 16116de. Orchestrator ran pnpm -r build and pnpm -r test: protocol 64, session-view 73, transcript 213, webview 912, daemon 1087 (+5 skipped), extension 436; 0 failures. Superseded branch task-99-cold-subagent-recheck (timer split) not merged.
+
+[d0516402-3756-4f0b-8e49-57b1e704c6f1] Docs: updated _memory/basicTruths/systemArchitecture.md (runner abstraction / composer interruption / recursive tasks paragraphs). No design file covers this behavior; no design update needed.
 <!-- SECTION:NOTES:END -->

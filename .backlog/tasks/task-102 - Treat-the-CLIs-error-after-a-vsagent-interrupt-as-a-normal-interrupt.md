@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:55'
-updated_date: '2026-09-28 18:17'
+updated_date: '2026-09-28 18:35'
 labels:
   - bug
   - daemon
@@ -49,6 +49,8 @@ When vsagent interrupts a Claude turn while a permission request is pending, Cla
 [d0516402-3756-4f0b-8e49-57b1e704c6f1 / subagent worktree-agent-a7aef7753fe367b08] Coordinator review caught another real bug: on suppression the code still called setStatus('idle'), which is a no-op for a plain interrupt (already idle) but fires a bogus running->idle mid-turn when interrupt-and-send already has a replacement turn running (sendsAfterInterruptAck path) -- server.ts onStatus reacts to that transition (clears bufferedTurns, releases interruptSend, requests job completion delivery) and then the replacement's real completion gets deduped away by setStatus's own already-idle check. Fixed: when suppressAsInterrupt, skip setStatus entirely and leave status as interrupt() already left it (idle for a plain interrupt, running if a replacement turn is under way). Also clear interruptedWithPendingPermission in both the consume loop's normal-exit and catch paths so it cannot outlive a crashed/ended CLI. Strengthened tests: the interrupt-and-send test now interleaves a stream_event message_start for the replacement turn before the stale result and asserts the exact status array (running, idle, exited -- no idle in between, no error); the plain-interrupt test now simulates interrupt()'s own setStatus('idle') via a private-setStatus test helper (mirroring the existing private-flag-setter pattern in this file) before asserting the exact sequence too. Verified: pnpm --filter @vsagent/daemon exec tsc -b clean; claude-sdk-errors.test.ts 10/10; claude-sdk-permissions + interrupt-send-turn-active + interrupt-send-timeout 17/17; full daemon suite 1079 passed / 5 skipped / 0 failed. Commit c242e37 on branch worktree-agent-a7aef7753fe367b08 (on top of 05061af/178b9a8/4e8ec63/2d2ae58). _memory/ still untouched per brief.
 
 [d0516402-3756-4f0b-8e49-57b1e704c6f1] Two review rounds: (1) flag cleared on send() let the stale result surface during interrupt-and-send; fixed by clearing on the next result. (2) suppression forced setStatus('idle') mid replacement turn, swallowing its real completion; fixed by leaving status alone, flag also cleared on loop exit/catch. Merged to main as 7ad295d. Orchestrator reran daemon build and claude-sdk-errors/permissions/interrupt-send tests (27/27). Not verified against a live CLI; user will retry session f5a5e4f3 after merge.
+
+[d0516402-3756-4f0b-8e49-57b1e704c6f1] Docs: updated _memory/basicTruths/systemArchitecture.md (runner abstraction / composer interruption / recursive tasks paragraphs). No design file covers this behavior; no design update needed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

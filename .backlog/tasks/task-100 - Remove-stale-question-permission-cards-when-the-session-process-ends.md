@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:45'
-updated_date: '2026-09-28 18:14'
+updated_date: '2026-09-28 18:35'
 labels:
   - bug
   - webview
@@ -53,6 +53,8 @@ An AskUserQuestion card stayed rendered as 'BLOCKING Waiting on you' after sessi
 [d0516402-3756-4f0b-8e49-57b1e704c6f1 / claude-implementer subagent] Verified checkpoint committed (758fbe8): sessions.subscribe RPC now returns pendingPermissions (protocol/rpc.ts, daemon/server.ts); webview App.tsx replaces permissions state from it on every 'snapshot' and clears all cards when session status is idle/done/error (on both 'snapshot' and 'session' messages, via isPermissionTerminalStatus helper); extension chat-panel.ts forwards pendingPermissions to the webview. permissions.tsx AskUserQuestion card shows 'Still needs an answer: ...' listing unanswered question headers while Submit is disabled. Added/updated tests: permission-cards-app.test.tsx (reconnect resync replaces not appends; card dropped on session status error), permissions.test.tsx (unanswered hint shown/hidden). All new/touched tests pass narrowly. Still to do: run full webview/daemon/extension suites and typecheck once, check protocol package tests for the rpc.ts type change, review _memory design docs for permission-card coverage.
 
 [d0516402-3756-4f0b-8e49-57b1e704c6f1] Adversarial review (Sonnet) found one defect: snapshot without pendingPermissions (older daemon) wiped live cards; fixed in 5d7347e with a test. Merged to main as 938d581. Orchestrator reran permission-cards-app + permissions tests (14/14), webview build, and protocol/daemon/extension builds (clean). Live VS Code check pending. Worktree still locked by the implementing agent's process; remove later.
+
+[d0516402-3756-4f0b-8e49-57b1e704c6f1] Docs: updated _memory/basicTruths/systemArchitecture.md (runner abstraction / composer interruption / recursive tasks paragraphs). No design file covers this behavior; no design update needed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
