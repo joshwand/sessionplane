@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 20:18'
-updated_date: '2026-09-28 20:23'
+updated_date: '2026-09-28 20:32'
 labels:
   - lifecycle
 dependencies: []
@@ -21,11 +21,11 @@ Observed 2026-09-28: after installing a new build, vsagent.restartDaemon shut th
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 After restartDaemon, the connected daemon's buildId equals this extension's bundled buildId; if another window's older bundle won the respawn race, that daemon is shut down too and this bundle is spawned, within a bounded number of attempts
-- [ ] #2 If the restart cannot end on this build within the bound, the user is told which build is running and that another VS Code window with an older extension keeps respawning it
-- [ ] #3 The busy refusal and force confirmation still apply to every daemon the restart shuts down
-- [ ] #4 An extension never replaces a running daemon whose build is newer than its own bundle
-- [ ] #5 Tests cover the respawn race and the newer-build case
+- [x] #1 After restartDaemon, the connected daemon's buildId equals this extension's bundled buildId; if another window's older bundle won the respawn race, that daemon is shut down too and this bundle is spawned, within a bounded number of attempts
+- [x] #2 If the restart cannot end on this build within the bound, the user is told which build is running and that another VS Code window with an older extension keeps respawning it
+- [x] #3 The busy refusal and force confirmation still apply to every daemon the restart shuts down
+- [x] #4 An extension never replaces a running daemon whose build is newer than its own bundle
+- [x] #5 Tests cover the respawn race and the newer-build case
 <!-- AC:END -->
 
 ## Definition of Done
@@ -38,6 +38,8 @@ Observed 2026-09-28: after installing a new build, vsagent.restartDaemon shut th
 
 <!-- SECTION:NOTES:BEGIN -->
 [c8ace180-6846-4cd7-a0b8-fdae01380553] resuming: fresh agent picking up after prior session was cut off before code changes. Reading daemon-client.ts and tests next.
+
+[c8ace180-6846-4cd7-a0b8-fdae01380553] Merged to main (2f63ba2, 3e549c5). Orchestrator review added the pre-shutdown newer-build refusal (3e549c5). Extension suite on main: 441 passed. systemArchitecture.md daemon lifecycle paragraph updated. Remaining: live check after installing the build (restart with an older window open).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
