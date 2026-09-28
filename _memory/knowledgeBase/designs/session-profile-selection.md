@@ -64,6 +64,10 @@ Implemented behavior and deviations from the original proposal:
 - The RPC neighbour is `sessions.setModel` (there is no `models.set`). `profiles.set`
   refuses with `RpcErrorCodes.SessionNotIdle` when the runner is not idle or a
   switch is already in flight; the guard is claimed synchronously with that check.
+- Picking a model on a session with no live runner does not resume it. The extension
+  holds the pick (also when `sessions.setModel` answers `NotAttached` for a runner
+  that has exited) and passes it as the optional `model` of `sessions.resume` on the
+  next resume, normally the next send, so the first turn runs on it (TASK-97).
 - `switchProfile` in `server.ts` is the shared stop/reattach path for quota and
   manual switches; it owns the in-flight guard and `runnerEpoch` bump. Sends,
   interrupts and task stops arriving during any switch (including to unprofiled)
