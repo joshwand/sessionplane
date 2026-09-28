@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:40'
-updated_date: '2026-09-28 18:49'
+updated_date: '2026-09-28 19:01'
 labels: []
 dependencies: []
 type: bug
@@ -22,9 +22,9 @@ The composer model picker is disabled for a session with no live process (status
 <!-- AC:BEGIN -->
 - [x] #1 models.list returns only the session provider's models and never crosses providers
 - [x] #2 A done session's model picker lists its provider's models after a daemon restart without starting that session
-- [ ] #3 When no list is saved for a provider, the daemon fetches and saves one at startup using a short-lived process
+- [x] #3 When no list is saved for a provider, the daemon fetches and saves one at startup using a short-lived process
 - [x] #4 Picking a model on a done session does not start a process; the next send resumes the session on the picked model
-- [ ] #5 Tests cover each of the above
+- [x] #5 Tests cover each of the above
 <!-- AC:END -->
 
 ## Definition of Done
@@ -104,6 +104,8 @@ Documentation: proposed addition for _memory/basicTruths/systemArchitecture.md (
 Tests: packages/daemon/test/fetch-claude-model-list.test.ts (new): mocks '@anthropic-ai/claude-agent-sdk' query() with a fake handle whose supportedModels() never resolves; asserts fetchClaudeModelList(tmpdir(), 30) rejects with a timeout message, the AbortController passed in Options was aborted, and interrupt() was called -- exercises exactly the leak path that was broken. Existing model-list-startup-fetch.test.ts (5 cases, injected fetchers) re-run unaffected by the internal fetchClaudeModelList signature change.
 
 Verified: pnpm --filter @vsagent/daemon exec vitest run test/fetch-claude-model-list.test.ts test/model-list-startup-fetch.test.ts -- 6 passed. Full suite: pnpm --filter @vsagent/daemon test -- 1091 passed / 5 skipped (up from 1090/5 before this pass, +1 for the new file, no regressions). tsc -b clean.
+
+[c8ace180-6846-4cd7-a0b8-fdae01380553] Merged startup fetch (e35f4bf) after review fixes a1ba918 (abort on timeout; user settings only; persistSession false). Daemon suite on main: first run had 2 failures in detached-runner-cold-fallback.test.ts (TASK-99, another session; passes alone), rerun 1094 passed, 5 skipped. systemArchitecture.md gained a Model lists paragraph. Remaining: live check in VS Code (done session: pick model, send, confirm model; fresh cache: picker populated after daemon start).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
