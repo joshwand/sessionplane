@@ -256,14 +256,25 @@ export class ClaudeSdkRunner implements Runner {
    *
    * Cleared on the next `result` message the consume loop sees, whatever its
    * subtype -- that is the result closing out the interrupted turn, since a
-   * turn cannot end without a `result` message closing it out. Deliberately NOT cleared by send(): decision 6.3.A lets a
-   * replacement turn be queued and even start before this stale result
-   * arrives (interrupt-and-send's `sendsAfterInterruptAck` path sends right
-   * after `interrupt()` resolves, without waiting for idle), and clearing on
-   * send() would let that in-flight stale result land during the
-   * replacement turn and be misread as a fresh failure on it. Bounded to one
-   * result either way, so a genuine second failure -- on the replacement
-   * turn or otherwise -- is never swallowed.
+   * turn cannot end without a `result` message closing it out. Deliberately
+   * NOT cleared by send(): decision 6.3.A lets a replacement turn be queued
+   * and even start before this stale result arrives (interrupt-and-send's
+   * `sendsAfterInterruptAck` path sends right after `interrupt()` resolves,
+   * without waiting for idle), and clearing on send() would let that
+   * in-flight stale result land during the replacement turn and be misread
+   * as a fresh failure on it. Bounded to exactly one result either way, so a
+   * genuine second failure -- on the replacement turn or otherwise -- is
+   * never swallowed. Also cleared when the consume loop ends (exit or
+   * throw), so it cannot outlive a crashed CLI with no result left to
+   * consume it.
+   *
+   * When it suppresses a result, that result's status is left alone rather
+   * than forced to 'idle': interrupt() already set status appropriately --
+   * 'idle' for a plain interrupt, or unchanged (still 'running') if a
+   * replacement turn is already under way on the sendsAfterInterruptAck
+   * path. Forcing 'idle' here would, in the replacement-turn case, fire a
+   * bogus running -> idle transition mid-turn and then dedup away the
+   * replacement's real completion once it actually arrives.
    */
   private interruptedWithPendingPermission = false;
 
@@ -445,9 +456,19 @@ export class ClaudeSdkRunner implements Runner {
                 detailOfResult(message, this.lastAssistantError, this.lastAssistantErrorText),
                 structuredError,
               );
-            } else {
+            } else if (!suppressAsInterrupt) {
               this.setStatus('idle');
             }
+            // suppressAsInterrupt: this result belongs to the turn
+            // interrupt() already ended, and interrupt() already set status
+            // itself -- 'idle' for a plain interrupt, or left at 'running'
+            // if interrupt-and-send's sendsAfterInterruptAck path already
+            // started a replacement turn. Calling setStatus('idle') here
+            // regardless would, in that replacement case, fire a bogus
+            // running -> idle transition mid-turn (server.ts's onStatus
+            // reacts to it: clears bufferedTurns, releases any interruptSend,
+            // requests job completion delivery) and then dedup silently
+            // against the replacement's real completion once it arrives.
             break;
           }
           case 'system':
@@ -469,8 +490,14 @@ export class ClaudeSdkRunner implements Runner {
             break;
         }
       }
+      // A crashed or ended query has no more results coming, so nothing is
+      // left to consume the flag; clearing it here (rather than leaving it
+      // set on a runner instance that could in principle be reused) is
+      // belt-and-braces against it outliving this consume loop.
+      this.interruptedWithPendingPermission = false;
       this.setStatus('exited');
     } catch (error) {
+      this.interruptedWithPendingPermission = false;
       // The status detail carries the one-line text a client can render; the
       // log gets the stack, which is the part that says where it broke.
       log('error', `claude-sdk consume loop failed: ${describeError(error)}`);
