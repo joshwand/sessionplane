@@ -285,12 +285,37 @@ describe('ComposerToolbar: provider profile picker', () => {
     expect(onSetProfile).toHaveBeenCalledWith(null);
   });
 
-  it('is disabled while the session is running, with a tooltip explaining why', () => {
+  it('is disabled while a turn is in flight, with a tooltip explaining why', () => {
     const { container } = renderToolbar({ session: { ...baseSession, status: 'running' } });
     const picker = select(container, 'profile-select');
     expect(picker.disabled).toBe(true);
     expect(picker.title).toContain('restarts');
-    expect(picker.title).toContain('idle');
+    expect(picker.title).toContain('no turn is in flight');
+  });
+
+  it('is disabled while a permission request or question is pending', () => {
+    const { container } = renderToolbar({ session: { ...baseSession, status: 'needs-input' } });
+    expect(select(container, 'profile-select').disabled).toBe(true);
+  });
+
+  it('is disabled for an unknown-status session, which may be owned externally', () => {
+    const { container } = renderToolbar({ session: { ...baseSession, status: 'unknown' } });
+    expect(select(container, 'profile-select').disabled).toBe(true);
+  });
+
+  it('is enabled for a done session, since the extension resumes before switching', () => {
+    const { container } = renderToolbar({ session: { ...baseSession, status: 'done' } });
+    expect(select(container, 'profile-select').disabled).toBe(false);
+  });
+
+  it('is enabled for an idle session', () => {
+    const { container } = renderToolbar({ session: { ...baseSession, status: 'idle' } });
+    expect(select(container, 'profile-select').disabled).toBe(false);
+  });
+
+  it('is enabled for a session in error, since switching profiles is a main way to recover', () => {
+    const { container } = renderToolbar({ session: { ...baseSession, status: 'error' } });
+    expect(select(container, 'profile-select').disabled).toBe(false);
   });
 
   it('is disabled without a session', () => {
