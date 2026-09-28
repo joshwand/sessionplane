@@ -336,6 +336,12 @@ const PUBLISHED_CACHE_MAX = 200;
 const SIDECAR_PROMOTABLE_STATUSES = new Set<SessionStatus>(['idle', 'done', 'unknown']);
 
 /**
+ * Diagnostic message prefix when overlay() discards a detached runner's stale
+ * task list and falls back to ColdTaskCache instead.
+ */
+const DETACHED_RUNNER_TASKS_IGNORED = 'ignoring stale runner tasks';
+
+/**
  * Refuse a permission mode this build cannot set. Modes travel as plain
  * strings on the wire, so a client (or an older extension) can name one the
  * SDK would not accept; saying so is better than passing it down and having
@@ -555,6 +561,14 @@ export class DaemonServer {
    * a later one under the same session id.
    */
   private readonly abandonedSwitches = new Set<string>();
+  /**
+   * Session ids that have already been logged for ignoring stale runner tasks.
+   * overlay() logs once per session when a detached runner's task list is
+   * discarded in favor of ColdTaskCache; this set prevents logging repeatedly
+   * on every tick. The session is removed when the condition clears
+   * (runner re-attaches or runnerState is cleaned up).
+   */
+  private readonly detachedRunnerLogged = new Set<string>();
   /**
    * The most recent user turn sent to an attached runner, kept only for a
    * session with a fallback chain configured. A quota failure detaches the
@@ -1801,6 +1815,19 @@ export class DaemonServer {
     // over, so a quiet sidecar still closes out.
     const runnerAttached = this.runners.has(session.sessionId);
     const liveTasks = runnerAttached ? state?.tasks : undefined;
+    // Diagnostic: log once per session when a stale runner task list is ignored
+    // in favor of cold-task state (runner is detached but runnerState.tasks
+    // still exists, likely from a late onTasksChanged event).
+    if (!runnerAttached && state?.tasks !== undefined) {
+      if (!this.detachedRunnerLogged.has(session.sessionId)) {
+        const runningCount = state.tasks.filter((task) => task.state === 'running').length;
+        log('warn', `${DETACHED_RUNNER_TASKS_IGNORED}: session=${session.sessionId}, running=${runningCount}`);
+        this.detachedRunnerLogged.add(session.sessionId);
+      }
+    } else {
+      // Clear the logged flag when the condition no longer holds.
+      this.detachedRunnerLogged.delete(session.sessionId);
+    }
     const tasks = liveTasks ?? this.coldTasks.peek(session.sessionId);
     if (tasks !== undefined) {
       if (merged === session) merged = { ...session };

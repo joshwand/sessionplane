@@ -43,6 +43,7 @@ let port: number;
 let token: string;
 let sidecarPath: string;
 let lastRunner: FakeRunner | undefined;
+let vsagentDir: string;
 
 class FakeRunner implements Runner {
   readonly kind = 'fake';
@@ -137,11 +138,12 @@ beforeAll(async () => {
   const settled = new Date(Date.now() - SIDECAR_RUNNING_WINDOW_MS - 60_000);
   utimesSync(sidecarPath, settled, settled);
 
+  vsagentDir = join(fixtureRoot, '.vsagent');
   server = new DaemonServer(
     {
       claudeDir: CLAUDE_DIR,
       claudeStateFile: join(fixtureRoot, '.claude.json'),
-      vsagentDir: join(fixtureRoot, '.vsagent'),
+      vsagentDir,
     },
     undefined,
     { waitingRefreshMs: TICK_MS },
@@ -213,6 +215,70 @@ async function waitForRowState(
 }
 
 describe('a runner detached by an error', () => {
+  it('logs once when overlay() ignores stale runner tasks across repeated calls', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+
+    const client = await connect();
+    await client.call('sessions.subscribe', { sessionId: SESSION });
+    await client.call('sessions.resume', { sessionId: SESSION });
+    const runner = lastRunner!;
+
+    // Detach the runner (stays free to report events, but removed from runners map)
+    runner.events.onStatus('error', 'boom');
+    runner.emitTasks([]);
+
+    // Plant stale runner state with one running task (simulates late onTasksChanged)
+    interface ServerInternals {
+      runners: Map<string, unknown>;
+      runnerState: Map<string, { tasks?: TaskSummary[] }>;
+    }
+    const internals = server as unknown as ServerInternals;
+    expect(internals.runners.has(SESSION)).toBe(false);
+    internals.runnerState.set(SESSION, {
+      tasks: [
+        {
+          taskId: AGENT,
+          toolUseId: TOOL_USE,
+          kind: 'subagent',
+          label: 'test task',
+          state: 'running',
+          agentType: 'Explore',
+          stepCount: 5,
+          elapsedMs: 50_000,
+        },
+      ],
+    });
+
+    // Trigger multiple overlays by requesting session state several times.
+    // Each call to overlay() will evaluate the condition, but the logging should
+    // happen only once.
+    const logPath = join(vsagentDir, 'daemon.log');
+    for (let i = 0; i < 5; i++) {
+      await client.call('sessions.subscribe', { sessionId: SESSION });
+      // Small delay to allow each request to be processed
+      await new Promise((r) => setTimeout(r, 20));
+    }
+
+    // Read the log and count how many times the message appears
+    const logContent = readFileSync(logPath, 'utf8');
+    const matches = logContent.match(/ignoring stale runner tasks/g) || [];
+    expect(matches).toHaveLength(1);
+    expect(logContent).toContain(`session=${SESSION}`);
+    expect(logContent).toContain('running=1');
+
+    // This test plants runnerState directly (bypassing the normal
+    // attach()/onTasksChanged path), so nothing else clears it once the
+    // assertions above are done. Left behind, it survives into the next
+    // test's resume(): attach() never wipes stale runnerState.tasks, so a
+    // fresh runner would come up already "reporting" this test's running
+    // task until its own onTasksChanged fires. Clear it here to leave the
+    // session exactly as later tests expect to find it.
+    internals.runnerState.delete(SESSION);
+
+    client.close();
+  }, 30_000);
+
   it('cannot keep a subagent reported running once its sidecar goes quiet', async () => {
     const client = await connect();
     await client.call('sessions.subscribe', { sessionId: SESSION });
