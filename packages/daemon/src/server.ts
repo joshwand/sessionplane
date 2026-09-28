@@ -407,6 +407,16 @@ export class DaemonServer {
   readonly sessions: SessionService;
   private readonly feeds = new Map<string, ChatFeed>();
   private readonly runners = new Map<string, Runner>();
+  /**
+   * Provider and profile id an attached runner is driving, recorded by
+   * attach() at the same time it inserts into `runners` and cleared
+   * everywhere a runner is dropped from that map. Lets listModels() find
+   * other same-provider/same-profile runners without a findSessionAnywhere
+   * call per runner (a live read for a Codex runner), and lets it tell a
+   * profiled runner's custom catalog apart from the shared unprofiled one:
+   * profileId undefined means the runner is unprofiled.
+   */
+  private readonly runnerContext = new Map<string, { provider: AgentProvider; profileId: string | undefined }>();
   /** A replacement turn staged behind an interrupt; see PendingInterruptSend. */
   private readonly interruptSends = new Map<string, PendingInterruptSend>();
   private readonly interruptSendTimeoutMs: number;
@@ -771,6 +781,7 @@ export class DaemonServer {
     const runner = this.runners.get(sessionId);
     this.rejectInterruptSend(sessionId, 'The session was removed before the replacement message could be sent.');
     this.runners.delete(sessionId);
+    this.runnerContext.delete(sessionId);
     this.runnerEpoch.delete(sessionId);
     this.runnerState.delete(sessionId);
     this.feeds.get(sessionId)?.dispose();
@@ -2690,13 +2701,7 @@ export class DaemonServer {
             `session ${p.sessionId} has no runner; resume first`,
           );
         }
-        if (runner.setModel === undefined) {
-          throw new RpcError(
-            RpcErrorCodes.NotAttached,
-            `session ${p.sessionId}'s ${runner.kind} runner does not support model switching`,
-          );
-        }
-        await runner.setModel(p.model);
+        await this.setRunnerModel(p.sessionId, runner, p.model);
         return { ok: true };
       }
       case 'profiles.set': {
@@ -3052,28 +3057,58 @@ export class DaemonServer {
   }
 
   /**
-   * Available models for the target session's provider, preferring that
-   * session's own runner, then any other attached runner of the same
-   * provider, then the per-provider persisted cache. Runners of a different
-   * provider are never consulted, so a Codex session is never shown Claude's
-   * models or vice versa. Missing runners are not an error: callers get
-   * whatever list is known, possibly empty. `sessionId` absent (no session
-   * context) defaults to 'claude', matching the rest of the daemon's
+   * Available models for the target session's provider and profile,
+   * preferring that session's own runner, then any other attached runner on
+   * the same provider AND the same profile (undefined profile id counts as
+   * its own group: "unprofiled"), then — for the unprofiled group only —
+   * the per-provider persisted cache. Runners of a different provider are
+   * never consulted, so a Codex session is never shown Claude's models or
+   * vice versa; runners on a different profile (or no profile) are never
+   * consulted either, so a profiled runner's custom catalog is never served
+   * to, or persisted as, the shared unprofiled list. Missing runners are not
+   * an error: callers get whatever list is known, possibly empty.
+   * `sessionId` absent (no session context) is treated as the unprofiled
+   * 'claude' group, matching the rest of the daemon's
    * `session.provider ?? 'claude'` convention.
+   *
+   * Provider/profile for the target come from the attached runner's own
+   * recorded context (runnerContext) when it has one, so a live runner never
+   * needs a findSessionAnywhere call here (a live thread/read for Codex).
+   * findSessionAnywhere runs at most once, only for a target with no runner,
+   * to read its provider and last-known activeProfileId; when even that
+   * lookup misses, the session and its provider are both unknown, so this
+   * returns [] rather than guessing a provider, and never touches the cache.
    */
   private async listModels(sessionId?: string): Promise<ModelChoice[]> {
-    const provider = sessionId === undefined
-      ? 'claude'
-      : (await this.findSessionAnywhere(sessionId))?.provider ?? 'claude';
-    const candidates: Runner[] = [];
-    if (sessionId !== undefined) {
-      const own = this.runners.get(sessionId);
-      if (own !== undefined) candidates.push(own);
+    let provider: AgentProvider;
+    let profileId: string | undefined;
+    const ownRunner = sessionId === undefined ? undefined : this.runners.get(sessionId);
+    if (sessionId === undefined) {
+      provider = 'claude';
+      profileId = undefined;
+    } else if (ownRunner !== undefined && this.runnerContext.has(sessionId)) {
+      const context = this.runnerContext.get(sessionId);
+      provider = context?.provider ?? 'claude';
+      profileId = context?.profileId;
+    } else if (ownRunner !== undefined) {
+      // A runner attached but somehow missing its recorded context (should
+      // not happen: attach() always sets both together) — default rather
+      // than guess a profile scope that could leak a profiled catalog.
+      provider = 'claude';
+      profileId = undefined;
+    } else {
+      const session = await this.findSessionAnywhere(sessionId);
+      if (session === undefined) return [];
+      provider = session.provider ?? 'claude';
+      profileId = session.activeProfileId;
     }
+    const candidates: Runner[] = [];
+    if (ownRunner !== undefined) candidates.push(ownRunner);
     for (const [runnerSessionId, runner] of this.runners) {
-      if (candidates.includes(runner)) continue;
-      const runnerProvider = (await this.findSessionAnywhere(runnerSessionId))?.provider ?? 'claude';
-      if (runnerProvider !== provider) continue;
+      if (runnerSessionId === sessionId) continue;
+      const context = this.runnerContext.get(runnerSessionId);
+      if (context === undefined) continue;
+      if (context.provider !== provider || context.profileId !== profileId) continue;
       candidates.push(runner);
     }
     for (const runner of candidates) {
@@ -3081,15 +3116,20 @@ export class DaemonServer {
       try {
         const models = await runner.listModels();
         if (models.length > 0) {
-          this.modelListCache.set(provider, models);
-          void this.writeModelListStore();
+          // Persist only the unprofiled group: a profiled catalog is
+          // specific to that profile's credentials/base URL and must never
+          // become the shared per-provider fallback.
+          if (profileId === undefined) {
+            this.modelListCache.set(provider, models);
+            void this.writeModelListStore();
+          }
           return models;
         }
       } catch {
         // A dead or busy runner cannot enumerate models; try the next one.
       }
     }
-    return this.modelListCache.get(provider) ?? [];
+    return profileId === undefined ? this.modelListCache.get(provider) ?? [] : [];
   }
 
   /** Record runner-reported facts and push the refreshed session to clients. */
@@ -3516,6 +3556,23 @@ export class DaemonServer {
     this.abandonedSwitches.delete(sessionId);
   }
 
+  /**
+   * Switch an attached runner's model. The one code path both
+   * sessions.setModel and a resume()-with-model call on an already-attached
+   * session (see resume()'s early return) use, so the two fail or succeed
+   * identically instead of the resume path silently dropping an unsupported
+   * switch.
+   */
+  private async setRunnerModel(sessionId: string, runner: Runner, model: string): Promise<void> {
+    if (runner.setModel === undefined) {
+      throw new RpcError(
+        RpcErrorCodes.NotAttached,
+        `session ${sessionId}'s ${runner.kind} runner does not support model switching`,
+      );
+    }
+    await runner.setModel(model);
+  }
+
   private async resume(
     sessionId: string,
     params?: Pick<
@@ -3523,7 +3580,17 @@ export class DaemonServer {
       'profile' | 'profileSecret' | 'profileFallbacks' | 'env' | 'model'
     >,
   ): Promise<{ ok: true }> {
-    if (this.runners.has(sessionId)) return { ok: true };
+    const existingRunner = this.runners.get(sessionId);
+    if (existingRunner !== undefined) {
+      // A runner already attached elsewhere (another window/client won the
+      // race to resume this session first) still needs a picked model
+      // applied — otherwise the pick is silently dropped, since nothing
+      // else here re-reads params.model once this early return fires.
+      if (params?.model !== undefined && this.runnerState.get(sessionId)?.model !== params.model) {
+        await this.setRunnerModel(sessionId, existingRunner, params.model);
+      }
+      return { ok: true };
+    }
     const envProblems = validateEnvironment(params?.env, 'Session environment');
     if (envProblems.length > 0) throw new RpcError(RpcErrorCodes.InvalidParams, envProblems.join(' '));
     const session = await this.findSessionAnywhere(sessionId);
@@ -3584,7 +3651,7 @@ export class DaemonServer {
       params?.env,
     );
     this.applyProfileChain(sessionId, chain);
-    await this.attach(sessionId, start, provider);
+    await this.attach(sessionId, start, provider, params?.profile?.id);
     await this.broadcastSessionStatus(sessionId, 'idle');
     return { ok: true };
   }
@@ -3692,7 +3759,7 @@ export class DaemonServer {
       if (params.permissionMode !== undefined) start.permissionMode = params.permissionMode;
       if (resolvedProfile !== undefined) start.profile = resolvedProfile;
       this.applyProfileChain(temporaryId, fallbackChain);
-      const sessionId = await this.attach(temporaryId, start, 'codex');
+      const sessionId = await this.attach(temporaryId, start, 'codex', params.profile?.id);
       this.freshCodexThreads.add(sessionId);
       const session: Session = {
         sessionId,
@@ -3750,7 +3817,7 @@ export class DaemonServer {
     if (resolvedProfile !== undefined) start.profile = resolvedProfile;
     this.applyProfileChain(sessionId, fallbackChain);
     try {
-      await this.attach(sessionId, start, 'claude');
+      await this.attach(sessionId, start, 'claude', params.profile?.id);
     } catch (error) {
       this.created.delete(sessionId);
       this.applyProfileChain(sessionId, undefined);
@@ -4034,6 +4101,7 @@ export class DaemonServer {
       // overlay goes with the runner: facts like the task list describe a live
       // runner, and one left behind here would keep being broadcast.
       this.runners.delete(sessionId);
+      this.runnerContext.delete(sessionId);
       this.runnerState.delete(sessionId);
       this.runnerStatusSince.delete(sessionId);
       this.dropPendingPermissions(sessionId);
@@ -4091,6 +4159,7 @@ export class DaemonServer {
     sessionId: string,
     start: RunnerStartOptions,
     provider: AgentProvider = 'claude',
+    profileId?: string,
   ): Promise<string> {
     // Whatever the previous run spent is final; the run about to start reports
     // its own running total from zero. A previous run's failure is equally
@@ -4199,6 +4268,7 @@ export class DaemonServer {
             pending.reject(new Error('The interrupted session stopped before the replacement message could be sent.'));
           }
           this.runners.delete(activeSessionId);
+          this.runnerContext.delete(activeSessionId);
           // Runner facts (model, mode, context) describe a live runner only.
           this.runnerState.delete(activeSessionId);
           this.runnerStatusSince.delete(activeSessionId);
@@ -4298,6 +4368,7 @@ export class DaemonServer {
     });
 
     this.runners.set(sessionId, runner);
+    this.runnerContext.set(sessionId, { provider, profileId });
     try {
       const providerSessionId = await runner.start(start);
       if (typeof providerSessionId === 'string' && providerSessionId !== sessionId) {
@@ -4368,9 +4439,12 @@ export class DaemonServer {
         this.runnerEpoch.set(providerSessionId, epoch);
         activeSessionId = providerSessionId;
         this.runners.set(activeSessionId, runner);
+        this.runnerContext.delete(sessionId);
+        this.runnerContext.set(activeSessionId, { provider, profileId });
       }
     } catch (error) {
       this.runners.delete(sessionId);
+      this.runnerContext.delete(sessionId);
       this.runnerFresh.delete(sessionId);
       this.liveSubagentModel.delete(sessionId);
       this.dropPendingPermissions(sessionId);
@@ -4776,6 +4850,7 @@ export class DaemonServer {
       // new runner covers the rest regardless of ordering.
       const oldRunner = this.runners.get(sessionId);
       this.runners.delete(sessionId);
+      this.runnerContext.delete(sessionId);
       this.runnerState.delete(sessionId);
       this.runnerStatusSince.delete(sessionId);
       this.runnerFresh.delete(sessionId);
@@ -4813,7 +4888,7 @@ export class DaemonServer {
 
       let attachedSessionId: string;
       try {
-        attachedSessionId = await this.attach(sessionId, start, provider);
+        attachedSessionId = await this.attach(sessionId, start, provider, entry?.profile.id);
       } catch (attachError) {
         return { ok: false, reason: `${statusDetail} (reattach failed: ${describeError(attachError)})` };
       }
@@ -4917,6 +4992,7 @@ export class DaemonServer {
     this.statusDetail.set(sessionId, reason);
     log('error', `runner error on session ${sessionId}: ${reason}`);
     this.runners.delete(sessionId);
+    this.runnerContext.delete(sessionId);
     this.runnerEpoch.delete(sessionId);
     this.runnerState.delete(sessionId);
     this.runnerStatusSince.delete(sessionId);
