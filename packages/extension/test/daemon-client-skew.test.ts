@@ -211,3 +211,132 @@ describe('DaemonClient restartDaemon SIGTERM fallback', () => {
     expect(client.connected).toBe(true);
   });
 });
+
+describe('DaemonClient restartDaemon respawn-race handling (TASK-104)', () => {
+  /** Build timestamp newer than BUNDLED_BUILD_ID's 1700000000000. */
+  const NEWER_BUILD_ID = 'ffff999.1800000000000';
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('shuts down an older build that wins the respawn race and ends on this bundle', async () => {
+    writeDaemonInfo(BUNDLED_BUILD_ID);
+    rpcResponses['daemon.shutdown'] = { result: null };
+    // Every shutdown succeeds via RPC, so waitForExit's process.kill(pid, 0)
+    // poll is the only thing standing in for "the old process is gone". The
+    // first poll simulates another window's older extension winning the
+    // respawn race; the second simulates this client's own spawn finally
+    // landing, so the loop should stop there.
+    let polls = 0;
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+      if (signal === 0) {
+        polls += 1;
+        writeDaemonInfo(polls === 1 ? RUNNING_BUILD_ID : BUNDLED_BUILD_ID);
+        throw new Error('ESRCH: no such process');
+      }
+      return true;
+    });
+    const client = new DaemonClient({
+      daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
+      vsagentDir: join(root, '.vsagent'),
+    });
+    clients.push(client);
+    await client.connect();
+
+    await client.restartDaemon();
+
+    expect(polls).toBe(2);
+    expect(client.connected).toBe(true);
+    expect(killSpy).toHaveBeenCalledWith(process.pid, 0);
+  });
+
+  it('throws a named error identifying the respawning build when the attempt bound is exhausted', async () => {
+    writeDaemonInfo(BUNDLED_BUILD_ID);
+    rpcResponses['daemon.shutdown'] = { result: null };
+    // Every reconnect finds the same older build again, as if another
+    // window's extension keeps respawning it faster than this client can
+    // shut it down.
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+      if (signal === 0) {
+        writeDaemonInfo(RUNNING_BUILD_ID);
+        throw new Error('ESRCH: no such process');
+      }
+      return true;
+    });
+    const client = new DaemonClient({
+      daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
+      vsagentDir: join(root, '.vsagent'),
+    });
+    clients.push(client);
+    await client.connect();
+
+    await expect(client.restartDaemon()).rejects.toThrow(
+      /another vs code window with an older vsagent extension/i,
+    );
+
+    // One shutdown to end the connect()-time daemon, plus one per bounded
+    // attempt inside ensureLatestBuild (RESTART_BUILD_ATTEMPTS = 3): 4 total.
+    expect(killSpy).toHaveBeenCalledTimes(4);
+  });
+
+  it('never shuts down a running build that is newer than this bundle', async () => {
+    writeDaemonInfo(BUNDLED_BUILD_ID);
+    rpcResponses['daemon.shutdown'] = { result: null };
+    let polls = 0;
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+      if (signal === 0) {
+        polls += 1;
+        // Only the first shutdown (the deliberate restart of the currently
+        // running daemon) should ever happen; the respawned daemon here is
+        // newer than this bundle, so the loop must leave it alone.
+        writeDaemonInfo(NEWER_BUILD_ID);
+        throw new Error('ESRCH: no such process');
+      }
+      return true;
+    });
+    const client = new DaemonClient({
+      daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
+      vsagentDir: join(root, '.vsagent'),
+    });
+    clients.push(client);
+    await client.connect();
+
+    await client.restartDaemon();
+
+    expect(polls).toBe(1);
+    expect(killSpy).toHaveBeenCalledTimes(1);
+    expect(client.connected).toBe(true);
+  });
+
+  it('propagates a busy refusal from the second shutdown inside the respawn-race loop', async () => {
+    writeDaemonInfo(BUNDLED_BUILD_ID);
+    rpcResponses['daemon.shutdown'] = { result: null };
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+      if (signal === 0) {
+        // The first shutdown succeeds and "another window" respawns an
+        // older build; the second shutdown (against that respawned daemon)
+        // is refused because it is mid-turn.
+        writeDaemonInfo(RUNNING_BUILD_ID);
+        rpcResponses['daemon.shutdown'] = {
+          error: { code: RpcErrorCodes.DaemonBusy, message: 'turn in progress' },
+        };
+        throw new Error('ESRCH: no such process');
+      }
+      return true;
+    });
+    const client = new DaemonClient({
+      daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
+      vsagentDir: join(root, '.vsagent'),
+    });
+    clients.push(client);
+    await client.connect();
+
+    await expect(client.restartDaemon()).rejects.toMatchObject(
+      new DaemonRpcError(RpcErrorCodes.DaemonBusy, 'turn in progress'),
+    );
+    // Only one exit-poll happened: the busy refusal is thrown before a
+    // second waitForExit is ever reached.
+    expect(killSpy).toHaveBeenCalledTimes(1);
+  });
+});

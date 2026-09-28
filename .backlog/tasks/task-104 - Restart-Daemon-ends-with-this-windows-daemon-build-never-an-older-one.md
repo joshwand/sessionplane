@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-28 20:18'
-updated_date: '2026-09-28 20:19'
+updated_date: '2026-09-28 20:23'
 labels:
   - lifecycle
 dependencies: []
@@ -33,6 +33,12 @@ Observed 2026-09-28: after installing a new build, vsagent.restartDaemon shut th
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[c8ace180-6846-4cd7-a0b8-fdae01380553] resuming: fresh agent picking up after prior session was cut off before code changes. Reading daemon-client.ts and tests next.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

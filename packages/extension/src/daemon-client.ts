@@ -33,10 +33,44 @@ const PRE_STAMP_BUILD_KEY = 'unstamped';
  * it deliberately, so it never counts as skew.
  */
 const DEV_DAEMON_BUILD_ID = 'dev';
+/**
+ * Bound on how many times restartDaemon will shut down a daemon that a
+ * respawn race handed it in place of this bundle. Each attempt is a full
+ * shutdown-wait-reconnect cycle, so this also bounds how long a restart can
+ * take when another window keeps winning the race.
+ */
+const RESTART_BUILD_ATTEMPTS = 3;
 
 /** Human-readable text for a caught value. */
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Extracts the build timestamp (ms since epoch) from a `${gitSha}.${builtAt}`
+ * stamp (see packages/daemon/esbuild.mjs). Undefined for anything that isn't
+ * in that shape, e.g. the unstamped or dev sentinels.
+ */
+function buildTimestamp(buildId: string | undefined): number | undefined {
+  if (buildId === undefined) return undefined;
+  const dot = buildId.lastIndexOf('.');
+  if (dot === -1) return undefined;
+  const ms = Number(buildId.slice(dot + 1));
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+/**
+ * True only when `candidate` carries a build timestamp strictly newer than
+ * `reference`'s. An unparseable or missing candidate timestamp (unstamped
+ * daemon, dev sentinel) never counts as newer, so callers only ever discard a
+ * build they can prove is older.
+ */
+function isNewerBuild(candidate: string | undefined, reference: string): boolean {
+  const candidateMs = buildTimestamp(candidate);
+  if (candidateMs === undefined) return false;
+  const referenceMs = buildTimestamp(reference);
+  if (referenceMs === undefined) return true;
+  return candidateMs > referenceMs;
 }
 
 interface DaemonInfo {
@@ -164,12 +198,28 @@ export class DaemonClient {
    * Stops the running daemon and reconnects, which spawns the current bundle.
    * `force` overrides the daemon's refusal to exit mid-turn. Daemons without
    * the shutdown RPC are stopped with SIGTERM, which their signal handler turns
-   * into the same clean teardown.
+   * into the same clean teardown. If another window's older extension wins the
+   * respawn race and reconnect() adopts its daemon instead, that daemon is
+   * shut down too (ensureLatestBuild), up to a bounded number of attempts.
    */
   async restartDaemon(force = false): Promise<void> {
     const info = await this.readInfo();
+    await this.shutdownAndWait(info, force);
+    this.reportedSkewFor = undefined;
+    await this.connect();
+    await this.ensureLatestBuild(force);
+  }
+
+  /**
+   * Shuts down the daemon described by `info` (RPC, falling back to SIGTERM
+   * for pre-RPC daemons) and waits for its pid to exit. `info === undefined`
+   * means daemon.json named no daemon at all, so a MethodNotFound response
+   * cannot be attributed to an old daemon predating the RPC; it is surfaced
+   * like every other shutdown failure instead.
+   */
+  private async shutdownAndWait(info: DaemonInfo | undefined, force: boolean): Promise<void> {
     // Suppress the backoff reconnect the imminent socket close would trigger;
-    // connect() below clears the flag and drives the reconnect itself.
+    // the caller's connect() clears the flag and drives the reconnect itself.
     this.closed = true;
     try {
       await this.call('daemon.shutdown', force ? { force: true } : {});
@@ -202,8 +252,47 @@ export class DaemonClient {
       }
     }
     if (info !== undefined) await this.waitForExit(info.pid);
-    this.reportedSkewFor = undefined;
-    await this.connect();
+  }
+
+  /**
+   * Guards against the respawn race described in TASK-104: another window
+   * running an older extension can spawn its own daemon between this
+   * client's shutdown and its reconnect, and connect() adopts whatever is
+   * recorded in daemon.json regardless of who spawned it. Repeats the
+   * shutdown against whatever build connect() actually landed on, up to
+   * RESTART_BUILD_ATTEMPTS times, so the restart still ends on this bundle
+   * rather than silently keeping the older one.
+   *
+   * A running build that is provably newer than this bundle (isNewerBuild)
+   * is left alone rather than shut down: this loop never downgrades a daemon
+   * that outpaces its own bundle. Same for a daemon running the unbundled
+   * dev sentinel (DEV_DAEMON_BUILD_ID) — a developer chose that daemon on
+   * purpose, exactly as checkVersionSkew already leaves it alone.
+   */
+  private async ensureLatestBuild(force: boolean): Promise<void> {
+    const expected = await this.readExpectedBuildId();
+    if (expected === undefined) return; // Unbundled dev layout: nothing to compare against.
+    for (let attempt = 1; attempt <= RESTART_BUILD_ATTEMPTS; attempt++) {
+      const running = await this.readInfo();
+      if (running === undefined) return; // connect() would have thrown otherwise.
+      if (running.buildId === expected) return;
+      if (running.buildId === DEV_DAEMON_BUILD_ID) return;
+      if (isNewerBuild(running.buildId, expected)) return;
+      this.log(
+        `restart reconnected to build ${running.buildId ?? PRE_STAMP_BUILD_KEY} instead of ` +
+          `${expected} (attempt ${attempt}/${RESTART_BUILD_ATTEMPTS}); shutting it down too`,
+      );
+      await this.shutdownAndWait(running, force);
+      this.reportedSkewFor = undefined;
+      await this.connect();
+    }
+    const stillRunning = await this.readInfo();
+    const runningBuild = stillRunning?.buildId ?? PRE_STAMP_BUILD_KEY;
+    throw new Error(
+      `vsagent daemon restart could not end on build ${expected}: build ${runningBuild} keeps ` +
+        'running. Another VS Code window with an older vsagent extension is probably respawning ' +
+        'it as fast as this one shuts it down — reload or close that window and restart again.',
+    );
   }
 
   /**
