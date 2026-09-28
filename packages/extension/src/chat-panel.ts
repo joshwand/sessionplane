@@ -980,10 +980,12 @@ export class ChatPanels {
         session: Session;
         items: ChatItem[];
         earlier?: { cursor: string };
+        pendingPermissions: { requestId: string; toolName: string; input: unknown }[];
       } = {
         type: 'snapshot',
         session: snapshotSession,
         items: snapshot.items,
+        pendingPermissions: snapshot.pendingPermissions,
       };
       if (snapshot.earlier !== undefined) snapshotMessage.earlier = snapshot.earlier;
       void panel.webview.postMessage(snapshotMessage);

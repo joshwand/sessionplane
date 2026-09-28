@@ -141,6 +141,12 @@ function AskUserQuestionCard({
   };
 
   const complete = questions.every((_, qi) => answerFor(qi).length > 0);
+  // Multi-question cards scroll; a disabled Submit alone does not say which
+  // of several questions still needs an answer, so name them.
+  const unanswered = questions
+    .map((question, qi) => ({ question, qi }))
+    .filter(({ qi }) => answerFor(qi).length === 0)
+    .map(({ question, qi }) => (question.header.length > 0 ? question.header : `question ${qi + 1}`));
 
   const submit = (): void => {
     respond(request.requestId, 'allow', {
@@ -206,6 +212,11 @@ function AskUserQuestionCard({
           </label>
         </div>
       ))}
+      {!complete && (
+        <div className="ask-unanswered-hint">
+          Still needs an answer: {unanswered.join(', ')}
+        </div>
+      )}
       <div className="permission-actions">
         <button className="allow" disabled={!complete} onClick={submit}>
           Submit

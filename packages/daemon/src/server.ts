@@ -2864,6 +2864,7 @@ export class DaemonServer {
       items: [...items, ...(this.runnerNotices.get(sessionId) ?? [])],
       cursor: String(Date.now()),
       session,
+      pendingPermissions: [...(this.pendingPermissions.get(sessionId)?.values() ?? [])],
     };
     // Tail-window snapshots leave everything before the window unloaded;
     // hand the client a paging cursor unless the window starts at byte 0.
