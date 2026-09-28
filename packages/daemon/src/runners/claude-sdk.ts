@@ -656,6 +656,16 @@ export class ClaudeSdkRunner implements Runner {
   }
 
   async interrupt(): Promise<void> {
+    // A pending permission request forces setStatus to report 'needs-input'
+    // regardless of what it's asked to set (see the override above), so the
+    // 'idle' below would otherwise be silently overridden back to
+    // 'needs-input' and stay there until PERMISSION_TIMEOUT_MS elapses --
+    // even though the turn asking for permission has already been
+    // interrupted. Deny every pending request first, the same way stop()
+    // does, so nothing is left outstanding by the time status is set.
+    for (const pending of [...this.pendingPermissions.values()]) {
+      pending.resolve({ behavior: 'deny', message: 'the turn was interrupted', interrupt: true } as PermissionResult);
+    }
     await this.queryHandle?.interrupt();
     this.setStatus('idle');
   }

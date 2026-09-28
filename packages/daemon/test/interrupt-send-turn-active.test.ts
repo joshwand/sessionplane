@@ -234,6 +234,36 @@ describe('sessions.interruptAndSend: turnActive and sendsAfterInterruptAck', () 
     client.close();
   });
 
+  it('queues behind an in-flight quota/profile switch instead of sending straight to the runner, like sessions.send', async () => {
+    const client = await connect(port, token);
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', { cwd: fixtureRoot });
+    const runner = lastRunner!;
+    // No turn active (background task only) -- the state that makes this
+    // branch reachable at all -- but a quota/manual switch is in flight, the
+    // same window sessions.send's own queueing guards (the superseded
+    // runner can still be registered here while its replacement is not yet
+    // ready to receive input).
+    runner.goIdleWithBackgroundTask();
+    const internals = server as unknown as {
+      quotaFailureInFlight: Set<string>;
+      pendingSendsDuringSwitch: Map<string, { text: string; attachments?: unknown }[]>;
+    };
+    internals.quotaFailureInFlight.add(session.sessionId);
+
+    const result = await client.call('sessions.interruptAndSend', { sessionId: session.sessionId, text: 'queued during switch' });
+
+    expect(result).toEqual({ ok: true });
+    // Queued exactly like sessions.send would, not delivered straight to the
+    // superseded runner.
+    expect(runner.sent).not.toContain('queued during switch');
+    expect(runner.interrupted).toBe(0);
+    expect(internals.pendingSendsDuringSwitch.get(session.sessionId)).toEqual([{ text: 'queued during switch' }]);
+
+    internals.quotaFailureInFlight.delete(session.sessionId);
+    internals.pendingSendsDuringSwitch.delete(session.sessionId);
+    client.close();
+  });
+
   it('sends right after interrupt() resolves when a turn is active, without waiting for an idle event', async () => {
     const client = await connect(port, token);
     const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', { cwd: fixtureRoot });

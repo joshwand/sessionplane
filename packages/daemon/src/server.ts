@@ -565,6 +565,19 @@ export class DaemonServer {
     string,
     { text: string; attachments?: readonly UserContentBlock[] }[]
   >();
+
+  /**
+   * Queues a turn behind an in-flight quota/manual switch (quotaFailureInFlight),
+   * shared by sessions.send and interruptAndSend's direct-send branch (no
+   * turn active) so both land in the same queue handleQuotaFailure flushes,
+   * rather than one of them risking a send straight to a runner that is
+   * mid-teardown or landing ahead of the still-unsent replay.
+   */
+  private queueSendDuringSwitch(sessionId: string, entry: { text: string; attachments?: readonly UserContentBlock[] }): void {
+    const queue = this.pendingSendsDuringSwitch.get(sessionId) ?? [];
+    queue.push(entry);
+    this.pendingSendsDuringSwitch.set(sessionId, queue);
+  }
   /** Undecided permission requests per attached session, keyed by request id. */
   private readonly pendingPermissions = new Map<string, Map<string, EventMap['permission.request']['request']>>();
   /** Most recent record any client received per session; insertion-ordered for eviction. */
@@ -2341,9 +2354,7 @@ export class DaemonServer {
         // chain-presence check here would miss exactly that switch's own
         // in-flight window.
         if (this.quotaFailureInFlight.has(p.sessionId)) {
-          const queue = this.pendingSendsDuringSwitch.get(p.sessionId) ?? [];
-          queue.push(entry);
-          this.pendingSendsDuringSwitch.set(p.sessionId, queue);
+          this.queueSendDuringSwitch(p.sessionId, entry);
           return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
         }
         const runner = this.runners.get(p.sessionId);
@@ -2454,7 +2465,20 @@ export class DaemonServer {
         // back to the old status-based check.
         const turnActive = runner.turnActive ?? (runner.status !== 'idle');
         if (!turnActive) {
-          if (this.profileChains.has(p.sessionId)) this.bufferedTurns.set(p.sessionId, { text: p.text, ...(validated !== undefined ? { attachments: validated.blocks } : {}) });
+          const entry = { text: p.text, ...(validated !== undefined ? { attachments: validated.blocks } : {}) };
+          // Same in-flight-switch handling sessions.send gives an ordinary
+          // send: this branch already skips the interrupt path, so without
+          // this check it would send straight to a runner that a quota or
+          // manual switch may be mid-teardown on, or land ahead of the
+          // switch's own still-unsent replay (see queueSendDuringSwitch).
+          // This is reachable here specifically because turnActive can be
+          // false (background tasks only) while the superseded runner is
+          // still in `this.runners` during that window.
+          if (this.quotaFailureInFlight.has(p.sessionId)) {
+            this.queueSendDuringSwitch(p.sessionId, entry);
+            return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
+          }
+          if (this.profileChains.has(p.sessionId)) this.bufferedTurns.set(p.sessionId, entry);
           runner.send(p.text, validated?.blocks);
           return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
         }

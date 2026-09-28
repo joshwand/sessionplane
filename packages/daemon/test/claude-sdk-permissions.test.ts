@@ -199,4 +199,35 @@ describe('ClaudeSdkRunner SDK permission callback', () => {
     expect(runner.status).toBe('exited');
     await runner.stop();
   });
+
+  it('denies a pending permission on interrupt so status reaches idle instead of sticking at needs-input (TASK-93)', async () => {
+    const { runner, requests, resolved, statuses } = setup();
+    const canUseTool = await callback(runner);
+    const pending = canUseTool('Bash', { command: 'rm -rf /' }, {
+      signal: new AbortController().signal, toolUseID: 'tool-interrupt', requestId: 'sdk-interrupt',
+    });
+    expect(runner.status).toBe('needs-input');
+
+    await runner.interrupt();
+
+    // Without denying the pending request first, setStatus's own override
+    // (needs-input while any permission is outstanding) would have silently
+    // turned interrupt()'s 'idle' back into 'needs-input', leaving the
+    // session looking stuck on a prompt that the interrupted turn can never
+    // answer until PERMISSION_TIMEOUT_MS elapses. This mock's interrupt()
+    // also ends the whole query (as it does for the lifecycle tests above),
+    // so status moves on to 'exited' once the consume loop notices -- unlike
+    // production, where Query.interrupt() is turn-only (TASK-94) and leaves
+    // the session idle. The regression this guards is that 'idle' is
+    // actually reached at all, which `statuses` shows even though it is not
+    // the final value here.
+    await expect(pending).resolves.toMatchObject({
+      behavior: 'deny',
+      interrupt: true,
+      message: 'the turn was interrupted',
+    });
+    expect(resolved).toEqual([requests[0]!.requestId]);
+    expect(statuses).toContain('idle');
+    await runner.stop();
+  });
 });
