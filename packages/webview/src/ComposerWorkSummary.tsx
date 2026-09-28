@@ -68,7 +68,7 @@ function sessionAgents(tasks: readonly TaskSummary[] | undefined): TaskSummary[]
   });
 }
 
-function SessionAgentRow({ task, onInspectSessionTask }: { task: TaskSummary; onInspectSessionTask?(task: TaskSummary): void }): JSX.Element {
+function SessionAgentRow({ task, onInspectSessionTask }: { task: TaskSummary; onInspectSessionTask: ((task: TaskSummary) => void) | undefined }): JSX.Element {
   const progress = taskProgress(task);
   return (
     <li className="composer-work-agent-detail">
