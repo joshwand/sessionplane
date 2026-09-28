@@ -165,6 +165,18 @@ export class CodexRunner implements Runner {
     return this.statusValue;
   }
 
+  /**
+   * Codex's `status` is never elevated by background task tracking the way
+   * Claude's is, so this mirrors it; it exists so callers can key dispatch
+   * decisions off a capability rather than the provider's identity.
+   * `sendsAfterInterruptAck` is deliberately left unset (false): the turn
+   * stays live in the app-server past the interrupt acknowledgement until
+   * its own `turn/completed` notification (decision 6.3.B).
+   */
+  get turnActive(): boolean {
+    return this.statusValue === 'running' || this.statusValue === 'needs-input';
+  }
+
   async start(options: RunnerStartOptions): Promise<string> {
     this.threadId = options.sessionId;
     this.cwd = options.cwd;

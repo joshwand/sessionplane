@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-27 05:23'
-updated_date: '2026-09-27 22:37'
+updated_date: '2026-09-28 02:12'
 labels:
   - lifecycle
 dependencies: []
@@ -53,6 +53,16 @@ Observed on 2026-09-26: a Claude session driven by background-agent completion n
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Merged the bounded interruptAndSend wait to main; daemon suite 1061 passed. systemArchitecture.md composer interruption paragraph updated with the 20s bound. Still open: (a) panel stall root cause (logs rotated away); and the underlying reason interrupt plus idle never completed during back-to-back turns. Hypothesis, unverified: the CLI starts a new turn from a queued background-agent notification right after the interrupt, so the runner never reports the idle the replacement waits for. The bound turns that into a clear failure after 20s instead of a hang, but interrupt and send still would not deliver in that situation.
 
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Part of TASK-96. Interrupt and send cause identified by code reading (design 5.2): with the turn idle and background tasks running, the status getter reports running, interrupt emits no idle event, so the wait never releases. Decisions: 6.3 (Claude sends once the interrupt is acknowledged), with 6.2 increment C (check raw turn state). The panel stall moves to TASK-96.4 (watchdog); this task keeps interrupt and send delivery.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05, worktree agent-a5ef5eed89310e7c2] Implemented decisions 6.2 increment C and 6.3 A/B on branch task-93-interrupt-send-delivery. Runner interface (runner.ts) gained two optional capabilities: turnActive (raw turn state distinct from status, which claude-sdk.ts elevates to running while a background task is live) and sendsAfterInterruptAck (true only on ClaudeSdkRunner). sessions.interruptAndSend (server.ts) now reads turnActive instead of status for the idle-with-background-tasks short-circuit, falling back to status!=='idle' when a runner omits the field so untouched test fakes keep their old behavior (verified: interrupt-send-timeout.test.ts and runner-rpc.test.ts pass unmodified). When a turn is active, dispatch branches on sendsAfterInterruptAck: Claude sends immediately once interrupt() resolves (no wait for an idle event), Codex/any runner without the flag keeps waiting for idle under the same 20s bound, now with a message naming the turn ('...has not finished after interrupt') instead of a bare timeout. Delivery logic factored into deliverPendingReplacement, shared by both paths, so the timeout-then-delete-then-never-deliver-later guarantee (36c1e95) is unchanged for both.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05, worktree agent-a5ef5eed89310e7c2] Tests: new packages/daemon/test/interrupt-send-turn-active.test.ts (4 tests, all passing) covers a Claude-like fake with turnActive=false/status='running' sending directly without interrupting or waiting; an active-turn send-after-ack path that never sees an idle status event; a hung interrupt still timing out (SHORT_TIMEOUT_MS) and never delivering later; a Codex-like fake without sendsAfterInterruptAck waiting for idle and getting the descriptive timeout message. Full daemon suite after the change: 1070 passed, 5 skipped (97 files passed, 2 skipped), tsc -b clean. Live check (design unknown 7.3, optional): ran a throwaway /tmp script against the installed @anthropic-ai/claude-agent-sdk (claude-haiku-4-5-20251001), two runs, not committed. Both showed the same result: after a turn's result message, calling query.interrupt() with no active turn does NOT hang or no-op -- it rejects after roughly 0.5s with 'Query closed before response received'. This confirms unknown 7.3's premise that interrupt() with no active turn is not simply a safe no-op, and validates the increment-C fix: interruptAndSend must skip calling interrupt() entirely when turnActive is false, which is exactly what the fix does now, rather than relying on the SDK to tolerate an interrupt call with nothing to interrupt.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05, worktree agent-a5ef5eed89310e7c2] Documentation not updated here per worktree rule (memory edits belong in the main checkout). Proposed replacement text for both _memory/basicTruths/systemArchitecture.md's 'Composer interruption and queue' paragraph and _memory/knowledgeBase/designs/agent-lifecycle.md sections 5.2/6.2/6.3/7.3 is given verbatim in this session's final report to the orchestrator; not reproduced here to avoid duplicating the canonical doc location. Left status In Progress and ACs unchecked for the orchestrator to reconcile memory, merge the branch, and finalize.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05, worktree agent-a5ef5eed89310e7c2] Correction on the earlier live-check note: the throwaway /tmp script used a plain string prompt (query({ prompt: 'Say the single word: pong', ... })), not the long-lived async-iterable prompt the daemon actually uses to drive a session. A string prompt's query closes once its result arrives, which is the more likely explanation for 'Query closed before response received' on the follow-up interrupt() call, rather than that being a general property of calling interrupt() with no active turn. The script does not answer design unknown 7.3 as previously claimed; that unknown remains open. The corresponding agent-lifecycle.md 7.3 text I proposed in my report to the orchestrator should not be applied; if the orchestrator has not yet edited memory, treat this correction as superseding that proposal.
+
+[f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05, worktree agent-a5ef5eed89310e7c2] Addressed two review findings on top of commits fe5b0a7/f61541d/b477346, committed as b751857 on branch task-93-interrupt-send-delivery: (1) server.ts's new interruptAndSend direct-send branch (turnActive false) now checks quotaFailureInFlight and queues via a shared queueSendDuringSwitch helper (also used by sessions.send), instead of sending straight to a possibly-superseded runner mid quota/profile switch. (2) claude-sdk.ts's interrupt() now denies every pending permission (deny, interrupt: true, message 'the turn was interrupted') before/alongside the SDK interrupt, so setStatus('idle') is no longer silently overridden back to needs-input by the pending-permission guard. New/updated tests: interrupt-send-turn-active.test.ts gained a quota-switch-in-flight case; claude-sdk-permissions.test.ts gained an interrupt-denies-pending-permission case. pnpm --filter @vsagent/daemon test: 1072 passed, 5 skipped (up from 1070/5); tsc -b clean.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -63,5 +73,10 @@ created: 2026-09-27 05:38
 executor: claude
 session: f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05
 starting: diagnosing stalled panel and interrupt-and-send timeout
+---
+
+created: 2026-09-28 01:22
+---
+executor: claude | session: f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05 | subagent: worktree agent-a5ef5eed89310e7c2 on branch task-93-interrupt-send-delivery | starting: implementing design decisions 6.2 increment C and 6.3 A/B for interruptAndSend delivery (Runner.turnActive and Runner.sendsAfterInterruptAck)
 ---
 <!-- COMMENTS:END -->

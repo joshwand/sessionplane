@@ -111,6 +111,29 @@ export interface Runner {
   readonly kind: string;
   readonly status: RunnerStatus;
   /**
+   * Whether a foreground turn is active right now, as distinct from
+   * `status`, which some runners elevate to 'running' while background
+   * tasks/subagents are still going even though the turn itself already
+   * ended (see `ClaudeSdkRunner.status`). Control decisions that only care
+   * whether there is a turn to interrupt or a plain send would land on an
+   * idle substrate (`sessions.interruptAndSend`'s dispatch choice) read this
+   * instead of `status`. Optional: a runner that never elevates status this
+   * way, and every test fake that predates this field, can omit it; callers
+   * fall back to `status !== 'idle'`.
+   */
+  readonly turnActive?: boolean;
+  /**
+   * True when the runner accepts a send immediately after `interrupt()`
+   * resolves, relying on its own input queue to order the replacement
+   * against any turn a background task notification starts in the
+   * meantime (Claude SDK: see decision 6.3.A in the agent-lifecycle
+   * design). False or omitted means the caller must wait for the runner to
+   * actually report idle before sending the replacement, because the
+   * substrate's turn stays live past the interrupt acknowledgement until
+   * its own terminal event (Codex: decision 6.3.B).
+   */
+  readonly sendsAfterInterruptAck?: boolean;
+  /**
    * Start or resume the substrate. Providers that mint their own session id
    * return it so the daemon can replace its pre-start placeholder key.
    */

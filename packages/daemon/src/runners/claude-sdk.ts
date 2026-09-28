@@ -258,6 +258,25 @@ export class ClaudeSdkRunner implements Runner {
     return this.statusValue;
   }
 
+  /**
+   * The raw turn state, unlike `status` above: never elevated by a running
+   * background task, so a caller deciding whether there is a turn to
+   * interrupt (as opposed to whether the session merely looks busy) reads
+   * this instead. `needs-input` counts as active — a turn mid-permission
+   * prompt still has a live turn behind it.
+   */
+  get turnActive(): boolean {
+    return this.statusValue === 'running' || this.statusValue === 'needs-input';
+  }
+
+  /**
+   * The SDK's own input queue accepts a send right after `interrupt()`
+   * resolves and orders it against whatever a background task notification
+   * starts next (decision 6.3.A) — no need to wait for an idle event that
+   * back-to-back turns may never produce (TASK-93).
+   */
+  readonly sendsAfterInterruptAck = true;
+
   private setStatus(status: RunnerStatus, detail?: string, error?: RunnerStatusError): void {
     // A root turn can report running/idle while a nested tool request remains
     // parked. Keep the runner visibly actionable until every request settles;
@@ -637,6 +656,16 @@ export class ClaudeSdkRunner implements Runner {
   }
 
   async interrupt(): Promise<void> {
+    // A pending permission request forces setStatus to report 'needs-input'
+    // regardless of what it's asked to set (see the override above), so the
+    // 'idle' below would otherwise be silently overridden back to
+    // 'needs-input' and stay there until PERMISSION_TIMEOUT_MS elapses --
+    // even though the turn asking for permission has already been
+    // interrupted. Deny every pending request first, the same way stop()
+    // does, so nothing is left outstanding by the time status is set.
+    for (const pending of [...this.pendingPermissions.values()]) {
+      pending.resolve({ behavior: 'deny', message: 'the turn was interrupted', interrupt: true } as PermissionResult);
+    }
     await this.queryHandle?.interrupt();
     this.setStatus('idle');
   }
