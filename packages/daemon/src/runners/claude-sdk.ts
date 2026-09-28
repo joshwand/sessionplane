@@ -236,17 +236,42 @@ class AsyncQueue<T> implements AsyncIterable<T> {
  * flight; it is never iterated by a caller and discards everything it sees.
  * `cwd` should be a directory outside any project (see model-list-fetch.ts),
  * matching prewarm()'s own "private parking directory, never the session's
- * own" pattern, so this never reads or fires a project's own settings/hooks.
- * Uses the same settingSources and no-profile launch environment an
- * unprofiled ClaudeSdkRunner.start() uses; the caller is responsible for its
- * own timeout, since a query() that never gets its initialize response would
- * otherwise hang this forever.
+ * own" pattern.
+ *
+ * Only `settingSources: ['user']` is loaded — never 'project'/'local' — so
+ * this can only ever read `~/.claude/settings.json`. sdk.d.ts documents
+ * `settingSources` as gating which settings.json files are read at all
+ * ("When omitted, all sources are loaded... Pass [] to disable filesystem
+ * settings"), so a source left out is never consulted, hooks included; a
+ * project's own SessionStart hook (e.g. one committed under a repo that
+ * happens to be `cwd`) can therefore never fire here. 'user' stays in
+ * because sdk.d.ts also says a claimed spare's `supportedModels()` narrows
+ * by "the folder's `availableModels`", which can be user-level policy, so
+ * dropping 'user' too could silently under-report the catalog. This does
+ * not suppress a hook the user has configured at the user level (sdk.d.ts:
+ * "SessionStart and Setup hook events are always emitted" and there is no
+ * Options flag to disable hook execution itself, only which settings files
+ * are read) — an accepted, narrow exposure to the user's own global config,
+ * not a project's. `persistSession: false` (sdk.d.ts: "Sessions will not be
+ * saved to ~/.claude/projects/ and cannot be resumed later") stops this
+ * fetch from ever writing a transcript file, so it can never appear as a
+ * session vsagent would list.
+ *
+ * `timeoutMs` bounds the whole fetch, including cleanup: on expiry the
+ * passed-in `AbortController` is aborted first (Options.abortController:
+ * "When aborted, the query will stop and clean up resources", i.e. the CLI
+ * child process itself is torn down) so the process cannot outlive this
+ * call even though `supportedModels()` never settles on its own, and the
+ * same input-close/interrupt/drain cleanup below still runs afterwards.
  */
-export async function fetchClaudeModelList(cwd: string): Promise<ModelChoice[]> {
+export async function fetchClaudeModelList(cwd: string, timeoutMs: number): Promise<ModelChoice[]> {
   const input = new AsyncQueue<SDKUserMessage>();
+  const abortController = new AbortController();
   const sdkOptions: Options = {
     cwd,
-    settingSources: ['user', 'project', 'local'],
+    settingSources: ['user'],
+    persistSession: false,
+    abortController,
   };
   const claudePath = findClaudeExecutable();
   if (claudePath !== undefined) sdkOptions.pathToClaudeCodeExecutable = claudePath;
@@ -262,19 +287,31 @@ export async function fetchClaudeModelList(cwd: string): Promise<ModelChoice[]> 
       // The process exited or was interrupted below; nothing to act on.
     }
   })();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const models = await handle.supportedModels();
+    const models = await new Promise<Awaited<ReturnType<typeof handle.supportedModels>>>((resolve, reject) => {
+      timer = setTimeout(() => {
+        // Aborting settles this promise by rejecting it below (the
+        // supportedModels() call this races never resolves an aborted
+        // process's request), which is what lets the finally block run and
+        // tear the process down for certain instead of leaving it parked.
+        abortController.abort();
+        reject(new Error(`claude model list fetch timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      handle.supportedModels().then(resolve, reject);
+    });
     return models.map((info) => {
       const choice: ModelChoice = { value: info.value, displayName: info.displayName };
       if (info.description.length > 0) choice.description = info.description;
       return choice;
     });
   } finally {
+    if (timer !== undefined) clearTimeout(timer);
     input.close();
     try {
       await handle.interrupt();
     } catch {
-      // Already ended (process exited, or nothing to interrupt); fine either way.
+      // Already ended (aborted, process exited, or nothing to interrupt); fine either way.
     }
     await drain.catch(() => undefined);
   }

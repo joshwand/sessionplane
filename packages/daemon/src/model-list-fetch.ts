@@ -38,22 +38,34 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
  * Claude: fetchClaudeModelList started in the user's home directory rather
  * than any session's folder -- the same "private parking directory, never
  * the session's own" pattern the SDK's own prewarm() spare-process pool
- * documents -- so this never reads or fires a project's own settings/hooks.
- * See fetchClaudeModelList's own comment for why this makes no turn and no
- * Anthropic API call.
+ * documents. See fetchClaudeModelList's own comment for why this makes no
+ * turn and no Anthropic API call, why only 'user' settings are loaded, and
+ * why it never persists a session transcript.
+ *
+ * The timeout is passed straight into fetchClaudeModelList rather than
+ * wrapped around it here: that function's own abortController is what
+ * actually tears the CLI child process down on expiry (Options.abortController:
+ * "the query will stop and clean up resources"), so the bound has to live
+ * inside it. Wrapping only the outer promise in a race, as this used to do,
+ * left `await handle.supportedModels()` permanently pending on a timeout --
+ * its `finally` (input.close()/interrupt()/drain) never ran, and the CLI
+ * child process leaked for the rest of the daemon's lifetime.
  */
 export function fetchClaudeModelListAtStartup(): Promise<ModelChoice[]> {
-  return withTimeout(
-    fetchClaudeModelList(homedir()),
-    STARTUP_MODEL_LIST_FETCH_TIMEOUT_MS,
-    'claude startup model list fetch',
-  );
+  return fetchClaudeModelList(homedir(), STARTUP_MODEL_LIST_FETCH_TIMEOUT_MS);
 }
 
 /**
  * Codex: one 'model/list' app-server request over a fresh transport with no
  * thread ever created -- the same request CodexRunner.listModels() makes on
  * a live thread's own transport, parsed with the same shared helper.
+ *
+ * Unlike the Claude path, wrapping the outer promise in withTimeout here is
+ * safe: on expiry this function's own `await` rejects at the bound, which
+ * runs the `finally` below immediately -- `transport.close()` sends SIGTERM
+ * to the app-server child right away (codex-app-server.ts) and also rejects
+ * any still-pending `request()` promise via its internal `fail()`, so
+ * nothing is left dangling either as a live process or an unsettled promise.
  */
 export async function fetchCodexModelListAtStartup(): Promise<ModelChoice[]> {
   const transport = new CodexAppServerTransport();
