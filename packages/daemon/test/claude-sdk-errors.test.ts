@@ -138,3 +138,82 @@ describe('ClaudeSdkRunner failed result diagnostics', () => {
     });
   });
 });
+
+// TASK-102: denying a pending permission on vsagent's own interrupt() gives
+// the CLI an abort reason of 'permission-stop', which the CLI (v2.1.283)
+// reports as a turn-ending result of subtype 'error_during_execution' rather
+// than a plain abort. That result arrives on the consume loop after
+// interrupt() has already set the runner idle, so it must not be read as a
+// fresh failure. interrupt() sets a private flag when a permission request
+// was pending; these tests set that flag directly (the same way the
+// suite above reaches the private `consume` method) rather than driving the
+// full SDK permission callback, which claude-sdk-permissions.test.ts already
+// covers end to end for interrupt() itself.
+function setInterruptedWithPendingPermission(runner: ClaudeSdkRunner, value: boolean): void {
+  (runner as unknown as { interruptedWithPendingPermission: boolean }).interruptedWithPendingPermission = value;
+}
+
+describe('ClaudeSdkRunner interrupt-then-error_during_execution (TASK-102)', () => {
+  it('treats error_during_execution as an ordinary interrupt when it follows a vsagent interrupt with a pending permission', async () => {
+    const { runner, statuses } = capture();
+    runner.send('turn');
+    setInterruptedWithPendingPermission(runner, true);
+    await consume(runner, [
+      result({
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors: ['[ede_diagnostic] result_type=user stop_reason=tool_use'],
+      }),
+    ]);
+
+    expect(statuses.some((status) => status.status === 'error')).toBe(false);
+    expect(statuses).toContainEqual({ status: 'idle', detail: undefined, error: undefined });
+  });
+
+  it('still surfaces error_during_execution as an error when no vsagent interrupt preceded it', async () => {
+    const { runner, statuses } = capture();
+    runner.send('turn');
+    await consume(runner, [
+      result({
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors: ['[ede_diagnostic] result_type=user stop_reason=tool_use'],
+      }),
+    ]);
+
+    expect(latestError(statuses)).toMatchObject({
+      status: 'error',
+      error: { errorType: 'error_during_execution' },
+    });
+  });
+
+  it('does not suppress a later, unrelated error_during_execution once the flag has been consumed', async () => {
+    const { runner, statuses } = capture();
+    runner.send('turn');
+    setInterruptedWithPendingPermission(runner, true);
+    await consume(runner, [result({ subtype: 'error_during_execution', is_error: true, errors: [] })]);
+    expect(statuses.some((status) => status.status === 'error')).toBe(false);
+
+    runner.send('next turn');
+    await consume(runner, [result({ subtype: 'error_during_execution', is_error: true, errors: [] })]);
+
+    expect(latestError(statuses)).toMatchObject({
+      status: 'error',
+      error: { errorType: 'error_during_execution' },
+    });
+  });
+
+  it('clears the flag at the start of the next turn even if no error result ever consumed it', async () => {
+    const { runner, statuses } = capture();
+    runner.send('turn');
+    setInterruptedWithPendingPermission(runner, true);
+
+    runner.send('next turn');
+    await consume(runner, [result({ subtype: 'error_during_execution', is_error: true, errors: [] })]);
+
+    expect(latestError(statuses)).toMatchObject({
+      status: 'error',
+      error: { errorType: 'error_during_execution' },
+    });
+  });
+});

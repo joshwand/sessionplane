@@ -245,6 +245,18 @@ export class ClaudeSdkRunner implements Runner {
   private lastAssistantError: string | undefined;
   /** The error-bearing assistant message's text, never ordinary assistant prose. */
   private lastAssistantErrorText: string | undefined;
+  /**
+   * Set in interrupt() when a permission request was still pending at the
+   * time -- the case where denying it with `interrupt: true` gives the CLI
+   * an abort reason of 'permission-stop', which it then reports as a
+   * subtype 'error_during_execution' result rather than a plain abort. That
+   * result arrives asynchronously, after interrupt() has already set the
+   * runner idle, so without this flag it would read as a fresh failure and
+   * override 'idle' back to 'error'. Cleared as soon as such a result is
+   * consumed, and also at the start of the next turn (send()) so a stale
+   * flag never survives to be misread against later, unrelated turns.
+   */
+  private interruptedWithPendingPermission = false;
 
   constructor(private readonly events: RunnerEvents) {}
 
@@ -390,7 +402,18 @@ export class ClaudeSdkRunner implements Runner {
             // Persisted to the transcript; SessionFeed delivers them.
             break;
           case 'result': {
-            const structuredError = structuredErrorOfResult(message, this.lastAssistantError);
+            // A result that ends the turn vsagent's own interrupt() just cut
+            // off, reported via the CLI's 'permission-stop' abort reason as
+            // subtype 'error_during_execution' rather than a plain abort --
+            // see the flag's own comment. Read as an ordinary interrupt: no
+            // error surfaced, and the flag consumed so it cannot also
+            // swallow some later, unrelated failure.
+            const suppressAsInterrupt =
+              this.interruptedWithPendingPermission && message.subtype === 'error_during_execution';
+            if (suppressAsInterrupt) this.interruptedWithPendingPermission = false;
+            const structuredError = suppressAsInterrupt
+              ? undefined
+              : structuredErrorOfResult(message, this.lastAssistantError);
             this.noteCost(message);
             // A turn cannot end with a foreground subagent still going, so
             // anything the tracker still calls running finished without a
@@ -461,6 +484,7 @@ export class ClaudeSdkRunner implements Runner {
   send(text: string, attachments?: readonly UserContentBlock[]): void {
     this.lastAssistantError = undefined;
     this.lastAssistantErrorText = undefined;
+    this.interruptedWithPendingPermission = false;
     this.setStatus('running');
     const prose = text.trim() === '' ? [] : [{ type: 'text' as const, text }];
     const content =
@@ -663,6 +687,15 @@ export class ClaudeSdkRunner implements Runner {
     // even though the turn asking for permission has already been
     // interrupted. Deny every pending request first, the same way stop()
     // does, so nothing is left outstanding by the time status is set.
+    //
+    // Denying with `interrupt: true` gives the CLI an abort reason of
+    // 'permission-stop', which the CLI (as of v2.1.283) reports not as a
+    // plain abort but as a turn-ending result of subtype
+    // 'error_during_execution'. That result is still in flight when this
+    // method returns and arrives later on the consume loop; recorded here so
+    // it can be read as the ordinary interrupt it is rather than a fresh
+    // failure (see the 'result' case in consume()).
+    if (this.pendingPermissions.size > 0) this.interruptedWithPendingPermission = true;
     for (const pending of [...this.pendingPermissions.values()]) {
       pending.resolve({ behavior: 'deny', message: 'the turn was interrupted', interrupt: true } as PermissionResult);
     }
