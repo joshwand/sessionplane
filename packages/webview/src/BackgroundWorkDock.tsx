@@ -79,10 +79,15 @@ function backgroundDescendants(node: TaskNode, all: readonly TaskNode[]): TaskNo
     const child = queue.shift();
     if (child === undefined || seen.has(taskKey(child.ref))) continue;
     seen.add(taskKey(child.ref));
-    if (child.summary.kind === 'subagent' && child.lifetime === 'background') result.push(child);
+    if ((child.summary.kind === 'subagent' || child.summary.kind === 'tool-run') && child.lifetime === 'background') result.push(child);
     queue.push(...(children.get(taskKey(child.ref)) ?? []));
   }
   return result;
+}
+
+/** Same kind convention the sidebar rows use, so a tool run reads the same way in both places. */
+function backgroundTaskKindLabel(kind: TaskNode['summary']['kind']): string {
+  return kind === 'tool-run' ? 'RUN' : 'AGENT';
 }
 
 function jobStatus(job: DetachedJob): string {
@@ -235,7 +240,7 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
           {topAgents.map((agent) => (
             <article className="background-work-row background-agent" key={taskKey(agent.ref)}>
               <div className="background-work-row-main">
-                <span className="background-work-kind">AGENT</span>
+                <span className="background-work-kind">{backgroundTaskKindLabel(agent.summary.kind)}</span>
                 <span className="background-work-label">{agent.summary.label}</span>
                 <span className="background-work-state">own state: {agent.summary.state}</span>
               </div>
@@ -252,7 +257,7 @@ export const BackgroundWorkDock = forwardRef<BackgroundWorkDockHandle, Backgroun
                 ) : <span className="background-work-note">Stop unavailable: provider cannot verify this task’s exact scope.</span>}
                 {actionFailure(actionResults[`task-stop:${taskKey(agent.ref)}`]) !== undefined && <p className="background-work-action-error">{actionFailure(actionResults[`task-stop:${taskKey(agent.ref)}`])}</p>}
               </div>
-              {backgroundDescendants(agent, state.tasks).length > 0 && <details className="background-work-nested"><summary>Nested background agents ({backgroundDescendants(agent, state.tasks).length})</summary>{backgroundDescendants(agent, state.tasks).map((child) => <div className="background-work-meta" key={taskKey(child.ref)}><span>AGENT {child.summary.label} · own state: {child.summary.state}</span><span title={breadcrumb(child, state.tasks)}>path: {breadcrumb(child, state.tasks)}</span><button data-background-work-row={`agent:${taskKey(child.ref)}`} type="button" onClick={() => onOpenTranscript(child.ref)} disabled={!child.control.canOpenTranscript}>Open transcript</button>{child.control.canStop && child.control.stopScope === 'task' && child.executionId !== undefined ? <button type="button" disabled={stale || selection.taskAvailability !== 'ready' || onStopTask === undefined || pendingActions.has(`task-stop:${taskKey(child.ref)}`)} onClick={() => beginAction(`task-stop:${taskKey(child.ref)}`, (requestId) => onStopTask?.(child, requestId))}>Stop task</button> : <span className="background-work-note">Stop unavailable: provider cannot verify this task’s exact scope.</span>}{actionFailure(actionResults[`task-stop:${taskKey(child.ref)}`]) !== undefined && <p className="background-work-action-error">{actionFailure(actionResults[`task-stop:${taskKey(child.ref)}`])}</p>}</div>)}</details>}
+              {backgroundDescendants(agent, state.tasks).length > 0 && <details className="background-work-nested"><summary>Nested background agents ({backgroundDescendants(agent, state.tasks).length})</summary>{backgroundDescendants(agent, state.tasks).map((child) => <div className="background-work-meta" key={taskKey(child.ref)}><span>{backgroundTaskKindLabel(child.summary.kind)} {child.summary.label} · own state: {child.summary.state}</span><span title={breadcrumb(child, state.tasks)}>path: {breadcrumb(child, state.tasks)}</span><button data-background-work-row={`agent:${taskKey(child.ref)}`} type="button" onClick={() => onOpenTranscript(child.ref)} disabled={!child.control.canOpenTranscript}>Open transcript</button>{child.control.canStop && child.control.stopScope === 'task' && child.executionId !== undefined ? <button type="button" disabled={stale || selection.taskAvailability !== 'ready' || onStopTask === undefined || pendingActions.has(`task-stop:${taskKey(child.ref)}`)} onClick={() => beginAction(`task-stop:${taskKey(child.ref)}`, (requestId) => onStopTask?.(child, requestId))}>Stop task</button> : <span className="background-work-note">Stop unavailable: provider cannot verify this task’s exact scope.</span>}{actionFailure(actionResults[`task-stop:${taskKey(child.ref)}`]) !== undefined && <p className="background-work-action-error">{actionFailure(actionResults[`task-stop:${taskKey(child.ref)}`])}</p>}</div>)}</details>}
             </article>
           ))}
           {jobs.map((job) => {

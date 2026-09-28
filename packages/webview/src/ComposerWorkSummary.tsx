@@ -59,19 +59,30 @@ function taskProgress(task: TaskSummary): string {
   return progress.join(' · ');
 }
 
+/**
+ * The compat feed is the only surface available while the recursive task
+ * tree is unready, so a background tool run has to appear here alongside a
+ * subagent or it is invisible everywhere — the bug this list exists to fix.
+ */
 function sessionAgents(tasks: readonly TaskSummary[] | undefined): TaskSummary[] {
   const taskIds = new Set<string>();
   return (tasks ?? []).filter((task) => {
-    if (task.kind !== 'subagent' || taskIds.has(task.taskId)) return false;
+    if (!(task.kind === 'subagent' || task.kind === 'tool-run') || taskIds.has(task.taskId)) return false;
     taskIds.add(task.taskId);
     return true;
   });
+}
+
+/** Same kind convention the sidebar rows use, so a tool run reads the same way in both places. */
+function sessionAgentKindLabel(kind: TaskSummary['kind']): string {
+  return kind === 'tool-run' ? 'RUN' : 'AGENT';
 }
 
 function SessionAgentRow({ task, onInspectSessionTask }: { task: TaskSummary; onInspectSessionTask: ((task: TaskSummary) => void) | undefined }): JSX.Element {
   const progress = taskProgress(task);
   return (
     <li className="composer-work-agent-detail">
+      <span className="background-work-kind">{sessionAgentKindLabel(task.kind)}</span>
       <span className="composer-work-agent-label">{task.label}</span>
       <span className="composer-work-agent-state">{taskStateLabel(task.state)}</span>
       {progress.length > 0 && <span className="composer-work-agent-progress">{progress}</span>}

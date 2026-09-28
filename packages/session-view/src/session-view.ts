@@ -335,17 +335,24 @@ export function formatTaskElapsed(elapsedMs: number): string {
  * from under the user mid-glance. The list is not live-only either: with no
  * runner reporting, the daemon derives rows from the subagent sidecars on
  * disk, and those arrive as 'closed' with `origin: 'transcript'`.
+ *
+ * A tool run is the one exception to "shows all of it": it has no sidecar
+ * and nothing else in the tree names it once it exits, so a settled one
+ * would sit in the list forever with no way to tell it apart from a task
+ * still worth looking at. It appears only while running and drops out of
+ * the row list the moment it settles; a subagent row is never affected by
+ * this rule.
  */
 export function sessionTaskRows(session: Session): TaskSummary[] {
   if (session.tasks === undefined) return [];
-  return [...session.tasks].sort(
-    (a, b) => (TASK_STATE_ORDER[a.state] ?? 0) - (TASK_STATE_ORDER[b.state] ?? 0),
-  );
+  return [...session.tasks]
+    .filter((task) => task.kind !== 'tool-run' || task.state === 'running')
+    .sort((a, b) => (TASK_STATE_ORDER[a.state] ?? 0) - (TASK_STATE_ORDER[b.state] ?? 0));
 }
 
 /** True when the session row should offer a chevron to expand its task rows. */
 export function hasTaskRows(session: Session): boolean {
-  return session.tasks !== undefined && session.tasks.length > 0;
+  return session.tasks !== undefined && sessionTaskRows(session).length > 0;
 }
 
 /**

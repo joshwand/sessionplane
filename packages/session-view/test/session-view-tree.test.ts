@@ -708,6 +708,29 @@ describe('task rows', () => {
     expect(sessionTaskRows(busy).map((t) => t.taskId)).toEqual(['t1']);
   });
 
+  it('drops a tool run once it settles, but keeps a settled subagent', () => {
+    const busy = session({
+      sessionId: 'a',
+      liveness: 'attached',
+      tasks: [
+        task({ taskId: 'run-live', kind: 'tool-run', state: 'running' }),
+        task({ taskId: 'run-done', kind: 'tool-run', state: 'ok' }),
+        task({ taskId: 'agent-done', kind: 'subagent', state: 'ok' }),
+      ],
+    });
+    expect(sessionTaskRows(busy).map((t) => t.taskId)).toEqual(['run-live', 'agent-done']);
+  });
+
+  it('offers no chevron once its only task is a settled tool run', () => {
+    const settledRunOnly = session({
+      sessionId: 'a',
+      liveness: 'attached',
+      tasks: [task({ taskId: 'run-done', kind: 'tool-run', state: 'ok' })],
+    });
+    expect(hasTaskRows(settledRunOnly)).toBe(false);
+    expect(sessionTaskRows(settledRunOnly)).toEqual([]);
+  });
+
   it('keeps settled tasks in the list, running ones first', () => {
     const busy = session({
       sessionId: 'a',
