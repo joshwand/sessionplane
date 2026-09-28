@@ -1,9 +1,11 @@
 ---
 id: TASK-104
 title: 'Restart Daemon ends with this window''s daemon build, never an older one'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-28 20:18'
+updated_date: '2026-09-28 20:19'
 labels:
   - lifecycle
 dependencies: []
@@ -31,3 +33,14 @@ Observed 2026-09-28: after installing a new build, vsagent.restartDaemon shut th
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-28 20:19
+---
+executor: claude
+session: c8ace180-6846-4cd7-a0b8-fdae01380553
+starting: investigating restartDaemon respawn-race fix in daemon-client.ts
+---
+<!-- COMMENTS:END -->
