@@ -3,7 +3,7 @@
 // It never reads CODEX_HOME or credentials: VSAGENT_FAKE_CODEX_ROOT is mandatory.
 // Write the exact active turn id plus a newline to <root>/complete/<threadId>.
 // The child that last resumed that thread owns the turn and emits turn/completed.
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import readline from 'node:readline';
@@ -17,16 +17,14 @@ if (!root) {
 mkdirSync(root, { recursive: true });
 const statePath = join(root, 'threads.json');
 const lockPath = join(root, '.threads.lock');
-const lockOwnerPath = join(lockPath, 'owner');
 const completionPath = join(root, 'complete');
 const sleepCell = new Int32Array(new SharedArrayBuffer(4));
-// mkdirSync(lockPath) + writeFileSync(lockOwnerPath) below are two syscalls, so a
-// reader can observe the lock directory before the owner file exists. Treat a missing
-// owner file as "still being created" for a few attempts (LOCK_OWNER_GRACE_ATTEMPTS);
-// only past that grace period is a missing owner file itself treated as abandoned.
+// The daemon stops app-server children with SIGTERM. Without a listener Node exits at
+// once, possibly inside a locked section, leaving .threads.lock behind for every sibling.
+// A listener runs on the event loop, after the synchronous locked section has released.
+process.on('SIGTERM', () => process.exit(0));
 const LOCK_ACQUIRE_ATTEMPTS = 100;
 const LOCK_ACQUIRE_INTERVAL_MS = 10;
-const LOCK_OWNER_GRACE_ATTEMPTS = 3;
 
 function load() {
   try {
@@ -38,56 +36,17 @@ function load() {
   }
 }
 let state = { threads: [], sequence: 0 };
-function pidAlive(pid) {
-  if (!Number.isInteger(pid)) return false;
-  try { process.kill(pid, 0); return true; }
-  catch (cause) { return cause?.code !== 'ESRCH'; }
-}
-// A holder that is SIGKILLed/SIGTERMed between mkdirSync(lockPath) and the matching
-// rmdirSync in its finally block (for example a daemon that tears a runner child down
-// right after reading its response) leaves .threads.lock behind forever. Detect that
-// by reading the owner pid recorded in the lock directory and breaking the lock once
-// that pid is no longer alive, rather than only ever timing out.
-function staleLockOwnerPid(attemptsSinceEexist) {
-  let raw;
-  try { raw = readFileSync(lockOwnerPath, 'utf8'); }
-  catch (cause) {
-    if (cause && cause.code === 'ENOENT') {
-      // No owner file yet: either the holder is mid-acquire (give it grace) or it died
-      // before ever writing one, which the grace-period cutoff below also catches.
-      return attemptsSinceEexist >= LOCK_OWNER_GRACE_ATTEMPTS ? -1 : undefined;
-    }
-    throw cause;
-  }
-  const pid = Number(raw);
-  return pidAlive(pid) ? undefined : pid;
-}
-function breakStaleLock() {
-  try { rmSync(lockPath, { recursive: true, force: true }); }
-  catch (cause) { if (!cause || cause.code !== 'ENOENT') throw cause; }
-}
 function acquireLock() {
-  let attemptsSinceEexist = 0;
   for (let attempt = 0; attempt < LOCK_ACQUIRE_ATTEMPTS; attempt++) {
-    try {
-      mkdirSync(lockPath);
-      writeFileSync(lockOwnerPath, String(process.pid));
-      return;
-    } catch (cause) {
+    try { mkdirSync(lockPath); return; }
+    catch (cause) {
       if (!cause || cause.code !== 'EEXIST') throw cause;
-      attemptsSinceEexist += 1;
-      const stalePid = staleLockOwnerPid(attemptsSinceEexist);
-      if (stalePid !== undefined) {
-        breakStaleLock();
-        attemptsSinceEexist = 0;
-        continue; // retry immediately; a stale lock should not cost a sleep.
-      }
       Atomics.wait(sleepCell, 0, 0, LOCK_ACQUIRE_INTERVAL_MS);
     }
   }
   throw new Error('timed out acquiring fake Codex fixture lock');
 }
-function releaseLock() { rmSync(lockPath, { recursive: true, force: true }); }
+function releaseLock() { rmdirSync(lockPath); }
 function save() {
   const temporary = `${statePath}.${process.pid}.${state.sequence}.tmp`;
   writeFileSync(temporary, JSON.stringify(state));
