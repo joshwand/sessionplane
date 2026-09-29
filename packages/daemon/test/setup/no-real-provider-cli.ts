@@ -68,9 +68,17 @@ function realProviderNamed(command: string): string | undefined {
   return undefined;
 }
 
-vi.mock('node:child_process', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:child_process')>();
-
+/**
+ * Shared by both mocks below -- '@anthropic-ai/claude-agent-sdk' imports the
+ * bare `"child_process"` specifier rather than `"node:child_process"`
+ * (confirmed by reading its bundled core.mjs), and vitest's module
+ * interceptor treats the two specifiers as distinct mock registrations, so a
+ * guard registered on only one of them lets the SDK's own spawn straight
+ * through. Both need the exact same wrapping.
+ */
+function guardedChildProcess(
+  actual: typeof import('node:child_process'),
+): typeof import('node:child_process') {
   function guard(command: string): void {
     const provider = realProviderNamed(command);
     if (provider === undefined) return;
@@ -114,7 +122,10 @@ vi.mock('node:child_process', async (importOriginal) => {
       return (actual.execFileSync as any)(...args);
     }) as typeof actual.execFileSync,
   };
-});
+}
+
+vi.mock('node:child_process', async (importOriginal) => guardedChildProcess(await importOriginal()));
+vi.mock('child_process', async (importOriginal) => guardedChildProcess(await importOriginal()));
 
 // Deliberately reimplemented here rather than imported from
 // runners/claude-sdk.js / runners/codex-executable.js: importing either of
