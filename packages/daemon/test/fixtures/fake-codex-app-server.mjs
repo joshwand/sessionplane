@@ -19,6 +19,12 @@ const statePath = join(root, 'threads.json');
 const lockPath = join(root, '.threads.lock');
 const completionPath = join(root, 'complete');
 const sleepCell = new Int32Array(new SharedArrayBuffer(4));
+// The daemon stops app-server children with SIGTERM. Without a listener Node exits at
+// once, possibly inside a locked section, leaving .threads.lock behind for every sibling.
+// A listener runs on the event loop, after the synchronous locked section has released.
+process.on('SIGTERM', () => process.exit(0));
+const LOCK_ACQUIRE_ATTEMPTS = 100;
+const LOCK_ACQUIRE_INTERVAL_MS = 10;
 
 function load() {
   try {
@@ -31,11 +37,11 @@ function load() {
 }
 let state = { threads: [], sequence: 0 };
 function acquireLock() {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < LOCK_ACQUIRE_ATTEMPTS; attempt++) {
     try { mkdirSync(lockPath); return; }
     catch (cause) {
       if (!cause || cause.code !== 'EEXIST') throw cause;
-      Atomics.wait(sleepCell, 0, 0, 10);
+      Atomics.wait(sleepCell, 0, 0, LOCK_ACQUIRE_INTERVAL_MS);
     }
   }
   throw new Error('timed out acquiring fake Codex fixture lock');
@@ -47,7 +53,21 @@ function save() {
   renameSync(temporary, statePath);
 }
 function now() { return Math.floor(Date.now() / 1000); }
-function send(message) { process.stdout.write(`${JSON.stringify(message)}\n`); }
+// Populated with pending outgoing messages while the fixture lock is held so stdout
+// writes (which can block on a slow reader) happen after releaseLock(), shrinking the
+// window during which other fixture children contend for the lock. undefined outside
+// of a locked section, when send() writes straight through.
+let outgoing;
+function send(message) {
+  if (outgoing !== undefined) outgoing.push(message);
+  else process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+function flushOutgoing() {
+  if (outgoing === undefined) return;
+  const messages = outgoing;
+  outgoing = undefined;
+  for (const message of messages) process.stdout.write(`${JSON.stringify(message)}\n`);
+}
 function response(id, result) { send({ id, result }); }
 function error(id, code, message) { send({ id, error: { code, message } }); }
 function notification(method, params) { send({ method, params }); }
@@ -161,6 +181,7 @@ function handle(message) {
   if (!message || typeof message !== 'object' || typeof message.method !== 'string') return;
   if (!Object.hasOwn(message, 'id')) return; // initialized is a client notification.
   let locked = false;
+  outgoing = [];
   try {
     acquireLock(); locked = true;
     state = load(); // Separate runner, feed, and catalog children share this fixture root.
@@ -171,6 +192,7 @@ function handle(message) {
     if (locked) {
       try { releaseLock(); } catch { /* a competing fixture owner must not hang */ }
     }
+    flushOutgoing();
   }
 }
 
@@ -183,6 +205,7 @@ function processCompletionSignals() {
   for (const threadId of signals) {
     const signal = join(completionPath, threadId);
     let locked = false;
+    outgoing = [];
     try {
       acquireLock(); locked = true; state = load();
       const thread = findThread(threadId);
@@ -200,6 +223,7 @@ function processCompletionSignals() {
       if (locked) {
         try { releaseLock(); } catch { /* see handle() */ }
       }
+      flushOutgoing();
     }
   }
 }
