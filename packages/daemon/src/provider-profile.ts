@@ -27,12 +27,18 @@
 
 import {
   baseUrlFor,
+  DEFAULT_NO_AUTH_CREDENTIAL_ENV_VAR,
+  NO_AUTH_CREDENTIAL_PLACEHOLDER,
   type AgentProvider,
   type ProviderProfile,
 } from '@vsagent/protocol';
 
-/** Where a profile's credential came from, for display and for diagnosis. */
-export type CredentialSource = 'secret' | 'environment' | 'missing';
+/**
+ * Where a profile's credential came from, for display and for diagnosis.
+ * `none` is distinct from `missing`: it means the profile's endpoint needs
+ * no credential at all, so nothing is absent.
+ */
+export type CredentialSource = 'secret' | 'environment' | 'missing' | 'none';
 
 /** Codex's wire format. Chat Completions support was removed, so this is it. */
 const CODEX_WIRE_API = 'responses';
@@ -94,6 +100,7 @@ export function resolveCredential(
   secret: string | undefined,
   ambient: NodeJS.ProcessEnv = process.env,
 ): { value: string | undefined; source: CredentialSource } {
+  if (profile.noAuth) return { value: NO_AUTH_CREDENTIAL_PLACEHOLDER, source: 'none' };
   if (secret !== undefined && secret !== '') return { value: secret, source: 'secret' };
   const fromEnv = ambient[profile.credentialEnvVar];
   if (fromEnv !== undefined && fromEnv !== '') return { value: fromEnv, source: 'environment' };
@@ -132,17 +139,26 @@ export function resolveProfile(input: ResolveProfileInput): ResolvedProfile {
       // the working auth the shell already had and leave the session with none.
       if (credentialVar === 'ANTHROPIC_AUTH_TOKEN') env['ANTHROPIC_API_KEY'] = '';
     }
+    // A noAuth profile always has credential.value set (the placeholder), so
+    // the branch above already clears ANTHROPIC_API_KEY for the default
+    // credentialVar; this only covers a noAuth profile that overrides
+    // anthropicCredentialVar to ANTHROPIC_API_KEY itself, where there is no
+    // separate variable to clear it from.
+    if (profile.noAuth && env['ANTHROPIC_API_KEY'] === undefined) env['ANTHROPIC_API_KEY'] = '';
     // Verified mechanism for delegated work: the CLI reads this variable for
     // every subagent, built-in agent types included, which Options.agents
     // (per-defined-agent only) cannot cover.
     if (subagentModel !== undefined) env['CLAUDE_CODE_SUBAGENT_MODEL'] = subagentModel;
   } else {
-    if (credential.value !== undefined) env[profile.credentialEnvVar] = credential.value;
+    // A noAuth profile may leave credentialEnvVar empty (see validateProfile);
+    // Codex's env_key config still needs some variable name to point at.
+    const credentialEnvVar = profile.credentialEnvVar || DEFAULT_NO_AUTH_CREDENTIAL_ENV_VAR;
+    if (credential.value !== undefined) env[credentialEnvVar] = credential.value;
     const table = `model_providers.${profile.id}`;
     configOverrides.push(
       `${table}.name=${profile.displayName}`,
       `${table}.base_url=${baseUrl}`,
-      `${table}.env_key=${profile.credentialEnvVar}`,
+      `${table}.env_key=${credentialEnvVar}`,
       `${table}.wire_api=${CODEX_WIRE_API}`,
       `model_provider=${profile.id}`,
     );

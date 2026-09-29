@@ -1,5 +1,6 @@
 import {
   ANTHROPIC_PRESET,
+  NO_AUTH_CREDENTIAL_PLACEHOLDER,
   OPENROUTER_PRESET,
   ZAI_PRESET,
   type ProviderProfile,
@@ -59,6 +60,39 @@ describe('credential resolution', () => {
       value: undefined,
       source: 'missing',
     });
+  });
+
+  it('sends the fixed placeholder for a noAuth profile, ignoring any stored secret', () => {
+    const profile: ProviderProfile = { ...OPENROUTER_PRESET, noAuth: true, credentialEnvVar: '' };
+    expect(resolveCredential(profile, SECRET, { OPENROUTER_API_KEY: AMBIENT_KEY })).toEqual({
+      value: NO_AUTH_CREDENTIAL_PLACEHOLDER,
+      source: 'none',
+    });
+  });
+});
+
+describe('resolveProfile for a noAuth profile', () => {
+  const localProxy: ProviderProfile = {
+    ...ZAI_PRESET,
+    id: 'local-proxy',
+    displayName: 'Local Proxy',
+    baseUrl: 'http://localhost:4000',
+    noAuth: true,
+    credentialEnvVar: '',
+  };
+
+  it('launches Claude with the placeholder bearer token and clears ANTHROPIC_API_KEY', () => {
+    const resolved = resolveProfile({ harness: 'claude', profile: localProxy, ambient: {} });
+    expect(resolved.env['ANTHROPIC_BASE_URL']).toBe('http://localhost:4000');
+    expect(resolved.env['ANTHROPIC_AUTH_TOKEN']).toBe(NO_AUTH_CREDENTIAL_PLACEHOLDER);
+    expect(resolved.env['ANTHROPIC_API_KEY']).toBe('');
+    expect(resolved.credentialSource).toBe('none');
+  });
+
+  it('launches Codex with the placeholder in a default env_key when credentialEnvVar is empty', () => {
+    const resolved = resolveProfile({ harness: 'codex', profile: localProxy, ambient: {} });
+    expect(resolved.env['VSAGENT_NO_AUTH_TOKEN']).toBe(NO_AUTH_CREDENTIAL_PLACEHOLDER);
+    expect(resolved.configOverrides).toContain('model_providers.local-proxy.env_key=VSAGENT_NO_AUTH_TOKEN');
   });
 });
 

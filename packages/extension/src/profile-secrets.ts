@@ -7,7 +7,7 @@ export interface ProfileSecretStore {
   delete(key: string): PromiseLike<void>;
 }
 
-export type ProfileCredentialSource = "secret" | "environment" | "missing";
+export type ProfileCredentialSource = "secret" | "environment" | "missing" | "none";
 
 export interface ResolvedProfileCredential {
   /**
@@ -34,6 +34,10 @@ export async function resolveProfileCredential(
   profile: ProviderProfile,
   ambient: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<ResolvedProfileCredential> {
+  // A noAuth profile needs no credential at all; the daemon sends a fixed
+  // placeholder, so there is nothing to look up in SecretStorage or the
+  // environment, and nothing here is ever a secret.
+  if (profile.noAuth) return { source: "none" };
   const stored = await secrets.get(profile.id);
   if (stored !== undefined && stored !== "")
     return { secret: stored, source: "secret" };
@@ -60,6 +64,9 @@ export async function profileCredentialStatus(
       source,
       description: `Environment variable ${profile.credentialEnvVar}`,
     };
+  }
+  if (source === "none") {
+    return { source, description: "No authentication required" };
   }
   return {
     source,

@@ -397,7 +397,7 @@
           "type": "object",
           "default": {},
           "scope": "window",
-          "markdownDescription": "Provider profiles keyed by id. Use [vsagent Settings](command:vsagent.openSettings) for provider setup and secure API keys. Shipped profiles may override `catalog`, `primaryModel`, or `subagentModel`; custom profiles also provide `displayName`, `baseUrl`, `harnesses`, and `credentialEnvVar`. API keys never belong here and remain in VS Code SecretStorage.",
+          "markdownDescription": "Provider profiles keyed by id. Use [vsagent Settings](command:vsagent.openSettings) for provider setup and secure API keys. Shipped profiles may override `catalog`, `primaryModel`, or `subagentModel`; custom profiles also provide `displayName`, `baseUrl`, `harnesses`, and `credentialEnvVar`. Set `noAuth` to `true` instead of `credentialEnvVar` for an endpoint that needs no credential, such as a local proxy with no key. API keys never belong here and remain in VS Code SecretStorage.",
           "additionalProperties": {
             "type": "object",
             "properties": {
@@ -422,6 +422,11 @@
               },
               "credentialEnvVar": {
                 "type": "string"
+              },
+              "noAuth": {
+                "type": "boolean",
+                "default": false,
+                "markdownDescription": "This profile's endpoint needs no credential. Allows `credentialEnvVar` to be omitted; a fixed placeholder is sent instead of a real key."
               },
               "anthropicCredentialVar": {
                 "enum": [

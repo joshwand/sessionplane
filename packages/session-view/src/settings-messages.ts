@@ -10,7 +10,7 @@ export type SettingsScope =
   | { kind: 'folder'; uri: string };
 
 export interface SettingsCredentialStatus {
-  source: 'secret' | 'environment' | 'missing';
+  source: 'secret' | 'environment' | 'missing' | 'none';
   description: string;
 }
 
@@ -36,6 +36,7 @@ export interface SettingsProfile {
     baseUrl?: string;
     harnesses?: AgentProvider[];
     credentialEnvVar?: string;
+    noAuth?: boolean;
     primaryModel?: string;
     subagentModel?: string;
     catalog?: ModelCatalogEntry[];
@@ -59,6 +60,8 @@ export interface SettingsProfileFields {
   baseUrl?: string;
   harnesses?: AgentProvider[];
   credentialEnvVar?: string;
+  /** No credential is needed for this profile's endpoint. See `ProviderProfile.noAuth`. */
+  noAuth?: boolean;
   primaryModel?: string;
   subagentModel?: string;
   catalog?: ModelCatalogEntry[];

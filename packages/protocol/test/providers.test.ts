@@ -217,6 +217,10 @@ describe('validateProfile', () => {
     expect(problems.join('\n')).toContain('names no harness');
   });
 
+  it('accepts an empty credential name when the profile needs no authentication', () => {
+    expect(validateProfile({ ...alpha, noAuth: true, credentialEnvVar: '' })).toEqual([]);
+  });
+
   it('rejects a catalog that repeats an id or a canonical name', () => {
     const problems = validateProfile({
       ...alpha,

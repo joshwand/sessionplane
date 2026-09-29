@@ -86,6 +86,17 @@ describe("provider profile secrets", () => {
     });
   });
 
+  it("reports 'none' rather than 'missing' for a noAuth profile, ignoring any stored secret", async () => {
+    const { store } = fakeSecrets({ "local-proxy": "should-be-ignored" });
+    const noAuthProfile = { ...OPENROUTER_PRESET, id: "local-proxy", noAuth: true, credentialEnvVar: "" };
+
+    await expect(resolveProfileCredential(store, noAuthProfile, {})).resolves.toEqual({ source: "none" });
+    await expect(profileCredentialStatus(store, noAuthProfile, {})).resolves.toEqual({
+      source: "none",
+      description: "No authentication required",
+    });
+  });
+
   it("stores a trimmed value under the profile id and can clear it", async () => {
     const { store, values } = fakeSecrets();
 

@@ -47,8 +47,10 @@ export async function credentialStatusForProfile(
   // A stored profile key is intentional and remains the highest client-side
   // credential source. Only when it is absent can a scoped environment layer
   // satisfy the profile's credential variable before the ambient daemon env.
+  // A no-auth profile never uses a credential, so no environment layer can
+  // change its status, even when a leftover credentialEnvVar resolves there.
   const storedOrAmbient = await profileCredentialStatus(deps.secrets, profile, deps.ambient);
-  if (storedOrAmbient.source === "secret") return storedOrAmbient;
+  if (storedOrAmbient.source === "secret" || storedOrAmbient.source === "none") return storedOrAmbient;
   const sessionEnvironment = await resolveSessionEnvironment(deps.config, deps.secrets);
   const environment = await resolveProfileEnvironment(
     profile,
