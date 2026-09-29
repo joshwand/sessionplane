@@ -47,10 +47,18 @@ or docs.
 Status derivation details that matter below:
 
 - The Claude runner's `status` getter elevates idle to running while the task
-  tracker has running tasks (`claude-sdk.ts:234-242`). It never elevates out of
-  error or exited. The elevation applies only to reads of the getter; status events
-  emitted through `onStatus` carry the raw value set by `setStatus`
-  (`claude-sdk.ts:244-257`).
+  tracker has running tasks. It never elevates out of error or exited. Internal
+  `onStatus` events carry the raw turn value for foreground control logic;
+  session status publication re-reads the attached runner's current getter after
+  asynchronous session lookup. Pushes and snapshots therefore use the same
+  aggregate activity rather than publishing a stale turn-only idle value.
+- Parent-turn completion provisionally settles only tasks explicitly registered
+  as foreground (`is_backgrounded: false`). Background and unclassified tasks
+  remain running until a terminal task event or runner teardown. A later
+  background registration can correct a provisional foreground settlement, but
+  cannot revive a task after an authoritative terminal notification or update.
+  Registration updates received before their task start are bounded separately
+  from facts belonging to tracked tasks.
 - `setStatus` forces needs-input while any permission is pending, and emits nothing
   when the new value equals the current raw value (`claude-sdk.ts:248-254`).
 - With no runner attached, sidecar-promotable statuses (idle, done, unknown) are
@@ -95,9 +103,12 @@ Status derivation details that matter below:
 - `Query.backgroundTasks(toolUseId?)` moves one or all foreground tasks to the
   background (the Ctrl+B equivalent); throws when background tasks are disabled
   (`sdk.d.ts:3211-3225, 3855-3860`). Not used by vsagent.
-- `task_started`, `task_notification` and `background_tasks_changed` arrive as system
-  messages (`sdk.d.ts:3695-3699, 5918-5946`). vsagent feeds them to the task tracker,
-  not to `setStatus`.
+- `task_started`, `task_progress`, `task_updated` and `task_notification` arrive as
+  system messages and feed the task tracker rather than `setStatus`.
+  `background_tasks_changed` provides an independent replacement snapshot of live
+  background membership, including an ambient-task flag; vsagent does not yet
+  consume this signal. Task activity therefore still depends on task edge events,
+  and missed bookends remain a reconciliation limitation.
 - Notification-started turns: the SDK docs do not say whether a background
   completion starts a model turn. The TASK-93 session transcript
   (`f5a5e4f3-...jsonl`) shows it does in practice: 18 `queue-operation` enqueues
@@ -252,7 +263,7 @@ interleave as additional turns.
 
 Decision: B (split turn state from background activity), with C as the first increment for TASK-93.
 
-Status: increment C is implemented as `Runner.turnActive`, read by `sessions.interruptAndSend` (TASK-93). The status split itself remains open (TASK-96.1).
+Status: increment C is implemented as `Runner.turnActive`, read by `sessions.interruptAndSend` (TASK-93). Background-task preservation across turn completion and aggregate status publication are implemented. The public protocol/UI status split itself remains open (TASK-96.1).
 
 ### 6.3 What does interrupt and send do when a notification-started turn begins?
 

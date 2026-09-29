@@ -71,7 +71,12 @@ serves paginated snapshots, and publishes revisioned updates. A session's publis
 `tasks` come from the runner only while that runner is attached (`this.runners`);
 otherwise the daemon uses `ColdTaskCache`, which infers running/closed from sidecar
 mtimes (45 s window) and is re-checked by the periodic waiting-session tick so
-quiet subagents are pushed as closed. Canonical transcript
+quiet subagents are pushed as closed. Claude's live tracker preserves background
+and unclassified tasks across parent-turn completion; only explicitly foreground
+tasks are provisionally settled there. Session status pushes re-read the attached
+runner's current aggregate activity after asynchronous lookup, while foreground
+controls retain raw turn events. See [agent lifecycle](../knowledgeBase/designs/agent-lifecycle.md).
+Canonical transcript
 resolution revalidates the target; permission responses retain their exact owning
 session/request identity. Current recursive adapters advertise no verified Stop
 authority; `tasks.stop` refuses rather than interrupting an inferred parent.
