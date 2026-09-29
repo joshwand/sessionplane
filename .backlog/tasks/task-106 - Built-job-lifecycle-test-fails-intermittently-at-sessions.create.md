@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-29 03:56'
-updated_date: '2026-09-29 21:32'
+updated_date: '2026-09-29 21:59'
 labels:
   - test
   - daemon
@@ -24,8 +24,8 @@ Release v0.4.0 (run 36518385062, attempt 1) failed in packages/daemon/test/built
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The actual sessions.create error in the failing case is identified and recorded
-- [ ] #2 Root cause fixed in the daemon or the fixture (not a retry or longer timeout that masks it)
+- [x] #1 The actual sessions.create error in the failing case is identified and recorded
+- [x] #2 Root cause fixed in the daemon or the fixture (not a retry or longer timeout that masks it)
 - [x] #3 Test helpers surface the RPC error message when a call returns an error instead of a result
 - [ ] #4 Test file passes repeatedly under CPU contention (e.g. 20 runs alongside the full daemon suite)
 <!-- AC:END -->
@@ -48,6 +48,8 @@ Release v0.4.0 (run 36518385062, attempt 1) failed in packages/daemon/test/built
 [56b5051a-4d3f-495e-b3eb-de5891ba86e0] Orchestrator: reviewed and merged the expectResult() helper (AC3) into main; file passes 5/5 locally. AC1/AC2 open: CI signature not reproduced in ~67 contended runs. Next CI occurrence will print the sessions.create error message. Separate flake family seen under heavy contention (jobs.spawn 4s fixture timeout, daemon startup poll) not addressed here. No architecture/design update needed (test-only change).
 
 [58e6712c-91c9-4006-b418-4353e97cb03d] Release v0.4.1 run 36627658998 failed on both attempts in built-job-lifecycle.test.ts; expectResult() surfaced the error: 'sessions.create returned an error: runner start failed: Error: Codex RPC -32603: Error: timed out acquiring fake Codex fixture lock'. Attempt 1: 1 test ('delivers empty, already-sampled, and stopped...'); attempt 2: that test plus 'keeps a supervisor-owned ticking job alive across a built daemon restart'. Source: packages/daemon/test/fixtures/fake-codex-app-server.mjs acquireLock() (mkdir lock, 100 x 10ms = ~1s budget, no stale-owner detection). Hypotheses: (a) handle() writes the JSON-RPC response while still holding the lock, so a daemon that kills a short-lived child right after reading its response can leave .threads.lock behind permanently; (b) plain contention beyond the 1s budget on CI. AC1 met by this observation.
+
+[58e6712c-91c9-4006-b418-4353e97cb03d] Orchestrator review: rejected the pid-based stale-lock breaking from a495a4c (two waiters can both judge the lock stale and one deletes the other's live lock; the 30ms missing-owner grace can break a live lock under CI load). Replaced in 5fb1ba8 with a SIGTERM listener in the fixture: the daemon stops children only with SIGTERM (codex-app-server.ts:157), and a listener runs on the event loop after the synchronous locked section releases. Reply queue (flush after release) kept. Evidence: direct stress of request-then-SIGTERM, old fixture leaked .threads.lock in 96/100 runs, new fixture 0/100. built-job-lifecycle + fake-codex-app-server tests 6/6 runs passed (7/7 tests each). Merged to main as e4ae388; full pnpm -r test green (daemon 1102 passed, 5 skipped). AC4 (20 contended runs) not re-run; the separate restart-test flake under heavy load reported by the worker remains open. No architecture/design update: test fixture only.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
