@@ -49,6 +49,26 @@ describe('SettingsService', () => {
     expect((values.providerProfiles as Record<string, { unknownFutureField: unknown }>).custom!.unknownFutureField).toEqual({ keep: true });
   });
 
+  it('saves a noAuth profile with an empty credentialEnvVar and reports credential source none', async () => {
+    const { service } = fake();
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') return;
+    const result = await service.handle({ type: 'saveProfile', requestId: 'save', scope: user, profileId: 'custom', fields: { displayName: 'Local Proxy', baseUrl: 'http://localhost:4000', harnesses: ['codex'], credentialEnvVar: '', noAuth: true, catalog: [{ id: 'model', canonical: 'model' }], primaryModel: 'model', subagentModel: 'model' }, baseline: loaded.baseline });
+    expect(result).toMatchObject({ ok: true });
+    const reloaded = await service.load(user);
+    if (reloaded.type !== 'settingsSnapshot') throw new Error('expected a snapshot');
+    const custom = reloaded.snapshot.profiles.find(profile => profile.id === 'custom');
+    expect(custom).toMatchObject({ fields: { noAuth: true }, credential: { source: 'none', description: 'No authentication required' } });
+  });
+
+  it('rejects a saved profile with neither credentialEnvVar nor noAuth', async () => {
+    const { service } = fake();
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') return;
+    const result = await service.handle({ type: 'saveProfile', requestId: 'save', scope: user, profileId: 'custom', fields: { displayName: 'Local Proxy', baseUrl: 'http://localhost:4000', harnesses: ['codex'], credentialEnvVar: '', catalog: [{ id: 'model', canonical: 'model' }], primaryModel: 'model', subagentModel: 'model' }, baseline: loaded.baseline });
+    expect(result).toMatchObject({ ok: false, code: 'validation' });
+  });
+
   it('detects an externally replaced provider credential without exposing it', async () => {
     const { service, secretValues } = fake();
     secretValues.set('custom', 'before');

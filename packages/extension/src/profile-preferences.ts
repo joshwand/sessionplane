@@ -105,6 +105,13 @@ function harnessUrls(
   return result;
 }
 
+/** A `noAuth` value: absent is valid (no override); anything but a boolean is not. */
+function optionalBoolean(value: unknown): { ok: true; value: boolean | undefined } | { ok: false } {
+  if (value === undefined) return { ok: true, value: undefined };
+  if (typeof value === "boolean") return { ok: true, value };
+  return { ok: false };
+}
+
 function modelDiscoveryConfig(value: unknown): ModelDiscoveryConfig | undefined {
   if (!isRecord(value)) return undefined;
   if (value.kind !== "openai-compatible") return undefined;
@@ -141,6 +148,8 @@ function applyPresetOverride(
   }
   const environment = parsePlainEnvironmentMap(value.env, "profile env");
   if (!environment.ok) return undefined;
+  const noAuth = optionalBoolean(value.noAuth);
+  if (!noAuth.ok) return undefined;
   const discovery =
     value.modelDiscovery === undefined
       ? undefined
@@ -158,6 +167,7 @@ function applyPresetOverride(
     ...(nonemptyString(value.credentialEnvVar) !== undefined
       ? { credentialEnvVar: nonemptyString(value.credentialEnvVar)! }
       : {}),
+    ...(noAuth.value !== undefined ? { noAuth: noAuth.value } : {}),
     ...(credentialVar !== undefined
       ? { anthropicCredentialVar: credentialVar }
       : {}),
@@ -188,15 +198,18 @@ function customProfile(
   const primaryModel = nonemptyString(value.primaryModel);
   const subagentModel = nonemptyString(value.subagentModel);
   const environment = parsePlainEnvironmentMap(value.env, "profile env");
+  const noAuth = optionalBoolean(value.noAuth);
   if (
     displayName === undefined ||
     baseUrl === undefined ||
     hs === undefined ||
-    credentialEnvVar === undefined ||
     catalog === undefined ||
     primaryModel === undefined ||
     subagentModel === undefined ||
-    !environment.ok
+    !environment.ok ||
+    !noAuth.ok ||
+    // credentialEnvVar may only be omitted when the profile needs no auth.
+    (credentialEnvVar === undefined && noAuth.value !== true)
   ) {
     return undefined;
   }
@@ -224,10 +237,11 @@ function customProfile(
     displayName,
     baseUrl,
     harnesses: hs,
-    credentialEnvVar,
+    credentialEnvVar: credentialEnvVar ?? "",
     catalog,
     primaryModel,
     subagentModel,
+    ...(noAuth.value !== undefined ? { noAuth: noAuth.value } : {}),
     ...(Object.keys(environment.values).length > 0 ? { env: environment.values } : {}),
     ...(urls !== undefined ? { harnessBaseUrl: urls } : {}),
     ...(anthropicCredentialVar !== undefined ? { anthropicCredentialVar } : {}),

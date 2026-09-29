@@ -182,4 +182,31 @@ describe("buildComposerProfileOptions", () => {
     const openrouterOption = result.profiles.find((p) => p.id === "openrouter");
     expect(openrouterOption?.unavailableReason).toBeUndefined();
   });
+
+  it("leaves unavailableReason unset for a noAuth profile with no stored or ambient credential", async () => {
+    const result = await buildComposerProfileOptions(
+      { provider: "codex" },
+      {
+        config: config({
+          providerProfiles: {
+            "local-proxy": {
+              displayName: "Local Proxy",
+              baseUrl: "http://localhost:4000",
+              harnesses: ["codex"],
+              noAuth: true,
+              catalog: [{ id: "vendor/model", canonical: "model" }],
+              primaryModel: "vendor/model",
+              subagentModel: "vendor/model",
+            },
+          },
+        }),
+        secrets: secretsWith({}),
+        ambient: {},
+      },
+    );
+
+    const localProxyOption = result.profiles.find((p) => p.id === "local-proxy");
+    expect(localProxyOption).toBeDefined();
+    expect(localProxyOption?.unavailableReason).toBeUndefined();
+  });
 });

@@ -111,6 +111,59 @@ describe("resolveProfilePreferences", () => {
     expect(profileEnvironmentSecretReferences(config(values), "gateway")).toEqual({ GATEWAY_TOKEN: "gateway-token" });
   });
 
+  it("accepts a custom noAuth profile with no credentialEnvVar", () => {
+    const result = resolve(
+      {
+        "codex.primaryProfile": "local-proxy",
+        providerProfiles: {
+          "local-proxy": {
+            displayName: "Local Proxy",
+            baseUrl: "http://localhost:4000",
+            harnesses: ["codex"],
+            noAuth: true,
+            catalog: [{ id: "vendor/model", canonical: "model" }],
+            primaryModel: "vendor/model",
+            subagentModel: "vendor/model",
+          },
+        },
+      },
+      "codex",
+    );
+    expect(result.primaryProfile?.noAuth).toBe(true);
+    expect(result.primaryProfile?.credentialEnvVar).toBe("");
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("rejects a custom profile with neither credentialEnvVar nor noAuth", () => {
+    const result = resolve({
+      providerProfiles: {
+        "local-proxy": {
+          displayName: "Local Proxy",
+          baseUrl: "http://localhost:4000",
+          harnesses: ["codex"],
+          catalog: [{ id: "vendor/model", canonical: "model" }],
+          primaryModel: "vendor/model",
+          subagentModel: "vendor/model",
+        },
+      },
+      "codex.primaryProfile": "local-proxy",
+    });
+    expect(result.primaryProfile).toBeUndefined();
+    expect(result.warnings.length).toBeGreaterThan(0);
+  });
+
+  it("allows noAuth to opt a shipped preset override into no credential", () => {
+    // An empty credentialEnvVar override does not clear the preset's own
+    // value (nonemptyString treats "" as "not overriding"), but validation no
+    // longer requires it once noAuth is set.
+    const result = resolve({
+      "claude.primaryProfile": "openrouter",
+      providerProfiles: { openrouter: { noAuth: true } },
+    });
+    expect(result.primaryProfile?.noAuth).toBe(true);
+    expect(result.warnings).toEqual([]);
+  });
+
   it("rejects invalid designations and falls back to the shipped preset", () => {
     const result = resolve({
       "claude.primaryProfile": "openrouter",
