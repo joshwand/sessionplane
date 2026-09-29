@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-29 03:56'
-updated_date: '2026-09-29 04:32'
+updated_date: '2026-09-29 04:33'
 labels:
   - test
   - daemon
@@ -26,7 +26,7 @@ Release v0.4.0 (run 36518385062, attempt 1) failed in packages/daemon/test/built
 <!-- AC:BEGIN -->
 - [ ] #1 The actual sessions.create error in the failing case is identified and recorded
 - [ ] #2 Root cause fixed in the daemon or the fixture (not a retry or longer timeout that masks it)
-- [ ] #3 Test helpers surface the RPC error message when a call returns an error instead of a result
+- [x] #3 Test helpers surface the RPC error message when a call returns an error instead of a result
 - [ ] #4 Test file passes repeatedly under CPU contention (e.g. 20 runs alongside the full daemon suite)
 <!-- AC:END -->
 
@@ -44,6 +44,8 @@ Release v0.4.0 (run 36518385062, attempt 1) failed in packages/daemon/test/built
 [56b5051a-4d3f-495e-b3eb-de5891ba86e0] Repro attempts under CPU contention (12x 'yes > /dev/null' plus, in later batches, 1-2 concurrent full 'pnpm --filter @vsagent/daemon test' runs alongside a loop of the single file): batch A 20/20 passed; batch B 20/20 passed; batch C 25 runs, 1 failure (run 21); batch D (heavier, 2 concurrent full suites) 2/2 runs failed immediately (interrupted mid-batch on budget, see below). Total roughly 67 contended single-file runs, 3 failures, 0 of them reproducing the CI signature.
 
 [56b5051a-4d3f-495e-b3eb-de5891ba86e0] None of the failures reproduced the CI signature (an immediate error response to sessions.create, decoded as TypeError on .result.session). Instead, under contention the failures were: 'jobs.spawn timeout' (the fixture's own 4s client-side RPC timeout in call()), 'built daemon did not start' (daemon.json never appeared), 'AggregateError: fixture cleanup failed', and one 'actual value must be number or bigint, received undefined' (a downstream consequence of an earlier jobs.spawn timeout leaving job.process undefined). These are generic slow-daemon/slow-fixture-startup timeouts, not a JSON-RPC error path — expectResult() never fired in any of the ~67 runs (grepped all run logs for 'sessions.create'/'expectResult', no matches), so the actual sessions.create error message from the v0.4.0 CI run is still not directly observed. Stopped at coordinator's request, well past the 40-call budget, without attempting a fix. No root-cause change made to daemon or fixture source; only the test-file error-surfacing helper (already committed) is in. Documentation: systemArchitecture.md not reviewed for update since no behavioral/architectural change landed, only a test diagnostic helper; a design update is not applicable for the same reason. Next agent should either raise the fixture's call() timeout or add heavier/longer contention (more parallel full-suite runs, longer duration) to try to catch the exact sessions.create error, and should treat 'jobs.spawn timeout'/'built daemon did not start' as a related but distinct flake worth its own investigation if it recurs in CI.
+
+[56b5051a-4d3f-495e-b3eb-de5891ba86e0] Orchestrator: reviewed and merged the expectResult() helper (AC3) into main; file passes 5/5 locally. AC1/AC2 open: CI signature not reproduced in ~67 contended runs. Next CI occurrence will print the sessions.create error message. Separate flake family seen under heavy contention (jobs.spawn 4s fixture timeout, daemon startup poll) not addressed here. No architecture/design update needed (test-only change).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
