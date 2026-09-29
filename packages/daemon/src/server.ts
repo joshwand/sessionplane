@@ -5181,7 +5181,13 @@ export class DaemonServer {
     // comment for the freshness trade-off.
     const base = await this.knownSession(sessionId);
     if (base === undefined) return;
-    this.publish(this.decorate(base, status));
+    // onStatus carries the raw turn transition. The asynchronous lookup gives
+    // task events and a following turn time to run, so an attached runner's
+    // current status is authoritative here as it is for snapshots. A terminal
+    // runner has already detached, and therefore still uses the callback value.
+    const runner = this.runners.get(sessionId);
+    const currentStatus = runner === undefined ? status : mapRunnerStatus(runner.status);
+    this.publish(this.decorate(base, currentStatus));
   }
 
   /** Expose runner-attachment so listSessions can mark attached sessions. */

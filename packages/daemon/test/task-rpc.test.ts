@@ -275,11 +275,12 @@ async function connect() {
 /** Wait for a session.updated whose session satisfies the predicate. */
 async function waitForSession(
   client: { notifications: { method: string; params: Record<string, unknown> }[] },
-  predicate: (session: { tasks?: TaskSummary[] }) => boolean,
-): Promise<{ tasks?: TaskSummary[] }> {
+  predicate: (session: { tasks?: TaskSummary[]; status?: string }) => boolean,
+  startAt = 0,
+): Promise<{ tasks?: TaskSummary[]; status?: string }> {
   const deadline = Date.now() + 5_000;
   while (Date.now() < deadline) {
-    for (let i = client.notifications.length - 1; i >= 0; i -= 1) {
+    for (let i = client.notifications.length - 1; i >= startAt; i -= 1) {
       const note = client.notifications[i];
       if (note?.method !== 'session.updated') continue;
       const session = (note.params as { session: { tasks?: TaskSummary[] } }).session;
@@ -353,6 +354,38 @@ describe('Session.tasks', () => {
     lastRunner?.emitTasks([RUNNING_TASK]);
     const session = await waitForSession(client, (s) => s.tasks?.[0]?.state === 'running');
     expect(session.tasks).toEqual([{ ...RUNNING_TASK, origin: 'runner' }]);
+    client.close();
+  });
+
+  it('keeps an attached runner with a live background task running after a raw idle callback', async () => {
+    const client = await connect();
+    await client.call('sessions.resume', { sessionId: SESSION });
+    const runner = lastRunner!;
+    runner.emitTasks([RUNNING_TASK]);
+    await waitForSession(client, (s) => s.tasks?.[0]?.state === 'running');
+
+    // Claude's callback carries raw turn state while its getter still reports
+    // activity from the live background task.
+    runner.status = 'running';
+    const notificationCount = client.notifications.length;
+    runner.events.onStatus('idle');
+    const pushed = await waitForSession(client, (s) => s.status === 'running', notificationCount);
+    expect(pushed.status).toBe('running');
+    const boundaryUpdates = client.notifications
+      .slice(notificationCount)
+      .filter((note) => note.method === 'session.updated')
+      .map((note) => (note.params as { session: { status?: string } }).session.status);
+    expect(boundaryUpdates).not.toContain('idle');
+    const listed = await client.call<{ sessionId: string; status: string }[]>('sessions.list', {});
+    expect(listed.find((session) => session.sessionId === SESSION)?.status).toBe('running');
+
+    runner.status = 'idle';
+    const completionCount = client.notifications.length;
+    runner.emitTasks([{ ...RUNNING_TASK, state: 'ok' }]);
+    const completed = await waitForSession(client, (s) => s.status === 'idle', completionCount);
+    expect(completed.status).toBe('idle');
+    const afterCompletion = await client.call<{ sessionId: string; status: string }[]>('sessions.list', {});
+    expect(afterCompletion.find((session) => session.sessionId === SESSION)?.status).toBe('idle');
     client.close();
   });
 

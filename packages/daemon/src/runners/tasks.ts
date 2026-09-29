@@ -44,6 +44,8 @@ export interface TaskStartedEvent {
   tool_use_id?: string;
   description?: string;
   subagent_type?: string;
+  /** True when the SDK registered this task in the background. */
+  is_backgrounded?: boolean;
   task_type?: string;
   /**
    * Ambient housekeeping the CLI runs for itself (prompt suggestions,
@@ -70,6 +72,7 @@ export interface TaskUpdatedEvent {
   patch?: {
     status?: 'pending' | 'running' | 'completed' | 'failed' | 'killed' | 'paused';
     description?: string;
+    is_backgrounded?: boolean;
   };
   /** Same meaning as on task_started; not every build stamps every event. */
   skip_transcript?: boolean;
@@ -184,12 +187,12 @@ export class TaskTracker {
    */
   private readonly settledEarly = new Map<string, TaskState>();
 
-  /**
-   * Tasks settled by the end-of-turn sweep rather than by the substrate. A
-   * later event proves the task is still alive, and only these may go back to
-   * running: a task the substrate itself reported finished stays finished.
-   */
-  private readonly swept = new Set<string>();
+  /** Background registration facts, which are not part of the public task row. */
+  private readonly backgrounded = new Map<string, boolean>();
+  /** Bounded registration updates received before their task_started bookend. */
+  private readonly pendingBackgrounded = new Map<string, boolean>();
+  /** Rows stopped from an explicitly foreground result, not an SDK terminal event. */
+  private readonly settledAtTurnEnd = new Set<string>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -228,7 +231,14 @@ export class TaskTracker {
     // not have. A start for a settled one is a reused id — the substrate hands
     // the same id back for new work — so the row starts over rather than
     // staying finished while the task it now names is live.
-    if (existing !== undefined && existing.state === 'running') return false;
+    if (existing !== undefined && existing.state === 'running') {
+      // A progress event can create the row before its task_started bookend.
+      const pending = this.pendingBackgrounded.get(event.task_id);
+      this.pendingBackgrounded.delete(event.task_id);
+      if (event.is_backgrounded !== undefined) this.backgrounded.set(event.task_id, event.is_backgrounded);
+      else if (pending !== undefined) this.backgrounded.set(event.task_id, pending);
+      return false;
+    }
     const task: TaskSummary = {
       taskId: event.task_id,
       kind: kindOf(event),
@@ -241,7 +251,12 @@ export class TaskTracker {
     // Its own completion may already have come and gone.
     const early = this.takeSettledEarly(event.task_id);
     if (early !== undefined) task.state = early;
-    this.swept.delete(event.task_id);
+    const pending = this.pendingBackgrounded.get(event.task_id);
+    this.pendingBackgrounded.delete(event.task_id);
+    if (event.is_backgrounded !== undefined) this.backgrounded.set(event.task_id, event.is_backgrounded);
+    else if (existing === undefined && pending !== undefined) this.backgrounded.set(event.task_id, pending);
+    else this.backgrounded.delete(event.task_id);
+    this.settledAtTurnEnd.delete(event.task_id);
     this.tasks.set(event.task_id, task);
     this.evict();
     return true;
@@ -259,11 +274,6 @@ export class TaskTracker {
     }));
     let changed = task.created;
     const current = task.summary;
-    // Progress from a task the sweep gave up on proves it outlived the turn.
-    if (this.swept.delete(event.task_id) && current.state !== 'running') {
-      current.state = 'running';
-      changed = true;
-    }
     if (event.tool_use_id !== undefined && current.toolUseId !== event.tool_use_id) {
       current.toolUseId = event.tool_use_id;
       changed = true;
@@ -290,6 +300,7 @@ export class TaskTracker {
     const state = stateFromPatchStatus(event.patch?.status);
     const task = this.tasks.get(event.task_id);
     if (task === undefined) {
+      if (event.patch?.is_backgrounded !== undefined) this.rememberBackgrounded(event.task_id, event.patch.is_backgrounded);
       // Hold a terminal state for a task whose start has not arrived yet, so
       // the row is born finished instead of born spinning with its only
       // completion already spent.
@@ -299,8 +310,17 @@ export class TaskTracker {
       return false;
     }
     let changed = false;
-    if (state !== undefined && this.allowState(task, event.task_id, state)) {
+    if (event.patch?.is_backgrounded !== undefined) {
+      this.backgrounded.set(event.task_id, event.patch.is_backgrounded);
+      // Edge and task-level events are explicitly unordered in the SDK.
+      if (event.patch.is_backgrounded && this.settledAtTurnEnd.delete(event.task_id)) {
+        task.state = 'running';
+        changed = true;
+      }
+    }
+    if (state !== undefined && this.allowState(task, state)) {
       task.state = state;
+      if (state !== 'running') this.settledAtTurnEnd.delete(event.task_id);
       changed = true;
     }
     const description = event.patch?.description;
@@ -322,8 +342,9 @@ export class TaskTracker {
       return false;
     }
     let changed = false;
-    if (state !== undefined && this.allowState(task, event.task_id, state)) {
+    if (state !== undefined && this.allowState(task, state)) {
       task.state = state;
+      if (state !== 'running') this.settledAtTurnEnd.delete(event.task_id);
       changed = true;
     }
     if (this.applyUsage(task, event.usage)) changed = true;
@@ -358,19 +379,13 @@ export class TaskTracker {
    * Whether a task may move to `state`. A settled task never goes back to
    * running on a stray late update — the substrate reports a paused or
    * re-queued status for work it has already finished, and honouring that
-   * would put a spinner next to a task nothing will ever complete again. The
-   * one exception is a task this tracker settled itself at turn end: an event
-   * from it means it is genuinely still going.
+   * would put a spinner next to a task nothing will ever complete again.
    */
-  private allowState(task: TaskSummary, taskId: string, state: TaskState): boolean {
-    if (state !== 'running') {
-      // The substrate settled it, so the tracker's own guess about it is spent.
-      this.swept.delete(taskId);
-    }
+  private allowState(task: TaskSummary, state: TaskState): boolean {
     if (task.state === state) return false;
     if (state !== 'running') return true;
     if (task.state === 'running') return false;
-    return this.swept.delete(taskId);
+    return false;
   }
 
   private rememberSettledEarly(taskId: string, state: TaskState): void {
@@ -378,6 +393,14 @@ export class TaskTracker {
     if (this.settledEarly.size <= MAX_REMEMBERED_TASK_IDS) return;
     const oldest = this.settledEarly.keys().next();
     if (!oldest.done) this.settledEarly.delete(oldest.value);
+  }
+
+  private rememberBackgrounded(taskId: string, isBackgrounded: boolean): void {
+    this.pendingBackgrounded.delete(taskId);
+    this.pendingBackgrounded.set(taskId, isBackgrounded);
+    if (this.pendingBackgrounded.size <= MAX_REMEMBERED_TASK_IDS) return;
+    const oldest = this.pendingBackgrounded.keys().next();
+    if (!oldest.done) this.pendingBackgrounded.delete(oldest.value);
   }
 
   private takeSettledEarly(taskId: string): TaskState | undefined {
@@ -395,19 +418,17 @@ export class TaskTracker {
   }
 
   /**
-   * Settle whatever is still running now that the turn is over. A foreground
-   * subagent cannot outlive the turn that spawned it, so anything still marked
-   * running here either finished without a notification the tracker saw, or is
-   * an async task that will keep reporting — and a later event from it puts it
-   * back to running. Reported as 'stopped' rather than 'ok' because the
-   * tracker never saw it succeed. Returns true when anything changed.
+   * A result proves an explicitly foreground task's blocking tool call ended,
+   * but says nothing about backgrounded or unclassified tasks. Settle only the
+   * former; every other row remains live until a terminal task event or the
+   * runner's CLI process shuts down.
    */
-  settleRunning(): boolean {
+  settleForegroundRunning(): boolean {
     let changed = false;
     for (const [taskId, task] of this.tasks) {
-      if (task.state !== 'running') continue;
+      if (task.state !== 'running' || this.backgrounded.get(taskId) !== false) continue;
       task.state = 'stopped';
-      this.remember(this.swept, taskId);
+      this.settledAtTurnEnd.add(taskId);
       changed = true;
     }
     if (changed) this.evict();
@@ -431,7 +452,11 @@ export class TaskTracker {
     if (this.tasks.size <= MAX_TRACKED_TASKS) return;
     for (const [taskId, task] of this.tasks) {
       if (this.tasks.size <= MAX_TRACKED_TASKS) return;
-      if (task.state !== 'running') this.tasks.delete(taskId);
+      if (task.state !== 'running') {
+        this.tasks.delete(taskId);
+        this.backgrounded.delete(taskId);
+        this.settledAtTurnEnd.delete(taskId);
+      }
     }
   }
 
@@ -465,6 +490,8 @@ export class TaskTracker {
     this.tasks.clear();
     this.skipped.clear();
     this.settledEarly.clear();
-    this.swept.clear();
+    this.backgrounded.clear();
+    this.pendingBackgrounded.clear();
+    this.settledAtTurnEnd.clear();
   }
 }

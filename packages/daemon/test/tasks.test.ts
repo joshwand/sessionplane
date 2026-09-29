@@ -350,40 +350,34 @@ describe('TaskTracker ordering and identity', () => {
     }
   });
 
-  it('settles whatever is still running when the turn ends', () => {
+  it('settles only an explicitly foreground task when its parent turn ends', () => {
     const tracker = new TaskTracker();
-    tracker.apply(started());
-    tracker.apply(started({ task_id: 'other', description: 'second' } as Partial<TaskEvent>));
-    tracker.apply({ subtype: 'task_notification', task_id: 'other', status: 'completed' });
-    expect(tracker.settleRunning()).toBe(true);
-    expect(tracker.list().map((task) => task.state)).toEqual(['stopped', 'ok']);
-    // Nothing left running, so a second sweep is not a change.
-    expect(tracker.settleRunning()).toBe(false);
+    tracker.apply(started({ is_backgrounded: false } as Partial<TaskEvent>));
+    tracker.apply(started({ task_id: 'background', is_backgrounded: true } as Partial<TaskEvent>));
+    tracker.apply(started({ task_id: 'unknown' } as Partial<TaskEvent>));
+    expect(tracker.settleForegroundRunning()).toBe(true);
+    expect(tracker.list().map((task) => task.state)).toEqual(['stopped', 'running', 'running']);
+    expect(tracker.settleForegroundRunning()).toBe(false);
   });
 
-  it('puts a swept task back to running when it turns out to still be working', () => {
+  it('preserves a task moved to the background before its parent turn ends', () => {
     const tracker = new TaskTracker();
-    tracker.apply(started());
-    tracker.settleRunning();
-    expect(tracker.apply({ subtype: 'task_progress', task_id: TASK_ID })).toBe(true);
+    tracker.apply(started({ is_backgrounded: false } as Partial<TaskEvent>));
+    tracker.apply({ subtype: 'task_updated', task_id: TASK_ID, patch: { is_backgrounded: true } });
+    expect(tracker.settleForegroundRunning()).toBe(false);
     expect(tracker.list()[0]?.state).toBe('running');
-    expect(tracker.isRunning(TASK_ID)).toBe(true);
-    // Settled by the substrate this time, so a late running update is refused.
     tracker.apply({ subtype: 'task_notification', task_id: TASK_ID, status: 'completed' });
-    tracker.apply({ subtype: 'task_updated', task_id: TASK_ID, patch: { status: 'running' } });
     expect(tracker.list()[0]?.state).toBe('ok');
   });
 
-  it('stops treating a swept task as swept once the substrate settles it', () => {
+  it('keeps an out-of-order background registration and clears it for a reused id', () => {
     const tracker = new TaskTracker();
+    tracker.apply({ subtype: 'task_updated', task_id: TASK_ID, patch: { is_backgrounded: true } });
     tracker.apply(started());
-    tracker.settleRunning();
-    // The substrate's own verdict lands with no progress event in between.
+    expect(tracker.settleForegroundRunning()).toBe(false);
     tracker.apply({ subtype: 'task_notification', task_id: TASK_ID, status: 'completed' });
-    expect(tracker.list()[0]?.state).toBe('ok');
-    expect(
-      tracker.apply({ subtype: 'task_updated', task_id: TASK_ID, patch: { status: 'running' } }),
-    ).toBe(false);
-    expect(tracker.list()[0]?.state).toBe('ok');
+    tracker.apply(started({ description: 'reused id' } as Partial<TaskEvent>));
+    expect(tracker.settleForegroundRunning()).toBe(false);
+    expect(tracker.list()[0]).toMatchObject({ label: 'reused id', state: 'running' });
   });
 });
