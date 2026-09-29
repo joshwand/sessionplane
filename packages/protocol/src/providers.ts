@@ -67,6 +67,15 @@ export interface ProviderProfile {
    * profile exists for.
    */
   anthropicCredentialVar?: 'ANTHROPIC_API_KEY' | 'ANTHROPIC_AUTH_TOKEN';
+  /**
+   * This profile's endpoint needs no credential at all — a local proxy with
+   * no `master_key`, for example. When set, `credentialEnvVar` may be empty
+   * and the daemon sends `NO_AUTH_CREDENTIAL_PLACEHOLDER` instead of a real
+   * key, so a harness that insists on some non-empty credential still gets
+   * one. Never persisted to or read from SecretStorage, and never reported
+   * to the user as a missing credential.
+   */
+  noAuth?: boolean;
   /** Every model this profile can serve. */
   catalog: readonly ModelCatalogEntry[];
   /** Provider-specific id, drawn from `catalog`, the primary agent runs on. */
@@ -102,6 +111,22 @@ export type ModelDiscoveryConfig = {
   kind: 'openai-compatible';
   url?: string;
 };
+
+/**
+ * Placeholder credential value sent for a `noAuth` profile, in place of a
+ * real key. It is a fixed, non-secret constant: it must never be stored in
+ * SecretStorage, treated as a secret in logs, or offered for the user to
+ * edit like a real credential.
+ */
+export const NO_AUTH_CREDENTIAL_PLACEHOLDER = 'vsagent-no-auth';
+
+/**
+ * Credential environment variable name used for a `noAuth` profile that
+ * leaves `credentialEnvVar` empty. Only meaningful for the Codex harness,
+ * whose `env_key` config must name some variable; the Claude harness instead
+ * always uses `anthropicCredentialVar` (defaulting to `ANTHROPIC_AUTH_TOKEN`).
+ */
+export const DEFAULT_NO_AUTH_CREDENTIAL_ENV_VAR = 'VSAGENT_NO_AUTH_TOKEN';
 
 /** The endpoint `harness` should use for `profile`. */
 export function baseUrlFor(profile: ProviderProfile, harness: AgentProvider): string {
@@ -199,7 +224,7 @@ export function validateProfile(profile: ProviderProfile): string[] {
   if (profile.harnesses.length === 0) {
     problems.push(`Profile '${profile.id}' names no harness.`);
   }
-  if (profile.credentialEnvVar.trim() === '') {
+  if (!profile.noAuth && profile.credentialEnvVar.trim() === '') {
     problems.push(`Profile '${profile.id}' names no credential environment variable.`);
   }
   problems.push(...validateEnvironment(profile.env, `Profile '${profile.id}' environment`));
