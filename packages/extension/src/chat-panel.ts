@@ -315,6 +315,19 @@ export class ChatPanels {
   }
 
   routeSessionUpdate(session: Session): void {
+    // A session whose runner errored or exited (surfaced here as status
+    // 'error' or 'done'; the daemon's own 'exited' runner state maps to
+    // 'done' before reaching the extension, see mapRunnerStatus in
+    // server.ts) is no longer attached, however this panel's `resumed` set
+    // still remembers it if the panel never sent or set a model afterwards.
+    // Clearing it here — not only on a failed send/setModel/setProfile call —
+    // means the next action against this session resumes it instead of
+    // reaching a dead runner and failing NotAttached first. This never
+    // touches `pendingModels`: that map is read (and cleared) independently
+    // by ensureResumed once the resume it is waiting for actually happens.
+    if (session.status === 'error' || session.status === 'done') {
+      this.resumed.delete(session.sessionId);
+    }
     const panel = this.panels.get(session.sessionId);
     if (panel === undefined) return;
     // Until the session resumes, the composer shows the pending pick rather
@@ -907,7 +920,22 @@ export class ChatPanels {
           if (resolved.profile !== undefined) params.profile = resolved.profile;
           if (resolved.profileSecret !== undefined) params.profileSecret = resolved.profileSecret;
           if (resolved.profileFallbacks !== undefined) params.profileFallbacks = resolved.profileFallbacks;
-          const { session } = await this.client.call('profiles.set', params);
+          let session: RpcRequestMap['profiles.set']['result']['session'];
+          try {
+            ({ session } = await this.client.call('profiles.set', params));
+          } catch (setError) {
+            // `resumed` can still say yes for a runner the daemon already
+            // detached (it errored or exited after this panel resumed it),
+            // exactly the case the send path handles below. Resume once and
+            // retry this same, known-unsent profile switch.
+            if (setError instanceof DaemonRpcError && setError.code === RpcErrorCodes.NotAttached) {
+              this.resumed.delete(sessionId);
+              await this.ensureResumed(sessionId);
+              ({ session } = await this.client.call('profiles.set', params));
+            } else {
+              throw setError;
+            }
+          }
           // A successful switch is remembered under the switched-to profile
           // (or cleared, for unprofiled) so a later restart re-resolves that
           // one rather than the profile the session was created with (AC8).

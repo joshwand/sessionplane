@@ -183,4 +183,72 @@ describe('ChatPanels setProfile handling', () => {
     expect(JSON.stringify(posted)).not.toContain('super-secret');
     expect(access.persistCalls).toEqual([{ sessionId: 's1', profileId: 'openrouter' }]);
   });
+
+  // TASK-31.9: after a resumed runner errors or exits, the daemon detaches it
+  // (packages/daemon/src/server.ts ~4382) but this panel's `resumed` set does
+  // not know until something tells it. Before the fix, `setProfile` called
+  // `ensureResumed` (a no-op, since `resumed` still says yes), then
+  // `profiles.set` failed NotAttached, and the whole switch was reported as a
+  // failure even though nothing about the pick was wrong.
+  it('retries the profile switch once after profiles.set reports NotAttached for a stale resumed runner', async () => {
+    const access = fakeAccess({ ok: true, profile: OPENROUTER_PRESET, profileSecret: 'super-secret' });
+    const notAttached = new DaemonRpcError(RpcErrorCodes.NotAttached, 'session s1 has no runner; resume first');
+    let profileSetCalls = 0;
+    const { panels, calls, posted, panel } = harness(access, (method) => {
+      if (method === 'profiles.set') {
+        profileSetCalls += 1;
+        if (profileSetCalls === 1) return notAttached;
+        return {
+          session: {
+            sessionId: 's1',
+            provider: 'claude',
+            activeProfileId: 'openrouter',
+            title: '',
+            status: 'idle',
+            liveness: 'attached',
+            lastActivityAt: '',
+            transcriptPath: '',
+            project: { rootPath: '/p' },
+          },
+        };
+      }
+      return { ok: true };
+    });
+
+    await setProfile(panels, panel, 'openrouter');
+
+    expect(profileSetCalls).toBe(2);
+    expect(calls.some((c) => c.method === 'sessions.resume')).toBe(true);
+    expect(access.persistCalls).toEqual([{ sessionId: 's1', profileId: 'openrouter' }]);
+    expect(posted.some((message) => message['type'] === 'error')).toBe(false);
+  });
+
+  it('clears the resumed session on a status update reporting error or done, so the next action resumes it first', async () => {
+    const access = fakeAccess({ ok: true });
+    const { panels } = harness(access, () => ({ ok: true }));
+    const resumed = (panels as unknown as { resumed: Set<string> }).resumed;
+    const pendingModels = (panels as unknown as { pendingModels: Map<string, string> }).pendingModels;
+    expect(resumed.has('s1')).toBe(true);
+
+    const baseSession = {
+      sessionId: 's1',
+      provider: 'claude',
+      title: '',
+      liveness: 'cold',
+      lastActivityAt: '',
+      transcriptPath: '',
+      project: { rootPath: '/p' },
+    };
+    pendingModels.set('s1', 'sonnet');
+
+    panels.routeSessionUpdate({ ...baseSession, status: 'error' } as never);
+    expect(resumed.has('s1')).toBe(false);
+    // A status update is not a resume, so a pick made while the runner was
+    // dead must still be waiting for the next ensureResumed to carry it.
+    expect(pendingModels.get('s1')).toBe('sonnet');
+
+    resumed.add('s1');
+    panels.routeSessionUpdate({ ...baseSession, status: 'done' } as never);
+    expect(resumed.has('s1')).toBe(false);
+  });
 });
