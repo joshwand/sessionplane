@@ -3,7 +3,7 @@
 // It never reads CODEX_HOME or credentials: VSAGENT_FAKE_CODEX_ROOT is mandatory.
 // Write the exact active turn id plus a newline to <root>/complete/<threadId>.
 // The child that last resumed that thread owns the turn and emits turn/completed.
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import readline from 'node:readline';
@@ -17,8 +17,16 @@ if (!root) {
 mkdirSync(root, { recursive: true });
 const statePath = join(root, 'threads.json');
 const lockPath = join(root, '.threads.lock');
+const lockOwnerPath = join(lockPath, 'owner');
 const completionPath = join(root, 'complete');
 const sleepCell = new Int32Array(new SharedArrayBuffer(4));
+// mkdirSync(lockPath) + writeFileSync(lockOwnerPath) below are two syscalls, so a
+// reader can observe the lock directory before the owner file exists. Treat a missing
+// owner file as "still being created" for a few attempts (LOCK_OWNER_GRACE_ATTEMPTS);
+// only past that grace period is a missing owner file itself treated as abandoned.
+const LOCK_ACQUIRE_ATTEMPTS = 100;
+const LOCK_ACQUIRE_INTERVAL_MS = 10;
+const LOCK_OWNER_GRACE_ATTEMPTS = 3;
 
 function load() {
   try {
@@ -30,24 +38,77 @@ function load() {
   }
 }
 let state = { threads: [], sequence: 0 };
+function pidAlive(pid) {
+  if (!Number.isInteger(pid)) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (cause) { return cause?.code !== 'ESRCH'; }
+}
+// A holder that is SIGKILLed/SIGTERMed between mkdirSync(lockPath) and the matching
+// rmdirSync in its finally block (for example a daemon that tears a runner child down
+// right after reading its response) leaves .threads.lock behind forever. Detect that
+// by reading the owner pid recorded in the lock directory and breaking the lock once
+// that pid is no longer alive, rather than only ever timing out.
+function staleLockOwnerPid(attemptsSinceEexist) {
+  let raw;
+  try { raw = readFileSync(lockOwnerPath, 'utf8'); }
+  catch (cause) {
+    if (cause && cause.code === 'ENOENT') {
+      // No owner file yet: either the holder is mid-acquire (give it grace) or it died
+      // before ever writing one, which the grace-period cutoff below also catches.
+      return attemptsSinceEexist >= LOCK_OWNER_GRACE_ATTEMPTS ? -1 : undefined;
+    }
+    throw cause;
+  }
+  const pid = Number(raw);
+  return pidAlive(pid) ? undefined : pid;
+}
+function breakStaleLock() {
+  try { rmSync(lockPath, { recursive: true, force: true }); }
+  catch (cause) { if (!cause || cause.code !== 'ENOENT') throw cause; }
+}
 function acquireLock() {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    try { mkdirSync(lockPath); return; }
-    catch (cause) {
+  let attemptsSinceEexist = 0;
+  for (let attempt = 0; attempt < LOCK_ACQUIRE_ATTEMPTS; attempt++) {
+    try {
+      mkdirSync(lockPath);
+      writeFileSync(lockOwnerPath, String(process.pid));
+      return;
+    } catch (cause) {
       if (!cause || cause.code !== 'EEXIST') throw cause;
-      Atomics.wait(sleepCell, 0, 0, 10);
+      attemptsSinceEexist += 1;
+      const stalePid = staleLockOwnerPid(attemptsSinceEexist);
+      if (stalePid !== undefined) {
+        breakStaleLock();
+        attemptsSinceEexist = 0;
+        continue; // retry immediately; a stale lock should not cost a sleep.
+      }
+      Atomics.wait(sleepCell, 0, 0, LOCK_ACQUIRE_INTERVAL_MS);
     }
   }
   throw new Error('timed out acquiring fake Codex fixture lock');
 }
-function releaseLock() { rmdirSync(lockPath); }
+function releaseLock() { rmSync(lockPath, { recursive: true, force: true }); }
 function save() {
   const temporary = `${statePath}.${process.pid}.${state.sequence}.tmp`;
   writeFileSync(temporary, JSON.stringify(state));
   renameSync(temporary, statePath);
 }
 function now() { return Math.floor(Date.now() / 1000); }
-function send(message) { process.stdout.write(`${JSON.stringify(message)}\n`); }
+// Populated with pending outgoing messages while the fixture lock is held so stdout
+// writes (which can block on a slow reader) happen after releaseLock(), shrinking the
+// window during which other fixture children contend for the lock. undefined outside
+// of a locked section, when send() writes straight through.
+let outgoing;
+function send(message) {
+  if (outgoing !== undefined) outgoing.push(message);
+  else process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+function flushOutgoing() {
+  if (outgoing === undefined) return;
+  const messages = outgoing;
+  outgoing = undefined;
+  for (const message of messages) process.stdout.write(`${JSON.stringify(message)}\n`);
+}
 function response(id, result) { send({ id, result }); }
 function error(id, code, message) { send({ id, error: { code, message } }); }
 function notification(method, params) { send({ method, params }); }
@@ -161,6 +222,7 @@ function handle(message) {
   if (!message || typeof message !== 'object' || typeof message.method !== 'string') return;
   if (!Object.hasOwn(message, 'id')) return; // initialized is a client notification.
   let locked = false;
+  outgoing = [];
   try {
     acquireLock(); locked = true;
     state = load(); // Separate runner, feed, and catalog children share this fixture root.
@@ -171,6 +233,7 @@ function handle(message) {
     if (locked) {
       try { releaseLock(); } catch { /* a competing fixture owner must not hang */ }
     }
+    flushOutgoing();
   }
 }
 
@@ -183,6 +246,7 @@ function processCompletionSignals() {
   for (const threadId of signals) {
     const signal = join(completionPath, threadId);
     let locked = false;
+    outgoing = [];
     try {
       acquireLock(); locked = true; state = load();
       const thread = findThread(threadId);
@@ -200,6 +264,7 @@ function processCompletionSignals() {
       if (locked) {
         try { releaseLock(); } catch { /* see handle() */ }
       }
+      flushOutgoing();
     }
   }
 }
