@@ -85,6 +85,11 @@ Implemented behavior and deviations from the original proposal:
   disabled. On success it records the new id in `SessionProfiles` (cleared for
   unprofiled); on failure it re-sends the unchanged current id so the picker
   reverts. The picker is hidden unless at least one real profile exists.
+- The extension's `resumed` set in `chat-panel.ts` can outlive the daemon's
+  runner, because the daemon detaches a runner that errors or exits.
+  `routeSessionUpdate` clears the entry on status `error` or `done`, and a
+  `profiles.set` that answers `NotAttached` clears it, resumes, and retries once,
+  as sends do (TASK-31.9).
 - The extension does not pass `profileFallbacks`, because fallback resolution is
   not wired on create/resume either (TASK-31). After a manual switch the chain is
   therefore only the chosen profile until that wiring exists.
