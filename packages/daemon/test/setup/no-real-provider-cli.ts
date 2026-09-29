@@ -31,9 +31,9 @@
 //    basename ('fake-codex-app-server.mjs') is neither 'claude' nor 'codex'.
 //    Spawns of node itself, git, ps, or any other tool are untouched.
 
-import { execFileSync } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
 import { basename, delimiter, join } from 'node:path';
+import { promisify } from 'node:util';
 
 import { vi } from 'vitest';
 
@@ -82,6 +82,24 @@ vi.mock('node:child_process', async (importOriginal) => {
     );
   }
 
+  // worktree.ts does `promisify(execFile)` and destructures the resolved
+  // `{ stdout, stderr }`. Node's real execFile carries a
+  // `util.promisify.custom` implementation that returns exactly that shape;
+  // a plain wrapper function without it falls back to promisify's generic
+  // single-callback-argument handling and silently resolves with just
+  // stdout, which broke every git-backed worktree test the first time this
+  // guard shipped. Carrying the custom symbol over keeps promisify(execFile)
+  // working the same as the unwrapped function.
+  const execFileMock = ((...args: Parameters<typeof actual.execFile>) => {
+    guard(String(args[0]));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return (actual.execFile as any)(...args);
+  }) as typeof actual.execFile;
+  const promisifyCustom = (actual.execFile as unknown as Record<symbol, unknown>)[promisify.custom];
+  if (promisifyCustom !== undefined) {
+    (execFileMock as unknown as Record<symbol, unknown>)[promisify.custom] = promisifyCustom;
+  }
+
   return {
     ...actual,
     spawn: ((...args: Parameters<typeof actual.spawn>) => {
@@ -89,11 +107,7 @@ vi.mock('node:child_process', async (importOriginal) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       return (actual.spawn as any)(...args);
     }) as typeof actual.spawn,
-    execFile: ((...args: Parameters<typeof actual.execFile>) => {
-      guard(String(args[0]));
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return (actual.execFile as any)(...args);
-    }) as typeof actual.execFile,
+    execFile: execFileMock,
     execFileSync: ((...args: Parameters<typeof actual.execFileSync>) => {
       guard(String(args[0]));
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -113,8 +127,16 @@ vi.mock('node:child_process', async (importOriginal) => {
 // findClaudeExecutable(). Resolving the paths locally, using only node:fs and
 // node:child_process, avoids importing any daemon source module here at all.
 
-/** Mirrors findClaudeExecutable() in runners/claude-sdk.ts. */
-function resolveRealClaudePath(): string | undefined {
+/**
+ * Mirrors findClaudeExecutable() in runners/claude-sdk.ts. Imports
+ * node:child_process dynamically, at call time, rather than statically at
+ * the top of this file: a static import from a module this same file also
+ * calls vi.mock() on trips vitest's hoisting (vi.mock calls, and the mocked
+ * module's own bindings, are hoisted above all imports, including this
+ * file's own), which surfaced as "Cannot access '__vi_import_N__' before
+ * initialization" the first time this guard shipped.
+ */
+async function resolveRealClaudePath(): Promise<string | undefined> {
   const override = process.env['VSAGENT_CLAUDE_EXECUTABLE'];
   if (override !== undefined) {
     try {
@@ -125,6 +147,7 @@ function resolveRealClaudePath(): string | undefined {
     }
   }
   try {
+    const { execFileSync } = await import('node:child_process');
     const found = execFileSync('/bin/sh', ['-lc', 'command -v claude'], {
       encoding: 'utf8',
       timeout: 10_000,
@@ -159,6 +182,6 @@ function resolveRealCodexPath(): string | undefined {
   return undefined;
 }
 
-guardState.claude = resolveRealClaudePath();
+guardState.claude = await resolveRealClaudePath();
 guardState.codex = resolveRealCodexPath();
 guardState.armed = true;
