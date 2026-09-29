@@ -69,7 +69,7 @@ async function consume(runner: ClaudeSdkRunner, messages: unknown[]): Promise<vo
  */
 async function consumeStepwise(
   runner: ClaudeSdkRunner,
-  steps: Array<{ message: unknown; sample: () => void }>,
+  steps: Array<{ message: unknown; sample: () => void | Promise<void> }>,
 ): Promise<void> {
   const handle = {
     async *[Symbol.asyncIterator]() {
@@ -79,7 +79,7 @@ async function consumeStepwise(
         // runner state, same as it would between two messages from a live
         // process.
         await Promise.resolve();
-        step.sample();
+        await step.sample();
       }
     },
   };
@@ -134,7 +134,13 @@ describe('ClaudeSdkRunner task events', () => {
       },
       // The result closes its parent turn but a quiet background task remains live.
       { message: RESULT_MESSAGE, sample },
-      { message: { type: 'system', subtype: 'task_progress', task_id: TASK_ID }, sample: () => { void runner.interrupt(); sample(); } },
+      {
+        message: { type: 'system', subtype: 'task_progress', task_id: TASK_ID },
+        sample: async () => {
+          await runner.interrupt();
+          sample();
+        },
+      },
       // When the subagent genuinely finishes, the getter falls back to the
       // real stored status on its own.
       {

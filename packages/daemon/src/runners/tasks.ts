@@ -310,6 +310,9 @@ export class TaskTracker {
       return false;
     }
     let changed = false;
+    // A terminal SDK verdict supersedes a provisional foreground settlement,
+    // even when both use the same protocol state (stopped).
+    if (state !== undefined && state !== 'running') this.settledAtTurnEnd.delete(event.task_id);
     if (event.patch?.is_backgrounded !== undefined) {
       this.backgrounded.set(event.task_id, event.patch.is_backgrounded);
       // Edge and task-level events are explicitly unordered in the SDK.
@@ -320,7 +323,6 @@ export class TaskTracker {
     }
     if (state !== undefined && this.allowState(task, state)) {
       task.state = state;
-      if (state !== 'running') this.settledAtTurnEnd.delete(event.task_id);
       changed = true;
     }
     const description = event.patch?.description;
@@ -342,9 +344,11 @@ export class TaskTracker {
       return false;
     }
     let changed = false;
+    // A terminal notification is authoritative even when it repeats the
+    // provisional stopped state recorded at the parent turn boundary.
+    if (state !== undefined && state !== 'running') this.settledAtTurnEnd.delete(event.task_id);
     if (state !== undefined && this.allowState(task, state)) {
       task.state = state;
-      if (state !== 'running') this.settledAtTurnEnd.delete(event.task_id);
       changed = true;
     }
     if (this.applyUsage(task, event.usage)) changed = true;

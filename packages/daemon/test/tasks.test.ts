@@ -370,6 +370,26 @@ describe('TaskTracker ordering and identity', () => {
     expect(tracker.list()[0]?.state).toBe('ok');
   });
 
+  it('revives a provisional foreground settlement when a late background fact arrives', () => {
+    const tracker = new TaskTracker();
+    tracker.apply(started({ is_backgrounded: false } as Partial<TaskEvent>));
+    tracker.settleForegroundRunning();
+    tracker.apply({ subtype: 'task_updated', task_id: TASK_ID, patch: { is_backgrounded: true } });
+    expect(tracker.list()[0]?.state).toBe('running');
+  });
+
+  it.each([
+    { name: 'stopped notification', event: { subtype: 'task_notification', task_id: TASK_ID, status: 'stopped' } },
+    { name: 'killed update', event: { subtype: 'task_updated', task_id: TASK_ID, patch: { status: 'killed', is_backgrounded: true } } },
+  ])('does not revive a task after an authoritative $name', ({ event }) => {
+    const tracker = new TaskTracker();
+    tracker.apply(started({ is_backgrounded: false } as Partial<TaskEvent>));
+    tracker.settleForegroundRunning();
+    tracker.apply(event as TaskEvent);
+    tracker.apply({ subtype: 'task_updated', task_id: TASK_ID, patch: { is_backgrounded: true } });
+    expect(tracker.list()[0]?.state).toBe('stopped');
+  });
+
   it('keeps an out-of-order background registration and clears it for a reused id', () => {
     const tracker = new TaskTracker();
     tracker.apply({ subtype: 'task_updated', task_id: TASK_ID, patch: { is_backgrounded: true } });
