@@ -11,7 +11,7 @@ and Codex. The CLI-auth row comes first. Eligible configured profiles follow, wi
 configured primary labelled default. Profile rows show their model; the CLI-auth
 row still lacks the model display required by TASK-31.5 AC3.
 
-A missing profile credential prompts for a key and stores it through SecretStorage;
+A missing profile credential (never the case for a `noAuth` profile) prompts for a key and stores it through SecretStorage;
 cancelling returns to the picker. Scoped session/profile environment credentials
 also count as available (TASK-44). The choice does not rewrite profile preferences.
 `extension.ts` resolves the target cwd before the picker, applies its configuration

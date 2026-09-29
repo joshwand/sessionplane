@@ -155,6 +155,7 @@ interface StoredProfileFields {
   baseUrl?: string;
   harnesses?: ('claude' | 'codex')[];
   credentialEnvVar?: string;
+  noAuth?: boolean;
   primaryModel?: string;
   subagentModel?: string;
   catalog?: { id: string; canonical: string; displayName?: string }[];
@@ -168,7 +169,13 @@ interface StoredProfileFields {
 
 Fields can be absent in stored overrides. A resolved custom profile requires a name,
 endpoint, supported agents, credential variable, nonempty catalog, and both primary
-and subagent model IDs in that catalog. Reuse current validation. Profile IDs are map
+and subagent model IDs in that catalog. A profile with `noAuth: true` (for example a
+local proxy without authentication) may omit the credential variable; the form's "No
+authentication required" checkbox hides the credential and API key fields, no key is
+read or stored, and the daemon sends the `NO_AUTH_CREDENTIAL_PLACEHOLDER` constant
+from `protocol/providers.ts` as the Claude bearer token (clearing `ANTHROPIC_API_KEY`)
+or in the Codex `env_key` variable, defaulting to `VSAGENT_NO_AUTH_TOKEN` when none is
+named. Credential status for such a profile is `none` and is never reported missing. Reuse current validation. Profile IDs are map
 keys; they must not collide with the environment-secret key namespace. Catalog model
 IDs and canonical IDs must each be unique within a profile.
 
