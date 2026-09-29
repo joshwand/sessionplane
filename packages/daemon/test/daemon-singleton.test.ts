@@ -25,6 +25,16 @@ async function until(check: () => boolean, message: string): Promise<void> {
   throw new Error(message);
 }
 
+// TASK-110: this spawns the actual built dist/daemon.js as a separate process, so
+// the in-process vitest mocks/guard in test/setup/no-real-provider-cli.ts cannot
+// reach it -- computeDefaultModelListFetchers runs for real inside that child on
+// listen(). Pointing both provider executables at /usr/bin/false (a real,
+// already-executable no-op that exits immediately) keeps the daemon from ever
+// spawning the developer's actual claude/codex; the startup fetch's own try/catch
+// (fetchMissingModelListsAtStartup) treats the resulting failure like any other
+// unreachable provider and just leaves that provider's cache empty.
+const FAKE_PROVIDER_EXECUTABLE = '/usr/bin/false';
+
 function launch(home: string): { child: ChildProcess; stderr: () => string } {
   const child = spawn(process.execPath, [bundle], {
     env: {
@@ -34,6 +44,8 @@ function launch(home: string): { child: ChildProcess; stderr: () => string } {
       VSAGENT_CLAUDE_STATE_FILE: join(home, 'claude.json'),
       VSAGENT_CODEX_HOME: join(home, 'codex'),
       CODEX_HOME: join(home, 'codex'),
+      VSAGENT_CLAUDE_EXECUTABLE: FAKE_PROVIDER_EXECUTABLE,
+      VSAGENT_CODEX_EXECUTABLE: FAKE_PROVIDER_EXECUTABLE,
     },
     stdio: ['ignore', 'ignore', 'pipe'],
   });

@@ -27,10 +27,24 @@ async function waitForExit(child: ChildProcess, timeoutMs: number, message: stri
     child.once('exit', onExit);
   });
 }
+// TASK-110: this test launches the actual built dist/daemon.js as a separate
+// process (see `spawn` below), so the in-process vitest mocks/guard in
+// test/setup/no-real-provider-cli.ts cannot reach it -- computeDefaultModelListFetchers
+// runs for real inside that child on listen(). VSAGENT_CODEX_EXECUTABLE already
+// redirects its Codex startup fetch at the fake-codex-app-server.mjs fixture below;
+// VSAGENT_CLAUDE_EXECUTABLE does the same for Claude by pointing findClaudeExecutable()
+// at /bin/false, a real, already-executable no-op that exits immediately, so the
+// Agent SDK spawns that instead of the developer's actual `claude` (no real user
+// settings, hooks, or credentials touched). The startup fetch's own try/catch
+// (fetchMissingModelListsAtStartup) treats the resulting failure exactly like any
+// other unreachable provider: it logs and leaves that provider's cache empty.
+// /bin/false is a shell builtin on this platform with no standalone executable at
+// that path; /usr/bin/false is the real file.
+const FAKE_CLAUDE_EXECUTABLE = '/usr/bin/false';
 async function launch(root: string) {
   const bundle = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'daemon.js');
   const fake = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-codex-app-server.mjs');
-  const env = { PATH: process.env.PATH!, VSAGENT_HOME: join(root, 'vsagent'), VSAGENT_CLAUDE_DIR: join(root, 'claude'), VSAGENT_CLAUDE_STATE_FILE: join(root, 'claude.json'), VSAGENT_CODEX_HOME: join(root, 'codex'), CODEX_HOME: join(root, 'codex'), VSAGENT_FAKE_CODEX_ROOT: join(root, 'fake'), VSAGENT_CODEX_EXECUTABLE: fake, VSAGENT_DETACHED_JOBS: '1', VSAGENT_DEBUG_RUNNER: '1' };
+  const env = { PATH: process.env.PATH!, VSAGENT_HOME: join(root, 'vsagent'), VSAGENT_CLAUDE_DIR: join(root, 'claude'), VSAGENT_CLAUDE_STATE_FILE: join(root, 'claude.json'), VSAGENT_CODEX_HOME: join(root, 'codex'), CODEX_HOME: join(root, 'codex'), VSAGENT_FAKE_CODEX_ROOT: join(root, 'fake'), VSAGENT_CODEX_EXECUTABLE: fake, VSAGENT_CLAUDE_EXECUTABLE: FAKE_CLAUDE_EXECUTABLE, VSAGENT_DETACHED_JOBS: '1', VSAGENT_DEBUG_RUNNER: '1' };
   const child = spawn(process.execPath, [bundle], { env, stdio: ['ignore', 'ignore', 'pipe'] }); children.push({ root, child });
   let stderr = ''; child.stderr?.on('data', (chunk) => { stderr += String(chunk); });
   let info: any; await until(() => { try { info = JSON.parse(readFileSync(join(root, 'vsagent', 'daemon.json'), 'utf8')); return info.pid === child.pid; } catch { return false; } }, 'built daemon did not start');
