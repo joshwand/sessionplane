@@ -540,13 +540,12 @@ export class ClaudeSdkRunner implements Runner {
               ? undefined
               : structuredErrorOfResult(message, this.lastAssistantError);
             this.noteCost(message);
-            // A turn cannot end with a foreground subagent still going, so
-            // anything the tracker still calls running finished without a
-            // completion event this runner saw. Settling it here is what
-            // keeps a missed notification from leaving a row spinning until
-            // the runner exits; an async task that is genuinely still working
-            // goes back to running on its next event.
-            if (this.taskTracker.settleRunning()) {
+            // A result closes the parent turn, not every task it delegated.
+            // The SDK marks background registration explicitly; those rows
+            // (and older events with no registration fact) remain live until
+            // a terminal task event or CLI shutdown. A false registration is
+            // evidence that the blocking foreground tool call ended here.
+            if (this.taskTracker.settleForegroundRunning()) {
               this.events.onTasksChanged?.(this.taskTracker.list());
             }
             // Fire-and-forget: a stale meter is better than blocking the loop.

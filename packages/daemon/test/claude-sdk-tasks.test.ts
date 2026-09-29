@@ -69,7 +69,7 @@ async function consume(runner: ClaudeSdkRunner, messages: unknown[]): Promise<vo
  */
 async function consumeStepwise(
   runner: ClaudeSdkRunner,
-  steps: Array<{ message: unknown; sample: () => void }>,
+  steps: Array<{ message: unknown; sample: () => void | Promise<void> }>,
 ): Promise<void> {
   const handle = {
     async *[Symbol.asyncIterator]() {
@@ -79,7 +79,7 @@ async function consumeStepwise(
         // runner state, same as it would between two messages from a live
         // process.
         await Promise.resolve();
-        step.sample();
+        await step.sample();
       }
     },
   };
@@ -89,7 +89,7 @@ async function consumeStepwise(
 }
 
 describe('ClaudeSdkRunner task events', () => {
-  it('settles a task still running when the turn ends', async () => {
+  it('settles an explicitly foreground task when the turn ends', async () => {
     const { runner, published } = collectingRunner();
     await consume(runner, [
       {
@@ -98,6 +98,7 @@ describe('ClaudeSdkRunner task events', () => {
         task_id: TASK_ID,
         description: 'Run ten sequential bash commands',
         subagent_type: 'general-purpose',
+        is_backgrounded: false,
       },
       RESULT_MESSAGE,
     ]);
@@ -109,11 +110,14 @@ describe('ClaudeSdkRunner task events', () => {
     expect(runner.tasks()[0]?.state).toBe('stopped');
   });
 
-  it('re-elevates runner status when a swept task proves it is still running', async () => {
+  it.each([
+    { kind: 'subagent', taskType: 'local_agent', isBackgrounded: true },
+    { kind: 'tool-run', taskType: 'local_bash', isBackgrounded: undefined },
+  ])('keeps quiet $kind work running across a result and interrupt until its terminal event', async ({ taskType, isBackgrounded }) => {
     const { runner, published, statuses } = collectingRunner();
-    const snapshots: Array<{ status: RunnerStatus; taskState: string | undefined }> = [];
+    const snapshots: Array<{ status: RunnerStatus; turnActive: boolean; taskState: string | undefined }> = [];
     const sample = (): void => {
-      snapshots.push({ status: runner.status, taskState: published.at(-1)?.[0]?.state });
+      snapshots.push({ status: runner.status, turnActive: runner.turnActive, taskState: published.at(-1)?.[0]?.state });
     };
     await consumeStepwise(runner, [
       {
@@ -122,27 +126,20 @@ describe('ClaudeSdkRunner task events', () => {
           subtype: 'task_started',
           task_id: TASK_ID,
           description: 'Run ten sequential bash commands',
-          subagent_type: 'general-purpose',
+          ...(taskType === 'local_agent' ? { subagent_type: 'general-purpose' } : {}),
+          task_type: taskType,
+          ...(isBackgrounded === undefined ? {} : { is_backgrounded: isBackgrounded }),
         },
         sample,
       },
-      // The result message settles the runner to 'idle' (already was, from
-      // start()) and sweeps the still-live task row to 'stopped', same as
-      // the first test above.
+      // The result closes its parent turn but a quiet background task remains live.
       { message: RESULT_MESSAGE, sample },
-      // The async subagent is still working after its parent turn ended: a
-      // task_progress event for the swept id proves it, and the tracker
-      // revives the task row to 'running'. Nothing re-elevates the runner's
-      // own status by an explicit event — the getter must derive it from
-      // the tracker, with no matching onStatus call.
       {
-        message: {
-          type: 'system',
-          subtype: 'task_progress',
-          task_id: TASK_ID,
-          description: 'still going',
+        message: { type: 'system', subtype: 'task_progress', task_id: TASK_ID },
+        sample: async () => {
+          await runner.interrupt();
+          sample();
         },
-        sample,
       },
       // When the subagent genuinely finishes, the getter falls back to the
       // real stored status on its own.
@@ -160,13 +157,10 @@ describe('ClaudeSdkRunner task events', () => {
     expect(snapshots).toHaveLength(4);
     // No start() call in this test, so the stored status is still its
     // pre-attach default until the result message below sets it to 'idle'.
-    expect(snapshots[0]).toEqual({ status: 'starting', taskState: 'running' });
-    expect(snapshots[1]).toEqual({ status: 'idle', taskState: 'stopped' });
-    // This is the case the bug produced: the tracker revived the task row to
-    // 'running', but with no elevation the runner's own status getter would
-    // still read the stale 'idle' stored by the result message above.
-    expect(snapshots[2]).toEqual({ status: 'running', taskState: 'running' });
-    expect(snapshots[3]).toEqual({ status: 'idle', taskState: 'ok' });
+    expect(snapshots[0]).toEqual({ status: 'starting', turnActive: false, taskState: 'running' });
+    expect(snapshots[1]).toEqual({ status: 'running', turnActive: false, taskState: 'running' });
+    expect(snapshots[2]).toEqual({ status: 'running', turnActive: false, taskState: 'running' });
+    expect(snapshots[3]).toEqual({ status: 'idle', turnActive: false, taskState: 'ok' });
     // No onStatus event fires for the elevation itself — only the getter
     // reflects it. The daemon's onTasksChanged handler re-reads the getter
     // fresh instead (see server.ts publishRunnerFacts). The final 'exited' is
