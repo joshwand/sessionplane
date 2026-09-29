@@ -8,5 +8,10 @@ export default defineConfig({
     // the concurrency exercised inside the tests.
     minWorkers: 1,
     maxWorkers: 1,
+    // TASK-110: without this, constructing a DaemonServer with no
+    // DaemonServerOptions.modelListFetchers override spawns the real,
+    // installed claude/codex CLIs at listen() time. See the setup file for
+    // what it mocks and guards, and why.
+    setupFiles: ['./test/setup/no-real-provider-cli.ts'],
   },
 });
