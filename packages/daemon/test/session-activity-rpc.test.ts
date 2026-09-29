@@ -37,6 +37,10 @@ class FakeRunner implements Runner {
   send(_text: string): void {
     this.status = 'running';
     this.events.onStatus('running');
+  }
+
+  /** Test hook: make the already-observed running turn request permission. */
+  requestPermission(): void {
     this.events.onPermissionRequest({
       requestId: 'req-1',
       toolName: 'Bash',
@@ -64,6 +68,7 @@ class FakeRunner implements Runner {
 let server: DaemonServer;
 let port: number;
 let token: string;
+let lastRunner: FakeRunner | undefined;
 
 beforeAll(async () => {
   const projectDir = join(fixtureRoot, '.claude', 'projects', '-Users-test-beta');
@@ -108,7 +113,10 @@ beforeAll(async () => {
     claudeStateFile: join(fixtureRoot, '.claude.json'),
     vsagentDir: join(fixtureRoot, '.vsagent'),
   });
-  server.runnerFactory = (events) => new FakeRunner(events);
+  server.runnerFactory = (events) => {
+    lastRunner = new FakeRunner(events);
+    return lastRunner;
+  };
   const info = await server.listen();
   port = info.port;
   token = info.token;
@@ -175,6 +183,7 @@ describe('activity on session records', () => {
     const running = client.updates.find((s) => s.status === 'running');
     expect(running?.activity).toEqual({ summary: 'editing src/foo.ts', kind: 'running' });
 
+    lastRunner?.requestPermission();
     await eventually(() => client.updates.some((s) => s.status === 'needs-input'));
     const blocked = client.updates.find((s) => s.status === 'needs-input');
     expect(blocked?.activity?.kind).toBe('needs-input');
