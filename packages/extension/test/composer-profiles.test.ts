@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { OPENROUTER_PRESET, translateLiveModel, ZAI_PRESET, type ProviderProfile } from "@vsagent/protocol";
 
+import { credentialStatusForProfile } from "../src/agent-profile-picker.js";
 import { buildComposerProfileOptions } from "../src/composer-profiles.js";
 import type { ConfigurationReader } from "../src/preferences.js";
 import type { ProfileSecretStore } from "../src/profile-secrets.js";
@@ -208,5 +209,25 @@ describe("buildComposerProfileOptions", () => {
     const localProxyOption = result.profiles.find((p) => p.id === "local-proxy");
     expect(localProxyOption).toBeDefined();
     expect(localProxyOption?.unavailableReason).toBeUndefined();
+  });
+
+  it("reports source none for a noAuth profile whose leftover credentialEnvVar resolves in the session environment", async () => {
+    const profile: ProviderProfile = {
+      id: "local-proxy",
+      displayName: "Local Proxy",
+      baseUrl: "http://localhost:4000",
+      harnesses: ["claude"],
+      credentialEnvVar: "LOCAL_PROXY_KEY",
+      noAuth: true,
+      catalog: [{ id: "vendor/model", canonical: "model" }],
+      primaryModel: "vendor/model",
+      subagentModel: "vendor/model",
+    };
+    const status = await credentialStatusForProfile(
+      profile,
+      { config: config({ env: { LOCAL_PROXY_KEY: "leftover" } }), secrets: secretsWith({}), ambient: {} },
+      new Set(),
+    );
+    expect(status.source).toBe("none");
   });
 });
