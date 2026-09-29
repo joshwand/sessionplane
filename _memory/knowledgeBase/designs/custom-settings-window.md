@@ -116,6 +116,14 @@ Default to **User**. Providers also support **Workspace**; general environment a
 supports individual open workspace folders. Profile environment follows its profile's
 scope. Do not introduce new repository scopes or read unopened repositories' settings.
 
+In a remote window (`vscode.env.remoteName` set: WSL, SSH, dev container,
+Codespaces), a User-scope write with `ConfigurationTarget.Global` can land in the
+remote machine's settings file (for WSL, `~/.vscode-server/data/Machine/settings.json`)
+rather than the local user `settings.json`. The public API exposes only the merged value, so the
+panel cannot say which file holds it. The settings snapshot carries `remoteName`, the
+scope option reads "User / Remote (<name>)", and a note while User is selected points
+to "Preferences: Open Remote Settings (JSON)".
+
 Edit the selected scope's own values. Show inherited entries separately as read-only,
 with their source and **Override here**. Removing an override reveals inheritance;
 it does not suppress the inherited value. Preserve unrelated entries and unknown fields

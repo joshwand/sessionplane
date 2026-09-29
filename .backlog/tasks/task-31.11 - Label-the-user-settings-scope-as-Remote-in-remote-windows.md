@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-29 05:34'
-updated_date: '2026-09-29 06:13'
+updated_date: '2026-09-29 06:55'
 labels: []
 dependencies: []
 parent_task_id: TASK-31
@@ -21,10 +21,10 @@ In a remote window (WSL, SSH, container) the settings panel writes user-scope va
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 When vscode.env.remoteName is set, the settings panel labels the user scope to include the remote name (for example 'User / Remote (WSL)')
-- [ ] #2 The panel tells the user the value may be stored in the Remote settings file and how to open it (Preferences: Open Remote Settings (JSON))
-- [ ] #3 Local windows show the existing 'User' label unchanged
-- [ ] #4 Tests cover the remote and local labels
+- [x] #1 When vscode.env.remoteName is set, the settings panel labels the user scope to include the remote name (for example 'User / Remote (WSL)')
+- [x] #2 The panel tells the user the value may be stored in the Remote settings file and how to open it (Preferences: Open Remote Settings (JSON))
+- [x] #3 Local windows show the existing 'User' label unchanged
+- [x] #4 Tests cover the remote and local labels
 <!-- AC:END -->
 
 ## Definition of Done
@@ -32,6 +32,12 @@ In a remote window (WSL, SSH, container) the settings panel writes user-scope va
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[9653068d-f725-4252-83b7-33e3d740ccb8] Orchestrator summary. The implementer's final notes were lost when the worktree was force-removed before they were committed; this entry replaces them. Implemented in 5017f40 and merged to main: SettingsSnapshot.remoteName (session-view settings-messages.ts), VsCodeSettingsStorage.remoteName() returning vscode.env.remoteName (settings-panel.ts), included in SettingsService.snapshot, and Settings.tsx REMOTE_NAME_LABELS/REMOTE_SETTINGS_NOTE with the scope label 'User / Remote (<name>)' and the note shown only for User scope. Tests: settings-panel.test.ts (remoteName local and wsl) and custom-settings.test.tsx (local label, remote label and note, raw-name fallback, note hidden on workspace scope); the implementer showed the remote-label tests failing against the pre-fix Settings.tsx. On main: webview 923/923 run alone, extension 453/453, daemon 1102 (5 skipped). pnpm -r test shows 3-4 webview failures (5s timeouts in custom-settings, a focus assertion in sidebar-view) only when webview runs concurrently with daemon; suspected load from daemon tests launching the real claude CLI (TASK-110), not yet confirmed. Docs: custom-settings-window.md 'Scope and edits' updated; systemArchitecture.md needs no change. Not yet checked by hand in a WSL window.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
