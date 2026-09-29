@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { SettingsHostMessage, SettingsScope } from '@vsagent/session-view';
 
 import { SettingsPanel, VsCodeSettingsStorage } from '../src/settings-panel.js';
-import { window, workspace } from './vscode-stub.js';
+import { env, window, workspace } from './vscode-stub.js';
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -110,6 +110,24 @@ describe('settings panel host adapter', () => {
     expect(storage.effective('providerProfiles', { kind: 'workspace' })).toEqual({
       shared: { default: true, user: true, workspace: true }, defaultOnly: 'default', userOnly: 'user', workspaceOnly: 'workspace',
     });
+  });
+
+  it('reports no remote name in a local window', () => {
+    env.remoteName = undefined;
+    const storage = new VsCodeSettingsStorage();
+
+    expect(storage.remoteName()).toBeUndefined();
+  });
+
+  it('reports vscode.env.remoteName in a remote window', () => {
+    env.remoteName = 'wsl';
+    try {
+      const storage = new VsCodeSettingsStorage();
+
+      expect(storage.remoteName()).toBe('wsl');
+    } finally {
+      env.remoteName = undefined;
+    }
   });
 
   it('drops a stale external refresh that resolves after a newer mutation', async () => {

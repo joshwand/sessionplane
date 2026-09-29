@@ -48,6 +48,9 @@ export class VsCodeSettingsStorage implements SettingsStorage {
     for (const folder of vscode.workspace.workspaceFolders ?? []) scopes.push({ kind: 'folder', uri: folder.uri.toString() });
     return scopes;
   }
+  remoteName(): string | undefined {
+    return vscode.env.remoteName;
+  }
   async update(key: string, value: unknown, scope: SettingsScope): Promise<void> {
     const target = scope.kind === 'user' ? vscode.ConfigurationTarget.Global : scope.kind === 'workspace' ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.WorkspaceFolder;
     await vscode.workspace.getConfiguration(CONFIG_SECTION, scopeUri(scope)).update(key, value, target);

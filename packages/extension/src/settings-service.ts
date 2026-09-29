@@ -27,6 +27,8 @@ export interface SettingsStorage {
   inheritedScope?(scope: SettingsScope): SettingsScope | undefined;
   availableScopes(scope: SettingsScope): SettingsScope[];
   update(key: string, value: unknown, scope: SettingsScope): Promise<void>;
+  /** `vscode.env.remoteName`, when the window is a remote window (WSL, SSH, dev container, Codespaces). */
+  remoteName?(): string | undefined;
 }
 
 type RecordValue = Record<string, unknown>;
@@ -168,7 +170,8 @@ export class SettingsService {
     }
     const claude = this.stringValue(this.storage.effective(PRIMARY_PROFILE_KEYS.claude, scope));
     const codex = this.stringValue(this.storage.effective(PRIMARY_PROFILE_KEYS.codex, scope));
-    return { scope, availableScopes: this.storage.availableScopes(scope), profiles, environment: await this.environmentRows(scope), primaryProfiles: { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) } };
+    const remoteName = this.storage.remoteName?.();
+    return { scope, availableScopes: this.storage.availableScopes(scope), profiles, environment: await this.environmentRows(scope), primaryProfiles: { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) }, ...(remoteName !== undefined ? { remoteName } : {}) };
   }
   private stringValue(value: unknown): string | undefined { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }
   private async profileSnapshot(profile: ProviderProfile, source: 'local' | 'inherited', sourceScope: SettingsScope | undefined, scope: SettingsScope): Promise<SettingsProfile> {

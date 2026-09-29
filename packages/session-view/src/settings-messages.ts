@@ -53,6 +53,8 @@ export interface SettingsSnapshot {
   profiles: SettingsProfile[];
   environment: SettingsEnvironmentRow[];
   primaryProfiles: Partial<Record<AgentProvider, string>>;
+  /** `vscode.env.remoteName` (e.g. 'wsl', 'ssh-remote'), when the window is a remote window. */
+  remoteName?: string;
 }
 
 export interface SettingsProfileFields {

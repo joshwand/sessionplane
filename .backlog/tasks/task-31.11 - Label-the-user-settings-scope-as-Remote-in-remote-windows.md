@@ -1,9 +1,11 @@
 ---
 id: TASK-31.11
 title: Label the user settings scope as Remote in remote windows
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-09-29 05:34'
+updated_date: '2026-09-29 06:13'
 labels: []
 dependencies: []
 parent_task_id: TASK-31
@@ -30,3 +32,15 @@ In a remote window (WSL, SSH, container) the settings panel writes user-scope va
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-29 06:13
+---
+executor: claude
+session: 9653068d-f725-4252-83b7-33e3d740ccb8
+agent: worktree-agent-a744fa385c18f4adf
+starting: implement remote-aware label for the user settings scope in settings-panel.ts, session-view SettingsScope, and webview Settings.tsx
+---
+<!-- COMMENTS:END -->

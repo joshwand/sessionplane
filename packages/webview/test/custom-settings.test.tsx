@@ -148,3 +148,46 @@ describe('custom Settings', () => {
     expect(screen.queryByText('Save profile')).toBeNull();
   });
 });
+
+describe('custom Settings scope label in a remote window', () => {
+  it('labels the user scope plainly "User" in a local window', async () => {
+    await mount();
+    expect(screen.getByLabelText('Scope').querySelector('option[value="user"]')?.textContent).toBe('User');
+    expect(screen.queryByText(/Remote settings file/)).toBeNull();
+  });
+
+  it('labels the user scope with a readable remote name and shows the remote settings note', async () => {
+    posted.length = 0;
+    render(<Settings />);
+    await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
+    reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: { ...snapshot, remoteName: 'wsl' }, baseline: 'b1' });
+    await screen.findByLabelText('API key');
+
+    expect(screen.getByLabelText('Scope').querySelector('option[value="user"]')?.textContent).toBe('User / Remote (WSL)');
+    expect(screen.getByText(/Remote settings file/)).toBeTruthy();
+  });
+
+  it('falls back to the raw remote name when it is not a recognized value', async () => {
+    posted.length = 0;
+    render(<Settings />);
+    await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
+    reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: { ...snapshot, remoteName: 'some-other-remote' }, baseline: 'b1' });
+    await screen.findByLabelText('API key');
+
+    expect(screen.getByLabelText('Scope').querySelector('option[value="user"]')?.textContent).toBe('User / Remote (some-other-remote)');
+  });
+
+  it('does not show the remote settings note once the workspace scope is selected', async () => {
+    posted.length = 0;
+    render(<Settings />);
+    await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
+    reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: { ...snapshot, remoteName: 'wsl' }, baseline: 'b1' });
+    await screen.findByLabelText('API key');
+    fireEvent.change(screen.getByLabelText('Scope'), { target: { value: 'workspace' } });
+    const workspaceSnapshot = { ...snapshot, scope: { kind: 'workspace' as const }, remoteName: 'wsl' };
+    const load = posted.findLast((message: any) => message.type === 'loadSettings') as any;
+    reply({ type: 'settingsSnapshot', requestId: load.requestId, snapshot: workspaceSnapshot, baseline: 'workspace' });
+    await waitFor(() => expect((screen.getByLabelText('Scope') as HTMLSelectElement).value).toBe('workspace'));
+    expect(screen.queryByText(/Remote settings file/)).toBeNull();
+  });
+});

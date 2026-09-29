@@ -104,6 +104,11 @@ export const commands = {
   },
 };
 
+/** `vscode.env`. A test sets `env.remoteName` before constructing the code under test to simulate a remote window. */
+export const env = {
+  remoteName: undefined as string | undefined,
+};
+
 export const workspace = {
   findFiles: (_include: unknown, _exclude?: unknown, _maxResults?: number) =>
     Promise.resolve([] as { fsPath: string }[]),

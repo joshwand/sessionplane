@@ -19,8 +19,21 @@ type Draft = Required<Pick<SettingsProfileFields, 'displayName' | 'baseUrl' | 'h
 
 const EMPTY_DRAFT: Draft = { displayName: '', baseUrl: '', harnesses: ['claude'], credentialEnvVar: '', noAuth: false, primaryModel: '', subagentModel: '', catalog: [] };
 
-function scopeLabel(scope: SettingsScope): string {
-  if (scope.kind === 'user') return 'User';
+/** Readable names for `vscode.env.remoteName`. An unlisted remote name is shown as-is. */
+const REMOTE_NAME_LABELS: Record<string, string> = {
+  wsl: 'WSL',
+  'ssh-remote': 'SSH',
+  'dev-container': 'Dev Container',
+  codespaces: 'Codespaces',
+};
+const REMOTE_SETTINGS_NOTE = 'Values saved here may be stored in the Remote settings file. Use "Preferences: Open Remote Settings (JSON)" from the Command Palette to view it.';
+
+function remoteLabel(remoteName: string): string {
+  return REMOTE_NAME_LABELS[remoteName] ?? remoteName;
+}
+
+function scopeLabel(scope: SettingsScope, remoteName?: string): string {
+  if (scope.kind === 'user') return remoteName === undefined ? 'User' : `User / Remote (${remoteLabel(remoteName)})`;
   if (scope.kind === 'workspace') return 'Workspace';
   return `Folder: ${scope.uri}`;
 }
@@ -199,15 +212,16 @@ export function Settings(): JSX.Element {
     </nav>
     <section className="vs-settings-main">
       <div className="settings-toolbar"><h2>{tab === 'providers' ? 'Providers' : 'Environment'}</h2>
-        <label>Scope <select disabled={busy} className="settings-scope" value={snapshot === undefined ? 'user' : scopeKey(snapshot.scope)} onChange={(event) => changeScope(event.target.value)}>{(snapshot?.availableScopes ?? [{ kind: 'user' }]).map((scope) => <option key={scopeKey(scope)} value={scopeKey(scope)}>{scopeLabel(scope)}</option>)}</select></label>
+        <label>Scope <select disabled={busy} className="settings-scope" value={snapshot === undefined ? 'user' : scopeKey(snapshot.scope)} onChange={(event) => changeScope(event.target.value)}>{(snapshot?.availableScopes ?? [{ kind: 'user' }]).map((scope) => <option key={scopeKey(scope)} value={scopeKey(scope)}>{scopeLabel(scope, snapshot?.remoteName)}</option>)}</select></label>
       </div>
+      {snapshot?.remoteName !== undefined && snapshot.scope.kind === 'user' && <p className="muted settings-remote-note">{REMOTE_SETTINGS_NOTE}</p>}
       {dirtyBlocked && <div className="settings-error">You have unsaved changes. Save or discard them before changing sections, scope, or provider. <button onClick={discard}>Discard and reload</button></div>}
       {error !== undefined && <div className="settings-error" role="alert">{error}</div>}
       {notice !== undefined && <div className="settings-status" role="status">{notice}</div>}
       {snapshot === undefined ? <p className="muted">Loading settings…</p> : tab === 'environment' || snapshot.scope.kind === 'folder' ? <section className="env-slot"><p className="muted">Profile variables override these variables.</p><EnvironmentEditor key={`general-${editorKey}`} rows={snapshot.environment} scope={snapshot.scope} baseline={baseline} busy={busy} {...(error === undefined ? {} : { error })} requestId={requestId} onSave={(message) => send(message)} onRemove={(message) => send(message)} onDirtyChange={setEnvironmentDirty} /></section> : <section className="profile-form">
         <select className="mobile-provider-select" aria-label="Provider profile" value={selectedId} onChange={(event) => navigateToProfile(event.target.value)}>{newProfile && selectedId !== undefined && <option value={selectedId}>Custom provider</option>}{snapshot.profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.fields.displayName ?? profile.id}</option>)}</select>
         {selectedId === undefined ? <p className="muted">Select a provider.</p> : <>
-          <h3 className="profile-heading">{newProfile ? 'Custom provider' : draft.displayName || selectedId}</h3><p className="muted profile-description">{selected?.preset && selected.source === 'inherited' && selected.sourceScope === undefined ? 'Built-in defaults. Saving creates an override here.' : selected?.source === 'inherited' ? `Inherited from ${scopeLabel(selected.sourceScope ?? { kind: 'user' })}. Saving creates an override here.` : 'Configured in this scope.'}</p>
+          <h3 className="profile-heading">{newProfile ? 'Custom provider' : draft.displayName || selectedId}</h3><p className="muted profile-description">{selected?.preset && selected.source === 'inherited' && selected.sourceScope === undefined ? 'Built-in defaults. Saving creates an override here.' : selected?.source === 'inherited' ? `Inherited from ${scopeLabel(selected.sourceScope ?? { kind: 'user' }, snapshot?.remoteName)}. Saving creates an override here.` : 'Configured in this scope.'}</p>
           {selected?.source === 'inherited' && !overriding && <div className="settings-status">This provider is inherited. <button onClick={() => setOverriding(true)}>Override here</button></div>}
           <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Connection</legend><div className="field-grid"><label className="field">Display name<input value={draft.displayName} onChange={(event) => setField('displayName', event.target.value)} /></label><label className="field">Endpoint<input type="url" value={draft.baseUrl} onChange={(event) => setField('baseUrl', event.target.value)} /></label><fieldset className="fieldset-agents field"><legend>Supported agents</legend><div className="harnesses">{(['claude', 'codex'] as AgentProvider[]).map((agent) => <label key={agent}><input type="checkbox" checked={draft.harnesses.includes(agent)} onChange={(event) => setField('harnesses', event.target.checked ? [...draft.harnesses, agent] : draft.harnesses.filter((item) => item !== agent))} /> {agent === 'claude' ? 'Claude' : 'Codex'}</label>)}</div></fieldset><label className="field checkbox-field"><input type="checkbox" checked={draft.noAuth} onChange={(event) => setField('noAuth', event.target.checked)} /> No authentication required (local proxy with no key)</label>{!draft.noAuth && <label className="field">Credential environment variable<input value={draft.credentialEnvVar} onChange={(event) => setField('credentialEnvVar', event.target.value)} /></label>}</div></fieldset>
           <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Models</legend><div className="field-grid"><label className="field">Primary model<select value={draft.primaryModel} onChange={(event) => setField('primaryModel', event.target.value)}><option value="">Select a model</option>{models}</select></label><label className="field">Subagent model<select value={draft.subagentModel} onChange={(event) => setField('subagentModel', event.target.value)}><option value="">Select a model</option>{models}</select></label></div><details className="advanced"><summary>Add a manual model ID</summary><div className="actions"><input aria-label="Manual model ID" value={manualModelId} placeholder="Manual model ID" onChange={(event) => setManualModelId(event.target.value)} /><button type="button" onClick={addModel}>Add model</button></div></details></fieldset>
