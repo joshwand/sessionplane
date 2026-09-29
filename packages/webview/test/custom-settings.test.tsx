@@ -13,6 +13,52 @@ async function mount() { posted.length = 0; render(<Settings />); await waitFor(
 
 afterEach(() => { cleanup(); posted.length = 0; });
 
+describe('custom Settings noAuth toggle', () => {
+  const noAuthSnapshot: SettingsSnapshot = {
+    ...snapshot,
+    profiles: [{
+      id: 'local-proxy', preset: false, source: 'local',
+      credential: { source: 'none', description: 'No authentication required' }, environment: [],
+      fields: { displayName: 'Local Proxy', baseUrl: 'http://localhost:4000', harnesses: ['codex'], credentialEnvVar: '', noAuth: true, primaryModel: 'm1', subagentModel: 'm1', catalog: [{ id: 'm1', canonical: 'm1' }] },
+    }],
+  };
+
+  it('hides the credential field and API key section for a noAuth profile', async () => {
+    posted.length = 0;
+    render(<Settings />);
+    await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
+    reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: noAuthSnapshot, baseline: 'b1' });
+    await screen.findByRole('heading', { name: 'Local Proxy' });
+    expect((screen.getByLabelText('No authentication required (local proxy with no key)') as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByLabelText('Credential environment variable')).toBeNull();
+    expect(screen.queryByLabelText('API key')).toBeNull();
+  });
+
+  it('unchecking noAuth reveals the credential field and API key section again', async () => {
+    await mount();
+    expect((screen.getByLabelText('No authentication required (local proxy with no key)') as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByLabelText('No authentication required (local proxy with no key)'));
+    expect(screen.queryByLabelText('Credential environment variable')).toBeNull();
+    expect(screen.queryByLabelText('API key')).toBeNull();
+    fireEvent.click(screen.getByLabelText('No authentication required (local proxy with no key)'));
+    expect(screen.getByLabelText('Credential environment variable')).toBeTruthy();
+    expect(screen.getByLabelText('API key')).toBeTruthy();
+  });
+
+  it('submits noAuth: true and omits the credential field when saving a noAuth profile', async () => {
+    posted.length = 0;
+    render(<Settings />);
+    await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
+    reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot, baseline: 'b1' });
+    await screen.findByLabelText('API key');
+    fireEvent.click(screen.getByLabelText('No authentication required (local proxy with no key)'));
+    fireEvent.click(screen.getByText('Save profile'));
+    const save = posted.find((message: any) => message.type === 'saveProfile') as any;
+    expect(save).toBeDefined();
+    expect(save.fields.noAuth).toBe(true);
+  });
+});
+
 describe('custom Settings', () => {
   it('stores a typed key only after the profile save succeeds', async () => {
     await mount();
