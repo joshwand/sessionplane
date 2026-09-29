@@ -12,6 +12,13 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // Managed-job lifecycle publication follows a 1s production poll; Vitest also defaults to 1s.
 const eventual = { timeout: 10_000, interval: 100 };
 async function until(check: () => boolean, message: string) { for (let n = 0; n < 100; n++) { if (check()) return; await pause(50); } throw new Error(message); }
+// Surfaces the JSON-RPC error message/code when a response has no result, instead of
+// letting the caller hit a bare "Cannot read properties of undefined" on `.result`.
+function expectResult<T = any>(response: any, method: string): T {
+  if (response?.error) throw new Error(`${method} returned an error: ${response.error.message ?? JSON.stringify(response.error)} (code ${response.error.code})`);
+  if (response?.result === undefined) throw new Error(`${method} returned neither a result nor an error: ${JSON.stringify(response)}`);
+  return response.result;
+}
 async function waitForExit(child: ChildProcess, timeoutMs: number, message: string) {
   if (child.exitCode !== null || child.signalCode !== null) return;
   await new Promise<void>((resolve, reject) => {
@@ -117,7 +124,7 @@ describe('built daemon detached-job lifecycle', () => {
     expect((await first.call('jobs.get', { jobId: ordinary.result.job.jobId })).result.job.completion).toBeUndefined();
     await expect(first.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, command: { executable: process.execPath, args: ['-e', 'process.exit(0)'] } })).resolves.toMatchObject({ error: expect.anything() });
 
-    const created = await first.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = created.result.session.sessionId;
+    const created = await first.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = expectResult(created, 'sessions.create').session.sessionId;
     await first.call('sessions.send', { sessionId, text: 'remain busy until the job exits' });
     let thread: any; await vi.waitFor(() => { thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.id === sessionId); expect(thread?.activeTurnId).toBeTruthy(); }, eventual);
     const spawned = await first.call('jobs.spawn', { kind: 'shell', cwd: root, deliverOnExit: true, provenance: { sessionId, turnId: thread.activeTurnId }, command: { executable: process.execPath, args: ['-e', "process.stdout.write('completion-marker\\n');process.exit(7)"] } }); const job = spawned.result.job;
@@ -155,7 +162,7 @@ describe('built daemon detached-job lifecycle', () => {
   }, 35_000);
   it('delivers empty, already-sampled, and stopped opted-in child outcomes through public RPCs', async () => {
     const root = mkdtempSync(join(tmpdir(), 'vsagent-built-terminal-results-')); roots.push(root); const daemon = await launch(root);
-    const created = await daemon.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = created.result.session.sessionId;
+    const created = await daemon.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = expectResult(created, 'sessions.create').session.sessionId;
     const completionTexts = () => fakeUserTexts(root, sessionId).filter((text) => text.startsWith('VSAgent job completion result'));
     const finishCompletion = async (count: number) => {
       await vi.waitFor(() => expect(completionTexts()).toHaveLength(count), eventual);
@@ -190,7 +197,7 @@ describe('built daemon detached-job lifecycle', () => {
   }, 35_000);
   it('keeps a supervisor-owned ticking job alive across a built daemon restart', async () => {
     const root = mkdtempSync(join(tmpdir(), 'vsagent-built-job-')); roots.push(root); const first = await launch(root);
-    const created = await first.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = created.result.session.sessionId;
+    const created = await first.call('sessions.create', { cwd: root, provider: 'codex', permissionMode: 'plan' }); const sessionId = expectResult(created, 'sessions.create').session.sessionId;
     await first.call('sessions.send', { sessionId, text: 'controlled initiating turn' });
     let thread: any; await vi.waitFor(() => { thread = JSON.parse(readFileSync(join(root, 'fake', 'threads.json'), 'utf8')).threads.find((candidate: any) => candidate.activeTurnId); expect(thread).toBeDefined(); }, eventual);
     const spawned = await first.call('jobs.spawn', { kind: 'shell', cwd: root, provenance: { sessionId, turnId: thread.activeTurnId }, command: { executable: process.execPath, args: ['-e', "let n=0;setInterval(()=>process.stdout.write('tick'+(++n)+'\\n'),30)"] } }); const job = spawned.result.job;
