@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-27 23:28'
-updated_date: '2026-09-28 18:44'
+updated_date: '2026-10-01 04:16'
 labels:
   - lifecycle
 dependencies: []
@@ -42,6 +42,8 @@ Background tool runs (for example a Bash command started with run_in_background 
 [c8ace180-6846-4cd7-a0b8-fdae01380553] Implemented composer + sidebar tool-run visibility (webview/session-view only; daemon root-cause criterion #1 left to the other session). Composer: work-projection.ts backgroundWorkTask() (dock selection) and the useSessionTasks fallback loop now include kind tool-run alongside subagent; ComposerWorkSummary.tsx sessionAgents() likewise, with a RUN/AGENT badge on each session-fallback row; BackgroundWorkDock.tsx badges rows AGENT/RUN and broadens backgroundDescendants(). Aggregate WorkSummary counts (activeTaskCount etc.) for the ready task-tree path stay subagent-only, matching an existing locked test (work-projection.test.ts:66-70); only the session-fallback counting path was broadened, since that is where the reported bug (background Bash invisible) actually occurs. Sidebar: session-view.ts sessionTaskRows() now filters out a tool-run task unless state===running (subagent rows unaffected); hasTaskRows() reuses the same filter. Updated TASK-4-era tests that had assumed a settled tool-run keeps its row (sidebar-model.test.ts busy() fixture, sidebar-view.test.tsx "offers a settled task neither affordance" / "hands the stop back" / "names a task row" tests) and added new coverage: session-view-tree.test.ts (2 tests), background-work-dock.test.tsx (2 tests), composer-work-summary.test.tsx (2 tests). Verified: pnpm -r build clean; pnpm --filter @vsagent/webview test → 48 files / 916 tests passed. Memory: proposing two sentence-level edits to _memory/knowledgeBase/designs/m3-detached-work.md (not applied, per instructions) — see final report for exact text. Left In Progress; not checking acceptance criteria or moving to Done.
 
 [c8ace180-6846-4cd7-a0b8-fdae01380553] Merged webview/session-view part to main. Orchestrator reran session-view (75) and webview (916) tests on main, all passing. m3-detached-work.md terminology table updated. Remaining: AC #1, whether the daemon receives task_started for a run_in_background Bash call in a daemon-hosted session (design unknown 7.8); composer aggregate counts in the ready-tree path stay subagent-only by design of work-projection tests; live check in VS Code.
+
+[01a0f5aa-c71a-7d53-9688-9ae1cd2f722c] executor: codex; diagnostic investigation in main checkout. Live sessions.list for b22cabea-2195-431f-82b7-e2a71e789cb1 confirms attached runner received background Bash task bnwipvp2a (Run PersonFromVid on all 55 videos), but projected state stopped while OS PIDs 3415/3419 remained alive. Running daemon build 8f8ba65.1790627568434 matches installed extension 0.3.5. That revision calls TaskTracker.settleRunning on every result and marks all running tasks stopped. Main already replaces this with settleForegroundRunning in 244ada2, with terminal-state follow-up 6a401ba. No new implementation needed for this reproduction; updated daemon has not been installed/restarted because active work would be interrupted. Architecture/design already describe corrected foreground-only settlement; no durable documentation change needed. AC1 evidence now available; task status and ownership retained.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
