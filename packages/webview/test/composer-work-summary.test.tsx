@@ -1,14 +1,14 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { DetachedJob, Session, TaskNode, TaskSummary } from '@vsagent/protocol';
 
 import { App } from '../src/App.js';
-import { ComposerWorkSummary } from '../src/ComposerWorkSummary.js';
+import { ComposerWorkSummary, SETTLED_AGENT_GRACE_MS } from '../src/ComposerWorkSummary.js';
 import type { HostMessage, ViewMessage } from '../src/bridge.js';
 import type { WorkProjectionState } from '../src/work-projection.js';
 
-afterEach(() => { cleanup(); posted.length = 0; });
+afterEach(() => { vi.useRealTimers(); cleanup(); posted.length = 0; });
 
 const posted: ViewMessage[] = [];
 
@@ -241,5 +241,57 @@ describe('ComposerWorkSummary', () => {
     fireEvent.change(textarea, { target: { value: 'keep normal send' } });
     fireEvent.keyDown(textarea, { key: 'Enter' });
     expect(posted.filter((message) => message.type === 'send')).toEqual([{ type: 'send', text: 'keep normal send' }]);
+  });
+
+  describe('watched agent grace period', () => {
+    const fallbackState = (): WorkProjectionState => state({ tasks: [], jobs: [], taskTree: 'unsupported', detachedJobs: 'unsupported', discoveryComplete: false });
+    const renderWith = (tasks: TaskSummary[]) => {
+      const ui = (list: TaskSummary[]): JSX.Element => <ComposerWorkSummary permissionCount={0} state={fallbackState()} sessionTasks={list} sessionKey="s1" onOpenBackgroundWork={() => undefined} />;
+      const view = render(ui(tasks));
+      return { ...view, update: (list: TaskSummary[]) => view.rerender(ui(list)) };
+    };
+    const list = (container: HTMLElement): string => container.querySelector('[aria-label="Current-session agents"]')?.textContent ?? '';
+
+    it('keeps a settled watched row for the grace period, then moves it behind show-closed', () => {
+      vi.useFakeTimers();
+      const running = sessionTask('a', 'running', { label: 'Agent A' });
+      const { container, getByRole, update } = renderWith([running]);
+      fireEvent.click(getByRole('button', { name: /^Agents/ }));
+      update([{ ...running, state: 'ok' }]);
+      expect(list(container)).toContain('Agent A');
+      act(() => { vi.advanceTimersByTime(SETTLED_AGENT_GRACE_MS - 1_000); });
+      expect(list(container)).toContain('Agent A');
+      act(() => { vi.advanceTimersByTime(2_000); });
+      expect(list(container)).not.toContain('Agent A');
+      expect(list(container)).toContain('Show 1 closed');
+    });
+
+    it('shows only running rows after collapsing and re-expanding', () => {
+      vi.useFakeTimers();
+      const a = sessionTask('a', 'running', { label: 'Agent A' });
+      const b = sessionTask('b', 'running', { label: 'Agent B' });
+      const { container, getByRole, update } = renderWith([a, b]);
+      const chip = getByRole('button', { name: /^Agents/ });
+      fireEvent.click(chip);
+      update([{ ...a, state: 'ok' }, b]);
+      expect(list(container)).toContain('Agent A');
+      fireEvent.click(chip);
+      fireEvent.click(chip);
+      expect(list(container)).not.toContain('Agent A');
+      expect(list(container)).toContain('Agent B');
+      expect(list(container)).toContain('Show 1 closed');
+    });
+
+    it('never hides a row that is still running after the grace period', () => {
+      vi.useFakeTimers();
+      const a = sessionTask('a', 'running', { label: 'Agent A' });
+      const b = sessionTask('b', 'running', { label: 'Agent B' });
+      const { container, getByRole, update } = renderWith([a, b]);
+      fireEvent.click(getByRole('button', { name: /^Agents/ }));
+      update([{ ...a, state: 'ok' }, b]);
+      act(() => { vi.advanceTimersByTime(SETTLED_AGENT_GRACE_MS * 2); });
+      expect(list(container)).toContain('Agent B');
+      expect(list(container)).not.toContain('Agent A');
+    });
   });
 });
