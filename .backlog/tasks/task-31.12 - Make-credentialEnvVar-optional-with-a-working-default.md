@@ -1,0 +1,34 @@
+---
+id: TASK-31.12
+title: Make credentialEnvVar optional with a working default
+status: To Do
+assignee: []
+created_date: '2026-10-02 17:04'
+labels: []
+dependencies: []
+parent_task_id: TASK-31
+ordinal: 222152
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+A provider profile must currently name a credential environment variable unless noAuth is set (protocol validateProfile, packages/extension/src/profile-preferences.ts ~201-212, settings-service.ts saveProfile validation). This caused a user-visible failure: unchecking 'No authentication' left the hidden credential variable blank, Save was rejected, and the typed API key was discarded.
+
+Make credentialEnvVar optional. When blank, use a default that works. Fill the field in only to override it. The effective variable is credentialEnvVar if set. Otherwise, for Claude it is the profile's anthropicCredentialVar (default ANTHROPIC_AUTH_TOKEN), and for Codex it is OPENAI_API_KEY. That effective name drives the ambient-environment fallback in resolveCredential, the Codex env/env_key, and the credential status text. The settings UI shows the default as the field's placeholder.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Profiles with an empty or absent credentialEnvVar pass validation in protocol, extension settings parsing, and the settings service
+- [ ] #2 Daemon resolves the effective credential variable per harness when credentialEnvVar is blank, for both the ambient fallback and Codex env/env_key
+- [ ] #3 Extension credential status and profile picker use the effective default name, never an empty one
+- [ ] #4 Settings UI: field is optional with the default shown as placeholder; unchecking No authentication with a blank field saves and stores a typed key
+- [ ] #5 Unit tests cover the above; package.json settings schema and the custom-settings-window design describe the field as optional with its default
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+<!-- DOD:END -->
