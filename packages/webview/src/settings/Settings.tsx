@@ -3,6 +3,7 @@ import type {
   AgentProvider,
   ModelCatalogEntry,
 } from '@vsagent/protocol';
+import { DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR, DEFAULT_CODEX_CREDENTIAL_ENV_VAR } from '@vsagent/protocol';
 import type {
   SettingsHostMessage,
   SettingsProfile,
@@ -49,6 +50,16 @@ function profileDraft(profile: SettingsProfile | undefined): Draft {
     credentialEnvVar: f?.credentialEnvVar ?? '', noAuth: f?.noAuth ?? false, primaryModel: f?.primaryModel ?? '', subagentModel: f?.subagentModel ?? '',
     catalog: [...(f?.catalog ?? [])],
   };
+}
+
+const CREDENTIAL_PLACEHOLDER_SEPARATOR = ' / ';
+
+/** The default variable names shown when the credential variable is left blank, one per selected harness. */
+function credentialPlaceholder(harnesses: readonly AgentProvider[]): string {
+  const names: string[] = [];
+  if (harnesses.includes('claude')) names.push(DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR);
+  if (harnesses.includes('codex')) names.push(DEFAULT_CODEX_CREDENTIAL_ENV_VAR);
+  return names.join(CREDENTIAL_PLACEHOLDER_SEPARATOR);
 }
 
 function sameDraft(a: Draft, b: Draft): boolean { return JSON.stringify(a) === JSON.stringify(b); }
@@ -223,7 +234,7 @@ export function Settings(): JSX.Element {
         {selectedId === undefined ? <p className="muted">Select a provider.</p> : <>
           <h3 className="profile-heading">{newProfile ? 'Custom provider' : draft.displayName || selectedId}</h3><p className="muted profile-description">{selected?.preset && selected.source === 'inherited' && selected.sourceScope === undefined ? 'Built-in defaults. Saving creates an override here.' : selected?.source === 'inherited' ? `Inherited from ${scopeLabel(selected.sourceScope ?? { kind: 'user' }, snapshot?.remoteName)}. Saving creates an override here.` : 'Configured in this scope.'}</p>
           {selected?.source === 'inherited' && !overriding && <div className="settings-status">This provider is inherited. <button onClick={() => setOverriding(true)}>Override here</button></div>}
-          <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Connection</legend><div className="field-grid"><label className="field">Display name<input value={draft.displayName} onChange={(event) => setField('displayName', event.target.value)} /></label><label className="field">Endpoint<input type="url" value={draft.baseUrl} onChange={(event) => setField('baseUrl', event.target.value)} /></label><fieldset className="fieldset-agents field"><legend>Supported agents</legend><div className="harnesses">{(['claude', 'codex'] as AgentProvider[]).map((agent) => <label key={agent}><input type="checkbox" checked={draft.harnesses.includes(agent)} onChange={(event) => setField('harnesses', event.target.checked ? [...draft.harnesses, agent] : draft.harnesses.filter((item) => item !== agent))} /> {agent === 'claude' ? 'Claude' : 'Codex'}</label>)}</div></fieldset><label className="field checkbox-field"><input type="checkbox" checked={draft.noAuth} onChange={(event) => setField('noAuth', event.target.checked)} /> No authentication required (local proxy with no key)</label>{!draft.noAuth && <label className="field">Credential environment variable<input value={draft.credentialEnvVar} onChange={(event) => setField('credentialEnvVar', event.target.value)} /></label>}</div></fieldset>
+          <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Connection</legend><div className="field-grid"><label className="field">Display name<input value={draft.displayName} onChange={(event) => setField('displayName', event.target.value)} /></label><label className="field">Endpoint<input type="url" value={draft.baseUrl} onChange={(event) => setField('baseUrl', event.target.value)} /></label><fieldset className="fieldset-agents field"><legend>Supported agents</legend><div className="harnesses">{(['claude', 'codex'] as AgentProvider[]).map((agent) => <label key={agent}><input type="checkbox" checked={draft.harnesses.includes(agent)} onChange={(event) => setField('harnesses', event.target.checked ? [...draft.harnesses, agent] : draft.harnesses.filter((item) => item !== agent))} /> {agent === 'claude' ? 'Claude' : 'Codex'}</label>)}</div></fieldset><label className="field checkbox-field"><input type="checkbox" checked={draft.noAuth} onChange={(event) => setField('noAuth', event.target.checked)} /> No authentication required (local proxy with no key)</label>{!draft.noAuth && <label className="field">Credential environment variable (optional)<input value={draft.credentialEnvVar} placeholder={credentialPlaceholder(draft.harnesses)} onChange={(event) => setField('credentialEnvVar', event.target.value)} /></label>}</div></fieldset>
           <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Models</legend><div className="field-grid"><label className="field">Primary model<select value={draft.primaryModel} onChange={(event) => setField('primaryModel', event.target.value)}><option value="">Select a model</option>{models}</select></label><label className="field">Subagent model<select value={draft.subagentModel} onChange={(event) => setField('subagentModel', event.target.value)}><option value="">Select a model</option>{models}</select></label></div><details className="advanced"><summary>Add a manual model ID</summary><div className="actions"><input aria-label="Manual model ID" value={manualModelId} placeholder="Manual model ID" onChange={(event) => setManualModelId(event.target.value)} /><button type="button" onClick={addModel}>Add model</button></div></details></fieldset>
           {!draft.noAuth && <fieldset className="settings-group"><legend>API key</legend><p className="key-status">{selected?.credential.description ?? 'Key not configured'}</p><div className="key-row"><input aria-label="API key" disabled={providerLocked} type="password" value={key} onChange={(event) => setKey(event.target.value)} placeholder="Paste API key" /><button disabled={busy || key === '' || profileDirty || environmentDirty} onClick={setProviderKey}>Replace key</button><button className="quiet-action" disabled={busy || profileDirty || environmentDirty} onClick={removeProviderKey}>Remove key</button></div><p className="muted">Shared across workspaces using this profile.</p></fieldset>}
           <div className="actions"><button className="primary" disabled={!editable || providerLocked} onClick={save}>Save profile</button>{dirty && <span className="dirty">Unsaved changes</span>}</div>

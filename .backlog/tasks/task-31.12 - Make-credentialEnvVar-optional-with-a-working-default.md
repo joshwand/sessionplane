@@ -4,7 +4,7 @@ title: Make credentialEnvVar optional with a working default
 status: To Do
 assignee: []
 created_date: '2026-10-02 17:04'
-updated_date: '2026-10-02 17:09'
+updated_date: '2026-10-02 17:15'
 labels: []
 dependencies: []
 parent_task_id: TASK-31
@@ -38,4 +38,6 @@ Make credentialEnvVar optional. When blank, use a default that works. Fill the f
 
 <!-- SECTION:NOTES:BEGIN -->
 [70a4589a part A] Protocol helper effectiveCredentialEnvVar, daemon resolveCredential/resolveProfile, extension preferences/settings-service/profile-secrets/picker, package.json schema done with tests; pnpm -r build clean. Part B (webview UI) and design doc updates remain.
+
+[70a4589a part B] Webview: credential field labelled optional with per-harness default placeholder from protocol constants. saveProfile for unchecked noAuth with blank var sends only noAuth false, which the service accepts, then setProviderKey follows. Tests in custom-settings.test.tsx; webview suite 930 passed; pnpm -r build clean. Failed-save key discard unchanged. Design doc updates remain.
 <!-- SECTION:NOTES:END -->
