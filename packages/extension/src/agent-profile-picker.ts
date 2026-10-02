@@ -23,6 +23,7 @@ import {
   profileCredentialStatus,
   setProfileSecret,
   type ProfileSecretStore,
+  profileCredentialVar,
 } from "./profile-secrets.js";
 
 const AGENT_ORDER: readonly AgentProvider[] = ["claude", "codex"];
@@ -62,9 +63,9 @@ export async function credentialStatusForProfile(
   } else if (!environment.ok) {
     warnings.add(`Provider profile '${profile.id}' environment could not be resolved: ${environment.error}`);
   } else {
-    const configuredCredential = mergeEnvironmentLayers(sessionEnvironment.env, environment.env)?.[profile.credentialEnvVar];
+    const configuredCredential = mergeEnvironmentLayers(sessionEnvironment.env, environment.env)?.[profileCredentialVar(profile)];
     if (configuredCredential !== undefined && configuredCredential !== '') {
-      return { source: "environment" as const, description: `Environment configuration ${profile.credentialEnvVar}` };
+      return { source: "environment" as const, description: `Environment configuration ${profileCredentialVar(profile)}` };
     }
   }
   return storedOrAmbient;

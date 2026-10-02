@@ -30,6 +30,7 @@ import {
   profileCredentialStatus,
   resolveProfileCredential,
   setProfileSecret,
+  profileCredentialVar,
 } from './profile-secrets.js';
 import { SessionProfiles } from './session-profiles.js';
 import { SettingsPanel, VsCodeSettingsStorage } from './settings-panel.js';
@@ -1211,7 +1212,7 @@ async function pickProviderProfile(): Promise<ProviderProfile | undefined> {
     profiles.map((profile) => ({
       label: profile.displayName,
       description: profile.id,
-      detail: `${profile.credentialEnvVar} · ${profile.harnesses.join(', ')}`,
+      detail: `${profileCredentialVar(profile)} · ${profile.harnesses.join(', ')}`,
       profile,
     })),
     { placeHolder: 'Provider profile' },

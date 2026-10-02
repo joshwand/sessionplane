@@ -4,6 +4,7 @@ title: Make credentialEnvVar optional with a working default
 status: To Do
 assignee: []
 created_date: '2026-10-02 17:04'
+updated_date: '2026-10-02 17:09'
 labels: []
 dependencies: []
 parent_task_id: TASK-31
@@ -32,3 +33,9 @@ Make credentialEnvVar optional. When blank, use a default that works. Fill the f
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[70a4589a part A] Protocol helper effectiveCredentialEnvVar, daemon resolveCredential/resolveProfile, extension preferences/settings-service/profile-secrets/picker, package.json schema done with tests; pnpm -r build clean. Part B (webview UI) and design doc updates remain.
+<!-- SECTION:NOTES:END -->
