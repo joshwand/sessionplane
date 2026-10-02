@@ -4,7 +4,7 @@ title: Discover provider model IDs from services in settings
 status: To Do
 assignee: []
 created_date: '2026-09-21 21:47'
-updated_date: '2026-09-27 02:36'
+updated_date: '2026-10-02 06:03'
 labels:
   - settings
   - providers
@@ -48,4 +48,6 @@ Follow-up to TASK-67: populate the primary and subagent model pickers in the cus
 [01a0b1db-108a-70c0-bed3-f87004e4c4a3] executor: codex; requested follow-up captured only, no implementation started.
 
 [8e4c1148-460e-4488-a78e-e61c4cc84bec] Rescoped to settings-UI-only per user-approved edit: TASK-89 now consumes TASK-90's catalog-discovery service (fetching, credentials, caching, non-text filtering) instead of implementing its own; added dependency on TASK-90. No implementation performed.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor: codex. User requests daemon-backed model dropdowns throughout the expanded custom window, including Claude/Codex CLI-auth defaults (TASK-113). Canonical custom-settings-window.md now records proposed dual catalog paths: provider-selected unprofiled daemon lists for CLI defaults, endpoint discovery for profile selectors. Current models.list has only sessionId and cannot explicitly request Codex without a session; discovery service has no server/RPC wiring. These prerequisites need bounded implementation tasks when the expansion is approved. No implementation started; existing TASK-89 UI acceptance criteria remain in force.
 <!-- SECTION:NOTES:END -->
