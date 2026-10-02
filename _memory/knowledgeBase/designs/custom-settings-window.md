@@ -282,9 +282,14 @@ interface StoredProfileFields {
 ```
 
 Fields can be absent in stored overrides. A resolved custom profile requires a name,
-endpoint, supported agents, credential variable, nonempty catalog, and both primary
-and subagent model IDs in that catalog. A profile with `noAuth: true` (for example a
-local proxy without authentication) may omit the credential variable; the form's "No
+endpoint, supported agents, nonempty catalog, and both primary and subagent model IDs
+in that catalog. The credential variable is optional: when blank or absent,
+`effectiveCredentialEnvVar` in `protocol/providers.ts` selects a per-agent default
+(Claude: the profile's `anthropicCredentialVar`, else `ANTHROPIC_AUTH_TOKEN`; Codex:
+`OPENAI_API_KEY`). That effective name drives the ambient-environment fallback, the
+Codex `env_key`, and credential status text; the form shows the default as the empty
+field's placeholder, and a blank value is not stored. A profile with `noAuth: true`
+(for example a local proxy without authentication) ignores the credential; the form's "No
 authentication required" checkbox hides the credential and API key fields, no key is
 read or stored, and the daemon sends the `NO_AUTH_CREDENTIAL_PLACEHOLDER` constant
 from `protocol/providers.ts` as the Claude bearer token (clearing `ANTHROPIC_API_KEY`)
