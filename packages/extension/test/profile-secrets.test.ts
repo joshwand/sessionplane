@@ -86,6 +86,24 @@ describe("provider profile secrets", () => {
     });
   });
 
+  it("uses the harness default variable when credentialEnvVar is blank or absent", async () => {
+    const { store } = fakeSecrets({});
+    const { credentialEnvVar: _omitted, ...base } = OPENROUTER_PRESET;
+    const claude = { ...base, harnesses: ["claude"] as const };
+    const codex = { ...base, harnesses: ["codex"] as const, credentialEnvVar: "  " };
+    await expect(profileCredentialStatus(store, claude, {})).resolves.toEqual({
+      source: "missing",
+      description: "Missing (store a key or set ANTHROPIC_AUTH_TOKEN)",
+    });
+    await expect(
+      profileCredentialStatus(store, { ...claude, anthropicCredentialVar: "ANTHROPIC_API_KEY" }, { ANTHROPIC_API_KEY: "x" }),
+    ).resolves.toEqual({ source: "environment", description: "Environment variable ANTHROPIC_API_KEY" });
+    await expect(profileCredentialStatus(store, codex, { OPENAI_API_KEY: "x" })).resolves.toEqual({
+      source: "environment",
+      description: "Environment variable OPENAI_API_KEY",
+    });
+  });
+
   it("reports 'none' rather than 'missing' for a noAuth profile, ignoring any stored secret", async () => {
     const { store } = fakeSecrets({ "local-proxy": "should-be-ignored" });
     const noAuthProfile = { ...OPENROUTER_PRESET, id: "local-proxy", noAuth: true, credentialEnvVar: "" };

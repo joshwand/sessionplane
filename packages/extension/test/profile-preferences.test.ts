@@ -130,11 +130,11 @@ describe("resolveProfilePreferences", () => {
       "codex",
     );
     expect(result.primaryProfile?.noAuth).toBe(true);
-    expect(result.primaryProfile?.credentialEnvVar).toBe("");
+    expect(result.primaryProfile?.credentialEnvVar).toBeUndefined();
     expect(result.warnings).toEqual([]);
   });
 
-  it("rejects a custom profile with neither credentialEnvVar nor noAuth", () => {
+  it("accepts a custom profile with neither credentialEnvVar nor noAuth", () => {
     const result = resolve({
       providerProfiles: {
         "local-proxy": {
@@ -147,9 +147,10 @@ describe("resolveProfilePreferences", () => {
         },
       },
       "codex.primaryProfile": "local-proxy",
-    });
-    expect(result.primaryProfile).toBeUndefined();
-    expect(result.warnings.length).toBeGreaterThan(0);
+    }, "codex");
+    expect(result.primaryProfile?.id).toBe("local-proxy");
+    expect(result.primaryProfile?.credentialEnvVar).toBeUndefined();
+    expect(result.warnings).toEqual([]);
   });
 
   it("allows noAuth to opt a shipped preset override into no credential", () => {

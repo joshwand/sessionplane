@@ -207,9 +207,7 @@ function customProfile(
     primaryModel === undefined ||
     subagentModel === undefined ||
     !environment.ok ||
-    !noAuth.ok ||
-    // credentialEnvVar may only be omitted when the profile needs no auth.
-    (credentialEnvVar === undefined && noAuth.value !== true)
+    !noAuth.ok
   ) {
     return undefined;
   }
@@ -237,7 +235,7 @@ function customProfile(
     displayName,
     baseUrl,
     harnesses: hs,
-    credentialEnvVar: credentialEnvVar ?? "",
+    ...(credentialEnvVar !== undefined ? { credentialEnvVar } : {}),
     catalog,
     primaryModel,
     subagentModel,

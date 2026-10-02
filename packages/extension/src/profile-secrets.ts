@@ -1,4 +1,15 @@
-import type { ProviderProfile } from "@vsagent/protocol";
+import { effectiveCredentialEnvVar, type AgentProvider, type ProviderProfile } from "@vsagent/protocol";
+
+/**
+ * The credential variable the profile uses for `harness`, defaulting to the
+ * profile's first harness when none is known. Never empty.
+ */
+export function profileCredentialVar(
+  profile: ProviderProfile,
+  harness: AgentProvider = profile.harnesses[0] ?? "claude",
+): string {
+  return effectiveCredentialEnvVar(profile, harness);
+}
 
 /** The narrow slice of VS Code SecretStorage used by provider profiles. */
 export interface ProfileSecretStore {
@@ -42,7 +53,7 @@ export async function resolveProfileCredential(
   if (stored !== undefined && stored !== "")
     return { secret: stored, source: "secret" };
 
-  const fromEnvironment = ambient[profile.credentialEnvVar];
+  const fromEnvironment = ambient[profileCredentialVar(profile)];
   if (fromEnvironment !== undefined && fromEnvironment !== "") {
     return { source: "environment" };
   }
@@ -62,7 +73,7 @@ export async function profileCredentialStatus(
   if (source === "environment") {
     return {
       source,
-      description: `Environment variable ${profile.credentialEnvVar}`,
+      description: `Environment variable ${profileCredentialVar(profile)}`,
     };
   }
   if (source === "none") {
@@ -70,7 +81,7 @@ export async function profileCredentialStatus(
   }
   return {
     source,
-    description: `Missing (store a key or set ${profile.credentialEnvVar})`,
+    description: `Missing (store a key or set ${profileCredentialVar(profile)})`,
   };
 }
 
