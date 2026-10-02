@@ -28,6 +28,7 @@
 import {
   baseUrlFor,
   DEFAULT_NO_AUTH_CREDENTIAL_ENV_VAR,
+  effectiveCredentialEnvVar,
   NO_AUTH_CREDENTIAL_PLACEHOLDER,
   type AgentProvider,
   type ProviderProfile,
@@ -99,10 +100,11 @@ export function resolveCredential(
   profile: ProviderProfile,
   secret: string | undefined,
   ambient: NodeJS.ProcessEnv = process.env,
+  harness: AgentProvider = profile.harnesses[0] ?? 'claude',
 ): { value: string | undefined; source: CredentialSource } {
   if (profile.noAuth) return { value: NO_AUTH_CREDENTIAL_PLACEHOLDER, source: 'none' };
   if (secret !== undefined && secret !== '') return { value: secret, source: 'secret' };
-  const fromEnv = ambient[profile.credentialEnvVar];
+  const fromEnv = ambient[effectiveCredentialEnvVar(profile, harness)];
   if (fromEnv !== undefined && fromEnv !== '') return { value: fromEnv, source: 'environment' };
   return { value: undefined, source: 'missing' };
 }
@@ -119,7 +121,7 @@ export function resolveProfile(input: ResolveProfileInput): ResolvedProfile {
     return { ...UNCONFIGURED, env: userEnv };
   }
 
-  const credential = resolveCredential(profile, input.secret, { ...(input.ambient ?? process.env), ...userEnv });
+  const credential = resolveCredential(profile, input.secret, { ...(input.ambient ?? process.env), ...userEnv }, harness);
   const primaryModel = input.primaryModel ?? profile.primaryModel;
   const subagentModel = input.subagentModel ?? profile.subagentModel;
   const baseUrl = baseUrlFor(profile, harness);
@@ -150,9 +152,13 @@ export function resolveProfile(input: ResolveProfileInput): ResolvedProfile {
     // (per-defined-agent only) cannot cover.
     if (subagentModel !== undefined) env['CLAUDE_CODE_SUBAGENT_MODEL'] = subagentModel;
   } else {
-    // A noAuth profile may leave credentialEnvVar empty (see validateProfile);
-    // Codex's env_key config still needs some variable name to point at.
-    const credentialEnvVar = profile.credentialEnvVar || DEFAULT_NO_AUTH_CREDENTIAL_ENV_VAR;
+    // Codex's env_key config needs some variable name to point at. A noAuth
+    // profile with no name keeps the dedicated no-auth variable; any other
+    // profile with no name uses the harness default.
+    const credentialEnvVar =
+      profile.noAuth && !profile.credentialEnvVar?.trim()
+        ? DEFAULT_NO_AUTH_CREDENTIAL_ENV_VAR
+        : effectiveCredentialEnvVar(profile, harness);
     if (credential.value !== undefined) env[credentialEnvVar] = credential.value;
     const table = `model_providers.${profile.id}`;
     configOverrides.push(

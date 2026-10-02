@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   baseUrlFor,
   canonicalFor,
+  effectiveCredentialEnvVar,
   entryForId,
   isHttpUrl,
   modelIdFor,
@@ -204,21 +205,34 @@ describe('validateProfile', () => {
     ]);
   });
 
-  it('rejects an empty catalog, a missing endpoint, and a missing credential name', () => {
+  it('rejects an empty catalog, and a missing endpoint', () => {
     const problems = validateProfile({
       ...alpha,
       baseUrl: '',
-      credentialEnvVar: '',
       harnesses: [],
       catalog: [],
     });
-    expect(problems).toHaveLength(6);
+    expect(problems).toHaveLength(5);
     expect(problems.join('\n')).toContain('has an empty model catalog');
     expect(problems.join('\n')).toContain('names no harness');
   });
 
-  it('accepts an empty credential name when the profile needs no authentication', () => {
+  it('accepts an empty or absent credential name', () => {
+    expect(validateProfile({ ...alpha, credentialEnvVar: '' })).toEqual([]);
+    const { credentialEnvVar: _omitted, ...absent } = alpha;
+    expect(validateProfile(absent)).toEqual([]);
     expect(validateProfile({ ...alpha, noAuth: true, credentialEnvVar: '' })).toEqual([]);
+  });
+
+  it('resolves the effective credential variable per harness', () => {
+    expect(effectiveCredentialEnvVar(alpha, 'claude')).toBe('ALPHA_API_KEY');
+    expect(effectiveCredentialEnvVar(alpha, 'codex')).toBe('ALPHA_API_KEY');
+    const blank = { credentialEnvVar: '  ' };
+    expect(effectiveCredentialEnvVar(blank, 'claude')).toBe('ANTHROPIC_AUTH_TOKEN');
+    expect(effectiveCredentialEnvVar({}, 'claude')).toBe('ANTHROPIC_AUTH_TOKEN');
+    expect(effectiveCredentialEnvVar({ anthropicCredentialVar: 'ANTHROPIC_API_KEY' }, 'claude')).toBe('ANTHROPIC_API_KEY');
+    expect(effectiveCredentialEnvVar({ anthropicCredentialVar: 'ANTHROPIC_API_KEY' }, 'codex')).toBe('OPENAI_API_KEY');
+    expect(effectiveCredentialEnvVar(blank, 'codex')).toBe('OPENAI_API_KEY');
   });
 
   it('rejects a catalog that repeats an id or a canonical name', () => {

@@ -327,3 +327,46 @@ describe('a user-defined profile', () => {
     expect(resolved.credentialSource).toBe('environment');
   });
 });
+
+describe('profile with no credentialEnvVar', () => {
+  const unnamed: ProviderProfile = {
+    ...OPENROUTER_PRESET,
+    id: 'unnamed',
+    harnesses: ['claude', 'codex'],
+    credentialEnvVar: '',
+  };
+  const absent: ProviderProfile = { ...unnamed };
+  delete absent.credentialEnvVar;
+
+  it('reads ANTHROPIC_AUTH_TOKEN from the environment for Claude', () => {
+    const resolved = resolveProfile({ harness: 'claude', profile: unnamed, ambient: { ANTHROPIC_AUTH_TOKEN: AMBIENT_KEY } });
+    expect(resolved.credentialSource).toBe('environment');
+    expect(resolved.env['ANTHROPIC_AUTH_TOKEN']).toBe(AMBIENT_KEY);
+  });
+
+  it('reads the profile anthropicCredentialVar from the environment for Claude', () => {
+    const profile: ProviderProfile = { ...absent, anthropicCredentialVar: 'ANTHROPIC_API_KEY' };
+    expect(resolveCredential(profile, undefined, { ANTHROPIC_API_KEY: AMBIENT_KEY }, 'claude')).toEqual({
+      value: AMBIENT_KEY,
+      source: 'environment',
+    });
+  });
+
+  it('uses OPENAI_API_KEY for Codex env and env_key', () => {
+    const resolved = resolveProfile({ harness: 'codex', profile: absent, secret: SECRET, ambient: {} });
+    expect(resolved.env['OPENAI_API_KEY']).toBe(SECRET);
+    expect(resolved.configOverrides).toContain('model_providers.unnamed.env_key=OPENAI_API_KEY');
+  });
+
+  it('falls back to the ambient OPENAI_API_KEY for Codex', () => {
+    expect(resolveCredential(unnamed, undefined, { OPENAI_API_KEY: AMBIENT_KEY }, 'codex')).toEqual({
+      value: AMBIENT_KEY,
+      source: 'environment',
+    });
+  });
+
+  it('defaults the harness to the profile first harness', () => {
+    const codexOnly: ProviderProfile = { ...unnamed, harnesses: ['codex'] };
+    expect(resolveCredential(codexOnly, undefined, { OPENAI_API_KEY: AMBIENT_KEY }).source).toBe('environment');
+  });
+});
