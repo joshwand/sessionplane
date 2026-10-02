@@ -95,6 +95,9 @@ function SessionAgentRow({ task, onInspectSessionTask }: { task: TaskSummary; on
   );
 }
 
+/** How long a watched agent stays listed after it settles before moving behind 'show N closed'. */
+export const SETTLED_AGENT_GRACE_MS = 30_000;
+
 /** Uses the dock's canonical counts; it never reduces task or job records itself. */
 export function ComposerWorkSummary({ permissionCount, state, sessionTasks, sessionKey, onInspectSessionTask, onOpenBackgroundWork }: ComposerWorkSummaryProps): JSX.Element | null {
   const summary = useMemo(() => selectComposerWorkSummary(state, sessionTasks), [state, sessionTasks]);
@@ -102,18 +105,21 @@ export function ComposerWorkSummary({ permissionCount, state, sessionTasks, sess
   const [openedSessionKey, setOpenedSessionKey] = useState<string | undefined>();
   const sessionDetailsId = useId();
   const fallbackAgents = useMemo(() => sessionAgents(sessionTasks), [sessionTasks]);
-  // Agents settle out of 'running' as soon as they finish, but a chip the
-  // user is currently watching should not have rows disappear out from
-  // under them. Once an agent is seen running while the disclosure is open
-  // this UI session, keep showing it after it settles; everything else
-  // (closed before or without ever being watched open) waits behind the
-  // 'show N closed' control.
+  // A chip the user is watching should not have rows vanish the instant an
+  // agent finishes. An agent seen running while the disclosure is open is
+  // watched; once it settles it stays listed for SETTLED_AGENT_GRACE_MS, then
+  // moves behind the 'show N closed' control. Running agents are always listed.
+  // Collapsing the disclosure or changing session clears all watched state.
   const [watchedAgentIds, setWatchedAgentIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [settledAt, setSettledAt] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [now, setNow] = useState(() => Date.now());
   const [showClosedAgents, setShowClosedAgents] = useState(false);
-  useEffect(() => {
+  const clearWatchedState = (): void => {
     setWatchedAgentIds(new Set());
+    setSettledAt(new Map());
     setShowClosedAgents(false);
-  }, [sessionKey]);
+  };
+  useEffect(clearWatchedState, [sessionKey]);
   useEffect(() => {
     if (!(sessionDetailsOpen && openedSessionKey === sessionKey)) return;
     const runningIds = fallbackAgents.filter((agent) => agent.state === 'running').map((agent) => agent.taskId);
@@ -123,8 +129,33 @@ export function ComposerWorkSummary({ permissionCount, state, sessionTasks, sess
       return new Set([...previous, ...runningIds]);
     });
   }, [sessionDetailsOpen, openedSessionKey, sessionKey, fallbackAgents]);
-  const visibleFallbackAgents = fallbackAgents.filter((agent) => agent.state === 'running' || watchedAgentIds.has(agent.taskId));
-  const closedFallbackAgents = fallbackAgents.filter((agent) => agent.state !== 'running' && !watchedAgentIds.has(agent.taskId));
+  // Records when each watched agent was first seen settled.
+  useEffect(() => {
+    setSettledAt((previous) => {
+      const stamp = Date.now();
+      const next = new Map<string, number>();
+      for (const agent of fallbackAgents) {
+        if (agent.state === 'running' || !watchedAgentIds.has(agent.taskId)) continue;
+        next.set(agent.taskId, previous.get(agent.taskId) ?? stamp);
+      }
+      const unchanged = next.size === previous.size && [...next].every(([id, at]) => previous.get(id) === at);
+      return unchanged ? previous : next;
+    });
+  }, [fallbackAgents, watchedAgentIds]);
+  // Re-renders once the earliest pending grace period has passed.
+  useEffect(() => {
+    const pending = [...settledAt.values()].filter((at) => at + SETTLED_AGENT_GRACE_MS > now);
+    if (pending.length === 0) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, Math.min(...pending) + SETTLED_AGENT_GRACE_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [settledAt, now]);
+  const isLingering = (agent: TaskSummary): boolean => {
+    if (!watchedAgentIds.has(agent.taskId)) return false;
+    const at = settledAt.get(agent.taskId);
+    return at === undefined || at + SETTLED_AGENT_GRACE_MS > now;
+  };
+  const visibleFallbackAgents = fallbackAgents.filter((agent) => agent.state === 'running' || isLingering(agent));
+  const closedFallbackAgents = fallbackAgents.filter((agent) => agent.state !== 'running' && !isLingering(agent));
   const agentsKnown = summary.taskAvailability === 'ready';
   const jobsKnown = summary.jobAvailability === 'ready';
   const agentCountKnown = (agentsKnown && !summary.partialTasks) || summary.agentSource === 'session';
@@ -153,7 +184,9 @@ export function ComposerWorkSummary({ permissionCount, state, sessionTasks, sess
               aria-controls={sessionDetailsId}
               aria-expanded={sessionDetailsOpen && openedSessionKey === sessionKey}
               onClick={() => {
-                setSessionDetailsOpen((open) => openedSessionKey === sessionKey ? !open : true);
+                const closing = sessionDetailsOpen && openedSessionKey === sessionKey;
+                if (closing) clearWatchedState();
+                setSessionDetailsOpen(!closing);
                 setOpenedSessionKey(sessionKey);
               }}
             >
