@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-02 02:17'
-updated_date: '2026-10-02 02:17'
+updated_date: '2026-10-02 02:20'
 labels:
   - bug
   - webview
@@ -33,6 +33,12 @@ Follow-up to TASK-98. In ComposerWorkSummary.tsx, watchedAgentIds (agents seen r
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[fc72f19a-e4d2-4d59-b579-113f28f24cc7] Sonnet worktree agent implemented in cee065c (SETTLED_AGENT_GRACE_MS=30s expiry via settledAt map + single re-arming timer; chip collapse clears watched/settled/showClosed state; 3 new fake-timer tests). Orchestrator verified: composer-work-summary.test.tsx 15/15, full webview suite 48 files / 926 tests, webview build ok. Sonnet adversarial review found no defects (noted the running-row test is weak). Merged to main as b2fcd0d. Docs: systemArchitecture.md Shared work UI stays accurate (does not describe row retention); no design file covers this disclosure. Live VS Code check pending.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
