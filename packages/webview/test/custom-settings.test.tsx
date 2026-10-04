@@ -9,8 +9,9 @@ const posted: unknown[] = [];
 
 const snapshot: SettingsSnapshot = { scope: { kind: 'user' }, availableScopes: [{ kind: 'user' }, { kind: 'workspace' }, { kind: 'folder', uri: 'file:///demo' }], primaryProfiles: {}, environment: [], profiles: [{ id: 'custom-x', preset: false, source: 'local', credential: { source: 'missing', description: 'Key not configured' }, environment: [], fields: { displayName: 'Custom', baseUrl: 'https://api.example.test', harnesses: ['claude'], credentialEnvVar: 'EXAMPLE_KEY', primaryModel: 'm1', subagentModel: 'm1', catalog: [{ id: 'm1', canonical: 'm1' }] } }] };
 
+async function openProviders() { await waitFor(() => expect((screen.getByRole('button', { name: 'Providers' }) as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(screen.getByRole('button', { name: 'Providers' })); }
 function reply(data: unknown): void { window.dispatchEvent(new MessageEvent('message', { data })); }
-async function mount() { posted.length = 0; render(<Settings />); await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true)); reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot, baseline: 'b1' }); await screen.findByLabelText('API key'); }
+async function mount() { posted.length = 0; render(<Settings />); await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true)); reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot, baseline: 'b1' }); await openProviders(); await screen.findByLabelText('API key'); }
 
 afterEach(() => { cleanup(); posted.length = 0; });
 
@@ -29,6 +30,7 @@ describe('custom Settings noAuth toggle', () => {
     render(<Settings />);
     await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
     reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: noAuthSnapshot, baseline: 'b1' });
+    await openProviders();
     await screen.findByRole('heading', { name: 'Local Proxy' });
     expect((screen.getByLabelText('No authentication required (local proxy with no key)') as HTMLInputElement).checked).toBe(true);
     expect(screen.queryByLabelText('Credential environment variable (optional)')).toBeNull();
@@ -51,7 +53,7 @@ describe('custom Settings noAuth toggle', () => {
     render(<Settings />);
     await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
     reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot, baseline: 'b1' });
-    await screen.findByLabelText('API key');
+    await openProviders(); await screen.findByLabelText('API key');
     fireEvent.click(screen.getByLabelText('No authentication required (local proxy with no key)'));
     fireEvent.click(screen.getByText('Save profile'));
     const save = posted.find((message: any) => message.type === 'saveProfile') as any;
@@ -162,7 +164,7 @@ describe('custom Settings scope label in a remote window', () => {
     render(<Settings />);
     await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
     reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: { ...snapshot, remoteName: 'wsl' }, baseline: 'b1' });
-    await screen.findByLabelText('API key');
+    await openProviders(); await screen.findByLabelText('API key');
 
     expect(screen.getByLabelText('Scope').querySelector('option[value="user"]')?.textContent).toBe('User / Remote (WSL)');
     expect(screen.getByText(/Remote settings file/)).toBeTruthy();
@@ -173,7 +175,7 @@ describe('custom Settings scope label in a remote window', () => {
     render(<Settings />);
     await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
     reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: { ...snapshot, remoteName: 'some-other-remote' }, baseline: 'b1' });
-    await screen.findByLabelText('API key');
+    await openProviders(); await screen.findByLabelText('API key');
 
     expect(screen.getByLabelText('Scope').querySelector('option[value="user"]')?.textContent).toBe('User / Remote (some-other-remote)');
   });
@@ -183,7 +185,7 @@ describe('custom Settings scope label in a remote window', () => {
     render(<Settings />);
     await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
     reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: { ...snapshot, remoteName: 'wsl' }, baseline: 'b1' });
-    await screen.findByLabelText('API key');
+    await openProviders(); await screen.findByLabelText('API key');
     fireEvent.change(screen.getByLabelText('Scope'), { target: { value: 'workspace' } });
     const workspaceSnapshot = { ...snapshot, scope: { kind: 'workspace' as const }, remoteName: 'wsl' };
     const load = posted.findLast((message: any) => message.type === 'loadSettings') as any;
@@ -207,6 +209,7 @@ describe('custom Settings optional credential variable', () => {
     render(<Settings />);
     await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
     reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: next, baseline: 'b1' });
+    await openProviders();
     await screen.findByRole('heading', { name: 'Blank' });
   }
   const fieldLabel = 'Credential environment variable (optional)';

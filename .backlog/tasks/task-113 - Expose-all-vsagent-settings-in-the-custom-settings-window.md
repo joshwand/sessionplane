@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-02 06:02'
-updated_date: '2026-10-04 05:50'
+updated_date: '2026-10-04 05:56'
 labels:
   - settings
 dependencies: []
@@ -47,6 +47,10 @@ Expand the custom settings window to cover all vsagent-owned configuration, incl
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor: codex; working directory: project main checkout. Researched settings schema, profile resolver, permission rules, settings host and model-list paths. Preparing a concrete design for navigation and profile visibility decisions before implementation.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent settings_host committed e197ca6. Scoped defaults save/reset, safe malformed-value snapshots, inherited/effective permission display, advanced profile fields and sparse reset validation are implemented. Parent reviewed code and independently verified targeted host tests and TypeScript. UI and catalog/visibility bridge remain next increments. Task-history merge preserved main approval and plan, with this delegated checkpoint appended through CLI.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent settings_visibility; starting Session defaults UI increment in /private/tmp/vsagent-settings-defaults-ui.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent settings_visibility; Session defaults UI checkpoint: new landing/nav section, Claude/Codex primary provider and manual model fields, ordered fallback editing with missing-reference retention, and shared requested/effective permission display. Each setting saves/resets independently; only one default draft at a time; dirty navigation/scope/external-refresh guards retain edits and block stale save. Folder support follows host flags. Existing provider/environment forms remain tested. Verified webview production build, 8 defaults tests, 19 provider tests and 7 environment tests (34 total); test count increased by 8. Browser fixture includes default save/reset simulation; parent performs final browser acceptance. SessionDefaults optional disabledProfileIds prop awaits host snapshot wiring; catalog selector is next increment. Reviewed systemArchitecture.md and custom-settings-window.md: parent must reconcile shipped Session defaults landing and behavior on main; no worktree memory edits.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
