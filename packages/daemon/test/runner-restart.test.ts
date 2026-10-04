@@ -247,6 +247,25 @@ describe('DaemonServer.restartRunner', () => {
     client.close();
   });
 
+  it('keeps the profile of a session created with a profile and no fallbacks', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+    });
+    const first = runners[0];
+    if (first === undefined) throw new Error('expected a runner');
+
+    const restart = server.restartRunner(session.sessionId);
+    const second = await nextRunnerStarted();
+    const result = await restart;
+
+    expect(result).toEqual({ ok: true, attachedSessionId: session.sessionId });
+    expect(second.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(PRIMARY_SECRET);
+    client.close();
+  });
+
   it('refuses while a turn is running and leaves the runner alone', async () => {
     const client = await connect();
     const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {

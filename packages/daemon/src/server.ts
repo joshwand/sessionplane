@@ -506,6 +506,14 @@ export class DaemonServer {
    * this map entry — never persisted, never echoed back over RPC.
    */
   private readonly profileChains = new Map<string, ProfileFallbackEntry[]>();
+  /**
+   * The profile entry of a session started or resumed with a profile but no
+   * fallbacks, which therefore has no profileChains entry. Kept only so a
+   * runner restart can relaunch under the same profile; it never feeds quota
+   * fallback or activeProfileId reporting. Same secret-in-memory-only rule as
+   * profileChains.
+   */
+  private readonly soloProfiles = new Map<string, ProfileFallbackEntry>();
   /** Index into `profileChains.get(sessionId)` naming the entry currently driving. */
   private readonly profileChainIndex = new Map<string, number>();
   /** Fallback switches made for a session, oldest first; overlaid onto Session.profileHistory. */
@@ -3729,7 +3737,12 @@ export class DaemonServer {
    * client resupplies profileFallbacks (secrets included) on each call, since
    * the daemon keeps none of it past this map.
    */
-  private applyProfileChain(sessionId: string, chain: ProfileFallbackEntry[] | undefined): void {
+  private applyProfileChain(
+    sessionId: string,
+    chain: ProfileFallbackEntry[] | undefined,
+    solo?: ProfileFallbackEntry,
+  ): void {
+    this.soloProfiles.delete(sessionId);
     this.profileHistoryEntries.delete(sessionId);
     this.bufferedTurns.delete(sessionId);
     // A queue left behind by a switch that failed on every terminal path
@@ -3745,6 +3758,7 @@ export class DaemonServer {
     if (chain === undefined) {
       this.profileChains.delete(sessionId);
       this.profileChainIndex.delete(sessionId);
+      if (solo !== undefined) this.soloProfiles.set(sessionId, solo);
       // No chain means nothing to report (see Session.activeProfileId's doc
       // comment) and nothing to survive a restart for, so any record from an
       // earlier chain on this session id is stale and must go with it.
@@ -3785,6 +3799,7 @@ export class DaemonServer {
    */
   private clearFallbackChainState(sessionId: string): void {
     this.profileChains.delete(sessionId);
+    this.soloProfiles.delete(sessionId);
     this.profileChainIndex.delete(sessionId);
     this.profileHistoryEntries.delete(sessionId);
     this.bufferedTurns.delete(sessionId);
@@ -3890,8 +3905,19 @@ export class DaemonServer {
       params?.profileFallbacks,
       params?.env,
     );
-    this.applyProfileChain(sessionId, chain);
-    await this.attach(sessionId, start, provider, params?.profile?.id);
+    this.applyProfileChain(
+      sessionId,
+      chain,
+      params?.profile !== undefined
+        ? soloProfileEntry(params.profile, params.profileSecret, params.env)
+        : undefined,
+    );
+    try {
+      await this.attach(sessionId, start, provider, params?.profile?.id);
+    } catch (error) {
+      this.applyProfileChain(sessionId, undefined);
+      throw error;
+    }
     await this.broadcastSessionStatus(sessionId, 'idle');
     return { ok: true };
   }
@@ -3998,8 +4024,18 @@ export class DaemonServer {
       if (codexModel !== undefined) start.model = codexModel;
       if (params.permissionMode !== undefined) start.permissionMode = params.permissionMode;
       if (resolvedProfile !== undefined) start.profile = resolvedProfile;
-      this.applyProfileChain(temporaryId, fallbackChain);
-      const sessionId = await this.attach(temporaryId, start, 'codex', params.profile?.id);
+      this.applyProfileChain(
+        temporaryId,
+        fallbackChain,
+        params.profile !== undefined ? soloProfileEntry(params.profile, params.profileSecret, params.env) : undefined,
+      );
+      let sessionId: string;
+      try {
+        sessionId = await this.attach(temporaryId, start, 'codex', params.profile?.id);
+      } catch (error) {
+        this.applyProfileChain(temporaryId, undefined);
+        throw error;
+      }
       this.freshCodexThreads.add(sessionId);
       const session: Session = {
         sessionId,
@@ -4055,7 +4091,11 @@ export class DaemonServer {
     if (claudeModel !== undefined) start.model = claudeModel;
     if (params.permissionMode !== undefined) start.permissionMode = params.permissionMode;
     if (resolvedProfile !== undefined) start.profile = resolvedProfile;
-    this.applyProfileChain(sessionId, fallbackChain);
+    this.applyProfileChain(
+      sessionId,
+      fallbackChain,
+      params.profile !== undefined ? soloProfileEntry(params.profile, params.profileSecret, params.env) : undefined,
+    );
     try {
       await this.attach(sessionId, start, 'claude', params.profile?.id);
     } catch (error) {
@@ -4638,6 +4678,11 @@ export class DaemonServer {
         // A fallback chain installed under the placeholder id (applyProfileChain
         // runs before this call, since it must be in place for the very first
         // turn) moves with the runner, same reasoning as the detail above.
+        const solo = this.soloProfiles.get(sessionId);
+        if (solo !== undefined) {
+          this.soloProfiles.delete(sessionId);
+          this.soloProfiles.set(providerSessionId, solo);
+        }
         const chain = this.profileChains.get(sessionId);
         if (chain !== undefined) {
           this.profileChains.delete(sessionId);
@@ -4880,7 +4925,7 @@ export class DaemonServer {
       const provider = session.provider ?? 'claude';
 
       const priorIndex = this.profileChainIndex.get(sessionId) ?? 0;
-      const priorEntry = this.profileChains.get(sessionId)?.[priorIndex];
+      const priorEntry = this.profileChains.get(sessionId)?.[priorIndex] ?? this.soloProfiles.get(sessionId);
       const priorEnv = priorEntry?.env;
       const priorProfile = priorEntry?.profile;
       const priorLabel = priorProfile?.id ?? 'no profile (CLI auth)';
@@ -5283,7 +5328,7 @@ export class DaemonServer {
     const releaseGuard = this.onceSwitchGuardRelease(sessionId);
     try {
       const index = this.profileChainIndex.get(sessionId) ?? 0;
-      const entry = this.profileChains.get(sessionId)?.[index];
+      const entry = this.profileChains.get(sessionId)?.[index] ?? this.soloProfiles.get(sessionId);
       const state = this.runnerState.get(sessionId);
       const primaryModel = state?.model ?? entry?.profile.primaryModel;
       const subagentModel = this.liveSubagentModel.get(sessionId) ?? entry?.profile.subagentModel;
@@ -5520,6 +5565,7 @@ export class DaemonServer {
     this.resumeRefusals.clear();
     this.runnerStatusSince.clear();
     this.profileChains.clear();
+    this.soloProfiles.clear();
     this.profileChainIndex.clear();
     this.profileHistoryEntries.clear();
     this.bufferedTurns.clear();
@@ -5753,4 +5799,16 @@ export class RpcError extends Error {
   ) {
     super(message);
   }
+}
+
+function soloProfileEntry(
+  profile: ProviderProfile,
+  secret: string | undefined,
+  env: Record<string, string> | undefined,
+): ProfileFallbackEntry {
+  return {
+    profile,
+    ...(secret !== undefined ? { secret } : {}),
+    ...(env !== undefined ? { env } : {}),
+  };
 }

@@ -1,8 +1,9 @@
 ---
 id: TASK-46
 title: Explicitly stop and restart a session runner
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-08-31 07:04'
 updated_date: '2026-10-04 06:26'
 labels:
@@ -53,3 +54,12 @@ Two design questions to settle with Alex before implementing: how a user-stopped
 
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Review fixes 81be59b merged to main at cfc260b. Orchestrator verified: 74 tests in 7 files passed on the branch; after merge the full daemon suite passed (1150 passed, 5 skipped) and tsc was clean. Docs updated: systemArchitecture.md (runner process control), repoStructure.md, agent-lifecycle.md 6.6 status. Known gap: a session created with a profile but no profileFallbacks has no profileChains entry, so restart starts without its profile. Next increment: sessions.stop/restart RPC (needs explicit review per AC9), stop as an idle status detail, history entries, UI, takeover of unowned processes.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-10-04 08:12
+---
+executor: claude; session: 925043ea-f30c-4ceb-90e8-3dc0cf1171c5 (subagent); starting: increment 2, profile gap fix and RPC proposal draft
+---
+<!-- COMMENTS:END -->
