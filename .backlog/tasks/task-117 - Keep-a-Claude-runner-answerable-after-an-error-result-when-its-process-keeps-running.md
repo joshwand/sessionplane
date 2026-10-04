@@ -3,9 +3,11 @@ id: TASK-117
 title: >-
   Keep a Claude runner answerable after an error result when its process keeps
   running
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-10-04 05:27'
+updated_date: '2026-10-04 05:50'
 labels:
   - bug
   - daemon
@@ -38,3 +40,22 @@ Related: TASK-100 (webview stale-card clearing), TASK-102 (suppress the error af
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[c349758a-9240-4e9e-a883-812a939e7108 / agent a3c5d696] Fix: Runner.onStatus gains a 4th arg recoverable (true only for ClaudeSdkRunner error results; consume-loop catch stays unflagged). server.ts onStatus keeps statusDetail, runnerStatusSince, interruptSend rejection and the error broadcast for any error, but detaches (runners/runnerContext/runnerState/runnerFresh delete, dropPendingPermissions) only on exited or non-recoverable error. handleQuotaFailure returns before that block, so quota fallback is unchanged. Chosen over re-registering a detached runner because the runner never died. Codex error paths are not the same mechanism and pass no flag; unchanged. Tests: runner-rpc (3 new), claude-sdk-errors (2 new). Full daemon suite: 27 failures in job-supervisor, built-job-lifecycle, jobs-rpc, managed-jobs-rpc, daemon-singleton; managed-jobs-rpc fails identically on baseline source; others not individually baselined.
+
+[c349758a-9240-4e9e-a883-812a939e7108 / agent a3c5d696] Correction: the earlier note calling the 27 daemon-suite failures pre-existing is wrong. They came from a missing packages/daemon/dist (no build in the worktree). After pnpm --filter @vsagent/daemon build, full daemon suite is 1116 passed, 1 failed (built-job-lifecycle 'keeps a supervisor-owned ticking job alive across a built daemon restart'; main shows the same single failure per coordinator). Review round: (1) ClaudeSdkRunner tracks errorRecoverable so a fatal error after a recoverable one still reaches onStatus and detaches; (2) profiles.set and sessions.command accept an errored runner; (3) completionTargetUnavailable treats error as deliverable and a recoverable error requests job completion delivery (no test: none cheap); (4) a recoverable error releases a staged interrupt-and-send; (5) test that the next turn clears error status and detail. tsc --noEmit clean.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-10-04 05:28
+---
+executor: claude
+session: c349758a-9240-4e9e-a883-812a939e7108
+starting: fix runner detach on recoverable error result
+---
+<!-- COMMENTS:END -->
