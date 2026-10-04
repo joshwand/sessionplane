@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-29 04:06'
-updated_date: '2026-10-04 05:47'
+updated_date: '2026-10-04 06:02'
 labels: []
 dependencies: []
 documentation:
@@ -36,6 +36,8 @@ Agreed design (2026-10-03): see "Status marks" in `_memory/knowledgeBase/designs
 
 <!-- SECTION:NOTES:BEGIN -->
 [150b4a83-b3d8-4a9e-8c1e-d8fced127537] Implemented on branch worktree-agent-a7f65aeb1675236bb: shared RunningGlyph, StatusMark (check/turning/cross with aria-label), header turning mark and solid idle dot, --va-done-muted token (60% green, 5.98-8.29:1), lane-header pulsing dot removed. Webview 958 tests pass, build ok. Pending orchestrator review.
+
+[150b4a83-b3d8-4a9e-8c1e-d8fced127537] Merged to main as a434674 (branch commits 28ac9e9, 32aec0b, abc2bd9, 9abe1a8). Orchestrator fix 9abe1a8: header running mark wrapped in .status-spinner-slot to keep the statusDetail tooltip the dot had; .status-pending colour set to --va-running. Verified: pnpm -r build ok; webview 958/958, protocol 66, session-view 75, transcript 213; daemon 1 failure in built-job-lifecycle (known flake TASK-106, no daemon diff). Adversarial review (Sonnet): no unmet AC. Docs: session-view-visual-spec.md Status marks matches the build; systemArchitecture.md needs no change (presentational component only). Not yet verified in the running extension: visual alignment of the svg mark vs the check glyph in tool rows (baseline align) and header spacing (11px mark replaces 8px dot).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
