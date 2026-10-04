@@ -344,6 +344,8 @@ value, and Codex stop interrupting its turn before releasing the lease.
 
 Decision: A (`sessions.stop` and `sessions.restart`; stopped is a status detail on idle; Codex stop interrupts its turn before releasing the lease).
 
+Implementation status (TASK-46): the daemon-side restart is implemented behind the shared `replaceRunner` seam. It refuses while permissions are pending, a turn or background task runs, a profile switch is in flight, or the working directory is unknown. If reattach fails, queued sends are reported as undelivered and the session is set to error with the reason. Stop, the RPC verbs, history entries and UI remain. Known gap: a session created with a profile but no fallback profiles has no profile chain, so a restart starts its replacement without that profile.
+
 ### 6.7 What does daemon restart do to live runners and background tasks (TASK-9)?
 
 - A. Refuse a non-forced restart while runners or background tasks are live
@@ -398,6 +400,13 @@ Decided:
 4. A supervised process lives until its runner exits, the user stops the session
    (6.6), or an idle timeout passes with no turn, task, or subscriber. Resume
    starts it again.
+
+   Supervisor core as built (TASK-9.4, first increment):
+   - Startup: the supervisor listens before spawning its child. A failed start kills the child and releases the lock.
+   - Access: a pid lock refuses a second supervisor in the same directory. The directory is 0700 and the socket and files are 0600. The socket path is limited to 103 bytes.
+   - Clients: one client is attached at a time, and a new attach replaces the old one.
+   - Replay: attach offsets must fall on a record boundary. A torn trailing record is truncated on startup.
+   - Not built yet: retention, discovery with identity proof, and idle timeout or stop.
 
 5. The supervisor is a generic process holder that parses no protocol. It holds a
    stdio child, writes all output to an append-only on-disk log, and serves a local
