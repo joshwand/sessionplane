@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:10'
-updated_date: '2026-10-04 08:10'
+updated_date: '2026-10-04 08:12'
 labels: []
 dependencies: []
 ---
@@ -36,6 +36,8 @@ Root cause: tab title (chat-panel.ts setPanelTitle) and sidebar (sidebarView.ups
 [d0f06d1f-8659-410f-abe0-b105855e04ed] User decisions: custom-title beats ai-title (keep store rule); verify headless Claude /rename writes custom-title after D2, follow-up task if not; only sessions with open tabs matter, so D3 (external-session refresh) is dropped.
 
 [d0f06d1f-8659-410f-abe0-b105855e04ed] D1 merged to main (4e6309e; branch worktree-agent-a6a978980850591e4, commit b6f23d4): SessionFeed.onTitleMarker fires once per drain for live custom-title/ai-title/summary lines; feed-title-marker.test.ts 4/4 pass, daemon tsc clean. Agent full-suite run in its fresh worktree showed 30 failures in job/singleton tests; baseline check on main in progress. D2 (server.ts push) started in a new worktree.
+
+[d0f06d1f-8659-410f-abe0-b105855e04ed] On main after D1 merge: feed-title-marker/feed-lifetime/feed-sidecars 16/16 pass; the six job/singleton files that failed in the fresh worktree pass 55/55 on main, so those failures came from missing build artifacts in the worktree, not D1.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
