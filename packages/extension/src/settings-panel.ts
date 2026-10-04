@@ -145,6 +145,6 @@ function isSettingsMessage(value: unknown): value is SettingsViewMessage {
   // limits the webview boundary to the concrete message family and rejects
   // malformed scope/request envelopes before any service call.
   return isRecord(value) && typeof value.type === 'string' && typeof value.requestId === 'string' && isSettingsScope(value.scope) && [
-    'ready', 'loadSettings', 'saveProfile', 'resetProfile', 'deleteProfile', 'setProviderKey', 'removeProviderKey', 'saveEnvironment', 'removeEnvironment', 'setPrimaryProfile',
+    'ready', 'loadSettings', 'saveDefault', 'resetDefault', 'saveProfile', 'resetProfile', 'deleteProfile', 'setProviderKey', 'removeProviderKey', 'saveEnvironment', 'removeEnvironment', 'setPrimaryProfile',
   ].includes(value.type);
 }

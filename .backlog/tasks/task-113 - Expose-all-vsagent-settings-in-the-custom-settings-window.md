@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-02 06:02'
-updated_date: '2026-10-02 06:03'
+updated_date: '2026-10-04 05:49'
 labels:
   - settings
 dependencies: []
@@ -45,6 +45,10 @@ Expand the custom settings window to cover all vsagent-owned configuration, incl
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor: codex; working directory: project main checkout. Researched settings schema, profile resolver, permission rules, settings host and model-list paths. Preparing a concrete design for navigation and profile visibility decisions before implementation.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex, agent settings_host: starting isolated host defaults and advanced-profile contract/service increment in /private/tmp/vsagent-settings-host. Plan: scoped field snapshots and allowlisted save/reset, conflict baselines, advanced validation, narrow host tests; parent reconciles memory on main.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex, agent settings_host: host checkpoint implements typed scoped defaults, allowlisted save/reset, permission clamp display and conflict checks, sparse advanced profile fields and explicit field reset. Extension TypeScript project build and settings service/panel tests verified; 30 tests. Parent must reconcile custom-settings-window.md and systemArchitecture.md on main to describe new host capabilities, defaults/reset contract, advanced forms and remaining UI/catalog/visibility scope. No memory edits made in worktree.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
