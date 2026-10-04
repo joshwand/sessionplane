@@ -6,7 +6,7 @@
 // can push one in unprompted (the attach-selection command) with no composer
 // interaction to hang it off.
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
 import type { TurnTokenEstimate } from '@vsagent/protocol';
 
@@ -129,6 +129,8 @@ const COMPOSER_HEIGHT_STORAGE_KEY = 'vsagent.composerHeight';
 const COMPOSER_MIN_HEIGHT_PX = 24;
 /** Largest a dragged composer can grow to, as a fraction of the window. */
 const COMPOSER_MAX_HEIGHT_FRACTION = 0.5;
+/** Measuring height: with this the textarea reports its content's own height as scrollHeight. */
+const COMPOSER_MEASURE_HEIGHT = 'auto';
 
 let memoryComposerHeight: number | undefined;
 let heightStorageRefused = false;
@@ -316,7 +318,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const clampHeight = (height: number): number =>
     Math.min(Math.max(height, COMPOSER_MIN_HEIGHT_PX), Math.floor(window.innerHeight * COMPOSER_MAX_HEIGHT_FRACTION));
-  /** A user-dragged height, or undefined while the textarea auto-grows with `rows`.
+  /** A user-dragged height, or undefined while the textarea's floor is one line.
       A stored height is clamped against *this* window on mount, since it may have
       been saved from a wider or taller one. */
   const [userHeight, setUserHeight] = useState<number | undefined>(() => {
@@ -324,6 +326,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     return stored === undefined ? undefined : clampHeight(stored);
   });
   const [resizing, setResizing] = useState(false);
+  /** Bumped when the available width or window height changes, which can change
+      how many lines the text wraps to or where the ceiling sits. */
+  const [layoutTick, setLayoutTick] = useState(0);
   /** Drag state read from a ref rather than closures, since pointermove fires
       many times between renders and each needs the values from pointerdown. */
   const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
@@ -409,9 +414,38 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   useEffect(() => {
     const onWindowResize = (): void => {
       setUserHeight((height) => (height === undefined ? height : clampHeight(height)));
+      setLayoutTick((tick) => tick + 1);
     };
     window.addEventListener('resize', onWindowResize);
     return () => window.removeEventListener('resize', onWindowResize);
+  }, []);
+
+  // The textarea is as tall as its content (soft wraps included), never below
+  // the dragged height, and never above the ceiling, past which it scrolls.
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (el === null) return;
+    el.style.height = COMPOSER_MEASURE_HEIGHT;
+    const ceiling = Math.floor(window.innerHeight * COMPOSER_MAX_HEIGHT_FRACTION);
+    const content = el.scrollHeight;
+    const next = Math.min(Math.max(content, userHeight ?? 0), ceiling);
+    el.style.height = next > 0 ? `${next}px` : '';
+    el.style.overflowY = content > ceiling ? 'auto' : 'hidden';
+  }, [text, userHeight, layoutTick]);
+
+  // A wider or narrower composer rewraps the text; only a width change is
+  // reacted to, since this effect's own height writes also resize the element.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (el === null || typeof ResizeObserver === 'undefined') return undefined;
+    let lastWidth = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === lastWidth) return;
+      lastWidth = el.clientWidth;
+      setLayoutTick((tick) => tick + 1);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
 
   const updatePopover = useCallback(
@@ -809,8 +843,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         value={text}
         placeholder={props.placeholder}
         disabled={props.disabled || commandInFlight}
-        rows={Math.min(6, Math.max(1, text.split('\n').length))}
-        style={userHeight !== undefined ? { height: `${userHeight}px` } : undefined}
+        rows={1}
         onChange={(e) => {
           if (!edited.current) {
             edited.current = true;

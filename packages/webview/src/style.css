@@ -1451,14 +1451,15 @@ pre.stderr { color: var(--va-error); }
 }
 /* The shell carries the border and the focus state, so the input inside it is
    bare text on the shell's own surface. flex: 0 1 auto and min-height: 0
-   match the shell above: the inline height set by a drag (or `rows`, absent
-   one) is the preferred size, but the textarea still yields it to shrink
+   match the shell above: the inline height (content height, floored at a
+   drag's height) is the preferred size, but the textarea still yields it to shrink
    within the dock's budget rather than pushing the transcript out of view. */
 .composer textarea {
   flex: 0 1 auto;
   min-height: 0;
   width: 100%;
   resize: none;
+  overflow-y: hidden;
   font: var(--va-font-body);
   color: var(--va-text-strong);
   background: none;
