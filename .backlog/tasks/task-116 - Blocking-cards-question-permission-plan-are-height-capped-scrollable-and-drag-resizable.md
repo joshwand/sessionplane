@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-04 05:15'
-updated_date: '2026-10-04 05:15'
+updated_date: '2026-10-04 05:19'
 labels: []
 dependencies: []
 ordinal: 225152
@@ -34,6 +34,18 @@ Question (AskUserQuestion), permission and plan cards render in the bottom dock 
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Sonnet implementer (parent session 9db3762c-31f9-4ac3-9a31-618714274266). 1) New src/BlockingCardFrame.tsx: shared frame with top-edge handle, fixed header, scrolling body, fixed actions, plus a saved-height store (localStorage vsagent.blockingCardHeight, in-memory fallback) shared by all card kinds. 2) permissions.tsx cards render through the frame. 3) CSS: card flex column, max-height token --blocking-card-max-height 40vh, body scroller, handle style. 4) Tests in test/blocking-card-resize.test.tsx. Composer hook extraction skipped; duplicated minimally.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[9db3762c-31f9-4ac3-9a31-618714274266] sonnet implementer: commit 18fce65 adds packages/webview/src/BlockingCardFrame.tsx (shared handle, header, scrolling body, actions; shared vsagent.blockingCardHeight store), permissions.tsx cards use it, CSS and --blocking-card-max-height (40vh) token, test/blocking-card-resize.test.tsx (12 tests). webview tsc clean, 951 webview tests pass. Composer hook not extracted (duplicated minimally). Only one card is visible in the blocking bar at a time (others hidden), so no stacking. No _memory design describes the permission/ask card layout; none needs updating. Not verified in a real browser.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
