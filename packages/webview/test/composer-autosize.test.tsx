@@ -2,7 +2,7 @@
 // wraps count) between a floor and a ceiling of half the window. jsdom has no
 // layout, so scrollHeight is stubbed per test.
 
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { Composer } from '../src/Composer.js';
@@ -13,6 +13,9 @@ const HEIGHT_KEY = 'vsagent.composerHeight';
 const LINE_HEIGHT = 20;
 
 let contentHeight = 0;
+/** When set, the rendered height the textarea is flexed down to, regardless of its inline height. */
+let flexedHeight: number | undefined;
+let observerCallbacks: Array<() => void> = [];
 const originalInnerHeight = window.innerHeight;
 
 function installStorage(initial?: string): void {
@@ -36,13 +39,41 @@ beforeEach(() => {
     configurable: true,
     get: () => contentHeight,
   });
+  // The rendered height is the inline height unless the dock flexes it lower.
+  const rendered = (el: HTMLElement): number => flexedHeight ?? (parseFloat(el.style.height) || 0);
+  Object.defineProperty(HTMLTextAreaElement.prototype, 'clientHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return rendered(this);
+    },
+  });
+  Object.defineProperty(HTMLTextAreaElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return rendered(this);
+    },
+  });
+  flexedHeight = undefined;
+  observerCallbacks = [];
+  (globalThis as Record<string, unknown>).ResizeObserver = class {
+    constructor(callback: () => void) {
+      observerCallbacks.push(callback);
+    }
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  };
   installStorage();
 });
 
 afterEach(() => {
   cleanup();
   Object.defineProperty(window, 'innerHeight', { value: originalInnerHeight, configurable: true });
-  delete (HTMLTextAreaElement.prototype as unknown as Record<string, unknown>).scrollHeight;
+  const proto = HTMLTextAreaElement.prototype as unknown as Record<string, unknown>;
+  delete proto.scrollHeight;
+  delete proto.clientHeight;
+  delete proto.offsetHeight;
+  delete (globalThis as Record<string, unknown>).ResizeObserver;
 });
 
 function renderComposer() {
@@ -114,7 +145,7 @@ describe('composer auto-size', () => {
     const { textarea, handle } = renderComposer();
     fireEvent.pointerDown(handle, { clientY: 500, pointerId: 1 });
     fireEvent.pointerMove(handle, { clientY: 400, pointerId: 1 });
-    expect(textarea.style.height).toBe('124px');
+    expect(textarea.style.height).toBe(`${LINE_HEIGHT + 100}px`);
     fireEvent.pointerUp(handle, { clientY: 400, pointerId: 1 });
     fireEvent.doubleClick(handle);
     expect(textarea.style.height).toBe(`${LINE_HEIGHT}px`);
@@ -127,5 +158,37 @@ describe('composer auto-size', () => {
     Object.defineProperty(window, 'innerHeight', { value: 400, configurable: true });
     fireEvent(window, new Event('resize'));
     expect(textarea.style.height).toBe('200px');
+  });
+
+  it('measures with a hidden copy and leaves the live textarea unchanged', () => {
+    const { textarea, container } = renderComposer();
+    type(textarea, 'wrapped', 3 * LINE_HEIGHT);
+    expect(container.querySelectorAll('textarea')).toHaveLength(1);
+    expect(textarea.style.height).toBe(`${3 * LINE_HEIGHT}px`);
+  });
+
+  it('scrolls when the dock flexes the textarea below its content, even under the ceiling', () => {
+    const { textarea } = renderComposer();
+    type(textarea, 'wrapped', 100);
+    expect(textarea.style.overflowY).toBe('hidden');
+    flexedHeight = 60;
+    type(textarea, 'wrapped!', 100);
+    expect(textarea.style.overflowY).toBe('auto');
+  });
+
+  it('re-measures when the observed size changes and ignores its own writes', () => {
+    const { textarea } = renderComposer();
+    type(textarea, 'wrapped', 100);
+    expect(textarea.style.overflowY).toBe('hidden');
+    // The effect's own size is already recorded, so this must not re-measure.
+    act(() => observerCallbacks.forEach((cb) => cb()));
+    expect(textarea.style.overflowY).toBe('hidden');
+    // A permission card takes dock space and flexes the textarea down.
+    flexedHeight = 60;
+    act(() => observerCallbacks.forEach((cb) => cb()));
+    expect(textarea.style.overflowY).toBe('auto');
+    // The same size observed again does nothing further.
+    act(() => observerCallbacks.forEach((cb) => cb()));
+    expect(textarea.style.overflowY).toBe('auto');
   });
 });
