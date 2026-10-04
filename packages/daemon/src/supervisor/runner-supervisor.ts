@@ -6,7 +6,7 @@
  * bytes it carries; provider knowledge belongs to the client side.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { chmodSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import {
@@ -56,6 +56,16 @@ export interface RunnerSupervisorConfig {
    * Defaults to DEFAULT_IDLE_TIMEOUT_MS; 0 disables.
    */
   idleTimeoutMs?: number;
+}
+
+/**
+ * Write a small JSON record so readers never observe it partially written:
+ * the content goes to a temporary sibling that is then renamed over the target.
+ */
+function writeRecordAtomically(path: string, value: unknown): void {
+  const temporary = `${path}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify(value), { mode: FILE_MODE });
+  renameSync(temporary, path);
 }
 
 function checkDuration(name: string, value: number | undefined): void {
@@ -247,7 +257,7 @@ async function startSupervisor(
     child?.stderr?.destroy();
     const reason = terminationReason ?? 'child-exit';
     exit = { ...info, endOffset: log.size, reason };
-    try { writeFileSync(join(config.directory, EXIT_FILE), JSON.stringify(exit), { mode: FILE_MODE }); } catch { /* the exit frame below still reports it */ }
+    try { writeRecordAtomically(join(config.directory, EXIT_FILE), exit); } catch { /* the exit frame below still reports it */ }
     for (const client of clients) send(client, exitFrame());
     // A requested termination has nothing left to collect; only a spontaneous exit lingers.
     if (reason === 'child-exit') lingerTimer = setTimeout(shutdown, config.exitLingerMs ?? DEFAULT_EXIT_LINGER_MS);
@@ -360,6 +370,6 @@ async function startSupervisor(
 
   restartIdleClock();
   const ready: SupervisorReady = { type: 'ready', pid: process.pid, childPid: child.pid, socketPath };
-  writeFileSync(join(config.directory, STATUS_FILE), JSON.stringify({ supervisorPid: process.pid, childPid: child.pid, socketPath }), { mode: FILE_MODE });
+  writeRecordAtomically(join(config.directory, STATUS_FILE), { supervisorPid: process.pid, childPid: child.pid, socketPath });
   return { ready, finished };
 }

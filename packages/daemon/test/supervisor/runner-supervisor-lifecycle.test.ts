@@ -159,7 +159,8 @@ describe('runner supervisor stop and idle timeout', () => {
     writeFileSync(join(workDir, 'quick.js'), 'process.exit(7);');
     const ready = await launchRunnerSupervisor({ supervisorScript, config: { directory, executable: process.execPath, args: [join(workDir, 'quick.js')], cwd: workDir, exitLingerMs: 100 } });
     pids.push(ready.pid);
-    await until(() => { try { exitRecord(directory); return true; } catch { return false; } });
+    // exit.json is written atomically, so it is complete as soon as it exists.
+    await until(() => existsSync(join(directory, EXIT_FILE)));
     expect(exitRecord(directory)).toMatchObject({ code: 7, reason: 'child-exit' });
   });
 
