@@ -54,7 +54,7 @@ async function* input() {
 const q = query({
   prompt: input(),
   options: {
-    model: 'haiku', settingSources: [], pathToClaudeCodeExecutable: CLAUDE,
+    env: { ...process.env, ANTHROPIC_BASE_URL: process.env.MOCK_URL, ANTHROPIC_API_KEY: 'mock-key' }, model: 'haiku', settingSources: [], pathToClaudeCodeExecutable: CLAUDE,
     spawnClaudeCodeProcess: (o) => {
       if (startsCli) {
         fs.rmSync(dir, { recursive: true, force: true });
