@@ -1,9 +1,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 
+import WebSocket from 'ws';
+
 import { findExecutable, resolveCodexExecutable } from './codex-executable.js';
 import type { InitializeParams } from '../generated/codex/InitializeParams.js';
 import type { InitializeResponse } from '../generated/codex/InitializeResponse.js';
 import { CODEX_PROTOCOL_VERSION } from '../generated/codex/version.js';
+import { assertSocketPathLength, connectCodexSocket, launchCodexServer, type LaunchedCodexServer } from './codex-socket.js';
 
 export class CodexRpcError extends Error {
   constructor(readonly code: number, message: string, readonly data?: unknown) {
@@ -28,6 +31,7 @@ export interface CodexProcess {
   stdin: NodeJS.WritableStream;
   stdout: NodeJS.ReadableStream;
   stderr: NodeJS.ReadableStream;
+  pid?: number | undefined;
   once(event: 'error', listener: (error: Error) => void): this;
   once(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): this;
   kill(signal?: NodeJS.Signals): boolean;
@@ -45,6 +49,14 @@ export interface CodexAppServerOptions {
    */
   configOverrides?: readonly string[];
   spawnProcess?: () => CodexProcess;
+  /**
+   * Unix socket path. When set, the transport launches `codex app-server --listen
+   * unix://<path>` and talks to it over a WebSocket on that socket instead of
+   * owning a stdio child. `spawnProcess` still overrides the launch.
+   */
+  socketPath?: string;
+  /** Overall budget for a launched server to accept its first connection. */
+  connectTimeoutMs?: number;
   onNotification?: (notification: CodexNotification) => void;
   onRequest?: (request: CodexServerRequest) => void;
   onStderr?: (text: string) => void;
@@ -71,6 +83,8 @@ export function appServerArgs(configOverrides?: readonly string[]): string[] {
 /** Minimal JSON-RPC-over-JSONL client for `codex app-server`. */
 export class CodexAppServerTransport {
   private process: CodexProcess | undefined;
+  private socket: WebSocket | undefined;
+  private server: LaunchedCodexServer | undefined;
   private nextId = 1;
   private stdoutBuffer = '';
   private readonly pending = new Map<JsonRpcId, PendingRequest>();
@@ -96,6 +110,25 @@ export class CodexAppServerTransport {
     if (this.options.spawnProcess === undefined && findExecutable(executable) === undefined) {
       throw new Error(CODEX_NOT_INSTALLED_MESSAGE);
     }
+    if (this.options.socketPath !== undefined) {
+      await this.openSocket(this.options.socketPath, executable);
+    } else {
+      this.openStdio(executable);
+    }
+
+    const result = await this.request('initialize', {
+      clientInfo: { name: 'vsagent', title: 'vsagent', version: '0.0.1' },
+      capabilities: { experimentalApi: true, requestAttestation: false },
+    } satisfies InitializeParams) as InitializeResponse;
+    const version = result.userAgent?.match(/(?:codex[^/ ]*[ /])?(\d+\.\d+\.\d+)/)?.[1];
+    if (version !== undefined && version !== CODEX_PROTOCOL_VERSION) {
+      this.versionWarning = `Codex ${version} differs from tested protocol ${CODEX_PROTOCOL_VERSION}. Some features may be unavailable.`;
+      this.options.onStderr?.(this.versionWarning);
+    }
+    this.notify('initialized', {});
+  }
+
+  private openStdio(executable: string): void {
     const child = this.options.spawnProcess?.() ??
       (spawn(executable, appServerArgs(this.options.configOverrides), {
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -111,17 +144,28 @@ export class CodexAppServerTransport {
     child.once('exit', (code, signal) => {
       this.fail(new Error(`codex app-server exited (${signal ?? code ?? 'unknown'})`), true);
     });
+  }
 
-    const result = await this.request('initialize', {
-      clientInfo: { name: 'vsagent', title: 'vsagent', version: '0.0.1' },
-      capabilities: { experimentalApi: true, requestAttestation: false },
-    } satisfies InitializeParams) as InitializeResponse;
-    const version = result.userAgent?.match(/(?:codex[^/ ]*[ /])?(\d+\.\d+\.\d+)/)?.[1];
-    if (version !== undefined && version !== CODEX_PROTOCOL_VERSION) {
-      this.versionWarning = `Codex ${version} differs from tested protocol ${CODEX_PROTOCOL_VERSION}. Some features may be unavailable.`;
-      this.options.onStderr?.(this.versionWarning);
+  private async openSocket(socketPath: string, executable: string): Promise<void> {
+    assertSocketPathLength(socketPath);
+    const server = launchCodexServer({
+      executable, socketPath, env: this.options.env, configOverrides: this.options.configOverrides,
+      spawnProcess: this.options.spawnProcess,
+      onStderr: (text) => this.options.onStderr?.(text),
+      onExit: (error) => this.fail(error, true),
+    });
+    this.server = server;
+    try {
+      const socket = await connectCodexSocket(socketPath, server.exited, this.options.connectTimeoutMs);
+      this.socket = socket;
+      socket.on('message', (data) => this.handleLine(String(data)));
+      socket.on('error', (error) => this.fail(error, true));
+      socket.on('close', () => this.fail(new Error('codex app-server connection closed'), true));
+    } catch (error) {
+      server.kill();
+      this.server = undefined;
+      throw error;
     }
-    this.notify('initialized', {});
   }
 
   request(method: string, params?: unknown): Promise<unknown> {
@@ -151,16 +195,28 @@ export class CodexAppServerTransport {
 
   close(): void {
     const child = this.process;
+    const socket = this.socket;
+    const server = this.server;
     this.process = undefined;
+    this.socket = undefined;
+    this.server = undefined;
     // The ensuing exit is intentional and must not be surfaced as a crash.
     this.failed = true;
     child?.kill('SIGTERM');
+    socket?.close();
+    server?.kill();
     this.fail(new Error('codex app-server closed'), false);
   }
 
   private write(message: object): void {
+    const line = JSON.stringify(message);
+    if (this.socket !== undefined) {
+      if (this.socket.readyState !== WebSocket.OPEN) throw new Error('codex app-server connection is not open');
+      this.socket.send(line);
+      return;
+    }
     if (this.process === undefined) throw new Error('codex app-server is not connected');
-    this.process.stdin.write(`${JSON.stringify(message)}\n`);
+    this.process.stdin.write(`${line}\n`);
   }
 
   private consume(chunk: string): void {
@@ -170,38 +226,42 @@ export class CodexAppServerTransport {
       if (newline < 0) return;
       const line = this.stdoutBuffer.slice(0, newline).trim();
       this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
-      if (line.length === 0) continue;
-      let message: Record<string, unknown>;
-      try {
-        message = JSON.parse(line) as Record<string, unknown>;
-      } catch {
-        this.options.onStderr?.(`invalid app-server JSON: ${line}`);
-        continue;
+      this.handleLine(line);
+    }
+  }
+
+  private handleLine(line: string): void {
+    if (line.length === 0) return;
+    let message: Record<string, unknown>;
+    try {
+      message = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      this.options.onStderr?.(`invalid app-server JSON: ${line}`);
+      return;
+    }
+    if (typeof message !== 'object' || message === null || Array.isArray(message)) return;
+    const id = message['id'];
+    if ((typeof id === 'number' || typeof id === 'string') && 'method' in message) {
+      this.options.onRequest?.({
+        id,
+        method: String(message['method']),
+        ...('params' in message ? { params: message['params'] } : {}),
+      });
+    } else if ((typeof id === 'number' || typeof id === 'string') && ('result' in message || 'error' in message)) {
+      const pending = this.pending.get(id);
+      if (pending === undefined) return;
+      this.pending.delete(id);
+      const rpcError = message['error'] as { code?: unknown; message?: unknown; data?: unknown } | undefined;
+      if (rpcError !== undefined) {
+        pending.reject(new CodexRpcError(typeof rpcError.code === 'number' ? rpcError.code : -32603, String(rpcError.message ?? 'error'), rpcError.data));
+      } else {
+        pending.resolve(message['result']);
       }
-      if (typeof message !== 'object' || message === null || Array.isArray(message)) continue;
-      const id = message['id'];
-      if ((typeof id === 'number' || typeof id === 'string') && 'method' in message) {
-        this.options.onRequest?.({
-          id,
-          method: String(message['method']),
-          ...('params' in message ? { params: message['params'] } : {}),
-        });
-      } else if ((typeof id === 'number' || typeof id === 'string') && ('result' in message || 'error' in message)) {
-        const pending = this.pending.get(id);
-        if (pending === undefined) continue;
-        this.pending.delete(id);
-        const rpcError = message['error'] as { code?: unknown; message?: unknown; data?: unknown } | undefined;
-        if (rpcError !== undefined) {
-          pending.reject(new CodexRpcError(typeof rpcError.code === 'number' ? rpcError.code : -32603, String(rpcError.message ?? 'error'), rpcError.data));
-        } else {
-          pending.resolve(message['result']);
-        }
-      } else if (typeof message['method'] === 'string') {
-        this.options.onNotification?.({
-          method: message['method'],
-          ...('params' in message ? { params: message['params'] } : {}),
-        });
-      }
+    } else if (typeof message['method'] === 'string') {
+      this.options.onNotification?.({
+        method: message['method'],
+        ...('params' in message ? { params: message['params'] } : {}),
+      });
     }
   }
 
@@ -210,6 +270,10 @@ export class CodexAppServerTransport {
     this.pending.clear();
     if (notify && !this.failed) {
       this.process = undefined;
+      this.socket?.terminate();
+      this.socket = undefined;
+      this.server?.kill();
+      this.server = undefined;
       this.connecting = undefined;
       this.failed = true;
       this.options.onExit?.(error);
