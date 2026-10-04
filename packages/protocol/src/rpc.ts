@@ -2,7 +2,7 @@
 // Requests flow client -> daemon; notifications flow daemon -> client (see events.ts).
 
 import type { Attachment, CodexNativeInput, TurnTokenEstimate } from './attachments.js';
-import type { ProviderProfile } from './providers.js';
+import type { ModelCatalogEntry, ProviderProfile } from './providers.js';
 import type {
   AgentProvider,
   ChainSummary,
@@ -22,6 +22,9 @@ import type {
   TaskRef,
   TaskTranscriptResolution,
 } from './types.js';
+
+export type CatalogDiscoverySource = 'live' | 'cached' | 'stale' | 'fallback';
+export type CatalogDiscoveryError = 'auth' | 'timeout' | 'unsupported' | 'unavailable';
 
 /**
  * One entry in an ordered provider-profile fallback list: the profile plus
@@ -421,10 +424,18 @@ export interface RpcRequestMap {
    * Models available for selection. Served by the session's runner when
    * attached, otherwise any attached runner, otherwise a daemon-lifetime
    * cache; never throws for a missing runner — the list is just empty.
+   * Explicit provider/refresh requests use the unprofiled CLI catalog without
+   * starting a conversation, and include source/error. sessionId cannot be
+   * combined with provider or refresh. Omitted params retain Claude behavior.
    */
   'models.list': {
-    params: { sessionId?: string };
-    result: { models: { value: string; displayName: string; description?: string }[] };
+    params: { sessionId?: string; provider?: AgentProvider; refresh?: boolean };
+    result: { models: { value: string; displayName: string; description?: string }[]; source?: CatalogDiscoverySource; error?: CatalogDiscoveryError };
+  };
+  /** Discover a profile catalog without starting a conversational session. */
+  'models.discover': {
+    params: { profile: ProviderProfile; credential?: string; refresh?: boolean };
+    result: { catalog: readonly ModelCatalogEntry[]; source: CatalogDiscoverySource; error?: CatalogDiscoveryError };
   };
   /**
    * Read-only view of the settings a session's runner resolves at start: the

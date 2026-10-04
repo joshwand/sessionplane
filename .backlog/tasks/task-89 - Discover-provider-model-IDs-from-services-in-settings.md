@@ -4,7 +4,7 @@ title: Discover provider model IDs from services in settings
 status: To Do
 assignee: []
 created_date: '2026-09-21 21:47'
-updated_date: '2026-10-02 06:03'
+updated_date: '2026-10-04 05:51'
 labels:
   - settings
   - providers
@@ -50,4 +50,15 @@ Follow-up to TASK-67: populate the primary and subagent model pickers in the cus
 [8e4c1148-460e-4488-a78e-e61c4cc84bec] Rescoped to settings-UI-only per user-approved edit: TASK-89 now consumes TASK-90's catalog-discovery service (fetching, credentials, caching, non-text filtering) instead of implementing its own; added dependency on TASK-90. No implementation performed.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor: codex. User requests daemon-backed model dropdowns throughout the expanded custom window, including Claude/Codex CLI-auth defaults (TASK-113). Canonical custom-settings-window.md now records proposed dual catalog paths: provider-selected unprofiled daemon lists for CLI defaults, endpoint discovery for profile selectors. Current models.list has only sessionId and cannot explicitly request Codex without a session; discovery service has no server/RPC wiring. These prerequisites need bounded implementation tasks when the expansion is approved. No implementation started; existing TASK-89 UI acceptance criteria remain in force.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; subagent settings_catalog. Verified daemon prerequisite: additive provider-selecting models.list and validated models.discover, bounded discovery and CLI refresh, safe structured failures, stale cache with retry, complete endpoint/config/credential fingerprint, preserved manual/shipped canonical entries. Daemon tsc -b passed; 64 focused tests passed (loopback tests require sandbox escalation), final retry regression rerun 19/19. No settings UI or remaining provider adapters in this increment. Parent owns TASK-120 evidence and integration review. Architecture/design reconciliation required on main: systemArchitecture.md model lists/discovery ownership; model-catalog-discovery.md wiring, full cache keys, bounded timeout, stale policy; custom-settings-window.md RPC contracts. No memory edits in worktree.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-10-04 05:43
+---
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; subagent settings_catalog; worktree /private/tmp/vsagent-settings-catalog. Starting additive daemon catalogs prerequisite: validated discovery RPC, structured bounded discovery, provider-selecting CLI lists. Parent tracks status and plan.
+---
+<!-- COMMENTS:END -->
