@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-04 05:27'
-updated_date: '2026-10-04 05:50'
+updated_date: '2026-10-04 06:09'
 labels:
   - bug
   - daemon
@@ -28,17 +28,17 @@ Related: TASK-100 (webview stale-card clearing), TASK-102 (suppress the error af
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A runner that reports 'error' from a result message and then emits further activity (permission request, status change, or messages) can still be driven: permissions.respond, sessions.send and interrupt reach it
+- [x] #1 A runner that reports 'error' from a result message and then emits further activity (permission request, status change, or messages) can still be driven: permissions.respond, sessions.send and interrupt reach it
 - [ ] #2 A permission request raised after such an error can be answered from the chat panel and the toast, and resolves the CLI's canUseTool
-- [ ] #3 A runner whose consume loop has actually ended (loop throw or exit) is still detached and its pending permissions dropped, as today
-- [ ] #4 The session's error detail is still shown to the user for the error result
-- [ ] #5 Tests cover: error result followed by a permission request that is then answered; error result followed by a normal turn; consume-loop failure still detaching
+- [x] #3 A runner whose consume loop has actually ended (loop throw or exit) is still detached and its pending permissions dropped, as today
+- [x] #4 The session's error detail is still shown to the user for the error result
+- [x] #5 Tests cover: error result followed by a permission request that is then answered; error result followed by a normal turn; consume-loop failure still detaching
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Notes
@@ -47,6 +47,8 @@ Related: TASK-100 (webview stale-card clearing), TASK-102 (suppress the error af
 [c349758a-9240-4e9e-a883-812a939e7108 / agent a3c5d696] Fix: Runner.onStatus gains a 4th arg recoverable (true only for ClaudeSdkRunner error results; consume-loop catch stays unflagged). server.ts onStatus keeps statusDetail, runnerStatusSince, interruptSend rejection and the error broadcast for any error, but detaches (runners/runnerContext/runnerState/runnerFresh delete, dropPendingPermissions) only on exited or non-recoverable error. handleQuotaFailure returns before that block, so quota fallback is unchanged. Chosen over re-registering a detached runner because the runner never died. Codex error paths are not the same mechanism and pass no flag; unchanged. Tests: runner-rpc (3 new), claude-sdk-errors (2 new). Full daemon suite: 27 failures in job-supervisor, built-job-lifecycle, jobs-rpc, managed-jobs-rpc, daemon-singleton; managed-jobs-rpc fails identically on baseline source; others not individually baselined.
 
 [c349758a-9240-4e9e-a883-812a939e7108 / agent a3c5d696] Correction: the earlier note calling the 27 daemon-suite failures pre-existing is wrong. They came from a missing packages/daemon/dist (no build in the worktree). After pnpm --filter @vsagent/daemon build, full daemon suite is 1116 passed, 1 failed (built-job-lifecycle 'keeps a supervisor-owned ticking job alive across a built daemon restart'; main shows the same single failure per coordinator). Review round: (1) ClaudeSdkRunner tracks errorRecoverable so a fatal error after a recoverable one still reaches onStatus and detaches; (2) profiles.set and sessions.command accept an errored runner; (3) completionTargetUnavailable treats error as deliverable and a recoverable error requests job completion delivery (no test: none cheap); (4) a recoverable error releases a staged interrupt-and-send; (5) test that the next turn clears error status and detail. tsc --noEmit clean.
+
+[c349758a-9240-4e9e-a883-812a939e7108] Orchestrator: merged to main (no-ff) after Sonnet review round (zombie-runner escalation, idle-only gates, interrupt-send release). On merged main: daemon tsc clean; runner-rpc/claude-sdk-errors/profile-set-rpc 59/59; full daemon suite 1123 passed, 0 failed, 5 skipped. Branch-only full-suite failures (job/subprocess tests) passed 44/44 when rerun in isolation; main showed similar timing flakes. Docs: systemArchitecture.md Runner abstraction paragraph and designs/agent-lifecycle.md Runner row updated (140b831). AC2 verified at RPC level only (permissions.respond after recoverable error); not exercised in the real app or the toast. Known gap: if an error result arrives while a permission is already pending, the webview drops cards on status 'error' (isPermissionTerminalStatus) although the request is still answerable. Codex follow-up: TASK-119.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
