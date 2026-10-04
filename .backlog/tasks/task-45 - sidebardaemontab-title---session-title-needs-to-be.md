@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:10'
-updated_date: '2026-10-04 05:39'
+updated_date: '2026-10-04 05:49'
 labels: []
 dependencies: []
 ---
@@ -17,6 +17,24 @@ dependencies: []
 <!-- SECTION:DESCRIPTION:BEGIN -->
 when agent session gets a name, either by user doing /rename or if the agent does it automatically, it should reflect immediately in the tab title and the sidebar
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Root cause: tab title (chat-panel.ts setPanelTitle) and sidebar (sidebarView.upsert) already react to session.updated. Codex already publishes on thread/name/updated (server.ts codexPool.subscribe). Claude gap: SessionFeed.drainOnce drops custom-title/ai-title/summary lines, and nothing re-reads the title while a session runs; status broadcasts reuse lastPublished.
+1. D1 feed.ts: onTitleMarker callback for live custom-title/ai-title/summary lines; test feed-title-marker.test.ts.
+2. D2 server.ts: single SessionFeed construction helper wiring onTitleMarker -> debounced invalidate + pushSessionUpdate; republish on Claude runner idle; tests in session-publish.test.ts.
+3. D3 server.ts onObserverChange: invalidate before re-push for external sessions.
+4. Verify Claude /rename behaviour in SDK-hosted CLI; manual check tab+sidebar update.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[d0f06d1f-8659-410f-abe0-b105855e04ed] Investigation done (Opus plan agent). Open: whether headless Claude CLI writes custom-title on /rename; Codex path not reproduced live.
+
+[d0f06d1f-8659-410f-abe0-b105855e04ed] User decisions: custom-title beats ai-title (keep store rule); verify headless Claude /rename writes custom-title after D2, follow-up task if not; only sessions with open tabs matter, so D3 (external-session refresh) is dropped.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
