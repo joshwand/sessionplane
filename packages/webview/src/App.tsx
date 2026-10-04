@@ -79,13 +79,14 @@ const LIST_BOTTOM_GAP_PX = 8;
 const SUBAGENT_FOLLOW_POLL_MS = 3_000;
 
 /**
- * A session in one of these statuses has no runner left to answer a pending
- * permission or question: 'idle' has no turn in flight, 'done' ended
- * normally, and 'error' crashed or needs auth. A card still shown for one of
- * them is necessarily stale, whatever broadcast it was waiting on.
+ * A session in one of these statuses has no turn in flight or has ended, so a
+ * pending permission or question card is stale. 'error' is excluded: the
+ * daemon keeps a runner attached after a recoverable error, so an open card
+ * stays answerable; when the runner really dies the daemon broadcasts
+ * permission.resolved for each request.
  */
 function isPermissionTerminalStatus(status: Session['status']): boolean {
-  return status === 'idle' || status === 'done' || status === 'error';
+  return status === 'idle' || status === 'done';
 }
 
 /**
@@ -549,15 +550,21 @@ export function App(): JSX.Element {
           // The daemon's subscribe reply carries its authoritative pending set;
           // replacing rather than appending means a permission.resolved
           // notification missed while disconnected cannot leave a stale card,
-          // and a session that is idle/done/error at subscribe time starts
-          // with no cards regardless of what an earlier panel instance held.
-          if (isPermissionTerminalStatus(message.session.status)) {
-            setPermissions([]);
-          } else if (message.pendingPermissions !== undefined) {
+          // and a session that is idle/done at subscribe time starts with no
+          // cards regardless of what an earlier panel instance held. A status
+          // of 'error' does not clear: the daemon's list is trusted.
+          if (message.pendingPermissions !== undefined) {
             setPermissions(message.pendingPermissions);
+          } else if (
+            isPermissionTerminalStatus(message.session.status) ||
+            message.session.status === 'error'
+          ) {
+            // Older daemon without pendingPermissions: it cannot say whether
+            // a runner survived an error, so keep the old defensive clear.
+            setPermissions([]);
           }
-          // else: leave existing permissions unchanged when session is not terminal
-          // and daemon doesn't provide pendingPermissions (older daemon)
+          // else: leave existing permissions unchanged for a live session
+          // and an older daemon
           setItems(message.items);
           // A fresh window has no pages above it yet.
           setPageSeams(new Set());
@@ -657,8 +664,10 @@ export function App(): JSX.Element {
           // process that owned it exited or errored mid-flight, or the panel
           // was briefly disconnected) is worse than no card: it blocks the
           // composer on a question nobody can still answer. Once the session
-          // itself reports idle/done/error, no answer is coming and any card
-          // still shown is stale.
+          // itself reports idle/done, no answer is coming and any card still
+          // shown is stale. An 'error' status keeps cards: the runner may
+          // still be attached, and a dead runner's cards are dropped by the
+          // daemon's permission.resolved broadcasts.
           if (isPermissionTerminalStatus(message.session.status)) setPermissions([]);
           break;
         case 'subagentTranscript':
