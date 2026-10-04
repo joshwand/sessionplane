@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 
 import type { ConfigurationReader } from "../src/preferences.js";
 import {
+  getDisabledProfileIds,
+  parseDisabledProfileIds,
   profileEnvironmentSecretReferences,
   resolveProfileDefinitions,
   resolveProfilePreferences,
@@ -350,5 +353,46 @@ describe("resolveProfileDefinitions", () => {
     expect(profiles.map((profile) => profile.id)).toContain("openrouter");
     expect(warnings.join("\n")).toContain("Provider profile 'broken' was ignored");
     expect(warnings.join("\n")).not.toContain("Primary claude profile");
+  });
+});
+
+
+describe("machine-local provider visibility", () => {
+  it("parses IDs conservatively and preserves unknown IDs for future definitions", () => {
+    expect(parseDisabledProfileIds([" zai ", "zai", "", 42, "future"])).toEqual(["zai", "future"]);
+    expect(parseDisabledProfileIds("zai")).toEqual([]);
+  });
+
+  it("uses only the machine's global/default setting, ignoring workspace overrides", () => {
+    const scoped: ConfigurationReader = {
+      get: () => ["openrouter"] as never,
+      inspect: () => ({ globalValue: ["zai"], workspaceValue: ["openrouter"] }) as never,
+    };
+    expect(getDisabledProfileIds(scoped)).toEqual(["zai"]);
+    scoped.inspect = () => ({ defaultValue: [], workspaceValue: ["openrouter"] }) as never;
+    expect(getDisabledProfileIds(scoped)).toEqual([]);
+  });
+
+  it("retains disabled definitions and primary/fallback references for resume and repair", () => {
+    const settings = config({
+      disabledProviderProfiles: ["zai", "openrouter"],
+      "claude.primaryProfile": "zai",
+      "claude.fallbackProfiles": ["openrouter"],
+    });
+    const result = resolveProfilePreferences(settings, "claude");
+    expect(result.disabledProfileIds).toEqual(["zai", "openrouter"]);
+    expect(result.primaryProfile?.id).toBe("zai");
+    expect(result.fallbackProfiles.map(profile => profile.id)).toEqual(["openrouter"]);
+    expect(resolveProfileDefinitions(settings).profiles.some(profile => profile.id === "zai")).toBe(true);
+    expect(result.warnings.join(" ")).toContain("Re-enable");
+    expect(result.warnings.join(" ")).not.toContain("using local CLI");
+  });
+});
+
+
+it("declares visibility as machine-only and unsynced with all profiles enabled by default", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  expect(manifest.contributes.configuration.properties["vsagent.disabledProviderProfiles"]).toMatchObject({
+    type: "array", default: [], scope: "machine",
   });
 });

@@ -88,3 +88,14 @@ describe("session profile survives a restart", () => {
     expect(resolved).toBeUndefined();
   });
 });
+
+
+it("resumes the recorded definition even when that provider is now disabled", async () => {
+  const store = backingStore();
+  await new SessionProfiles(store).set("disabled-session", "openrouter");
+  const restoredId = new SessionProfiles(store).get("disabled-session");
+  const { profiles } = resolveProfileDefinitions(config({ disabledProviderProfiles: ["openrouter"] }));
+  const resumed = profiles.find(profile => profile.id === restoredId);
+  expect(resumed?.id).toBe("openrouter");
+  expect(resumed).toEqual(resolveProfileDefinitions(config({})).profiles.find(profile => profile.id === "openrouter"));
+});

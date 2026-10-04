@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-02 06:03'
-updated_date: '2026-10-04 05:40'
+updated_date: '2026-10-04 05:49'
 labels:
   - settings
   - providers
@@ -41,6 +41,12 @@ Allow built-in and custom provider profiles to be disabled on the current machin
 <!-- SECTION:PLAN:BEGIN -->
 1. Add machine-local disabled-profile persistence and filter all new selections; retain definitions and resume behavior. 2. Add settings control and reference guard after host contracts land. 3. Verify all selection surfaces and scoped reference behavior; reconcile design.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; delegated agent settings_visibility committed 3a2412e in feat/settings-visibility. Added machine-only disabled IDs and helpers, filtered new-session/composer choices, retained disabled current label and existing resume, rejected stale/forged disabled selections. Agent typecheck passed; parent independently verified 59 tests across profile-preferences, agent-profile-picker, composer-profiles and session-profiles-restart. Settings enable control/reference guard remains next increment. Task-note merge retained main approval/plan and appended this agent checkpoint through CLI.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

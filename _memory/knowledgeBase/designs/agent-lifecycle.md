@@ -381,7 +381,7 @@ Decision: B (notify on ownership change and disable the composer with a reason),
 
 ### 6.9 Runner process ownership across daemon restart and crash (TASK-9)
 
-Status: decided; implementation gated on spikes TASK-9.1 (Claude reattach), TASK-9.2 (Codex reconnect) and TASK-9.3 (AHP evaluation). This refines 6.7 option C. The model must hold for every
+Status: decided. Spikes TASK-9.1 to 9.3 are complete. Implementation: TASK-9.4 (generic supervisor), TASK-9.5 (Claude reattach), TASK-9.6 (long-lived Codex app-server), TASK-9.7 (restart policy), TASK-9.8 (ACP adapter), and TASK-46 (stop, restart and takeover). This refines 6.7 option C. The model must hold for every
 runner, not only Claude Code: Codex, pi, and ACP-speaking agents are expected.
 
 Decided:

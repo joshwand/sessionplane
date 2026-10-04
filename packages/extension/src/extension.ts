@@ -22,6 +22,7 @@ import { FILE_HISTORY_SCHEME, FileHistoryContentProvider } from './file-history-
 import { CONFIG_SECTION, resolveSessionDefaults } from './preferences.js';
 import {
   profileEnvironmentSecretReferences,
+  disabledProfileSelectionError,
   resolveProfileDefinitions,
   resolveProfilePreferences,
 } from './profile-preferences.js';
@@ -698,6 +699,9 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       if (profileId === null) return { ok: true };
       const configuration = vscode.workspace.getConfiguration(CONFIG_SECTION, vscode.Uri.file(cwd));
       const prefs = resolveProfilePreferences(configuration, provider);
+      if (prefs.disabledProfileIds.includes(profileId)) {
+        return { ok: false, error: disabledProfileSelectionError(profileId) };
+      }
       const profile = prefs.profiles.find(
         (candidate) => candidate.id === profileId && candidate.harnesses.includes(provider),
       );
@@ -775,18 +779,21 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       // clamp in resolvePermissionMode exists to contain. Anything left at
       // its default is omitted, which leaves the daemon deferring to the
       // provider exactly as it did before.
-      const configuration = vscode.workspace.getConfiguration(CONFIG_SECTION, vscode.Uri.file(location.cwd));
+      const pickerConfiguration = vscode.workspace.getConfiguration(CONFIG_SECTION, vscode.Uri.file(location.cwd));
       // The cwd is known before the picker opens so a profile credential
       // supplied by this folder's env/envSecrets is recognized there, rather
       // than unnecessarily prompting for an API key from the window scope.
       const picked = await pickAgentAndProfile({
-        config: configuration,
+        config: pickerConfiguration,
         secrets: context.secrets,
         showQuickPick: (items, options) => vscode.window.showQuickPick(items, options),
         showInputBox: (options) => vscode.window.showInputBox(options),
         showWarningMessage: (message) => void vscode.window.showWarningMessage(message),
       });
       if (picked === undefined) return;
+      // VS Code configuration objects are snapshots. Refresh after the picker
+      // closes so disabled/deleted profiles cannot launch through a stale row.
+      const configuration = vscode.workspace.getConfiguration(CONFIG_SECTION, vscode.Uri.file(location.cwd));
       const provider = picked.provider;
       const params: {
         cwd: string;
