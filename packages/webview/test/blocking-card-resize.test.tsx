@@ -1,6 +1,7 @@
 // Blocking cards (permission, question, plan) share one frame: a drag handle on
-// the top edge, a scrolling body, and fixed header and actions. jsdom has no
-// layout, so the drag starts from the saved height or the minimum.
+// the top edge, a scrolling body, and fixed header and actions. A drag starts
+// from the rendered height when the browser reports one; jsdom has no layout,
+// so otherwise it starts from the saved height or the minimum.
 
 import { readFileSync } from 'node:fs';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -158,6 +159,23 @@ describe('blocking card resize', () => {
     const p = render(<PermissionCard request={permission} />);
     drag(a.container.querySelector('[role=separator]') as HTMLElement, 500, 400);
     expect(card(p.container).style.height).toBe(`${BLOCKING_CARD_MIN_HEIGHT_PX + 100}px`);
+  });
+
+  it('starts a drag from the rendered height when there is layout', () => {
+    const { container } = render(<PermissionCard request={permission} />);
+    const rendered = 300;
+    Object.defineProperty(card(container), 'offsetHeight', { value: rendered, configurable: true });
+    drag(screen.getByRole('separator'), 500, 450);
+    expect(card(container).style.height).toBe(`${rendered + 50}px`);
+  });
+
+  it('re-clamps a saved height when the window shrinks', () => {
+    stored.set(BLOCKING_CARD_HEIGHT_STORAGE_KEY, '450');
+    const { container } = render(<PermissionCard request={permission} />);
+    expect(card(container).style.height).toBe('450px');
+    Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true });
+    fireEvent(window, new Event('resize'));
+    expect(card(container).style.height).toBe(`${600 * BLOCKING_CARD_MAX_HEIGHT_FRACTION}px`);
   });
 
   it('choosing an option or typing an answer does not change the height', () => {

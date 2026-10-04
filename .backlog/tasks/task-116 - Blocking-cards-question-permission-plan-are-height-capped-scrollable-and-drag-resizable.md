@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-04 05:15'
-updated_date: '2026-10-04 05:19'
+updated_date: '2026-10-04 05:22'
 labels: []
 dependencies: []
 ordinal: 225152
@@ -45,6 +45,8 @@ Sonnet implementer (parent session 9db3762c-31f9-4ac3-9a31-618714274266). 1) New
 
 <!-- SECTION:NOTES:BEGIN -->
 [9db3762c-31f9-4ac3-9a31-618714274266] sonnet implementer: commit 18fce65 adds packages/webview/src/BlockingCardFrame.tsx (shared handle, header, scrolling body, actions; shared vsagent.blockingCardHeight store), permissions.tsx cards use it, CSS and --blocking-card-max-height (40vh) token, test/blocking-card-resize.test.tsx (12 tests). webview tsc clean, 951 webview tests pass. Composer hook not extracted (duplicated minimally). Only one card is visible in the blocking bar at a time (others hidden), so no stacking. No _memory design describes the permission/ask card layout; none needs updating. Not verified in a real browser.
+
+[9db3762c-31f9-4ac3-9a31-618714274266] sonnet implementer: review fixes. Max fraction 0.5; .blocking-bar-body no longer scrolls (flex column), cards shrink and only .permission-card-body scrolls; handle moved inside card (top 0) with touch-action none; tests for rendered offsetHeight and window-resize re-clamp. 953 webview tests pass, tsc clean.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

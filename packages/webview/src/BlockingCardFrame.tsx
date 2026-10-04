@@ -10,8 +10,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 export const BLOCKING_CARD_HEIGHT_STORAGE_KEY = 'vsagent.blockingCardHeight';
 /** Smallest a dragged card can shrink to; room for header, actions and a bit of body. */
 export const BLOCKING_CARD_MIN_HEIGHT_PX = 120;
-/** Largest a dragged card can grow to, as a fraction of the window; matches the dock's ceiling. */
-export const BLOCKING_CARD_MAX_HEIGHT_FRACTION = 0.75;
+/** Largest a dragged card can grow to, as a fraction of the window; matches the composer's ceiling so the dock keeps room for the rest. */
+export const BLOCKING_CARD_MAX_HEIGHT_FRACTION = 0.5;
 
 let memoryHeight: number | undefined;
 let storageRefused = false;

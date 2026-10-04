@@ -952,6 +952,8 @@ pre.stderr { color: var(--va-error); }
   position: relative;
   display: flex;
   flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
   max-height: var(--blocking-card-max-height);
   margin: 0;
   border: 1px solid var(--va-blocking-border);
@@ -978,12 +980,13 @@ pre.stderr { color: var(--va-error); }
 }
 .blocking-card-resize-handle {
   position: absolute;
-  top: -3px;
+  top: 0;
   left: 0;
   right: 0;
   height: 6px;
   z-index: 11;
   cursor: row-resize;
+  touch-action: none;
   background: transparent;
 }
 .blocking-card-resize-handle:hover,
@@ -1164,13 +1167,20 @@ pre.stderr { color: var(--va-error); }
   color: var(--va-text-muted);
 }
 
-/* The one scroller for prompt content: the cards inside it, including a long
-   plan, scroll here rather than each opening a scroller of its own. */
+/* Holds the cards. It does not scroll: when the dock is full the active card
+   shrinks and its own body scrolls, so the header and actions stay visible. */
 .blocking-bar-body {
   flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
 }
+.blocking-bar-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.blocking-bar-card[hidden] { display: none; }
 
 .blocking-waiting {
   flex: none;
