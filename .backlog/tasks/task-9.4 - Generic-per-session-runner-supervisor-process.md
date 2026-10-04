@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-04 05:48'
-updated_date: '2026-10-04 08:41'
+updated_date: '2026-10-04 08:56'
 labels:
   - lifecycle
   - daemon
@@ -27,7 +27,7 @@ Agent-lifecycle section 6.9 decisions 1, 4 and 5: a supervisor process that owns
 - [ ] #1 A supervisor started for a stdio command keeps the child running after the attaching client exits, and a new client can attach and exchange input and output with it
 - [ ] #2 On attach, output written since the client's last acknowledged offset is replayed in order, including output produced while no client was attached
 - [ ] #3 The output log is bounded on disk with a stated retention rule, and a client whose acknowledged offset predates retention is told so rather than silently given a partial replay
-- [ ] #4 The daemon can enumerate live supervisors after its own restart and verify each one's identity (pid plus process start time) before attaching
+- [x] #4 The daemon can enumerate live supervisors after its own restart and verify each one's identity (pid plus process start time) before attaching
 - [x] #5 The supervisor exits when its child exits, on an explicit stop, or after a configurable idle timeout with no attached client and no input; the child is terminated on stop and timeout
 - [ ] #6 Contains no provider-specific parsing, verified by tests driving it with a non-Claude stdio program
 <!-- AC:END -->
@@ -52,6 +52,10 @@ Agent-lifecycle section 6.9 decisions 1, 4 and 5: a supervisor process that owns
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] AC5 increment on branch worktree-agent-a73ba5d470d658257 (574d74f, unmerged): stop frame (type 4), killGraceMs SIGTERM-to-SIGKILL escalation, idleTimeoutMs (default 30 min, 0 disables), exit reasons child-exit/stop/idle-timeout in exit.json and exit frame; 6 new tests. Orchestrator ran test/supervisor/ 9 times: 8 passed 23/23, the first cold run failed 1 test (flake, unidentified); tsc -b clean. The subagent could not run backlog commands from its worktree (harness refusal), so this note is the orchestrator record. Under Sonnet review.
 
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] AC5 merged to main at 6e2b7e3 (574d74f stop frame, idle timeout, exit reasons; f3b35de review fixes: child in its own process group with group SIGTERM/SIGKILL and a post-SIGKILL deadline, idempotent shutdown, timer bounds rejected, unknown exit reason is a protocol error, 8 more tests; orchestrator commit writing exit.json and status.json atomically). Orchestrator verified: supervisor tests 31/31 in 8 consecutive runs; on main daemon tsc clean and full daemon suite 1185 passed, 5 skipped. Flake: test/supervisor failed 1 test in 3 of about 12 early runs (twice in "records child-exit when the child exits by itself"); failure output was never captured. Suspected cause, a reader seeing exit.json between create and write, was not reproduced with the old write in 18 further runs, so it is unproven; the atomic write is kept on its merits. Untested: client attaching during the 250 ms drain, descendants that leave the process group, input resetting the idle clock. Docs: systemArchitecture.md runner supervisor paragraph and agent-lifecycle.md 6.9 supervisor-core notes updated. Remaining: AC3 retention, AC4 discovery with identity proof.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] AC4 on branch worktree-agent-a7a5ac9773a4c53af (f2a5b57, unmerged): process-identity.ts (ps lstart under TZ=UTC, LC_ALL=C), discovery.ts (live / exited / stale / mismatch / unverifiable / unreadable), status.json gains start times, a random attach token and an opaque label; attach requires the token. Orchestrator verified: supervisor tests 39/39 in 3 runs, tsc -b clean. Under Sonnet review. Subagent could not run backlog commands in its worktree; this note is the orchestrator record.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] AC4 merged to main at ff7f6ca (f2a5b57 identity, discovery, attach token; b95ab92 review fixes: directory reuse clears old records under the lock, stale cleanup deletes only the lock it still names plus the in-directory socket, per-entry error isolation, Linux start time from /proc/<pid>/stat field 22, unverifiable beats exited, token validation, 11 more tests). Orchestrator verified: supervisor tests 50/50 in 3 runs; on main daemon tsc clean and full daemon suite 1204 passed, 5 skipped. Untested: Linux /proc read path (parser only), daemon wiring of discovery (not built). Docs: systemArchitecture.md, repoStructure.md, agent-lifecycle.md 6.9 supervisor-core notes. Remaining: AC3 log retention.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
