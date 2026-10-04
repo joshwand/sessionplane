@@ -1,0 +1,47 @@
+---
+id: TASK-116
+title: >-
+  Blocking cards (question, permission, plan) are height-capped, scrollable and
+  drag-resizable
+status: In Progress
+assignee:
+  - '@claude'
+created_date: '2026-10-04 05:15'
+updated_date: '2026-10-04 05:15'
+labels: []
+dependencies: []
+ordinal: 225152
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Question (AskUserQuestion), permission and plan cards render in the bottom dock (.dock, max-height --dock-max-height 75%) with no internal scrolling, so a long question can cover most of the transcript the user needs to read to answer it. Decided with the user: all blocking cards share one behaviour and one saved height; by default a card fits its content up to 40 percent of the panel height, and its body scrolls past that while the header and answer/action buttons stay visible; a top-edge drag handle (same interaction as the composer's TASK-30 handle) sets the card height, persisted in localStorage, double-click resets to the default.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 With no saved height a card is as tall as its content, up to 40 percent of the panel height
+- [ ] #2 Past the cap the card body (questions, options, permission input, plan text) scrolls; header and action/submit buttons remain visible without scrolling
+- [ ] #3 A drag handle on the card's top edge resizes it with pointer events, clamped to a sensible minimum and the dock maximum, and is keyboard or double-click resettable to the default
+- [ ] #4 The dragged height is shared by question, permission and plan cards and persists across webview reloads via localStorage, with the same in-memory fallback as the composer height
+- [ ] #5 Interacting inside the card (selecting options, typing an Other answer) does not change its height or scroll the transcript
+- [ ] #6 Unit tests in packages/webview/test cover default cap, scroll region, drag, persist/restore and reset; pnpm -r test passes
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+<!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-10-04 05:15
+---
+executor: claude
+session: 9db3762c-31f9-4ac3-9a31-618714274266
+starting: delegate to a Sonnet implementer in a worktree
+---
+<!-- COMMENTS:END -->
