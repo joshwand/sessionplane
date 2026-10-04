@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FrameDecoder, MAX_FRAME_BYTES, ProtocolError, encodeFrame, type Frame } from '../../src/supervisor/protocol.js';
+import { FRAME_TYPE, FrameDecoder, MAX_FRAME_BYTES, ProtocolError, encodeFrame, type Frame } from '../../src/supervisor/protocol.js';
 
 describe('FrameDecoder', () => {
   const frames = [
@@ -36,5 +36,21 @@ describe('FrameDecoder', () => {
 
   it('rejects a zero-length frame', () => {
     expect(() => new FrameDecoder().push(Buffer.alloc(4))).toThrow(ProtocolError);
+  });
+
+  it('decodes an exit frame without a reason as child-exit', () => {
+    const body = Buffer.from(JSON.stringify({ code: 0, signal: null, endOffset: 5 }));
+    const header = Buffer.alloc(5);
+    header.writeUInt32BE(1 + body.length, 0);
+    header.writeUInt8(FRAME_TYPE.exit, 4);
+    expect(new FrameDecoder().push(Buffer.concat([header, body]))).toEqual([{ type: 'exit', code: 0, signal: null, endOffset: 5, reason: 'child-exit' }]);
+  });
+
+  it('rejects an exit frame with an unknown reason', () => {
+    const body = Buffer.from(JSON.stringify({ code: 0, signal: null, endOffset: 5, reason: 'bogus' }));
+    const header = Buffer.alloc(5);
+    header.writeUInt32BE(1 + body.length, 0);
+    header.writeUInt8(FRAME_TYPE.exit, 4);
+    expect(() => new FrameDecoder().push(Buffer.concat([header, body]))).toThrow(ProtocolError);
   });
 });

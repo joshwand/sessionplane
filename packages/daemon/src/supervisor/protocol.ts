@@ -105,6 +105,14 @@ function offsetField(value: unknown): number {
   return value;
 }
 
+/** A missing reason comes from a supervisor that predates exit reasons and means the child exited by itself; an unrecognised one is rejected. */
+function exitReason(value: unknown): ExitReason {
+  if (value === undefined) return 'child-exit';
+  const reason = EXIT_REASONS.find((r) => r === value);
+  if (!reason) throw new ProtocolError('Unknown exit reason.');
+  return reason;
+}
+
 export function decodeFrame(code: number, payload: Buffer): Frame {
   switch (code) {
     case FRAME_TYPE.attach: return { type: 'attach', ackedOffset: offsetField(parseJson(payload).ackedOffset) };
@@ -123,7 +131,7 @@ export function decodeFrame(code: number, payload: Buffer): Frame {
     }
     case FRAME_TYPE.exit: {
       const body = parseJson(payload);
-      return { type: 'exit', code: typeof body.code === 'number' ? body.code : null, signal: typeof body.signal === 'string' ? body.signal : null, endOffset: offsetField(body.endOffset), reason: EXIT_REASONS.find((r) => r === body.reason) ?? 'child-exit' };
+      return { type: 'exit', code: typeof body.code === 'number' ? body.code : null, signal: typeof body.signal === 'string' ? body.signal : null, endOffset: offsetField(body.endOffset), reason: exitReason(body.reason) };
     }
     case FRAME_TYPE.error: return { type: 'error', message: String(parseJson(payload).message ?? '') };
     default: throw new ProtocolError(`Unknown frame type ${code}.`);
