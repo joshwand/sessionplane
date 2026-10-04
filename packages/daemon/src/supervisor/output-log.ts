@@ -21,8 +21,9 @@
  *     started it is 0, which protects everything.
  *   - Hard cap: while the total exceeds `hardMaxLogBytes`, the oldest segment is
  *     deleted regardless of acknowledgements.
- * Trimming runs after a roll and after an acknowledgement advances the protected
- * offset.  A legacy single-file `output.log` is renamed to the segment starting
+ * Trimming runs after every append and after an acknowledgement advances the
+ * protected offset, so the total never exceeds a cap except by the newest
+ * segment alone.  A legacy single-file `output.log` is renamed to the segment starting
  * at offset 0 when no segments exist.
  */
 import { closeSync, existsSync, fstatSync, ftruncateSync, openSync, readdirSync, readSync, renameSync, rmSync, writeSync } from 'node:fs';
@@ -170,6 +171,7 @@ export class OutputLog {
     while (written < record.length) written += writeSync(this.fd, record, written, record.length - written);
     this.boundaries.push(offset);
     segment.end += record.length;
+    this.trim();
     return offset;
   }
 
@@ -180,7 +182,6 @@ export class OutputLog {
     closeSync(this.fd);
     this.fd = fd;
     this.segments.push({ start, end: start, path });
-    this.trim();
   }
 
   /** Raises the protected offset to a client's acknowledged offset (a record boundary) and applies retention. */
