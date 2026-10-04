@@ -6,17 +6,19 @@
  * bytes it carries; provider knowledge belongs to the client side.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { chmodSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import {
-  FrameDecoder, LOG_RECORD_HEADER_BYTES, MAX_RECORD_DATA_BYTES, ProtocolError, encodeFrame, encodeLogRecord, nextOffset, parseLogRecords,
+  FrameDecoder, MAX_RECORD_DATA_BYTES, ProtocolError, encodeFrame, nextOffset, parseLogRecords,
   type ExitInfo, type ExitReason, type OutputStream, type SupervisorFrame,
 } from './protocol.js';
+import { OutputLog, checkRetention } from './output-log.js';
 import { processAlive, processStartTime } from './process-identity.js';
 
-export const OUTPUT_LOG_FILE = 'output.log';
+/** Legacy single-file log name; a file with this name is migrated to the first segment on startup. */
+export { LEGACY_OUTPUT_LOG_FILE as OUTPUT_LOG_FILE } from './output-log.js';
 export const SOCKET_FILE = 'supervisor.sock';
 export const EXIT_FILE = 'exit.json';
 export const STATUS_FILE = 'status.json';
@@ -60,6 +62,12 @@ export interface RunnerSupervisorConfig {
   idleTimeoutMs?: number;
   /** Opaque caller-supplied key (for example a session id) recorded in status.json so the caller can recognise this supervisor after a restart. */
   label?: string;
+  /** Size at which the output log rolls to a new segment file (default DEFAULT_SEGMENT_BYTES). */
+  segmentBytes?: number;
+  /** Total log size above which acknowledged segments are deleted (default DEFAULT_MAX_LOG_BYTES). */
+  maxLogBytes?: number;
+  /** Total log size above which the oldest segments are deleted even if unacknowledged (default DEFAULT_HARD_MAX_LOG_BYTES). */
+  hardMaxLogBytes?: number;
   /** Attach token to require instead of a generated one, for a launcher that must hold it before the supervisor is up. Must be unguessable. */
   token?: string;
 }
@@ -124,63 +132,6 @@ function signalChild(child: ChildProcess | undefined, signal: NodeJS.Signals): v
 
 export interface SupervisorReady { type: 'ready'; pid: number; childPid: number | undefined; socketPath: string; token: string; }
 
-class OutputLog {
-  private readonly fd: number;
-  size: number;
-  /** Start offsets of every record, ascending; the valid replay positions besides `size`. */
-  private readonly boundaries: number[] = [];
-  constructor(path: string) {
-    this.fd = openSync(path, 'a+', FILE_MODE);
-    try {
-      this.size = this.recoverBoundaries(fstatSync(this.fd).size);
-    } catch (error) {
-      closeSync(this.fd);
-      throw error;
-    }
-  }
-  /** Indexes whole records and truncates a torn trailing record; returns the valid size. */
-  private recoverBoundaries(fileSize: number): number {
-    const header = Buffer.alloc(LOG_RECORD_HEADER_BYTES);
-    let position = 0;
-    while (position + LOG_RECORD_HEADER_BYTES <= fileSize) {
-      readSync(this.fd, header, 0, LOG_RECORD_HEADER_BYTES, position);
-      const end = position + LOG_RECORD_HEADER_BYTES + header.readUInt32BE(1);
-      if (end > fileSize) break;
-      this.boundaries.push(position);
-      position = end;
-    }
-    if (position < fileSize) ftruncateSync(this.fd, position);
-    return position;
-  }
-  isBoundary(offset: number): boolean {
-    if (offset === this.size) return true;
-    let low = 0;
-    let high = this.boundaries.length - 1;
-    while (low <= high) {
-      const mid = (low + high) >> 1;
-      const value = this.boundaries[mid]!;
-      if (value === offset) return true;
-      if (value < offset) low = mid + 1; else high = mid - 1;
-    }
-    return false;
-  }
-  append(stream: OutputStream, data: Buffer): number {
-    const offset = this.size;
-    const record = encodeLogRecord(stream, data);
-    let written = 0;
-    while (written < record.length) written += writeSync(this.fd, record, written, record.length - written);
-    this.boundaries.push(offset);
-    this.size += record.length;
-    return offset;
-  }
-  read(offset: number, length: number): Buffer {
-    const buffer = Buffer.alloc(length);
-    const count = readSync(this.fd, buffer, 0, length, offset);
-    return buffer.subarray(0, count);
-  }
-  close(): void { try { closeSync(this.fd); } catch { /* already closed */ } }
-}
-
 /**
  * Takes an exclusive pidfile lock in `directory`.  A lock whose owner is dead is
  * stale and is replaced (together with its leftover socket); a live owner is refused.
@@ -215,6 +166,7 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
   checkDuration('exitLingerMs', config.exitLingerMs);
   checkDuration('killGraceMs', config.killGraceMs);
   checkDuration('idleTimeoutMs', config.idleTimeoutMs);
+  checkRetention(config);
   mkdirSync(config.directory, { recursive: true, mode: DIRECTORY_MODE });
   chmodSync(config.directory, DIRECTORY_MODE);
   const releaseLock = acquireLock(config.directory, socketPath);
@@ -227,7 +179,7 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
   let log: OutputLog | undefined;
   let child: ChildProcess | undefined;
   try {
-    log = new OutputLog(join(config.directory, OUTPUT_LOG_FILE));
+    log = new OutputLog(config.directory, config);
     return await startSupervisor(config, socketPath, token, log, releaseLock, (spawned) => { child = spawned; });
   } catch (error) {
     signalChild(child, 'SIGKILL');
@@ -329,7 +281,7 @@ async function startSupervisor(
   const replay = (socket: Socket, from: number): void => {
     let offset = from;
     while (offset < log.size) {
-      const bytes = log.read(offset, Math.min(REPLAY_READ_BYTES, log.size - offset));
+      const bytes = log.read(offset, REPLAY_READ_BYTES);
       const records = parseLogRecords(bytes, offset);
       if (records.length === 0) throw new ProtocolError('Replay offset is not a record boundary.');
       for (const record of records) {
@@ -355,8 +307,15 @@ async function startSupervisor(
             if (attached) throw new ProtocolError('Already attached.');
             if (!tokenMatches(token, frame.token)) throw new ProtocolError('Invalid attach token.');
             if (frame.ackedOffset > log.size) throw new ProtocolError('Acknowledged offset is beyond the log.');
+            if (frame.ackedOffset < log.earliestOffset) {
+              failed = true;
+              send(socket, { type: 'retention-gap', requestedOffset: frame.ackedOffset, earliestOffset: log.earliestOffset, endOffset: log.size });
+              socket.end();
+              return;
+            }
             if (!log.isBoundary(frame.ackedOffset)) throw new ProtocolError('Acknowledged offset is not a record boundary.');
             attached = true;
+            log.setAcknowledged(frame.ackedOffset);
             // One client at a time: a new attach supersedes any previous one, which
             // may be the dead daemon's half-open connection.
             for (const previous of clients) { clients.delete(previous); previous.destroy(); }
@@ -371,7 +330,12 @@ async function startSupervisor(
             restartIdleClock();
             if (!exit) child?.stdin?.write(frame.data);
           } else if (frame.type === 'ack') {
-            // Retention is not implemented; acks carry no supervisor-side effect yet.
+            // An ack below the earliest retained offset names data already gone and changes nothing.
+            if (frame.offset > log.size) throw new ProtocolError('Acknowledged offset is beyond the log.');
+            if (frame.offset >= log.earliestOffset) {
+              if (!log.isBoundary(frame.offset)) throw new ProtocolError('Acknowledged offset is not a record boundary.');
+              log.acknowledge(frame.offset);
+            }
           } else if (frame.type === 'stop') {
             terminate('stop');
           } else {

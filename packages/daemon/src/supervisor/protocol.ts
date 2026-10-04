@@ -9,7 +9,9 @@
  * Log record: [u8 stream][u32be length][data].  An offset is the byte position
  * of a record start in the log, so the offset after a record is
  * `offset + LOG_RECORD_HEADER_BYTES + data.length`.  Offsets only ever land on
- * record boundaries.
+ * record boundaries.  Offsets are absolute positions in the logical stream: the
+ * log is stored as segment files (see output-log.ts) and old segments are
+ * deleted, but the offset of a surviving byte never changes.
  */
 
 export const OUTPUT_STREAM = { stdout: 1, stderr: 2 } as const;
@@ -33,6 +35,7 @@ export const FRAME_TYPE = {
   output: 17,
   exit: 18,
   error: 19,
+  retentionGap: 20,
 } as const;
 
 export interface ExitInfo { code: number | null; signal: string | null; }
@@ -55,7 +58,13 @@ export type SupervisorFrame =
   | { type: 'output'; stream: OutputStream; offset: number; data: Buffer }
   /** `endOffset` is the final log size; the child can produce nothing further. */
   | { type: 'exit'; code: number | null; signal: string | null; endOffset: number; reason: ExitReason }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string }
+  /**
+   * Reply to an attach whose `ackedOffset` is below the earliest retained offset.  No replay
+   * follows and the supervisor closes the connection.  The client may re-attach with
+   * `ackedOffset = earliestOffset` to accept the loss of everything before it.
+   */
+  | { type: 'retention-gap'; requestedOffset: number; earliestOffset: number; endOffset: number };
 
 export type Frame = ClientFrame | SupervisorFrame;
 
@@ -90,6 +99,7 @@ function encodePayload(frame: Frame): [number, Buffer] {
     }
     case 'exit': return [FRAME_TYPE.exit, json({ code: frame.code, signal: frame.signal, endOffset: frame.endOffset, reason: frame.reason })];
     case 'error': return [FRAME_TYPE.error, json({ message: frame.message })];
+    case 'retention-gap': return [FRAME_TYPE.retentionGap, json({ requestedOffset: frame.requestedOffset, earliestOffset: frame.earliestOffset, endOffset: frame.endOffset })];
   }
 }
 
@@ -138,6 +148,10 @@ export function decodeFrame(code: number, payload: Buffer): Frame {
       return { type: 'exit', code: typeof body.code === 'number' ? body.code : null, signal: typeof body.signal === 'string' ? body.signal : null, endOffset: offsetField(body.endOffset), reason: exitReason(body.reason) };
     }
     case FRAME_TYPE.error: return { type: 'error', message: String(parseJson(payload).message ?? '') };
+    case FRAME_TYPE.retentionGap: {
+      const body = parseJson(payload);
+      return { type: 'retention-gap', requestedOffset: offsetField(body.requestedOffset), earliestOffset: offsetField(body.earliestOffset), endOffset: offsetField(body.endOffset) };
+    }
     default: throw new ProtocolError(`Unknown frame type ${code}.`);
   }
 }
