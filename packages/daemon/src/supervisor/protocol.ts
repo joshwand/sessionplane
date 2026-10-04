@@ -27,6 +27,7 @@ export const FRAME_TYPE = {
   attach: 1,
   input: 2,
   ack: 3,
+  stop: 4,
   // supervisor to client
   attached: 16,
   output: 17,
@@ -36,17 +37,23 @@ export const FRAME_TYPE = {
 
 export interface ExitInfo { code: number | null; signal: string | null; }
 
+/** Why the supervisor's child stopped: it exited by itself, a client sent stop, or the idle timeout fired. */
+export const EXIT_REASONS = ['child-exit', 'stop', 'idle-timeout'] as const;
+export type ExitReason = (typeof EXIT_REASONS)[number];
+
 export type ClientFrame =
   | { type: 'attach'; ackedOffset: number }
   | { type: 'input'; data: Buffer }
-  | { type: 'ack'; offset: number };
+  | { type: 'ack'; offset: number }
+  /** Terminates the child (SIGTERM, then SIGKILL after a grace period) and ends the supervisor. */
+  | { type: 'stop' };
 
 export type SupervisorFrame =
   /** `startOffset` is where replay begins; `endOffset` the log size at attach. */
   | { type: 'attached'; startOffset: number; endOffset: number; childPid: number | undefined }
   | { type: 'output'; stream: OutputStream; offset: number; data: Buffer }
   /** `endOffset` is the final log size; the child can produce nothing further. */
-  | { type: 'exit'; code: number | null; signal: string | null; endOffset: number }
+  | { type: 'exit'; code: number | null; signal: string | null; endOffset: number; reason: ExitReason }
   | { type: 'error'; message: string };
 
 export type Frame = ClientFrame | SupervisorFrame;
@@ -72,6 +79,7 @@ function encodePayload(frame: Frame): [number, Buffer] {
     case 'attach': return [FRAME_TYPE.attach, json({ ackedOffset: frame.ackedOffset })];
     case 'input': return [FRAME_TYPE.input, frame.data];
     case 'ack': return [FRAME_TYPE.ack, json({ offset: frame.offset })];
+    case 'stop': return [FRAME_TYPE.stop, Buffer.alloc(0)];
     case 'attached': return [FRAME_TYPE.attached, json({ startOffset: frame.startOffset, endOffset: frame.endOffset, childPid: frame.childPid })];
     case 'output': {
       const meta = Buffer.alloc(9);
@@ -79,7 +87,7 @@ function encodePayload(frame: Frame): [number, Buffer] {
       meta.writeDoubleBE(frame.offset, 1);
       return [FRAME_TYPE.output, Buffer.concat([meta, frame.data])];
     }
-    case 'exit': return [FRAME_TYPE.exit, json({ code: frame.code, signal: frame.signal, endOffset: frame.endOffset })];
+    case 'exit': return [FRAME_TYPE.exit, json({ code: frame.code, signal: frame.signal, endOffset: frame.endOffset, reason: frame.reason })];
     case 'error': return [FRAME_TYPE.error, json({ message: frame.message })];
   }
 }
@@ -101,6 +109,7 @@ export function decodeFrame(code: number, payload: Buffer): Frame {
   switch (code) {
     case FRAME_TYPE.attach: return { type: 'attach', ackedOffset: offsetField(parseJson(payload).ackedOffset) };
     case FRAME_TYPE.input: return { type: 'input', data: payload };
+    case FRAME_TYPE.stop: return { type: 'stop' };
     case FRAME_TYPE.ack: return { type: 'ack', offset: offsetField(parseJson(payload).offset) };
     case FRAME_TYPE.attached: {
       const body = parseJson(payload);
@@ -114,7 +123,7 @@ export function decodeFrame(code: number, payload: Buffer): Frame {
     }
     case FRAME_TYPE.exit: {
       const body = parseJson(payload);
-      return { type: 'exit', code: typeof body.code === 'number' ? body.code : null, signal: typeof body.signal === 'string' ? body.signal : null, endOffset: offsetField(body.endOffset) };
+      return { type: 'exit', code: typeof body.code === 'number' ? body.code : null, signal: typeof body.signal === 'string' ? body.signal : null, endOffset: offsetField(body.endOffset), reason: EXIT_REASONS.find((r) => r === body.reason) ?? 'child-exit' };
     }
     case FRAME_TYPE.error: return { type: 'error', message: String(parseJson(payload).message ?? '') };
     default: throw new ProtocolError(`Unknown frame type ${code}.`);
