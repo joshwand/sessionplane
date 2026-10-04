@@ -19,12 +19,18 @@
  *     and it is remembered after the client detaches so a reattaching client
  *     finds its data.  Before any client has attached since the supervisor
  *     started it is 0, which protects everything.
+ *   - Replay pins: a replay in progress pins the offset it has read up to.  The
+ *     soft cap never deletes a segment that ends above the lowest pin, so a replay
+ *     is never cut off by an acknowledgement that runs ahead of it.
  *   - Hard cap: while the total exceeds `hardMaxLogBytes`, the oldest segment is
- *     deleted regardless of acknowledgements.
+ *     deleted regardless of acknowledgements and pins, so disk use stays bounded
+ *     even if a replaying client stalls; a replay that loses its position this way
+ *     is aborted by its owner.
  * Trimming runs after every append and after an acknowledgement advances the
  * protected offset, so the total never exceeds a cap except by the newest
  * segment alone.  A legacy single-file `output.log` is renamed to the segment starting
- * at offset 0 when no segments exist.
+ * at offset 0 when no segments exist; if both exist, construction fails rather than
+ * leaving the legacy data unread.
  */
 import { closeSync, existsSync, fstatSync, ftruncateSync, openSync, readdirSync, readSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
@@ -54,10 +60,20 @@ export function checkRetention(retention: LogRetention): void {
   for (const [name, value] of Object.entries({ segmentBytes, maxLogBytes, hardMaxLogBytes })) {
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) throw new Error(`${name} must be a positive integer; got ${value}.`);
   }
-  if ((hardMaxLogBytes ?? DEFAULT_HARD_MAX_LOG_BYTES) < (maxLogBytes ?? DEFAULT_MAX_LOG_BYTES)) {
+  const soft = maxLogBytes ?? DEFAULT_MAX_LOG_BYTES;
+  if ((hardMaxLogBytes ?? DEFAULT_HARD_MAX_LOG_BYTES) < soft) {
     throw new Error('hardMaxLogBytes must not be smaller than maxLogBytes.');
   }
+  if ((segmentBytes ?? DEFAULT_SEGMENT_BYTES) > soft) {
+    throw new Error('segmentBytes must not be larger than maxLogBytes.');
+  }
 }
+
+/** Filesystem write used for appends; replaceable so write failures can be simulated. */
+export interface OutputLogIo { write: (fd: number, buffer: Buffer, offset: number, length: number) => number; }
+
+/** A replay's claim on the log; see the retention rule above. */
+export interface ReplayPin { offset: number; release(): void; }
 
 interface Segment { start: number; end: number; path: string; }
 
@@ -71,11 +87,12 @@ export class OutputLog {
   /** Start offsets of every retained record, ascending; the valid replay positions besides `size`. */
   private boundaries: number[] = [];
   private protectedOffset = 0;
+  private readonly pins = new Set<ReplayPin>();
   private readonly segmentBytes: number;
   private readonly maxLogBytes: number;
   private readonly hardMaxLogBytes: number;
 
-  constructor(private readonly directory: string, retention: LogRetention = {}) {
+  constructor(private readonly directory: string, retention: LogRetention = {}, private readonly io: OutputLogIo = { write: writeSync }) {
     checkRetention(retention);
     this.segmentBytes = retention.segmentBytes ?? DEFAULT_SEGMENT_BYTES;
     this.maxLogBytes = retention.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES;
@@ -106,7 +123,10 @@ export class OutputLog {
       .sort((a, b) => a - b);
     const starts = found();
     const legacy = join(this.directory, LEGACY_OUTPUT_LOG_FILE);
-    if (starts.length > 0 || !existsSync(legacy)) return starts;
+    if (!existsSync(legacy)) return starts;
+    if (starts.length > 0) {
+      throw new Error(`Both the legacy ${legacy} and segment files exist in ${this.directory}; remove or archive the legacy file to avoid losing its output.`);
+    }
     renameSync(legacy, segmentPath(this.directory, 0));
     return found();
   }
@@ -167,8 +187,14 @@ export class OutputLog {
     if (active.end > active.start && active.end - active.start + record.length > this.segmentBytes) this.roll();
     const segment = this.segments[this.segments.length - 1]!;
     const offset = segment.end;
-    let written = 0;
-    while (written < record.length) written += writeSync(this.fd, record, written, record.length - written);
+    try {
+      let written = 0;
+      while (written < record.length) written += this.io.write(this.fd, record, written, record.length - written);
+    } catch (error) {
+      // A partial write must not leave bytes past the segment's end; they would corrupt the next record.
+      try { ftruncateSync(this.fd, offset - segment.start); } catch { /* the original error is the one to report */ }
+      throw error;
+    }
     this.boundaries.push(offset);
     segment.end += record.length;
     this.trim();
@@ -196,12 +222,21 @@ export class OutputLog {
     this.trim();
   }
 
+  /** Pins a replay at `offset`; the caller advances `pin.offset` as it reads and must release the pin. */
+  pinReplay(offset: number): ReplayPin {
+    const pin: ReplayPin = { offset, release: () => { this.pins.delete(pin); this.trim(); } };
+    this.pins.add(pin);
+    return pin;
+  }
+
   private trim(): void {
+    let softLimit = this.protectedOffset;
+    for (const pin of this.pins) softLimit = Math.min(softLimit, pin.offset);
     while (this.segments.length > 1) {
       const oldest = this.segments[0]!;
       const total = this.totalBytes;
       const overHard = total > this.hardMaxLogBytes;
-      const overSoft = total > this.maxLogBytes && oldest.end <= this.protectedOffset;
+      const overSoft = total > this.maxLogBytes && oldest.end <= softLimit;
       if (!overHard && !overSoft) break;
       this.segments.shift();
       rmSync(oldest.path, { force: true });

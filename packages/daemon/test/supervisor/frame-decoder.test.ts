@@ -53,4 +53,19 @@ describe('FrameDecoder', () => {
     header.writeUInt8(FRAME_TYPE.exit, 4);
     expect(() => new FrameDecoder().push(Buffer.concat([header, body]))).toThrow(ProtocolError);
   });
+
+  it('round-trips a retention-gap frame', () => {
+    const frame: Frame = { type: 'retention-gap', requestedOffset: 3, earliestOffset: 120, endOffset: 4096 };
+    expect(new FrameDecoder().push(encodeFrame(frame))).toEqual([frame]);
+  });
+
+  it('rejects a retention-gap frame with a malformed offset', () => {
+    for (const body of [{ requestedOffset: -1, earliestOffset: 1, endOffset: 2 }, { requestedOffset: 0, earliestOffset: 'x', endOffset: 2 }, { requestedOffset: 0, earliestOffset: 1 }]) {
+      const json = Buffer.from(JSON.stringify(body));
+      const header = Buffer.alloc(5);
+      header.writeUInt32BE(1 + json.length, 0);
+      header.writeUInt8(FRAME_TYPE.retentionGap, 4);
+      expect(() => new FrameDecoder().push(Buffer.concat([header, json]))).toThrow(ProtocolError);
+    }
+  });
 });

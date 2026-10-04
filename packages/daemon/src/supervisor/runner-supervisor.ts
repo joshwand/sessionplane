@@ -203,6 +203,7 @@ async function startSupervisor(
   let childExitInfo: ExitInfo | undefined;
   let shuttingDown = false;
   const connections = new Set<Socket>();
+  const replaying = new Set<Socket>();
   let idleTimer: NodeJS.Timeout | undefined;
   const idleTimeoutMs = config.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   let lingerTimer: NodeJS.Timeout | undefined;
@@ -218,7 +219,7 @@ async function startSupervisor(
     for (let at = 0; at < chunk.length; at += MAX_RECORD_DATA_BYTES) {
       const data = chunk.subarray(at, at + MAX_RECORD_DATA_BYTES);
       const offset = log.append(stream, data);
-      for (const client of clients) send(client, { type: 'output', stream, offset, data });
+      for (const client of clients) if (!replaying.has(client)) send(client, { type: 'output', stream, offset, data });
     }
   };
 
@@ -250,7 +251,7 @@ async function startSupervisor(
     const reason = terminationReason ?? 'child-exit';
     exit = { ...info, endOffset: log.size, reason };
     try { writeRecordAtomically(join(config.directory, EXIT_FILE), exit); } catch { /* the exit frame below still reports it */ }
-    for (const client of clients) send(client, exitFrame());
+    for (const client of clients) if (!replaying.has(client)) send(client, exitFrame());
     // A requested termination has nothing left to collect; only a spontaneous exit lingers.
     if (reason === 'child-exit') lingerTimer = setTimeout(shutdown, config.exitLingerMs ?? DEFAULT_EXIT_LINGER_MS);
     else shutdown();
@@ -276,19 +277,52 @@ async function startSupervisor(
     idleTimer = setTimeout(() => terminate('idle-timeout'), idleTimeoutMs);
   };
 
-  // Replays [from, log.size) in order.  Runs synchronously so that nothing is
-  // appended between the replay's end and the client joining the live set.
+  // Replays [from, log.size) in bounded chunks, pausing while the socket's write
+  // queue is full.  The socket joins the live set only once the replay has caught
+  // up to log.size, in the same synchronous step, so no record is skipped or
+  // duplicated: output appended meanwhile is read from the log by the replay.
+  // The log pin keeps soft-cap trimming away from the unread range; if the hard
+  // cap deletes it anyway, the replay is aborted.
   const replay = (socket: Socket, from: number): void => {
-    let offset = from;
-    while (offset < log.size) {
-      const bytes = log.read(offset, REPLAY_READ_BYTES);
-      const records = parseLogRecords(bytes, offset);
-      if (records.length === 0) throw new ProtocolError('Replay offset is not a record boundary.');
-      for (const record of records) {
-        send(socket, { type: 'output', ...record });
-        offset = nextOffset(record.offset, record.data.length);
+    const pin = log.pinReplay(from);
+    replaying.add(socket);
+    let ended = false;
+    const end = (error?: unknown): void => {
+      if (ended) return;
+      ended = true;
+      pin.release();
+      replaying.delete(socket);
+      if (error !== undefined) {
+        send(socket, { type: 'error', message: error instanceof Error ? error.message : String(error) });
+        socket.end();
       }
-    }
+    };
+    socket.once('close', () => end());
+    const pump = (): void => {
+      try {
+        while (!ended && pin.offset < log.size) {
+          if (socket.destroyed || socket.writableEnded) { end(); return; }
+          if (pin.offset < log.earliestOffset) throw new ProtocolError('Replay position was removed by log retention.');
+          const bytes = log.read(pin.offset, REPLAY_READ_BYTES);
+          const records = parseLogRecords(bytes, pin.offset);
+          if (records.length === 0) throw new ProtocolError('Replay offset is not a record boundary.');
+          let flushed = true;
+          for (const record of records) {
+            flushed = socket.write(encodeFrame({ type: 'output', ...record }));
+            pin.offset = nextOffset(record.offset, record.data.length);
+          }
+          if (!flushed) { socket.once('drain', pump); return; }
+        }
+        if (ended) return;
+        ended = true;
+        pin.release();
+        replaying.delete(socket);
+        if (socket.destroyed || socket.writableEnded) return;
+        if (exit) send(socket, exitFrame());
+        restartIdleClock();
+      } catch (error) { end(error); }
+    };
+    pump();
   };
 
   const server: Server = createServer((socket) => {
@@ -320,10 +354,9 @@ async function startSupervisor(
             // may be the dead daemon's half-open connection.
             for (const previous of clients) { clients.delete(previous); previous.destroy(); }
             send(socket, { type: 'attached', startOffset: frame.ackedOffset, endOffset: log.size, childPid: child?.pid });
-            replay(socket, frame.ackedOffset);
             clients.add(socket);
             restartIdleClock();
-            if (exit) send(socket, exitFrame());
+            replay(socket, frame.ackedOffset);
           } else if (!attached) {
             throw new ProtocolError('Attach must be the first frame.');
           } else if (frame.type === 'input') {

@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchRunnerSupervisor, RunnerSupervisorClient, SupervisorRetentionError, type OutputChunk } from '../../src/supervisor/client.js';
-import { encodeLogRecord } from '../../src/supervisor/protocol.js';
+import { FrameDecoder, MAX_RECORD_DATA_BYTES, encodeFrame, encodeLogRecord, type Frame } from '../../src/supervisor/protocol.js';
 import { LOCK_FILE, OUTPUT_LOG_FILE } from '../../src/supervisor/runner-supervisor.js';
 
 /** Tiny sizes so a few dozen lines exercise rolling and deletion. */
@@ -15,6 +16,18 @@ const HUGE_BYTES = 10_000_000;
 const LINE_WIDTH = 20;
 const LINE_GAP_MS = 4;
 const LINES = 30;
+/**
+ * Each test starts a real supervisor process, which on a cold machine (empty page
+ * cache, first node start after idle) takes seconds; vitest's 5 s default is too
+ * tight.  Waits inside a test are bounded separately by WAIT_MS.
+ */
+const TEST_TIMEOUT_MS = 60_000;
+const BUILD_TIMEOUT_MS = 60_000;
+const WAIT_MS = 15_000;
+const SEEDED_SEGMENTS = 12;
+/** The child's 'ready' line plus the three requested lines. */
+const CHILD_OUTPUT_RECORDS = 4;
+const SEEDED_RECORD_BYTES = MAX_RECORD_DATA_BYTES + 5;
 const SEGMENT_FILE = /^output-(\d{16})\.seg$/;
 
 // On "emit N" prints N fixed-width numbered lines, one write each, spaced apart so each is its own log record.
@@ -38,7 +51,7 @@ beforeAll(async () => {
   supervisorScript = join(workDir, 'runner-supervisor.mjs');
   await build({ entryPoints: [resolve(process.cwd(), 'src/supervisor/runner-supervisor-main.ts')], bundle: true, platform: 'node', format: 'esm', target: 'node20', outfile: supervisorScript, logLevel: 'silent' });
   writeFileSync(join(workDir, 'child.js'), CHILD_SOURCE);
-}, 30_000);
+}, BUILD_TIMEOUT_MS);
 
 afterAll(() => {
   for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
@@ -47,10 +60,13 @@ afterAll(() => {
 
 interface Limits { segmentBytes: number; maxLogBytes: number; hardMaxLogBytes: number; }
 
-async function start(name: string, limits: Limits, seedLegacy?: Buffer) {
+async function start(name: string, limits: Limits, seedLegacy?: Buffer, seedSegments = 0) {
   const directory = join(workDir, name);
   mkdirSync(directory, { recursive: true });
   if (seedLegacy) writeFileSync(join(directory, OUTPUT_LOG_FILE), seedLegacy);
+  for (let i = 0; i < seedSegments; i++) {
+    writeFileSync(join(directory, `output-${String(i * SEEDED_RECORD_BYTES).padStart(16, '0')}.seg`), encodeLogRecord('stdout', Buffer.alloc(MAX_RECORD_DATA_BYTES, 65 + i)));
+  }
   const ready = await launchRunnerSupervisor({
     supervisorScript,
     config: { directory, executable: process.execPath, args: [join(workDir, 'child.js')], cwd: workDir, exitLingerMs: 5_000, killGraceMs: 300, idleTimeoutMs: 0, ...limits },
@@ -68,7 +84,7 @@ function collector() {
   };
 }
 
-async function until(predicate: () => boolean, ms = 3_000): Promise<void> {
+async function until(predicate: () => boolean, ms = WAIT_MS): Promise<void> {
   const deadline = Date.now() + ms;
   while (!predicate()) {
     if (Date.now() > deadline) throw new Error('condition not met in time');
@@ -102,7 +118,7 @@ function segments(directory: string): Array<{ start: number; size: number }> {
 
 const lastNumber = (line: string): number => Number(line.slice('line-'.length));
 
-describe('output log retention', () => {
+describe('output log retention', { timeout: TEST_TIMEOUT_MS }, () => {
   it('rolls into segments named by start offset and replays across them from any offset', async () => {
     const s = await start('roll', { segmentBytes: SEGMENT_BYTES, maxLogBytes: HUGE_BYTES, hardMaxLogBytes: HUGE_BYTES });
     const { client, seen } = await emit(s, LINES);
@@ -149,7 +165,9 @@ describe('output log retention', () => {
     const earliest = files[0]!.start;
     expect(files.reduce((sum, f) => sum + f.size, 0)).toBeLessThanOrEqual(SOFT_CAP_BYTES);
 
-    const error = await attach(s, 0, collector().handlers).catch((e: unknown) => e);
+    const refused = collector();
+    const error = await attach(s, 0, refused.handlers).catch((e: unknown) => e);
+    expect(refused.chunks).toEqual([]);
     expect(error).toBeInstanceOf(SupervisorRetentionError);
     const gap = error as SupervisorRetentionError;
     expect(gap.earliestOffset).toBe(earliest);
@@ -196,7 +214,10 @@ describe('output log retention', () => {
     const files = segments(s.directory);
     expect(files[0]!.start).toBeGreaterThan(0);
     expect(files.reduce((sum, f) => sum + f.size, 0)).toBeLessThanOrEqual(SOFT_CAP_BYTES);
-    await expect(attach(s, 0, collector().handlers)).rejects.toBeInstanceOf(SupervisorRetentionError);
+    const refused = collector();
+    await expect(attach(s, 0, refused.handlers)).rejects.toBeInstanceOf(SupervisorRetentionError);
+    await delay(50);
+    expect(refused.chunks).toEqual([]);
   });
 
   it('rejects an ack that is not a record boundary or lies beyond the end, and ignores one below the earliest offset', async () => {
@@ -253,5 +274,61 @@ describe('output log retention', () => {
     client.close();
     expect(seen.chunks[0]!.data.toString()).toBe('old-one\n');
     expect(seen.chunks[1]!.offset).toBe(5 + 8);
+  });
+
+  /** A raw client that attaches at 0, acknowledges `ackOffset`, and reads nothing until `resume()`. */
+  function slowClient(s: Started, ackOffset: number) {
+    const socket: Socket = connect(s.ready.socketPath);
+    socket.on('error', () => {});
+    socket.pause();
+    const decoder = new FrameDecoder();
+    const frames: Frame[] = [];
+    let ended = false;
+    socket.on('data', (chunk) => { frames.push(...decoder.push(chunk)); });
+    socket.on('close', () => { ended = true; });
+    socket.write(Buffer.concat([
+      encodeFrame({ type: 'attach', ackedOffset: 0, token: s.ready.token }),
+      encodeFrame({ type: 'ack', offset: ackOffset }),
+      encodeFrame({ type: 'input', data: Buffer.from('emit 3\n') }),
+    ]));
+    return { frames, resume: () => socket.resume(), isEnded: () => ended, close: () => socket.destroy() };
+  }
+
+  const SEEDED_END = SEEDED_SEGMENTS * SEEDED_RECORD_BYTES;
+
+  it('replays a multi-segment log to a slow client without losing segments that new output and trim would delete', async () => {
+    const s = await start('slow', { segmentBytes: SEEDED_RECORD_BYTES + 100, maxLogBytes: SEEDED_RECORD_BYTES + 100, hardMaxLogBytes: HUGE_BYTES }, undefined, SEEDED_SEGMENTS);
+    expect(segments(s.directory)).toHaveLength(SEEDED_SEGMENTS);
+    const client = slowClient(s, SEEDED_END);
+    // The new output makes the supervisor append and trim while the replay is stalled on the unread socket.
+    await until(() => segments(s.directory).at(-1)!.size > SEEDED_RECORD_BYTES);
+    await delay(300);
+    // Everything the replay has not yet read is still on disk although the client acknowledged the whole log.
+    expect(segments(s.directory).length).toBeGreaterThan(1);
+    client.resume();
+    await until(() => client.frames.filter((f) => f.type === 'output').length === SEEDED_SEGMENTS + CHILD_OUTPUT_RECORDS);
+    const outputs = client.frames.filter((f): f is Extract<Frame, { type: 'output' }> => f.type === 'output');
+    outputs.slice(0, SEEDED_SEGMENTS).forEach((o, i) => {
+      expect(o.offset).toBe(i * SEEDED_RECORD_BYTES);
+      expect(o.data.length).toBe(MAX_RECORD_DATA_BYTES);
+      expect(o.data[0]).toBe(65 + i);
+    });
+    expect(outputs[SEEDED_SEGMENTS]!.offset).toBe(SEEDED_END);
+    expect(client.frames.some((f) => f.type === 'error')).toBe(false);
+    // Once the replay finishes the pin is gone and the acknowledged data is trimmed.
+    await until(() => segments(s.directory)[0]!.start > 0);
+    client.close();
+  });
+
+  it('aborts a stalled replay with an error when the hard cap deletes the unread range', async () => {
+    const s = await start('slowhard', { segmentBytes: SEEDED_RECORD_BYTES + 100, maxLogBytes: SEEDED_RECORD_BYTES + 100, hardMaxLogBytes: 2 * SEEDED_RECORD_BYTES + 200 }, undefined, SEEDED_SEGMENTS);
+    const client = slowClient(s, 0);
+    await until(() => segments(s.directory)[0]!.start > 0);
+    client.resume();
+    await until(() => client.frames.some((f) => f.type === 'error') && client.isEnded());
+    const outputs = client.frames.filter((f): f is Extract<Frame, { type: 'output' }> => f.type === 'output');
+    outputs.forEach((o, i) => expect(o.offset).toBe(i * SEEDED_RECORD_BYTES));
+    expect(outputs.length).toBeLessThan(SEEDED_SEGMENTS);
+    client.close();
   });
 });
