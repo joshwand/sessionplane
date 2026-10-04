@@ -4,6 +4,7 @@ title: Host Claude runners through the supervisor and reattach after daemon rest
 status: To Do
 assignee: []
 created_date: '2026-10-04 05:48'
+updated_date: '2026-10-04 06:26'
 labels:
   - lifecycle
   - daemon
@@ -37,3 +38,9 @@ Agent-lifecycle section 6.9: back ClaudeSdkRunner's CLI with the generic supervi
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Note for implementers: dist/runner-supervisor.js is built by the daemon but packages/extension/esbuild.mjs does not yet copy it into the extension (it copies only job-supervisor).
+<!-- SECTION:NOTES:END -->

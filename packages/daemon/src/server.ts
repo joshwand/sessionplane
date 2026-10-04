@@ -70,6 +70,11 @@ import {
   nextFallbackEntry,
   type ProfileFallbackEntry,
 } from './provider-fallback.js';
+import {
+  stopRunnerWithDeadline,
+  type ReplaceRunnerOptions,
+  type ReplaceRunnerResult,
+} from './runner-process-control.js';
 import { SessionService } from './sessions.js';
 import {
   loadProfileFallbackStore,
@@ -5000,6 +5005,7 @@ export class DaemonServer {
     },
   ): Promise<{ ok: true; attachedSessionId: string } | { ok: false; reason: string }> {
     this.quotaFailureInFlight.add(sessionId);
+    const releaseGuard = this.onceSwitchGuardRelease(sessionId);
     try {
       // Bumped here, before any await below, rather than waiting for
       // attach()'s own bump partway through this method. findSessionAnywhere
@@ -5036,6 +5042,34 @@ export class DaemonServer {
         await this.writeProfileFallbackStore();
       }
 
+      return await this.replaceRunner(sessionId, provider, entry, {
+        statusDetail,
+        ...(opts.primaryModel !== undefined ? { primaryModel: opts.primaryModel } : {}),
+        ...(opts.subagentModel !== undefined ? { subagentModel: opts.subagentModel } : {}),
+        releaseGuard,
+      });
+    } finally {
+      releaseGuard();
+    }
+  }
+
+  /**
+   * The process-control seam (see runner-process-control.ts): stop the
+   * session's current runner and attach a replacement under the same session
+   * id, keeping its permission mode and replaying the buffered and queued
+   * turns. Callers own the `quotaFailureInFlight` claim and any history
+   * record; `releaseGuard` is invoked as the last synchronous step of the
+   * reattach-and-replay tail (see switchProfile's doc comment on why that
+   * timing matters) and again on every early return.
+   */
+  private async replaceRunner(
+    sessionId: string,
+    provider: AgentProvider,
+    entry: ProfileFallbackEntry | undefined,
+    opts: ReplaceRunnerOptions,
+  ): Promise<ReplaceRunnerResult> {
+    const { statusDetail } = opts;
+    try {
       const session = await this.findSessionAnywhere(sessionId);
       const cwd = session?.project.rootPath;
       if (cwd === undefined || cwd === UNKNOWN_PROJECT_ROOT) {
@@ -5068,12 +5102,7 @@ export class DaemonServer {
         // indefinitely. Safe to proceed regardless of which side of the race
         // wins, because the caller's epoch bump has already made this runner's
         // own event callbacks dead to this session.
-        await Promise.race([
-          oldRunner.stop().catch(() => undefined),
-          new Promise<void>((resolveTimeout) => {
-            setTimeout(resolveTimeout, QUOTA_SWITCH_STOP_TIMEOUT_MS);
-          }),
-        ]);
+        await stopRunnerWithDeadline(oldRunner, QUOTA_SWITCH_STOP_TIMEOUT_MS);
       }
 
       const resolvedNext = resolveProfile({
@@ -5140,13 +5169,107 @@ export class DaemonServer {
       }
       return { ok: true, attachedSessionId };
     } finally {
-      this.quotaFailureInFlight.delete(sessionId);
-      this.jobCompletionDelivery?.request();
-      const waiters = this.quotaSwitchWaiters.get(sessionId);
-      if (waiters !== undefined) {
-        this.quotaSwitchWaiters.delete(sessionId);
-        for (const resolve of waiters) resolve();
+      opts.releaseGuard();
+    }
+  }
+
+  /**
+   * A release function for one switch's claim that acts on its first call
+   * only, so the replaceRunner tail and the caller's outer finally cannot
+   * both release (the second would re-wake waiters and could clear a later
+   * switch's claim).
+   */
+  private onceSwitchGuardRelease(sessionId: string): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.releaseSwitchGuard(sessionId);
+    };
+  }
+
+  /** Clears the in-flight claim for `sessionId` and wakes anything waiting on it. */
+  private releaseSwitchGuard(sessionId: string): void {
+    this.quotaFailureInFlight.delete(sessionId);
+    this.jobCompletionDelivery?.request();
+    const waiters = this.quotaSwitchWaiters.get(sessionId);
+    if (waiters !== undefined) {
+      this.quotaSwitchWaiters.delete(sessionId);
+      for (const resolve of waiters) resolve();
+    }
+  }
+
+  /**
+   * Stop the session's runner and reattach to the same session id under the
+   * same provider profile, model and permission mode, with no profile
+   * history record. Daemon side of sessions.restart: refuses unless the
+   * runner is idle and no switch is in flight.
+   */
+  async restartRunner(sessionId: string): Promise<ReplaceRunnerResult> {
+    const refuseUnlessRestartable = (): void => {
+      const runner = this.runners.get(sessionId);
+      if (runner === undefined) {
+        throw new RpcError(RpcErrorCodes.NotAttached, `session ${sessionId} has no runner; resume first`);
       }
+      // runner.status reads 'running' while a background task runs, so this
+      // also refuses a restart that would kill a live task.
+      if (this.quotaFailureInFlight.has(sessionId) || runner.status !== 'idle') {
+        throw new RpcError(
+          RpcErrorCodes.SessionNotIdle,
+          `session ${sessionId} cannot restart while a turn, background task or runner switch is in flight`,
+        );
+      }
+      if ((this.pendingPermissions.get(sessionId)?.size ?? 0) > 0) {
+        throw new RpcError(
+          RpcErrorCodes.SessionNotIdle,
+          `session ${sessionId} cannot restart while permission requests are pending; answer them first`,
+        );
+      }
+    };
+    refuseUnlessRestartable();
+    const session = await this.findSessionAnywhere(sessionId);
+    if (session === undefined) {
+      throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
+    }
+    const cwd = session.project.rootPath;
+    if (cwd === undefined || cwd === UNKNOWN_PROJECT_ROOT) {
+      throw new RpcError(
+        RpcErrorCodes.InternalError,
+        `session ${sessionId} has no known working directory to restart in`,
+      );
+    }
+    // The await above let the world change; re-check, then claim with no
+    // await in between.
+    refuseUnlessRestartable();
+    this.quotaFailureInFlight.add(sessionId);
+    const releaseGuard = this.onceSwitchGuardRelease(sessionId);
+    try {
+      const index = this.profileChainIndex.get(sessionId) ?? 0;
+      const entry = this.profileChains.get(sessionId)?.[index];
+      const state = this.runnerState.get(sessionId);
+      const primaryModel = state?.model ?? entry?.profile.primaryModel;
+      const subagentModel = this.liveSubagentModel.get(sessionId) ?? entry?.profile.subagentModel;
+      // Bumped before the first await inside replaceRunner so the superseded
+      // runner's late callbacks are dead to this session, as in switchProfile.
+      const epoch = ++this.nextRunnerEpoch;
+      this.runnerEpoch.set(sessionId, epoch);
+      const result = await this.replaceRunner(sessionId, session.provider ?? 'claude', entry, {
+        statusDetail: 'Runner restarted by user request',
+        ...(primaryModel !== undefined ? { primaryModel } : {}),
+        ...(subagentModel !== undefined ? { subagentModel } : {}),
+        releaseGuard,
+      });
+      if (!result.ok) {
+        // The old runner is gone, so the session ends in the error state; any
+        // turns queued during the restart window are reported, not lost.
+        this.abandonedSwitches.delete(sessionId);
+        const reason = result.reason + this.describeUndeliveredSends(sessionId);
+        this.failFallback(sessionId, reason);
+        return { ok: false, reason };
+      }
+      return result;
+    } finally {
+      releaseGuard();
     }
   }
 

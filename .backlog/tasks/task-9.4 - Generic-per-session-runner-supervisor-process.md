@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-04 05:48'
-updated_date: '2026-10-04 06:17'
+updated_date: '2026-10-04 06:26'
 labels:
   - lifecycle
   - daemon
@@ -44,6 +44,10 @@ Agent-lifecycle section 6.9 decisions 1, 4 and 5: a supervisor process that owns
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 committed 2a8916f on branch worktree-agent-ae090d04baf09c4a3. Added packages/daemon/src/supervisor/{protocol,runner-supervisor,runner-supervisor-main,client}.ts, esbuild entry dist/runner-supervisor.js, test/supervisor/runner-supervisor.test.ts (4 pass; daemon build ok). Design: log records [u8 stream][u32 len][data], offset = record start byte position, acks are record boundaries; supervisor serves unix socket supervisor.sock in its directory, writes status.json (pids, socket) and exit.json; config delivered over IPC. Left for AC3-5: log retention (acks currently no-op, log unbounded, replay validates only offset <= size not boundary), discovery after daemon restart (status.json has pids but no identity proof or token; socket unauthenticated, relies on 0700 dir), idle timeout/stop (only exit linger of exitLingerMs, no stop frame, no kill of child on request), backpressure to slow clients (sync write, unbounded socket buffering).
 
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 on branch worktree-agent-ae090d04baf09c4a3 (2a8916f, unmerged): src/supervisor/ (protocol, supervisor, main, client), runner-supervisor esbuild bundle, 4 tests. Orchestrator ran the 4 tests, all passed, and tsc was clean. A Sonnet review found: orphaned child on listen failure; socket not 0600 and no exclusivity lock; mid-record offsets accepted; supervisor leaked on launch failure; multiple clients unenforced; robustness gaps; thin tests. Fix agent stopped by an unrelated restart; a replacement agent continues.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Review fixes 1-7 done in worktree commits 40da06a, b0cda4f: listen-before-spawn, pidfile lock, 0700/0600 modes, boundary validation and torn-tail truncation, single-client replace, launch hardening, 17 supervisor tests passing. Unmerged.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 plus review fixes (40da06a, b0cda4f) merged to main at 073a131. Orchestrator verified 17 supervisor tests and tsc on branch and main; full daemon suite passed after merge. Docs updated: systemArchitecture.md, repoStructure.md, agent-lifecycle.md 6.9. Remaining: AC3 retention, AC4 discovery with identity proof, AC5 stop and idle timeout. Untested: Electron launch path, stale-lock recovery.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
