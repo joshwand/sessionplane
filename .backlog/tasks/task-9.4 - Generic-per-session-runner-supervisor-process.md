@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-04 05:48'
-updated_date: '2026-10-04 08:18'
+updated_date: '2026-10-04 08:41'
 labels:
   - lifecycle
   - daemon
@@ -28,7 +28,7 @@ Agent-lifecycle section 6.9 decisions 1, 4 and 5: a supervisor process that owns
 - [ ] #2 On attach, output written since the client's last acknowledged offset is replayed in order, including output produced while no client was attached
 - [ ] #3 The output log is bounded on disk with a stated retention rule, and a client whose acknowledged offset predates retention is told so rather than silently given a partial replay
 - [ ] #4 The daemon can enumerate live supervisors after its own restart and verify each one's identity (pid plus process start time) before attaching
-- [ ] #5 The supervisor exits when its child exits, on an explicit stop, or after a configurable idle timeout with no attached client and no input; the child is terminated on stop and timeout
+- [x] #5 The supervisor exits when its child exits, on an explicit stop, or after a configurable idle timeout with no attached client and no input; the child is terminated on stop and timeout
 - [ ] #6 Contains no provider-specific parsing, verified by tests driving it with a non-Claude stdio program
 <!-- AC:END -->
 
@@ -50,6 +50,8 @@ Agent-lifecycle section 6.9 decisions 1, 4 and 5: a supervisor process that owns
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 plus review fixes (40da06a, b0cda4f) merged to main at 073a131. Orchestrator verified 17 supervisor tests and tsc on branch and main; full daemon suite passed after merge. Docs updated: systemArchitecture.md, repoStructure.md, agent-lifecycle.md 6.9. Remaining: AC3 retention, AC4 discovery with identity proof, AC5 stop and idle timeout. Untested: Electron launch path, stale-lock recovery.
 
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] AC5 increment on branch worktree-agent-a73ba5d470d658257 (574d74f, unmerged): stop frame (type 4), killGraceMs SIGTERM-to-SIGKILL escalation, idleTimeoutMs (default 30 min, 0 disables), exit reasons child-exit/stop/idle-timeout in exit.json and exit frame; 6 new tests. Orchestrator ran test/supervisor/ 9 times: 8 passed 23/23, the first cold run failed 1 test (flake, unidentified); tsc -b clean. The subagent could not run backlog commands from its worktree (harness refusal), so this note is the orchestrator record. Under Sonnet review.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] AC5 merged to main at 6e2b7e3 (574d74f stop frame, idle timeout, exit reasons; f3b35de review fixes: child in its own process group with group SIGTERM/SIGKILL and a post-SIGKILL deadline, idempotent shutdown, timer bounds rejected, unknown exit reason is a protocol error, 8 more tests; orchestrator commit writing exit.json and status.json atomically). Orchestrator verified: supervisor tests 31/31 in 8 consecutive runs; on main daemon tsc clean and full daemon suite 1185 passed, 5 skipped. Flake: test/supervisor failed 1 test in 3 of about 12 early runs (twice in "records child-exit when the child exits by itself"); failure output was never captured. Suspected cause, a reader seeing exit.json between create and write, was not reproduced with the old write in 18 further runs, so it is unproven; the atomic write is kept on its merits. Untested: client attaching during the 250 ms drain, descendants that leave the process group, input resetting the idle clock. Docs: systemArchitecture.md runner supervisor paragraph and agent-lifecycle.md 6.9 supervisor-core notes updated. Remaining: AC3 retention, AC4 discovery with identity proof.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

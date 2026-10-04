@@ -401,12 +401,17 @@ Decided:
    (6.6), or an idle timeout passes with no turn, task, or subscriber. Resume
    starts it again.
 
-   Supervisor core as built (TASK-9.4, first increment):
-   - Startup: the supervisor listens before spawning its child. A failed start kills the child and releases the lock.
+   Supervisor core as built (TASK-9.4):
+   - Startup: the supervisor listens before spawning its child. A failed start kills the child and releases the lock. Timer settings above 2^31-1 ms, negative or non-finite are rejected before the lock is taken.
    - Access: a pid lock refuses a second supervisor in the same directory. The directory is 0700 and the socket and files are 0600. The socket path is limited to 103 bytes.
    - Clients: one client is attached at a time, and a new attach replaces the old one.
    - Replay: attach offsets must fall on a record boundary. A torn trailing record is truncated on startup.
-   - Not built yet: retention, discovery with identity proof, and idle timeout or stop.
+   - Child process: the child leads its own process group, so termination signals the whole group and shell wrappers cannot leave grandchildren behind.
+   - Termination: an attached client's stop frame, or the idle timeout, sends SIGTERM to the group, then SIGKILL after `killGraceMs` (default 5 s). After SIGKILL the supervisor waits at most a fixed deadline for the child's stdio to close and then finishes anyway.
+   - Idle timeout: `idleTimeoutMs` (default 30 minutes, 0 disables) runs only while no client is attached. It starts at launch, stops on attach and restarts from zero when the client detaches.
+   - Exit record: `exit.json` and the exit frame carry `reason`, one of `child-exit`, `stop` or `idle-timeout`. A frame without a reason decodes as `child-exit`; an unknown reason is a protocol error. Only a spontaneous child exit lingers for `exitLingerMs` so a client can collect output; a stop during the linger ends it at once. `exit.json` and `status.json` are written to a temporary file and renamed, so readers never see a partial record. Shutdown runs once, and connections arriving after it starts are closed.
+   - Known limits: a descendant that leaves the process group is caught only by the post-SIGKILL deadline, and a spontaneous child exit whose grandchild keeps stdio open has no deadline.
+   - Not built yet: retention, and discovery with identity proof.
 
 5. The supervisor is a generic process holder that parses no protocol. It holds a
    stdio child, writes all output to an append-only on-disk log, and serves a local
