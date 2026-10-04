@@ -344,7 +344,7 @@ value, and Codex stop interrupting its turn before releasing the lease.
 
 Decision: A (`sessions.stop` and `sessions.restart`; stopped is a status detail on idle; Codex stop interrupts its turn before releasing the lease).
 
-Implementation status (TASK-46): the daemon-side restart is implemented behind the shared `replaceRunner` seam. It refuses while permissions are pending, a turn or background task runs, a profile switch is in flight, or the working directory is unknown. If reattach fails, queued sends are reported as undelivered and the session is set to error with the reason. Stop, the RPC verbs, history entries and UI remain. Known gap: a session created with a profile but no fallback profiles has no profile chain, so a restart starts its replacement without that profile.
+Implementation status (TASK-46): the daemon-side restart is implemented behind the shared `replaceRunner` seam. It refuses while permissions are pending, a turn or background task runs, a profile switch is in flight, or the working directory is unknown. If reattach fails, queued sends are reported as undelivered and the session is set to error with the reason. Stop, the RPC verbs, history entries and UI remain. A restart keeps the session's model, permission mode and provider profile, including a profile with no fallbacks. The RPC proposal for stop and restart is drafted and awaits review under acceptance criterion 9.
 
 ### 6.7 What does daemon restart do to live runners and background tasks (TASK-9)?
 

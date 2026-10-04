@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 07:04'
-updated_date: '2026-10-04 06:26'
+updated_date: '2026-10-04 08:30'
 labels:
   - lifecycle
 dependencies:
@@ -53,6 +53,8 @@ Two design questions to settle with Alex before implementing: how a user-stopped
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 on branch worktree-agent-aabf1734083077030 (5bc4118, unmerged): replaceRunner seam in server.ts plus runner-process-control.ts; DaemonServer.restartRunner, idle-only; test/runner-restart.test.ts. Orchestrator ran 67 tests in 7 files, all passed, and tsc was clean. A Sonnet review found: queued sends dropped on reattach failure; double guard release; stale idle check; pending permissions dropped on restart; background-task refusal unverified; thin tests. Fix agent stopped by an unrelated restart; a replacement agent continues.
 
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Review fixes 81be59b merged to main at cfc260b. Orchestrator verified: 74 tests in 7 files passed on the branch; after merge the full daemon suite passed (1150 passed, 5 skipped) and tsc was clean. Docs updated: systemArchitecture.md (runner process control), repoStructure.md, agent-lifecycle.md 6.6 status. Known gap: a session created with a profile but no profileFallbacks has no profileChains entry, so restart starts without its profile. Next increment: sessions.stop/restart RPC (needs explicit review per AC9), stop as an idle status detail, history entries, UI, takeover of unowned processes.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 2 merged to main at 6ae7258 (ba2ba9e profile gap fix via soloProfiles; 15a2569 review fixes: clear solo entry on Codex attach failure, profiles.set uses it as prior entry; 5c04931 test asserts env carry-over and prior profile, confirmed failing without the fix). Orchestrator verified on main: daemon tsc clean; full daemon suite 1170 passed, 5 skipped, 1 failed in test/job-supervisor.test.ts (tiny-chunk index roll), which passed 18/18 three times alone and is untouched by this change. Untested: Codex create/resume solo path and Codex attach-failure cleanup. Docs: agent-lifecycle.md 6.6 status updated; systemArchitecture.md needs no change (no responsibility or interface change). sessions.stop/restart RPC proposal drafted, awaiting user review (AC9); not committed to the design until approved.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
