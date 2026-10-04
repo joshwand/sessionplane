@@ -393,6 +393,13 @@
           "scope": "window",
           "markdownDescription": "Ordered provider profiles tried after the primary profile is quota-exhausted. Automatic switching is delivered by TASK-31.4."
         },
+        "vsagent.disabledProviderProfiles": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "machine",
+          "markdownDescription": "Provider profile IDs hidden from new selections on this machine. This setting is not synced and cannot be overridden by workspaces. Definitions, credentials, and existing session resume are retained. Remove primary/fallback references before disabling a profile."
+        },
         "vsagent.providerProfiles": {
           "type": "object",
           "default": {},

@@ -13,7 +13,7 @@ import {
 
 import { credentialStatusForProfile } from "./agent-profile-picker.js";
 import type { ConfigurationReader } from "./preferences.js";
-import { resolveProfilePreferences } from "./profile-preferences.js";
+import { disabledProfileSelectionError, resolveProfilePreferences } from "./profile-preferences.js";
 import type { ProfileSecretStore } from "./profile-secrets.js";
 
 /** One row of the composer's provider-profile picker. */
@@ -75,9 +75,9 @@ export async function buildComposerProfileOptions(
 ): Promise<{ profiles: ComposerProfileOption[]; currentProfileId: string | null }> {
   const provider: AgentProvider = session.provider ?? "claude";
   const prefs = resolveProfilePreferences(deps.config, provider);
-  const eligible = prefs.profiles.filter((profile) => profile.harnesses.includes(provider));
+  const eligible = prefs.profiles.filter((profile) => profile.harnesses.includes(provider) && !prefs.disabledProfileIds.includes(profile.id));
   const ordered = [
-    ...(prefs.primaryProfile !== undefined ? [prefs.primaryProfile] : []),
+    ...(prefs.primaryProfile !== undefined && !prefs.disabledProfileIds.includes(prefs.primaryProfile.id) ? [prefs.primaryProfile] : []),
     ...eligible.filter((profile) => profile.id !== prefs.primaryProfile?.id),
   ];
   const currentProfile =
@@ -86,6 +86,14 @@ export async function buildComposerProfileOptions(
       : prefs.profiles.find((profile) => profile.id === session.activeProfileId);
 
   const options: ComposerProfileOption[] = [{ id: null, label: CLI_AUTH_LABEL }];
+  // Keep the current label available even though this row cannot be selected.
+  if (currentProfile !== undefined && prefs.disabledProfileIds.includes(currentProfile.id)) {
+    options.push({
+      id: currentProfile.id,
+      label: currentProfile.displayName,
+      unavailableReason: disabledProfileSelectionError(currentProfile.id),
+    });
+  }
   // Discarded here: these are definition-level warnings the settings-load
   // path already surfaces via showWarningMessage; the composer picker only
   // needs the per-profile credential verdict.
