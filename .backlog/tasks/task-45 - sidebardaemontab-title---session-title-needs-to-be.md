@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:10'
-updated_date: '2026-10-04 08:26'
+updated_date: '2026-10-04 08:35'
 labels: []
 dependencies: []
 ---
@@ -42,6 +42,8 @@ Root cause: tab title (chat-panel.ts setPanelTitle) and sidebar (sidebarView.ups
 [d0f06d1f-8659-410f-abe0-b105855e04ed] D2 committed on worktree-agent-a45e647da2f76d5c4 (149ac8e): createSessionFeed helper wires onTitleMarker -> 250ms debounced invalidate + pushSessionUpdate; Claude idle status broadcast re-reads disk when transcript mtime > lastActivityAt. claude-title-live.test.ts 4 tests; agent reports 29/29 across related files, tsc clean. /rename finding: Claude composer does not support /rename (commands.ts lists it only for Codex; sessions.command rejects non-Codex), so a typed /rename goes to the SDK as a plain prompt; unknown whether CLI writes custom-title headless. Adversarial review in progress.
 
 [d0f06d1f-8659-410f-abe0-b105855e04ed] Adversarial review (Sonnet): goal holds (fresh rescan, live status preserved, feeds live while tab open, one publish per burst, Codex untouched). Moderate: idle refresh fired on nearly every turn end, forcing a full store scan before the idle status publish; being removed, since open tabs are covered by the feed. Known store limitation, out of scope: scanSessionMeta reads head+tail windows only, so on a large transcript an old custom-title in the unread middle can lose to a newer ai-title.
+
+[d0f06d1f-8659-410f-abe0-b105855e04ed] D2 merged to main (branch worktree-agent-a45e647da2f76d5c4, commits 149ac8e + b730f17; idle refresh removed after review; added precedence and running-status tests). On main: daemon tsc clean; full workspace suite exit 0: protocol 66, session-view 75, transcript 213, webview 970, daemon 1171 (+5 skipped), extension 473. Docs: added "Live session titles" to _memory/basicTruths/systemArchitecture.md; no design file covers session titles, so none updated. Remaining: live check in the extension (open Claude tab, title line appended by CLI auto-title or terminal /rename -> tab + sidebar update). Claude /rename from our composer is unsupported (Codex only); follow-up only if requested.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
