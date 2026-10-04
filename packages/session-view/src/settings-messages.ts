@@ -2,7 +2,7 @@
 // single save request; host snapshots and results deliberately carry status,
 // never a stored secret or reference-backed value.
 
-import type { AgentProvider, ModelCatalogEntry } from '@vsagent/protocol';
+import type { AgentProvider, ModelCatalogEntry, ModelDiscoveryConfig, PermissionMode } from '@vsagent/protocol';
 
 export type SettingsScope =
   | { kind: 'user' }
@@ -31,16 +31,7 @@ export interface SettingsProfile {
   preset: boolean;
   source: 'local' | 'inherited';
   sourceScope?: SettingsScope;
-  fields: {
-    displayName?: string;
-    baseUrl?: string;
-    harnesses?: AgentProvider[];
-    credentialEnvVar?: string;
-    noAuth?: boolean;
-    primaryModel?: string;
-    subagentModel?: string;
-    catalog?: ModelCatalogEntry[];
-  };
+  fields: SettingsProfileFields;
   /** Values owned by the selected scope; omitted fields inherit unchanged. */
   localFields?: SettingsProfileFields;
   credential: SettingsCredentialStatus;
@@ -52,6 +43,7 @@ export interface SettingsSnapshot {
   availableScopes: SettingsScope[];
   profiles: SettingsProfile[];
   environment: SettingsEnvironmentRow[];
+  defaults?: SettingsDefaults;
   primaryProfiles: Partial<Record<AgentProvider, string>>;
   /** `vscode.env.remoteName` (e.g. 'wsl', 'ssh-remote'), when the window is a remote window. */
   remoteName?: string;
@@ -67,12 +59,40 @@ export interface SettingsProfileFields {
   primaryModel?: string;
   subagentModel?: string;
   catalog?: ModelCatalogEntry[];
+  harnessBaseUrl?: Partial<Record<AgentProvider, string>>;
+  anthropicCredentialVar?: 'ANTHROPIC_API_KEY' | 'ANTHROPIC_AUTH_TOKEN';
+  modelDiscovery?: ModelDiscoveryConfig;
+}
+
+export type SettingsDefaultKey = `${AgentProvider}.${'defaultModel' | 'primaryProfile' | 'fallbackProfiles'}` | 'defaultPermissionMode';
+export interface SettingsScopedValue<T> {
+  value: T;
+  localValue?: T;
+  inheritedValue: T;
+  sourceScope?: SettingsScope;
+  supported: boolean;
+  error?: string;
+}
+export interface SettingsAgentDefaults {
+  defaultModel: SettingsScopedValue<string>;
+  primaryProfile: SettingsScopedValue<string>;
+  fallbackProfiles: SettingsScopedValue<string[]>;
+}
+export interface SettingsDefaults {
+  claude: SettingsAgentDefaults;
+  codex: SettingsAgentDefaults;
+  permissionMode: SettingsScopedValue<PermissionMode> & {
+    effectiveValue: PermissionMode;
+    clamp?: { requested: PermissionMode; applied: PermissionMode };
+  };
 }
 
 export type SettingsViewMessage =
+  | { type: 'saveDefault'; requestId: string; scope: SettingsScope; key: SettingsDefaultKey; value: string | string[]; baseline: string }
+  | { type: 'resetDefault'; requestId: string; scope: SettingsScope; key: SettingsDefaultKey; baseline: string }
   | { type: 'ready'; requestId: string; scope: SettingsScope }
   | { type: 'loadSettings'; requestId: string; scope: SettingsScope }
-  | { type: 'saveProfile'; requestId: string; scope: SettingsScope; profileId: string; fields: SettingsProfileFields; baseline: string; create?: boolean }
+  | { type: 'saveProfile'; requestId: string; scope: SettingsScope; profileId: string; fields: SettingsProfileFields; baseline: string; create?: boolean; resetFields?: (keyof SettingsProfileFields)[] }
   | { type: 'resetProfile'; requestId: string; scope: SettingsScope; profileId: string; baseline: string }
   | { type: 'deleteProfile'; requestId: string; scope: SettingsScope; profileId: string; baseline: string }
   | { type: 'setProviderKey'; requestId: string; scope: SettingsScope; profileId: string; value: string; baseline: string }

@@ -36,7 +36,7 @@ or docs.
 | --- | --- | --- | --- |
 | Session | Daemon (attached) or external CLI (observed) | Transcript on disk (Claude JSONL; Codex thread via app-server); daemon maps `runners`, `created` | `SessionStatus` running, needs-input, idle, done, error, unknown (`protocol/src/types.ts:14-20`), derived in `decorate()` (`server.ts:1632-1653`) via `mapRunnerStatus` (`server.ts:5133`) or the Observer |
 | Turn | Runner | Claude: SDK stream inside one long-lived `query()`; Codex: app-server `turn/*` on the runner's thread | Claude: `message_start` sets running, `result` sets idle or error (`claude-sdk.ts:337-338, 355-378`). Codex: `turn/started` running, `turn/completed` idle (`codex.ts:529-534, ~568`) |
-| Runner | Daemon, one per attached session | `runners` map plus `runnerEpoch` (`server.ts:484-485, 4010-4012`) | `RunnerStatus` starting, running, needs-input, idle, error, exited. Late callbacks from a superseded runner are dropped by `isLive()` |
+| Runner | Daemon, one per attached session | `runners` map plus `runnerEpoch` (`server.ts:484-485, 4010-4012`) | `RunnerStatus` starting, running, needs-input, idle, error, exited. Late callbacks from a superseded runner are dropped by `isLive()`. Exit or a fatal error detaches it from `runners`; a recoverable error (failed turn on a live process) keeps it attached |
 | Runner process | Claude: CLI child spawned inside SDK `query()` (`claude-sdk.ts:304`). Codex: shared `codex app-server` child per pool key (`codex-pool.ts:17-72`) | OS process | Not observed directly; exit surfaces as runner error or exited |
 | In-process subagent or background task (Claude) | CLI process of the runner | CLI memory; sidecar transcripts on disk | SDK `task_started` / `task_notification` system messages into `TaskTracker` (`claude-sdk.ts:380-393`); cold path via sidecars and `coldTasks` (`server.ts:1666-1675`) |
 | Child thread (Codex subagent) | Codex app-server | Codex thread with `parentThreadId` (`generated/codex/v2/Thread.ts:31-35`) | Read-only discovery (`codex-task-discovery.ts:33+`); rendered through `subAgentActivity` (`codex-feed.ts:350`) |
@@ -344,6 +344,8 @@ value, and Codex stop interrupting its turn before releasing the lease.
 
 Decision: A (`sessions.stop` and `sessions.restart`; stopped is a status detail on idle; Codex stop interrupts its turn before releasing the lease).
 
+Implementation status (TASK-46): the daemon-side restart is implemented behind the shared `replaceRunner` seam. It refuses while permissions are pending, a turn or background task runs, a profile switch is in flight, or the working directory is unknown. If reattach fails, queued sends are reported as undelivered and the session is set to error with the reason. Stop, the RPC verbs, history entries and UI remain. Known gap: a session created with a profile but no fallback profiles has no profile chain, so a restart starts its replacement without that profile.
+
 ### 6.7 What does daemon restart do to live runners and background tasks (TASK-9)?
 
 - A. Refuse a non-forced restart while runners or background tasks are live
@@ -379,6 +381,162 @@ Recommendation: B.
 
 Decision: B (notify on ownership change and disable the composer with a reason), with a hard constraint: the lock must follow verified liveness of the external process (pid plus process start time, as the Observer already validates), never a stale session record. When the external process is dead, the lock clears and resume works, including after a crash that left its session file behind. A test covers resuming a session whose terminal CLI died without cleaning up.
 
+### 6.9 Runner process ownership across daemon restart and crash (TASK-9)
+
+Status: decided. Spikes TASK-9.1 to 9.3 are complete. Implementation: TASK-9.4 (generic supervisor), TASK-9.5 (Claude reattach), TASK-9.6 (long-lived Codex app-server), TASK-9.7 (restart policy), TASK-9.8 (ACP adapter), and TASK-46 (stop, restart and takeover). This refines 6.7 option C. The model must hold for every
+runner, not only Claude Code: Codex, pi, and ACP-speaking agents are expected.
+
+Decided:
+
+1. A per-session supervisor process owns each runner process's lifetime, and the
+   daemon reattaches to it after a restart or crash. For Claude the seam is the
+   SDK's `spawnClaudeCodeProcess(options) => SpawnedProcess` hook (SDK 0.3.283).
+2. No interim orphan stopgap. Orphans are recovered by hand until supervisors
+   exist.
+3. A live session process the daemon cannot control (an orphan, or a supervisor it
+   cannot reattach to) is treated like an external driver under 6.8B (ownership
+   change notice, composer disabled with a reason), plus a "Stop and resume"
+   takeover that confirms first when a turn is in flight.
+4. A supervised process lives until its runner exits, the user stops the session
+   (6.6), or an idle timeout passes with no turn, task, or subscriber. Resume
+   starts it again.
+
+   Supervisor core as built (TASK-9.4, first increment):
+   - Startup: the supervisor listens before spawning its child. A failed start kills the child and releases the lock.
+   - Access: a pid lock refuses a second supervisor in the same directory. The directory is 0700 and the socket and files are 0600. The socket path is limited to 103 bytes.
+   - Clients: one client is attached at a time, and a new attach replaces the old one.
+   - Replay: attach offsets must fall on a record boundary. A torn trailing record is truncated on startup.
+   - Not built yet: retention, discovery with identity proof, and idle timeout or stop.
+
+5. The supervisor is a generic process holder that parses no protocol. It holds a
+   stdio child, writes all output to an append-only on-disk log, and serves a local
+   socket where the daemon attaches, acknowledges offsets, writes input, and
+   receives exit events. On reattach it replays from the last acknowledged offset.
+   Each provider adapter in the daemon rebuilds turn state and pending permissions
+   from that replay and owns its handshake quirks. Rejected: a protocol-aware
+   supervisor with a plugin per provider.
+6. New runners (pi, Gemini, others) integrate through one generic ACP runner
+   adapter by default. Claude and Codex keep native adapters. Rejected: a
+   native adapter per runner, or deciding per runner. Whether pi has an ACP
+   adapter is unverified.
+7. A bounded spike evaluates AHP for the daemon-to-client boundary, including
+   overlap with VS Code's built-in agent host. The supervisor work does not wait
+   on it. Rejected: not now, or plan to adopt.
+   Result (TASK-9.3), proposed for review: partial alignment, no adoption.
+   - Why not adopt:
+     - AHP 1.0.0 (MIT) was tagged 2026-10-02, and its TypeScript SDK still has
+       breaking renames.
+     - Its Claude and Codex adapters live only inside the VS Code repository. The
+       Claude adapter runs one `Query` per session in the host and cold-resumes
+       from transcripts.
+     - The spec says in-progress turns should be considered failed when the host
+       dies, so AHP adds no runner supervision or reattach and does not change
+       the supervisor decision.
+     - AHP lacks detached jobs, provider profiles, external-CLI observation,
+       transcript search and the transcript-first source of truth.
+   - Overlap: VS Code's built-in agent host already provides editor-independent
+     Claude and Codex sessions shared across windows. vsagent's distinct value is
+     its rendering, profiles, external-session observation, jobs and task registry.
+   - Cheap alignment worth considering:
+     - a monotonic server sequence with replay-or-snapshot reconnect
+     - pending permissions held in subscribed state, not a separate list
+     - AHP's status and background-work vocabulary
+   - Revisit if any of these happen:
+     - VS Code documents attaching third-party hosts to its chat UI, which would
+       make an AHP facade over the daemon attractive.
+     - AHP gains process reattach semantics.
+     - The adapters are published as packages.
+     - The spec stays stable for several months.
+
+Spike results:
+
+- Claude (TASK-9.1): reattaching works with Claude CLI 2.1.287 and SDK 0.3.283.
+  The prototype is in `spikes/claude-reattach/`.
+  - Reattach: a fresh `query()` in a new process attached through
+    `spawnClaudeCodeProcess` to a CLI that an earlier, exited process had
+    initialized, and completed another turn.
+  - Second `initialize`: this CLI version answered it with success, not the
+    "Already initialized" error reported for other versions, and re-emitted
+    `system init`. Answering a later `initialize` from the cached first response,
+    without forwarding it to the CLI, also worked, and is the safer behaviour
+    across CLI versions.
+  - Permission replay: a `can_use_tool` request left unanswered at detach was
+    replayed on attach. The new `query()` called `canUseTool` and answered it
+    under the original `request_id`, and the tool ran and the turn completed
+    (reproduced by the orchestrator against a mock API).
+  - Wrapper requirements: the SDK treats a stream error as fatal, so the
+    `SpawnedProcess` wrapper must hand the SDK its own pass-through streams and
+    retry the socket connection itself. Its `kill()` must detach, not kill the CLI.
+  - Placement under decision 5 (generic supervisor): the prototype did
+    initialize caching and pending-request tracking inside the supervisor for
+    convenience. In the decided design they belong in the daemon's `SpawnedProcess`
+    wrapper, rebuilt from the supervisor's log replayed from the acknowledged
+    offset.
+  - Not exercised:
+    - a real model, because CLI OAuth was expired in the agent shell; turns used
+      the CLI's synthetic auth-failure turn and a mock `/v1/messages`
+    - a turn that completes while detached
+    - backpressure on the CLI's stdout
+    - a request answered twice by racing clients
+- Codex (TASK-9.2): no generic supervisor is needed; a long-lived
+  `codex app-server` (0.160.0) outside the daemon is enough.
+  - Reconnect mid-turn: verified live over a loopback WebSocket. A disconnect only
+    removes the connection. A thread unloads only when it has no subscribers and is
+    not active, after `thread_unload_delay_secs` (default 60).
+  - Approvals: a pending approval survived the disconnect. `thread/resume` replayed
+    it to the new connection with the same id, and the new client answered it. The
+    exception is MCP user-verification elicitations, which stay pinned to the
+    originating connection.
+  - Gap events: events emitted while no client is connected are not replayed, so
+    the adapter rebuilds from the turns in the `thread/resume` or `thread/read`
+    response.
+  - Adapter changes: connect over WebSocket or Unix socket instead of spawning a
+    stdio child; on daemon start run `thread/loaded/list` and then `thread/resume`
+    for each owned thread; de-duplicate replayed approvals.
+  - App-server lifetime: own it either through a supervisor or through the
+    built-in `codex app-server daemon` subcommand (untested), so a crash of the
+    app-server itself still ends turns.
+  - Untested: Unix socket mode and server/client version skew.
+  - Hosting (TASK-9.6 evidence, codex 0.160.0): vsagent will launch a detached
+    `codex app-server --listen unix://PATH` per pool key, to be owned by the generic
+    supervisor once that supports discovery.
+    - Why not daemon mode: `codex app-server daemon` is isolated per `CODEX_HOME`, but it
+      ignores `-c` overrides, which breaks credential-overlay isolation. It also
+      installs a managed binary copy and leaves an updater process running.
+    - Socket transport: the Unix socket speaks WebSocket, so clients connect with
+      `ws+unix://`. Codex places the socket in a 0700 directory with a 0600 socket,
+      and `--ws-auth` does not apply, so filesystem permissions are the access control.
+    - Survival: a `--listen unix://` server survives its launcher exiting.
+
+Per-runner reattach needs:
+
+| Runner | Process speaks | Native reconnect | Needs |
+| --- | --- | --- | --- |
+| Claude Code | stream-json over stdio via the SDK | None for SDK hosts | Supervisor; adapter must not re-initialize (a second `initialize` returns an "Already initialized" error) and must re-surface unanswered `can_use_tool` requests by `request_id` |
+| Codex | app-server over stdio, WebSocket, or Unix socket | Multi-client thread subscribe and `thread/resume` | Possibly only keeping the server alive outside the daemon; whether connection loss cancels pending approvals is unverified in source |
+| pi, ACP agents | JSON over stdio (own RPC or ACP) | Generally none mid-turn | Same as Claude |
+
+Prior art:
+
+- Claude Code agent view runs a per-user supervisor that owns each session's
+  CLI, reconnects through `~/.claude/daemon/roster.json`, and supports mid-turn
+  `claude attach`. Its IPC is undocumented and not exposed to the SDK.
+- AHP (Microsoft Agent Host Protocol, VS Code 1.133) makes the host authoritative.
+  Clients reconnect by snapshot plus `fromSeq` action replay, pending confirmations
+  are session state, and it ships Copilot, Claude, and Codex adapters.
+- ACP has no attach semantics. `session/load` replays history and cannot reconnect
+  to a running turn. Zed's Claude adapter holds one CLI per session and shares the
+  orphan problem.
+- OpenCode separates the server from clients that attach to it. tmux, dtach, and
+  abduco hold processes as raw ptys, which does not suit structured stdio.
+
+Sources: https://microsoft.github.io/agent-host-protocol/ ,
+https://agentclientprotocol.com/protocol/session-setup ,
+https://code.claude.com/docs/en/agent-view ,
+https://github.com/anthropics/claude-code/issues/54838 ,
+https://opencode.ai/docs/server/ . The survey used web summaries and did not run
+anything; treat detail as medium confidence.
+
 ## 7. Unknowns to verify before implementation
 
 Each item needs a live session; the static evidence is recorded with it.
@@ -389,6 +547,17 @@ Each item needs a live session; the static evidence is recorded with it.
    tasks die with it, is decided inside the compiled CLI. Check: `kill -9` the daemon
    during a turn with a background agent running and watch the CLI process and the
    agent.
+   Field evidence (2026-10-03): a vsagent-hosted Claude CLI (`--input-format
+   stream-json --session-id ...`) was found reparented to launchd and still working
+   about 40 minutes after its daemon went away. During that time it merged a worktree
+   branch and received background-agent notifications. A later daemon was shut down
+   through `daemon.shutdown` while the CLI was alive, and the CLI kept running. The
+   exit cause of the CLI's original daemon is unknown because only two log
+   generations are kept. So the CLI does not exit when its parent dies or stdin
+   closes mid-turn, and the "Claude: ended" outcome in the daemon-restart row of
+   section 3 did not hold here. The user-visible result was a session that showed in
+   the UI while interrupt and interrupt-and-send failed with "no running agent", and
+   the UI offered no recovery. Stopping the orphan by hand allowed a resume.
 2. Side effects of `perTaskStopAffordance`. The SDK forwards the option unchanged in
    its initialize request; any CLI behaviour besides sparing background tasks on
    interrupt is not visible from the JS wrapper. Whether the terminal CLI declares it

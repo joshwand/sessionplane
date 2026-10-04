@@ -15,6 +15,8 @@ import {
   resolveSessionEnvironment,
 } from "./environment-settings.js";
 import {
+  disabledProfileSelectionError,
+  getDisabledProfileIds,
   profileEnvironmentSecretReferences,
   resolveProfilePreferences,
   type ResolvedProfilePreferences,
@@ -23,6 +25,7 @@ import {
   profileCredentialStatus,
   setProfileSecret,
   type ProfileSecretStore,
+  profileCredentialVar,
 } from "./profile-secrets.js";
 
 const AGENT_ORDER: readonly AgentProvider[] = ["claude", "codex"];
@@ -62,9 +65,9 @@ export async function credentialStatusForProfile(
   } else if (!environment.ok) {
     warnings.add(`Provider profile '${profile.id}' environment could not be resolved: ${environment.error}`);
   } else {
-    const configuredCredential = mergeEnvironmentLayers(sessionEnvironment.env, environment.env)?.[profile.credentialEnvVar];
+    const configuredCredential = mergeEnvironmentLayers(sessionEnvironment.env, environment.env)?.[profileCredentialVar(profile)];
     if (configuredCredential !== undefined && configuredCredential !== '') {
-      return { source: "environment" as const, description: `Environment configuration ${profile.credentialEnvVar}` };
+      return { source: "environment" as const, description: `Environment configuration ${profileCredentialVar(profile)}` };
     }
   }
   return storedOrAmbient;
@@ -119,9 +122,9 @@ async function buildAgentSection(
   const prefs = resolveProfilePreferences(deps.config, provider);
   for (const warning of prefs.warnings) warnings.add(warning);
 
-  const eligible = prefs.profiles.filter((profile) => profile.harnesses.includes(provider));
+  const eligible = prefs.profiles.filter((profile) => profile.harnesses.includes(provider) && !prefs.disabledProfileIds.includes(profile.id));
   const ordered = [
-    ...(prefs.primaryProfile !== undefined ? [prefs.primaryProfile] : []),
+    ...(prefs.primaryProfile !== undefined && !prefs.disabledProfileIds.includes(prefs.primaryProfile.id) ? [prefs.primaryProfile] : []),
     ...eligible.filter((profile) => profile.id !== prefs.primaryProfile?.id),
   ];
 
@@ -178,8 +181,11 @@ export type ResolvePickedProfileResult =
  */
 export function resolvePickedProfile(
   picked: PickAgentAndProfileResult,
-  profilePreferences: Pick<ResolvedProfilePreferences, "primaryProfile" | "profiles" | "model">,
+  profilePreferences: Pick<ResolvedProfilePreferences, "primaryProfile" | "profiles" | "model"> & Partial<Pick<ResolvedProfilePreferences, "disabledProfileIds">>,
 ): ResolvePickedProfileResult {
+  if (picked.profile !== undefined && profilePreferences.disabledProfileIds?.includes(picked.profile.id)) {
+    return { ok: false, error: disabledProfileSelectionError(picked.profile.id) };
+  }
   const pickedDefault =
     (picked.profile?.id ?? undefined) === (profilePreferences.primaryProfile?.id ?? undefined);
   if (pickedDefault) {
@@ -227,6 +233,10 @@ export async function pickAgentAndProfile(
     if (picked === undefined || picked.provider === undefined) return undefined;
 
     if (picked.profile !== undefined) {
+      if (getDisabledProfileIds(deps.config).includes(picked.profile.id)) {
+        deps.showWarningMessage(`vsagent: ${disabledProfileSelectionError(picked.profile.id)}`);
+        continue;
+      }
       const status = await credentialStatusForProfile(picked.profile, deps, warnings);
       if (status.source === "missing") {
         const value = await deps.showInputBox({

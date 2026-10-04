@@ -220,6 +220,29 @@ async function connect() {
 }
 
 describe('profiles.set', () => {
+  it('switches a session whose runner is attached in a recoverable error state', async () => {
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+    });
+    const runner = runners[0];
+    if (runner === undefined) throw new Error('expected a runner');
+    runner.status = 'error';
+    runner.events.onStatus('error', 'billing failed', undefined, true);
+
+    const switchPromise = client.call<{ session: Record<string, unknown> }>('profiles.set', {
+      sessionId: session.sessionId,
+      profile: SECONDARY,
+      profileSecret: SECONDARY_SECRET,
+    });
+    await nextRunnerStarted();
+    const { session: updated } = await switchPromise;
+    expect(updated['activeProfileId']).toBe('secondary');
+    client.close();
+  });
+
   it('switches an idle session from one Claude profile to another, keeping the session id and recording a user-initiated history entry', async () => {
     const client = await connect();
     const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {

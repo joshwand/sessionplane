@@ -57,8 +57,12 @@ export interface RunnerEvents {
    * `error` carries structured detail when the substrate handed the runner
    * one; it is only ever populated alongside status 'error'. Optional so
    * every existing onStatus call site keeps compiling unchanged.
+   * `recoverable` is only meaningful with status 'error': true means the
+   * substrate reported a failed turn but the runner is still alive and
+   * answerable, so the owner keeps it attached. Absent or false means the
+   * runner's transport is gone.
    */
-  onStatus(status: RunnerStatus, detail?: string, error?: RunnerStatusError): void;
+  onStatus(status: RunnerStatus, detail?: string, error?: RunnerStatusError, recoverable?: boolean): void;
   /** Streaming text growth for the in-flight assistant turn. */
   onDelta(channel: 'text' | 'thinking', textDelta: string): void;
   onPermissionRequest(request: RunnerPermissionRequest): void;

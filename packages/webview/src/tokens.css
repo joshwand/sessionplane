@@ -20,6 +20,10 @@
      past the height of the panel. */
   --dock-max-height: 75%;
 
+  /* Default ceiling on a blocking card (question, permission, plan); its body
+     scrolls past this. A user-dragged height replaces it. */
+  --blocking-card-max-height: 40vh;
+
   /* Raw accent hues. The semantic tokens below are expressed in terms of
      these, so a palette swap touches one group rather than every mix. */
   --va-accent-blue: var(--vscode-charts-blue);
@@ -105,7 +109,13 @@
      lines keep a distinguishable background instead of losing it entirely. */
   --va-add-line-bg: var(--vscode-diffEditor-insertedTextBackground, color-mix(in srgb, var(--va-add) 18%, transparent)); /* mock #1e2a20 */
   --va-del-line-bg: var(--vscode-diffEditor-removedTextBackground, color-mix(in srgb, var(--va-del) 18%, transparent)); /* mock #2e1f1f */
-  --va-done: var(--va-accent-green); /* mock #8fae8c */
+  /* A settled, successful state: the succeeded check, test-passed text and a
+     completed plan entry. Full-strength charts.green reads as live or new, so
+     it is pulled 40% toward the muted text tier and stays a quiet green. 60%
+     measures (WCAG, charts.green over --va-text-muted) Dark Modern 8.29:1 on
+     #181818 and 7.70:1 on #1F1F1F, Light Modern 5.98:1 on #F8F8F8 and 6.35:1
+     on #FFFFFF, clearing the 3:1 non-text floor and the 4.5:1 text floor. */
+  --va-done-muted: color-mix(in srgb, var(--va-accent-green) 60%, var(--va-text-muted));
 
   /* Actions */
   --va-primary-bg: var(--vscode-button-background); /* mock #0078d4 */

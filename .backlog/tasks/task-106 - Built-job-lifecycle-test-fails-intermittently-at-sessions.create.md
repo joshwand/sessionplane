@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-29 03:56'
-updated_date: '2026-09-29 22:00'
+updated_date: '2026-10-04 06:02'
 labels:
   - test
   - daemon
@@ -67,5 +67,10 @@ Committed on branch worktree-agent-a654313deb3a1c5a2, commit a495a4c (not merged
 created: 2026-09-29 03:57
 ---
 executor: claude (subagent); session: 56b5051a-4d3f-495e-b3eb-de5891ba86e0; starting: diagnose sessions.create error in built-job-lifecycle test
+---
+
+created: 2026-10-04 06:02
+---
+[150b4a83-b3d8-4a9e-8c1e-d8fced127537] Seen again on main a434674 (TASK-107 merge, no daemon/protocol diff vs ecaa04a): 'keeps a supervisor-owned ticking job alive across a built daemon restart' failed with AssertionError: expected 'running' to be 'idle'. 1 of 3 runs failed; a different assertion from the sessions.create failure in the title.
 ---
 <!-- COMMENTS:END -->

@@ -56,6 +56,20 @@ of the persistence primitives do not prove that the actual creation closure stor
 the picked profile end to end. These are acceptance gaps, not a claim that creation
 selection is absent. TASK-31.6 is Done. 
 
+## Machine-local profile visibility
+
+`vsagent.disabledProviderProfiles` is a machine-scoped string array. Profile
+resolution retains all definitions and saved primary/fallback references; selection
+surfaces filter disabled IDs. New-session selection and the switch host reject
+disabled IDs even if a previously displayed choice has become stale. Session
+creation re-reads configuration after the picker closes.
+
+The composer retains an unavailable row for a disabled current profile so its label
+remains visible. Existing sessions resume their recorded profile. A disabled default
+or fallback reference produces a repair warning rather than silently changing its
+stored value or selecting a replacement endpoint. The settings control and reference
+guard are specified in [custom settings](custom-settings-window.md).
+
 ## Live switch: profile picker beside the model picker
 
 TASK-31.7 implements this section for profiles serving the session's own agent.

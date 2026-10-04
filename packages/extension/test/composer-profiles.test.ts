@@ -231,3 +231,15 @@ describe("buildComposerProfileOptions", () => {
     expect(status.source).toBe("none");
   });
 });
+
+
+it("hides disabled switch targets but retains the current disabled profile's label", async () => {
+  const result = await buildComposerProfileOptions(
+    { provider: "codex", activeProfileId: "zai" },
+    { config: config({ disabledProviderProfiles: ["zai", "openrouter"], "codex.primaryProfile": "openrouter" }), secrets: secretsWith({}), ambient: {} },
+  );
+  expect(result.profiles.map(profile => profile.id)).toEqual([null, "zai"]);
+  expect(result.currentProfileId).toBe("zai");
+  expect(result.profiles[1]?.label).toBe(ZAI_PRESET.displayName);
+  expect(result.profiles[1]?.unavailableReason).toContain("disabled on this machine");
+});

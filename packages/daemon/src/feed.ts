@@ -61,6 +61,9 @@ export const SIDECAR_REFRESH_MAX_WAIT_MS = SIDECAR_REFRESH_DEBOUNCE_MS * 3;
  */
 export const SIDECAR_POLL_INTERVAL_MS = 5000;
 
+/** Marker line types that can change a session's displayed title. */
+export const TITLE_MARKER_TYPES: ReadonlySet<string> = new Set(['custom-title', 'ai-title', 'summary']);
+
 export interface SessionFeedOptions {
   /** Transcripts larger than this get a tail-window snapshot instead of a full load. */
   fullLoadLimitBytes?: number;
@@ -74,6 +77,12 @@ export interface SessionFeedOptions {
   sidecarPollIntervalMs?: number;
   /** Bytes of each sidecar to read, newest first. */
   sidecarMaxBytes?: number;
+  /**
+   * Called once per drain pass when lines appended after start() include a
+   * title marker (custom-title, ai-title, summary). Markers already in the file
+   * at start() never fire it.
+   */
+  onTitleMarker?: () => void;
 }
 
 export interface FeedEvents {
@@ -106,6 +115,7 @@ export class SessionFeed {
   private readonly sidecarMaxWaitMs: number;
   private readonly sidecarPollIntervalMs: number;
   private readonly sidecarMaxBytes: number;
+  private readonly onTitleMarker: (() => void) | undefined;
   /** Reduced subagent conversations, cached for backward paging. */
   private subagents: Map<string, SubagentSource> | undefined;
   /** Byte offset where the tail-window snapshot begins; undefined when fully loaded. */
@@ -123,6 +133,7 @@ export class SessionFeed {
     this.sidecarMaxWaitMs = options.sidecarMaxWaitMs ?? SIDECAR_REFRESH_MAX_WAIT_MS;
     this.sidecarPollIntervalMs = options.sidecarPollIntervalMs ?? SIDECAR_POLL_INTERVAL_MS;
     this.sidecarMaxBytes = options.sidecarMaxBytes ?? resolveSidecarMaxBytes();
+    this.onTitleMarker = options.onTitleMarker;
   }
 
   get listenerCount(): number {
@@ -408,9 +419,15 @@ export class SessionFeed {
     const reducer = this.reducer;
     if (reader === undefined || reducer === undefined) return;
     const { lines } = await reader.read();
+    let sawTitleMarker = false;
     for (const text of lines) {
       const parsed = parseLine(text);
-      if (parsed === null || !isRecordLine(parsed)) continue;
+      if (parsed === null) continue;
+      if (parsed.kind === 'marker' && TITLE_MARKER_TYPES.has(parsed.line.type)) {
+        sawTitleMarker = true;
+        continue;
+      }
+      if (!isRecordLine(parsed)) continue;
       const { appended, updated } = reducer.feed(parsed);
       for (const item of appended) {
         for (const l of this.listeners) l.onAppend(item);
@@ -419,6 +436,7 @@ export class SessionFeed {
         for (const l of this.listeners) l.onReplace(item);
       }
     }
+    if (sawTitleMarker) this.onTitleMarker?.();
   }
 
   /**

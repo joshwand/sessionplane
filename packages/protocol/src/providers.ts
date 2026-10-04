@@ -53,9 +53,10 @@ export interface ProviderProfile {
   /**
    * Name of the environment variable holding the credential. Used when no
    * secret is stored for this profile, so an already-configured shell keeps
-   * working.
+   * working. Optional: blank or absent selects the per-harness default, see
+   * `effectiveCredentialEnvVar`.
    */
-  credentialEnvVar: string;
+  credentialEnvVar?: string;
   /** Extra child-process variables required by this endpoint. */
   env?: Record<string, string>;
   /**
@@ -69,8 +70,7 @@ export interface ProviderProfile {
   anthropicCredentialVar?: 'ANTHROPIC_API_KEY' | 'ANTHROPIC_AUTH_TOKEN';
   /**
    * This profile's endpoint needs no credential at all — a local proxy with
-   * no `master_key`, for example. When set, `credentialEnvVar` may be empty
-   * and the daemon sends `NO_AUTH_CREDENTIAL_PLACEHOLDER` instead of a real
+   * no `master_key`, for example. The daemon sends `NO_AUTH_CREDENTIAL_PLACEHOLDER` instead of a real
    * key, so a harness that insists on some non-empty credential still gets
    * one. Never persisted to or read from SecretStorage, and never reported
    * to the user as a missing credential.
@@ -127,6 +127,29 @@ export const NO_AUTH_CREDENTIAL_PLACEHOLDER = 'vsagent-no-auth';
  * always uses `anthropicCredentialVar` (defaulting to `ANTHROPIC_AUTH_TOKEN`).
  */
 export const DEFAULT_NO_AUTH_CREDENTIAL_ENV_VAR = 'VSAGENT_NO_AUTH_TOKEN';
+
+/** Credential variable the Claude harness reads when a profile names none and sets no `anthropicCredentialVar`. */
+export const DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR = 'ANTHROPIC_AUTH_TOKEN';
+
+/** Credential variable the Codex harness reads when a profile names none. */
+export const DEFAULT_CODEX_CREDENTIAL_ENV_VAR = 'OPENAI_API_KEY';
+
+/**
+ * The environment variable that carries `profile`'s credential for `harness`:
+ * the profile's own `credentialEnvVar` when non-blank, otherwise the harness
+ * default (Claude: `anthropicCredentialVar`, else ANTHROPIC_AUTH_TOKEN;
+ * Codex: OPENAI_API_KEY).
+ */
+export function effectiveCredentialEnvVar(
+  profile: Pick<ProviderProfile, 'credentialEnvVar' | 'anthropicCredentialVar'>,
+  harness: AgentProvider,
+): string {
+  const named = profile.credentialEnvVar?.trim();
+  if (named) return named;
+  return harness === 'claude'
+    ? (profile.anthropicCredentialVar ?? DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR)
+    : DEFAULT_CODEX_CREDENTIAL_ENV_VAR;
+}
 
 /** The endpoint `harness` should use for `profile`. */
 export function baseUrlFor(profile: ProviderProfile, harness: AgentProvider): string {
@@ -223,9 +246,6 @@ export function validateProfile(profile: ProviderProfile): string[] {
   if (profile.baseUrl.trim() === '') problems.push(`Profile '${profile.id}' has no base URL.`);
   if (profile.harnesses.length === 0) {
     problems.push(`Profile '${profile.id}' names no harness.`);
-  }
-  if (!profile.noAuth && profile.credentialEnvVar.trim() === '') {
-    problems.push(`Profile '${profile.id}' names no credential environment variable.`);
   }
   problems.push(...validateEnvironment(profile.env, `Profile '${profile.id}' environment`));
   if (profile.catalog.length === 0) {

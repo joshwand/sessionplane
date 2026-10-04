@@ -22,6 +22,25 @@ import {
 } from "./preferences.js";
 
 export const PROFILE_DEFINITIONS_KEY = "providerProfiles";
+export const DISABLED_PROFILE_IDS_KEY = "disabledProviderProfiles";
+
+/** Tolerate malformed external settings without losing valid disabled IDs. */
+export function parseDisabledProfileIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((id): id is string => typeof id === "string")
+    .map((id) => id.trim()).filter(Boolean))];
+}
+
+export function getDisabledProfileIds(config: ConfigurationReader): string[] {
+  const inspected = config.inspect<unknown>(DISABLED_PROFILE_IDS_KEY);
+  return parseDisabledProfileIds(inspected === undefined
+    ? config.get<unknown>(DISABLED_PROFILE_IDS_KEY)
+    : inspected.globalValue ?? inspected.defaultValue);
+}
+
+export function disabledProfileSelectionError(profileId: string): string {
+  return `Provider profile '${profileId}' is disabled on this machine. Re-enable it in vsagent Settings or explicitly choose another provider.`;
+}
 
 export const PRIMARY_PROFILE_KEYS: Readonly<Record<AgentProvider, string>> = {
   claude: "claude.primaryProfile",
@@ -36,6 +55,8 @@ export const FALLBACK_PROFILE_KEYS: Readonly<Record<AgentProvider, string>> = {
 export interface ResolvedProfilePreferences {
   /** All valid shipped and user-defined profiles, after user overrides. */
   profiles: readonly ProviderProfile[];
+  /** Visibility only: definitions and saved references remain valid for resume/repair. */
+  disabledProfileIds: readonly string[];
   /** Absent means retain the harness's existing CLI authentication. */
   primaryProfile?: ProviderProfile;
   /** Valid, compatible profiles in configured order, with duplicates removed. */
@@ -207,9 +228,7 @@ function customProfile(
     primaryModel === undefined ||
     subagentModel === undefined ||
     !environment.ok ||
-    !noAuth.ok ||
-    // credentialEnvVar may only be omitted when the profile needs no auth.
-    (credentialEnvVar === undefined && noAuth.value !== true)
+    !noAuth.ok
   ) {
     return undefined;
   }
@@ -237,7 +256,7 @@ function customProfile(
     displayName,
     baseUrl,
     harnesses: hs,
-    credentialEnvVar: credentialEnvVar ?? "",
+    ...(credentialEnvVar !== undefined ? { credentialEnvVar } : {}),
     catalog,
     primaryModel,
     subagentModel,
@@ -379,6 +398,7 @@ export function resolveProfilePreferences(
 ): ResolvedProfilePreferences {
   const warnings: string[] = [];
   const { profiles, overridePrimaryModel } = resolveProfiles(config, warnings);
+  const disabledProfileIds = getDisabledProfileIds(config);
   const byId = new Map(profiles.map((profile) => [profile.id, profile]));
   const requestedPrimary = nonemptyString(
     config.get<unknown>(PRIMARY_PROFILE_KEYS[harness]),
@@ -400,6 +420,10 @@ export function resolveProfilePreferences(
     primaryProfile = undefined;
   }
 
+  if (requestedPrimary !== undefined && disabledProfileIds.includes(requestedPrimary)) {
+    warnings.push(disabledProfileSelectionError(requestedPrimary));
+  }
+
   const fallbackProfiles: ProviderProfile[] = [];
   const requestedFallbacks = stringArray(
     config.get<unknown>(FALLBACK_PROFILE_KEYS[harness]),
@@ -416,6 +440,9 @@ export function resolveProfilePreferences(
   for (const id of requestedFallbacks ?? []) {
     if (seen.has(id)) continue;
     seen.add(id);
+    if (disabledProfileIds.includes(id)) {
+      warnings.push(`Fallback ${harness} profile '${id}' is disabled on this machine. Re-enable it or remove its fallback reference in vsagent Settings.`);
+    }
     const profile = byId.get(id);
     if (profile === undefined) {
       warnings.push(
@@ -457,6 +484,7 @@ export function resolveProfilePreferences(
 
   return {
     profiles,
+    disabledProfileIds,
     fallbackProfiles,
     warnings,
     ...(primaryProfile !== undefined ? { primaryProfile } : {}),

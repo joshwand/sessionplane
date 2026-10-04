@@ -5,11 +5,12 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 07:04'
-updated_date: '2026-10-04 08:12'
+updated_date: '2026-10-04 06:26'
 labels:
   - lifecycle
 dependencies:
-  - TASK-9
+  - TASK-9.1
+  - TASK-9.2
 documentation:
   - _memory/knowledgeBase/designs/agent-lifecycle.md
 ordinal: 66000
@@ -38,12 +39,20 @@ Two design questions to settle with Alex before implementing: how a user-stopped
 - [ ] #7 Both actions are reachable from the sidebar context menu on a session row
 - [ ] #8 Both actions are recorded in session history, distinguishable from a quota fallback and from a crash
 - [ ] #9 Any incompatible daemon RPC change receives explicit review
+- [ ] #10 Stop and restart also act on a live session process vsagent does not control (decision 3 in agent-lifecycle.md section 6.9): they confirm first when a turn is in flight and end the process only after verifying its pid plus process start time, then resume the session
+- [ ] #11 Stop and restart go through one process-control seam that a per-session supervisor (section 6.9) can later back without changing the RPC or UI
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Part of TASK-96. Decision 6.6: sessions.stop and sessions.restart on the extracted switchProfile path (already on main from TASK-31.7); stopped is a status detail on idle; Codex stop sends turn/interrupt before releasing its lease.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Folded into the TASK-9 agent-lifetime work: the decision-3 'Stop and resume' takeover and the decision-4 lifetime both reuse this task's stop and restart. Dependency on TASK-9 replaced by the reattach spikes TASK-9.1 and TASK-9.2, so the process-control seam reflects their findings. The backlog CLI cannot reparent an existing task, so it stays top-level and is linked by dependency.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 on branch worktree-agent-aabf1734083077030 (5bc4118, unmerged): replaceRunner seam in server.ts plus runner-process-control.ts; DaemonServer.restartRunner, idle-only; test/runner-restart.test.ts. Orchestrator ran 67 tests in 7 files, all passed, and tsc was clean. A Sonnet review found: queued sends dropped on reattach failure; double guard release; stale idle check; pending permissions dropped on restart; background-task refusal unverified; thin tests. Fix agent stopped by an unrelated restart; a replacement agent continues.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Review fixes 81be59b merged to main at cfc260b. Orchestrator verified: 74 tests in 7 files passed on the branch; after merge the full daemon suite passed (1150 passed, 5 skipped) and tsc was clean. Docs updated: systemArchitecture.md (runner process control), repoStructure.md, agent-lifecycle.md 6.6 status. Known gap: a session created with a profile but no profileFallbacks has no profileChains entry, so restart starts without its profile. Next increment: sessions.stop/restart RPC (needs explicit review per AC9), stop as an idle status detail, history entries, UI, takeover of unowned processes.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

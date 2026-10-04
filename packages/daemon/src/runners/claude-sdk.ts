@@ -328,6 +328,8 @@ interface PendingPermission {
 export class ClaudeSdkRunner implements Runner {
   readonly kind = 'claude-sdk';
   private statusValue: RunnerStatus = 'starting';
+  /** True while the current 'error' status came from a failed turn on a live loop. */
+  private errorRecoverable = false;
   private readonly input = new AsyncQueue<SDKUserMessage>();
   private queryHandle: Query | undefined;
   private readonly pendingPermissions = new Map<string, PendingPermission>();
@@ -410,7 +412,12 @@ export class ClaudeSdkRunner implements Runner {
    */
   readonly sendsAfterInterruptAck = true;
 
-  private setStatus(status: RunnerStatus, detail?: string, error?: RunnerStatusError): void {
+  private setStatus(
+    status: RunnerStatus,
+    detail?: string,
+    error?: RunnerStatusError,
+    recoverable?: boolean,
+  ): void {
     // A root turn can report running/idle while a nested tool request remains
     // parked. Keep the runner visibly actionable until every request settles;
     // transport failures and exit remain authoritative.
@@ -420,9 +427,14 @@ export class ClaudeSdkRunner implements Runner {
     ) {
       status = 'needs-input';
     }
-    if (this.statusValue === status) return;
+    // A fatal error must still reach the owner when the status is already a
+    // recoverable 'error', or the dead runner would stay attached.
+    const escalatesError =
+      status === 'error' && this.statusValue === 'error' && this.errorRecoverable && recoverable !== true;
+    if (this.statusValue === status && !escalatesError) return;
     this.statusValue = status;
-    this.events.onStatus(status, detail, error);
+    this.errorRecoverable = status === 'error' && recoverable === true;
+    this.events.onStatus(status, detail, error, recoverable);
   }
 
   async start(options: RunnerStartOptions): Promise<void> {
@@ -555,6 +567,9 @@ export class ClaudeSdkRunner implements Runner {
                 'error',
                 detailOfResult(message, this.lastAssistantError, this.lastAssistantErrorText),
                 structuredError,
+                // The CLI process and this consume loop keep running after an
+                // error result and may ask for permission or take another turn.
+                true,
               );
             } else if (!suppressAsInterrupt) {
               this.setStatus('idle');

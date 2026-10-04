@@ -4,6 +4,115 @@ Implemented under TASK-67, limited to provider setup and environment variables.
 Existing native settings, secret commands, and the per-session SettingsPanel remain
 separate surfaces. The custom panel uses the same persisted settings and credentials.
 
+The expansion below is approved for implementation under TASK-113, TASK-114 and
+TASK-89. The host contracts for defaults/advanced profile edits and the runtime
+machine-local profile filtering are integrated. Their new forms and model catalog
+consumers remain in implementation; the complete UI below is the target behavior.
+
+## Approved complete settings surface
+
+The custom window covers every vsagent-owned setting, including settings currently
+available only through native Settings or JSON. It does not edit the Claude or Codex
+CLI configuration files. Existing persistence, scope resolution and launch behavior
+remain authoritative.
+
+### Navigation and coverage
+
+Keep one navigation column with Session defaults, Providers and Environment.
+Session defaults contains clearly labeled Claude and Codex groups, followed by the
+shared permission setting. Each agent group offers **CLI authentication** as the
+first default-provider choice, its CLI-auth model default, and an ordered fallback
+profile list. An empty model is labeled **Use CLI default**. Explain that selecting
+a provider profile uses that profile's primary model. The Anthropic API profile is
+an endpoint/key configuration, separate from Claude CLI authentication.
+
+| Setting | Custom control | Allowed scopes |
+| --- | --- | --- |
+| `claude.defaultModel`, `codex.defaultModel` | Searchable model selection and manual ID | User, workspace, folder |
+| `claude.primaryProfile`, `codex.primaryProfile` | CLI authentication or compatible profile | User, workspace |
+| `claude.fallbackProfiles`, `codex.fallbackProfiles` | Add, remove and reorder profiles | User, workspace |
+| `defaultPermissionMode` | Shared permission selector with effective value | User, workspace, folder |
+| `providerProfiles` | Existing forms plus advanced fields below | User, workspace |
+| `env`, `envSecrets` | Existing plain/secret environment editor | User, workspace, folder |
+| Profile visibility | Enable/disable on this machine | Machine-local only |
+
+Advanced profile controls cover per-agent endpoints, the Anthropic credential
+variable, catalog IDs/display names/canonical mappings, and the existing explicit
+OpenAI-compatible discovery configuration and optional URL. Keep these inside the
+custom window, with validation and preservation of unknown fields. Do not replace
+the ordinary profile form with a general JSON editor. Keep native Settings/JSON as
+an alternate entry point, not a requirement for supported configuration.
+
+Each form uses explicit Save/Discard, shows inherited values, and can remove the
+selected scope's override. Folder scope exposes model defaults, shared permissions
+and general environment; window-scoped profile and fallback controls are unavailable
+there. A workspace/folder permission value cannot raise the user's permission
+level. Show both a requested value and its effective clamped value when they differ.
+Fallback editing does not claim that automatic fallback is wired into creation or
+resume; its existing runtime integration gap remains separate work.
+
+### Model lists
+
+All settings model selectors consume daemon-owned catalogs through the extension
+host. CLI-auth defaults use the corresponding unprofiled Claude or Codex model list,
+never an arbitrary session's list. The current `models.list` request has no explicit
+provider parameter, so settings needs an additive provider-selecting request path
+which preserves existing session callers and catalog isolation. Listing models must
+not create a conversational session or send a prompt.
+
+Profile primary/subagent selectors consume endpoint discovery through the daemon's
+`ModelDiscoveryService`, retaining shipped and manually configured entries as a
+fallback. This service currently has no server/RPC wiring; TASK-89 is the existing
+settings consumer task, and the missing discovery wiring and provider adapters must
+be completed as separate bounded deliverables. Do not substitute CLI-auth catalogs
+for endpoint catalogs or label shipped entries as a successful live refresh.
+
+Offer searchable model selectors and Refresh. Preserve saved/manual IDs even when
+they disappear from a catalog. Refresh changes available options only, never saved
+defaults, profile definitions or canonical mappings. Discovered choices retain the
+discovery service's canonical policy when explicitly saved. Surface loading,
+unavailable, authentication failure, timeout, unsupported discovery, and stale cached
+results where the source can distinguish them. Credentials remain in the extension
+host/daemon request path and never enter webview snapshots or catalog caches.
+
+### Machine-local profile visibility
+
+An **Enabled on this machine** control applies to built-in and custom profiles.
+Default to enabled for backward compatibility; do not guess credential availability
+or automatically disable profiles. Persist the disabled IDs in an unsynced,
+machine-scoped setting. Workspaces cannot override that setting. Keep disabled
+profiles listed in Settings with a Disabled label and a re-enable action.
+
+Disabling affects selection of new profiles, not the validity of saved definitions.
+Filter new-session provider menus, composer switch choices, and default/fallback
+addition menus consistently. Preserve a session's current profile label and allow
+existing sessions to resume with their recorded profile. Do not delete credentials,
+change an active runner, or silently switch to another endpoint.
+
+For a profile referenced as a configured primary or fallback in the available
+scopes, require the user to remove that reference before disabling it, with links
+to the relevant defaults form. If a pre-existing or externally edited setting
+references a disabled profile, retain and visibly flag the reference; require
+re-enabling or an explicit replacement when creating a session. Never silently
+treat a disabled primary as CLI authentication. The reference guard and preservation
+of existing sessions are approved behavior.
+
+### Delivery and verification
+
+Delegate implementation in isolated worktrees with one verified deliverable per
+brief: defaults host/contracts, defaults UI, advanced profile fields, machine-local
+visibility, provider-selecting CLI catalog access, discovery wiring/adapters, and
+settings catalog UI. Sequence agents touching shared settings files. Commit each
+verified increment, review it, and independently run integration verification before
+merging. Keep this approved section distinct from the implemented specification
+below until the corresponding behavior lands.
+
+Verify setting coverage against the extension manifest and profile resolver; scope
+inheritance/reset, permission clamping, stale edits, storage errors and disabled
+references; catalog isolation and saved/manual selections; and light/dark/narrow
+browser interactions. Full build and workspace tests are integration checks, not
+inner-loop checks. Reconcile architecture and component designs at completion.
+
 ## Outcome and scope
 
 A user can choose a provider, paste an API key, select a model, and save. Adding an
@@ -176,9 +285,14 @@ interface StoredProfileFields {
 ```
 
 Fields can be absent in stored overrides. A resolved custom profile requires a name,
-endpoint, supported agents, credential variable, nonempty catalog, and both primary
-and subagent model IDs in that catalog. A profile with `noAuth: true` (for example a
-local proxy without authentication) may omit the credential variable; the form's "No
+endpoint, supported agents, nonempty catalog, and both primary and subagent model IDs
+in that catalog. The credential variable is optional: when blank or absent,
+`effectiveCredentialEnvVar` in `protocol/providers.ts` selects a per-agent default
+(Claude: the profile's `anthropicCredentialVar`, else `ANTHROPIC_AUTH_TOKEN`; Codex:
+`OPENAI_API_KEY`). That effective name drives the ambient-environment fallback, the
+Codex `env_key`, and credential status text; the form shows the default as the empty
+field's placeholder, and a blank value is not stored. A profile with `noAuth: true`
+(for example a local proxy without authentication) ignores the credential; the form's "No
 authentication required" checkbox hides the credential and API key fields, no key is
 read or stored, and the daemon sends the `NO_AUTH_CREDENTIAL_PLACEHOLDER` constant
 from `protocol/providers.ts` as the Claude bearer token (clearing `ANTHROPIC_API_KEY`)

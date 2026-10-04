@@ -6,7 +6,9 @@
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import readline from 'node:readline';
+import { WebSocketServer } from 'ws';
 
 const root = process.env.VSAGENT_FAKE_CODEX_ROOT;
 if (!root) {
@@ -58,15 +60,25 @@ function now() { return Math.floor(Date.now() / 1000); }
 // window during which other fixture children contend for the lock. undefined outside
 // of a locked section, when send() writes straight through.
 let outgoing;
+// With `--listen unix://PATH` the fixture serves WebSocket clients on that socket
+// like the real app-server; otherwise it speaks JSONL on stdio.
+const listenArg = process.argv.indexOf('--listen');
+const socketPath = listenArg >= 0 && process.argv[listenArg + 1]?.startsWith('unix://') ? process.argv[listenArg + 1].slice('unix://'.length) : undefined;
+const clients = new Set();
+function emit(message) {
+  const line = JSON.stringify(message);
+  if (socketPath === undefined) process.stdout.write(`${line}\n`);
+  else for (const client of clients) client.send(line);
+}
 function send(message) {
   if (outgoing !== undefined) outgoing.push(message);
-  else process.stdout.write(`${JSON.stringify(message)}\n`);
+  else emit(message);
 }
 function flushOutgoing() {
   if (outgoing === undefined) return;
   const messages = outgoing;
   outgoing = undefined;
-  for (const message of messages) process.stdout.write(`${JSON.stringify(message)}\n`);
+  for (const message of messages) emit(message);
 }
 function response(id, result) { send({ id, result }); }
 function error(id, code, message) { send({ id, error: { code, message } }); }
@@ -228,7 +240,19 @@ function processCompletionSignals() {
   }
 }
 
-readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
+function receive(line) {
   try { handle(JSON.parse(line)); } catch (cause) { process.stderr.write(`invalid fake app-server input: ${String(cause)}\n`); }
-});
+}
+if (socketPath === undefined) {
+  readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', receive);
+} else {
+  const server = createServer();
+  const sockets = new WebSocketServer({ server });
+  sockets.on('connection', (client) => {
+    clients.add(client);
+    client.on('message', (data) => receive(String(data)));
+    client.on('close', () => clients.delete(client));
+  });
+  server.listen(socketPath);
+}
 setInterval(processCompletionSignals, 25).unref();

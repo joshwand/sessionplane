@@ -12,7 +12,7 @@
 import type { ProviderProfile } from '@vsagent/protocol';
 import { baseUrlFor } from '@vsagent/protocol';
 
-import type { CatalogDiscoveryAdapter, DiscoveredCatalogEntry } from '../model-discovery.js';
+import { DiscoveryError, type CatalogDiscoveryAdapter, type DiscoveredCatalogEntry } from '../model-discovery.js';
 
 /** Name under which this adapter is registered and cached. */
 export const OPENAI_COMPATIBLE_ADAPTER_NAME = 'openai-compatible';
@@ -114,7 +114,7 @@ export const openAiCompatibleDiscoveryAdapter: CatalogDiscoveryAdapter = {
     // Determine whether to send the credential as Authorization header.
     // Only send it if the URL's origin matches baseUrl or a harnessBaseUrl.
     let shouldSendAuth = false;
-    if (credential !== undefined && credential !== '') {
+    if (!profile.noAuth && credential !== undefined && credential !== '') {
       try {
         const requestUrl = new URL(url);
         const requestOrigin = requestUrl.origin;
@@ -145,9 +145,9 @@ export const openAiCompatibleDiscoveryAdapter: CatalogDiscoveryAdapter = {
       ? { Authorization: `Bearer ${credential}` }
       : {};
 
-    const response = await fetchImpl(url, { headers, signal });
+    const response = await fetchImpl(url, { headers, signal, redirect: 'error' });
     if (!response.ok) {
-      throw new Error(`OpenAI-compatible model list request failed with status ${response.status}.`);
+      throw new DiscoveryError(response.status === 401 || response.status === 403 ? 'auth' : response.status === 404 || response.status === 405 ? 'unsupported' : 'unavailable');
     }
     const body = await response.json();
     return parseOpenAiModelList(body);

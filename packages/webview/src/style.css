@@ -70,12 +70,30 @@ body {
   flex: none;
   background: var(--va-text-disabled);
 }
-.status-dot.status-running {
-  background: var(--va-running);
-  animation: va-pulse 1.6s ease-in-out infinite;
+/* Carries the header tooltip the bare svg cannot, and keeps the svg out of
+   the text line box so it centres with the title. */
+.status-spinner-slot {
+  display: inline-flex;
+  flex: none;
+}
+/* The running mark: the sidebar's circular arrows, turning. */
+.status-spinner {
+  flex: none;
+  width: var(--va-status-glyph-size);
+  height: var(--va-status-glyph-size);
+  fill: none;
+  stroke: var(--va-running);
+  stroke-width: var(--va-status-glyph-stroke);
+  stroke-linecap: round;
+  transform-origin: 50% 50%;
+  animation: va-spin 1.4s linear infinite;
+}
+.status-spinner-head {
+  fill: var(--va-running);
+  stroke: none;
 }
 .status-dot.status-needs-input { background: var(--va-accent-yellow); }
-.status-dot.status-idle { background: var(--va-done); }
+.status-dot.status-idle { background: var(--va-dot-idle); }
 .status-dot.status-error { background: var(--va-accent-red); }
 
 .error-banner {
@@ -315,9 +333,9 @@ details.item[open] > summary::before {
 }
 
 .glyph { flex: none; }
-.status-ok { color: var(--va-done); }
+.status-ok { color: var(--va-done-muted); }
 .status-error { color: var(--va-accent-red); }
-.status-pending { color: var(--va-accent-yellow); }
+.status-pending { color: var(--va-running); }
 
 .tool-name {
   font: var(--va-font-row);
@@ -575,12 +593,12 @@ pre.stderr { color: var(--va-error); }
   color: var(--va-text-strong);
 }
 
-.test-card.test-passed .test-counts { color: var(--va-done); }
+.test-card.test-passed .test-counts { color: var(--va-done-muted); }
 .test-card.test-failed .test-counts { color: var(--va-accent-red); }
 
 /* The collapsed row's badge carries the verdict, so it takes the same colours
    as the card it summarises rather than a neutral grey. */
-.test-badge.test-passed { color: var(--va-done); }
+.test-badge.test-passed { color: var(--va-done-muted); }
 .test-badge.test-failed { color: var(--va-accent-red); }
 .test-badge-glyph { margin-right: 4px; }
 
@@ -672,7 +690,7 @@ pre.stderr { color: var(--va-error); }
   font-size: 0.85em;
 }
 
-.plan-completed .plan-entry-glyph { color: var(--va-done); }
+.plan-completed .plan-entry-glyph { color: var(--va-done-muted); }
 .plan-in_progress .plan-entry-glyph { color: var(--va-running); }
 .plan-pending .plan-entry-glyph { color: var(--va-text-muted); }
 
@@ -949,7 +967,12 @@ pre.stderr { color: var(--va-error); }
    wash, the eyebrow above it saying what it is, and an amber-filled primary
    action carrying near-black text. */
 .permission-card {
-  flex: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: var(--blocking-card-max-height);
   margin: 0;
   border: 1px solid var(--va-blocking-border);
   border-radius: var(--va-radius-card);
@@ -966,16 +989,39 @@ pre.stderr { color: var(--va-error); }
   font-family: var(--va-font-mono);
   color: var(--va-text-strong);
 }
+/* The scrolling middle of a blocking card; header and actions stay put. */
+.permission-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin-bottom: 6px;
+}
+.blocking-card-resize-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 6px;
+  z-index: 11;
+  cursor: row-resize;
+  touch-action: none;
+  background: transparent;
+}
+.blocking-card-resize-handle:hover,
+.blocking-card-resize-handle.dragging {
+  background: var(--va-primary-bg);
+  opacity: 0.5;
+}
+.permission-card .permission-header { flex: none; }
 .permission-input {
   font-family: var(--va-font-mono);
   font-size: 0.85em;
-  max-height: 140px;
-  overflow: auto;
+  margin: 0;
   background: var(--va-surface-sunken);
   padding: 6px;
   border-radius: var(--va-radius-chip);
 }
-.permission-actions { display: flex; gap: 6px; }
+.permission-actions { flex: none; display: flex; gap: 6px; }
 .permission-actions button:disabled { opacity: 0.4; cursor: default; }
 .permission-actions button {
   border: none;
@@ -1139,13 +1185,20 @@ pre.stderr { color: var(--va-error); }
   color: var(--va-text-muted);
 }
 
-/* The one scroller for prompt content: the cards inside it, including a long
-   plan, scroll here rather than each opening a scroller of its own. */
+/* Holds the cards. It does not scroll: when the dock is full the active card
+   shrinks and its own body scrolls, so the header and actions stay visible. */
 .blocking-bar-body {
   flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
 }
+.blocking-bar-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.blocking-bar-card[hidden] { display: none; }
 
 .blocking-waiting {
   flex: none;
@@ -1451,14 +1504,15 @@ pre.stderr { color: var(--va-error); }
 }
 /* The shell carries the border and the focus state, so the input inside it is
    bare text on the shell's own surface. flex: 0 1 auto and min-height: 0
-   match the shell above: the inline height set by a drag (or `rows`, absent
-   one) is the preferred size, but the textarea still yields it to shrink
+   match the shell above: the inline height (content height, floored at a
+   drag's height) is the preferred size, but the textarea still yields it to shrink
    within the dock's budget rather than pushing the transcript out of view. */
 .composer textarea {
   flex: 0 1 auto;
   min-height: 0;
   width: 100%;
   resize: none;
+  overflow-y: hidden;
   font: var(--va-font-body);
   color: var(--va-text-strong);
   background: none;

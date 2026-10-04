@@ -393,11 +393,18 @@
           "scope": "window",
           "markdownDescription": "Ordered provider profiles tried after the primary profile is quota-exhausted. Automatic switching is delivered by TASK-31.4."
         },
+        "vsagent.disabledProviderProfiles": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "machine",
+          "markdownDescription": "Provider profile IDs hidden from new selections on this machine. This setting is not synced and cannot be overridden by workspaces. Definitions, credentials, and existing session resume are retained. Remove primary/fallback references before disabling a profile."
+        },
         "vsagent.providerProfiles": {
           "type": "object",
           "default": {},
           "scope": "window",
-          "markdownDescription": "Provider profiles keyed by id. Use [vsagent Settings](command:vsagent.openSettings) for provider setup and secure API keys. Shipped profiles may override `catalog`, `primaryModel`, or `subagentModel`; custom profiles also provide `displayName`, `baseUrl`, `harnesses`, and `credentialEnvVar`. Set `noAuth` to `true` instead of `credentialEnvVar` for an endpoint that needs no credential, such as a local proxy with no key. API keys never belong here and remain in VS Code SecretStorage.",
+          "markdownDescription": "Provider profiles keyed by id. Use [vsagent Settings](command:vsagent.openSettings) for provider setup and secure API keys. Shipped profiles may override `catalog`, `primaryModel`, or `subagentModel`; custom profiles also provide `displayName`, `baseUrl`, and `harnesses`; `credentialEnvVar` is optional and overrides the per-harness default variable. Set `noAuth` to `true` for an endpoint that needs no credential, such as a local proxy with no key. API keys never belong here and remain in VS Code SecretStorage.",
           "additionalProperties": {
             "type": "object",
             "properties": {
@@ -421,12 +428,13 @@
                 "uniqueItems": true
               },
               "credentialEnvVar": {
-                "type": "string"
+                "type": "string",
+                "markdownDescription": "Optional. Environment variable that holds the credential when no key is stored. When blank, the default is `ANTHROPIC_AUTH_TOKEN` (or `anthropicCredentialVar`) for Claude and `OPENAI_API_KEY` for Codex."
               },
               "noAuth": {
                 "type": "boolean",
                 "default": false,
-                "markdownDescription": "This profile's endpoint needs no credential. Allows `credentialEnvVar` to be omitted; a fixed placeholder is sent instead of a real key."
+                "markdownDescription": "This profile's endpoint needs no credential. A fixed placeholder is sent instead of a real key."
               },
               "anthropicCredentialVar": {
                 "enum": [

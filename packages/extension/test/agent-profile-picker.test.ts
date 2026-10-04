@@ -320,3 +320,40 @@ describe("resolvePickedProfile", () => {
     expect(resolved).toEqual({ ok: true });
   });
 });
+
+
+describe("disabled profile selections", () => {
+  it("hides a disabled primary while permitting an explicit CLI choice", async () => {
+    const d = deps({
+      config: config({ disabledProviderProfiles: ["zai"], "claude.primaryProfile": "zai" }),
+      secrets: secretStore(),
+      choose: items => items.find(item => item.provider === "claude" && item.profile === undefined),
+    });
+    const result = await pickAgentAndProfile(d);
+    expect(result).toEqual({ provider: "claude" });
+    expect(d.offered[0]!.some(item => item.profile?.id === "zai")).toBe(false);
+    expect(d.warnings.join(" ")).toContain("disabled on this machine");
+  });
+
+  it("rejects disabled stale/default selections instead of turning them into CLI auth", () => {
+    const prior = resolveProfilePreferences(config({ "claude.primaryProfile": "zai" }), "claude");
+    const current = resolveProfilePreferences(config({ "claude.primaryProfile": "zai", disabledProviderProfiles: ["zai"] }), "claude");
+    const result = resolvePickedProfile({ provider: "claude", profile: prior.primaryProfile! }, current);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("Re-enable");
+    expect(resolvePickedProfile({ provider: "claude" }, current)).toEqual({ ok: true });
+  });
+
+  it("rejects a forged disabled row before prompting for credentials", async () => {
+    const prior = resolveProfilePreferences(config({ "claude.primaryProfile": "zai" }), "claude");
+    let attempts = 0;
+    const d = deps({
+      config: config({ disabledProviderProfiles: ["zai"] }),
+      secrets: secretStore(),
+      choose: () => attempts++ === 0 ? { label: "Forged", provider: "claude", profile: prior.primaryProfile! } : undefined,
+    });
+    d.showInputBox = async () => { throw new Error("must not ask for a key"); };
+    expect(await pickAgentAndProfile(d)).toBeUndefined();
+    expect(d.warnings.join(" ")).toContain("disabled on this machine");
+  });
+});

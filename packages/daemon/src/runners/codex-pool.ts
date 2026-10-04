@@ -1,7 +1,14 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { SOCKET_DIR_PREFIX } from './codex-orphans.js';
 import { CodexAppServerTransport, type CodexAppServerOptions, type CodexNotification, type CodexServerRequest, type JsonRpcId } from './codex-app-server.js';
 
+const SOCKET_FILE_NAME = 'app-server.sock';
+
 type Listener = Pick<CodexAppServerOptions, 'onNotification' | 'onRequest' | 'onStderr' | 'onExit'>;
-interface Entry { transport: CodexAppServerTransport; listeners: Set<Listener>; owners: Map<string, Listener>; failed: boolean; reconnect(): void; }
+interface Entry { transport: CodexAppServerTransport; listeners: Set<Listener>; owners: Map<string, Listener>; failed: boolean; socketDir?: string | undefined; reconnect(): void; }
 
 /** Daemon-owned connections. Credential/config overlays are isolated; leases never kill another session. */
 export class CodexConnectionPool {
@@ -12,7 +19,21 @@ export class CodexConnectionPool {
     return () => this.observers.delete(listener);
   }
   private readonly entries = new Map<string, Entry>();
+  private readonly socketDirs = new Set<string>();
   constructor(private readonly defaults: CodexAppServerOptions = {}, private readonly factory = (options: CodexAppServerOptions) => new CodexAppServerTransport(options)) {}
+
+  /** A fresh private socket path (0700 directory) for one app-server launch. */
+  private allocateSocketDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), SOCKET_DIR_PREFIX));
+    this.socketDirs.add(dir);
+    return dir;
+  }
+
+  private removeSocketDir(dir: string | undefined): void {
+    if (dir === undefined) return;
+    this.socketDirs.delete(dir);
+    rmSync(dir, { recursive: true, force: true });
+  }
 
   lease(options: CodexAppServerOptions = {}): CodexAppServerTransport {
     if (this.closed) throw new Error('Codex connection pool is closed');
@@ -25,11 +46,17 @@ export class CodexConnectionPool {
       const created: Entry = {transport: undefined as unknown as CodexAppServerTransport, listeners, owners, failed: true, reconnect: () => {
         if (this.closed) throw new Error('Codex connection pool is closed');
         if (!created.failed) return;
+        this.removeSocketDir(created.socketDir);
+        created.socketDir = undefined;
         created.transport = createTransport();
         created.failed = false;
       }};
       const createTransport = (): CodexAppServerTransport => {
-        const transport = this.factory({ ...this.defaults, ...options, env,
+        const launch = { ...this.defaults, ...options };
+        const socketDir = launch.spawnProcess === undefined && launch.socketPath === undefined ? this.allocateSocketDir() : undefined;
+        created.socketDir = socketDir;
+        const transport = this.factory({ ...launch, env,
+          ...(socketDir === undefined ? {} : { socketPath: join(socketDir, SOCKET_FILE_NAME) }),
           onNotification: (notification: CodexNotification) => {
             if (created.failed || created.transport !== transport) return;
             for (const observer of this.observers) observer(notification);
@@ -54,6 +81,8 @@ export class CodexConnectionPool {
           onExit: (error) => {
             if (created.failed || created.transport !== transport) return;
             created.failed = true;
+            this.removeSocketDir(socketDir);
+            if (created.socketDir === socketDir) created.socketDir = undefined;
             owners.clear();
             // Read feeds survive replacement. Failed runners must be explicitly resumed.
             for (const listener of [...listeners]) {
@@ -76,6 +105,7 @@ export class CodexConnectionPool {
     for (const entry of this.entries.values()) entry.transport.close();
     this.entries.clear();
     this.observers.clear();
+    for (const dir of [...this.socketDirs]) this.removeSocketDir(dir);
   }
 }
 

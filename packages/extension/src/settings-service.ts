@@ -1,5 +1,7 @@
 import {
   PROVIDER_PRESETS,
+  PERMISSION_MODES,
+  type PermissionMode,
   validateProfile,
   withCatalogOverrides,
   type ModelCatalogEntry,
@@ -7,6 +9,8 @@ import {
 } from '@vsagent/protocol';
 import { createHash } from 'node:crypto';
 import type {
+  SettingsDefaultKey,
+  SettingsScopedValue,
   SettingsEnvironmentRow,
   SettingsHostMessage,
   SettingsProfile,
@@ -16,6 +20,7 @@ import type {
   SettingsViewMessage,
 } from '@vsagent/session-view';
 
+import { resolvePermissionMode, PERMISSION_MODE_KEY } from './preferences.js';
 import { ENVIRONMENT_SECRET_PREFIX, environmentSecretKey, parsePlainEnvironmentMap, setEnvironmentSecret } from './environment-settings.js';
 import { FALLBACK_PROFILE_KEYS, PRIMARY_PROFILE_KEYS, PROFILE_DEFINITIONS_KEY, resolveProfileDefinitions } from './profile-preferences.js';
 import { clearProfileSecret, profileCredentialStatus, setProfileSecret, type ProfileSecretStore } from './profile-secrets.js';
@@ -32,12 +37,19 @@ export interface SettingsStorage {
 }
 
 type RecordValue = Record<string, unknown>;
+const DEFAULT_KEYS: readonly SettingsDefaultKey[] = ['claude.defaultModel', 'codex.defaultModel', 'claude.primaryProfile', 'codex.primaryProfile', 'claude.fallbackProfiles', 'codex.fallbackProfiles', 'defaultPermissionMode'];
+const PROFILE_FIELDS = ['displayName', 'baseUrl', 'harnesses', 'credentialEnvVar', 'noAuth', 'primaryModel', 'subagentModel', 'catalog', 'harnessBaseUrl', 'anthropicCredentialVar', 'modelDiscovery'] as const;
 const ENV = 'env';
 const ENV_SECRETS = 'envSecrets';
 const variableName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function record(value: unknown): RecordValue | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as RecordValue : undefined;
+}
+function mergeFields(lower: RecordValue, higher: RecordValue): RecordValue {
+  const result = { ...lower };
+  for (const [key, value] of Object.entries(higher)) result[key] = record(result[key]) && record(value) ? mergeFields(record(result[key])!, record(value)!) : value;
+  return result;
 }
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
 function stable(value: unknown): string {
@@ -81,6 +93,8 @@ export class SettingsService {
       if ('profileId' in message && message.type !== 'saveProfile' && profileTarget !== undefined && (!safeProfileId(profileTarget) || !this.knownProfile(message.scope, profileTarget))) throw new SettingsFailure('Unknown profile id.');
       if ('baseline' in message && !(await this.matches(message.scope, message.baseline, message))) return this.conflict(message.requestId, message.scope);
       switch (message.type) {
+        case 'saveDefault': await this.saveDefault(message.scope, message.key, message.value); break;
+        case 'resetDefault': await this.resetDefault(message.scope, message.key); break;
         case 'saveProfile': await this.saveProfile(message); break;
         case 'resetProfile': await this.resetProfile(message.scope, message.profileId); break;
         case 'deleteProfile': await this.deleteProfile(message.scope, message.profileId); break;
@@ -133,6 +147,7 @@ export class SettingsService {
       targets.set(`env:general:${name}`, stable({ localPlain: localPlain[name], localSecret: localSecrets[name], effectivePlain: effectivePlain[name], effectiveSecret: reference, secret: reference === undefined ? undefined : await this.digestSecret(environmentSecretKey(reference)) }));
     }
     for (const provider of ['claude', 'codex'] as const) targets.set(`primary:${provider}`, stable({ local: this.storage.local(PRIMARY_PROFILE_KEYS[provider], scope), effective: this.storage.effective(PRIMARY_PROFILE_KEYS[provider], scope) }));
+    for (const key of DEFAULT_KEYS) targets.set(`default:${key}`, stable({ local: this.storage.local(key, scope), effective: this.storage.effective(key, scope), ...(key === PERMISSION_MODE_KEY ? { user: this.storage.effective(key, { kind: 'user' }) } : {}) }));
     const token = crypto.randomUUID();
     this.baselines.set(token, { scope: this.scopeKey(scope), targets });
     if (this.baselines.size > 200) this.baselines.delete(this.baselines.keys().next().value!);
@@ -141,6 +156,7 @@ export class SettingsService {
   private target(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' }>): string {
     if (message.type === 'saveProfile' || message.type === 'resetProfile' || message.type === 'deleteProfile' || message.type === 'setProviderKey' || message.type === 'removeProviderKey') return `profile:${message.profileId}`;
     if (message.type === 'saveEnvironment' || message.type === 'removeEnvironment') return `env:${message.profileId ?? 'general'}:${message.name}`;
+    if (message.type === 'saveDefault' || message.type === 'resetDefault') return `default:${message.key}`;
     return `primary:${message.provider}`;
   }
   private async matches(scope: SettingsScope, baseline: string, message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' }>): Promise<boolean> {
@@ -171,7 +187,57 @@ export class SettingsService {
     const claude = this.stringValue(this.storage.effective(PRIMARY_PROFILE_KEYS.claude, scope));
     const codex = this.stringValue(this.storage.effective(PRIMARY_PROFILE_KEYS.codex, scope));
     const remoteName = this.storage.remoteName?.();
-    return { scope, availableScopes: this.storage.availableScopes(scope), profiles, environment: await this.environmentRows(scope), primaryProfiles: { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) }, ...(remoteName !== undefined ? { remoteName } : {}) };
+    return { scope, defaults: this.defaultsSnapshot(scope), availableScopes: this.storage.availableScopes(scope), profiles, environment: await this.environmentRows(scope), primaryProfiles: { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) }, ...(remoteName !== undefined ? { remoteName } : {}) };
+  }
+  private scopedValue<T>(key: SettingsDefaultKey, scope: SettingsScope, fallback: T): SettingsScopedValue<T> {
+    const valid = (value: unknown): boolean => key === PERMISSION_MODE_KEY ? (PERMISSION_MODES as readonly unknown[]).includes(value) : key.endsWith('.fallbackProfiles') ? Array.isArray(value) && value.every(id => typeof id === 'string') : typeof value === 'string';
+    const rawLocal = this.storage.local(key, scope);
+    const rawEffective = this.storage.effective(key, scope);
+    const local = valid(rawLocal) ? rawLocal as T : undefined;
+    const inherited = this.storage.inheritedScope?.(scope);
+    const rawInherited = inherited ? this.storage.effective(key, inherited) : undefined;
+    const inheritedValue = valid(rawInherited) ? rawInherited as T : fallback;
+    const error = [rawLocal, rawEffective, rawInherited].some(value => value !== undefined && !valid(value)) ? 'Invalid configured value. Save a valid value or reset this override.' : undefined;
+    let sourceScope: SettingsScope | undefined = local !== undefined ? scope : inherited;
+    while (sourceScope && this.storage.local(key, sourceScope) === undefined) sourceScope = this.storage.inheritedScope?.(sourceScope);
+    return { value: valid(rawEffective) ? rawEffective as T : inheritedValue, ...(error ? { error } : {}), ...(local !== undefined ? { localValue: local } : {}), inheritedValue, ...(sourceScope ? { sourceScope } : {}), supported: scope.kind !== 'folder' || key.endsWith('.defaultModel') || key === PERMISSION_MODE_KEY };
+  }
+  private defaultsSnapshot(scope: SettingsScope): NonNullable<SettingsSnapshot['defaults']> {
+    const agent = (provider: 'claude' | 'codex') => ({
+      defaultModel: this.scopedValue(`${provider}.defaultModel`, scope, ''),
+      primaryProfile: this.scopedValue(`${provider}.primaryProfile`, scope, ''),
+      fallbackProfiles: this.scopedValue<string[]>(`${provider}.fallbackProfiles`, scope, []),
+    });
+    const permission = resolvePermissionMode({ get: () => undefined, inspect: <T>() => ({
+      globalValue: this.storage.effective(PERMISSION_MODE_KEY, { kind: 'user' }) as T,
+      ...(scope.kind !== 'user' ? { workspaceValue: this.storage.local(PERMISSION_MODE_KEY, { kind: 'workspace' }) as T } : {}),
+      ...(scope.kind === 'folder' ? { workspaceFolderValue: this.storage.local(PERMISSION_MODE_KEY, scope) as T } : {}),
+    }) });
+    return { claude: agent('claude'), codex: agent('codex'), permissionMode: { ...this.scopedValue<PermissionMode>(PERMISSION_MODE_KEY, scope, 'default'), effectiveValue: permission.mode, ...(permission.clamp ? { clamp: permission.clamp } : {}) } };
+  }
+  private checkDefaultScope(scope: SettingsScope, key: SettingsDefaultKey): void {
+    if (!DEFAULT_KEYS.includes(key) || (scope.kind === 'folder' && key !== PERMISSION_MODE_KEY && !key.endsWith('.defaultModel'))) throw new SettingsFailure('That default is not available in this settings scope.');
+  }
+  private async resetDefault(scope: SettingsScope, key: SettingsDefaultKey): Promise<void> {
+    this.checkDefaultScope(scope, key);
+    await this.storage.update(key, undefined, scope);
+  }
+  private async saveDefault(scope: SettingsScope, key: SettingsDefaultKey, value: unknown): Promise<void> {
+    this.checkDefaultScope(scope, key);
+    if (key === PERMISSION_MODE_KEY) {
+      if (!(PERMISSION_MODES as readonly unknown[]).includes(value)) throw new SettingsFailure('Choose a valid permission mode.');
+    } else if (key.endsWith('.fallbackProfiles')) {
+      const provider = key.startsWith('claude.') ? 'claude' : 'codex';
+      if (!Array.isArray(value) || !value.every(id => typeof id === 'string' && this.compatibleProfile(scope, provider, id)) || new Set(value).size !== value.length) throw new SettingsFailure('Fallbacks must be distinct compatible profile IDs in the desired order.');
+    } else {
+      if (typeof value !== 'string' || value.includes('\0')) throw new SettingsFailure('Provide a valid text value.');
+      value = value.trim();
+      if (key.endsWith('.primaryProfile') && value !== '' && !this.compatibleProfile(scope, key.startsWith('claude.') ? 'claude' : 'codex', value as string)) throw new SettingsFailure('Choose a compatible profile or CLI authentication.');
+    }
+    if (stable(this.storage.local(key, scope)) !== stable(value)) await this.storage.update(key, value, scope);
+  }
+  private compatibleProfile(scope: SettingsScope, provider: 'claude' | 'codex', id: string): boolean {
+    return resolveProfileDefinitions(this.config(scope)).profiles.some(profile => profile.id === id && profile.harnesses.includes(provider));
   }
   private stringValue(value: unknown): string | undefined { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }
   private async profileSnapshot(profile: ProviderProfile, source: 'local' | 'inherited', sourceScope: SettingsScope | undefined, scope: SettingsScope): Promise<SettingsProfile> {
@@ -179,10 +245,10 @@ export class SettingsService {
     const local = record((record(this.storage.local(PROFILE_DEFINITIONS_KEY, scope)) ?? {})[profile.id]);
     const localFields = local === undefined ? undefined : this.visibleFields(local);
     const fields = this.visibleFields(raw ?? {});
-    return { id: profile.id, preset: PROVIDER_PRESETS.some(preset => preset.id === profile.id), source, ...(sourceScope ? { sourceScope } : {}), fields: { displayName: fields.displayName ?? profile.displayName, baseUrl: fields.baseUrl ?? profile.baseUrl, harnesses: fields.harnesses ?? [...profile.harnesses], credentialEnvVar: fields.credentialEnvVar ?? profile.credentialEnvVar, noAuth: fields.noAuth ?? profile.noAuth ?? false, primaryModel: fields.primaryModel ?? profile.primaryModel, subagentModel: fields.subagentModel ?? profile.subagentModel, catalog: fields.catalog ?? [...profile.catalog] }, ...(localFields ? { localFields } : {}), credential: await profileCredentialStatus(this.secrets, profile, this.ambient), environment: await this.environmentRows(scope, profile.id) };
+    return { id: profile.id, preset: PROVIDER_PRESETS.some(preset => preset.id === profile.id), source, ...(sourceScope ? { sourceScope } : {}), fields: { ...this.visibleFields(profile as unknown as RecordValue), displayName: fields.displayName ?? profile.displayName, baseUrl: fields.baseUrl ?? profile.baseUrl, harnesses: fields.harnesses ?? [...profile.harnesses], credentialEnvVar: fields.credentialEnvVar ?? profile.credentialEnvVar ?? '', noAuth: fields.noAuth ?? profile.noAuth ?? false, primaryModel: fields.primaryModel ?? profile.primaryModel, subagentModel: fields.subagentModel ?? profile.subagentModel, catalog: fields.catalog ?? [...profile.catalog] }, ...(localFields ? { localFields } : {}), credential: await profileCredentialStatus(this.secrets, profile, this.ambient), environment: await this.environmentRows(scope, profile.id) };
   }
   private visibleFields(fields: RecordValue): SettingsProfileFields {
-    return { ...(typeof fields.displayName === 'string' ? { displayName: fields.displayName } : {}), ...(typeof fields.baseUrl === 'string' ? { baseUrl: fields.baseUrl } : {}), ...(Array.isArray(fields.harnesses) ? { harnesses: fields.harnesses.filter(item => item === 'claude' || item === 'codex') as ('claude' | 'codex')[] } : {}), ...(typeof fields.credentialEnvVar === 'string' ? { credentialEnvVar: fields.credentialEnvVar } : {}), ...(typeof fields.noAuth === 'boolean' ? { noAuth: fields.noAuth } : {}), ...(typeof fields.primaryModel === 'string' ? { primaryModel: fields.primaryModel } : {}), ...(typeof fields.subagentModel === 'string' ? { subagentModel: fields.subagentModel } : {}), ...(Array.isArray(fields.catalog) ? { catalog: fields.catalog.filter(item => record(item) && typeof item.id === 'string' && typeof item.canonical === 'string') as ModelCatalogEntry[] } : {}) };
+    return { ...this.advancedFields(fields), ...(typeof fields.displayName === 'string' ? { displayName: fields.displayName } : {}), ...(typeof fields.baseUrl === 'string' ? { baseUrl: fields.baseUrl } : {}), ...(Array.isArray(fields.harnesses) ? { harnesses: fields.harnesses.filter(item => item === 'claude' || item === 'codex') as ('claude' | 'codex')[] } : {}), ...(typeof fields.credentialEnvVar === 'string' ? { credentialEnvVar: fields.credentialEnvVar } : {}), ...(typeof fields.noAuth === 'boolean' ? { noAuth: fields.noAuth } : {}), ...(typeof fields.primaryModel === 'string' ? { primaryModel: fields.primaryModel } : {}), ...(typeof fields.subagentModel === 'string' ? { subagentModel: fields.subagentModel } : {}), ...(Array.isArray(fields.catalog) ? { catalog: fields.catalog.filter(item => record(item) && typeof item.id === 'string' && typeof item.canonical === 'string') as ModelCatalogEntry[] } : {}) };
   }
   private async invalidProfileSnapshot(id: string, value: unknown, scope: SettingsScope): Promise<SettingsProfile> {
     const fields = record(value) ?? {};
@@ -210,13 +276,22 @@ export class SettingsService {
     const definitions = clone(record(this.storage.local(PROFILE_DEFINITIONS_KEY, message.scope)) ?? {});
     if (message.create && record((record(this.storage.effective(PROFILE_DEFINITIONS_KEY, message.scope)) ?? {})[message.profileId]) !== undefined) throw new SettingsFailure('That profile id already exists.');
     const existing = record(definitions[message.profileId]) ?? {};
-    const inheritedRaw = record((record(this.storage.effective(PROFILE_DEFINITIONS_KEY, message.scope)) ?? {})[message.profileId]) ?? {};
+    let inheritedRaw = record((record(this.storage.effective(PROFILE_DEFINITIONS_KEY, message.scope)) ?? {})[message.profileId]) ?? {};
+    if (message.resetFields !== undefined) {
+      if (!Array.isArray(message.resetFields) || message.resetFields.some(key => !PROFILE_FIELDS.includes(key))) throw new SettingsFailure('Unsupported profile reset field.');
+      for (const key of message.resetFields) delete existing[key];
+      const inheritedScope = this.storage.inheritedScope?.(message.scope);
+      const inheritedDefinitions = inheritedScope ? record(this.storage.effective(PROFILE_DEFINITIONS_KEY, inheritedScope)) : undefined;
+      inheritedRaw = mergeFields(record(inheritedDefinitions?.[message.profileId]) ?? {}, existing);
+    }
     // A workspace override is stored sparsely. Comparing against its resolved
-    // source avoids copying inherited fields (including advanced fields this
-    // form deliberately does not own) into a new local definition.
+    // source avoids copying inherited fields (including unknown fields) into a new local definition.
     const submitted = this.validFields(message.fields);
-    const changed = message.create ? submitted : Object.fromEntries(Object.entries(submitted).filter(([key, value]) => stable(value) !== stable(inheritedRaw[key])));
-    const candidate = { ...inheritedRaw, ...existing, ...changed };
+    for (const key of message.resetFields ?? []) delete submitted[key];
+    const resolvedSource = resolveProfileDefinitions({ get: <T>() => ({ [message.profileId]: inheritedRaw }) as T, inspect: () => undefined }).profiles.find(profile => profile.id === message.profileId);
+    const sourceFields: RecordValue = { noAuth: false, credentialEnvVar: '', ...(resolvedSource ? this.visibleFields(resolvedSource as unknown as RecordValue) : {}), ...inheritedRaw };
+    const changed = message.create ? submitted : Object.fromEntries(Object.entries(submitted).filter(([key, value]) => stable(value) !== stable(sourceFields[key])));
+    const candidate = mergeFields(inheritedRaw, { ...existing, ...changed });
     this.validateRawProfile(message.profileId, candidate);
     definitions[message.profileId] = { ...existing, ...changed };
     await this.storage.update(PROFILE_DEFINITIONS_KEY, definitions, message.scope);
@@ -224,13 +299,35 @@ export class SettingsService {
   private validFields(value: unknown): SettingsProfileFields {
     const fields = record(value);
     if (fields === undefined) throw new SettingsFailure('Profile fields are invalid.');
-    const allowed = new Set(['displayName', 'baseUrl', 'harnesses', 'credentialEnvVar', 'noAuth', 'primaryModel', 'subagentModel', 'catalog']);
+    const allowed = new Set<string>(PROFILE_FIELDS);
     if (Object.keys(fields).some(key => !allowed.has(key))) throw new SettingsFailure('Profile fields contain an unsupported value.');
     for (const key of ['displayName', 'baseUrl', 'credentialEnvVar', 'primaryModel', 'subagentModel']) if (fields[key] !== undefined && typeof fields[key] !== 'string') throw new SettingsFailure(`Profile ${key} must be a string.`);
     if (fields.noAuth !== undefined && typeof fields.noAuth !== 'boolean') throw new SettingsFailure('Profile noAuth must be a boolean.');
     if (fields.harnesses !== undefined && (!Array.isArray(fields.harnesses) || !fields.harnesses.every(item => item === 'claude' || item === 'codex'))) throw new SettingsFailure('Profile harnesses are invalid.');
     if (fields.catalog !== undefined && (!Array.isArray(fields.catalog) || !fields.catalog.every(item => record(item) && typeof item.id === 'string' && typeof item.canonical === 'string' && (item.displayName === undefined || typeof item.displayName === 'string')))) throw new SettingsFailure('Profile catalog is invalid.');
+    if (Array.isArray(fields.catalog) && (new Set(fields.catalog.map(item => item.id)).size !== fields.catalog.length || new Set(fields.catalog.map(item => item.canonical)).size !== fields.catalog.length)) throw new SettingsFailure('Catalog IDs and canonical mappings must each be unique.');
+    this.advancedFields(fields, true);
+    if (Array.isArray(fields.catalog) && fields.catalog.some(item => !item.id.trim() || !item.canonical.trim())) throw new SettingsFailure('Catalog IDs and canonical mappings cannot be empty.');
     return this.visibleFields(fields);
+  }
+  private advancedFields(raw: RecordValue, validate = false): SettingsProfileFields {
+    const result: SettingsProfileFields = {};
+    if (raw.harnessBaseUrl !== undefined) {
+      const urls = record(raw.harnessBaseUrl);
+      if (!urls || Object.entries(urls).some(([key, value]) => !['claude', 'codex'].includes(key) || typeof value !== 'string')) {
+        if (validate) throw new SettingsFailure('Per-agent endpoints must be strings keyed by claude or codex.');
+      } else result.harnessBaseUrl = urls as NonNullable<SettingsProfileFields['harnessBaseUrl']>;
+    }
+    if (raw.anthropicCredentialVar !== undefined) {
+      if (raw.anthropicCredentialVar === 'ANTHROPIC_API_KEY' || raw.anthropicCredentialVar === 'ANTHROPIC_AUTH_TOKEN') result.anthropicCredentialVar = raw.anthropicCredentialVar;
+      else if (validate) throw new SettingsFailure('Choose a supported Anthropic credential variable.');
+    }
+    if (raw.modelDiscovery !== undefined) {
+      const discovery = record(raw.modelDiscovery);
+      if (discovery?.kind === 'openai-compatible' && (discovery.url === undefined || typeof discovery.url === 'string')) result.modelDiscovery = discovery as unknown as NonNullable<SettingsProfileFields['modelDiscovery']>;
+      else if (validate) throw new SettingsFailure('Model discovery configuration is invalid.');
+    }
+    return result;
   }
   private validateRawProfile(id: string, raw: RecordValue): void {
     const preset = PROVIDER_PRESETS.find(item => item.id === id);
@@ -238,12 +335,13 @@ export class SettingsService {
       ...withCatalogOverrides(preset, Array.isArray(raw.catalog) ? raw.catalog as ProviderProfile['catalog'] : []),
       ...(typeof raw.displayName === 'string' ? { displayName: raw.displayName.trim() } : {}), ...(typeof raw.baseUrl === 'string' ? { baseUrl: raw.baseUrl.trim() } : {}), ...(Array.isArray(raw.harnesses) ? { harnesses: raw.harnesses as ProviderProfile['harnesses'] } : {}), ...(typeof raw.credentialEnvVar === 'string' ? { credentialEnvVar: raw.credentialEnvVar.trim() } : {}), ...(typeof raw.noAuth === 'boolean' ? { noAuth: raw.noAuth } : {}), ...(typeof raw.primaryModel === 'string' ? { primaryModel: raw.primaryModel.trim() } : {}), ...(typeof raw.subagentModel === 'string' ? { subagentModel: raw.subagentModel.trim() } : {})
     } : this.customCandidate(id, raw);
+    if (candidate) Object.assign(candidate, this.advancedFields(raw, true));
     const problems = candidate ? validateProfile(candidate) : ['Profile fields are incomplete or have an invalid shape.'];
     if (problems.length) throw new SettingsFailure(problems.join(' '));
   }
   private customCandidate(id: string, raw: RecordValue): ProviderProfile | undefined {
-    if (typeof raw.displayName !== 'string' || typeof raw.baseUrl !== 'string' || !Array.isArray(raw.harnesses) || typeof raw.credentialEnvVar !== 'string' || !Array.isArray(raw.catalog) || typeof raw.primaryModel !== 'string' || typeof raw.subagentModel !== 'string') return undefined;
-    return { id, displayName: raw.displayName.trim(), baseUrl: raw.baseUrl.trim(), harnesses: raw.harnesses as ProviderProfile['harnesses'], credentialEnvVar: raw.credentialEnvVar.trim(), ...(typeof raw.noAuth === 'boolean' ? { noAuth: raw.noAuth } : {}), catalog: raw.catalog as ProviderProfile['catalog'], primaryModel: raw.primaryModel.trim(), subagentModel: raw.subagentModel.trim(), ...(record(raw.env) ? { env: raw.env as Record<string, string> } : {}) };
+    if (typeof raw.displayName !== 'string' || typeof raw.baseUrl !== 'string' || !Array.isArray(raw.harnesses) || (raw.credentialEnvVar !== undefined && typeof raw.credentialEnvVar !== 'string') || !Array.isArray(raw.catalog) || typeof raw.primaryModel !== 'string' || typeof raw.subagentModel !== 'string') return undefined;
+    return { id, displayName: raw.displayName.trim(), baseUrl: raw.baseUrl.trim(), harnesses: raw.harnesses as ProviderProfile['harnesses'], ...(typeof raw.credentialEnvVar === 'string' && raw.credentialEnvVar.trim() !== '' ? { credentialEnvVar: raw.credentialEnvVar.trim() } : {}), ...(typeof raw.noAuth === 'boolean' ? { noAuth: raw.noAuth } : {}), catalog: raw.catalog as ProviderProfile['catalog'], primaryModel: raw.primaryModel.trim(), subagentModel: raw.subagentModel.trim(), ...(record(raw.env) ? { env: raw.env as Record<string, string> } : {}) };
   }
   private async resetProfile(scope: SettingsScope, id: string): Promise<void> { const all = clone(record(this.storage.local(PROFILE_DEFINITIONS_KEY, scope)) ?? {}); if (!PROVIDER_PRESETS.some(profile => profile.id === id)) throw new SettingsFailure('Only built-in profiles can be reset.'); delete all[id]; await this.storage.update(PROFILE_DEFINITIONS_KEY, all, scope); }
   private async deleteProfile(scope: SettingsScope, id: string): Promise<void> {
@@ -259,7 +357,7 @@ export class SettingsService {
   private async setKey(scope: SettingsScope, id: string, value: string): Promise<void> { if (!safeProfileId(id) || !this.knownProfile(scope, id)) throw new SettingsFailure('Unknown profile id.'); if (value.trim() === '') throw new SettingsFailure('API key cannot be empty.'); await setProfileSecret(this.secrets, { id }, value); }
   private async removeKey(scope: SettingsScope, id: string): Promise<void> { if (!safeProfileId(id) || !this.knownProfile(scope, id)) throw new SettingsFailure('Unknown profile id.'); await clearProfileSecret(this.secrets, { id }); }
   private knownProfile(scope: SettingsScope, id: string): boolean { return resolveProfileDefinitions(this.config(scope)).profiles.some(profile => profile.id === id); }
-  private async setPrimary(scope: SettingsScope, provider: 'claude' | 'codex', profileId: string | undefined): Promise<void> { if (provider !== 'claude' && provider !== 'codex') throw new SettingsFailure('Unknown provider.'); if (profileId !== undefined && !resolveProfileDefinitions(this.config(scope)).profiles.some(profile => profile.id === profileId && profile.harnesses.includes(provider))) throw new SettingsFailure(`Profile '${profileId}' is unavailable for ${provider}.`); await this.storage.update(PRIMARY_PROFILE_KEYS[provider], profileId ?? '', scope); }
+  private async setPrimary(scope: SettingsScope, provider: 'claude' | 'codex', profileId: string | undefined): Promise<void> { if (scope.kind === 'folder') throw new SettingsFailure('Primary profiles are not available in folder scope.'); if (provider !== 'claude' && provider !== 'codex') throw new SettingsFailure('Unknown provider.'); if (profileId !== undefined && !resolveProfileDefinitions(this.config(scope)).profiles.some(profile => profile.id === profileId && profile.harnesses.includes(provider))) throw new SettingsFailure(`Profile '${profileId}' is unavailable for ${provider}.`); await this.storage.update(PRIMARY_PROFILE_KEYS[provider], profileId ?? '', scope); }
   private async saveEnvironment(message: Extract<SettingsViewMessage, { type: 'saveEnvironment' }>): Promise<void> {
     if ((message.kind !== 'plain' && message.kind !== 'secret') || typeof message.value !== 'string' || !variableName.test(message.name) || message.value.includes('\0') || (message.kind === 'secret' && message.value === '')) throw new SettingsFailure('Provide a valid variable name and value. Secret values cannot be empty or contain NUL characters.');
     const env = this.localEnvironment(message.scope, message.profileId);

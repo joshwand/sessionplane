@@ -2,14 +2,16 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SettingsSnapshot } from '@vsagent/session-view';
 import { Settings } from '../src/settings/Settings.js';
+import { DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR, DEFAULT_CODEX_CREDENTIAL_ENV_VAR } from '@vsagent/protocol';
 
 const posted: unknown[] = [];
 (globalThis as typeof globalThis & { acquireVsCodeApi: () => { postMessage(message: unknown): void } }).acquireVsCodeApi = () => ({ postMessage: (message) => posted.push(message) });
 
 const snapshot: SettingsSnapshot = { scope: { kind: 'user' }, availableScopes: [{ kind: 'user' }, { kind: 'workspace' }, { kind: 'folder', uri: 'file:///demo' }], primaryProfiles: {}, environment: [], profiles: [{ id: 'custom-x', preset: false, source: 'local', credential: { source: 'missing', description: 'Key not configured' }, environment: [], fields: { displayName: 'Custom', baseUrl: 'https://api.example.test', harnesses: ['claude'], credentialEnvVar: 'EXAMPLE_KEY', primaryModel: 'm1', subagentModel: 'm1', catalog: [{ id: 'm1', canonical: 'm1' }] } }] };
 
+async function openProviders() { await waitFor(() => expect((screen.getByRole('button', { name: 'Providers' }) as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(screen.getByRole('button', { name: 'Providers' })); }
 function reply(data: unknown): void { window.dispatchEvent(new MessageEvent('message', { data })); }
-async function mount() { posted.length = 0; render(<Settings />); await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true)); reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot, baseline: 'b1' }); await screen.findByLabelText('API key'); }
+async function mount() { posted.length = 0; render(<Settings />); await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true)); reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot, baseline: 'b1' }); await openProviders(); await screen.findByLabelText('API key'); }
 
 afterEach(() => { cleanup(); posted.length = 0; });
 
@@ -28,9 +30,10 @@ describe('custom Settings noAuth toggle', () => {
     render(<Settings />);
     await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
     reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: noAuthSnapshot, baseline: 'b1' });
+    await openProviders();
     await screen.findByRole('heading', { name: 'Local Proxy' });
     expect((screen.getByLabelText('No authentication required (local proxy with no key)') as HTMLInputElement).checked).toBe(true);
-    expect(screen.queryByLabelText('Credential environment variable')).toBeNull();
+    expect(screen.queryByLabelText('Credential environment variable (optional)')).toBeNull();
     expect(screen.queryByLabelText('API key')).toBeNull();
   });
 
@@ -38,10 +41,10 @@ describe('custom Settings noAuth toggle', () => {
     await mount();
     expect((screen.getByLabelText('No authentication required (local proxy with no key)') as HTMLInputElement).checked).toBe(false);
     fireEvent.click(screen.getByLabelText('No authentication required (local proxy with no key)'));
-    expect(screen.queryByLabelText('Credential environment variable')).toBeNull();
+    expect(screen.queryByLabelText('Credential environment variable (optional)')).toBeNull();
     expect(screen.queryByLabelText('API key')).toBeNull();
     fireEvent.click(screen.getByLabelText('No authentication required (local proxy with no key)'));
-    expect(screen.getByLabelText('Credential environment variable')).toBeTruthy();
+    expect(screen.getByLabelText('Credential environment variable (optional)')).toBeTruthy();
     expect(screen.getByLabelText('API key')).toBeTruthy();
   });
 
@@ -50,7 +53,7 @@ describe('custom Settings noAuth toggle', () => {
     render(<Settings />);
     await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
     reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot, baseline: 'b1' });
-    await screen.findByLabelText('API key');
+    await openProviders(); await screen.findByLabelText('API key');
     fireEvent.click(screen.getByLabelText('No authentication required (local proxy with no key)'));
     fireEvent.click(screen.getByText('Save profile'));
     const save = posted.find((message: any) => message.type === 'saveProfile') as any;
@@ -77,7 +80,7 @@ describe('custom Settings', () => {
     fireEvent.click(document.querySelector('.add-provider-choices button')!);
     fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'New provider' } });
     fireEvent.change(screen.getByLabelText('Endpoint'), { target: { value: 'https://new.example.test' } });
-    fireEvent.change(screen.getByLabelText('Credential environment variable'), { target: { value: 'NEW_KEY' } });
+    fireEvent.change(screen.getByLabelText('Credential environment variable (optional)'), { target: { value: 'NEW_KEY' } });
     fireEvent.change(screen.getByLabelText('Manual model ID'), { target: { value: 'new-model' } });
     fireEvent.click(screen.getByText('Add model'));
     fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'first-secret' } });
@@ -161,7 +164,7 @@ describe('custom Settings scope label in a remote window', () => {
     render(<Settings />);
     await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
     reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: { ...snapshot, remoteName: 'wsl' }, baseline: 'b1' });
-    await screen.findByLabelText('API key');
+    await openProviders(); await screen.findByLabelText('API key');
 
     expect(screen.getByLabelText('Scope').querySelector('option[value="user"]')?.textContent).toBe('User / Remote (WSL)');
     expect(screen.getByText(/Remote settings file/)).toBeTruthy();
@@ -172,7 +175,7 @@ describe('custom Settings scope label in a remote window', () => {
     render(<Settings />);
     await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
     reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: { ...snapshot, remoteName: 'some-other-remote' }, baseline: 'b1' });
-    await screen.findByLabelText('API key');
+    await openProviders(); await screen.findByLabelText('API key');
 
     expect(screen.getByLabelText('Scope').querySelector('option[value="user"]')?.textContent).toBe('User / Remote (some-other-remote)');
   });
@@ -182,12 +185,55 @@ describe('custom Settings scope label in a remote window', () => {
     render(<Settings />);
     await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
     reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: { ...snapshot, remoteName: 'wsl' }, baseline: 'b1' });
-    await screen.findByLabelText('API key');
+    await openProviders(); await screen.findByLabelText('API key');
     fireEvent.change(screen.getByLabelText('Scope'), { target: { value: 'workspace' } });
     const workspaceSnapshot = { ...snapshot, scope: { kind: 'workspace' as const }, remoteName: 'wsl' };
     const load = posted.findLast((message: any) => message.type === 'loadSettings') as any;
     reply({ type: 'settingsSnapshot', requestId: load.requestId, snapshot: workspaceSnapshot, baseline: 'workspace' });
     await waitFor(() => expect((screen.getByLabelText('Scope') as HTMLSelectElement).value).toBe('workspace'));
     expect(screen.queryByText(/Remote settings file/)).toBeNull();
+  });
+});
+
+describe('custom Settings optional credential variable', () => {
+  const blankVarSnapshot = (harnesses: string[], noAuth: boolean): SettingsSnapshot => ({
+    ...snapshot,
+    profiles: [{
+      id: 'custom-blank', preset: false, source: 'local',
+      credential: { source: noAuth ? 'none' : 'missing', description: noAuth ? 'No authentication required' : 'Key not configured' }, environment: [],
+      fields: { displayName: 'Blank', baseUrl: 'https://api.example.test', harnesses, credentialEnvVar: '', noAuth, primaryModel: 'm1', subagentModel: 'm1', catalog: [{ id: 'm1', canonical: 'm1' }] },
+    }] as SettingsSnapshot['profiles'],
+  });
+  async function mountWith(next: SettingsSnapshot) {
+    posted.length = 0;
+    render(<Settings />);
+    await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
+    reply({ type: 'settingsSnapshot', requestId: 'settings-initial', snapshot: next, baseline: 'b1' });
+    await openProviders();
+    await screen.findByRole('heading', { name: 'Blank' });
+  }
+  const fieldLabel = 'Credential environment variable (optional)';
+
+  it.each([
+    [['claude'], DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR],
+    [['codex'], DEFAULT_CODEX_CREDENTIAL_ENV_VAR],
+    [['claude', 'codex'], `${DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR} / ${DEFAULT_CODEX_CREDENTIAL_ENV_VAR}`],
+  ])('shows the default variable as the placeholder for harnesses %j', async (harnesses, expected) => {
+    await mountWith(blankVarSnapshot(harnesses, false));
+    expect((screen.getByLabelText(fieldLabel) as HTMLInputElement).placeholder).toBe(expected);
+  });
+
+  it('saves the profile then stores the key after unchecking noAuth with a blank variable', async () => {
+    await mountWith(blankVarSnapshot(['claude'], true));
+    fireEvent.click(screen.getByLabelText('No authentication required (local proxy with no key)'));
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'typed-secret' } });
+    fireEvent.click(screen.getByText('Save profile'));
+    const save = posted.find((message: any) => message.type === 'saveProfile') as any;
+    expect(save).toBeDefined();
+    expect(save.fields).toEqual({ noAuth: false });
+    reply({ type: 'settingsResult', requestId: save.requestId, ok: true, snapshot: blankVarSnapshot(['claude'], false), baseline: 'b2' });
+    await waitFor(() => expect(posted.some((message: any) => message.type === 'setProviderKey' && message.value === 'typed-secret')).toBe(true));
+    const types = posted.map((message: any) => message.type);
+    expect(types.indexOf('saveProfile')).toBeLessThan(types.indexOf('setProviderKey'));
   });
 });

@@ -29,6 +29,7 @@ import { chainStatus, openTodoIds, summarizeItems, type ToolItem } from './folds
 import { PlanCard } from './PlanCard.js';
 import { firstLine, isFileEdit, toolArgument, toolFiles, toolLabel, truncateMiddle, SUMMARY_ARG_MAX } from './toolText.js';
 import { EditCards } from './EditCards.js';
+import { RunningGlyph } from './RunningGlyph.js';
 import {
   DiffCard,
   TestResultCard,
@@ -270,8 +271,32 @@ function ChatAttachments({
   );
 }
 
-function statusGlyph(status: 'pending' | 'ok' | 'error'): string {
-  return status === 'pending' ? '◌' : status === 'ok' ? '●' : '✕';
+type RowStatus = 'pending' | 'ok' | 'error';
+
+const STATUS_LABEL: Record<RowStatus, string> = {
+  pending: 'Running',
+  ok: 'Succeeded',
+  error: 'Failed',
+};
+
+/**
+ * The status mark on a tool-call or subagent row: a turning mark while the
+ * call is pending, a muted check once it succeeded, a red cross if it failed.
+ * The shape differs per state and the label says it in words, so the state does
+ * not depend on colour.
+ */
+function StatusMark({ status }: { status: RowStatus }): JSX.Element {
+  return (
+    <span className={`glyph status-${status}`} role="img" aria-label={STATUS_LABEL[status]}>
+      {status === 'pending' ? (
+        <RunningGlyph className="status-spinner" />
+      ) : status === 'ok' ? (
+        '✓'
+      ) : (
+        '✕'
+      )}
+    </span>
+  );
 }
 
 /**
@@ -323,7 +348,7 @@ function ToolView({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }): JSX.
   return (
     <details className={`item tool tool-${item.status}`}>
       <summary>
-        <span className={`glyph status-${item.status}`}>{statusGlyph(item.status)}</span>
+        <StatusMark status={item.status} />
         <span className="tool-name">{toolLabel(item)}</span>
         {/* The row shows a bounded middle-elided argument, so a pathological
             50 KB command cannot become a 50 KB row. Past that bound the full
@@ -713,14 +738,13 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
   return (
     <details className={`item subagent subagent-${item.status}`}>
       <summary>
-        <span className={`glyph status-${item.status}`}>{statusGlyph(item.status)}</span>
+        <StatusMark status={item.status} />
         <span className="subagent-badge">{SUB_BADGE}</span>
         {/* The lane's own collapsed row sits outside the panel's scroller and
             still ellipsizes, so its full description lives on the title. */}
         <span className="tool-name" title={lead}>
           {truncateMiddle(lead, SUMMARY_ARG_MAX)}
         </span>
-        {running && <span className="subagent-dot va-pulse" aria-hidden="true" />}
         {metrics.length > 0 && <span className="chain-metrics">{metrics}</span>}
         {/* What the subagent cost, on the collapsed row rather than only in
             the panel below it (B46). Delegated work is where a session's
@@ -845,7 +869,7 @@ export function ToolChainView({ items }: { items: ToolItem[] }): JSX.Element {
       onToggle={(event) => setReaderOpen(event.currentTarget.open)}
     >
       <summary>
-        <span className={`glyph status-${status}`}>{statusGlyph(status)}</span>
+        <StatusMark status={status} />
         <span className="tool-name" title={lead}>
           {truncateMiddle(lead, SUMMARY_ARG_MAX)}
         </span>

@@ -1,24 +1,10 @@
-// Live provider model-catalog discovery, overlaid on the shipped preset
-// catalog in packages/protocol/src/provider-presets.ts.
-//
-// Model ids shipped in the static presets go stale as providers release and
-// rename models faster than this repo ships releases. This module lets a
-// ProviderProfile's catalog be refreshed from the provider's own live
-// endpoint, while always falling back to the shipped catalog unchanged when
-// discovery is unavailable, uncredentialed, slow, or failing. Nothing here
-// throws to a caller: every failure is reported through an optional logger
-// and the shipped profile is returned as-is.
-//
-// This module owns the fetch abstraction, the provider-adapter interface,
-// the TTL cache, and the merge/canonical-assignment policy. It ships no real
-// provider adapter: OpenRouter, Anthropic, Z.ai, OpenAI-compatible servers,
-// and Ollama-native discovery are separate increments (TASK-90.1 through
-// TASK-90.5) that each register a CatalogDiscoveryAdapter with a
-// ModelDiscoveryService built here.
+// Bounded, in-memory provider catalog discovery. Adapter failures preserve the
+// manual/shipped catalog and any matching stale successful discovery. Credentials,
+// configuration fingerprints and raw provider errors never reach results or logs.
 
 import { createHash } from 'node:crypto';
 
-import { withCatalogOverrides, type ModelCatalogEntry, type ProviderProfile } from '@vsagent/protocol';
+import { withCatalogOverrides, type CatalogDiscoveryError, type CatalogDiscoverySource, type ModelCatalogEntry, type ProviderProfile } from '@vsagent/protocol';
 
 /** How long a fetched catalog is reused before a lookup refetches it. */
 export const DISCOVERY_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -63,7 +49,7 @@ export interface DiscoveredCatalogEntry {
  */
 export type DiscoveryFetch = (
   input: string,
-  init?: { headers?: Record<string, string>; signal?: AbortSignal },
+  init?: { headers?: Record<string, string>; signal?: AbortSignal; redirect?: 'error' },
 ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
 /** Minimal logger so failures are reported without pulling in a logging framework. */
@@ -119,37 +105,22 @@ export interface ModelDiscoveryServiceOptions {
   logger?: DiscoveryLogger;
 }
 
-/**
- * Holds registered per-provider discovery adapters and a TTL cache of their
- * results, and exposes a single entry point that resolves a profile's
- * effective catalog: live-discovered entries merged over the shipped preset
- * catalog, or the shipped catalog unchanged on any failure.
- *
- * Only successful fetches are cached. A failed fetch (adapter error,
- * non-OK response, or timeout) is not cached at all, so the very next
- * lookup retries rather than being pinned to the shipped catalog for a
- * full TTL window after a transient outage. The cost is a retry on every
- * lookup while a provider stays down; that is preferable to a stale-empty
- * cache entry silently outliving a since-recovered endpoint, since lookups
- * are infrequent (session start / profile picker) rather than hot-path.
- *
- * The cache key incorporates the adapter name, profile id, and a credential
- * fingerprint (SHA-256 hash or 'none'). This ensures that a rotated credential
- * within a cache TTL window will refetch rather than serving the old result.
- *
- * Concurrent calls with the same cache key await a shared in-flight promise
- * rather than each issuing a fetch. When that shared fetch fails, every
- * waiting caller receives the shipped profile; the failure is not cached, so
- * the next lookup after it settles fetches again.
- *
- * Every failure (adapter.handles() throwing, fetch/merge error, or timeout)
- * is reported through the optional logger and the shipped profile is returned
- * unchanged. No error rejects the promise returned by resolveCatalog.
- */
+export class DiscoveryError extends Error {
+  constructor(readonly code: CatalogDiscoveryError) { super(`Model discovery ${code}`); }
+}
+
+export interface DetailedCatalogResult {
+  profile: ProviderProfile;
+  source: CatalogDiscoverySource;
+  error?: CatalogDiscoveryError;
+}
+
+type FetchResult = { entries: DiscoveredCatalogEntry[] } | { error: CatalogDiscoveryError };
+
 export class ModelDiscoveryService {
   private readonly adapters: CatalogDiscoveryAdapter[] = [];
   private readonly cache = new Map<string, CacheEntry>();
-  private readonly pendingFetches = new Map<string, Promise<DiscoveredCatalogEntry[] | undefined>>();
+  private readonly pendingFetches = new Map<string, Promise<FetchResult>>();
   private readonly ttlMs: number;
   private readonly timeoutMs: number;
   private readonly fetchImpl: DiscoveryFetch;
@@ -164,87 +135,75 @@ export class ModelDiscoveryService {
     this.logger = options.logger;
   }
 
-  registerAdapter(adapter: CatalogDiscoveryAdapter): void {
-    this.adapters.push(adapter);
+  registerAdapter(adapter: CatalogDiscoveryAdapter): void { this.adapters.push(adapter); }
+
+  async resolveCatalog(profile: ProviderProfile, credential: string | undefined): Promise<ProviderProfile> {
+    return (await this.resolveCatalogDetailed(profile, credential)).profile;
   }
 
-  private credentialFingerprint(credential: string | undefined): string {
-    if (credential === undefined) return 'none';
-    return createHash('sha256').update(credential).digest('hex').slice(0, 8);
-  }
-
-  /**
-   * The profile's effective catalog: shipped presets overlaid with whatever
-   * a matching adapter discovers live, or the shipped profile unchanged if
-   * no adapter matches, the credential is missing, the fetch fails or times
-   * out, or the response is not OK. Never throws.
-   */
-  async resolveCatalog(
-    profile: ProviderProfile,
-    credential: string | undefined,
-  ): Promise<ProviderProfile> {
+  async resolveCatalogDetailed(
+    profile: ProviderProfile, credential: string | undefined, refresh = false,
+  ): Promise<DetailedCatalogResult> {
     try {
       const adapter = this.adapters.find((candidate) => candidate.handles(profile));
-      if (adapter === undefined) return profile;
-      if (adapter.requiresCredential && (credential === undefined || credential === '')) {
-        return profile;
+      if (!adapter) return { profile, source: 'fallback', error: 'unsupported' };
+      if (profile.noAuth) credential = undefined;
+      if (adapter.requiresCredential && !profile.noAuth && !credential) {
+        return { profile, source: 'fallback', error: 'auth' };
       }
-
-      const fingerprint = this.credentialFingerprint(credential);
-      const cacheKey = `${adapter.name}:${profile.id}:${fingerprint}`;
+      // Hash all request-affecting configuration and the complete credential. Never
+      // persist keys or catalogs; configuration changes cannot reuse another endpoint.
+      const cacheKey = createHash('sha256').update(JSON.stringify([adapter.name, profile, credential ?? null])).digest('hex');
       const cached = this.cache.get(cacheKey);
-      const now = this.clock();
-      let discovered: DiscoveredCatalogEntry[];
-      if (cached !== undefined && now - cached.fetchedAt < this.ttlMs) {
-        discovered = cached.entries;
-      } else {
-        let pending = this.pendingFetches.get(cacheKey);
-        if (pending === undefined) {
-          pending = this.fetchWithFallback(adapter, profile, credential).finally(() => {
-            this.pendingFetches.delete(cacheKey);
-          });
-          this.pendingFetches.set(cacheKey, pending);
-        }
-        const fetched = await pending;
-        if (fetched === undefined) return profile;
-        this.cache.set(cacheKey, { fetchedAt: now, entries: fetched });
-        discovered = fetched;
+      if (!refresh && cached && this.clock() - cached.fetchedAt < this.ttlMs) {
+        return { profile: mergeDiscoveredCatalog(profile, cached.entries), source: 'cached' };
       }
-
-      return mergeDiscoveredCatalog(profile, discovered);
-    } catch (error) {
-      this.logger?.warn(
-        `model discovery failed for profile '${profile.id}'`,
-        error,
-      );
-      return profile;
+      let pending = this.pendingFetches.get(cacheKey);
+      if (!pending) {
+        pending = this.fetchWithFallback(adapter, profile, credential).then((result) => {
+          if ('entries' in result) this.cache.set(cacheKey, { fetchedAt: this.clock(), entries: result.entries });
+          return result;
+        }).finally(() => { this.pendingFetches.delete(cacheKey); });
+        this.pendingFetches.set(cacheKey, pending);
+      }
+      const result = await pending;
+      if ('error' in result) {
+        if (cached) cached.fetchedAt = Number.NEGATIVE_INFINITY;
+        return { profile: cached ? mergeDiscoveredCatalog(profile, cached.entries) : profile,
+          source: cached ? 'stale' : 'fallback', error: result.error };
+      }
+      return { profile: mergeDiscoveredCatalog(profile, result.entries), source: 'live' };
+    } catch {
+      this.warn('unavailable');
+      return { profile, source: 'fallback', error: 'unavailable' };
     }
+  }
+
+  private warn(code: CatalogDiscoveryError): void {
+    // Neither raw errors nor profile/endpoint text is safe to log.
+    try { this.logger?.warn(`model discovery failed: ${code}`); } catch { /* logger is optional */ }
   }
 
   private async fetchWithFallback(
-    adapter: CatalogDiscoveryAdapter,
-    profile: ProviderProfile,
-    credential: string | undefined,
-  ): Promise<DiscoveredCatalogEntry[] | undefined> {
+    adapter: CatalogDiscoveryAdapter, profile: ProviderProfile, credential: string | undefined,
+  ): Promise<FetchResult> {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const entries = await adapter.fetch({
-        profile,
-        credential,
-        fetchImpl: this.fetchImpl,
-        signal: controller.signal,
-      });
-      return entries;
+      const entries = await Promise.race([
+        Promise.resolve().then(() => adapter.fetch({ profile, credential, fetchImpl: this.fetchImpl, signal: controller.signal })),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => { reject(new DiscoveryError('timeout')); controller.abort(); }, this.timeoutMs);
+        }),
+      ]);
+      // Validate the merge before caching an adapter's result.
+      mergeDiscoveredCatalog(profile, entries);
+      return { entries };
     } catch (error) {
-      this.logger?.warn(
-        `model discovery failed for profile '${profile.id}' via adapter '${adapter.name}'`,
-        error,
-      );
-      return undefined;
-    } finally {
-      clearTimeout(timeout);
-    }
+      const code = error instanceof DiscoveryError ? error.code : 'unavailable';
+      this.warn(code);
+      return { error: code };
+    } finally { clearTimeout(timer); }
   }
 }
 
@@ -273,7 +232,10 @@ export function mergeDiscoveredCatalog(
   const usedCanonicals = new Set(profile.catalog.map((entry) => entry.canonical));
 
   const overrides: ModelCatalogEntry[] = [];
+  const seen = new Set<string>();
   for (const entry of discovered) {
+    if (!entry || typeof entry.id !== 'string' || !entry.id.trim() || seen.has(entry.id)) continue;
+    seen.add(entry.id);
     const shipped = shippedById.get(entry.id);
     if (shipped !== undefined) {
       const displayName = shipped.displayName ?? entry.displayName;
@@ -289,6 +251,9 @@ export function mergeDiscoveredCatalog(
     if (canonical === undefined || usedCanonicals.has(canonical)) {
       canonical = scopedCanonical(profile.id, entry.id);
     }
+    const scoped = scopedCanonical(profile.id, entry.id);
+    let suffix = 2;
+    while (usedCanonicals.has(canonical)) canonical = `${scoped}:${suffix++}`;
     usedCanonicals.add(canonical);
     overrides.push({
       id: entry.id,

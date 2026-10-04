@@ -1,0 +1,60 @@
+---
+id: TASK-9.4
+title: Generic per-session runner supervisor process
+status: In Progress
+assignee:
+  - '@claude'
+created_date: '2026-10-04 05:48'
+updated_date: '2026-10-04 06:26'
+labels:
+  - lifecycle
+  - daemon
+dependencies: []
+documentation:
+  - _memory/knowledgeBase/designs/agent-lifecycle.md
+parent_task_id: TASK-9
+ordinal: 232152
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Agent-lifecycle section 6.9 decisions 1, 4 and 5: a supervisor process that owns one runner's stdio child so the runner outlives daemon restarts and crashes. It parses no provider protocol. It logs all child output to an append-only on-disk log, serves a local socket where the daemon attaches, acknowledges offsets, writes input and receives exit events, and replays from the last acknowledged offset on attach. The prototype in spikes/claude-reattach/supervisor.mjs is a reference only.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 A supervisor started for a stdio command keeps the child running after the attaching client exits, and a new client can attach and exchange input and output with it
+- [ ] #2 On attach, output written since the client's last acknowledged offset is replayed in order, including output produced while no client was attached
+- [ ] #3 The output log is bounded on disk with a stated retention rule, and a client whose acknowledged offset predates retention is told so rather than silently given a partial replay
+- [ ] #4 The daemon can enumerate live supervisors after its own restart and verify each one's identity (pid plus process start time) before attaching
+- [ ] #5 The supervisor exits when its child exits, on an explicit stop, or after a configurable idle timeout with no attached client and no input; the child is terminated on stop and timeout
+- [ ] #6 Contains no provider-specific parsing, verified by tests driving it with a non-Claude stdio program
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+<!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 committed 2a8916f on branch worktree-agent-ae090d04baf09c4a3. Added packages/daemon/src/supervisor/{protocol,runner-supervisor,runner-supervisor-main,client}.ts, esbuild entry dist/runner-supervisor.js, test/supervisor/runner-supervisor.test.ts (4 pass; daemon build ok). Design: log records [u8 stream][u32 len][data], offset = record start byte position, acks are record boundaries; supervisor serves unix socket supervisor.sock in its directory, writes status.json (pids, socket) and exit.json; config delivered over IPC. Left for AC3-5: log retention (acks currently no-op, log unbounded, replay validates only offset <= size not boundary), discovery after daemon restart (status.json has pids but no identity proof or token; socket unauthenticated, relies on 0700 dir), idle timeout/stop (only exit linger of exitLingerMs, no stop frame, no kill of child on request), backpressure to slow clients (sync write, unbounded socket buffering).
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 on branch worktree-agent-ae090d04baf09c4a3 (2a8916f, unmerged): src/supervisor/ (protocol, supervisor, main, client), runner-supervisor esbuild bundle, 4 tests. Orchestrator ran the 4 tests, all passed, and tsc was clean. A Sonnet review found: orphaned child on listen failure; socket not 0600 and no exclusivity lock; mid-record offsets accepted; supervisor leaked on launch failure; multiple clients unenforced; robustness gaps; thin tests. Fix agent stopped by an unrelated restart; a replacement agent continues.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Review fixes 1-7 done in worktree commits 40da06a, b0cda4f: listen-before-spawn, pidfile lock, 0700/0600 modes, boundary validation and torn-tail truncation, single-client replace, launch hardening, 17 supervisor tests passing. Unmerged.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 plus review fixes (40da06a, b0cda4f) merged to main at 073a131. Orchestrator verified 17 supervisor tests and tsc on branch and main; full daemon suite passed after merge. Docs updated: systemArchitecture.md, repoStructure.md, agent-lifecycle.md 6.9. Remaining: AC3 retention, AC4 discovery with identity proof, AC5 stop and idle timeout. Untested: Electron launch path, stale-lock recovery.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-10-04 05:59
+---
+executor: claude / session: 925043ea-f30c-4ceb-90e8-3dc0cf1171c5 (subagent) / starting: increment 1, supervisor core (AC 1, 2, 6)
+---
+<!-- COMMENTS:END -->

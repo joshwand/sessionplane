@@ -32,6 +32,9 @@ import {
 
 import { forkSession } from '@anthropic-ai/claude-agent-sdk';
 import { WebSocket, WebSocketServer } from 'ws';
+import { z } from 'zod';
+import { ModelDiscoveryService } from './model-discovery.js';
+import { openAiCompatibleDiscoveryAdapter } from './discovery/openai-compatible.js';
 
 import { validateEnvironment } from '@vsagent/protocol';
 import type {
@@ -59,6 +62,7 @@ import { AttachmentError, validateAttachments, type UserContentBlock, type Valid
 import {
   credentialSafeSummary,
   resolveProfile,
+  resolveCredential,
   type ResolvedProfile,
 } from './provider-profile.js';
 import {
@@ -66,6 +70,11 @@ import {
   nextFallbackEntry,
   type ProfileFallbackEntry,
 } from './provider-fallback.js';
+import {
+  stopRunnerWithDeadline,
+  type ReplaceRunnerOptions,
+  type ReplaceRunnerResult,
+} from './runner-process-control.js';
 import { SessionService } from './sessions.js';
 import {
   loadProfileFallbackStore,
@@ -110,10 +119,11 @@ import { BUSY_RUNNER_STATUSES } from './idle.js';
 import { readEffectiveSettings, withClaudeConfigDir } from './settings.js';
 import { ClaudeSdkRunner, findClaudeExecutable } from './runners/claude-sdk.js';
 import { CodexRunner } from './runners/codex.js';
+import { sweepOrphanedCodexServers } from './runners/codex-orphans.js';
 import { CodexConnectionPool } from './runners/codex-pool.js';
 import { isCodexInstalled } from './runners/codex-executable.js';
 import { readAuthRequired } from './auth-status.js';
-import { fetchClaudeModelListAtStartup, fetchCodexModelListAtStartup } from './model-list-fetch.js';
+import { fetchClaudeModelListAtStartup, fetchCodexModelListAtStartup, STARTUP_MODEL_LIST_FETCH_TIMEOUT_MS } from './model-list-fetch.js';
 import type {
   ModelChoice,
   Runner,
@@ -182,6 +192,22 @@ export interface ForkFn {
   (sessionId: string, options: { upToMessageId?: string }): Promise<{ sessionId: string }>;
 }
 
+const discoveryProfileSchema = z.object({
+  id: z.string().trim().min(1), displayName: z.string(),
+  baseUrl: z.string().url().refine((url) => /^https?:/.test(url)),
+  harnessBaseUrl: z.object({ claude: z.string().url().optional(), codex: z.string().url().optional() }).optional(),
+  harnesses: z.array(z.enum(['claude', 'codex'])).min(1),
+  credentialEnvVar: z.string().optional(), env: z.record(z.string()).optional(),
+  anthropicCredentialVar: z.enum(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']).optional(),
+  noAuth: z.boolean().optional(),
+  catalog: z.array(z.object({ id: z.string().min(1), canonical: z.string().min(1), displayName: z.string().optional() })).min(1),
+  primaryModel: z.string(), subagentModel: z.string(),
+  modelDiscovery: z.object({ kind: z.literal('openai-compatible'), url: z.string().url().optional() }).optional(),
+});
+const modelsDiscoverSchema = z.object({ profile: discoveryProfileSchema, credential: z.string().optional(), refresh: z.boolean().optional() });
+const modelsListSchema = z.object({ sessionId: z.string().optional(), provider: z.enum(['claude', 'codex']).optional(), refresh: z.boolean().optional() })
+  .refine((p) => !(p.sessionId !== undefined && (p.provider !== undefined || p.refresh !== undefined)));
+
 export interface DaemonServerOptions {
   forkFn?: ForkFn;
   /**
@@ -234,6 +260,8 @@ export interface DaemonServerOptions {
    * runs, whether or not the real CLI is present on the test machine.
    */
   modelListFetchers?: Partial<Record<AgentProvider, () => Promise<ModelChoice[]>>>;
+  /** Injectable discovery service for deterministic endpoint tests. */
+  modelDiscoveryService?: ModelDiscoveryService;
 }
 
 /** Placeholder rootPath for sessions whose transcript never recorded a cwd. */
@@ -634,6 +662,8 @@ export class DaemonServer {
    * provider last reported, including across a daemon restart.
    */
   private readonly modelListCache = new Map<AgentProvider, ModelChoice[]>();
+  private readonly modelDiscovery: ModelDiscoveryService;
+  private readonly modelListRefreshes = new Map<AgentProvider, Promise<RpcRequestMap['models.list']['result']>>();
   private readonly modelListStorePath: string;
   private modelListWrites: Promise<void> = Promise.resolve();
   /** See DaemonServerOptions.modelListFetchers; undefined means "compute the real gated set". */
@@ -733,12 +763,15 @@ export class DaemonServer {
     options: DaemonServerOptions = {},
   ) {
     configureLog(env);
+    sweepOrphanedCodexServers();
     this.codexPool = new CodexConnectionPool({
       ...(env.codexHome === undefined ? {} : { env: { CODEX_HOME: env.codexHome } }),
     });
     this.profileFallbackStorePath = profileFallbackStorePath(env);
     this.modelListStorePath = modelListStorePath(env);
     this.modelListFetcherOverrides = options.modelListFetchers;
+    this.modelDiscovery = options.modelDiscoveryService ?? new ModelDiscoveryService({ logger: { warn: (message) => log('warn', message) } });
+    if (!options.modelDiscoveryService) this.modelDiscovery.registerAdapter(openAiCompatibleDiscoveryAdapter);
     this.sessions = new SessionService(env, {
       onDiffStatUpdate: (sessionId) => void this.pushSessionUpdate(sessionId),
       onSessionsRemoved: (sessionIds) => this.publishRemoved(sessionIds),
@@ -1431,7 +1464,7 @@ export class DaemonServer {
   private completionTargetUnavailable(sessionId: string): string | undefined {
     const runner = this.runners.get(sessionId);
     if (runner === undefined) return 'Waiting for the originating session to be attached.';
-    if (runner.status !== 'idle' || this.quotaFailureInFlight.has(sessionId) || this.interruptSends.has(sessionId)) return 'Waiting for the originating session to become idle.';
+    if ((runner.status !== 'idle' && runner.status !== 'error') || this.quotaFailureInFlight.has(sessionId) || this.interruptSends.has(sessionId)) return 'Waiting for the originating session to become idle.';
     return undefined;
   }
 
@@ -2482,7 +2515,7 @@ export class DaemonServer {
         if (runner === undefined) {
           throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner; resume first`);
         }
-        if (runner.status !== 'idle') {
+        if (runner.status !== 'idle' && runner.status !== 'error') {
           throw new RpcError(RpcErrorCodes.InvalidRequest, `session ${p.sessionId} is busy`);
         }
         if (p.command === 'rename') {
@@ -2781,8 +2814,28 @@ export class DaemonServer {
         return this.sessionSettings(p.sessionId);
       }
       case 'models.list': {
-        const p = params as RpcRequestMap['models.list']['params'];
+        const parsed = modelsListSchema.safeParse(params);
+        if (!parsed.success) throw new RpcError(RpcErrorCodes.InvalidParams, 'Invalid model list request');
+        const p = parsed.data;
+        // Settings use CLI-auth fetches/cache; an unprofiled session runner may
+        // still have session-specific environment/configuration.
+        if (p.provider !== undefined || p.refresh !== undefined) {
+          const provider = p.provider ?? 'claude';
+          if (p.refresh || !this.modelListCache.has(provider)) return this.refreshModelList(provider);
+          return { models: this.modelListCache.get(provider) ?? [], source: 'cached' };
+        }
         return { models: await this.listModels(p.sessionId) };
+      }
+      case 'models.discover': {
+        const parsed = modelsDiscoverSchema.safeParse(params);
+        if (!parsed.success || validateProfile(parsed.data.profile as ProviderProfile).length > 0) {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'Invalid model discovery request');
+        }
+        const { credential, refresh } = parsed.data;
+        const profile = parsed.data.profile as ProviderProfile;
+        const resolved = profile.noAuth ? undefined : resolveCredential(profile, credential).value;
+        const result = await this.modelDiscovery.resolveCatalogDetailed(profile, resolved, refresh);
+        return { catalog: result.profile.catalog, source: result.source, ...(result.error ? { error: result.error } : {}) };
       }
       case 'permissions.respond': {
         const p = params as RpcRequestMap['permissions.respond']['params'];
@@ -3588,6 +3641,36 @@ export class DaemonServer {
     );
   }
 
+  private refreshModelList(provider: AgentProvider): Promise<RpcRequestMap['models.list']['result']> {
+    const existing = this.modelListRefreshes.get(provider);
+    if (existing) return existing;
+    const pending = (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let error: 'timeout' | 'unavailable' | undefined;
+      try {
+        const fetchers = this.modelListFetcherOverrides ?? await this.computeDefaultModelListFetchers();
+        const fetcher = fetchers[provider];
+        if (fetcher) {
+          const models = await Promise.race([
+            fetcher(),
+            new Promise<never>((_, reject) => { timer = setTimeout(() => { error = 'timeout'; reject(new Error('timeout')); }, STARTUP_MODEL_LIST_FETCH_TIMEOUT_MS); }),
+          ]);
+          if (models.length > 0) {
+            this.modelListCache.set(provider, models);
+            void this.writeModelListStore();
+            return { models, source: 'live' as const };
+          }
+        }
+        error = 'unavailable';
+      } catch { error ??= 'unavailable'; log('warn', `model list refresh unavailable for ${provider}`); }
+      finally { clearTimeout(timer); }
+      const models = this.modelListCache.get(provider) ?? [];
+      return { models, source: models.length ? 'stale' as const : 'fallback' as const, error };
+    })().finally(() => { this.modelListRefreshes.delete(provider); });
+    this.modelListRefreshes.set(provider, pending);
+    return pending;
+  }
+
   /** Persist the current modelListCache in full. Errors are logged, not thrown: the
    *  in-memory cache stays correct either way, and a failed write here should not
    *  fail the RPC that triggered it. */
@@ -4324,7 +4407,7 @@ export class DaemonServer {
           this.notify(connection, 'chat.append', { sessionId: activeSessionId, item, cursor: String(Date.now()) });
         }
       },
-      onStatus: (status, detail, error) => {
+      onStatus: (status, detail, error, recoverable) => {
         if (!isLive()) return;
         // A quota-classified failure on a session with a fallback chain
         // configured is handled entirely by handleQuotaFailure — including
@@ -4355,9 +4438,12 @@ export class DaemonServer {
         } else {
           this.statusDetail.delete(activeSessionId);
         }
-        // 'error' means the substrate transport died (e.g. the SDK consume
-        // loop threw); the runner is as gone as on 'exited', so detach it and
-        // drop its overlay while still broadcasting the error status below.
+        // 'error' normally means the substrate transport died (e.g. the SDK
+        // consume loop threw); the runner is as gone as on 'exited', so detach
+        // it and drop its overlay while still broadcasting the error status
+        // below. A recoverable error (a failed turn on a live runner) stays
+        // attached so permissions.respond, send and interrupt still reach it.
+        const detach = status === 'exited' || (status === 'error' && recoverable !== true);
         const previous = this.runnerStatusSince.get(activeSessionId);
         if (provider === 'codex' && (previous?.status === 'running' || previous?.status === 'needs-input') &&
             (status === 'idle' || status === 'error' || status === 'exited')) {
@@ -4381,11 +4467,17 @@ export class DaemonServer {
         }
         if (status === 'exited' || status === 'error') {
           const pending = this.interruptSends.get(activeSessionId);
-          if (pending?.runner === runner) {
+          if (pending?.runner === runner && !detach) {
+            // The runner is still attached: the failed turn counts as the yield.
+            pending.yielded = true;
+            void this.releaseInterruptSend(activeSessionId, runner);
+          } else if (pending?.runner === runner) {
             clearTimeout(pending.timeoutTimer);
             this.interruptSends.delete(activeSessionId);
             pending.reject(new Error('The interrupted session stopped before the replacement message could be sent.'));
           }
+        }
+        if (detach) {
           this.runners.delete(activeSessionId);
           this.runnerContext.delete(activeSessionId);
           // Runner facts (model, mode, context) describe a live runner only.
@@ -4406,6 +4498,7 @@ export class DaemonServer {
           if (status === 'exited') this.clearFallbackChainState(activeSessionId);
         }
         void this.broadcastSessionStatus(activeSessionId, mapRunnerStatus(status));
+        if (status === 'error' && !detach) this.jobCompletionDelivery?.request();
         if (status === 'idle') {
           const pending = this.interruptSends.get(activeSessionId);
           if (pending?.runner === runner) {
@@ -4720,7 +4813,7 @@ export class DaemonServer {
         `session ${sessionId} cannot switch provider profile while a quota fallback switch is in flight`,
       );
     }
-    if (runner.status !== 'idle') {
+    if (runner.status !== 'idle' && runner.status !== 'error') {
       throw new RpcError(
         RpcErrorCodes.SessionNotIdle,
         `session ${sessionId} cannot switch provider profile while the runner is not idle`,
@@ -4912,6 +5005,7 @@ export class DaemonServer {
     },
   ): Promise<{ ok: true; attachedSessionId: string } | { ok: false; reason: string }> {
     this.quotaFailureInFlight.add(sessionId);
+    const releaseGuard = this.onceSwitchGuardRelease(sessionId);
     try {
       // Bumped here, before any await below, rather than waiting for
       // attach()'s own bump partway through this method. findSessionAnywhere
@@ -4948,6 +5042,34 @@ export class DaemonServer {
         await this.writeProfileFallbackStore();
       }
 
+      return await this.replaceRunner(sessionId, provider, entry, {
+        statusDetail,
+        ...(opts.primaryModel !== undefined ? { primaryModel: opts.primaryModel } : {}),
+        ...(opts.subagentModel !== undefined ? { subagentModel: opts.subagentModel } : {}),
+        releaseGuard,
+      });
+    } finally {
+      releaseGuard();
+    }
+  }
+
+  /**
+   * The process-control seam (see runner-process-control.ts): stop the
+   * session's current runner and attach a replacement under the same session
+   * id, keeping its permission mode and replaying the buffered and queued
+   * turns. Callers own the `quotaFailureInFlight` claim and any history
+   * record; `releaseGuard` is invoked as the last synchronous step of the
+   * reattach-and-replay tail (see switchProfile's doc comment on why that
+   * timing matters) and again on every early return.
+   */
+  private async replaceRunner(
+    sessionId: string,
+    provider: AgentProvider,
+    entry: ProfileFallbackEntry | undefined,
+    opts: ReplaceRunnerOptions,
+  ): Promise<ReplaceRunnerResult> {
+    const { statusDetail } = opts;
+    try {
       const session = await this.findSessionAnywhere(sessionId);
       const cwd = session?.project.rootPath;
       if (cwd === undefined || cwd === UNKNOWN_PROJECT_ROOT) {
@@ -4980,12 +5102,7 @@ export class DaemonServer {
         // indefinitely. Safe to proceed regardless of which side of the race
         // wins, because the caller's epoch bump has already made this runner's
         // own event callbacks dead to this session.
-        await Promise.race([
-          oldRunner.stop().catch(() => undefined),
-          new Promise<void>((resolveTimeout) => {
-            setTimeout(resolveTimeout, QUOTA_SWITCH_STOP_TIMEOUT_MS);
-          }),
-        ]);
+        await stopRunnerWithDeadline(oldRunner, QUOTA_SWITCH_STOP_TIMEOUT_MS);
       }
 
       const resolvedNext = resolveProfile({
@@ -5052,13 +5169,107 @@ export class DaemonServer {
       }
       return { ok: true, attachedSessionId };
     } finally {
-      this.quotaFailureInFlight.delete(sessionId);
-      this.jobCompletionDelivery?.request();
-      const waiters = this.quotaSwitchWaiters.get(sessionId);
-      if (waiters !== undefined) {
-        this.quotaSwitchWaiters.delete(sessionId);
-        for (const resolve of waiters) resolve();
+      opts.releaseGuard();
+    }
+  }
+
+  /**
+   * A release function for one switch's claim that acts on its first call
+   * only, so the replaceRunner tail and the caller's outer finally cannot
+   * both release (the second would re-wake waiters and could clear a later
+   * switch's claim).
+   */
+  private onceSwitchGuardRelease(sessionId: string): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.releaseSwitchGuard(sessionId);
+    };
+  }
+
+  /** Clears the in-flight claim for `sessionId` and wakes anything waiting on it. */
+  private releaseSwitchGuard(sessionId: string): void {
+    this.quotaFailureInFlight.delete(sessionId);
+    this.jobCompletionDelivery?.request();
+    const waiters = this.quotaSwitchWaiters.get(sessionId);
+    if (waiters !== undefined) {
+      this.quotaSwitchWaiters.delete(sessionId);
+      for (const resolve of waiters) resolve();
+    }
+  }
+
+  /**
+   * Stop the session's runner and reattach to the same session id under the
+   * same provider profile, model and permission mode, with no profile
+   * history record. Daemon side of sessions.restart: refuses unless the
+   * runner is idle and no switch is in flight.
+   */
+  async restartRunner(sessionId: string): Promise<ReplaceRunnerResult> {
+    const refuseUnlessRestartable = (): void => {
+      const runner = this.runners.get(sessionId);
+      if (runner === undefined) {
+        throw new RpcError(RpcErrorCodes.NotAttached, `session ${sessionId} has no runner; resume first`);
       }
+      // runner.status reads 'running' while a background task runs, so this
+      // also refuses a restart that would kill a live task.
+      if (this.quotaFailureInFlight.has(sessionId) || runner.status !== 'idle') {
+        throw new RpcError(
+          RpcErrorCodes.SessionNotIdle,
+          `session ${sessionId} cannot restart while a turn, background task or runner switch is in flight`,
+        );
+      }
+      if ((this.pendingPermissions.get(sessionId)?.size ?? 0) > 0) {
+        throw new RpcError(
+          RpcErrorCodes.SessionNotIdle,
+          `session ${sessionId} cannot restart while permission requests are pending; answer them first`,
+        );
+      }
+    };
+    refuseUnlessRestartable();
+    const session = await this.findSessionAnywhere(sessionId);
+    if (session === undefined) {
+      throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
+    }
+    const cwd = session.project.rootPath;
+    if (cwd === undefined || cwd === UNKNOWN_PROJECT_ROOT) {
+      throw new RpcError(
+        RpcErrorCodes.InternalError,
+        `session ${sessionId} has no known working directory to restart in`,
+      );
+    }
+    // The await above let the world change; re-check, then claim with no
+    // await in between.
+    refuseUnlessRestartable();
+    this.quotaFailureInFlight.add(sessionId);
+    const releaseGuard = this.onceSwitchGuardRelease(sessionId);
+    try {
+      const index = this.profileChainIndex.get(sessionId) ?? 0;
+      const entry = this.profileChains.get(sessionId)?.[index];
+      const state = this.runnerState.get(sessionId);
+      const primaryModel = state?.model ?? entry?.profile.primaryModel;
+      const subagentModel = this.liveSubagentModel.get(sessionId) ?? entry?.profile.subagentModel;
+      // Bumped before the first await inside replaceRunner so the superseded
+      // runner's late callbacks are dead to this session, as in switchProfile.
+      const epoch = ++this.nextRunnerEpoch;
+      this.runnerEpoch.set(sessionId, epoch);
+      const result = await this.replaceRunner(sessionId, session.provider ?? 'claude', entry, {
+        statusDetail: 'Runner restarted by user request',
+        ...(primaryModel !== undefined ? { primaryModel } : {}),
+        ...(subagentModel !== undefined ? { subagentModel } : {}),
+        releaseGuard,
+      });
+      if (!result.ok) {
+        // The old runner is gone, so the session ends in the error state; any
+        // turns queued during the restart window are reported, not lost.
+        this.abandonedSwitches.delete(sessionId);
+        const reason = result.reason + this.describeUndeliveredSends(sessionId);
+        this.failFallback(sessionId, reason);
+        return { ok: false, reason };
+      }
+      return result;
+    } finally {
+      releaseGuard();
     }
   }
 

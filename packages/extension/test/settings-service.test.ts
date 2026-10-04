@@ -61,12 +61,16 @@ describe('SettingsService', () => {
     expect(custom).toMatchObject({ fields: { noAuth: true }, credential: { source: 'none', description: 'No authentication required' } });
   });
 
-  it('rejects a saved profile with neither credentialEnvVar nor noAuth', async () => {
+  it('saves a profile with a blank credentialEnvVar and no noAuth, reporting the harness default variable', async () => {
     const { service } = fake();
     const loaded = await service.load(user);
     if (loaded.type !== 'settingsSnapshot') return;
     const result = await service.handle({ type: 'saveProfile', requestId: 'save', scope: user, profileId: 'custom', fields: { displayName: 'Local Proxy', baseUrl: 'http://localhost:4000', harnesses: ['codex'], credentialEnvVar: '', catalog: [{ id: 'model', canonical: 'model' }], primaryModel: 'model', subagentModel: 'model' }, baseline: loaded.baseline });
-    expect(result).toMatchObject({ ok: false, code: 'validation' });
+    expect(result).toMatchObject({ ok: true });
+    const reloaded = await service.load(user);
+    if (reloaded.type !== 'settingsSnapshot') throw new Error('expected a snapshot');
+    const custom = reloaded.snapshot.profiles.find(profile => profile.id === 'custom');
+    expect(custom?.credential.description).toBe('Missing (store a key or set OPENAI_API_KEY)');
   });
 
   it('detects an externally replaced provider credential without exposing it', async () => {
@@ -177,5 +181,123 @@ describe('SettingsService', () => {
     const result = await service.handle({ type: 'saveEnvironment', requestId: 'save', scope: user, name: 'TOKEN', kind: 'plain', value: 'replacement', baseline: loaded.baseline });
     expect(result).toMatchObject({ ok: false, code: 'storage', error: expect.stringContaining('partially') });
     expect(values.env).toEqual({ OLD: 'plain', TOKEN: 'replacement' });
+  });
+});
+
+describe('settings defaults and advanced fields', () => {
+  const workspace: SettingsScope = { kind: 'workspace' };
+  const folder: SettingsScope = { kind: 'folder', uri: 'file:///project' };
+  function scoped() {
+    const layers: Record<string, Record<string, unknown>> = { user: {}, workspace: {}, folder: {} };
+    const merge = (a: unknown, b: unknown): unknown => {
+      if (b === undefined) return a;
+      if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
+        const result = { ...a } as Record<string, unknown>;
+        for (const [key, value] of Object.entries(b)) result[key] = merge(result[key], value);
+        return result;
+      }
+      return b;
+    };
+    const storage: SettingsStorage = {
+      local: (key, scope) => layers[scope.kind]![key],
+      effective: (key, scope) => ['user', ...(scope.kind !== 'user' ? ['workspace'] : []), ...(scope.kind === 'folder' ? ['folder'] : [])].reduce((value, layer) => merge(value, layers[layer]![key]), undefined as unknown),
+      inheritedScope: scope => scope.kind === 'folder' ? workspace : scope.kind === 'workspace' ? user : undefined,
+      availableScopes: () => [user, workspace, folder],
+      update: async (key, value, scope) => { if (value === undefined) delete layers[scope.kind]![key]; else layers[scope.kind]![key] = value; },
+    };
+    return { layers, service: new SettingsService(storage, { get: async () => undefined, store: async () => undefined, delete: async () => undefined }, {}) };
+  }
+  async function baseline(service: SettingsService, scope = user) {
+    const loaded = await service.load(scope);
+    if (loaded.type !== 'settingsSnapshot') throw new Error('Expected snapshot');
+    return loaded;
+  }
+  it('saves each scoped default separately and resets to inheritance', async () => {
+    const { service, layers } = scoped();
+    layers.user!['claude.defaultModel'] = 'inherited';
+    const loaded = await baseline(service, folder);
+    expect(loaded.snapshot.defaults?.claude.defaultModel).toMatchObject({ value: 'inherited', inheritedValue: 'inherited', sourceScope: user, supported: true });
+    expect(loaded.snapshot.defaults?.claude.primaryProfile.supported).toBe(false);
+    const saved = await service.handle({ type: 'saveDefault', requestId: 'save', scope: folder, key: 'claude.defaultModel', value: ' manual-model ', baseline: loaded.baseline });
+    expect(saved).toMatchObject({ ok: true });
+    expect(layers.folder).toEqual({ 'claude.defaultModel': 'manual-model' });
+    const current = await baseline(service, folder);
+    const reset = await service.handle({ type: 'resetDefault', requestId: 'reset', scope: folder, key: 'claude.defaultModel', baseline: current.baseline });
+    expect(reset).toMatchObject({ ok: true, snapshot: { defaults: { claude: { defaultModel: { value: 'inherited' } } } } });
+    expect(layers.folder).toEqual({});
+  });
+  it('shows requested permissions and the runtime user ceiling; changing the ceiling invalidates a draft', async () => {
+    const { service, layers } = scoped();
+    layers.user!.defaultPermissionMode = 'default';
+    layers.folder!.defaultPermissionMode = 'bypassPermissions';
+    const loaded = await baseline(service, folder);
+    expect(loaded.snapshot.defaults?.permissionMode).toMatchObject({ value: 'bypassPermissions', effectiveValue: 'default', clamp: { requested: 'bypassPermissions', applied: 'default' } });
+    layers.user!.defaultPermissionMode = 'plan';
+    expect(await service.handle({ type: 'saveDefault', requestId: 'save', scope: folder, key: 'defaultPermissionMode', value: 'acceptEdits', baseline: loaded.baseline })).toMatchObject({ ok: false, code: 'conflict' });
+  });
+  it('validates defaults and forbids window defaults at folder scope', async () => {
+    const { service } = scoped();
+    const loaded = await baseline(service, folder);
+    for (const key of ['claude.primaryProfile', 'codex.fallbackProfiles'] as const) {
+      expect(await service.handle({ type: 'resetDefault', requestId: key, scope: folder, key, baseline: loaded.baseline })).toMatchObject({ ok: false, code: 'validation' });
+    }
+    const userLoaded = await baseline(service);
+    for (const [key, value] of [['defaultPermissionMode', 'bad'], ['claude.primaryProfile', 'missing'], ['codex.fallbackProfiles', ['missing']]] as const) {
+      expect(await service.handle({ type: 'saveDefault', requestId: key, scope: user, key, value: value as string | string[], baseline: userLoaded.baseline })).toMatchObject({ ok: false, code: 'validation' });
+    }
+  });
+  it('keeps ordered fallbacks and allows unrelated default changes but rejects stale target edits', async () => {
+    const { service, layers } = scoped();
+    const loaded = await baseline(service);
+    const ids = loaded.snapshot.profiles.filter(p => p.fields.harnesses?.includes('codex')).slice(0, 2).map(p => p.id);
+    expect(ids.length).toBe(2);
+    expect(await service.handle({ type: 'saveDefault', requestId: 'fallback', scope: user, key: 'codex.fallbackProfiles', value: ids, baseline: loaded.baseline })).toMatchObject({ ok: true });
+    expect(layers.user!['codex.fallbackProfiles']).toEqual(ids);
+    expect(await service.handle({ type: 'saveDefault', requestId: 'model', scope: user, key: 'codex.defaultModel', value: '', baseline: loaded.baseline })).toMatchObject({ ok: true });
+    expect(await service.handle({ type: 'saveDefault', requestId: 'stale', scope: user, key: 'codex.fallbackProfiles', value: [], baseline: loaded.baseline })).toMatchObject({ ok: false, code: 'conflict' });
+  });
+  it('returns safe typed defaults and actionable diagnostics for malformed external settings', async () => {
+    const { service, layers } = scoped();
+    layers.user!['claude.fallbackProfiles'] = 'oops';
+    layers.user!['codex.defaultModel'] = {};
+    layers.user!.defaultPermissionMode = false;
+    const loaded = await baseline(service);
+    expect(loaded.snapshot.defaults?.claude.fallbackProfiles).toMatchObject({ value: [], error: expect.any(String) });
+    expect(loaded.snapshot.defaults?.codex.defaultModel.value).toBe('');
+    expect(loaded.snapshot.defaults?.permissionMode.effectiveValue).toBe('default');
+  });
+  it('edits advanced fields sparsely, validates discovery, and resets a nested override to inherited endpoints', async () => {
+    const { service, layers } = scoped();
+    layers.user!.providerProfiles = { custom: { displayName: 'Custom', baseUrl: 'https://example.test', harnesses: ['claude', 'codex'], catalog: [{ id: 'm', canonical: 'mapped' }], primaryModel: 'm', subagentModel: 'm', harnessBaseUrl: { claude: 'https://claude.test', codex: 'https://codex.test' }, unknown: true } };
+    layers.workspace!.providerProfiles = { custom: { harnessBaseUrl: { codex: 'https://override.test' } } };
+    let loaded = await baseline(service, workspace);
+    expect(await service.handle({ type: 'saveProfile', requestId: 'advanced', scope: workspace, profileId: 'custom', fields: { anthropicCredentialVar: 'ANTHROPIC_API_KEY', modelDiscovery: { kind: 'openai-compatible', url: 'https://models.test/v1/models' } }, baseline: loaded.baseline })).toMatchObject({ ok: true });
+    expect(layers.workspace!.providerProfiles).toEqual({ custom: { harnessBaseUrl: { codex: 'https://override.test' }, anthropicCredentialVar: 'ANTHROPIC_API_KEY', modelDiscovery: { kind: 'openai-compatible', url: 'https://models.test/v1/models' } } });
+    loaded = await baseline(service, workspace);
+    expect(await service.handle({ type: 'saveProfile', requestId: 'invalid', scope: workspace, profileId: 'custom', fields: { modelDiscovery: { kind: 'openai-compatible', url: 'file:///secret' } }, baseline: loaded.baseline })).toMatchObject({ ok: false, code: 'validation' });
+    const reset = await service.handle({ type: 'saveProfile', requestId: 'reset', scope: workspace, profileId: 'custom', fields: {}, resetFields: ['harnessBaseUrl'], baseline: loaded.baseline });
+    expect(reset).toMatchObject({ ok: true });
+    const profile = (await baseline(service, workspace)).snapshot.profiles.find(p => p.id === 'custom');
+    expect(profile?.fields.harnessBaseUrl).toEqual({ claude: 'https://claude.test', codex: 'https://codex.test' });
+    expect(profile?.localFields?.harnessBaseUrl).toBeUndefined();
+  });
+});
+
+describe('preset advanced editing', () => {
+  it('does not copy resolved preset fields into a sparse override', async () => {
+    const { service, values } = fake();
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') throw new Error('Expected snapshot');
+    const preset = loaded.snapshot.profiles.find(profile => profile.preset)!;
+    expect(await service.handle({ type: 'saveProfile', requestId: 'preset', scope: user, profileId: preset.id, fields: { ...preset.fields, displayName: 'Renamed preset' }, baseline: loaded.baseline })).toMatchObject({ ok: true });
+    expect((values.providerProfiles as Record<string, unknown>)[preset.id]).toEqual({ displayName: 'Renamed preset' });
+  });
+  it('rejects duplicate catalog mappings even before preset overlay merges entries', async () => {
+    const { service } = fake();
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') throw new Error('Expected snapshot');
+    const preset = loaded.snapshot.profiles.find(profile => profile.preset)!;
+    const model = preset.fields.catalog![0]!;
+    expect(await service.handle({ type: 'saveProfile', requestId: 'duplicate', scope: user, profileId: preset.id, fields: { catalog: [model, model] }, baseline: loaded.baseline })).toMatchObject({ ok: false, code: 'validation' });
   });
 });
