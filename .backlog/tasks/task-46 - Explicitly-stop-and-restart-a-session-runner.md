@@ -4,11 +4,12 @@ title: Explicitly stop and restart a session runner
 status: To Do
 assignee: []
 created_date: '2026-08-31 07:04'
-updated_date: '2026-09-27 22:37'
+updated_date: '2026-10-04 05:43'
 labels:
   - lifecycle
 dependencies:
-  - TASK-9
+  - TASK-9.1
+  - TASK-9.2
 documentation:
   - _memory/knowledgeBase/designs/agent-lifecycle.md
 ordinal: 66000
@@ -37,10 +38,14 @@ Two design questions to settle with Alex before implementing: how a user-stopped
 - [ ] #7 Both actions are reachable from the sidebar context menu on a session row
 - [ ] #8 Both actions are recorded in session history, distinguishable from a quota fallback and from a crash
 - [ ] #9 Any incompatible daemon RPC change receives explicit review
+- [ ] #10 Stop and restart also act on a live session process vsagent does not control (decision 3 in agent-lifecycle.md section 6.9): they confirm first when a turn is in flight and end the process only after verifying its pid plus process start time, then resume the session
+- [ ] #11 Stop and restart go through one process-control seam that a per-session supervisor (section 6.9) can later back without changing the RPC or UI
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Part of TASK-96. Decision 6.6: sessions.stop and sessions.restart on the extracted switchProfile path (already on main from TASK-31.7); stopped is a status detail on idle; Codex stop sends turn/interrupt before releasing its lease.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Folded into the TASK-9 agent-lifetime work: the decision-3 'Stop and resume' takeover and the decision-4 lifetime both reuse this task's stop and restart. Dependency on TASK-9 replaced by the reattach spikes TASK-9.1 and TASK-9.2, so the process-control seam reflects their findings. The backlog CLI cannot reparent an existing task, so it stays top-level and is linked by dependency.
 <!-- SECTION:NOTES:END -->
