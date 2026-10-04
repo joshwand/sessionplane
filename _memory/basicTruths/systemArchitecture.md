@@ -57,7 +57,10 @@ the extension rechecks visibility before launching or switching. Definitions and
 recorded session profiles remain available for existing-session resume.
 Shipped preset catalogs can be overlaid with live provider model lists by the daemon's
 `ModelDiscoveryService` (adapter interface, TTL cache, fallback to the shipped catalog,
-merge via `withCatalogOverrides()`). No adapter or caller is wired yet. See
+merge via `withCatalogOverrides()`). The additive `models.discover` RPC exposes
+validated profile discovery through the OpenAI-compatible adapter with source/error
+status. Explicit provider requests to `models.list` serve CLI-auth catalogs without
+creating a conversation or borrowing a session-specific runner environment. See
 [model catalog discovery](../knowledgeBase/designs/model-catalog-discovery.md).
 
 **Settings editor:** a singleton VS Code webview edits Providers and Environment

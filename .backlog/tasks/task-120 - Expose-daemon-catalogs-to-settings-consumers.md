@@ -5,6 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-04 05:43'
+updated_date: '2026-10-04 05:55'
 labels:
   - settings
   - models
@@ -47,4 +48,6 @@ Provide additive daemon RPC access to unprofiled Claude/Codex model lists and pr
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent settings_catalog is implementing the bounded daemon prerequisite for TASK-89; parent owns integration and memory.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] settings_catalog implemented 5d0ed49, merged e435755. Parent independently verified 25 discovery/provider-list/settings-catalog tests, reviewed runtime validation and request isolation. Agent daemon build and 64 focused tests pass. Reconciled systemArchitecture.md and model-catalog-discovery.md for wired RPC, cache/error/timeout policy and CLI-auth isolation. Full integration verification remains before finalization.
 <!-- SECTION:NOTES:END -->

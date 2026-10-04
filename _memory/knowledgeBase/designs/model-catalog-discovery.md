@@ -1,10 +1,9 @@
 # Model catalog discovery
 
-Status: discovery core implemented in `packages/daemon/src/model-discovery.ts`
-(TASK-90). The OpenAI-compatible adapter is implemented (TASK-90.4). Nothing
-registers adapters or calls the service yet. The remaining adapters are TASK-90.1,
-90.2, 90.3 and 90.5, and the settings-UI model pickers that consume discovered
-catalogs are TASK-89.
+The discovery core lives in `packages/daemon/src/model-discovery.ts` (TASK-90).
+The daemon constructs it, registers the OpenAI-compatible adapter (TASK-90.4), and
+exposes it through `models.discover` (TASK-120). The remaining adapters are TASK-90.1,
+90.2, 90.3 and 90.5. Settings host/UI consumers are being integrated under TASK-89.
 
 ## Problem
 
@@ -31,29 +30,49 @@ Node APIs. Protocol contributes only the data types and `withCatalogOverrides()`
   `AbortSignal`.
 - `ModelDiscoveryService`: holds registered adapters and a cache.
   `resolveCatalog(profile, credential)` returns the profile with discovered entries
-  merged in.
+  merged in. `resolveCatalogDetailed(profile, credential, refresh)` additionally
+  returns `live`, `cached`, `stale` or `fallback` and a safe error code.
 - `mergeDiscoveredCatalog(profile, discovered)`: builds the override list under
   the canonical-name policy below and delegates to `withCatalogOverrides()`.
 
 ## Caching
 
-Successful results are cached for `DISCOVERY_CACHE_TTL_MS` under a key made of the
-adapter name, profile ID, and a SHA-256 fingerprint of the credential (never the raw
-value). Rotating a credential therefore refetches right away. Failures are not cached,
-so a transient outage does not pin the profile to the shipped catalog for a full TTL.
-Concurrent lookups with the same key share one in-flight fetch.
+Successful results are cached for `DISCOVERY_CACHE_TTL_MS` under a full SHA-256 hash
+of the adapter, profile configuration and credential. Endpoint/configuration changes
+and credential rotation partition requests. Keys and catalogs remain in daemon
+memory. Concurrent lookups share one in-flight request. Explicit refresh bypasses
+freshness; a failed refresh retains stale entries but expires freshness so an
+ordinary subsequent request retries. Failures do not replace successful cache data.
 
 ## Failure policy
 
-In each of these cases `resolveCatalog` returns the shipped profile unchanged and never
-rejects:
+Discovery never rejects for normal endpoint failures. Without cached entries it
+returns the submitted profile's shipped/manual catalog; with cached entries it serves
+a stale merged list. Safe errors distinguish `auth`, `timeout`, `unsupported` and
+`unavailable`:
 
 - no adapter handles the profile
 - the adapter needs a credential and none is available (the adapter is not called)
 - the fetch rejects or times out, or the response is not OK
 - the adapter throws, including from `handles()`
 
-Failures go only to an optional injected logger.
+The optional logger receives only a fixed error category, never raw errors, URLs or
+credentials. A promise deadline bounds discovery even if an adapter ignores abort.
+
+## Settings RPC boundary
+
+`models.discover` accepts a runtime-validated profile, optional credential and refresh
+flag. It returns only catalog entries, source and safe error status. A stored key
+supplied by the extension takes precedence over ambient daemon credentials; `noAuth`
+suppresses credential use. The webview does not construct this request directly.
+
+`models.list` additionally accepts an explicit Claude/Codex provider and refresh flag,
+mutually exclusive with a session ID. These settings requests use the unprofiled CLI
+fetch/cache and optional source/error fields. Refresh runs the bounded startup-style
+model enumeration without a conversational session or prompt. Existing session and
+empty-parameter calls retain their runner selection behavior. Settings do not borrow
+an arbitrary live runner because even an unprofiled session can have a distinct launch
+environment. A failed refresh retains a previously usable list.
 
 ## Canonical names for discovered models
 
@@ -91,6 +110,9 @@ over once a shipped preset or a provider-declared canonical names it.
 - Credential: optional, because local servers usually need none. A Bearer token is sent
   only when the request origin matches one of the profile's own endpoints, so an
   override `url` on another host never receives the key.
+- Redirects are rejected so an authenticated request cannot forward its key through
+  a cross-origin redirect. HTTP 401/403 map to authentication failure; 404/405 map to
+  unsupported discovery.
 - Parsing: a body without a `data` array is a failure, so the service falls back.
   Entries without a string id are skipped and duplicate ids are dropped. No canonical is
   declared, so every newly discovered model gets a profile-scoped canonical.
@@ -102,6 +124,5 @@ over once a shipped preset or a provider-declared canonical names it.
 - `vsagent.providerProfiles` can be set from workspace settings, and it is not
   restricted under workspace trust. When discovery is wired in, decide whether
   `modelDiscovery` (and profile endpoints generally) should need a trusted workspace.
-- Wiring: the service is not yet constructed by the daemon server or exposed over RPC.
-  Where the merged catalog reaches the extension's picker and the fallback chain is
-  still to be decided with TASK-89.
+- Settings consumes the detailed RPC without changing saved choices on refresh.
+  Automatic fallback catalog wiring remains separate from settings discovery.
