@@ -5,8 +5,9 @@ Existing native settings, secret commands, and the per-session SettingsPanel rem
 separate surfaces. The custom panel uses the same persisted settings and credentials.
 
 The expansion below is approved for implementation under TASK-113, TASK-114 and
-TASK-89. It does not describe shipped behavior until the corresponding increments
-are integrated.
+TASK-89. The host contracts for defaults/advanced profile edits and the runtime
+machine-local profile filtering are integrated. Their new forms and model catalog
+consumers remain in implementation; the complete UI below is the target behavior.
 
 ## Approved complete settings surface
 

@@ -52,6 +52,9 @@ switching between profiles of the same agent goes through `profiles.set` and the
 composer's idle-only profile picker; quota and manual switches share the daemon's
 `switchProfile` stop/reattach path, and the preview and switch share one model
 translation in `protocol`. Cross-agent switching is not implemented. See [provider profiles](../knowledgeBase/designs/session-profile-selection.md).
+Machine-scoped `disabledProviderProfiles` filters new-session and composer choices;
+the extension rechecks visibility before launching or switching. Definitions and
+recorded session profiles remain available for existing-session resume.
 Shipped preset catalogs can be overlaid with live provider model lists by the daemon's
 `ModelDiscoveryService` (adapter interface, TTL cache, fallback to the shipped catalog,
 merge via `withCatalogOverrides()`). No adapter or caller is wired yet. See
@@ -60,7 +63,9 @@ merge via `withCatalogOverrides()`). No adapter or caller is wired yet. See
 **Settings editor:** a singleton VS Code webview edits Providers and Environment
 through typed messages in `session-view`. The extension's settings service validates
 scoped sparse writes and SecretStorage operations, retains per-target conflict
-baselines, and serializes its mutations. The host adapter orders external refreshes;
+baselines, and serializes its mutations. Its typed host contract also supports scoped
+session defaults and advanced profile fields; the expanded forms are being integrated.
+The host adapter orders external refreshes;
 the React forms keep transient drafts and never receive stored secrets. Configuration
 and credential writes report separate outcomes. Native settings and existing secret
 commands remain compatible. See [custom settings](../knowledgeBase/designs/custom-settings-window.md).
