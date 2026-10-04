@@ -172,6 +172,29 @@ header, `6px` on a subagent header and the live status line, `5px` on delegated 
 rows. Must be disabled under `prefers-reduced-motion: reduce`; the mock does not say so,
 but shipping an infinite pulse without that guard is wrong.
 
+## Status marks
+
+Status marks follow the sidebar's light model (`sidebar-visual-spec.md`): a mark that is
+lit, moving, or saturated means something is live, and a settled state recedes. A solid
+saturated green circle is never drawn, because it reads as either "active" or
+"new/unread" and both are wrong for finished work. Green, at full strength, is reserved
+for `--va-add` (added lines).
+
+| State | Mark | Colour |
+| --- | --- | --- |
+| Tool call or subagent pending | the sidebar's turning circular-arrows mark (`va-spin`) | `--va-running` (blue) |
+| Tool call or subagent succeeded | `✓` | muted green, a `color-mix` of `--va-accent-green` toward `--va-text-muted` |
+| Tool call or subagent failed | `✕` | `--va-accent-red` |
+| Header dot, running | turning circular-arrows mark, as the sidebar session row | `--va-running` |
+| Header dot, idle | solid dot, the sidebar's idle treatment | `--va-dot-idle` (muted grey) |
+| Test card passed counts and badge, completed plan entry | text and glyph | the same muted green as a succeeded tool call |
+
+The subagent lane header uses the same marks as a tool call, so a finished lane shows
+the muted `✓` rather than a green dot. While it runs, the turning mark is the lane's one
+live marker; it is not paired with a second pulsing dot. Under
+`prefers-reduced-motion: reduce` the turning mark stops and keeps its shape, as in the
+sidebar.
+
 ## Component anatomy
 
 ### Header (mock 5b)
