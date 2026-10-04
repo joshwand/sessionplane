@@ -497,6 +497,16 @@ Spike results:
     built-in `codex app-server daemon` subcommand (untested), so a crash of the
     app-server itself still ends turns.
   - Untested: Unix socket mode and server/client version skew.
+  - Hosting (TASK-9.6 evidence, codex 0.160.0): vsagent will launch a detached
+    `codex app-server --listen unix://PATH` per pool key, to be owned by the generic
+    supervisor once that supports discovery.
+    - Why not daemon mode: `codex app-server daemon` is isolated per `CODEX_HOME`, but it
+      ignores `-c` overrides, which breaks credential-overlay isolation. It also
+      installs a managed binary copy and leaves an updater process running.
+    - Socket transport: the Unix socket speaks WebSocket, so clients connect with
+      `ws+unix://`. Codex places the socket in a 0700 directory with a 0600 socket,
+      and `--ws-auth` does not apply, so filesystem permissions are the access control.
+    - Survival: a `--listen unix://` server survives its launcher exiting.
 
 Per-runner reattach needs:
 
