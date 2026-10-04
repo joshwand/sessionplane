@@ -184,9 +184,10 @@ describe('runner supervisor', () => {
     const { ready } = await start('torn', Buffer.concat([whole, torn]));
     const c = collector();
     const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: c.handlers });
-    expect(client.replayEndOffset).toBe(whole.length);
     await until(() => c.text('stderr').includes('child-ready'));
     expect(c.text('stdout')).toBe('kept\n');
+    // The child's own output starts right after the whole record: the torn bytes were removed.
+    expect(c.chunks.find((chunk) => chunk.stream === 'stderr')!.offset).toBe(whole.length);
     client.close();
   });
 

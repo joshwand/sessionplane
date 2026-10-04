@@ -14,7 +14,7 @@ const SEGMENT_BYTES = 100;
 const SOFT_CAP_BYTES = 200;
 const HUGE_BYTES = 10_000_000;
 const LINE_WIDTH = 20;
-const LINE_GAP_MS = 4;
+const LINE_GAP_MS = 10;
 const LINES = 30;
 /**
  * Each test starts a real supervisor process, which on a cold machine (empty page
@@ -127,6 +127,7 @@ function segments(directory: string): Array<{ start: number; size: number }> {
   }).sort((a, b) => a.start - b.start);
 }
 
+const linesIn = (chunks: OutputChunk[]): string[] => Buffer.concat(chunks.map((c) => c.data)).toString().split('\n').map((l) => l.trim()).filter((l) => l.startsWith('line-'));
 const lastNumber = (line: string): number => Number(line.slice('line-'.length));
 
 describe('output log retention', { timeout: TEST_TIMEOUT_MS }, () => {
@@ -146,13 +147,17 @@ describe('output log retention', { timeout: TEST_TIMEOUT_MS }, () => {
     fullClient.close();
     expect(full.chunks.map((c) => c.offset)).toEqual(seen.chunks.map((c) => c.offset));
     // Replay from a mid-log record boundary lying in a later segment.
-    const middle = seen.chunks[LINES - 7]!;
+    // Lines written close together can share a record, so the expected line count comes from the records, not their index.
+    const middleIndex = seen.chunks.length - 8;
+    const middle = seen.chunks[middleIndex]!;
+    const expectedTail = linesIn(seen.chunks.slice(middleIndex));
     const tail = collector();
     const tailClient = await attach(s, middle.offset, tail.handlers);
-    await until(() => tail.lines().length === 8);
+    await until(() => tail.lines().length === expectedTail.length);
     tailClient.close();
     expect(tail.chunks[0]!.offset).toBe(middle.offset);
-    expect(tail.lines()[7]).toBe(`line-${LINES}`);
+    expect(tail.lines()).toEqual(expectedTail);
+    expect(tail.lines().at(-1)).toBe(`line-${LINES}`);
   });
 
   it('keeps unacknowledged data below the hard cap and refuses nothing', async () => {
@@ -170,7 +175,9 @@ describe('output log retention', { timeout: TEST_TIMEOUT_MS }, () => {
     const s = await start('acked', { segmentBytes: SEGMENT_BYTES, maxLogBytes: SOFT_CAP_BYTES, hardMaxLogBytes: HUGE_BYTES });
     const { client, seen } = await emit(s, LINES);
     client.ack(seen.chunks[seen.chunks.length - 1]!.nextOffset);
-    await until(() => segments(s.directory)[0]!.start > 0);
+    // Trim deletes several files one after another; wait for the whole pass, not its first deletion.
+    const totalBytes = (): number => segments(s.directory).reduce((sum, f) => sum + f.size, 0);
+    await until(() => segments(s.directory)[0]!.start > 0 && totalBytes() <= SOFT_CAP_BYTES);
     client.close();
     const files = segments(s.directory);
     const earliest = files[0]!.start;
@@ -194,8 +201,9 @@ describe('output log retention', { timeout: TEST_TIMEOUT_MS }, () => {
     expect(rest.lines().at(-1)).toBe(`line-${LINES}`);
     // New output continues the absolute offsets.
     const before = rest.chunks.length;
+    const linesBefore = rest.lines().length;
     reattached.write('emit 3\n');
-    await until(() => rest.chunks.length >= before + 3);
+    await until(() => rest.lines().length >= linesBefore + 3);
     expect(rest.chunks[before]!.offset).toBe(gap.endOffset);
     expect(lastNumber(rest.lines().at(-1)!)).toBe(LINES + 3);
     reattached.close();
@@ -204,7 +212,9 @@ describe('output log retention', { timeout: TEST_TIMEOUT_MS }, () => {
   it('protects data at or after the acknowledged offset even over the soft cap', async () => {
     const s = await start('protected', { segmentBytes: SEGMENT_BYTES, maxLogBytes: SEGMENT_BYTES, hardMaxLogBytes: HUGE_BYTES });
     const { client, seen } = await emit(s, LINES);
-    const acked = seen.chunks[10]!.nextOffset;
+    const ackedIndex = Math.floor(seen.chunks.length / 3);
+    const acked = seen.chunks[ackedIndex]!.nextOffset;
+    const linesBeforeAck = linesIn(seen.chunks.slice(0, ackedIndex + 1)).length;
     client.ack(acked);
     await until(() => segments(s.directory)[0]!.start > 0);
     const earliest = segments(s.directory)[0]!.start;
@@ -212,9 +222,9 @@ describe('output log retention', { timeout: TEST_TIMEOUT_MS }, () => {
     // The segment holding the acknowledged offset survives, so the client can still resume from it.
     const resumed = collector();
     const resumedClient = await attach(s, acked, resumed.handlers);
-    await until(() => resumed.lines().length === LINES - 10);
+    await until(() => resumed.lines().length === LINES - linesBeforeAck);
     resumedClient.close();
-    expect(resumed.lines()[0]).toBe('line-11');
+    expect(resumed.lines()[0]).toBe(`line-${linesBeforeAck + 1}`);
     client.close();
   });
 
@@ -235,7 +245,7 @@ describe('output log retention', { timeout: TEST_TIMEOUT_MS }, () => {
     const s = await start('ackcheck', { segmentBytes: SEGMENT_BYTES, maxLogBytes: SEGMENT_BYTES, hardMaxLogBytes: HUGE_BYTES });
     const { client, seen } = await emit(s, 12);
     const end = seen.chunks.at(-1)!.nextOffset;
-    client.ack(seen.chunks[3]!.nextOffset);
+    client.ack(seen.chunks[Math.floor(seen.chunks.length / 4)]!.nextOffset);
     client.ack(end);
     await until(() => segments(s.directory)[0]!.start > 0);
     client.ack(0); // below the earliest offset: harmless
@@ -262,12 +272,14 @@ describe('output log retention', { timeout: TEST_TIMEOUT_MS }, () => {
     appendFileSync(newestPath, encodeLogRecord('stdout', Buffer.from('torn-record')).subarray(0, 8));
 
     const second = await start('reuse', limits);
-    expect(statSync(newestPath).size).toBe(newest.size);
+    // The new child's ready line is appended at startup, possibly after the attach below; wait for it so the replay end is fixed.
+    await until(() => { const newestNow = segments(second.directory).at(-1)!; return newestNow.start + newestNow.size >= end + READY_RECORD_BYTES; });
+    // The torn bytes are gone: the replay end below is exactly the old end plus the new ready record.
     const replayed = collector();
     const reattached = await attach(second, 0, replayed.handlers);
     await until(() => replayed.chunks.length >= seen.chunks.length);
     expect(replayed.chunks.slice(0, seen.chunks.length).map((c) => c.offset)).toEqual(seen.chunks.map((c) => c.offset));
-    expect(reattached.replayEndOffset).toBe(end);
+    expect(reattached.replayEndOffset).toBe(end + READY_RECORD_BYTES);
     reattached.write('emit 1\n');
     await until(() => replayed.chunks.some((c) => c.offset >= end && c.data.toString().startsWith('line-')));
     expect(replayed.chunks.find((c) => c.offset >= end && c.data.toString().startsWith('line-'))!.offset).toBe(end + replayed.chunks.filter((c) => c.offset >= end && !c.data.toString().startsWith('line-')).reduce((sum, c) => sum + 5 + c.data.length, 0));

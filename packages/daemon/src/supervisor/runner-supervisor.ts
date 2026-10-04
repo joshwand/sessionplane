@@ -14,7 +14,7 @@ import {
   FrameDecoder, MAX_RECORD_DATA_BYTES, ProtocolError, encodeFrame, nextOffset, parseLogRecords,
   type ExitInfo, type ExitReason, type OutputStream, type SupervisorFrame,
 } from './protocol.js';
-import { OutputLog, checkRetention } from './output-log.js';
+import { OutputLog, checkRetention, type OutputLogIo } from './output-log.js';
 import { processAlive, processStartTime } from './process-identity.js';
 
 /** Legacy single-file log name; a file with this name is migrated to the first segment on startup. */
@@ -70,6 +70,8 @@ export interface RunnerSupervisorConfig {
   maxLogBytes?: number;
   /** Total log size above which the oldest segments are deleted even if unacknowledged (default DEFAULT_HARD_MAX_LOG_BYTES). */
   hardMaxLogBytes?: number;
+  /** Replaces the log's filesystem calls; a seam for simulating disk failures in tests. */
+  logIo?: OutputLogIo;
   /** Attach token to require instead of a generated one, for a launcher that must hold it before the supervisor is up. Must be unguessable. */
   token?: string;
 }
@@ -181,7 +183,7 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
   let log: OutputLog | undefined;
   let child: ChildProcess | undefined;
   try {
-    log = new OutputLog(config.directory, config);
+    log = new OutputLog(config.directory, config, config.logIo);
     return await startSupervisor(config, socketPath, token, log, releaseLock, (spawned) => { child = spawned; });
   } catch (error) {
     signalChild(child, 'SIGKILL');
