@@ -1,4 +1,12 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { CodexAppServerTransport, type CodexAppServerOptions, type CodexNotification, type CodexServerRequest, type JsonRpcId } from './codex-app-server.js';
+
+/** Prefix of the per-launch temporary directory holding an app-server socket. */
+const SOCKET_DIR_PREFIX = 'vsagent-codex-';
+const SOCKET_FILE_NAME = 'app-server.sock';
 
 type Listener = Pick<CodexAppServerOptions, 'onNotification' | 'onRequest' | 'onStderr' | 'onExit'>;
 interface Entry { transport: CodexAppServerTransport; listeners: Set<Listener>; owners: Map<string, Listener>; failed: boolean; reconnect(): void; }
@@ -12,7 +20,15 @@ export class CodexConnectionPool {
     return () => this.observers.delete(listener);
   }
   private readonly entries = new Map<string, Entry>();
+  private readonly socketDirs: string[] = [];
   constructor(private readonly defaults: CodexAppServerOptions = {}, private readonly factory = (options: CodexAppServerOptions) => new CodexAppServerTransport(options)) {}
+
+  /** A fresh private socket path (0700 directory) for one app-server launch. */
+  private allocateSocketPath(): string {
+    const dir = mkdtempSync(join(tmpdir(), SOCKET_DIR_PREFIX));
+    this.socketDirs.push(dir);
+    return join(dir, SOCKET_FILE_NAME);
+  }
 
   lease(options: CodexAppServerOptions = {}): CodexAppServerTransport {
     if (this.closed) throw new Error('Codex connection pool is closed');
@@ -29,7 +45,9 @@ export class CodexConnectionPool {
         created.failed = false;
       }};
       const createTransport = (): CodexAppServerTransport => {
-        const transport = this.factory({ ...this.defaults, ...options, env,
+        const launch = { ...this.defaults, ...options };
+        const transport = this.factory({ ...launch, env,
+          ...(launch.spawnProcess === undefined && launch.socketPath === undefined ? { socketPath: this.allocateSocketPath() } : {}),
           onNotification: (notification: CodexNotification) => {
             if (created.failed || created.transport !== transport) return;
             for (const observer of this.observers) observer(notification);
@@ -76,6 +94,7 @@ export class CodexConnectionPool {
     for (const entry of this.entries.values()) entry.transport.close();
     this.entries.clear();
     this.observers.clear();
+    for (const dir of this.socketDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   }
 }
 
