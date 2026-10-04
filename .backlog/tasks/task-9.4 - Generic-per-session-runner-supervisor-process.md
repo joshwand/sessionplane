@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-04 05:48'
-updated_date: '2026-10-04 06:26'
+updated_date: '2026-10-04 08:18'
 labels:
   - lifecycle
   - daemon
@@ -48,6 +48,8 @@ Agent-lifecycle section 6.9 decisions 1, 4 and 5: a supervisor process that owns
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Review fixes 1-7 done in worktree commits 40da06a, b0cda4f: listen-before-spawn, pidfile lock, 0700/0600 modes, boundary validation and torn-tail truncation, single-client replace, launch hardening, 17 supervisor tests passing. Unmerged.
 
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 plus review fixes (40da06a, b0cda4f) merged to main at 073a131. Orchestrator verified 17 supervisor tests and tsc on branch and main; full daemon suite passed after merge. Docs updated: systemArchitecture.md, repoStructure.md, agent-lifecycle.md 6.9. Remaining: AC3 retention, AC4 discovery with identity proof, AC5 stop and idle timeout. Untested: Electron launch path, stale-lock recovery.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] AC5 increment on branch worktree-agent-a73ba5d470d658257 (574d74f, unmerged): stop frame (type 4), killGraceMs SIGTERM-to-SIGKILL escalation, idleTimeoutMs (default 30 min, 0 disables), exit reasons child-exit/stop/idle-timeout in exit.json and exit frame; 6 new tests. Orchestrator ran test/supervisor/ 9 times: 8 passed 23/23, the first cold run failed 1 test (flake, unidentified); tsc -b clean. The subagent could not run backlog commands from its worktree (harness refusal), so this note is the orchestrator record. Under Sonnet review.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
