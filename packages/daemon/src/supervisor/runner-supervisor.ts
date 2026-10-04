@@ -6,12 +6,12 @@
  * bytes it carries; provider knowledge belongs to the client side.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { chmodSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import {
   FrameDecoder, LOG_RECORD_HEADER_BYTES, MAX_RECORD_DATA_BYTES, ProtocolError, encodeFrame, encodeLogRecord, nextOffset, parseLogRecords,
-  type ExitInfo, type OutputStream, type SupervisorFrame,
+  type ExitInfo, type ExitReason, type OutputStream, type SupervisorFrame,
 } from './protocol.js';
 
 export const OUTPUT_LOG_FILE = 'output.log';
@@ -25,6 +25,16 @@ const FILE_MODE = 0o600;
 /** sun_path is 104 bytes on macOS (103 usable plus the terminator) and 108 on Linux. */
 export const MAX_SOCKET_PATH_BYTES = 103;
 const DEFAULT_EXIT_LINGER_MS = 30_000;
+/** Default wait between SIGTERM and SIGKILL when terminating the child. */
+export const DEFAULT_KILL_GRACE_MS = 5_000;
+/** Default time with no client attached before the supervisor stops itself. */
+export const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60_000;
+/** Upper bound on waiting for clients to drain after the final exit frame on a non-lingering shutdown. */
+const CLIENT_DRAIN_MS = 250;
+/** After SIGKILL, how long to wait for the child's stdio to close before finishing regardless. */
+export const POST_KILL_DEADLINE_MS = 2_000;
+/** Largest delay setTimeout honours; larger values fire immediately. */
+export const MAX_TIMER_MS = 2 ** 31 - 1;
 const REPLAY_READ_BYTES = 256 * 1024;
 
 export interface RunnerSupervisorConfig {
@@ -39,6 +49,42 @@ export interface RunnerSupervisorConfig {
   socketPath?: string;
   /** How long to keep serving after the child exits so a client can collect the tail. */
   exitLingerMs?: number;
+  /** Wait between SIGTERM and SIGKILL when stopping the child (default DEFAULT_KILL_GRACE_MS). */
+  killGraceMs?: number;
+  /**
+   * Stops the supervisor after this long with no client attached and no input.
+   * Defaults to DEFAULT_IDLE_TIMEOUT_MS; 0 disables.
+   */
+  idleTimeoutMs?: number;
+}
+
+/**
+ * Write a small JSON record so readers never observe it partially written:
+ * the content goes to a temporary sibling that is then renamed over the target.
+ */
+function writeRecordAtomically(path: string, value: unknown): void {
+  const temporary = `${path}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify(value), { mode: FILE_MODE });
+  renameSync(temporary, path);
+}
+
+function checkDuration(name: string, value: number | undefined): void {
+  if (value === undefined) return;
+  if (!Number.isFinite(value) || value < 0 || value > MAX_TIMER_MS) {
+    throw new Error(`${name} must be between 0 and ${MAX_TIMER_MS} milliseconds; got ${value}.`);
+  }
+}
+
+/**
+ * Signals the child's whole process group (the child is spawned as a group
+ * leader), so grandchildren holding its stdio are terminated with it.  Falls
+ * back to the child alone if the group cannot be signalled.
+ */
+function signalChild(child: ChildProcess | undefined, signal: NodeJS.Signals): void {
+  if (!child || child.pid === undefined) return;
+  try { process.kill(-child.pid, signal); return; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return; }
+  try { child.kill(signal); } catch { /* already gone */ }
 }
 
 export interface SupervisorReady { type: 'ready'; pid: number; childPid: number | undefined; socketPath: string; }
@@ -132,6 +178,9 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
   if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
     throw new Error(`Socket path is ${Buffer.byteLength(socketPath)} bytes; unix sockets allow at most ${MAX_SOCKET_PATH_BYTES}: ${socketPath}`);
   }
+  checkDuration('exitLingerMs', config.exitLingerMs);
+  checkDuration('killGraceMs', config.killGraceMs);
+  checkDuration('idleTimeoutMs', config.idleTimeoutMs);
   mkdirSync(config.directory, { recursive: true, mode: DIRECTORY_MODE });
   chmodSync(config.directory, DIRECTORY_MODE);
   const releaseLock = acquireLock(config.directory, socketPath);
@@ -141,7 +190,7 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
     log = new OutputLog(join(config.directory, OUTPUT_LOG_FILE));
     return await startSupervisor(config, socketPath, log, releaseLock, (spawned) => { child = spawned; });
   } catch (error) {
-    child?.kill('SIGKILL');
+    signalChild(child, 'SIGKILL');
     log?.close();
     rmSync(socketPath, { force: true });
     releaseLock();
@@ -155,7 +204,15 @@ async function startSupervisor(
 ): Promise<{ ready: SupervisorReady; finished: Promise<void> }> {
   let child: ChildProcess | undefined;
   const clients = new Set<Socket>();
-  let exit: (ExitInfo & { endOffset: number }) | undefined;
+  let exit: (ExitInfo & { endOffset: number; reason: ExitReason }) | undefined;
+  let terminationReason: ExitReason | undefined;
+  let killTimer: NodeJS.Timeout | undefined;
+  let hardDeadlineTimer: NodeJS.Timeout | undefined;
+  let childExitInfo: ExitInfo | undefined;
+  let shuttingDown = false;
+  const connections = new Set<Socket>();
+  let idleTimer: NodeJS.Timeout | undefined;
+  const idleTimeoutMs = config.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   let lingerTimer: NodeJS.Timeout | undefined;
   let resolveFinished!: () => void;
   const finished = new Promise<void>((resolve) => { resolveFinished = resolve; });
@@ -174,18 +231,57 @@ async function startSupervisor(
   };
 
   const shutdown = (): void => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    if (hardDeadlineTimer) clearTimeout(hardDeadlineTimer);
     if (lingerTimer) clearTimeout(lingerTimer);
-    for (const client of clients) client.destroy();
-    const steps: Array<() => void> = [() => { server.close(); }, () => log.close(), () => rmSync(socketPath, { force: true }), releaseLock];
-    for (const step of steps) { try { step(); } catch { /* shutdown must reach resolveFinished */ } }
-    resolveFinished();
+    if (killTimer) clearTimeout(killTimer);
+    if (idleTimer) clearTimeout(idleTimer);
+    const sockets = [...clients];
+    for (const client of sockets) client.end();
+    const finalize = (): void => {
+      for (const connection of connections) connection.destroy();
+      const steps: Array<() => void> = [() => { server.close(); }, () => log.close(), () => rmSync(socketPath, { force: true }), releaseLock];
+      for (const step of steps) { try { step(); } catch { /* shutdown must reach resolveFinished */ } }
+      resolveFinished();
+    };
+    // end() flushes the exit frame; give clients a moment to read it before closing.
+    if (sockets.length === 0) finalize(); else setTimeout(finalize, CLIENT_DRAIN_MS);
   };
   const finish = (info: ExitInfo): void => {
     if (exit) return;
-    exit = { ...info, endOffset: log.size };
-    try { writeFileSync(join(config.directory, EXIT_FILE), JSON.stringify(exit), { mode: FILE_MODE }); } catch { /* the exit frame below still reports it */ }
+    if (killTimer) clearTimeout(killTimer);
+    if (hardDeadlineTimer) clearTimeout(hardDeadlineTimer);
+    if (idleTimer) clearTimeout(idleTimer);
+    child?.stdout?.destroy();
+    child?.stderr?.destroy();
+    const reason = terminationReason ?? 'child-exit';
+    exit = { ...info, endOffset: log.size, reason };
+    try { writeRecordAtomically(join(config.directory, EXIT_FILE), exit); } catch { /* the exit frame below still reports it */ }
     for (const client of clients) send(client, exitFrame());
-    lingerTimer = setTimeout(shutdown, config.exitLingerMs ?? DEFAULT_EXIT_LINGER_MS);
+    // A requested termination has nothing left to collect; only a spontaneous exit lingers.
+    if (reason === 'child-exit') lingerTimer = setTimeout(shutdown, config.exitLingerMs ?? DEFAULT_EXIT_LINGER_MS);
+    else shutdown();
+  };
+  // SIGTERM now, SIGKILL if the child is still alive after the grace period.
+  const terminate = (reason: ExitReason): void => {
+    if (exit) { if (reason === 'stop') shutdown(); return; }
+    if (terminationReason) return;
+    terminationReason = reason;
+    if (idleTimer) clearTimeout(idleTimer);
+    signalChild(child, 'SIGTERM');
+    killTimer = setTimeout(() => {
+      signalChild(child, 'SIGKILL');
+      // A descendant that escaped the process group can hold the stdio open forever; stop waiting for 'close'.
+      hardDeadlineTimer = setTimeout(() => finish(childExitInfo ?? { code: null, signal: 'SIGKILL' }), POST_KILL_DEADLINE_MS);
+    }, config.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
+  };
+  // The idle clock runs only while no client is attached; attach and input restart it.
+  const restartIdleClock = (): void => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = undefined;
+    if (idleTimeoutMs <= 0 || exit || terminationReason || clients.size > 0) return;
+    idleTimer = setTimeout(() => terminate('idle-timeout'), idleTimeoutMs);
   };
 
   // Replays [from, log.size) in order.  Runs synchronously so that nothing is
@@ -204,11 +300,15 @@ async function startSupervisor(
   };
 
   const server: Server = createServer((socket) => {
+    if (shuttingDown) { socket.destroy(); return; }
+    connections.add(socket);
+    socket.on('close', () => connections.delete(socket));
     const decoder = new FrameDecoder();
     let attached = false;
     let failed = false;
     socket.on('data', (chunk) => {
       if (failed) return;
+      if (shuttingDown) { socket.destroy(); return; }
       try {
         for (const frame of decoder.push(chunk)) {
           if (frame.type === 'attach') {
@@ -222,13 +322,17 @@ async function startSupervisor(
             send(socket, { type: 'attached', startOffset: frame.ackedOffset, endOffset: log.size, childPid: child?.pid });
             replay(socket, frame.ackedOffset);
             clients.add(socket);
+            restartIdleClock();
             if (exit) send(socket, exitFrame());
           } else if (!attached) {
             throw new ProtocolError('Attach must be the first frame.');
           } else if (frame.type === 'input') {
+            restartIdleClock();
             if (!exit) child?.stdin?.write(frame.data);
           } else if (frame.type === 'ack') {
             // Retention is not implemented; acks carry no supervisor-side effect yet.
+          } else if (frame.type === 'stop') {
+            terminate('stop');
           } else {
             throw new ProtocolError('Unexpected frame from client.');
           }
@@ -239,7 +343,7 @@ async function startSupervisor(
         socket.end();
       }
     });
-    socket.on('close', () => { clients.delete(socket); });
+    socket.on('close', () => { if (clients.delete(socket)) restartIdleClock(); });
     socket.on('error', () => { /* a vanished client must never affect the child */ });
   });
 
@@ -252,16 +356,20 @@ async function startSupervisor(
     cwd: config.cwd,
     env: config.environment ?? (process.env as Record<string, string>),
     stdio: ['pipe', 'pipe', 'pipe'],
+    // Own process group, so termination reaches grandchildren; not unref'd, so the supervisor still owns the child's lifetime.
+    detached: true,
   });
   onSpawn(child);
   child.stdout!.on('data', capture('stdout'));
   child.stderr!.on('data', capture('stderr'));
   child.stdin!.on('error', () => { /* child closed stdin; its exit is reported separately */ });
   child.on('error', (error) => { capture('stderr')(Buffer.from(`spawn failed: ${error.message}\n`)); finish({ code: null, signal: null }); });
+  child.on('exit', (code, signal) => { childExitInfo = { code, signal }; });
   // 'close' fires after the stdio streams drain, so the exit offset covers all output.
   child.on('close', (code, signal) => finish({ code, signal }));
 
+  restartIdleClock();
   const ready: SupervisorReady = { type: 'ready', pid: process.pid, childPid: child.pid, socketPath };
-  writeFileSync(join(config.directory, STATUS_FILE), JSON.stringify({ supervisorPid: process.pid, childPid: child.pid, socketPath }), { mode: FILE_MODE });
+  writeRecordAtomically(join(config.directory, STATUS_FILE), { supervisorPid: process.pid, childPid: child.pid, socketPath });
   return { ready, finished };
 }

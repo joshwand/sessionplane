@@ -7,7 +7,7 @@ import { connect, type Socket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   FrameDecoder, encodeFrame, nextOffset,
-  type ExitInfo, type OutputStream,
+  type ExitInfo, type ExitReason, type OutputStream,
 } from './protocol.js';
 import type { RunnerSupervisorConfig, SupervisorReady } from './runner-supervisor.js';
 
@@ -29,7 +29,7 @@ export interface OutputChunk {
  */
 export interface SupervisorHandlers {
   output: (chunk: OutputChunk) => void;
-  exit?: (info: ExitInfo & { endOffset: number }) => void;
+  exit?: (info: ExitInfo & { endOffset: number; reason: ExitReason }) => void;
   /** The socket closed or errored; the child is unaffected. */
   close?: (error?: Error) => void;
 }
@@ -70,6 +70,11 @@ export class RunnerSupervisorClient {
     this.socket.write(encodeFrame({ type: 'ack', offset }));
   }
 
+  /** Asks the supervisor to terminate its child and exit; the exit frame follows. */
+  stop(): void {
+    this.socket.write(encodeFrame({ type: 'stop' }));
+  }
+
   /** Detaches; the supervisor and its child keep running. */
   close(): void { this.socket.destroy(); }
 
@@ -98,7 +103,7 @@ function attachOnce(options: ConnectOptions): Promise<RunnerSupervisorClient> {
           } else if (frame.type === 'output') {
             options.handlers.output({ stream: frame.stream, offset: frame.offset, nextOffset: nextOffset(frame.offset, frame.data.length), data: frame.data });
           } else if (frame.type === 'exit') {
-            options.handlers.exit?.({ code: frame.code, signal: frame.signal, endOffset: frame.endOffset });
+            options.handlers.exit?.({ code: frame.code, signal: frame.signal, endOffset: frame.endOffset, reason: frame.reason });
           } else if (frame.type === 'error') {
             fail(new SupervisorConnectionError(frame.message));
           }
