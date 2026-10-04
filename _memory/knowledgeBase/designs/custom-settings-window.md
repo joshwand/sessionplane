@@ -4,9 +4,11 @@ Implemented under TASK-67, limited to provider setup and environment variables.
 Existing native settings, secret commands, and the per-session SettingsPanel remain
 separate surfaces. The custom panel uses the same persisted settings and credentials.
 
-The expansion below is proposed for review. It does not describe shipped behavior.
+The expansion below is approved for implementation under TASK-113, TASK-114 and
+TASK-89. It does not describe shipped behavior until the corresponding increments
+are integrated.
 
-## Proposed complete settings surface
+## Approved complete settings surface
 
 The custom window covers every vsagent-owned setting, including settings currently
 available only through native Settings or JSON. It does not edit the Claude or Codex
@@ -91,8 +93,8 @@ scopes, require the user to remove that reference before disabling it, with link
 to the relevant defaults form. If a pre-existing or externally edited setting
 references a disabled profile, retain and visibly flag the reference; require
 re-enabling or an explicit replacement when creating a session. Never silently
-treat a disabled primary as CLI authentication. These reference semantics and the
-navigation above require review before implementation.
+treat a disabled primary as CLI authentication. The reference guard and preservation
+of existing sessions are approved behavior.
 
 ### Delivery and verification
 
@@ -101,7 +103,7 @@ brief: defaults host/contracts, defaults UI, advanced profile fields, machine-lo
 visibility, provider-selecting CLI catalog access, discovery wiring/adapters, and
 settings catalog UI. Sequence agents touching shared settings files. Commit each
 verified increment, review it, and independently run integration verification before
-merging. Keep this proposed section distinct from the implemented specification
+merging. Keep this approved section distinct from the implemented specification
 below until the corresponding behavior lands.
 
 Verify setting coverage against the extension manifest and profile resolver; scope
