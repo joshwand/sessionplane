@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-21 21:47'
-updated_date: '2026-10-04 05:40'
+updated_date: '2026-10-04 05:53'
 labels:
   - settings
   - providers
@@ -57,6 +57,8 @@ Follow-up to TASK-67: populate the primary and subagent model pickers in the cus
 [8e4c1148-460e-4488-a78e-e61c4cc84bec] Rescoped to settings-UI-only per user-approved edit: TASK-89 now consumes TASK-90's catalog-discovery service (fetching, credentials, caching, non-text filtering) instead of implementing its own; added dependency on TASK-90. No implementation performed.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor: codex. User requests daemon-backed model dropdowns throughout the expanded custom window, including Claude/Codex CLI-auth defaults (TASK-113). Canonical custom-settings-window.md now records proposed dual catalog paths: provider-selected unprofiled daemon lists for CLI defaults, endpoint discovery for profile selectors. Current models.list has only sessionId and cannot explicitly request Codex without a session; discovery service has no server/RPC wiring. These prerequisites need bounded implementation tasks when the expansion is approved. No implementation started; existing TASK-89 UI acceptance criteria remain in force.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent settings_catalog committed 5d0ed49: additive provider-selected models.list and validated models.discover, source/error states, bounded timeout, full configuration/credential cache partition and stale retry. Agent daemon build and 64 tests pass. Parent reviewed code and independently passed 25 tests in model-discovery/model-list-provider/settings-catalog. Settings consumers remain; daemon prerequisite is TASK-120. Merge retained parent task plan and approval plus this agent checkpoint.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

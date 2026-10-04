@@ -32,6 +32,9 @@ import {
 
 import { forkSession } from '@anthropic-ai/claude-agent-sdk';
 import { WebSocket, WebSocketServer } from 'ws';
+import { z } from 'zod';
+import { ModelDiscoveryService } from './model-discovery.js';
+import { openAiCompatibleDiscoveryAdapter } from './discovery/openai-compatible.js';
 
 import { validateEnvironment } from '@vsagent/protocol';
 import type {
@@ -59,6 +62,7 @@ import { AttachmentError, validateAttachments, type UserContentBlock, type Valid
 import {
   credentialSafeSummary,
   resolveProfile,
+  resolveCredential,
   type ResolvedProfile,
 } from './provider-profile.js';
 import {
@@ -113,7 +117,7 @@ import { CodexRunner } from './runners/codex.js';
 import { CodexConnectionPool } from './runners/codex-pool.js';
 import { isCodexInstalled } from './runners/codex-executable.js';
 import { readAuthRequired } from './auth-status.js';
-import { fetchClaudeModelListAtStartup, fetchCodexModelListAtStartup } from './model-list-fetch.js';
+import { fetchClaudeModelListAtStartup, fetchCodexModelListAtStartup, STARTUP_MODEL_LIST_FETCH_TIMEOUT_MS } from './model-list-fetch.js';
 import type {
   ModelChoice,
   Runner,
@@ -182,6 +186,22 @@ export interface ForkFn {
   (sessionId: string, options: { upToMessageId?: string }): Promise<{ sessionId: string }>;
 }
 
+const discoveryProfileSchema = z.object({
+  id: z.string().trim().min(1), displayName: z.string(),
+  baseUrl: z.string().url().refine((url) => /^https?:/.test(url)),
+  harnessBaseUrl: z.object({ claude: z.string().url().optional(), codex: z.string().url().optional() }).optional(),
+  harnesses: z.array(z.enum(['claude', 'codex'])).min(1),
+  credentialEnvVar: z.string().optional(), env: z.record(z.string()).optional(),
+  anthropicCredentialVar: z.enum(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']).optional(),
+  noAuth: z.boolean().optional(),
+  catalog: z.array(z.object({ id: z.string().min(1), canonical: z.string().min(1), displayName: z.string().optional() })).min(1),
+  primaryModel: z.string(), subagentModel: z.string(),
+  modelDiscovery: z.object({ kind: z.literal('openai-compatible'), url: z.string().url().optional() }).optional(),
+});
+const modelsDiscoverSchema = z.object({ profile: discoveryProfileSchema, credential: z.string().optional(), refresh: z.boolean().optional() });
+const modelsListSchema = z.object({ sessionId: z.string().optional(), provider: z.enum(['claude', 'codex']).optional(), refresh: z.boolean().optional() })
+  .refine((p) => !(p.sessionId !== undefined && (p.provider !== undefined || p.refresh !== undefined)));
+
 export interface DaemonServerOptions {
   forkFn?: ForkFn;
   /**
@@ -234,6 +254,8 @@ export interface DaemonServerOptions {
    * runs, whether or not the real CLI is present on the test machine.
    */
   modelListFetchers?: Partial<Record<AgentProvider, () => Promise<ModelChoice[]>>>;
+  /** Injectable discovery service for deterministic endpoint tests. */
+  modelDiscoveryService?: ModelDiscoveryService;
 }
 
 /** Placeholder rootPath for sessions whose transcript never recorded a cwd. */
@@ -634,6 +656,8 @@ export class DaemonServer {
    * provider last reported, including across a daemon restart.
    */
   private readonly modelListCache = new Map<AgentProvider, ModelChoice[]>();
+  private readonly modelDiscovery: ModelDiscoveryService;
+  private readonly modelListRefreshes = new Map<AgentProvider, Promise<RpcRequestMap['models.list']['result']>>();
   private readonly modelListStorePath: string;
   private modelListWrites: Promise<void> = Promise.resolve();
   /** See DaemonServerOptions.modelListFetchers; undefined means "compute the real gated set". */
@@ -739,6 +763,8 @@ export class DaemonServer {
     this.profileFallbackStorePath = profileFallbackStorePath(env);
     this.modelListStorePath = modelListStorePath(env);
     this.modelListFetcherOverrides = options.modelListFetchers;
+    this.modelDiscovery = options.modelDiscoveryService ?? new ModelDiscoveryService({ logger: { warn: (message) => log('warn', message) } });
+    if (!options.modelDiscoveryService) this.modelDiscovery.registerAdapter(openAiCompatibleDiscoveryAdapter);
     this.sessions = new SessionService(env, {
       onDiffStatUpdate: (sessionId) => void this.pushSessionUpdate(sessionId),
       onSessionsRemoved: (sessionIds) => this.publishRemoved(sessionIds),
@@ -2781,8 +2807,28 @@ export class DaemonServer {
         return this.sessionSettings(p.sessionId);
       }
       case 'models.list': {
-        const p = params as RpcRequestMap['models.list']['params'];
+        const parsed = modelsListSchema.safeParse(params);
+        if (!parsed.success) throw new RpcError(RpcErrorCodes.InvalidParams, 'Invalid model list request');
+        const p = parsed.data;
+        // Settings use CLI-auth fetches/cache; an unprofiled session runner may
+        // still have session-specific environment/configuration.
+        if (p.provider !== undefined || p.refresh !== undefined) {
+          const provider = p.provider ?? 'claude';
+          if (p.refresh || !this.modelListCache.has(provider)) return this.refreshModelList(provider);
+          return { models: this.modelListCache.get(provider) ?? [], source: 'cached' };
+        }
         return { models: await this.listModels(p.sessionId) };
+      }
+      case 'models.discover': {
+        const parsed = modelsDiscoverSchema.safeParse(params);
+        if (!parsed.success || validateProfile(parsed.data.profile as ProviderProfile).length > 0) {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'Invalid model discovery request');
+        }
+        const { credential, refresh } = parsed.data;
+        const profile = parsed.data.profile as ProviderProfile;
+        const resolved = profile.noAuth ? undefined : resolveCredential(profile, credential).value;
+        const result = await this.modelDiscovery.resolveCatalogDetailed(profile, resolved, refresh);
+        return { catalog: result.profile.catalog, source: result.source, ...(result.error ? { error: result.error } : {}) };
       }
       case 'permissions.respond': {
         const p = params as RpcRequestMap['permissions.respond']['params'];
@@ -3586,6 +3632,36 @@ export class DaemonServer {
           }
         }),
     );
+  }
+
+  private refreshModelList(provider: AgentProvider): Promise<RpcRequestMap['models.list']['result']> {
+    const existing = this.modelListRefreshes.get(provider);
+    if (existing) return existing;
+    const pending = (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let error: 'timeout' | 'unavailable' | undefined;
+      try {
+        const fetchers = this.modelListFetcherOverrides ?? await this.computeDefaultModelListFetchers();
+        const fetcher = fetchers[provider];
+        if (fetcher) {
+          const models = await Promise.race([
+            fetcher(),
+            new Promise<never>((_, reject) => { timer = setTimeout(() => { error = 'timeout'; reject(new Error('timeout')); }, STARTUP_MODEL_LIST_FETCH_TIMEOUT_MS); }),
+          ]);
+          if (models.length > 0) {
+            this.modelListCache.set(provider, models);
+            void this.writeModelListStore();
+            return { models, source: 'live' as const };
+          }
+        }
+        error = 'unavailable';
+      } catch { error ??= 'unavailable'; log('warn', `model list refresh unavailable for ${provider}`); }
+      finally { clearTimeout(timer); }
+      const models = this.modelListCache.get(provider) ?? [];
+      return { models, source: models.length ? 'stale' as const : 'fallback' as const, error };
+    })().finally(() => { this.modelListRefreshes.delete(provider); });
+    this.modelListRefreshes.set(provider, pending);
+    return pending;
   }
 
   /** Persist the current modelListCache in full. Errors are logged, not thrown: the

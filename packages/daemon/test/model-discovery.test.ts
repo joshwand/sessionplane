@@ -293,3 +293,43 @@ describe('ModelDiscoveryService', () => {
     });
   });
 });
+
+describe('detailed discovery states', () => {
+  it('returns live, cached, stale and retries a failed refresh', async () => {
+    const base = profile({ id: 'fake-provider' });
+    const adapter = fakeAdapter({ fetch: async () => [{ id: 'new' }] });
+    const service = new ModelDiscoveryService();
+    service.registerAdapter(adapter);
+    expect((await service.resolveCatalogDetailed(base, 'key')).source).toBe('live');
+    expect((await service.resolveCatalogDetailed(base, 'key')).source).toBe('cached');
+    adapter.fetch.mockRejectedValueOnce(new Error('secret endpoint'));
+    const stale = await service.resolveCatalogDetailed(base, 'key', true);
+    expect(stale).toMatchObject({ source: 'stale', error: 'unavailable' });
+    expect(stale.profile.catalog.map((entry) => entry.id)).toContain('new');
+    expect((await service.resolveCatalogDetailed(base, 'key')).source).toBe('live');
+  });
+
+  it('partitions by endpoint/config and complete credential, and keeps logs safe', async () => {
+    const base = profile({ id: 'fake-provider' });
+    const warn = vi.fn();
+    const adapter = fakeAdapter({ fetch: async () => [{ id: 'new' }] });
+    const service = new ModelDiscoveryService({ logger: { warn } });
+    service.registerAdapter(adapter);
+    await service.resolveCatalogDetailed(base, 'secret');
+    await service.resolveCatalogDetailed({ ...base, baseUrl: 'https://other.test' }, 'secret');
+    await service.resolveCatalogDetailed(base, 'rotated-secret');
+    expect(adapter.fetch).toHaveBeenCalledTimes(3);
+    adapter.fetch.mockRejectedValueOnce(new Error('secret https://private.test/?key=secret'));
+    await service.resolveCatalogDetailed(base, 'secret', true);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/secret|private/);
+  });
+
+  it('bounds adapters that ignore AbortSignal and reports auth/unsupported', async () => {
+    const base = profile({ id: 'fake-provider' });
+    const service = new ModelDiscoveryService({ timeoutMs: 5 });
+    expect(await service.resolveCatalogDetailed(base, undefined)).toMatchObject({ error: 'unsupported' });
+    service.registerAdapter(fakeAdapter({ requiresCredential: true, fetch: () => new Promise(() => {}) }));
+    expect(await service.resolveCatalogDetailed(base, undefined)).toMatchObject({ error: 'auth' });
+    expect(await service.resolveCatalogDetailed(base, 'key')).toMatchObject({ error: 'timeout', source: 'fallback' });
+  });
+});
