@@ -4535,7 +4535,7 @@ export class DaemonServer {
           // client reopening the session re-supplies the chain.
           if (status === 'exited') this.clearFallbackChainState(activeSessionId);
         }
-        void this.broadcastSessionStatus(activeSessionId, mapRunnerStatus(status), status === 'idle');
+        void this.broadcastSessionStatus(activeSessionId, mapRunnerStatus(status));
         if (status === 'error' && !detach) this.jobCompletionDelivery?.request();
         if (status === 'idle') {
           const pending = this.interruptSends.get(activeSessionId);
@@ -5421,37 +5421,15 @@ export class DaemonServer {
     }, 40);
   }
 
-  /** True when the session's transcript was modified after the record's last activity time. */
-  private async transcriptNewerThan(session: Session): Promise<boolean> {
-    try {
-      const { mtimeMs } = await lstat(session.transcriptPath);
-      return mtimeMs > Date.parse(session.lastActivityAt);
-    } catch {
-      return false;
-    }
-  }
-
-  private async broadcastSessionStatus(
-    sessionId: string,
-    status: SessionStatus,
-    refreshClaudeFromDisk = false,
-  ): Promise<void> {
+  private async broadcastSessionStatus(sessionId: string, status: SessionStatus): Promise<void> {
     // knownSession, not findSession: a session created here has no
     // transcript until its first turn lands, and a status broadcast that
     // silently dropped it would leave the row frozen at its create-time text.
     // knownSession answers from the last published record when there is one,
     // which is the common case for a runner status flap (B25) — see its doc
     // comment for the freshness trade-off.
-    let base = await this.knownSession(sessionId);
+    const base = await this.knownSession(sessionId);
     if (base === undefined) return;
-    // A Claude turn can write an ai-title while no feed is open, so the
-    // remembered record's title may be stale once the runner goes idle.
-    // Only re-read when the transcript is newer than the remembered record, so
-    // an idle flap with nothing new on disk stays off the store (B25).
-    if (refreshClaudeFromDisk && base.provider === 'claude' && (await this.transcriptNewerThan(base))) {
-      this.sessions.invalidate();
-      base = (await this.findSessionAnywhere(sessionId)) ?? base;
-    }
     // onStatus carries the raw turn transition. The asynchronous lookup gives
     // task events and a following turn time to run, so an attached runner's
     // current status is authoritative here as it is for snapshots. A terminal

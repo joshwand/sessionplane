@@ -70,7 +70,7 @@ let token: string;
 beforeAll(async () => {
   mkdirSync(PROJECT_CWD, { recursive: true });
   mkdirSync(join(fixtureRoot, '.claude', 'projects'), { recursive: true });
-  transcripts = [writeTranscript(), writeTranscript(), writeTranscript(), writeTranscript()];
+  transcripts = [writeTranscript(), writeTranscript(), writeTranscript(), writeTranscript(), writeTranscript()];
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
@@ -192,18 +192,32 @@ describe('claude title changes are published', () => {
     client.close();
   });
 
-  it('an attached runner going idle republishes a title written while no feed was open', async () => {
+  it('a later ai-title does not override an earlier custom-title', async () => {
+    const { sessionId, path } = transcripts.shift()!;
+    const client = await connect();
+    await client.call('sessions.subscribe', { sessionId });
+    appendFileSync(path, titleLine('custom-title', 'customTitle', 'Title A', sessionId));
+    await eventually(() => client.updates.some((s) => s.sessionId === sessionId && s.title === 'Title A'));
+    const before = client.updates.length;
+    appendFileSync(path, titleLine('ai-title', 'aiTitle', 'Title B', sessionId));
+    await sleep(TITLE_DEBOUNCE_WAIT_MS);
+    const later = client.updates.slice(before).filter((s) => s.sessionId === sessionId);
+    expect(later.every((s) => s.title === 'Title A')).toBe(true);
+    client.close();
+  });
+
+  it('a title push during a running turn keeps the running status', async () => {
     const { sessionId, path } = transcripts.shift()!;
     const client = await connect();
     await client.call('sessions.resume', { sessionId });
     const runner = ScriptedRunner.last;
-    expect(runner).toBeDefined();
+    await client.call('sessions.subscribe', { sessionId });
     runner?.to('running');
-    appendFileSync(path, titleLine('ai-title', 'aiTitle', 'Generated while running', sessionId));
-    runner?.to('idle');
-    await eventually(() =>
-      client.updates.some((s) => s.sessionId === sessionId && s.title === 'Generated while running'),
-    );
+    await eventually(() => client.updates.some((s) => s.sessionId === sessionId && s.status === 'running'));
+    appendFileSync(path, titleLine('custom-title', 'customTitle', 'Mid turn', sessionId));
+    await eventually(() => client.updates.some((s) => s.sessionId === sessionId && s.title === 'Mid turn'));
+    const pushed = client.updates.filter((s) => s.sessionId === sessionId && s.title === 'Mid turn');
+    expect(pushed.every((s) => s.status === 'running')).toBe(true);
     client.close();
   });
 
