@@ -36,6 +36,8 @@ export interface SupervisorHandlers {
 
 export interface ConnectOptions {
   socketPath: string;
+  /** The supervisor's per-launch token (status.json `token`, or `SupervisorReady.token`). */
+  token?: string;
   /** Replay starts here; 0 replays the whole log. */
   ackedOffset?: number;
   handlers: SupervisorHandlers;
@@ -93,7 +95,7 @@ function attachOnce(options: ConnectOptions): Promise<RunnerSupervisorClient> {
       socket.destroy();
       if (attached) options.handlers.close?.(error); else reject(error);
     };
-    socket.once('connect', () => socket.write(encodeFrame({ type: 'attach', ackedOffset: options.ackedOffset ?? 0 })));
+    socket.once('connect', () => socket.write(encodeFrame({ type: 'attach', ackedOffset: options.ackedOffset ?? 0, ...(options.token === undefined ? {} : { token: options.token }) })));
     socket.on('data', (chunk) => {
       try {
         for (const frame of decoder.push(chunk)) {

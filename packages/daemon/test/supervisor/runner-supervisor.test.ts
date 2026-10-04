@@ -85,7 +85,7 @@ describe('runner supervisor', () => {
   it('keeps the child running after the client leaves and serves a second client', async () => {
     const { ready } = await start('survive');
     const a = collector();
-    const clientA = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: a.handlers });
+    const clientA = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: a.handlers });
     clientA.write('one\n');
     await until(() => a.text('stdout').includes('echo:one\n'));
     expect(a.text('stderr')).toBe('child-ready\n');
@@ -94,7 +94,7 @@ describe('runner supervisor', () => {
     expect(alive(ready.childPid!)).toBe(true);
 
     const b = collector();
-    const clientB = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: b.handlers });
+    const clientB = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: b.handlers });
     clientB.write('two\n');
     await until(() => b.text('stdout').includes('echo:two\n'));
     expect(b.text('stdout')).toBe('echo:one\necho:two\n');
@@ -104,7 +104,7 @@ describe('runner supervisor', () => {
   it('replays output produced while detached, in order, from the acknowledged offset', async () => {
     const { ready, directory } = await start('replay');
     const a = collector();
-    const clientA = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: a.handlers });
+    const clientA = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: a.handlers });
     clientA.write('ticks\n');
     await until(() => a.text('stdout').includes('tick 1\n'));
     const acked = a.chunks.at(-1)!.nextOffset;
@@ -115,7 +115,7 @@ describe('runner supervisor', () => {
     expect(JSON.parse(readFileSync(join(directory, EXIT_FILE), 'utf8')).code).toBe(3);
 
     const b = collector();
-    const clientB = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, ackedOffset: acked, handlers: b.handlers });
+    const clientB = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, ackedOffset: acked, handlers: b.handlers });
     await until(() => b.exit !== undefined);
     const expected = Array.from({ length: TICKS - 1 }, (_, i) => `tick ${i + 2}\n`).join('');
     expect(b.text('stdout')).toBe(expected);
@@ -128,7 +128,7 @@ describe('runner supervisor', () => {
 
   it('rejects an acknowledged offset beyond the log', async () => {
     const { ready } = await start('badoffset');
-    await expect(RunnerSupervisorClient.connect({ socketPath: ready.socketPath, ackedOffset: 1_000_000, handlers: { output: () => {} } })).rejects.toThrow(/beyond the log/);
+    await expect(RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, ackedOffset: 1_000_000, handlers: { output: () => {} } })).rejects.toThrow(/beyond the log/);
   });
 
   it('retries the connection until the socket exists', async () => {
@@ -138,20 +138,20 @@ describe('runner supervisor', () => {
   it('rejects an offset in the middle of a record', async () => {
     const { ready } = await start('midrecord');
     const a = collector();
-    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: a.handlers });
+    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: a.handlers });
     await until(() => a.chunks.length > 0);
     client.close();
     const mid = a.chunks[0]!.offset + 2;
-    await expect(RunnerSupervisorClient.connect({ socketPath: ready.socketPath, ackedOffset: mid, handlers: { output: () => {} } })).rejects.toThrow(/record boundary/);
+    await expect(RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, ackedOffset: mid, handlers: { output: () => {} } })).rejects.toThrow(/record boundary/);
   });
 
   it('replaces the first client when a second attaches', async () => {
     const { ready } = await start('replace');
     let firstClosed = false;
     const a = collector();
-    await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: { ...a.handlers, close: () => { firstClosed = true; } } });
+    await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: { ...a.handlers, close: () => { firstClosed = true; } } });
     const b = collector();
-    const clientB = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: b.handlers });
+    const clientB = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: b.handlers });
     await until(() => firstClosed);
     clientB.write('hi\n');
     await until(() => b.text('stdout').includes('echo:hi\n'));
@@ -167,7 +167,7 @@ describe('runner supervisor', () => {
     })).rejects.toThrow();
     expect(existsSync(join(directory, LOCK_FILE))).toBe(true);
     const c = collector();
-    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: c.handlers });
+    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: c.handlers });
     await until(() => c.text('stderr').includes('child-ready'));
     client.close();
   });
@@ -183,7 +183,7 @@ describe('runner supervisor', () => {
     const torn = encodeLogRecord('stdout', Buffer.from('torn-record')).subarray(0, 8);
     const { ready } = await start('torn', Buffer.concat([whole, torn]));
     const c = collector();
-    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: c.handlers });
+    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: c.handlers });
     expect(client.replayEndOffset).toBe(whole.length);
     await until(() => c.text('stderr').includes('child-ready'));
     expect(c.text('stdout')).toBe('kept\n');
@@ -217,7 +217,7 @@ console.log(JSON.stringify(ready));
     expect(alive(ready.pid)).toBe(true);
     expect(alive(ready.childPid)).toBe(true);
     const c = collector();
-    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: c.handlers });
+    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: c.handlers });
     client.write('x\n');
     await until(() => c.text('stdout').includes('echo:x\n'));
     client.close();
@@ -227,11 +227,11 @@ console.log(JSON.stringify(ready));
     const directory = join(workDir, 'late');
     mkdirSync(directory);
     const socketPath = join(directory, 'supervisor.sock');
-    const pending = RunnerSupervisorClient.connect({ socketPath, connectTimeoutMs: 5_000, handlers: { output: () => {} } });
+    const pending = RunnerSupervisorClient.connect({ socketPath, token: 'late-token', connectTimeoutMs: 5_000, handlers: { output: () => {} } });
     await delay(200);
     const ready = await launchRunnerSupervisor({
       supervisorScript,
-      config: { directory, executable: process.execPath, args: [join(workDir, 'child.js')], cwd: workDir, exitLingerMs: 5_000 },
+      config: { directory, token: 'late-token', executable: process.execPath, args: [join(workDir, 'child.js')], cwd: workDir, exitLingerMs: 5_000 },
     });
     supervisorPids.push(ready.pid);
     if (ready.childPid) childPids.push(ready.childPid);

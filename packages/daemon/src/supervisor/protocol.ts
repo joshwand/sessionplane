@@ -42,7 +42,8 @@ export const EXIT_REASONS = ['child-exit', 'stop', 'idle-timeout'] as const;
 export type ExitReason = (typeof EXIT_REASONS)[number];
 
 export type ClientFrame =
-  | { type: 'attach'; ackedOffset: number }
+  /** `token` is the supervisor's per-launch token from its status record; a supervisor rejects an attach without the right one. */
+  | { type: 'attach'; ackedOffset: number; token?: string }
   | { type: 'input'; data: Buffer }
   | { type: 'ack'; offset: number }
   /** Terminates the child (SIGTERM, then SIGKILL after a grace period) and ends the supervisor. */
@@ -76,7 +77,7 @@ function json(value: unknown): Buffer { return Buffer.from(JSON.stringify(value)
 
 function encodePayload(frame: Frame): [number, Buffer] {
   switch (frame.type) {
-    case 'attach': return [FRAME_TYPE.attach, json({ ackedOffset: frame.ackedOffset })];
+    case 'attach': return [FRAME_TYPE.attach, json({ ackedOffset: frame.ackedOffset, ...(frame.token === undefined ? {} : { token: frame.token }) })];
     case 'input': return [FRAME_TYPE.input, frame.data];
     case 'ack': return [FRAME_TYPE.ack, json({ offset: frame.offset })];
     case 'stop': return [FRAME_TYPE.stop, Buffer.alloc(0)];
@@ -115,7 +116,10 @@ function exitReason(value: unknown): ExitReason {
 
 export function decodeFrame(code: number, payload: Buffer): Frame {
   switch (code) {
-    case FRAME_TYPE.attach: return { type: 'attach', ackedOffset: offsetField(parseJson(payload).ackedOffset) };
+    case FRAME_TYPE.attach: {
+      const body = parseJson(payload);
+      return { type: 'attach', ackedOffset: offsetField(body.ackedOffset), ...(typeof body.token === 'string' ? { token: body.token } : {}) };
+    }
     case FRAME_TYPE.input: return { type: 'input', data: payload };
     case FRAME_TYPE.stop: return { type: 'stop' };
     case FRAME_TYPE.ack: return { type: 'ack', offset: offsetField(parseJson(payload).offset) };
