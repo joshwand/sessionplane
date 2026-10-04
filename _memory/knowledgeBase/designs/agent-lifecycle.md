@@ -381,7 +381,7 @@ Decision: B (notify on ownership change and disable the composer with a reason),
 
 ### 6.9 Runner process ownership across daemon restart and crash (TASK-9)
 
-Status: partially decided. This refines 6.7 option C. The model must hold for every
+Status: decided; implementation gated on spikes TASK-9.1 (Claude reattach), TASK-9.2 (Codex reconnect) and TASK-9.3 (AHP evaluation). This refines 6.7 option C. The model must hold for every
 runner, not only Claude Code: Codex, pi, and ACP-speaking agents are expected.
 
 Decided:
@@ -399,21 +399,20 @@ Decided:
    (6.6), or an idle timeout passes with no turn, task, or subscriber. Resume
    starts it again.
 
-Proposed, awaiting decision:
-
 5. The supervisor is a generic process holder that parses no protocol. It holds a
    stdio child, writes all output to an append-only on-disk log, and serves a local
    socket where the daemon attaches, acknowledges offsets, writes input, and
    receives exit events. On reattach it replays from the last acknowledged offset.
    Each provider adapter in the daemon rebuilds turn state and pending permissions
-   from that replay and owns its handshake quirks. Alternative: a protocol-aware
+   from that replay and owns its handshake quirks. Rejected: a protocol-aware
    supervisor with a plugin per provider.
 6. New runners (pi, Gemini, others) integrate through one generic ACP runner
-   adapter by default. Claude and Codex keep native adapters. Alternatives: a
-   native adapter per runner, or deciding per runner.
+   adapter by default. Claude and Codex keep native adapters. Rejected: a
+   native adapter per runner, or deciding per runner. Whether pi has an ACP
+   adapter is unverified.
 7. A bounded spike evaluates AHP for the daemon-to-client boundary, including
-   overlap with VS Code's built-in agent host. Alternatives: not now, or plan to
-   adopt.
+   overlap with VS Code's built-in agent host. The supervisor work does not wait
+   on it. Rejected: not now, or plan to adopt.
 
 Per-runner reattach needs:
 
