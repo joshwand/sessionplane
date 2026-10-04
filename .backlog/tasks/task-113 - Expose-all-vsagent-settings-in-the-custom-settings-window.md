@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-02 06:02'
-updated_date: '2026-10-04 05:40'
+updated_date: '2026-10-04 05:50'
 labels:
   - settings
 dependencies: []
@@ -45,6 +45,8 @@ Expand the custom settings window to cover all vsagent-owned configuration, incl
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor: codex; working directory: project main checkout. Researched settings schema, profile resolver, permission rules, settings host and model-list paths. Preparing a concrete design for navigation and profile visibility decisions before implementation.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent settings_host committed e197ca6. Scoped defaults save/reset, safe malformed-value snapshots, inherited/effective permission display, advanced profile fields and sparse reset validation are implemented. Parent reviewed code and independently verified targeted host tests and TypeScript. UI and catalog/visibility bridge remain next increments. Task-history merge preserved main approval and plan, with this delegated checkpoint appended through CLI.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
