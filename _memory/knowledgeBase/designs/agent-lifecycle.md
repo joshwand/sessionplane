@@ -379,6 +379,71 @@ Recommendation: B.
 
 Decision: B (notify on ownership change and disable the composer with a reason), with a hard constraint: the lock must follow verified liveness of the external process (pid plus process start time, as the Observer already validates), never a stale session record. When the external process is dead, the lock clears and resume works, including after a crash that left its session file behind. A test covers resuming a session whose terminal CLI died without cleaning up.
 
+### 6.9 Runner process ownership across daemon restart and crash (TASK-9)
+
+Status: partially decided. This refines 6.7 option C. The model must hold for every
+runner, not only Claude Code: Codex, pi, and ACP-speaking agents are expected.
+
+Decided:
+
+1. A per-session supervisor process owns each runner process's lifetime, and the
+   daemon reattaches to it after a restart or crash. For Claude the seam is the
+   SDK's `spawnClaudeCodeProcess(options) => SpawnedProcess` hook (SDK 0.3.283).
+2. No interim orphan stopgap. Orphans are recovered by hand until supervisors
+   exist.
+3. A live session process the daemon cannot control (an orphan, or a supervisor it
+   cannot reattach to) is treated like an external driver under 6.8B (ownership
+   change notice, composer disabled with a reason), plus a "Stop and resume"
+   takeover that confirms first when a turn is in flight.
+4. A supervised process lives until its runner exits, the user stops the session
+   (6.6), or an idle timeout passes with no turn, task, or subscriber. Resume
+   starts it again.
+
+Proposed, awaiting decision:
+
+5. The supervisor is a generic process holder that parses no protocol. It holds a
+   stdio child, writes all output to an append-only on-disk log, and serves a local
+   socket where the daemon attaches, acknowledges offsets, writes input, and
+   receives exit events. On reattach it replays from the last acknowledged offset.
+   Each provider adapter in the daemon rebuilds turn state and pending permissions
+   from that replay and owns its handshake quirks. Alternative: a protocol-aware
+   supervisor with a plugin per provider.
+6. New runners (pi, Gemini, others) integrate through one generic ACP runner
+   adapter by default. Claude and Codex keep native adapters. Alternatives: a
+   native adapter per runner, or deciding per runner.
+7. A bounded spike evaluates AHP for the daemon-to-client boundary, including
+   overlap with VS Code's built-in agent host. Alternatives: not now, or plan to
+   adopt.
+
+Per-runner reattach needs:
+
+| Runner | Process speaks | Native reconnect | Needs |
+| --- | --- | --- | --- |
+| Claude Code | stream-json over stdio via the SDK | None for SDK hosts | Supervisor; adapter must not re-initialize (a second `initialize` returns an "Already initialized" error) and must re-surface unanswered `can_use_tool` requests by `request_id` |
+| Codex | app-server over stdio, WebSocket, or Unix socket | Multi-client thread subscribe and `thread/resume` | Possibly only keeping the server alive outside the daemon; whether connection loss cancels pending approvals is unverified in source |
+| pi, ACP agents | JSON over stdio (own RPC or ACP) | Generally none mid-turn | Same as Claude |
+
+Prior art:
+
+- Claude Code agent view runs a per-user supervisor that owns each session's
+  CLI, reconnects through `~/.claude/daemon/roster.json`, and supports mid-turn
+  `claude attach`. Its IPC is undocumented and not exposed to the SDK.
+- AHP (Microsoft Agent Host Protocol, VS Code 1.133) makes the host authoritative.
+  Clients reconnect by snapshot plus `fromSeq` action replay, pending confirmations
+  are session state, and it ships Copilot, Claude, and Codex adapters.
+- ACP has no attach semantics. `session/load` replays history and cannot reconnect
+  to a running turn. Zed's Claude adapter holds one CLI per session and shares the
+  orphan problem.
+- OpenCode separates the server from clients that attach to it. tmux, dtach, and
+  abduco hold processes as raw ptys, which does not suit structured stdio.
+
+Sources: https://microsoft.github.io/agent-host-protocol/ ,
+https://agentclientprotocol.com/protocol/session-setup ,
+https://code.claude.com/docs/en/agent-view ,
+https://github.com/anthropics/claude-code/issues/54838 ,
+https://opencode.ai/docs/server/ . The survey used web summaries and did not run
+anything; treat detail as medium confidence.
+
 ## 7. Unknowns to verify before implementation
 
 Each item needs a live session; the static evidence is recorded with it.
