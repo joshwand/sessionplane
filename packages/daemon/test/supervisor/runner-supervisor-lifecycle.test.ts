@@ -103,7 +103,7 @@ describe('runner supervisor stop and idle timeout', () => {
     const { directory, ready } = await start('stop');
     const seen: { reason?: ExitReason } = {};
     const client = await RunnerSupervisorClient.connect({
-      socketPath: ready.socketPath,
+      socketPath: ready.socketPath, token: ready.token,
       handlers: { output: () => {}, exit: (e) => { seen.reason = e.reason; } },
     });
     client.stop();
@@ -116,7 +116,7 @@ describe('runner supervisor stop and idle timeout', () => {
   it('escalates to SIGKILL when the child ignores SIGTERM', async () => {
     const { directory, ready } = await start('stubborn', { stubborn: true });
     let output = '';
-    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: { output: (c) => { output += c.data.toString(); } } });
+    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: { output: (c) => { output += c.data.toString(); } } });
     await until(() => output.includes('ready'));
     const started = Date.now();
     client.stop();
@@ -135,7 +135,7 @@ describe('runner supervisor stop and idle timeout', () => {
 
   it('an attached client prevents the idle timeout and detaching restarts the clock', async () => {
     const { directory, ready } = await start('idle-attached', { idleTimeoutMs: IDLE_MS });
-    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: { output: () => {} } });
+    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: { output: () => {} } });
     await delay(IDLE_MS + 500);
     expect(alive(ready.pid)).toBe(true);
     expect(existsSync(join(directory, EXIT_FILE))).toBe(false);
@@ -168,7 +168,7 @@ describe('runner supervisor stop and idle timeout', () => {
     const pidFile = join(workDir, 'gc-stop.pid');
     const { directory, ready } = await start('gc-stop', { command: grandchildCommand(pidFile) });
     const grandchild = await readGrandchildPid(pidFile);
-    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: { output: () => {} } });
+    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: { output: () => {} } });
     client.stop();
     await until(() => !alive(ready.pid), 10_000);
     expect(alive(grandchild)).toBe(false);
@@ -187,7 +187,7 @@ describe('runner supervisor stop and idle timeout', () => {
 
   it('a second stop frame is ignored and the supervisor still exits once', async () => {
     const { directory, ready } = await start('double-stop');
-    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: { output: () => {} } });
+    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: { output: () => {} } });
     client.stop();
     client.stop();
     await until(() => !alive(ready.pid), 10_000);
@@ -202,7 +202,7 @@ describe('runner supervisor stop and idle timeout', () => {
     const ready = await launchRunnerSupervisor({ supervisorScript, config: { directory, executable: process.execPath, args: [join(workDir, 'quick2.js')], cwd: workDir, exitLingerMs: 60_000 } });
     pids.push(ready.pid);
     await until(() => existsSync(join(directory, EXIT_FILE)));
-    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: { output: () => {} } });
+    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, token: ready.token, handlers: { output: () => {} } });
     expect(alive(ready.pid)).toBe(true);
     client.stop();
     client.stop();

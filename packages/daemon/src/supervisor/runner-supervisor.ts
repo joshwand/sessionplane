@@ -7,12 +7,14 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import {
   FrameDecoder, LOG_RECORD_HEADER_BYTES, MAX_RECORD_DATA_BYTES, ProtocolError, encodeFrame, encodeLogRecord, nextOffset, parseLogRecords,
   type ExitInfo, type ExitReason, type OutputStream, type SupervisorFrame,
 } from './protocol.js';
+import { processAlive, processStartTime } from './process-identity.js';
 
 export const OUTPUT_LOG_FILE = 'output.log';
 export const SOCKET_FILE = 'supervisor.sock';
@@ -56,6 +58,39 @@ export interface RunnerSupervisorConfig {
    * Defaults to DEFAULT_IDLE_TIMEOUT_MS; 0 disables.
    */
   idleTimeoutMs?: number;
+  /** Opaque caller-supplied key (for example a session id) recorded in status.json so the caller can recognise this supervisor after a restart. */
+  label?: string;
+  /** Attach token to require instead of a generated one, for a launcher that must hold it before the supervisor is up. Must be unguessable. */
+  token?: string;
+}
+
+/** Bytes of randomness in the per-launch attach token. */
+const TOKEN_BYTES = 32;
+/** A caller-supplied token must be hex and at least this many characters (128 bits). */
+export const MIN_TOKEN_HEX_CHARS = 32;
+const HEX_PATTERN = /^[0-9a-f]+$/i;
+
+/** The identity record written to status.json at startup. */
+export interface SupervisorStatus {
+  supervisorPid: number;
+  /** `ps lstart` text of the supervisor process; absent only if it could not be read. */
+  supervisorStartTime?: string;
+  childPid?: number;
+  childStartTime?: string;
+  socketPath: string;
+  /** Random per-launch secret a client must present to attach. The file is mode 0600. */
+  token: string;
+  label?: string;
+  executable: string;
+  args: string[];
+  cwd: string;
+}
+
+function tokenMatches(expected: string, given: string | undefined): boolean {
+  if (given === undefined) return false;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(given);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /**
@@ -87,7 +122,7 @@ function signalChild(child: ChildProcess | undefined, signal: NodeJS.Signals): v
   try { child.kill(signal); } catch { /* already gone */ }
 }
 
-export interface SupervisorReady { type: 'ready'; pid: number; childPid: number | undefined; socketPath: string; }
+export interface SupervisorReady { type: 'ready'; pid: number; childPid: number | undefined; socketPath: string; token: string; }
 
 class OutputLog {
   private readonly fd: number;
@@ -146,10 +181,6 @@ class OutputLog {
   close(): void { try { closeSync(this.fd); } catch { /* already closed */ } }
 }
 
-function processAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
-}
-
 /**
  * Takes an exclusive pidfile lock in `directory`.  A lock whose owner is dead is
  * stale and is replaced (together with its leftover socket); a live owner is refused.
@@ -178,17 +209,26 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
   if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
     throw new Error(`Socket path is ${Buffer.byteLength(socketPath)} bytes; unix sockets allow at most ${MAX_SOCKET_PATH_BYTES}: ${socketPath}`);
   }
+  if (config.token !== undefined && (config.token.length < MIN_TOKEN_HEX_CHARS || !HEX_PATTERN.test(config.token))) {
+    throw new Error(`token must be at least ${MIN_TOKEN_HEX_CHARS} hexadecimal characters.`);
+  }
   checkDuration('exitLingerMs', config.exitLingerMs);
   checkDuration('killGraceMs', config.killGraceMs);
   checkDuration('idleTimeoutMs', config.idleTimeoutMs);
   mkdirSync(config.directory, { recursive: true, mode: DIRECTORY_MODE });
   chmodSync(config.directory, DIRECTORY_MODE);
   const releaseLock = acquireLock(config.directory, socketPath);
+  // A reused directory still holds the previous run's records.  They are removed
+  // under the lock, before binding, so discovery never pairs them with this live
+  // supervisor.  output.log is kept: it is reopened and appended to, and offsets continue.
+  rmSync(join(config.directory, STATUS_FILE), { force: true });
+  rmSync(join(config.directory, EXIT_FILE), { force: true });
+  const token = config.token ?? randomBytes(TOKEN_BYTES).toString('hex');
   let log: OutputLog | undefined;
   let child: ChildProcess | undefined;
   try {
     log = new OutputLog(join(config.directory, OUTPUT_LOG_FILE));
-    return await startSupervisor(config, socketPath, log, releaseLock, (spawned) => { child = spawned; });
+    return await startSupervisor(config, socketPath, token, log, releaseLock, (spawned) => { child = spawned; });
   } catch (error) {
     signalChild(child, 'SIGKILL');
     log?.close();
@@ -199,7 +239,7 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
 }
 
 async function startSupervisor(
-  config: RunnerSupervisorConfig, socketPath: string, log: OutputLog, releaseLock: () => void,
+  config: RunnerSupervisorConfig, socketPath: string, token: string, log: OutputLog, releaseLock: () => void,
   onSpawn: (child: ChildProcess) => void,
 ): Promise<{ ready: SupervisorReady; finished: Promise<void> }> {
   let child: ChildProcess | undefined;
@@ -313,6 +353,7 @@ async function startSupervisor(
         for (const frame of decoder.push(chunk)) {
           if (frame.type === 'attach') {
             if (attached) throw new ProtocolError('Already attached.');
+            if (!tokenMatches(token, frame.token)) throw new ProtocolError('Invalid attach token.');
             if (frame.ackedOffset > log.size) throw new ProtocolError('Acknowledged offset is beyond the log.');
             if (!log.isBoundary(frame.ackedOffset)) throw new ProtocolError('Acknowledged offset is not a record boundary.');
             attached = true;
@@ -369,7 +410,17 @@ async function startSupervisor(
   child.on('close', (code, signal) => finish({ code, signal }));
 
   restartIdleClock();
-  const ready: SupervisorReady = { type: 'ready', pid: process.pid, childPid: child.pid, socketPath };
-  writeRecordAtomically(join(config.directory, STATUS_FILE), { supervisorPid: process.pid, childPid: child.pid, socketPath });
+  const ready: SupervisorReady = { type: 'ready', pid: process.pid, childPid: child.pid, socketPath, token };
+  const [supervisorStartTime, childStartTime] = await Promise.all([processStartTime(process.pid), child.pid === undefined ? undefined : processStartTime(child.pid)]);
+  const status: SupervisorStatus = {
+    supervisorPid: process.pid,
+    ...(supervisorStartTime === undefined ? {} : { supervisorStartTime }),
+    ...(child.pid === undefined ? {} : { childPid: child.pid }),
+    ...(childStartTime === undefined ? {} : { childStartTime }),
+    socketPath, token,
+    ...(config.label === undefined ? {} : { label: config.label }),
+    executable: config.executable, args: config.args, cwd: config.cwd,
+  };
+  writeRecordAtomically(join(config.directory, STATUS_FILE), status);
   return { ready, finished };
 }
