@@ -1,10 +1,11 @@
 ---
 id: TASK-46
 title: Explicitly stop and restart a session runner
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-08-31 07:04'
-updated_date: '2026-09-27 22:37'
+updated_date: '2026-10-04 08:12'
 labels:
   - lifecycle
 dependencies:
@@ -44,3 +45,12 @@ Two design questions to settle with Alex before implementing: how a user-stopped
 <!-- SECTION:NOTES:BEGIN -->
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Part of TASK-96. Decision 6.6: sessions.stop and sessions.restart on the extracted switchProfile path (already on main from TASK-31.7); stopped is a status detail on idle; Codex stop sends turn/interrupt before releasing its lease.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-10-04 08:12
+---
+executor: claude; session: 925043ea-f30c-4ceb-90e8-3dc0cf1171c5 (subagent); starting: increment 2, profile gap fix and RPC proposal draft
+---
+<!-- COMMENTS:END -->
