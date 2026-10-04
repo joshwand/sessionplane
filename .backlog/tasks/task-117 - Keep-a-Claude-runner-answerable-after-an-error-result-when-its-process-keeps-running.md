@@ -3,9 +3,11 @@ id: TASK-117
 title: >-
   Keep a Claude runner answerable after an error result when its process keeps
   running
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-10-04 05:27'
+updated_date: '2026-10-04 05:28'
 labels:
   - bug
   - daemon
@@ -38,3 +40,14 @@ Related: TASK-100 (webview stale-card clearing), TASK-102 (suppress the error af
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-10-04 05:28
+---
+executor: claude
+session: c349758a-9240-4e9e-a883-812a939e7108
+starting: fix runner detach on recoverable error result
+---
+<!-- COMMENTS:END -->
