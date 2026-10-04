@@ -1,10 +1,11 @@
 ---
 id: TASK-89
 title: Discover provider model IDs from services in settings
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-09-21 21:47'
-updated_date: '2026-10-02 06:03'
+updated_date: '2026-10-04 05:40'
 labels:
   - settings
   - providers
@@ -42,6 +43,12 @@ Follow-up to TASK-67: populate the primary and subagent model pickers in the cus
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Expose additive daemon catalog requests and safe host adaptation. 2. Implement searchable and refreshable model controls for provider profiles and CLI-auth defaults. 3. Verify status handling, catalog isolation, manual selections and secret boundaries, then reconcile documentation.
+<!-- SECTION:PLAN:END -->
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
@@ -51,3 +58,14 @@ Follow-up to TASK-67: populate the primary and subagent model pickers in the cus
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor: codex. User requests daemon-backed model dropdowns throughout the expanded custom window, including Claude/Codex CLI-auth defaults (TASK-113). Canonical custom-settings-window.md now records proposed dual catalog paths: provider-selected unprofiled daemon lists for CLI defaults, endpoint discovery for profile selectors. Current models.list has only sessionId and cannot explicitly request Codex without a session; discovery service has no server/RPC wiring. These prerequisites need bounded implementation tasks when the expansion is approved. No implementation started; existing TASK-89 UI acceptance criteria remain in force.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-10-04 05:40
+---
+executor: codex
+session: 01a0fb2c-4458-7671-ac40-a8e12f26a063
+starting: Implement daemon-backed settings catalogs with the approved expanded settings surface; prerequisite daemon wiring will be handled as a bounded increment.
+---
+<!-- COMMENTS:END -->

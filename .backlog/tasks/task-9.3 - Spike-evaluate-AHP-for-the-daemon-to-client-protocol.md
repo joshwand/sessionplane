@@ -1,9 +1,11 @@
 ---
 id: TASK-9.3
 title: 'Spike: evaluate AHP for the daemon-to-client protocol'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-10-04 05:28'
+updated_date: '2026-10-04 05:41'
 labels:
   - lifecycle
   - spike
@@ -23,10 +25,10 @@ Decision 6.9 item 7: bounded evaluation of Microsoft's Agent Host Protocol (http
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Maps AHP snapshot, fromSeq replay and confirmation state onto vsagent sessions, feeds and permissions, listing gaps
-- [ ] #2 Assesses the TypeScript SDK's maturity and AHP's existing Claude and Codex adapters against vsagent's runners
-- [ ] #3 Assesses overlap between VS Code's built-in agent host and vsagent's purpose
-- [ ] #4 Recommendation recorded in agent-lifecycle.md section 6.9 for review
+- [x] #1 Maps AHP snapshot, fromSeq replay and confirmation state onto vsagent sessions, feeds and permissions, listing gaps
+- [x] #2 Assesses the TypeScript SDK's maturity and AHP's existing Claude and Codex adapters against vsagent's runners
+- [x] #3 Assesses overlap between VS Code's built-in agent host and vsagent's purpose
+- [x] #4 Recommendation recorded in agent-lifecycle.md section 6.9 for review
 <!-- AC:END -->
 
 ## Definition of Done
@@ -34,3 +36,22 @@ Decision 6.9 item 7: bounded evaluation of Microsoft's Agent Host Protocol (http
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Spike read done; findings reported to parent (not committed).
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Spike complete. Recommendation (partial alignment, no adoption) recorded in agent-lifecycle.md section 6.9 item 7, awaiting user review. Sources: AHP spec docs/specification, clients/typescript, vscode src/vs/platform/agentHost/node. Not read: SDK internals, reducers.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-10-04 05:39
+---
+executor: claude
+session: 925043ea-f30c-4ceb-90e8-3dc0cf1171c5 (subagent)
+starting: evaluate AHP
+---
+<!-- COMMENTS:END -->

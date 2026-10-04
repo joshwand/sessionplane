@@ -413,6 +413,31 @@ Decided:
 7. A bounded spike evaluates AHP for the daemon-to-client boundary, including
    overlap with VS Code's built-in agent host. The supervisor work does not wait
    on it. Rejected: not now, or plan to adopt.
+   Result (TASK-9.3), proposed for review: partial alignment, no adoption.
+   - Why not adopt:
+     - AHP 1.0.0 (MIT) was tagged 2026-10-02, and its TypeScript SDK still has
+       breaking renames.
+     - Its Claude and Codex adapters live only inside the VS Code repository. The
+       Claude adapter runs one `Query` per session in the host and cold-resumes
+       from transcripts.
+     - The spec says in-progress turns should be considered failed when the host
+       dies, so AHP adds no runner supervision or reattach and does not change
+       the supervisor decision.
+     - AHP lacks detached jobs, provider profiles, external-CLI observation,
+       transcript search and the transcript-first source of truth.
+   - Overlap: VS Code's built-in agent host already provides editor-independent
+     Claude and Codex sessions shared across windows. vsagent's distinct value is
+     its rendering, profiles, external-session observation, jobs and task registry.
+   - Cheap alignment worth considering:
+     - a monotonic server sequence with replay-or-snapshot reconnect
+     - pending permissions held in subscribed state, not a separate list
+     - AHP's status and background-work vocabulary
+   - Revisit if any of these happen:
+     - VS Code documents attaching third-party hosts to its chat UI, which would
+       make an AHP facade over the daemon attractive.
+     - AHP gains process reattach semantics.
+     - The adapters are published as packages.
+     - The spec stays stable for several months.
 
 Per-runner reattach needs:
 

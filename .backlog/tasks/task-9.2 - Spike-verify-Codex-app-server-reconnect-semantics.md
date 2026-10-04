@@ -1,9 +1,11 @@
 ---
 id: TASK-9.2
 title: 'Spike: verify Codex app-server reconnect semantics'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-10-04 05:28'
+updated_date: '2026-10-04 05:39'
 labels:
   - lifecycle
   - spike
@@ -33,3 +35,14 @@ Decision 6.9 assumes the Codex app-server may need only to be kept alive outside
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-10-04 05:39
+---
+executor: claude
+session: 925043ea-f30c-4ceb-90e8-3dc0cf1171c5 (subagent)
+starting: verify app-server reconnect
+---
+<!-- COMMENTS:END -->

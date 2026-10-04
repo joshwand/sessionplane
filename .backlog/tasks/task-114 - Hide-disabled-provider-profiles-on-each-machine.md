@@ -1,10 +1,11 @@
 ---
 id: TASK-114
 title: Hide disabled provider profiles on each machine
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-10-02 06:03'
-updated_date: '2026-10-02 06:03'
+updated_date: '2026-10-04 05:40'
 labels:
   - settings
   - providers
@@ -35,6 +36,12 @@ Allow built-in and custom provider profiles to be disabled on the current machin
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add machine-local disabled-profile persistence and filter all new selections; retain definitions and resume behavior. 2. Add settings control and reference guard after host contracts land. 3. Verify all selection surfaces and scoped reference behavior; reconcile design.
+<!-- SECTION:PLAN:END -->
+
 ## Comments
 
 <!-- COMMENTS:BEGIN -->
@@ -43,5 +50,12 @@ created: 2026-10-02 06:03
 executor: codex
 session: 01a0fb2c-4458-7671-ac40-a8e12f26a063
 Captured requested machine-local visibility. Proposed semantics in custom-settings-window.md retain disabled definitions and existing session resume; require removing default/fallback references before disabling. Awaiting product review; no implementation started.
+---
+
+created: 2026-10-04 05:40
+---
+executor: codex
+session: 01a0fb2c-4458-7671-ac40-a8e12f26a063
+starting: User approved requiring default/fallback reference removal before disabling, while preserving existing sessions.
 ---
 <!-- COMMENTS:END -->

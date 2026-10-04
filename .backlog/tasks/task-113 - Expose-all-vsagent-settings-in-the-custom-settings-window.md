@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-02 06:02'
-updated_date: '2026-10-02 06:03'
+updated_date: '2026-10-04 05:40'
 labels:
   - settings
 dependencies: []
@@ -38,7 +38,7 @@ Expand the custom settings window to cover all vsagent-owned configuration, incl
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Document the expanded setting inventory, navigation, scope behavior, and catalog dependencies for product review. 2. After review, delegate bounded host, defaults-form and advanced-profile increments in isolated worktrees. 3. Review, independently verify and merge each increment; reconcile canonical documentation.
+1. Implement scoped defaults and advanced-profile host contracts. 2. Implement machine-local visibility and consistent selection guards. 3. Expose daemon model catalogs through additive requests and wire settings consumers. 4. Implement defaults and advanced-profile forms, review, independently build/test, integrate and reconcile documentation.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -55,5 +55,12 @@ created: 2026-10-02 06:03
 executor: codex
 session: 01a0fb2c-4458-7671-ac40-a8e12f26a063
 Design checkpoint: expanded canonical settings design with the complete inventory, CLI-auth/default-provider distinction, scope/reset rules, advanced fields, and catalog boundaries. Awaiting review of navigation and disabled-profile reference semantics; no implementation started. systemArchitecture.md was reviewed and remains accurate for shipped behavior.
+---
+
+created: 2026-10-04 05:40
+---
+executor: codex
+session: 01a0fb2c-4458-7671-ac40-a8e12f26a063
+starting: User approved the proposed behavior. Implement complete settings in bounded worktrees, with existing sessions preserved and configured references removed before disabling a profile.
 ---
 <!-- COMMENTS:END -->
