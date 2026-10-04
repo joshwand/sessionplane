@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ProviderProfile } from '@vsagent/protocol';
 
 import { DaemonServer } from '../src/server.js';
+import { stopRunnerWithDeadline } from '../src/runner-process-control.js';
+import { ClaudeSdkRunner } from '../src/runners/claude-sdk.js';
 import type {
   PermissionDecision,
   Runner,
@@ -261,5 +263,172 @@ describe('DaemonServer.restartRunner', () => {
 
   it('rejects a session with no runner', async () => {
     await expect(server.restartRunner('missing')).rejects.toThrow(/no runner/);
+  });
+
+  /** Reaches into the daemon's private bookkeeping, which these tests assert on directly. */
+  type Internals = {
+    runners: Map<string, unknown>;
+    quotaFailureInFlight: Set<string>;
+    pendingPermissions: Map<string, Map<string, unknown>>;
+    pendingSendsDuringSwitch: Map<string, unknown[]>;
+    statusDetail: Map<string, string>;
+    liveSubagentModel: Map<string, string>;
+  };
+  const internals = (): Internals => server as unknown as Internals;
+
+  async function createPlainSession(client: Awaited<ReturnType<typeof connect>>): Promise<string> {
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+    });
+    return session.sessionId;
+  }
+
+  it('refuses a second restart while one is in flight and releases the claim exactly once', async () => {
+    const client = await connect();
+    const sessionId = await createPlainSession(client);
+    const first = runners[0];
+    if (first === undefined) throw new Error('expected a runner');
+    let releaseStop: (() => void) | undefined;
+    first.stopGate = new Promise<void>((resolve) => {
+      releaseStop = resolve;
+    });
+    const releases: string[] = [];
+    const guarded = server as unknown as { releaseSwitchGuard(id: string): void };
+    const originalRelease = guarded.releaseSwitchGuard.bind(server);
+    guarded.releaseSwitchGuard = (id) => {
+      releases.push(id);
+      originalRelease(id);
+    };
+
+    const restart = server.restartRunner(sessionId);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await expect(server.restartRunner(sessionId)).rejects.toThrow();
+    expect(internals().quotaFailureInFlight.has(sessionId)).toBe(true);
+
+    releaseStop?.();
+    const result = await restart;
+    expect(result.ok).toBe(true);
+    expect(internals().quotaFailureInFlight.has(sessionId)).toBe(false);
+    expect(releases).toHaveLength(1);
+    client.close();
+  });
+
+  it('reports queued sends and the failure reason when the reattach fails', async () => {
+    server.runnerFactory = (events) => {
+      const runner = new CapturingRunner(events);
+      if (runners.length === 1) {
+        runner.start = async () => {
+          throw new Error('boom');
+        };
+      }
+      pushRunner(runner);
+      return runner;
+    };
+    const client = await connect();
+    const sessionId = await createPlainSession(client);
+    const first = runners[0];
+    if (first === undefined) throw new Error('expected a runner');
+    let releaseStop: (() => void) | undefined;
+    first.stopGate = new Promise<void>((resolve) => {
+      releaseStop = resolve;
+    });
+
+    const restart = server.restartRunner(sessionId);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await client.call('sessions.send', { sessionId, text: 'queued during restart' });
+    releaseStop?.();
+    const result = await restart;
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('unreachable');
+    expect(result.reason).toMatch(/reattach failed:[\s\S]*boom/);
+    expect(result.reason).toMatch(/1 queued turn not delivered/);
+    expect(internals().statusDetail.get(sessionId)).toBe(result.reason);
+    expect(internals().pendingSendsDuringSwitch.has(sessionId)).toBe(false);
+    expect(internals().quotaFailureInFlight.has(sessionId)).toBe(false);
+    expect(internals().runners.has(sessionId)).toBe(false);
+    client.close();
+  });
+
+  it('starts the replacement with the live subagent model', async () => {
+    const withSub = profile({
+      id: 'sub',
+      catalog: [
+        { id: 'sub/opus', canonical: 'claude-opus-4.1' },
+        { id: 'sub/live', canonical: 'claude-haiku-test' },
+      ],
+      primaryModel: 'sub/opus',
+      subagentModel: 'sub/opus',
+    });
+    const client = await connect();
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: withSub,
+      profileSecret: PRIMARY_SECRET,
+      profileFallbacks: [{ profile: SECONDARY, profileSecret: SECONDARY_SECRET }],
+    });
+    internals().liveSubagentModel.set(session.sessionId, 'sub/live');
+
+    const restart = server.restartRunner(session.sessionId);
+    const second = await nextRunnerStarted();
+    await restart;
+
+    expect(second.startedWith?.profile?.env['CLAUDE_CODE_SUBAGENT_MODEL']).toBe('sub/live');
+    client.close();
+  });
+
+  it('refuses while permission requests are pending, without stopping the runner', async () => {
+    const client = await connect();
+    const sessionId = await createPlainSession(client);
+    const first = runners[0];
+    if (first === undefined) throw new Error('expected a runner');
+    internals().pendingPermissions.set(sessionId, new Map([['req-1', {}]]));
+
+    await expect(server.restartRunner(sessionId)).rejects.toThrow(/permission requests are pending/);
+    expect(first.stopped).toBe(false);
+    expect(internals().pendingPermissions.get(sessionId)?.size).toBe(1);
+    expect(internals().quotaFailureInFlight.has(sessionId)).toBe(false);
+    client.close();
+  });
+
+  it('refuses while a background task runs, because the real runner status elevates idle to running', async () => {
+    const client = await connect();
+    const sessionId = await createPlainSession(client);
+    const first = runners[0];
+    if (first === undefined) throw new Error('expected a runner');
+    const real = new ClaudeSdkRunner(first.events);
+    const inner = real as unknown as {
+      statusValue: RunnerStatus;
+      taskTracker: { apply(event: unknown): boolean };
+    };
+    inner.statusValue = 'idle';
+    inner.taskTracker.apply({
+      type: 'system',
+      subtype: 'task_started',
+      task_id: 'bg-1',
+      description: 'long task',
+      subagent_type: 'general-purpose',
+      is_backgrounded: true,
+    });
+    expect(real.status).toBe('running');
+    internals().runners.set(sessionId, real);
+
+    await expect(server.restartRunner(sessionId)).rejects.toThrow(/background task/);
+    expect(runners).toHaveLength(1);
+    client.close();
+  });
+});
+
+describe('stopRunnerWithDeadline', () => {
+  it('gives up waiting on a wedged stop() after the deadline', async () => {
+    const started = Date.now();
+    await stopRunnerWithDeadline({ stop: () => new Promise<void>(() => {}) }, 30);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(25);
+  });
+
+  it('swallows a rejecting stop() and returns promptly', async () => {
+    const started = Date.now();
+    await stopRunnerWithDeadline({ stop: () => Promise.reject(new Error('stop failed')) }, 5000);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });

@@ -4917,6 +4917,7 @@ export class DaemonServer {
     },
   ): Promise<{ ok: true; attachedSessionId: string } | { ok: false; reason: string }> {
     this.quotaFailureInFlight.add(sessionId);
+    const releaseGuard = this.onceSwitchGuardRelease(sessionId);
     try {
       // Bumped here, before any await below, rather than waiting for
       // attach()'s own bump partway through this method. findSessionAnywhere
@@ -4957,10 +4958,10 @@ export class DaemonServer {
         statusDetail,
         ...(opts.primaryModel !== undefined ? { primaryModel: opts.primaryModel } : {}),
         ...(opts.subagentModel !== undefined ? { subagentModel: opts.subagentModel } : {}),
-        releaseGuard: () => this.releaseSwitchGuard(sessionId),
+        releaseGuard,
       });
     } finally {
-      this.releaseSwitchGuard(sessionId);
+      releaseGuard();
     }
   }
 
@@ -5084,6 +5085,21 @@ export class DaemonServer {
     }
   }
 
+  /**
+   * A release function for one switch's claim that acts on its first call
+   * only, so the replaceRunner tail and the caller's outer finally cannot
+   * both release (the second would re-wake waiters and could clear a later
+   * switch's claim).
+   */
+  private onceSwitchGuardRelease(sessionId: string): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.releaseSwitchGuard(sessionId);
+    };
+  }
+
   /** Clears the in-flight claim for `sessionId` and wakes anything waiting on it. */
   private releaseSwitchGuard(sessionId: string): void {
     this.quotaFailureInFlight.delete(sessionId);
@@ -5102,22 +5118,44 @@ export class DaemonServer {
    * runner is idle and no switch is in flight.
    */
   async restartRunner(sessionId: string): Promise<ReplaceRunnerResult> {
-    const runner = this.runners.get(sessionId);
-    if (runner === undefined) {
-      throw new RpcError(RpcErrorCodes.NotAttached, `session ${sessionId} has no runner; resume first`);
+    const refuseUnlessRestartable = (): void => {
+      const runner = this.runners.get(sessionId);
+      if (runner === undefined) {
+        throw new RpcError(RpcErrorCodes.NotAttached, `session ${sessionId} has no runner; resume first`);
+      }
+      // runner.status reads 'running' while a background task runs, so this
+      // also refuses a restart that would kill a live task.
+      if (this.quotaFailureInFlight.has(sessionId) || runner.status !== 'idle') {
+        throw new RpcError(
+          RpcErrorCodes.SessionNotIdle,
+          `session ${sessionId} cannot restart while a turn, background task or runner switch is in flight`,
+        );
+      }
+      if ((this.pendingPermissions.get(sessionId)?.size ?? 0) > 0) {
+        throw new RpcError(
+          RpcErrorCodes.SessionNotIdle,
+          `session ${sessionId} cannot restart while permission requests are pending; answer them first`,
+        );
+      }
+    };
+    refuseUnlessRestartable();
+    const session = await this.findSessionAnywhere(sessionId);
+    if (session === undefined) {
+      throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
     }
-    if (this.quotaFailureInFlight.has(sessionId) || runner.status !== 'idle') {
+    const cwd = session.project.rootPath;
+    if (cwd === undefined || cwd === UNKNOWN_PROJECT_ROOT) {
       throw new RpcError(
-        RpcErrorCodes.SessionNotIdle,
-        `session ${sessionId} cannot restart while a turn or runner switch is in flight`,
+        RpcErrorCodes.InternalError,
+        `session ${sessionId} has no known working directory to restart in`,
       );
     }
+    // The await above let the world change; re-check, then claim with no
+    // await in between.
+    refuseUnlessRestartable();
     this.quotaFailureInFlight.add(sessionId);
+    const releaseGuard = this.onceSwitchGuardRelease(sessionId);
     try {
-      const session = await this.findSessionAnywhere(sessionId);
-      if (session === undefined) {
-        throw new RpcError(RpcErrorCodes.SessionNotFound, `session ${sessionId} not found`);
-      }
       const index = this.profileChainIndex.get(sessionId) ?? 0;
       const entry = this.profileChains.get(sessionId)?.[index];
       const state = this.runnerState.get(sessionId);
@@ -5131,12 +5169,19 @@ export class DaemonServer {
         statusDetail: 'Runner restarted by user request',
         ...(primaryModel !== undefined ? { primaryModel } : {}),
         ...(subagentModel !== undefined ? { subagentModel } : {}),
-        releaseGuard: () => this.releaseSwitchGuard(sessionId),
+        releaseGuard,
       });
-      if (!result.ok) this.failFallback(sessionId, result.reason);
+      if (!result.ok) {
+        // The old runner is gone, so the session ends in the error state; any
+        // turns queued during the restart window are reported, not lost.
+        this.abandonedSwitches.delete(sessionId);
+        const reason = result.reason + this.describeUndeliveredSends(sessionId);
+        this.failFallback(sessionId, reason);
+        return { ok: false, reason };
+      }
       return result;
     } finally {
-      this.releaseSwitchGuard(sessionId);
+      releaseGuard();
     }
   }
 
