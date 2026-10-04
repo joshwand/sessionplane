@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-04 05:48'
-updated_date: '2026-10-04 06:03'
+updated_date: '2026-10-04 06:17'
 labels:
   - lifecycle
   - daemon
@@ -42,6 +42,8 @@ Agent-lifecycle section 6.9 decisions 1, 4 and 5: a supervisor process that owns
 
 <!-- SECTION:NOTES:BEGIN -->
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 committed 2a8916f on branch worktree-agent-ae090d04baf09c4a3. Added packages/daemon/src/supervisor/{protocol,runner-supervisor,runner-supervisor-main,client}.ts, esbuild entry dist/runner-supervisor.js, test/supervisor/runner-supervisor.test.ts (4 pass; daemon build ok). Design: log records [u8 stream][u32 len][data], offset = record start byte position, acks are record boundaries; supervisor serves unix socket supervisor.sock in its directory, writes status.json (pids, socket) and exit.json; config delivered over IPC. Left for AC3-5: log retention (acks currently no-op, log unbounded, replay validates only offset <= size not boundary), discovery after daemon restart (status.json has pids but no identity proof or token; socket unauthenticated, relies on 0700 dir), idle timeout/stop (only exit linger of exitLingerMs, no stop frame, no kill of child on request), backpressure to slow clients (sync write, unbounded socket buffering).
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 on branch worktree-agent-ae090d04baf09c4a3 (2a8916f, unmerged): src/supervisor/ (protocol, supervisor, main, client), runner-supervisor esbuild bundle, 4 tests. Orchestrator ran the 4 tests, all passed, and tsc was clean. A Sonnet review found: orphaned child on listen failure; socket not 0600 and no exclusivity lock; mid-record offsets accepted; supervisor leaked on launch failure; multiple clients unenforced; robustness gaps; thin tests. Fix agent stopped by an unrelated restart; a replacement agent continues.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

@@ -4,7 +4,7 @@ title: Explicitly stop and restart a session runner
 status: To Do
 assignee: []
 created_date: '2026-08-31 07:04'
-updated_date: '2026-10-04 05:43'
+updated_date: '2026-10-04 06:17'
 labels:
   - lifecycle
 dependencies:
@@ -48,4 +48,6 @@ Two design questions to settle with Alex before implementing: how a user-stopped
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Part of TASK-96. Decision 6.6: sessions.stop and sessions.restart on the extracted switchProfile path (already on main from TASK-31.7); stopped is a status detail on idle; Codex stop sends turn/interrupt before releasing its lease.
 
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Folded into the TASK-9 agent-lifetime work: the decision-3 'Stop and resume' takeover and the decision-4 lifetime both reuse this task's stop and restart. Dependency on TASK-9 replaced by the reattach spikes TASK-9.1 and TASK-9.2, so the process-control seam reflects their findings. The backlog CLI cannot reparent an existing task, so it stays top-level and is linked by dependency.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 on branch worktree-agent-aabf1734083077030 (5bc4118, unmerged): replaceRunner seam in server.ts plus runner-process-control.ts; DaemonServer.restartRunner, idle-only; test/runner-restart.test.ts. Orchestrator ran 67 tests in 7 files, all passed, and tsc was clean. A Sonnet review found: queued sends dropped on reattach failure; double guard release; stale idle check; pending permissions dropped on restart; background-task refusal unverified; thin tests. Fix agent stopped by an unrelated restart; a replacement agent continues.
 <!-- SECTION:NOTES:END -->
