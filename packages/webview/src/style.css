@@ -949,7 +949,10 @@ pre.stderr { color: var(--va-error); }
    wash, the eyebrow above it saying what it is, and an amber-filled primary
    action carrying near-black text. */
 .permission-card {
-  flex: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-height: var(--blocking-card-max-height);
   margin: 0;
   border: 1px solid var(--va-blocking-border);
   border-radius: var(--va-radius-card);
@@ -966,16 +969,38 @@ pre.stderr { color: var(--va-error); }
   font-family: var(--va-font-mono);
   color: var(--va-text-strong);
 }
+/* The scrolling middle of a blocking card; header and actions stay put. */
+.permission-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin-bottom: 6px;
+}
+.blocking-card-resize-handle {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  z-index: 11;
+  cursor: row-resize;
+  background: transparent;
+}
+.blocking-card-resize-handle:hover,
+.blocking-card-resize-handle.dragging {
+  background: var(--va-primary-bg);
+  opacity: 0.5;
+}
+.permission-card .permission-header { flex: none; }
 .permission-input {
   font-family: var(--va-font-mono);
   font-size: 0.85em;
-  max-height: 140px;
-  overflow: auto;
+  margin: 0;
   background: var(--va-surface-sunken);
   padding: 6px;
   border-radius: var(--va-radius-chip);
 }
-.permission-actions { display: flex; gap: 6px; }
+.permission-actions { flex: none; display: flex; gap: 6px; }
 .permission-actions button:disabled { opacity: 0.4; cursor: default; }
 .permission-actions button {
   border: none;
