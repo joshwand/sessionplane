@@ -67,13 +67,48 @@ describe('permission card reconciliation', () => {
     expect(screen.getByText(/Write/)).toBeTruthy();
   });
 
-  it('drops the card once the session reports idle, done, or error, even without a permissionResolved broadcast', () => {
+  it.each(['idle', 'done'] as const)('drops the card once the session reports %s, even without a permissionResolved broadcast', (status) => {
     render(<App />);
     dispatch({ type: 'snapshot', session: session(), items: [] });
     dispatch({ type: 'permission', requestId: 'r1', toolName: 'AskUserQuestion', input: {} });
     expect(screen.getByText('Waiting on you')).toBeTruthy();
 
+    dispatch({ type: 'session', session: session({ status }) });
+    expect(screen.queryByText('Waiting on you')).toBeNull();
+  });
+
+  it('keeps an open card when the session updates to a recoverable error, then clears it on permissionResolved', () => {
+    render(<App />);
+    dispatch({ type: 'snapshot', session: session(), items: [] });
+    dispatch({ type: 'permission', requestId: 'r1', toolName: 'AskUserQuestion', input: {} });
+
     dispatch({ type: 'session', session: session({ status: 'error' }) });
+    expect(screen.getByText('Waiting on you')).toBeTruthy();
+
+    dispatch({ type: 'permissionResolved', requestId: 'r1' });
+    expect(screen.queryByText('Waiting on you')).toBeNull();
+  });
+
+  it('keeps a card listed in a snapshot whose status is error', () => {
+    render(<App />);
+    dispatch({
+      type: 'snapshot',
+      session: session({ status: 'error' }),
+      items: [],
+      pendingPermissions: [{ requestId: 'r1', toolName: 'Write', input: { path: 'a.ts' } }],
+    });
+    expect(screen.getByText('Waiting on you')).toBeTruthy();
+  });
+
+  it('clears cards on an error snapshot whose daemon lists none, and falls back to clearing for an older daemon', () => {
+    render(<App />);
+    dispatch({ type: 'snapshot', session: session(), items: [] });
+    dispatch({ type: 'permission', requestId: 'r1', toolName: 'Bash', input: {} });
+    dispatch({ type: 'snapshot', session: session({ status: 'error' }), items: [], pendingPermissions: [] });
+    expect(screen.queryByText('Waiting on you')).toBeNull();
+
+    dispatch({ type: 'permission', requestId: 'r2', toolName: 'Bash', input: {} });
+    dispatch({ type: 'snapshot', session: session({ status: 'error' }), items: [] });
     expect(screen.queryByText('Waiting on you')).toBeNull();
   });
 
