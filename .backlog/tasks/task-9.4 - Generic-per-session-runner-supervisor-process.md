@@ -1,11 +1,11 @@
 ---
 id: TASK-9.4
 title: Generic per-session runner supervisor process
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-10-04 05:48'
-updated_date: '2026-10-04 08:56'
+updated_date: '2026-10-04 09:54'
 labels:
   - lifecycle
   - daemon
@@ -24,18 +24,18 @@ Agent-lifecycle section 6.9 decisions 1, 4 and 5: a supervisor process that owns
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A supervisor started for a stdio command keeps the child running after the attaching client exits, and a new client can attach and exchange input and output with it
-- [ ] #2 On attach, output written since the client's last acknowledged offset is replayed in order, including output produced while no client was attached
-- [ ] #3 The output log is bounded on disk with a stated retention rule, and a client whose acknowledged offset predates retention is told so rather than silently given a partial replay
+- [x] #1 A supervisor started for a stdio command keeps the child running after the attaching client exits, and a new client can attach and exchange input and output with it
+- [x] #2 On attach, output written since the client's last acknowledged offset is replayed in order, including output produced while no client was attached
+- [x] #3 The output log is bounded on disk with a stated retention rule, and a client whose acknowledged offset predates retention is told so rather than silently given a partial replay
 - [x] #4 The daemon can enumerate live supervisors after its own restart and verify each one's identity (pid plus process start time) before attaching
 - [x] #5 The supervisor exits when its child exits, on an explicit stop, or after a configurable idle timeout with no attached client and no input; the child is terminated on stop and timeout
-- [ ] #6 Contains no provider-specific parsing, verified by tests driving it with a non-Claude stdio program
+- [x] #6 Contains no provider-specific parsing, verified by tests driving it with a non-Claude stdio program
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Notes
@@ -56,6 +56,10 @@ Agent-lifecycle section 6.9 decisions 1, 4 and 5: a supervisor process that owns
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] AC4 on branch worktree-agent-a7a5ac9773a4c53af (f2a5b57, unmerged): process-identity.ts (ps lstart under TZ=UTC, LC_ALL=C), discovery.ts (live / exited / stale / mismatch / unverifiable / unreadable), status.json gains start times, a random attach token and an opaque label; attach requires the token. Orchestrator verified: supervisor tests 39/39 in 3 runs, tsc -b clean. Under Sonnet review. Subagent could not run backlog commands in its worktree; this note is the orchestrator record.
 
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] AC4 merged to main at ff7f6ca (f2a5b57 identity, discovery, attach token; b95ab92 review fixes: directory reuse clears old records under the lock, stale cleanup deletes only the lock it still names plus the in-directory socket, per-entry error isolation, Linux start time from /proc/<pid>/stat field 22, unverifiable beats exited, token validation, 11 more tests). Orchestrator verified: supervisor tests 50/50 in 3 runs; on main daemon tsc clean and full daemon suite 1204 passed, 5 skipped. Untested: Linux /proc read path (parser only), daemon wiring of discovery (not built). Docs: systemArchitecture.md, repoStructure.md, agent-lifecycle.md 6.9 supervisor-core notes. Remaining: AC3 log retention.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] AC3 on branch worktree-agent-aaf088822e6e13ea3 (735d587, a108881, unmerged): segmented output log (output-<start offset>.seg), soft cap deletes only acknowledged segments, hard cap deletes regardless, typed retention-gap refusal (frame 20, SupervisorRetentionError), acks recorded and validated, legacy output.log migrated to segment 0. Orchestrator verified tsc -b clean; supervisor tests 58/58 in 15 of 16 runs, the first cold run failed the first retention test (output not captured, not reproduced under load). Sonnet review: no data-loss bug; findings on replay backpressure (256 MiB buffered synchronously), partial-write recovery, segmentBytes vs caps, legacy file left beside segments, test gaps. A fix agent is addressing these and the cold-start flake.
+
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] AC3 merged to main at 261ba05 (735d587, a108881 retention; cc5bbd3 drain-aware replay with pins, partial-write truncation, config and legacy-file checks; 78c91a8, 36cdcf3 shutdown lets a replaying client finish and get the exit frame, open-time trim, pin removal callback, log-failure exit reason, deterministic retention tests). Flake root cause found and reproduced: retention tests depended on whether the child's startup output landed before attach (failed 2 of 3 after tsc -b); tests now trigger appends explicitly. Orchestrator verified: tsc-then-test 3/3 at 76/76 on the branch; on main daemon tsc clean and full daemon suite 1230 passed, 5 skipped. Remaining outside this task: live-client backpressure, daemon wiring of discovery (TASK-9.5). Untested: Linux /proc read, replay shutdown deadline, failed flag after replay error. One unexplained failure of the lifecycle idle-timeout attach test was seen once by the fix agent and not reproduced. Docs: systemArchitecture.md, repoStructure.md, agent-lifecycle.md 6.9.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -66,3 +70,9 @@ created: 2026-10-04 05:59
 executor: claude / session: 925043ea-f30c-4ceb-90e8-3dc0cf1171c5 (subagent) / starting: increment 1, supervisor core (AC 1, 2, 6)
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Generic per-session runner supervisor (packages/daemon/src/supervisor/): owns one stdio child in its own process group, logs output to a segmented, capped on-disk log with acknowledged-offset replay and a typed retention-gap refusal, serves a token-authenticated 0600 Unix socket, records identity (pid plus start time) in status.json for discovery after a daemon restart, and exits on child exit, stop, idle timeout or log failure with the reason in exit.json. Parses no provider protocol; tests drive plain Node programs. Verified by 76 supervisor tests (repeated runs, including the sequence that exposed the flake) and the full daemon suite on main (1230 passed, 5 skipped). Session 925043ea-f30c-4ceb-90e8-3dc0cf1171c5.
+<!-- SECTION:FINAL_SUMMARY:END -->
