@@ -439,6 +439,56 @@ Decided:
      - The adapters are published as packages.
      - The spec stays stable for several months.
 
+Spike results:
+
+- Claude (TASK-9.1): reattaching works with Claude CLI 2.1.287 and SDK 0.3.283.
+  The prototype is in `spikes/claude-reattach/`.
+  - Reattach: a fresh `query()` in a new process attached through
+    `spawnClaudeCodeProcess` to a CLI that an earlier, exited process had
+    initialized, and completed another turn.
+  - Second `initialize`: this CLI version answered it with success, not the
+    "Already initialized" error reported for other versions, and re-emitted
+    `system init`. Answering a later `initialize` from the cached first response,
+    without forwarding it to the CLI, also worked, and is the safer behaviour
+    across CLI versions.
+  - Permission replay: a `can_use_tool` request left unanswered at detach was
+    replayed on attach. The new `query()` called `canUseTool` and answered it
+    under the original `request_id`, and the tool ran and the turn completed
+    (reproduced by the orchestrator against a mock API).
+  - Wrapper requirements: the SDK treats a stream error as fatal, so the
+    `SpawnedProcess` wrapper must hand the SDK its own pass-through streams and
+    retry the socket connection itself. Its `kill()` must detach, not kill the CLI.
+  - Placement under decision 5 (generic supervisor): the prototype did
+    initialize caching and pending-request tracking inside the supervisor for
+    convenience. In the decided design they belong in the daemon's `SpawnedProcess`
+    wrapper, rebuilt from the supervisor's log replayed from the acknowledged
+    offset.
+  - Not exercised:
+    - a real model, because CLI OAuth was expired in the agent shell; turns used
+      the CLI's synthetic auth-failure turn and a mock `/v1/messages`
+    - a turn that completes while detached
+    - backpressure on the CLI's stdout
+    - a request answered twice by racing clients
+- Codex (TASK-9.2): no generic supervisor is needed; a long-lived
+  `codex app-server` (0.160.0) outside the daemon is enough.
+  - Reconnect mid-turn: verified live over a loopback WebSocket. A disconnect only
+    removes the connection. A thread unloads only when it has no subscribers and is
+    not active, after `thread_unload_delay_secs` (default 60).
+  - Approvals: a pending approval survived the disconnect. `thread/resume` replayed
+    it to the new connection with the same id, and the new client answered it. The
+    exception is MCP user-verification elicitations, which stay pinned to the
+    originating connection.
+  - Gap events: events emitted while no client is connected are not replayed, so
+    the adapter rebuilds from the turns in the `thread/resume` or `thread/read`
+    response.
+  - Adapter changes: connect over WebSocket or Unix socket instead of spawning a
+    stdio child; on daemon start run `thread/loaded/list` and then `thread/resume`
+    for each owned thread; de-duplicate replayed approvals.
+  - App-server lifetime: own it either through a supervisor or through the
+    built-in `codex app-server daemon` subcommand (untested), so a crash of the
+    app-server itself still ends turns.
+  - Untested: Unix socket mode and server/client version skew.
+
 Per-runner reattach needs:
 
 | Runner | Process speaks | Native reconnect | Needs |
