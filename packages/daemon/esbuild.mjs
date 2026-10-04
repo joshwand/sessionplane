@@ -62,6 +62,19 @@ await esbuild.build({
   logLevel: 'info',
 });
 
+// Per-session runner supervisor: a separate artifact so a runner outlives the daemon.
+await esbuild.build({
+  entryPoints: ['src/supervisor/runner-supervisor-main.ts'],
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node20',
+  outfile: 'dist/runner-supervisor.js',
+  sourcemap: true,
+  banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+  logLevel: 'info',
+});
+
 // Sidecar so a client can read the stamp of the bundle it would spawn without
 // parsing or executing it.
 mkdirSync('dist', { recursive: true });
