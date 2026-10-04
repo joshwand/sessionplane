@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:10'
-updated_date: '2026-10-04 08:24'
+updated_date: '2026-10-04 08:26'
 labels: []
 dependencies: []
 ---
@@ -40,6 +40,8 @@ Root cause: tab title (chat-panel.ts setPanelTitle) and sidebar (sidebarView.ups
 [d0f06d1f-8659-410f-abe0-b105855e04ed] On main after D1 merge: feed-title-marker/feed-lifetime/feed-sidecars 16/16 pass; the six job/singleton files that failed in the fresh worktree pass 55/55 on main, so those failures came from missing build artifacts in the worktree, not D1.
 
 [d0f06d1f-8659-410f-abe0-b105855e04ed] D2 committed on worktree-agent-a45e647da2f76d5c4 (149ac8e): createSessionFeed helper wires onTitleMarker -> 250ms debounced invalidate + pushSessionUpdate; Claude idle status broadcast re-reads disk when transcript mtime > lastActivityAt. claude-title-live.test.ts 4 tests; agent reports 29/29 across related files, tsc clean. /rename finding: Claude composer does not support /rename (commands.ts lists it only for Codex; sessions.command rejects non-Codex), so a typed /rename goes to the SDK as a plain prompt; unknown whether CLI writes custom-title headless. Adversarial review in progress.
+
+[d0f06d1f-8659-410f-abe0-b105855e04ed] Adversarial review (Sonnet): goal holds (fresh rescan, live status preserved, feeds live while tab open, one publish per burst, Codex untouched). Moderate: idle refresh fired on nearly every turn end, forcing a full store scan before the idle status publish; being removed, since open tabs are covered by the feed. Known store limitation, out of scope: scanSessionMeta reads head+tail windows only, so on a large transcript an old custom-title in the unread middle can lose to a newer ai-title.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
