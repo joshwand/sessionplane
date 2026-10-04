@@ -4324,7 +4324,7 @@ export class DaemonServer {
           this.notify(connection, 'chat.append', { sessionId: activeSessionId, item, cursor: String(Date.now()) });
         }
       },
-      onStatus: (status, detail, error) => {
+      onStatus: (status, detail, error, recoverable) => {
         if (!isLive()) return;
         // A quota-classified failure on a session with a fallback chain
         // configured is handled entirely by handleQuotaFailure — including
@@ -4355,9 +4355,12 @@ export class DaemonServer {
         } else {
           this.statusDetail.delete(activeSessionId);
         }
-        // 'error' means the substrate transport died (e.g. the SDK consume
-        // loop threw); the runner is as gone as on 'exited', so detach it and
-        // drop its overlay while still broadcasting the error status below.
+        // 'error' normally means the substrate transport died (e.g. the SDK
+        // consume loop threw); the runner is as gone as on 'exited', so detach
+        // it and drop its overlay while still broadcasting the error status
+        // below. A recoverable error (a failed turn on a live runner) stays
+        // attached so permissions.respond, send and interrupt still reach it.
+        const detach = status === 'exited' || (status === 'error' && recoverable !== true);
         const previous = this.runnerStatusSince.get(activeSessionId);
         if (provider === 'codex' && (previous?.status === 'running' || previous?.status === 'needs-input') &&
             (status === 'idle' || status === 'error' || status === 'exited')) {
@@ -4386,6 +4389,8 @@ export class DaemonServer {
             this.interruptSends.delete(activeSessionId);
             pending.reject(new Error('The interrupted session stopped before the replacement message could be sent.'));
           }
+        }
+        if (detach) {
           this.runners.delete(activeSessionId);
           this.runnerContext.delete(activeSessionId);
           // Runner facts (model, mode, context) describe a live runner only.

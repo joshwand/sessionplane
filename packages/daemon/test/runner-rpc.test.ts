@@ -198,6 +198,49 @@ async function eventually(check: () => boolean, timeoutMs = 4000): Promise<void>
 }
 
 describe('runner RPC plumbing', () => {
+  it('keeps a runner attached after a recoverable error: send, permission respond and interrupt still reach it', async () => {
+    const client = await connect();
+    const sessionId = (await client.call<{ session: { sessionId: string } }>('sessions.create', { cwd: fixtureRoot })).session.sessionId;
+    await client.call('sessions.subscribe', { sessionId });
+    const runner = lastRunner!;
+    runner.status = 'error';
+    runner.events.onStatus('error', 'turn failed', { errorType: 'error_during_execution' }, true);
+    await eventually(() => client.notifications.some(n => n.method === 'session.updated' && n.params.session.status === 'error'));
+
+    await client.call('sessions.send', { sessionId, text: 'after the error' });
+    expect(runner.sent).toEqual(['after the error']);
+    await eventually(() => client.notifications.some(n => n.method === 'permission.request'));
+    await client.call('permissions.respond', { sessionId, requestId: 'req-1', behavior: 'allow' });
+    expect(runner.decisions).toEqual([{ behavior: 'allow' }]);
+    await client.call('sessions.interrupt', { sessionId });
+    expect(runner.interrupted).toBe(1);
+    client.close();
+  });
+
+  it('answers a permission raised after a recoverable error', async () => {
+    const client = await connect();
+    const sessionId = (await client.call<{ session: { sessionId: string } }>('sessions.create', { cwd: fixtureRoot })).session.sessionId;
+    await client.call('sessions.subscribe', { sessionId });
+    const runner = lastRunner!;
+    runner.events.onStatus('error', 'turn failed', undefined, true);
+    runner.events.onPermissionRequest({ requestId: 'req-1', toolName: 'AskUserQuestion', input: {} });
+    await eventually(() => client.notifications.some(n => n.method === 'permission.request'));
+    await client.call('permissions.respond', { sessionId, requestId: 'req-1', behavior: 'allow' });
+    expect(runner.decisions).toHaveLength(1);
+    client.close();
+  });
+
+  it('still detaches a runner whose error is not recoverable', async () => {
+    const client = await connect();
+    const sessionId = (await client.call<{ session: { sessionId: string } }>('sessions.create', { cwd: fixtureRoot })).session.sessionId;
+    await client.call('sessions.subscribe', { sessionId });
+    const runner = lastRunner!;
+    runner.events.onStatus('error', 'loop died');
+    await expect(client.call('sessions.send', { sessionId, text: 'x' })).rejects.toThrow();
+    expect(runner.sent).toEqual([]);
+    client.close();
+  });
+
   it('preserves nested permission provenance in live delivery and pending replay', async () => {
     const client = await connect();
     const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {

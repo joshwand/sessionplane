@@ -410,7 +410,12 @@ export class ClaudeSdkRunner implements Runner {
    */
   readonly sendsAfterInterruptAck = true;
 
-  private setStatus(status: RunnerStatus, detail?: string, error?: RunnerStatusError): void {
+  private setStatus(
+    status: RunnerStatus,
+    detail?: string,
+    error?: RunnerStatusError,
+    recoverable?: boolean,
+  ): void {
     // A root turn can report running/idle while a nested tool request remains
     // parked. Keep the runner visibly actionable until every request settles;
     // transport failures and exit remain authoritative.
@@ -422,7 +427,7 @@ export class ClaudeSdkRunner implements Runner {
     }
     if (this.statusValue === status) return;
     this.statusValue = status;
-    this.events.onStatus(status, detail, error);
+    this.events.onStatus(status, detail, error, recoverable);
   }
 
   async start(options: RunnerStartOptions): Promise<void> {
@@ -555,6 +560,9 @@ export class ClaudeSdkRunner implements Runner {
                 'error',
                 detailOfResult(message, this.lastAssistantError, this.lastAssistantErrorText),
                 structuredError,
+                // The CLI process and this consume loop keep running after an
+                // error result and may ask for permission or take another turn.
+                true,
               );
             } else if (!suppressAsInterrupt) {
               this.setStatus('idle');

@@ -258,3 +258,46 @@ describe('ClaudeSdkRunner interrupt-then-error_during_execution (TASK-102)', () 
     });
   });
 });
+
+// TASK-117: an error result leaves the CLI and the consume loop running, so it
+// is reported recoverable; only a consume-loop throw is a lost transport.
+describe('ClaudeSdkRunner error recoverability (TASK-117)', () => {
+  function captureRecoverable(): { runner: ClaudeSdkRunner; flags: (boolean | undefined)[] } {
+    const flags: (boolean | undefined)[] = [];
+    const events: RunnerEvents = {
+      onStatus: (status, _detail, _error, recoverable) => {
+        if (status === 'error') flags.push(recoverable);
+      },
+      onDelta: () => {},
+      onPermissionRequest: () => {},
+      onPermissionResolved: () => {},
+    };
+    return { runner: new ClaudeSdkRunner(events), flags };
+  }
+
+  it('reports an error result as recoverable and keeps consuming later turns', async () => {
+    const { runner, flags } = captureRecoverable();
+    runner.send('turn');
+    await consume(runner, [
+      result({ subtype: 'error_during_execution', is_error: true, errors: [] }),
+      result({ subtype: 'success', is_error: false, result: 'next turn ok' }),
+    ]);
+
+    expect(flags).toEqual([true]);
+    expect(runner.status).toBe('exited');
+  });
+
+  it('reports a consume-loop failure as not recoverable', async () => {
+    const { runner, flags } = captureRecoverable();
+    const handle = {
+      // eslint-disable-next-line require-yield
+      async *[Symbol.asyncIterator](): AsyncGenerator<never> {
+        throw new Error('transport died');
+      },
+    };
+    await (runner as unknown as { consume(handle: never): Promise<void> }).consume(handle as never);
+
+    expect(flags).toEqual([undefined]);
+    expect(runner.status).toBe('error');
+  });
+});
