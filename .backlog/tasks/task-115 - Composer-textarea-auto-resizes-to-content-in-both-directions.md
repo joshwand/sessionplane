@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-04 04:43'
-updated_date: '2026-10-04 04:43'
+updated_date: '2026-10-04 04:52'
 labels: []
 dependencies: []
 ordinal: 224152
@@ -43,6 +43,14 @@ The composer textarea sizes itself with rows = min(6, newline count), so soft-wr
 4. Tests in packages/webview/test (jsdom has no layout, so stub scrollHeight).
 5. Sonnet implements in worktree; Sonnet review; merge; full suite.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+sonnet implementer, parent session 9db3762c-31f9-4ac3-9a31-618714274266. Branch worktree-agent-a204808aacc569f63 commit aafdeab: layout effect in Composer.tsx sets height = clamp(scrollHeight, userHeight or 0, 50 percent of window), overflow-y auto past ceiling; re-measures on text, userHeight, window resize, ResizeObserver width change. New test composer-autosize.test.tsx (6); composer-resize (8) still pass; webview suite 936 pass, tsc clean. Unverified: real-browser layout. No design doc mentions composerHeight/auto-grow/rows.
+
+sonnet implementer, parent session 9db3762c-31f9-4ac3-9a31-618714274266. Review fixes: content height now measured on a hidden clone textarea (live textarea never collapsed, so scrollTop and dock/transcript height are untouched); overflowY decided from rendered scrollHeight vs clientHeight; ResizeObserver on the textarea bumps a tick only when its rendered width/height differs from what the layout effect last recorded, so own writes cannot loop. Tests 939 pass, tsc clean. Unverified: real-browser layout, including scrollbar-induced rewrap edge.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

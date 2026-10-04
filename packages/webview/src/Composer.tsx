@@ -6,7 +6,7 @@
 // can push one in unprompted (the attach-selection command) with no composer
 // interaction to hang it off.
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
 import type { TurnTokenEstimate } from '@vsagent/protocol';
 
@@ -129,6 +129,10 @@ const COMPOSER_HEIGHT_STORAGE_KEY = 'vsagent.composerHeight';
 const COMPOSER_MIN_HEIGHT_PX = 24;
 /** Largest a dragged composer can grow to, as a fraction of the window. */
 const COMPOSER_MAX_HEIGHT_FRACTION = 0.5;
+/** Inline style of the hidden copy of the textarea whose scrollHeight is the content height. */
+const COMPOSER_MIRROR_STYLE = 'position:absolute;visibility:hidden;pointer-events:none;left:0;top:0;overflow:hidden;height:auto;';
+/** Slack for sub-pixel rounding when deciding whether the textarea clips its text. */
+const COMPOSER_OVERFLOW_TOLERANCE_PX = 1;
 
 let memoryComposerHeight: number | undefined;
 let heightStorageRefused = false;
@@ -316,7 +320,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const clampHeight = (height: number): number =>
     Math.min(Math.max(height, COMPOSER_MIN_HEIGHT_PX), Math.floor(window.innerHeight * COMPOSER_MAX_HEIGHT_FRACTION));
-  /** A user-dragged height, or undefined while the textarea auto-grows with `rows`.
+  /** A user-dragged height, or undefined while the textarea's floor is one line.
       A stored height is clamped against *this* window on mount, since it may have
       been saved from a wider or taller one. */
   const [userHeight, setUserHeight] = useState<number | undefined>(() => {
@@ -324,6 +328,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     return stored === undefined ? undefined : clampHeight(stored);
   });
   const [resizing, setResizing] = useState(false);
+  /** Bumped when the available width or window height changes, which can change
+      how many lines the text wraps to or where the ceiling sits. */
+  const [layoutTick, setLayoutTick] = useState(0);
   /** Drag state read from a ref rather than closures, since pointermove fires
       many times between renders and each needs the values from pointerdown. */
   const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
@@ -409,9 +416,60 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   useEffect(() => {
     const onWindowResize = (): void => {
       setUserHeight((height) => (height === undefined ? height : clampHeight(height)));
+      setLayoutTick((tick) => tick + 1);
     };
     window.addEventListener('resize', onWindowResize);
     return () => window.removeEventListener('resize', onWindowResize);
+  }, []);
+
+  /** The textarea's rendered size as last seen by the effect below or the
+      observer, so the observer reacts only to changes the effect did not make. */
+  const observedSizeRef = useRef({ width: 0, height: 0 });
+  // The textarea is as tall as its content (soft wraps included), never below
+  // the dragged height, and never above the ceiling, past which it scrolls.
+  // The content height is read from a hidden copy so the live textarea is
+  // never collapsed, which would reset its scroll position and briefly shrink
+  // the dock around it.
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (el === null) return;
+    const mirror = el.cloneNode(false) as HTMLTextAreaElement;
+    mirror.removeAttribute('id');
+    mirror.setAttribute('aria-hidden', 'true');
+    mirror.tabIndex = -1;
+    mirror.rows = 1;
+    mirror.value = el.value;
+    mirror.style.cssText = COMPOSER_MIRROR_STYLE;
+    if (el.clientWidth > 0) mirror.style.width = `${el.clientWidth}px`;
+    el.parentElement?.appendChild(mirror);
+    const content = mirror.scrollHeight;
+    mirror.remove();
+    const ceiling = Math.floor(window.innerHeight * COMPOSER_MAX_HEIGHT_FRACTION);
+    const next = Math.min(Math.max(content, userHeight ?? 0), ceiling);
+    el.style.height = next > 0 ? `${next}px` : '';
+    // Judged from what rendered: the dock can flex the textarea below the
+    // height asked for here, and clipped text then needs a scrollbar.
+    el.style.overflowY = el.scrollHeight > el.clientHeight + COMPOSER_OVERFLOW_TOLERANCE_PX ? 'auto' : 'hidden';
+    observedSizeRef.current = { width: el.clientWidth, height: el.offsetHeight };
+  }, [text, userHeight, layoutTick]);
+
+  // Rewrapping or reflexing by the surrounding layout (a wider composer, a
+  // permission card taking dock space) changes the textarea's rendered size
+  // without any state change. Sizes the effect above has already seen are
+  // ignored, so its own height writes cannot retrigger it.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (el === null || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      const seen = observedSizeRef.current;
+      const width = el.clientWidth;
+      const height = el.offsetHeight;
+      if (width === seen.width && height === seen.height) return;
+      observedSizeRef.current = { width, height };
+      setLayoutTick((tick) => tick + 1);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
 
   const updatePopover = useCallback(
@@ -809,8 +867,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         value={text}
         placeholder={props.placeholder}
         disabled={props.disabled || commandInFlight}
-        rows={Math.min(6, Math.max(1, text.split('\n').length))}
-        style={userHeight !== undefined ? { height: `${userHeight}px` } : undefined}
+        rows={1}
         onChange={(e) => {
           if (!edited.current) {
             edited.current = true;
