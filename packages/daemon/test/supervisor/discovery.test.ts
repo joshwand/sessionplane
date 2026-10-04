@@ -1,13 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchRunnerSupervisor, RunnerSupervisorClient } from '../../src/supervisor/client.js';
 import { discoverSupervisors } from '../../src/supervisor/discovery.js';
-import { processStartTime } from '../../src/supervisor/process-identity.js';
-import { EXIT_FILE, LOCK_FILE, STATUS_FILE, type SupervisorStatus } from '../../src/supervisor/runner-supervisor.js';
+import { parseProcStatStartTime, processStartTime } from '../../src/supervisor/process-identity.js';
+import { EXIT_FILE, LOCK_FILE, SOCKET_FILE, STATUS_FILE, runRunnerSupervisor, type SupervisorStatus } from '../../src/supervisor/runner-supervisor.js';
 
 const CHILD_SOURCE = `
 process.stdin.on('data', (d) => process.stdout.write('echo:' + d));
@@ -46,6 +47,19 @@ async function start(name: string, label: string, args = [join(workDir, 'child.j
   pids.push(ready.pid);
   if (ready.childPid) pids.push(ready.childPid);
   return { directory, ready };
+}
+
+/** Pid of a process that has just exited (spawnSync waits for it), so it is dead now. */
+function deadPid(): number {
+  const result = spawnSync(process.execPath, ['-e', '0']);
+  if (result.pid === undefined) throw new Error('could not spawn a short process');
+  return result.pid;
+}
+
+function writeStatus(directory: string, overrides: Partial<SupervisorStatus>): SupervisorStatus {
+  const status: SupervisorStatus = { supervisorPid: deadPid(), supervisorStartTime: 'Thu Jan  1 00:00:00 1970', socketPath: join(directory, SOCKET_FILE), token: 't', executable: 'x', args: [], cwd: '/', ...overrides };
+  writeFileSync(join(directory, STATUS_FILE), JSON.stringify(status));
+  return status;
 }
 
 async function find(name: string) {
@@ -128,7 +142,7 @@ describe('supervisor discovery', () => {
     const directory = join(root, 'dead');
     mkdirSync(directory);
     const socketPath = join(directory, 'supervisor.sock');
-    const status: SupervisorStatus = { supervisorPid: 2 ** 22 + 12345, supervisorStartTime: 'Thu Jan  1 00:00:00 1970', socketPath, token: 't', executable: 'x', args: [], cwd: '/' };
+    const status: SupervisorStatus = { supervisorPid: deadPid(), supervisorStartTime: 'Thu Jan  1 00:00:00 1970', socketPath, token: 't', executable: 'x', args: [], cwd: '/' };
     writeFileSync(join(directory, STATUS_FILE), JSON.stringify(status));
     writeFileSync(join(directory, LOCK_FILE), String(status.supervisorPid));
     writeFileSync(socketPath, '');
@@ -145,5 +159,131 @@ describe('supervisor discovery', () => {
     mkdirSync(join(root, 'empty'), { recursive: true });
     expect((await find('empty')).state).toBe('unreadable');
     expect(await discoverSupervisors(join(workDir, 'nonexistent'))).toEqual([]);
+  });
+
+  it('prefers mismatch over a leftover exit.json', async () => {
+    const directory = join(root, 'mismatch-exit');
+    mkdirSync(directory);
+    writeStatus(directory, { supervisorPid: process.pid });
+    writeFileSync(join(directory, EXIT_FILE), JSON.stringify({ code: 0, signal: null, endOffset: 0, reason: 'child-exit' }));
+    expect((await find('mismatch-exit')).state).toBe('mismatch');
+  });
+
+  it('reports unverifiable when the start time was never recorded, even with exit.json', async () => {
+    const directory = join(root, 'unverifiable');
+    mkdirSync(directory);
+    writeStatus(directory, { supervisorPid: process.pid, supervisorStartTime: undefined });
+    expect((await find('unverifiable')).state).toBe('unverifiable');
+    writeFileSync(join(directory, EXIT_FILE), JSON.stringify({ code: 0, signal: null, endOffset: 0, reason: 'child-exit' }));
+    expect((await find('unverifiable')).state).toBe('unverifiable');
+  });
+
+  it('never deletes a socketPath outside the directory', async () => {
+    const directory = join(root, 'outside');
+    mkdirSync(directory);
+    const outside = join(workDir, 'outside.sock');
+    writeFileSync(outside, '');
+    const status = writeStatus(directory, { socketPath: outside });
+    writeFileSync(join(directory, LOCK_FILE), String(status.supervisorPid));
+    writeFileSync(join(directory, SOCKET_FILE), '');
+    const found = (await discoverSupervisors(root, { removeStaleState: true })).find((d) => d.directory === directory);
+    expect(found?.state).toBe('stale');
+    expect(existsSync(outside)).toBe(true);
+    expect(existsSync(join(directory, SOCKET_FILE))).toBe(false);
+  });
+
+  it('does not delete the lock or socket when the lock names another process', async () => {
+    const directory = join(root, 'foreign-lock');
+    mkdirSync(directory);
+    writeStatus(directory, {});
+    writeFileSync(join(directory, LOCK_FILE), String(process.pid));
+    writeFileSync(join(directory, SOCKET_FILE), '');
+    await discoverSupervisors(root, { removeStaleState: true });
+    expect(existsSync(join(directory, LOCK_FILE))).toBe(true);
+    expect(existsSync(join(directory, SOCKET_FILE))).toBe(true);
+  });
+
+  it('survives a status.socketPath that is a directory', async () => {
+    const directory = join(root, 'sockdir');
+    mkdirSync(directory);
+    const asDirectory = join(directory, 'a-directory');
+    mkdirSync(asDirectory);
+    const status = writeStatus(directory, { socketPath: asDirectory });
+    writeFileSync(join(directory, LOCK_FILE), String(status.supervisorPid));
+    const all = await discoverSupervisors(root, { removeStaleState: true });
+    expect(all.find((d) => d.directory === directory)?.state).toBe('stale');
+    expect(existsSync(asDirectory)).toBe(true);
+  });
+
+  it('turns an unclassifiable entry into unreadable instead of rejecting discovery', async () => {
+    const directory = join(root, 'lockdir');
+    mkdirSync(directory);
+    const status = writeStatus(directory, {});
+    // A lock path that is a directory makes cleanup throw.
+    mkdirSync(join(directory, LOCK_FILE));
+    writeFileSync(join(directory, LOCK_FILE, 'x'), String(status.supervisorPid));
+    const all = await discoverSupervisors(root, { removeStaleState: true });
+    expect(['stale', 'unreadable']).toContain(all.find((d) => d.directory === directory)?.state);
+  });
+
+  it('keeps a new supervisor in a reused directory attachable while discovery cleans stale state', async () => {
+    const directory = join(root, 'reuse');
+    mkdirSync(directory);
+    const old = writeStatus(directory, {});
+    writeFileSync(join(directory, LOCK_FILE), String(old.supervisorPid));
+    writeFileSync(join(directory, EXIT_FILE), JSON.stringify({ code: 0, signal: null, endOffset: 0, reason: 'child-exit' }));
+    let scanning = true;
+    const states: string[] = [];
+    const scanner = (async () => {
+      while (scanning) {
+        // Before the new supervisor holds the lock, the old dead record is legitimately reported as exited.
+        let takenOver = false;
+        try { takenOver = readFileSync(join(directory, LOCK_FILE), 'utf8') !== String(old.supervisorPid); } catch { /* lock being replaced */ }
+        const found = (await discoverSupervisors(root, { removeStaleState: true })).find((d) => d.directory === directory);
+        if (found && takenOver) states.push(found.state);
+      }
+    })();
+    const launched = await launchRunnerSupervisor({
+      supervisorScript,
+      config: { directory, label: 'reused', executable: process.execPath, args: [join(workDir, 'child.js')], cwd: workDir, exitLingerMs: EXIT_LINGER_MS, killGraceMs: KILL_GRACE_MS },
+    });
+    pids.push(launched.pid);
+    if (launched.childPid) pids.push(launched.childPid);
+    scanning = false;
+    await scanner;
+    const client = await RunnerSupervisorClient.connect({ socketPath: launched.socketPath, token: launched.token, handlers: { output: () => {} } });
+    client.close();
+    states.push((await discoverSupervisors(root, { removeStaleState: true })).find((d) => d.directory === directory)!.state);
+    const found = await find('reuse');
+    expect(found.state).toBe('live');
+    expect(readFileSync(join(directory, LOCK_FILE), 'utf8')).toBe(String(launched.pid));
+    expect(states).not.toContain('exited');
+    expect(states).not.toContain('stale');
+    expect(existsSync(join(directory, EXIT_FILE))).toBe(false);
+  });
+
+  it('rejects a short or non-hex token before taking the lock', async () => {
+    const directory = join(root, 'badtoken');
+    mkdirSync(directory);
+    for (const token of ['abc', 'g'.repeat(40), 'a'.repeat(31)]) {
+      await expect(runRunnerSupervisor({ directory, executable: process.execPath, args: [], cwd: workDir, token })).rejects.toThrow(/token must be at least 32 hexadecimal/);
+    }
+    expect(existsSync(join(directory, LOCK_FILE))).toBe(false);
+  });
+});
+
+describe('parseProcStatStartTime', () => {
+  const AFTER_COMM = (startTime: string): string =>
+    `S 1 1234 1234 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 ${startTime} 1000 200 18446744073709551615`;
+
+  it('reads field 22 after a comm containing spaces and parentheses', () => {
+    expect(parseProcStatStartTime(`4242 (my (odd) proc) ${AFTER_COMM('987654')}\n`)).toBe('987654');
+  });
+  it('reads a plain comm', () => {
+    expect(parseProcStatStartTime(`1 (init) ${AFTER_COMM('5')}`)).toBe('5');
+  });
+  it('rejects malformed input', () => {
+    expect(parseProcStatStartTime('no parens here')).toBeUndefined();
+    expect(parseProcStatStartTime('1 (init) S 1 2')).toBeUndefined();
   });
 });

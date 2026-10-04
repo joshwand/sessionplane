@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { processAlive, processStartTime } from './process-identity.js';
-import { EXIT_FILE, LOCK_FILE, STATUS_FILE, type SupervisorStatus } from './runner-supervisor.js';
+import { EXIT_FILE, LOCK_FILE, SOCKET_FILE, STATUS_FILE, type SupervisorStatus } from './runner-supervisor.js';
 import type { ExitInfo, ExitReason } from './protocol.js';
 
 export type SupervisorExit = ExitInfo & { endOffset: number; reason: ExitReason };
@@ -33,8 +33,8 @@ export type DiscoveredSupervisor =
 
 export interface DiscoveryOptions {
   /**
-   * Remove the leftover lock and socket file of a `stale` supervisor (dead pid, no exit.json).
-   * Nothing else is ever deleted or signalled; default false.
+   * Remove the leftover lock and `supervisor.sock` of a `stale` supervisor (dead pid, no exit.json),
+   * only while the lock file still names the dead pid.  Nothing else is ever deleted or signalled; default false.
    */
   removeStaleState?: boolean;
 }
@@ -51,9 +51,31 @@ function parseStatus(value: unknown): SupervisorStatus | undefined {
   return value as SupervisorStatus;
 }
 
-async function classify(directory: string, options: DiscoveryOptions): Promise<DiscoveredSupervisor> {
+function readLockOwner(directory: string): number | undefined {
+  try {
+    const owner = Number.parseInt(readFileSync(join(directory, LOCK_FILE), 'utf8'), 10);
+    return Number.isInteger(owner) && owner > 0 ? owner : undefined;
+  } catch { return undefined; }
+}
+
+/**
+ * Removes the leftover lock and socket of a dead supervisor, but only while the
+ * lock file still names that dead pid: a different owner means a new supervisor
+ * took over the directory, and its lock and socket must survive.  Only the
+ * directory's own socket file is removed, never a path taken from status.json.
+ */
+function removeStaleState(directory: string, deadPid: number): void {
+  if (readLockOwner(directory) !== deadPid) return;
+  rmSync(join(directory, LOCK_FILE), { force: true });
+  rmSync(join(directory, SOCKET_FILE), { force: true });
+}
+
+async function classifyDirectory(directory: string, options: DiscoveryOptions): Promise<DiscoveredSupervisor> {
   const status = parseStatus(readJson(join(directory, STATUS_FILE)));
   if (!status) return { state: 'unreadable', directory };
+  // A live process other than the recorded one holds the lock: a new supervisor is taking over this directory.
+  const lockOwner = readLockOwner(directory);
+  if (lockOwner !== undefined && lockOwner !== status.supervisorPid && processAlive(lockOwner)) return { state: 'unreadable', directory };
   const found: Found = { directory, status };
   const alive = processAlive(status.supervisorPid);
   let verified = false;
@@ -66,15 +88,16 @@ async function classify(directory: string, options: DiscoveryOptions): Promise<D
     else mismatch = { state: 'mismatch', ...found, actualStartTime: actual };
   }
   const exit = readJson(join(directory, EXIT_FILE));
+  if (unverifiable) return { state: 'unverifiable', ...found };
   if (exit !== undefined && !mismatch) return { state: 'exited', ...found, exit: exit as SupervisorExit, supervisorAlive: verified };
   if (verified) return { state: 'live', ...found };
   if (mismatch) return mismatch;
-  if (unverifiable) return { state: 'unverifiable', ...found };
-  if (options.removeStaleState) {
-    rmSync(join(directory, LOCK_FILE), { force: true });
-    rmSync(status.socketPath, { force: true });
-  }
+  if (options.removeStaleState) removeStaleState(directory, status.supervisorPid);
   return { state: 'stale', ...found };
+}
+
+async function classify(directory: string, options: DiscoveryOptions): Promise<DiscoveredSupervisor> {
+  try { return await classifyDirectory(directory, options); } catch { return { state: 'unreadable', directory }; }
 }
 
 /** Classifies every immediate subdirectory of `root`; a missing root yields an empty list. */

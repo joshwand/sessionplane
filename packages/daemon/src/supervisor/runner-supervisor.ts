@@ -66,6 +66,9 @@ export interface RunnerSupervisorConfig {
 
 /** Bytes of randomness in the per-launch attach token. */
 const TOKEN_BYTES = 32;
+/** A caller-supplied token must be hex and at least this many characters (128 bits). */
+export const MIN_TOKEN_HEX_CHARS = 32;
+const HEX_PATTERN = /^[0-9a-f]+$/i;
 
 /** The identity record written to status.json at startup. */
 export interface SupervisorStatus {
@@ -206,12 +209,20 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
   if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
     throw new Error(`Socket path is ${Buffer.byteLength(socketPath)} bytes; unix sockets allow at most ${MAX_SOCKET_PATH_BYTES}: ${socketPath}`);
   }
+  if (config.token !== undefined && (config.token.length < MIN_TOKEN_HEX_CHARS || !HEX_PATTERN.test(config.token))) {
+    throw new Error(`token must be at least ${MIN_TOKEN_HEX_CHARS} hexadecimal characters.`);
+  }
   checkDuration('exitLingerMs', config.exitLingerMs);
   checkDuration('killGraceMs', config.killGraceMs);
   checkDuration('idleTimeoutMs', config.idleTimeoutMs);
   mkdirSync(config.directory, { recursive: true, mode: DIRECTORY_MODE });
   chmodSync(config.directory, DIRECTORY_MODE);
   const releaseLock = acquireLock(config.directory, socketPath);
+  // A reused directory still holds the previous run's records.  They are removed
+  // under the lock, before binding, so discovery never pairs them with this live
+  // supervisor.  output.log is kept: it is reopened and appended to, and offsets continue.
+  rmSync(join(config.directory, STATUS_FILE), { force: true });
+  rmSync(join(config.directory, EXIT_FILE), { force: true });
   const token = config.token ?? randomBytes(TOKEN_BYTES).toString('hex');
   let log: OutputLog | undefined;
   let child: ChildProcess | undefined;

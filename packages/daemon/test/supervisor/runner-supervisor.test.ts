@@ -223,15 +223,16 @@ console.log(JSON.stringify(ready));
     client.close();
   });
 
+  const LATE_TOKEN = 'ab'.repeat(16);
   it('connects once the socket appears during the retry window', async () => {
     const directory = join(workDir, 'late');
     mkdirSync(directory);
     const socketPath = join(directory, 'supervisor.sock');
-    const pending = RunnerSupervisorClient.connect({ socketPath, token: 'late-token', connectTimeoutMs: 5_000, handlers: { output: () => {} } });
+    const pending = RunnerSupervisorClient.connect({ socketPath, token: LATE_TOKEN, connectTimeoutMs: 5_000, handlers: { output: () => {} } });
     await delay(200);
     const ready = await launchRunnerSupervisor({
       supervisorScript,
-      config: { directory, token: 'late-token', executable: process.execPath, args: [join(workDir, 'child.js')], cwd: workDir, exitLingerMs: 5_000 },
+      config: { directory, token: LATE_TOKEN, executable: process.execPath, args: [join(workDir, 'child.js')], cwd: workDir, exitLingerMs: 5_000 },
     });
     supervisorPids.push(ready.pid);
     if (ready.childPid) childPids.push(ready.childPid);
