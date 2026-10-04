@@ -1431,7 +1431,7 @@ export class DaemonServer {
   private completionTargetUnavailable(sessionId: string): string | undefined {
     const runner = this.runners.get(sessionId);
     if (runner === undefined) return 'Waiting for the originating session to be attached.';
-    if (runner.status !== 'idle' || this.quotaFailureInFlight.has(sessionId) || this.interruptSends.has(sessionId)) return 'Waiting for the originating session to become idle.';
+    if ((runner.status !== 'idle' && runner.status !== 'error') || this.quotaFailureInFlight.has(sessionId) || this.interruptSends.has(sessionId)) return 'Waiting for the originating session to become idle.';
     return undefined;
   }
 
@@ -2482,7 +2482,7 @@ export class DaemonServer {
         if (runner === undefined) {
           throw new RpcError(RpcErrorCodes.NotAttached, `session ${p.sessionId} has no runner; resume first`);
         }
-        if (runner.status !== 'idle') {
+        if (runner.status !== 'idle' && runner.status !== 'error') {
           throw new RpcError(RpcErrorCodes.InvalidRequest, `session ${p.sessionId} is busy`);
         }
         if (p.command === 'rename') {
@@ -4384,7 +4384,11 @@ export class DaemonServer {
         }
         if (status === 'exited' || status === 'error') {
           const pending = this.interruptSends.get(activeSessionId);
-          if (pending?.runner === runner) {
+          if (pending?.runner === runner && !detach) {
+            // The runner is still attached: the failed turn counts as the yield.
+            pending.yielded = true;
+            void this.releaseInterruptSend(activeSessionId, runner);
+          } else if (pending?.runner === runner) {
             clearTimeout(pending.timeoutTimer);
             this.interruptSends.delete(activeSessionId);
             pending.reject(new Error('The interrupted session stopped before the replacement message could be sent.'));
@@ -4411,6 +4415,7 @@ export class DaemonServer {
           if (status === 'exited') this.clearFallbackChainState(activeSessionId);
         }
         void this.broadcastSessionStatus(activeSessionId, mapRunnerStatus(status));
+        if (status === 'error' && !detach) this.jobCompletionDelivery?.request();
         if (status === 'idle') {
           const pending = this.interruptSends.get(activeSessionId);
           if (pending?.runner === runner) {
@@ -4725,7 +4730,7 @@ export class DaemonServer {
         `session ${sessionId} cannot switch provider profile while a quota fallback switch is in flight`,
       );
     }
-    if (runner.status !== 'idle') {
+    if (runner.status !== 'idle' && runner.status !== 'error') {
       throw new RpcError(
         RpcErrorCodes.SessionNotIdle,
         `session ${sessionId} cannot switch provider profile while the runner is not idle`,

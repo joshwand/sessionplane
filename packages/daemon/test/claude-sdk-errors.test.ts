@@ -287,6 +287,20 @@ describe('ClaudeSdkRunner error recoverability (TASK-117)', () => {
     expect(runner.status).toBe('exited');
   });
 
+  it('lets a consume-loop failure through after a recoverable error', async () => {
+    const { runner, flags } = captureRecoverable();
+    runner.send('turn');
+    const handle = {
+      async *[Symbol.asyncIterator](): AsyncGenerator<unknown> {
+        yield result({ subtype: 'error_during_execution', is_error: true, errors: [] });
+        throw new Error('transport died');
+      },
+    };
+    await (runner as unknown as { consume(handle: never): Promise<void> }).consume(handle as never);
+
+    expect(flags).toEqual([true, undefined]);
+  });
+
   it('reports a consume-loop failure as not recoverable', async () => {
     const { runner, flags } = captureRecoverable();
     const handle = {

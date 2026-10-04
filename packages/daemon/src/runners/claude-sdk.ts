@@ -328,6 +328,8 @@ interface PendingPermission {
 export class ClaudeSdkRunner implements Runner {
   readonly kind = 'claude-sdk';
   private statusValue: RunnerStatus = 'starting';
+  /** True while the current 'error' status came from a failed turn on a live loop. */
+  private errorRecoverable = false;
   private readonly input = new AsyncQueue<SDKUserMessage>();
   private queryHandle: Query | undefined;
   private readonly pendingPermissions = new Map<string, PendingPermission>();
@@ -425,8 +427,13 @@ export class ClaudeSdkRunner implements Runner {
     ) {
       status = 'needs-input';
     }
-    if (this.statusValue === status) return;
+    // A fatal error must still reach the owner when the status is already a
+    // recoverable 'error', or the dead runner would stay attached.
+    const escalatesError =
+      status === 'error' && this.statusValue === 'error' && this.errorRecoverable && recoverable !== true;
+    if (this.statusValue === status && !escalatesError) return;
     this.statusValue = status;
+    this.errorRecoverable = status === 'error' && recoverable === true;
     this.events.onStatus(status, detail, error, recoverable);
   }
 
