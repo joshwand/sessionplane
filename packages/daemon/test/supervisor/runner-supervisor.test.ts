@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
-import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchRunnerSupervisor, RunnerSupervisorClient, type OutputChunk } from '../../src/supervisor/client.js';
-import { EXIT_FILE } from '../../src/supervisor/runner-supervisor.js';
+import { encodeLogRecord } from '../../src/supervisor/protocol.js';
+import { EXIT_FILE, LOCK_FILE, OUTPUT_LOG_FILE } from '../../src/supervisor/runner-supervisor.js';
 
 const TICKS = 5;
 const TICK_MS = 40;
@@ -45,10 +47,10 @@ afterAll(() => {
   rmSync(workDir, { recursive: true, force: true });
 });
 
-async function start(name: string) {
+async function start(name: string, seedLog?: Buffer) {
   const directory = join(workDir, name);
-  const { mkdirSync } = await import('node:fs');
-  mkdirSync(directory);
+  mkdirSync(directory, { recursive: true });
+  if (seedLog) writeFileSync(join(directory, OUTPUT_LOG_FILE), seedLog);
   const ready = await launchRunnerSupervisor({
     supervisorScript,
     config: { directory, executable: process.execPath, args: [join(workDir, 'child.js')], cwd: workDir, exitLingerMs: 5_000 },
@@ -131,5 +133,109 @@ describe('runner supervisor', () => {
 
   it('retries the connection until the socket exists', async () => {
     await expect(RunnerSupervisorClient.connect({ socketPath: join(workDir, 'missing.sock'), connectTimeoutMs: 150, handlers: { output: () => {} } })).rejects.toThrow(/ENOENT/);
+  });
+
+  it('rejects an offset in the middle of a record', async () => {
+    const { ready } = await start('midrecord');
+    const a = collector();
+    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: a.handlers });
+    await until(() => a.chunks.length > 0);
+    client.close();
+    const mid = a.chunks[0]!.offset + 2;
+    await expect(RunnerSupervisorClient.connect({ socketPath: ready.socketPath, ackedOffset: mid, handlers: { output: () => {} } })).rejects.toThrow(/record boundary/);
+  });
+
+  it('replaces the first client when a second attaches', async () => {
+    const { ready } = await start('replace');
+    let firstClosed = false;
+    const a = collector();
+    await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: { ...a.handlers, close: () => { firstClosed = true; } } });
+    const b = collector();
+    const clientB = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: b.handlers });
+    await until(() => firstClosed);
+    clientB.write('hi\n');
+    await until(() => b.text('stdout').includes('echo:hi\n'));
+    expect(a.text('stdout')).not.toContain('echo:hi');
+    clientB.close();
+  });
+
+  it('refuses a second supervisor in the same directory and leaves the first serving', async () => {
+    const { ready, directory } = await start('exclusive');
+    await expect(launchRunnerSupervisor({
+      supervisorScript,
+      config: { directory, executable: process.execPath, args: [join(workDir, 'child.js')], cwd: workDir },
+    })).rejects.toThrow();
+    expect(existsSync(join(directory, LOCK_FILE))).toBe(true);
+    const c = collector();
+    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: c.handlers });
+    await until(() => c.text('stderr').includes('child-ready'));
+    client.close();
+  });
+
+  it('creates a private directory and socket', async () => {
+    const { ready, directory } = await start('private');
+    expect(statSync(directory).mode & 0o777).toBe(0o700);
+    expect(statSync(ready.socketPath).mode & 0o777).toBe(0o600);
+  });
+
+  it('truncates a torn trailing record on startup', async () => {
+    const whole = encodeLogRecord('stdout', Buffer.from('kept\n'));
+    const torn = encodeLogRecord('stdout', Buffer.from('torn-record')).subarray(0, 8);
+    const { ready } = await start('torn', Buffer.concat([whole, torn]));
+    const c = collector();
+    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: c.handlers });
+    expect(client.replayEndOffset).toBe(whole.length);
+    await until(() => c.text('stderr').includes('child-ready'));
+    expect(c.text('stdout')).toBe('kept\n');
+    client.close();
+  });
+
+  it('refuses a socket path that is too long', async () => {
+    const directory = join(workDir, 'long-' + 'x'.repeat(120));
+    await expect(launchRunnerSupervisor({
+      supervisorScript,
+      config: { directory, executable: process.execPath, args: [], cwd: workDir },
+    })).rejects.toThrow();
+  });
+
+  it('survives the launching process exiting', async () => {
+    const launcher = join(workDir, 'launcher.mjs');
+    await build({ entryPoints: [resolve(process.cwd(), 'src/supervisor/client.ts')], bundle: true, platform: 'node', format: 'esm', target: 'node20', outfile: launcher, logLevel: 'silent' });
+    const directory = join(workDir, 'launcher-exit');
+    mkdirSync(directory);
+    const runner = join(workDir, 'run-launcher.mjs');
+    writeFileSync(runner, `import { launchRunnerSupervisor } from './launcher.mjs';
+const ready = await launchRunnerSupervisor({ supervisorScript: ${JSON.stringify(supervisorScript)}, config: { directory: ${JSON.stringify(directory)}, executable: process.execPath, args: [${JSON.stringify(join(workDir, 'child.js'))}], cwd: ${JSON.stringify(workDir)}, exitLingerMs: 5000 } });
+console.log(JSON.stringify(ready));
+`);
+    const result = spawnSync(process.execPath, [runner], { encoding: 'utf8' });
+    expect(result.status).toBe(0);
+    const ready = JSON.parse(result.stdout.trim());
+    supervisorPids.push(ready.pid);
+    childPids.push(ready.childPid);
+    await delay(150);
+    expect(alive(ready.pid)).toBe(true);
+    expect(alive(ready.childPid)).toBe(true);
+    const c = collector();
+    const client = await RunnerSupervisorClient.connect({ socketPath: ready.socketPath, handlers: c.handlers });
+    client.write('x\n');
+    await until(() => c.text('stdout').includes('echo:x\n'));
+    client.close();
+  });
+
+  it('connects once the socket appears during the retry window', async () => {
+    const directory = join(workDir, 'late');
+    mkdirSync(directory);
+    const socketPath = join(directory, 'supervisor.sock');
+    const pending = RunnerSupervisorClient.connect({ socketPath, connectTimeoutMs: 5_000, handlers: { output: () => {} } });
+    await delay(200);
+    const ready = await launchRunnerSupervisor({
+      supervisorScript,
+      config: { directory, executable: process.execPath, args: [join(workDir, 'child.js')], cwd: workDir, exitLingerMs: 5_000 },
+    });
+    supervisorPids.push(ready.pid);
+    if (ready.childPid) childPids.push(ready.childPid);
+    const client = await pending;
+    client.close();
   });
 });
