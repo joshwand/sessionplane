@@ -1,12 +1,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 
-import type WebSocket from 'ws';
+import WebSocket from 'ws';
 
 import { findExecutable, resolveCodexExecutable } from './codex-executable.js';
 import type { InitializeParams } from '../generated/codex/InitializeParams.js';
 import type { InitializeResponse } from '../generated/codex/InitializeResponse.js';
 import { CODEX_PROTOCOL_VERSION } from '../generated/codex/version.js';
-import { connectCodexSocket, launchCodexServer, type LaunchedCodexServer } from './codex-socket.js';
+import { assertSocketPathLength, connectCodexSocket, launchCodexServer, type LaunchedCodexServer } from './codex-socket.js';
 
 export class CodexRpcError extends Error {
   constructor(readonly code: number, message: string, readonly data?: unknown) {
@@ -31,6 +31,7 @@ export interface CodexProcess {
   stdin: NodeJS.WritableStream;
   stdout: NodeJS.ReadableStream;
   stderr: NodeJS.ReadableStream;
+  pid?: number | undefined;
   once(event: 'error', listener: (error: Error) => void): this;
   once(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): this;
   kill(signal?: NodeJS.Signals): boolean;
@@ -54,6 +55,8 @@ export interface CodexAppServerOptions {
    * owning a stdio child. `spawnProcess` still overrides the launch.
    */
   socketPath?: string;
+  /** Overall budget for a launched server to accept its first connection. */
+  connectTimeoutMs?: number;
   onNotification?: (notification: CodexNotification) => void;
   onRequest?: (request: CodexServerRequest) => void;
   onStderr?: (text: string) => void;
@@ -144,6 +147,7 @@ export class CodexAppServerTransport {
   }
 
   private async openSocket(socketPath: string, executable: string): Promise<void> {
+    assertSocketPathLength(socketPath);
     const server = launchCodexServer({
       executable, socketPath, env: this.options.env, configOverrides: this.options.configOverrides,
       spawnProcess: this.options.spawnProcess,
@@ -152,7 +156,7 @@ export class CodexAppServerTransport {
     });
     this.server = server;
     try {
-      const socket = await connectCodexSocket(socketPath, server.exited);
+      const socket = await connectCodexSocket(socketPath, server.exited, this.options.connectTimeoutMs);
       this.socket = socket;
       socket.on('message', (data) => this.handleLine(String(data)));
       socket.on('error', (error) => this.fail(error, true));
@@ -206,7 +210,11 @@ export class CodexAppServerTransport {
 
   private write(message: object): void {
     const line = JSON.stringify(message);
-    if (this.socket !== undefined) { this.socket.send(line); return; }
+    if (this.socket !== undefined) {
+      if (this.socket.readyState !== WebSocket.OPEN) throw new Error('codex app-server connection is not open');
+      this.socket.send(line);
+      return;
+    }
     if (this.process === undefined) throw new Error('codex app-server is not connected');
     this.process.stdin.write(`${line}\n`);
   }

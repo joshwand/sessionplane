@@ -114,6 +114,7 @@ import { BUSY_RUNNER_STATUSES } from './idle.js';
 import { readEffectiveSettings, withClaudeConfigDir } from './settings.js';
 import { ClaudeSdkRunner, findClaudeExecutable } from './runners/claude-sdk.js';
 import { CodexRunner } from './runners/codex.js';
+import { sweepOrphanedCodexServers } from './runners/codex-orphans.js';
 import { CodexConnectionPool } from './runners/codex-pool.js';
 import { isCodexInstalled } from './runners/codex-executable.js';
 import { readAuthRequired } from './auth-status.js';
@@ -757,6 +758,7 @@ export class DaemonServer {
     options: DaemonServerOptions = {},
   ) {
     configureLog(env);
+    sweepOrphanedCodexServers();
     this.codexPool = new CodexConnectionPool({
       ...(env.codexHome === undefined ? {} : { env: { CODEX_HOME: env.codexHome } }),
     });
