@@ -47,6 +47,17 @@ export interface ConnectOptions {
 
 export class SupervisorConnectionError extends Error {}
 
+/**
+ * The requested replay offset predates the supervisor's log retention.  Nothing was
+ * replayed.  Re-attach with `ackedOffset: earliestOffset` to continue from the oldest
+ * retained output, accepting that output before it is lost.
+ */
+export class SupervisorRetentionError extends SupervisorConnectionError {
+  constructor(readonly requestedOffset: number, readonly earliestOffset: number, readonly endOffset: number) {
+    super(`Offset ${requestedOffset} is older than the retained log, which starts at ${earliestOffset}.`);
+  }
+}
+
 export class RunnerSupervisorClient {
   private constructor(private readonly socket: Socket, readonly childPid: number | undefined, readonly replayEndOffset: number) {}
 
@@ -106,6 +117,8 @@ function attachOnce(options: ConnectOptions): Promise<RunnerSupervisorClient> {
             options.handlers.output({ stream: frame.stream, offset: frame.offset, nextOffset: nextOffset(frame.offset, frame.data.length), data: frame.data });
           } else if (frame.type === 'exit') {
             options.handlers.exit?.({ code: frame.code, signal: frame.signal, endOffset: frame.endOffset, reason: frame.reason });
+          } else if (frame.type === 'retention-gap') {
+            fail(new SupervisorRetentionError(frame.requestedOffset, frame.earliestOffset, frame.endOffset));
           } else if (frame.type === 'error') {
             fail(new SupervisorConnectionError(frame.message));
           }

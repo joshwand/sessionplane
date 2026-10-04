@@ -6,17 +6,19 @@
  * bytes it carries; provider knowledge belongs to the client side.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { chmodSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import {
-  FrameDecoder, LOG_RECORD_HEADER_BYTES, MAX_RECORD_DATA_BYTES, ProtocolError, encodeFrame, encodeLogRecord, nextOffset, parseLogRecords,
+  FrameDecoder, MAX_RECORD_DATA_BYTES, ProtocolError, encodeFrame, nextOffset, parseLogRecords,
   type ExitInfo, type ExitReason, type OutputStream, type SupervisorFrame,
 } from './protocol.js';
+import { OutputLog, checkRetention, type OutputLogIo } from './output-log.js';
 import { processAlive, processStartTime } from './process-identity.js';
 
-export const OUTPUT_LOG_FILE = 'output.log';
+/** Legacy single-file log name; a file with this name is migrated to the first segment on startup. */
+export { LEGACY_OUTPUT_LOG_FILE as OUTPUT_LOG_FILE } from './output-log.js';
 export const SOCKET_FILE = 'supervisor.sock';
 export const EXIT_FILE = 'exit.json';
 export const STATUS_FILE = 'status.json';
@@ -33,6 +35,8 @@ export const DEFAULT_KILL_GRACE_MS = 5_000;
 export const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60_000;
 /** Upper bound on waiting for clients to drain after the final exit frame on a non-lingering shutdown. */
 const CLIENT_DRAIN_MS = 250;
+/** On shutdown, how long a client that is still replaying may take to finish its replay and receive the exit frame. */
+export const REPLAY_SHUTDOWN_DEADLINE_MS = 10_000;
 /** After SIGKILL, how long to wait for the child's stdio to close before finishing regardless. */
 export const POST_KILL_DEADLINE_MS = 2_000;
 /** Largest delay setTimeout honours; larger values fire immediately. */
@@ -60,6 +64,14 @@ export interface RunnerSupervisorConfig {
   idleTimeoutMs?: number;
   /** Opaque caller-supplied key (for example a session id) recorded in status.json so the caller can recognise this supervisor after a restart. */
   label?: string;
+  /** Size at which the output log rolls to a new segment file (default DEFAULT_SEGMENT_BYTES). */
+  segmentBytes?: number;
+  /** Total log size above which acknowledged segments are deleted (default DEFAULT_MAX_LOG_BYTES). */
+  maxLogBytes?: number;
+  /** Total log size above which the oldest segments are deleted even if unacknowledged (default DEFAULT_HARD_MAX_LOG_BYTES). */
+  hardMaxLogBytes?: number;
+  /** Replaces the log's filesystem calls; a seam for simulating disk failures in tests. */
+  logIo?: OutputLogIo;
   /** Attach token to require instead of a generated one, for a launcher that must hold it before the supervisor is up. Must be unguessable. */
   token?: string;
 }
@@ -124,63 +136,6 @@ function signalChild(child: ChildProcess | undefined, signal: NodeJS.Signals): v
 
 export interface SupervisorReady { type: 'ready'; pid: number; childPid: number | undefined; socketPath: string; token: string; }
 
-class OutputLog {
-  private readonly fd: number;
-  size: number;
-  /** Start offsets of every record, ascending; the valid replay positions besides `size`. */
-  private readonly boundaries: number[] = [];
-  constructor(path: string) {
-    this.fd = openSync(path, 'a+', FILE_MODE);
-    try {
-      this.size = this.recoverBoundaries(fstatSync(this.fd).size);
-    } catch (error) {
-      closeSync(this.fd);
-      throw error;
-    }
-  }
-  /** Indexes whole records and truncates a torn trailing record; returns the valid size. */
-  private recoverBoundaries(fileSize: number): number {
-    const header = Buffer.alloc(LOG_RECORD_HEADER_BYTES);
-    let position = 0;
-    while (position + LOG_RECORD_HEADER_BYTES <= fileSize) {
-      readSync(this.fd, header, 0, LOG_RECORD_HEADER_BYTES, position);
-      const end = position + LOG_RECORD_HEADER_BYTES + header.readUInt32BE(1);
-      if (end > fileSize) break;
-      this.boundaries.push(position);
-      position = end;
-    }
-    if (position < fileSize) ftruncateSync(this.fd, position);
-    return position;
-  }
-  isBoundary(offset: number): boolean {
-    if (offset === this.size) return true;
-    let low = 0;
-    let high = this.boundaries.length - 1;
-    while (low <= high) {
-      const mid = (low + high) >> 1;
-      const value = this.boundaries[mid]!;
-      if (value === offset) return true;
-      if (value < offset) low = mid + 1; else high = mid - 1;
-    }
-    return false;
-  }
-  append(stream: OutputStream, data: Buffer): number {
-    const offset = this.size;
-    const record = encodeLogRecord(stream, data);
-    let written = 0;
-    while (written < record.length) written += writeSync(this.fd, record, written, record.length - written);
-    this.boundaries.push(offset);
-    this.size += record.length;
-    return offset;
-  }
-  read(offset: number, length: number): Buffer {
-    const buffer = Buffer.alloc(length);
-    const count = readSync(this.fd, buffer, 0, length, offset);
-    return buffer.subarray(0, count);
-  }
-  close(): void { try { closeSync(this.fd); } catch { /* already closed */ } }
-}
-
 /**
  * Takes an exclusive pidfile lock in `directory`.  A lock whose owner is dead is
  * stale and is replaced (together with its leftover socket); a live owner is refused.
@@ -215,6 +170,7 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
   checkDuration('exitLingerMs', config.exitLingerMs);
   checkDuration('killGraceMs', config.killGraceMs);
   checkDuration('idleTimeoutMs', config.idleTimeoutMs);
+  checkRetention(config);
   mkdirSync(config.directory, { recursive: true, mode: DIRECTORY_MODE });
   chmodSync(config.directory, DIRECTORY_MODE);
   const releaseLock = acquireLock(config.directory, socketPath);
@@ -227,7 +183,7 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
   let log: OutputLog | undefined;
   let child: ChildProcess | undefined;
   try {
-    log = new OutputLog(join(config.directory, OUTPUT_LOG_FILE));
+    log = new OutputLog(config.directory, config, config.logIo);
     return await startSupervisor(config, socketPath, token, log, releaseLock, (spawned) => { child = spawned; });
   } catch (error) {
     signalChild(child, 'SIGKILL');
@@ -250,7 +206,10 @@ async function startSupervisor(
   let hardDeadlineTimer: NodeJS.Timeout | undefined;
   let childExitInfo: ExitInfo | undefined;
   let shuttingDown = false;
+  let finalized = false;
+  let replayDeadlineTimer: NodeJS.Timeout | undefined;
   const connections = new Set<Socket>();
+  const replaying = new Set<Socket>();
   let idleTimer: NodeJS.Timeout | undefined;
   const idleTimeoutMs = config.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   let lingerTimer: NodeJS.Timeout | undefined;
@@ -265,8 +224,15 @@ async function startSupervisor(
   const capture = (stream: OutputStream) => (chunk: Buffer): void => {
     for (let at = 0; at < chunk.length; at += MAX_RECORD_DATA_BYTES) {
       const data = chunk.subarray(at, at + MAX_RECORD_DATA_BYTES);
-      const offset = log.append(stream, data);
-      for (const client of clients) send(client, { type: 'output', stream, offset, data });
+      let offset: number;
+      try {
+        offset = log.append(stream, data);
+      } catch {
+        // The output can no longer be kept; stop the child as a stop request would and record why.
+        terminate('log-failure');
+        return;
+      }
+      for (const client of clients) if (!replaying.has(client)) send(client, { type: 'output', stream, offset, data });
     }
   };
 
@@ -278,15 +244,24 @@ async function startSupervisor(
     if (killTimer) clearTimeout(killTimer);
     if (idleTimer) clearTimeout(idleTimer);
     const sockets = [...clients];
-    for (const client of sockets) client.end();
-    const finalize = (): void => {
-      for (const connection of connections) connection.destroy();
-      const steps: Array<() => void> = [() => { server.close(); }, () => log.close(), () => rmSync(socketPath, { force: true }), releaseLock];
-      for (const step of steps) { try { step(); } catch { /* shutdown must reach resolveFinished */ } }
-      resolveFinished();
-    };
+    // A replaying client is left to finish its replay and receive the exit frame; see replay().
+    for (const client of sockets) if (!replaying.has(client)) client.end();
+    if (replaying.size > 0) replayDeadlineTimer = setTimeout(finalize, REPLAY_SHUTDOWN_DEADLINE_MS);
     // end() flushes the exit frame; give clients a moment to read it before closing.
-    if (sockets.length === 0) finalize(); else setTimeout(finalize, CLIENT_DRAIN_MS);
+    else if (sockets.length === 0) finalize(); else setTimeout(finalize, CLIENT_DRAIN_MS);
+  };
+  const finalize = (): void => {
+    if (finalized) return;
+    finalized = true;
+    if (replayDeadlineTimer) clearTimeout(replayDeadlineTimer);
+    for (const connection of connections) connection.destroy();
+    const steps: Array<() => void> = [() => { server.close(); }, () => log.close(), () => rmSync(socketPath, { force: true }), releaseLock];
+    for (const step of steps) { try { step(); } catch { /* shutdown must reach resolveFinished */ } }
+    resolveFinished();
+  };
+  // Called whenever a replay stops; once the last one is done during shutdown the drain wait begins.
+  const replayStopped = (): void => {
+    if (shuttingDown && replaying.size === 0 && !finalized) setTimeout(finalize, CLIENT_DRAIN_MS);
   };
   const finish = (info: ExitInfo): void => {
     if (exit) return;
@@ -298,7 +273,7 @@ async function startSupervisor(
     const reason = terminationReason ?? 'child-exit';
     exit = { ...info, endOffset: log.size, reason };
     try { writeRecordAtomically(join(config.directory, EXIT_FILE), exit); } catch { /* the exit frame below still reports it */ }
-    for (const client of clients) send(client, exitFrame());
+    for (const client of clients) if (!replaying.has(client)) send(client, exitFrame());
     // A requested termination has nothing left to collect; only a spontaneous exit lingers.
     if (reason === 'child-exit') lingerTimer = setTimeout(shutdown, config.exitLingerMs ?? DEFAULT_EXIT_LINGER_MS);
     else shutdown();
@@ -324,19 +299,61 @@ async function startSupervisor(
     idleTimer = setTimeout(() => terminate('idle-timeout'), idleTimeoutMs);
   };
 
-  // Replays [from, log.size) in order.  Runs synchronously so that nothing is
-  // appended between the replay's end and the client joining the live set.
-  const replay = (socket: Socket, from: number): void => {
-    let offset = from;
-    while (offset < log.size) {
-      const bytes = log.read(offset, Math.min(REPLAY_READ_BYTES, log.size - offset));
-      const records = parseLogRecords(bytes, offset);
-      if (records.length === 0) throw new ProtocolError('Replay offset is not a record boundary.');
-      for (const record of records) {
-        send(socket, { type: 'output', ...record });
-        offset = nextOffset(record.offset, record.data.length);
+  // Replays [from, log.size) in bounded chunks, pausing while the socket's write
+  // queue is full.  The socket joins the live set only once the replay has caught
+  // up to log.size, in the same synchronous step, so no record is skipped or
+  // duplicated: output appended meanwhile is read from the log by the replay.
+  // The log pin keeps soft-cap trimming away from the unread range; if the hard
+  // cap deletes it anyway, the replay is aborted.
+  const replay = (socket: Socket, from: number, markFailed: () => void): void => {
+    const removed = (): void => end(new ProtocolError('Replay position was removed by log retention.'));
+    const pin = log.pinReplay(from, removed);
+    replaying.add(socket);
+    let ended = false;
+    const end = (error?: unknown): void => {
+      if (ended) return;
+      ended = true;
+      pin.release();
+      replaying.delete(socket);
+      if (error !== undefined) {
+        markFailed();
+        send(socket, { type: 'error', message: error instanceof Error ? error.message : String(error) });
+        socket.end();
       }
-    }
+      replayStopped();
+    };
+    socket.once('close', () => end());
+    const pump = (): void => {
+      try {
+        while (!ended && pin.offset < log.size) {
+          if (socket.destroyed || socket.writableEnded) { end(); return; }
+          if (pin.offset < log.earliestOffset) throw new ProtocolError('Replay position was removed by log retention.');
+          const bytes = log.read(pin.offset, REPLAY_READ_BYTES);
+          const records = parseLogRecords(bytes, pin.offset);
+          if (records.length === 0) throw new ProtocolError('Replay offset is not a record boundary.');
+          let flushed = true;
+          for (const record of records) {
+            flushed = socket.write(encodeFrame({ type: 'output', ...record }));
+            pin.offset = nextOffset(record.offset, record.data.length);
+          }
+          if (!flushed) { socket.once('drain', pump); return; }
+        }
+        if (ended) return;
+        ended = true;
+        pin.release();
+        if (socket.destroyed || socket.writableEnded) { replaying.delete(socket); replayStopped(); return; }
+        if (exit) send(socket, exitFrame());
+        if (shuttingDown) {
+          // Stay counted as replaying until the exit frame is flushed, so shutdown does not cut it off.
+          socket.end();
+          socket.once('finish', () => { replaying.delete(socket); replayStopped(); });
+          return;
+        }
+        replaying.delete(socket);
+        restartIdleClock();
+      } catch (error) { end(error); }
+    };
+    pump();
   };
 
   const server: Server = createServer((socket) => {
@@ -348,30 +365,41 @@ async function startSupervisor(
     let failed = false;
     socket.on('data', (chunk) => {
       if (failed) return;
-      if (shuttingDown) { socket.destroy(); return; }
+      if (shuttingDown) { if (!replaying.has(socket)) socket.destroy(); return; }
       try {
         for (const frame of decoder.push(chunk)) {
           if (frame.type === 'attach') {
             if (attached) throw new ProtocolError('Already attached.');
             if (!tokenMatches(token, frame.token)) throw new ProtocolError('Invalid attach token.');
             if (frame.ackedOffset > log.size) throw new ProtocolError('Acknowledged offset is beyond the log.');
+            if (frame.ackedOffset < log.earliestOffset) {
+              failed = true;
+              send(socket, { type: 'retention-gap', requestedOffset: frame.ackedOffset, earliestOffset: log.earliestOffset, endOffset: log.size });
+              socket.end();
+              return;
+            }
             if (!log.isBoundary(frame.ackedOffset)) throw new ProtocolError('Acknowledged offset is not a record boundary.');
             attached = true;
+            log.setAcknowledged(frame.ackedOffset);
             // One client at a time: a new attach supersedes any previous one, which
             // may be the dead daemon's half-open connection.
             for (const previous of clients) { clients.delete(previous); previous.destroy(); }
             send(socket, { type: 'attached', startOffset: frame.ackedOffset, endOffset: log.size, childPid: child?.pid });
-            replay(socket, frame.ackedOffset);
             clients.add(socket);
             restartIdleClock();
-            if (exit) send(socket, exitFrame());
+            replay(socket, frame.ackedOffset, () => { failed = true; });
           } else if (!attached) {
             throw new ProtocolError('Attach must be the first frame.');
           } else if (frame.type === 'input') {
             restartIdleClock();
             if (!exit) child?.stdin?.write(frame.data);
           } else if (frame.type === 'ack') {
-            // Retention is not implemented; acks carry no supervisor-side effect yet.
+            // An ack below the earliest retained offset names data already gone and changes nothing.
+            if (frame.offset > log.size) throw new ProtocolError('Acknowledged offset is beyond the log.');
+            if (frame.offset >= log.earliestOffset) {
+              if (!log.isBoundary(frame.offset)) throw new ProtocolError('Acknowledged offset is not a record boundary.');
+              log.acknowledge(frame.offset);
+            }
           } else if (frame.type === 'stop') {
             terminate('stop');
           } else {
