@@ -1030,7 +1030,9 @@ export function App(): JSX.Element {
     <div className="app">
       <header className="header">
         {session?.status === 'running' ? (
-          <RunningGlyph className="status-spinner" />
+          <span className="status-spinner-slot" title={session.statusDetail}>
+            <RunningGlyph className="status-spinner" />
+          </span>
         ) : (
           <span
             className={`status-dot status-${session?.status ?? 'unknown'}`}

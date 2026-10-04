@@ -70,6 +70,12 @@ body {
   flex: none;
   background: var(--va-text-disabled);
 }
+/* Carries the header tooltip the bare svg cannot, and keeps the svg out of
+   the text line box so it centres with the title. */
+.status-spinner-slot {
+  display: inline-flex;
+  flex: none;
+}
 /* The running mark: the sidebar's circular arrows, turning. */
 .status-spinner {
   flex: none;
@@ -329,7 +335,7 @@ details.item[open] > summary::before {
 .glyph { flex: none; }
 .status-ok { color: var(--va-done-muted); }
 .status-error { color: var(--va-accent-red); }
-.status-pending { color: var(--va-accent-yellow); }
+.status-pending { color: var(--va-running); }
 
 .tool-name {
   font: var(--va-font-row);
