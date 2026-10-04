@@ -389,6 +389,17 @@ Each item needs a live session; the static evidence is recorded with it.
    tasks die with it, is decided inside the compiled CLI. Check: `kill -9` the daemon
    during a turn with a background agent running and watch the CLI process and the
    agent.
+   Field evidence (2026-10-03): a vsagent-hosted Claude CLI (`--input-format
+   stream-json --session-id ...`) was found reparented to launchd and still working
+   about 40 minutes after its daemon went away. During that time it merged a worktree
+   branch and received background-agent notifications. A later daemon was shut down
+   through `daemon.shutdown` while the CLI was alive, and the CLI kept running. The
+   exit cause of the CLI's original daemon is unknown because only two log
+   generations are kept. So the CLI does not exit when its parent dies or stdin
+   closes mid-turn, and the "Claude: ended" outcome in the daemon-restart row of
+   section 3 did not hold here. The user-visible result was a session that showed in
+   the UI while interrupt and interrupt-and-send failed with "no running agent", and
+   the UI offered no recovery. Stopping the orphan by hand allowed a resume.
 2. Side effects of `perTaskStopAffordance`. The SDK forwards the option unchanged in
    its initialize request; any CLI behaviour besides sparing background tasks on
    interrupt is not visible from the JS wrapper. Whether the terminal CLI declares it
