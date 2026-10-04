@@ -3874,7 +3874,12 @@ export class DaemonServer {
         ? soloProfileEntry(params.profile, params.profileSecret, params.env)
         : undefined,
     );
-    await this.attach(sessionId, start, provider, params?.profile?.id);
+    try {
+      await this.attach(sessionId, start, provider, params?.profile?.id);
+    } catch (error) {
+      this.applyProfileChain(sessionId, undefined);
+      throw error;
+    }
     await this.broadcastSessionStatus(sessionId, 'idle');
     return { ok: true };
   }
@@ -3986,7 +3991,13 @@ export class DaemonServer {
         fallbackChain,
         params.profile !== undefined ? soloProfileEntry(params.profile, params.profileSecret, params.env) : undefined,
       );
-      const sessionId = await this.attach(temporaryId, start, 'codex', params.profile?.id);
+      let sessionId: string;
+      try {
+        sessionId = await this.attach(temporaryId, start, 'codex', params.profile?.id);
+      } catch (error) {
+        this.applyProfileChain(temporaryId, undefined);
+        throw error;
+      }
       this.freshCodexThreads.add(sessionId);
       const session: Session = {
         sessionId,
@@ -4876,7 +4887,7 @@ export class DaemonServer {
       const provider = session.provider ?? 'claude';
 
       const priorIndex = this.profileChainIndex.get(sessionId) ?? 0;
-      const priorEntry = this.profileChains.get(sessionId)?.[priorIndex];
+      const priorEntry = this.profileChains.get(sessionId)?.[priorIndex] ?? this.soloProfiles.get(sessionId);
       const priorEnv = priorEntry?.env;
       const priorProfile = priorEntry?.profile;
       const priorLabel = priorProfile?.id ?? 'no profile (CLI auth)';

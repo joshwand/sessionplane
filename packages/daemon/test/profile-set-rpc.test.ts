@@ -591,4 +591,38 @@ describe('profiles.set', () => {
 
     client.close();
   });
+
+  it('switches a solo-profile session and reports the prior profile correctly', async () => {
+    const client = await connect();
+    const ENV_VAR = 'CUSTOM_VAR';
+    const ENV_VALUE = 'custom-value-123';
+    const { session } = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: fixtureRoot,
+      profile: PRIMARY,
+      profileSecret: PRIMARY_SECRET,
+      env: { [ENV_VAR]: ENV_VALUE },
+      // No profileFallbacks: this is a solo-profile session
+    });
+    expect(runners).toHaveLength(1);
+
+    const switchPromise = client.call<{ session: Record<string, unknown> }>('profiles.set', {
+      sessionId: session.sessionId,
+      profile: SECONDARY,
+      profileSecret: SECONDARY_SECRET,
+    });
+    const secondRunner = await nextRunnerStarted();
+    const { session: updated } = await switchPromise;
+
+    expect(updated['sessionId']).toBe(session.sessionId);
+    expect(updated['activeProfileId']).toBe('secondary');
+    expect(secondRunner.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(SECONDARY_SECRET);
+
+    // Verify that the session switched to the secondary profile
+    const history = updated['profileHistory'] as { profileId?: string; kind?: string }[];
+    const last = history[history.length - 1];
+    expect(last?.profileId).toBe('secondary');
+    expect(last?.kind).toBe('manual');
+
+    client.close();
+  });
 });
