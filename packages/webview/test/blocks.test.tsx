@@ -285,4 +285,38 @@ describe('ChatItemView', () => {
     );
     expect(container.querySelector('.item.compaction')?.textContent).toBe('— context compacted —');
   });
+
+  describe('status marks', () => {
+    const tool = (status: 'ok' | 'pending' | 'error'): ChatItem => ({
+      kind: 'tool',
+      id: `t-${status}`,
+      name: 'Bash',
+      input: { command: 'ls' },
+      status,
+    });
+
+    it('draws a succeeded tool call as a check with a text alternative', () => {
+      const { container } = render(<ChatItemView item={tool('ok')} />);
+      const mark = container.querySelector('.glyph.status-ok');
+      expect(mark?.textContent).toBe('✓');
+      expect(mark?.getAttribute('aria-label')).toBe('Succeeded');
+      expect(container.querySelector('.status-spinner')).toBeNull();
+    });
+
+    it('draws a pending tool call as the turning mark', () => {
+      const { container } = render(<ChatItemView item={tool('pending')} />);
+      const mark = container.querySelector('.glyph.status-pending');
+      expect(mark?.querySelector('svg.status-spinner')).not.toBeNull();
+      expect(mark?.querySelectorAll('.status-spinner-head')).toHaveLength(2);
+      expect(mark?.getAttribute('aria-label')).toBe('Running');
+      expect(mark?.textContent).toBe('');
+    });
+
+    it('draws a failed tool call as a cross', () => {
+      const { container } = render(<ChatItemView item={tool('error')} />);
+      const mark = container.querySelector('.glyph.status-error');
+      expect(mark?.textContent).toBe('✕');
+      expect(mark?.getAttribute('aria-label')).toBe('Failed');
+    });
+  });
 });

@@ -52,6 +52,7 @@ import { SessionHeader, editedPaths } from './SessionHeader.js';
 import { SessionProvider, SessionRoot } from './provider.js';
 import { SettingsPanel } from './SettingsPanel.js';
 import { type PermissionRequestState } from './permissions.js';
+import { RunningGlyph } from './RunningGlyph.js';
 import {
   EMPTY_QUEUE,
   canRelease,
@@ -1028,10 +1029,14 @@ export function App(): JSX.Element {
     <SessionRoot value={session?.project.rootPath}>
     <div className="app">
       <header className="header">
-        <span
-          className={`status-dot status-${session?.status ?? 'unknown'}`}
-          title={session?.statusDetail}
-        />
+        {session?.status === 'running' ? (
+          <RunningGlyph className="status-spinner" />
+        ) : (
+          <span
+            className={`status-dot status-${session?.status ?? 'unknown'}`}
+            title={session?.statusDetail}
+          />
+        )}
         <span className="title">{session?.title ?? 'Loading…'}</span>
         <SessionHeader
           session={session}
