@@ -949,7 +949,12 @@ pre.stderr { color: var(--va-error); }
    wash, the eyebrow above it saying what it is, and an amber-filled primary
    action carrying near-black text. */
 .permission-card {
-  flex: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: var(--blocking-card-max-height);
   margin: 0;
   border: 1px solid var(--va-blocking-border);
   border-radius: var(--va-radius-card);
@@ -966,16 +971,39 @@ pre.stderr { color: var(--va-error); }
   font-family: var(--va-font-mono);
   color: var(--va-text-strong);
 }
+/* The scrolling middle of a blocking card; header and actions stay put. */
+.permission-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin-bottom: 6px;
+}
+.blocking-card-resize-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 6px;
+  z-index: 11;
+  cursor: row-resize;
+  touch-action: none;
+  background: transparent;
+}
+.blocking-card-resize-handle:hover,
+.blocking-card-resize-handle.dragging {
+  background: var(--va-primary-bg);
+  opacity: 0.5;
+}
+.permission-card .permission-header { flex: none; }
 .permission-input {
   font-family: var(--va-font-mono);
   font-size: 0.85em;
-  max-height: 140px;
-  overflow: auto;
+  margin: 0;
   background: var(--va-surface-sunken);
   padding: 6px;
   border-radius: var(--va-radius-chip);
 }
-.permission-actions { display: flex; gap: 6px; }
+.permission-actions { flex: none; display: flex; gap: 6px; }
 .permission-actions button:disabled { opacity: 0.4; cursor: default; }
 .permission-actions button {
   border: none;
@@ -1139,13 +1167,20 @@ pre.stderr { color: var(--va-error); }
   color: var(--va-text-muted);
 }
 
-/* The one scroller for prompt content: the cards inside it, including a long
-   plan, scroll here rather than each opening a scroller of its own. */
+/* Holds the cards. It does not scroll: when the dock is full the active card
+   shrinks and its own body scrolls, so the header and actions stay visible. */
 .blocking-bar-body {
   flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
 }
+.blocking-bar-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.blocking-bar-card[hidden] { display: none; }
 
 .blocking-waiting {
   flex: none;

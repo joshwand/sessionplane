@@ -4,6 +4,8 @@
 
 import { useState } from 'react';
 
+import { BlockingCardFrame } from './BlockingCardFrame.js';
+
 import {
   ASK_USER_QUESTION_ANSWER_SEPARATOR,
   ASK_USER_QUESTION_TOOL,
@@ -66,20 +68,25 @@ export function PermissionCard({ request }: { request: PermissionRequestState })
 
 function GenericPermissionCard({ request }: { request: PermissionRequestState }): JSX.Element {
   return (
-    <div className="permission-card">
-      <div className="permission-header">
-        <span className="glyph">⚠</span> Agent wants to run <code>{request.toolName}</code>
-      </div>
+    <BlockingCardFrame
+      header={
+        <>
+          <span className="glyph">⚠</span> Agent wants to run <code>{request.toolName}</code>
+        </>
+      }
+      actions={
+        <>
+          <button className="allow" onClick={() => respond(request.requestId, 'allow')}>
+            Allow
+          </button>
+          <button className="deny" onClick={() => respond(request.requestId, 'deny')}>
+            Deny
+          </button>
+        </>
+      }
+    >
       <pre className="permission-input">{safeStringify(request.input)}</pre>
-      <div className="permission-actions">
-        <button className="allow" onClick={() => respond(request.requestId, 'allow')}>
-          Allow
-        </button>
-        <button className="deny" onClick={() => respond(request.requestId, 'deny')}>
-          Deny
-        </button>
-      </div>
-    </div>
+    </BlockingCardFrame>
   );
 }
 
@@ -159,10 +166,27 @@ function AskUserQuestionCard({
   };
 
   return (
-    <div className="permission-card ask-card">
-      <div className="permission-header">
-        <span className="glyph">?</span> Agent has a question
-      </div>
+    <BlockingCardFrame
+      className="ask-card"
+      header={
+        <>
+          <span className="glyph">?</span> Agent has a question
+        </>
+      }
+      actions={
+        <>
+          <button className="allow" disabled={!complete} onClick={submit}>
+            Submit
+          </button>
+          <button
+            className="deny"
+            onClick={() => respond(request.requestId, 'deny', { message: QUESTION_DECLINED_MESSAGE })}
+          >
+            Cancel
+          </button>
+        </>
+      }
+    >
       {questions.map((question, qi) => (
         <div key={qi} className="ask-question">
           <div className="ask-question-title">
@@ -217,18 +241,7 @@ function AskUserQuestionCard({
           Still needs an answer: {unanswered.join(', ')}
         </div>
       )}
-      <div className="permission-actions">
-        <button className="allow" disabled={!complete} onClick={submit}>
-          Submit
-        </button>
-        <button
-          className="deny"
-          onClick={() => respond(request.requestId, 'deny', { message: QUESTION_DECLINED_MESSAGE })}
-        >
-          Cancel
-        </button>
-      </div>
-    </div>
+    </BlockingCardFrame>
   );
 }
 
@@ -240,25 +253,31 @@ function PlanApprovalCard({
   plan: string;
 }): JSX.Element {
   return (
-    <div className="permission-card plan-card">
-      <div className="permission-header">
-        <span className="glyph">☰</span> Agent proposes a plan
-      </div>
+    <BlockingCardFrame
+      className="plan-card"
+      header={
+        <>
+          <span className="glyph">☰</span> Agent proposes a plan
+        </>
+      }
+      actions={
+        <>
+          <button className="allow" onClick={() => respond(request.requestId, 'allow')}>
+            Approve
+          </button>
+          <button
+            className="deny"
+            onClick={() => respond(request.requestId, 'deny', { message: PLAN_REJECTED_MESSAGE })}
+          >
+            Reject
+          </button>
+        </>
+      }
+    >
       <div className="plan-body">
         <Markdown text={plan} />
       </div>
-      <div className="permission-actions">
-        <button className="allow" onClick={() => respond(request.requestId, 'allow')}>
-          Approve
-        </button>
-        <button
-          className="deny"
-          onClick={() => respond(request.requestId, 'deny', { message: PLAN_REJECTED_MESSAGE })}
-        >
-          Reject
-        </button>
-      </div>
-    </div>
+    </BlockingCardFrame>
   );
 }
 
