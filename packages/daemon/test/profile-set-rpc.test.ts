@@ -616,11 +616,13 @@ describe('profiles.set', () => {
     expect(updated['sessionId']).toBe(session.sessionId);
     expect(updated['activeProfileId']).toBe('secondary');
     expect(secondRunner.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(SECONDARY_SECRET);
+    expect(secondRunner.startedWith?.profile?.env[ENV_VAR]).toBe(ENV_VALUE);
 
     // Verify that the session switched to the secondary profile
-    const history = updated['profileHistory'] as { profileId?: string; kind?: string }[];
+    const history = updated['profileHistory'] as { profileId?: string; kind?: string; statusDetail?: string }[];
     const last = history[history.length - 1];
     expect(last?.profileId).toBe('secondary');
+    expect(last?.statusDetail).toContain(`from provider profile '${PRIMARY.id}'`);
     expect(last?.kind).toBe('manual');
 
     client.close();
