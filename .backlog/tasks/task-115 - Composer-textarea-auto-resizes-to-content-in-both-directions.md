@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-04 04:43'
-updated_date: '2026-10-04 04:52'
+updated_date: '2026-10-04 04:56'
 labels: []
 dependencies: []
 ordinal: 224152
@@ -19,29 +19,28 @@ The composer textarea sizes itself with rows = min(6, newline count), so soft-wr
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Height follows content measured by scrollHeight, so soft-wrapped lines grow the textarea, not only newlines
-- [ ] #2 Deleting content shrinks the textarea back down, never below the floor
-- [ ] #3 With no dragged height the floor is one line; with a dragged height the floor is that height
-- [ ] #4 Height never exceeds 50 percent of window height; beyond that the textarea scrolls
-- [ ] #5 Height is recomputed when text changes (typing, paste, history recall, send/clear), when the composer width changes, and on window resize
-- [ ] #6 Drag handle, localStorage persistence and double-click reset from TASK-30 keep working, with double-click returning the floor to one line
-- [ ] #7 Unit tests in packages/webview/test cover grow, shrink, floor, ceiling and the drag interaction; pnpm -r test passes
+- [x] #1 Height follows content measured by scrollHeight, so soft-wrapped lines grow the textarea, not only newlines
+- [x] #2 Deleting content shrinks the textarea back down, never below the floor
+- [x] #3 With no dragged height the floor is one line; with a dragged height the floor is that height
+- [x] #4 Height never exceeds 50 percent of window height; beyond that the textarea scrolls
+- [x] #5 Height is recomputed when text changes (typing, paste, history recall, send/clear), when the composer width changes, and on window resize
+- [x] #6 Drag handle, localStorage persistence and double-click reset from TASK-30 keep working, with double-click returning the floor to one line
+- [x] #7 Unit tests in packages/webview/test cover grow, shrink, floor, ceiling and the drag interaction; pnpm -r test passes
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Composer.tsx: replace rows=min(6,lines) with a layout effect that sets height to auto, reads scrollHeight, and applies clamp(scrollHeight, floor, 50% window), floor = userHeight ?? one-line height. Re-run on text change, ResizeObserver width change, window resize.
-2. Drag handle sets the floor (userHeight) as today; double-click clears it.
-3. CSS: overflow-y auto on the textarea so content past the ceiling scrolls.
-4. Tests in packages/webview/test (jsdom has no layout, so stub scrollHeight).
-5. Sonnet implements in worktree; Sonnet review; merge; full suite.
+1. Composer.tsx: drop rows=min(6,lines); a layout effect measures content height from a hidden mirror copy of the textarea (so the live textarea and the dock never collapse), then sets height = clamp(content, userHeight ?? 0, 50% window). overflowY is chosen from the rendered clientHeight vs scrollHeight, so a dock-flexed textarea still scrolls.
+2. A ResizeObserver on the textarea re-measures when its rendered width or height changes from outside (rewrap, permission card taking dock space), ignoring sizes the effect itself produced; window resize also re-measures.
+3. Drag handle sets the floor (userHeight); double-click clears it.
+4. Tests: test/composer-autosize.test.tsx with stubbed scrollHeight/clientHeight/ResizeObserver.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -50,6 +49,8 @@ The composer textarea sizes itself with rows = min(6, newline count), so soft-wr
 sonnet implementer, parent session 9db3762c-31f9-4ac3-9a31-618714274266. Branch worktree-agent-a204808aacc569f63 commit aafdeab: layout effect in Composer.tsx sets height = clamp(scrollHeight, userHeight or 0, 50 percent of window), overflow-y auto past ceiling; re-measures on text, userHeight, window resize, ResizeObserver width change. New test composer-autosize.test.tsx (6); composer-resize (8) still pass; webview suite 936 pass, tsc clean. Unverified: real-browser layout. No design doc mentions composerHeight/auto-grow/rows.
 
 sonnet implementer, parent session 9db3762c-31f9-4ac3-9a31-618714274266. Review fixes: content height now measured on a hidden clone textarea (live textarea never collapsed, so scrollTop and dock/transcript height are untouched); overflowY decided from rendered scrollHeight vs clientHeight; ResizeObserver on the textarea bumps a tick only when its rendered width/height differs from what the layout effect last recorded, so own writes cannot loop. Tests 939 pass, tsc clean. Unverified: real-browser layout, including scrollbar-induced rewrap edge.
+
+[9db3762c-31f9-4ac3-9a31-618714274266] orchestrator: Sonnet review of aafdeab confirmed two bugs: overflow judged from ceiling rather than rendered height (text clipped with no scrollbar when the dock caps the composer), and collapsing the live textarea to height auto per keystroke reset its scrollTop and transiently shrank the dock (risking transcript stick-to-bottom). Fixed in 2c3f274 with a hidden mirror measurement and rendered-height overflow. Merged to main; pnpm -r build exit 0; pnpm -r test all green: protocol 66, session-view 75, transcript 213, webview 939 (composer-autosize + composer-resize included), daemon 1107 passed + 5 skipped, extension 454. Docs: grep of _memory/basicTruths and knowledgeBase/designs for resize/auto-grow/textarea found no composer sizing text; component responsibilities and interfaces unchanged, so no architecture or design update needed. Unverified: real VS Code webview layout (mirror measurement, scrollbar-width rewrap edge at the ceiling boundary); left In Progress pending a manual check.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
