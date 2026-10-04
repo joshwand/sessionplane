@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchRunnerSupervisor, RunnerSupervisorClient, SupervisorRetentionError, type OutputChunk } from '../../src/supervisor/client.js';
 import { FrameDecoder, MAX_RECORD_DATA_BYTES, encodeFrame, encodeLogRecord, type Frame } from '../../src/supervisor/protocol.js';
-import { LOCK_FILE, OUTPUT_LOG_FILE } from '../../src/supervisor/runner-supervisor.js';
+import { EXIT_FILE, LOCK_FILE, OUTPUT_LOG_FILE } from '../../src/supervisor/runner-supervisor.js';
 
 /** Tiny sizes so a few dozen lines exercise rolling and deletion. */
 const SEGMENT_BYTES = 100;
@@ -28,12 +28,23 @@ const SEEDED_SEGMENTS = 12;
 /** The child's 'ready' line plus the three requested lines. */
 const CHILD_OUTPUT_RECORDS = 4;
 const SEEDED_RECORD_BYTES = MAX_RECORD_DATA_BYTES + 5;
+/** The child's 'ready' line as a log record. */
+const READY_RECORD_BYTES = 5 + 'ready\n'.length;
+/** Three emitted lines, each its own record. */
+const EMIT_THREE_BYTES = 3 * (5 + LINE_WIDTH + 1);
+/** Records the stalled-replay hard-cap test makes the child add, enough to delete past the replay's read position. */
+const BLAST_RECORDS = 10;
+/** How long to let a shutdown that should be waiting for a stalled client show that it is not. */
+const STOP_SETTLE_MS = 800;
 const SEGMENT_FILE = /^output-(\d{16})\.seg$/;
 
+// On "blast N" writes N records' worth of filler in one go, so a test can push the log past a cap on demand.
 // On "emit N" prints N fixed-width numbered lines, one write each, spaced apart so each is its own log record.
 const CHILD_SOURCE = `
 let seq = 0;
 process.stdin.on('data', (d) => {
+  const blast = /blast (\\d+)/.exec(String(d));
+  if (blast) process.stdout.write(Buffer.alloc(Number(blast[1]) * ${MAX_RECORD_DATA_BYTES}, 66));
   const m = /emit (\\d+)/.exec(String(d));
   if (!m) return;
   for (let i = 1; i <= Number(m[1]); i++) setTimeout(() => process.stdout.write(('line-' + (++seq)).padEnd(${LINE_WIDTH}) + '\\n'), i * ${LINE_GAP_MS});
@@ -277,7 +288,7 @@ describe('output log retention', { timeout: TEST_TIMEOUT_MS }, () => {
   });
 
   /** A raw client that attaches at 0, acknowledges `ackOffset`, and reads nothing until `resume()`. */
-  function slowClient(s: Started, ackOffset: number) {
+  function slowClient(s: Started, ackOffset: number, command: string) {
     const socket: Socket = connect(s.ready.socketPath);
     socket.on('error', () => {});
     socket.pause();
@@ -289,9 +300,9 @@ describe('output log retention', { timeout: TEST_TIMEOUT_MS }, () => {
     socket.write(Buffer.concat([
       encodeFrame({ type: 'attach', ackedOffset: 0, token: s.ready.token }),
       encodeFrame({ type: 'ack', offset: ackOffset }),
-      encodeFrame({ type: 'input', data: Buffer.from('emit 3\n') }),
+      encodeFrame({ type: 'input', data: Buffer.from(command) }),
     ]));
-    return { frames, resume: () => socket.resume(), isEnded: () => ended, close: () => socket.destroy() };
+    return { frames, send: (frame: Frame) => { socket.write(encodeFrame(frame)); }, resume: () => socket.resume(), isEnded: () => ended, close: () => socket.destroy() };
   }
 
   const SEEDED_END = SEEDED_SEGMENTS * SEEDED_RECORD_BYTES;
@@ -299,10 +310,10 @@ describe('output log retention', { timeout: TEST_TIMEOUT_MS }, () => {
   it('replays a multi-segment log to a slow client without losing segments that new output and trim would delete', async () => {
     const s = await start('slow', { segmentBytes: SEEDED_RECORD_BYTES + 100, maxLogBytes: SEEDED_RECORD_BYTES + 100, hardMaxLogBytes: HUGE_BYTES }, undefined, SEEDED_SEGMENTS);
     expect(segments(s.directory)).toHaveLength(SEEDED_SEGMENTS);
-    const client = slowClient(s, SEEDED_END);
+    const client = slowClient(s, SEEDED_END, 'emit 3\n');
     // The new output makes the supervisor append and trim while the replay is stalled on the unread socket.
-    await until(() => segments(s.directory).at(-1)!.size > SEEDED_RECORD_BYTES);
-    await delay(300);
+    const logEnd = (): number => { const newest = segments(s.directory).at(-1)!; return newest.start + newest.size; };
+    await until(() => logEnd() >= SEEDED_END + READY_RECORD_BYTES + EMIT_THREE_BYTES);
     // Everything the replay has not yet read is still on disk although the client acknowledged the whole log.
     expect(segments(s.directory).length).toBeGreaterThan(1);
     client.resume();
@@ -321,14 +332,36 @@ describe('output log retention', { timeout: TEST_TIMEOUT_MS }, () => {
   });
 
   it('aborts a stalled replay with an error when the hard cap deletes the unread range', async () => {
-    const s = await start('slowhard', { segmentBytes: SEEDED_RECORD_BYTES + 100, maxLogBytes: SEEDED_RECORD_BYTES + 100, hardMaxLogBytes: 2 * SEEDED_RECORD_BYTES + 200 }, undefined, SEEDED_SEGMENTS);
-    const client = slowClient(s, 0);
+    // The seeded log fits the hard cap when opened; only the blast, appended while the replay is stalled, pushes it over.
+    const s = await start('slowhard', { segmentBytes: SEEDED_RECORD_BYTES + 100, maxLogBytes: SEEDED_RECORD_BYTES + 100, hardMaxLogBytes: SEEDED_END + 2 * SEEDED_RECORD_BYTES }, undefined, SEEDED_SEGMENTS);
+    expect(segments(s.directory)[0]!.start).toBe(0);
+    const client = slowClient(s, 0, `blast ${BLAST_RECORDS}\n`);
     await until(() => segments(s.directory)[0]!.start > 0);
     client.resume();
     await until(() => client.frames.some((f) => f.type === 'error') && client.isEnded());
     const outputs = client.frames.filter((f): f is Extract<Frame, { type: 'output' }> => f.type === 'output');
     outputs.forEach((o, i) => expect(o.offset).toBe(i * SEEDED_RECORD_BYTES));
     expect(outputs.length).toBeLessThan(SEEDED_SEGMENTS);
+    client.close();
+  });
+
+  it('lets a stalled replaying client finish its replay and receive the exit frame when stop shuts the supervisor down', async () => {
+    const s = await start('stopreplay', { segmentBytes: SEEDED_RECORD_BYTES + 100, maxLogBytes: HUGE_BYTES, hardMaxLogBytes: HUGE_BYTES }, undefined, SEEDED_SEGMENTS);
+    const client = slowClient(s, 0, 'noop\n');
+    client.send({ type: 'stop' });
+    await until(() => existsSync(join(s.directory, EXIT_FILE)));
+    // The supervisor has recorded the exit and must still be serving the unread replay.
+    await delay(STOP_SETTLE_MS);
+    expect(existsSync(join(s.directory, LOCK_FILE))).toBe(true);
+    client.resume();
+    await until(() => client.frames.some((f) => f.type === 'exit') && client.isEnded());
+    const outputs = client.frames.filter((f): f is Extract<Frame, { type: 'output' }> => f.type === 'output');
+    outputs.slice(0, SEEDED_SEGMENTS).forEach((o, i) => expect(o.offset).toBe(i * SEEDED_RECORD_BYTES));
+    expect(outputs.length).toBeGreaterThanOrEqual(SEEDED_SEGMENTS);
+    const last = client.frames.at(-1)!;
+    expect(last).toMatchObject({ type: 'exit', reason: 'stop' });
+    expect(client.frames.some((f) => f.type === 'error')).toBe(false);
+    await until(() => !existsSync(join(s.directory, LOCK_FILE)));
     client.close();
   });
 });

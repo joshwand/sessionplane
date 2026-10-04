@@ -35,6 +35,8 @@ export const DEFAULT_KILL_GRACE_MS = 5_000;
 export const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60_000;
 /** Upper bound on waiting for clients to drain after the final exit frame on a non-lingering shutdown. */
 const CLIENT_DRAIN_MS = 250;
+/** On shutdown, how long a client that is still replaying may take to finish its replay and receive the exit frame. */
+export const REPLAY_SHUTDOWN_DEADLINE_MS = 10_000;
 /** After SIGKILL, how long to wait for the child's stdio to close before finishing regardless. */
 export const POST_KILL_DEADLINE_MS = 2_000;
 /** Largest delay setTimeout honours; larger values fire immediately. */
@@ -202,6 +204,8 @@ async function startSupervisor(
   let hardDeadlineTimer: NodeJS.Timeout | undefined;
   let childExitInfo: ExitInfo | undefined;
   let shuttingDown = false;
+  let finalized = false;
+  let replayDeadlineTimer: NodeJS.Timeout | undefined;
   const connections = new Set<Socket>();
   const replaying = new Set<Socket>();
   let idleTimer: NodeJS.Timeout | undefined;
@@ -218,7 +222,14 @@ async function startSupervisor(
   const capture = (stream: OutputStream) => (chunk: Buffer): void => {
     for (let at = 0; at < chunk.length; at += MAX_RECORD_DATA_BYTES) {
       const data = chunk.subarray(at, at + MAX_RECORD_DATA_BYTES);
-      const offset = log.append(stream, data);
+      let offset: number;
+      try {
+        offset = log.append(stream, data);
+      } catch {
+        // The output can no longer be kept; stop the child as a stop request would and record why.
+        terminate('log-failure');
+        return;
+      }
       for (const client of clients) if (!replaying.has(client)) send(client, { type: 'output', stream, offset, data });
     }
   };
@@ -231,15 +242,24 @@ async function startSupervisor(
     if (killTimer) clearTimeout(killTimer);
     if (idleTimer) clearTimeout(idleTimer);
     const sockets = [...clients];
-    for (const client of sockets) client.end();
-    const finalize = (): void => {
-      for (const connection of connections) connection.destroy();
-      const steps: Array<() => void> = [() => { server.close(); }, () => log.close(), () => rmSync(socketPath, { force: true }), releaseLock];
-      for (const step of steps) { try { step(); } catch { /* shutdown must reach resolveFinished */ } }
-      resolveFinished();
-    };
+    // A replaying client is left to finish its replay and receive the exit frame; see replay().
+    for (const client of sockets) if (!replaying.has(client)) client.end();
+    if (replaying.size > 0) replayDeadlineTimer = setTimeout(finalize, REPLAY_SHUTDOWN_DEADLINE_MS);
     // end() flushes the exit frame; give clients a moment to read it before closing.
-    if (sockets.length === 0) finalize(); else setTimeout(finalize, CLIENT_DRAIN_MS);
+    else if (sockets.length === 0) finalize(); else setTimeout(finalize, CLIENT_DRAIN_MS);
+  };
+  const finalize = (): void => {
+    if (finalized) return;
+    finalized = true;
+    if (replayDeadlineTimer) clearTimeout(replayDeadlineTimer);
+    for (const connection of connections) connection.destroy();
+    const steps: Array<() => void> = [() => { server.close(); }, () => log.close(), () => rmSync(socketPath, { force: true }), releaseLock];
+    for (const step of steps) { try { step(); } catch { /* shutdown must reach resolveFinished */ } }
+    resolveFinished();
+  };
+  // Called whenever a replay stops; once the last one is done during shutdown the drain wait begins.
+  const replayStopped = (): void => {
+    if (shuttingDown && replaying.size === 0 && !finalized) setTimeout(finalize, CLIENT_DRAIN_MS);
   };
   const finish = (info: ExitInfo): void => {
     if (exit) return;
@@ -283,8 +303,9 @@ async function startSupervisor(
   // duplicated: output appended meanwhile is read from the log by the replay.
   // The log pin keeps soft-cap trimming away from the unread range; if the hard
   // cap deletes it anyway, the replay is aborted.
-  const replay = (socket: Socket, from: number): void => {
-    const pin = log.pinReplay(from);
+  const replay = (socket: Socket, from: number, markFailed: () => void): void => {
+    const removed = (): void => end(new ProtocolError('Replay position was removed by log retention.'));
+    const pin = log.pinReplay(from, removed);
     replaying.add(socket);
     let ended = false;
     const end = (error?: unknown): void => {
@@ -293,9 +314,11 @@ async function startSupervisor(
       pin.release();
       replaying.delete(socket);
       if (error !== undefined) {
+        markFailed();
         send(socket, { type: 'error', message: error instanceof Error ? error.message : String(error) });
         socket.end();
       }
+      replayStopped();
     };
     socket.once('close', () => end());
     const pump = (): void => {
@@ -316,9 +339,15 @@ async function startSupervisor(
         if (ended) return;
         ended = true;
         pin.release();
-        replaying.delete(socket);
-        if (socket.destroyed || socket.writableEnded) return;
+        if (socket.destroyed || socket.writableEnded) { replaying.delete(socket); replayStopped(); return; }
         if (exit) send(socket, exitFrame());
+        if (shuttingDown) {
+          // Stay counted as replaying until the exit frame is flushed, so shutdown does not cut it off.
+          socket.end();
+          socket.once('finish', () => { replaying.delete(socket); replayStopped(); });
+          return;
+        }
+        replaying.delete(socket);
         restartIdleClock();
       } catch (error) { end(error); }
     };
@@ -334,7 +363,7 @@ async function startSupervisor(
     let failed = false;
     socket.on('data', (chunk) => {
       if (failed) return;
-      if (shuttingDown) { socket.destroy(); return; }
+      if (shuttingDown) { if (!replaying.has(socket)) socket.destroy(); return; }
       try {
         for (const frame of decoder.push(chunk)) {
           if (frame.type === 'attach') {
@@ -356,7 +385,7 @@ async function startSupervisor(
             send(socket, { type: 'attached', startOffset: frame.ackedOffset, endOffset: log.size, childPid: child?.pid });
             clients.add(socket);
             restartIdleClock();
-            replay(socket, frame.ackedOffset);
+            replay(socket, frame.ackedOffset, () => { failed = true; });
           } else if (!attached) {
             throw new ProtocolError('Attach must be the first frame.');
           } else if (frame.type === 'input') {

@@ -92,4 +92,48 @@ describe('OutputLog', () => {
     log.close();
     hard.close();
   });
+
+  it('applies the hard cap when the log is opened', () => {
+    const dir = fresh();
+    const seeded = new OutputLog(dir, { segmentBytes: 20, maxLogBytes: 1000, hardMaxLogBytes: 1000 });
+    for (let i = 0; i < 6; i++) seeded.append('stdout', Buffer.from('0123456789'));
+    seeded.close();
+    const reopened = new OutputLog(dir, { segmentBytes: 20, maxLogBytes: 40, hardMaxLogBytes: 40 });
+    expect(reopened.earliestOffset).toBeGreaterThan(0);
+    expect(reopened.totalBytes).toBeLessThanOrEqual(40 + 15);
+    reopened.close();
+  });
+
+  it('notifies a pin whose unread range the hard cap deleted', () => {
+    const log = new OutputLog(fresh(), { segmentBytes: 20, maxLogBytes: 20, hardMaxLogBytes: 40 });
+    let removed = 0;
+    log.pinReplay(0, () => { removed++; });
+    for (let i = 0; i < 6; i++) log.append('stdout', Buffer.from('0123456789'));
+    expect(removed).toBeGreaterThan(0);
+    log.close();
+  });
+
+  it('does nothing when a pin is released after the log is closed', () => {
+    const dir = fresh();
+    const log = new OutputLog(dir, { segmentBytes: 20, maxLogBytes: 20, hardMaxLogBytes: 1000 });
+    const pin = log.pinReplay(0);
+    for (let i = 0; i < 6; i++) log.append('stdout', Buffer.from('0123456789'));
+    log.acknowledge(log.size);
+    const before = readdirSync(dir);
+    log.close();
+    pin.offset = log.size;
+    pin.release();
+    expect(readdirSync(dir)).toEqual(before);
+  });
+
+  it('refuses further appends when the partial record cannot be truncated after a write failure', () => {
+    const io = {
+      write: (): number => { throw new Error('EIO write'); },
+      truncate: (): void => { throw new Error('EIO truncate'); },
+    };
+    const log = new OutputLog(fresh(), {}, io);
+    expect(() => log.append('stdout', Buffer.from('a'))).toThrow(/EIO write.*could not be removed.*EIO truncate/);
+    expect(() => log.append('stdout', Buffer.from('b'))).toThrow(/unusable after an earlier failure.*EIO write/);
+    log.close();
+  });
 });

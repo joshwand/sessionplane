@@ -41,7 +41,7 @@ export const FRAME_TYPE = {
 export interface ExitInfo { code: number | null; signal: string | null; }
 
 /** Why the supervisor's child stopped: it exited by itself, a client sent stop, or the idle timeout fired. */
-export const EXIT_REASONS = ['child-exit', 'stop', 'idle-timeout'] as const;
+export const EXIT_REASONS = ['child-exit', 'stop', 'idle-timeout', 'log-failure'] as const;
 export type ExitReason = (typeof EXIT_REASONS)[number];
 
 export type ClientFrame =

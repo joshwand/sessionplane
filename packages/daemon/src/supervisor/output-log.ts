@@ -25,9 +25,9 @@
  *   - Hard cap: while the total exceeds `hardMaxLogBytes`, the oldest segment is
  *     deleted regardless of acknowledgements and pins, so disk use stays bounded
  *     even if a replaying client stalls; a replay that loses its position this way
- *     is aborted by its owner.
- * Trimming runs after every append and after an acknowledgement advances the
- * protected offset, so the total never exceeds a cap except by the newest
+ *     is notified through its pin's `onRemoved` callback and aborted by its owner.
+ * Trimming runs when the log is opened, after every append, and after an
+ * acknowledgement advances the protected offset, so the total never exceeds a cap except by the newest
  * segment alone.  A legacy single-file `output.log` is renamed to the segment starting
  * at offset 0 when no segments exist; if both exist, construction fails rather than
  * leaving the legacy data unread.
@@ -70,10 +70,19 @@ export function checkRetention(retention: LogRetention): void {
 }
 
 /** Filesystem write used for appends; replaceable so write failures can be simulated. */
-export interface OutputLogIo { write: (fd: number, buffer: Buffer, offset: number, length: number) => number; }
+export interface OutputLogIo {
+  write: (fd: number, buffer: Buffer, offset: number, length: number) => number;
+  /** Removes a partial record after a failed write; defaults to ftruncateSync. */
+  truncate?: (fd: number, length: number) => void;
+}
 
 /** A replay's claim on the log; see the retention rule above. */
-export interface ReplayPin { offset: number; release(): void; }
+export interface ReplayPin {
+  offset: number;
+  release(): void;
+  /** Called when trimming deleted the byte at `offset` (the hard cap removed the unread range). */
+  onRemoved: (() => void) | undefined;
+}
 
 interface Segment { start: number; end: number; path: string; }
 
@@ -87,6 +96,9 @@ export class OutputLog {
   /** Start offsets of every retained record, ascending; the valid replay positions besides `size`. */
   private boundaries: number[] = [];
   private protectedOffset = 0;
+  private closed = false;
+  /** Set when an append left the log in an unknown state; every later append throws it. */
+  private failure: Error | undefined;
   private readonly pins = new Set<ReplayPin>();
   private readonly segmentBytes: number;
   private readonly maxLogBytes: number;
@@ -105,6 +117,7 @@ export class OutputLog {
       if (this.fd >= 0) closeSync(this.fd);
       throw error;
     }
+    this.trim();
   }
 
   /** Offset of the first retained byte; replay cannot start below it. */
@@ -182,6 +195,7 @@ export class OutputLog {
   }
 
   append(stream: OutputStream, data: Buffer): number {
+    if (this.failure) throw new Error(`Output log is unusable after an earlier failure: ${this.failure.message}`);
     const record = encodeLogRecord(stream, data);
     const active = this.segments[this.segments.length - 1]!;
     if (active.end > active.start && active.end - active.start + record.length > this.segmentBytes) this.roll();
@@ -192,7 +206,13 @@ export class OutputLog {
       while (written < record.length) written += this.io.write(this.fd, record, written, record.length - written);
     } catch (error) {
       // A partial write must not leave bytes past the segment's end; they would corrupt the next record.
-      try { ftruncateSync(this.fd, offset - segment.start); } catch { /* the original error is the one to report */ }
+      try {
+        (this.io.truncate ?? ftruncateSync)(this.fd, offset - segment.start);
+      } catch (truncateError) {
+        // The file may now hold bytes the index does not account for, so no further append is safe.
+        this.failure = error instanceof Error ? error : new Error(String(error));
+        throw new Error(`Output log write failed (${this.failure.message}) and the partial record could not be removed (${truncateError instanceof Error ? truncateError.message : String(truncateError)}).`);
+      }
       throw error;
     }
     this.boundaries.push(offset);
@@ -223,13 +243,14 @@ export class OutputLog {
   }
 
   /** Pins a replay at `offset`; the caller advances `pin.offset` as it reads and must release the pin. */
-  pinReplay(offset: number): ReplayPin {
-    const pin: ReplayPin = { offset, release: () => { this.pins.delete(pin); this.trim(); } };
+  pinReplay(offset: number, onRemoved?: () => void): ReplayPin {
+    const pin: ReplayPin = { offset, onRemoved, release: () => { this.pins.delete(pin); this.trim(); } };
     this.pins.add(pin);
     return pin;
   }
 
   private trim(): void {
+    if (this.closed) return;
     let softLimit = this.protectedOffset;
     for (const pin of this.pins) softLimit = Math.min(softLimit, pin.offset);
     while (this.segments.length > 1) {
@@ -243,6 +264,8 @@ export class OutputLog {
       const keepFrom = this.boundaries.findIndex((value) => value >= oldest.end);
       this.boundaries = keepFrom < 0 ? [] : this.boundaries.slice(keepFrom);
     }
+    const lost = [...this.pins].filter((pin) => pin.offset < this.earliestOffset);
+    for (const pin of lost) pin.onRemoved?.();
   }
 
   /** Reads up to `length` bytes starting at `offset`, never crossing the end of the segment that holds it. */
@@ -258,5 +281,8 @@ export class OutputLog {
     } finally { closeSync(fd); }
   }
 
-  close(): void { try { closeSync(this.fd); } catch { /* already closed */ } }
+  close(): void {
+    this.closed = true;
+    try { closeSync(this.fd); } catch { /* already closed */ }
+  }
 }
