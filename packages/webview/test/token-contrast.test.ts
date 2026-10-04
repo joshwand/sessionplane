@@ -285,6 +285,7 @@ describe('status colours against the default themes', () => {
   const cases = [
     { token: '--va-status-done-text', floor: AA_TEXT },
     { token: '--va-dot-idle', floor: AA_NON_TEXT },
+    { token: '--va-done-muted', floor: AA_TEXT },
     { token: '--va-text', floor: AA_TEXT },
     { token: '--va-text-muted', floor: AA_TEXT },
     // B46's token figure on a task row. It is small text, so it answers to the

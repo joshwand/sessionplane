@@ -70,12 +70,30 @@ body {
   flex: none;
   background: var(--va-text-disabled);
 }
-.status-dot.status-running {
-  background: var(--va-running);
-  animation: va-pulse 1.6s ease-in-out infinite;
+/* Carries the header tooltip the bare svg cannot, and keeps the svg out of
+   the text line box so it centres with the title. */
+.status-spinner-slot {
+  display: inline-flex;
+  flex: none;
+}
+/* The running mark: the sidebar's circular arrows, turning. */
+.status-spinner {
+  flex: none;
+  width: var(--va-status-glyph-size);
+  height: var(--va-status-glyph-size);
+  fill: none;
+  stroke: var(--va-running);
+  stroke-width: var(--va-status-glyph-stroke);
+  stroke-linecap: round;
+  transform-origin: 50% 50%;
+  animation: va-spin 1.4s linear infinite;
+}
+.status-spinner-head {
+  fill: var(--va-running);
+  stroke: none;
 }
 .status-dot.status-needs-input { background: var(--va-accent-yellow); }
-.status-dot.status-idle { background: var(--va-done); }
+.status-dot.status-idle { background: var(--va-dot-idle); }
 .status-dot.status-error { background: var(--va-accent-red); }
 
 .error-banner {
@@ -315,9 +333,9 @@ details.item[open] > summary::before {
 }
 
 .glyph { flex: none; }
-.status-ok { color: var(--va-done); }
+.status-ok { color: var(--va-done-muted); }
 .status-error { color: var(--va-accent-red); }
-.status-pending { color: var(--va-accent-yellow); }
+.status-pending { color: var(--va-running); }
 
 .tool-name {
   font: var(--va-font-row);
@@ -575,12 +593,12 @@ pre.stderr { color: var(--va-error); }
   color: var(--va-text-strong);
 }
 
-.test-card.test-passed .test-counts { color: var(--va-done); }
+.test-card.test-passed .test-counts { color: var(--va-done-muted); }
 .test-card.test-failed .test-counts { color: var(--va-accent-red); }
 
 /* The collapsed row's badge carries the verdict, so it takes the same colours
    as the card it summarises rather than a neutral grey. */
-.test-badge.test-passed { color: var(--va-done); }
+.test-badge.test-passed { color: var(--va-done-muted); }
 .test-badge.test-failed { color: var(--va-accent-red); }
 .test-badge-glyph { margin-right: 4px; }
 
@@ -672,7 +690,7 @@ pre.stderr { color: var(--va-error); }
   font-size: 0.85em;
 }
 
-.plan-completed .plan-entry-glyph { color: var(--va-done); }
+.plan-completed .plan-entry-glyph { color: var(--va-done-muted); }
 .plan-in_progress .plan-entry-glyph { color: var(--va-running); }
 .plan-pending .plan-entry-glyph { color: var(--va-text-muted); }
 

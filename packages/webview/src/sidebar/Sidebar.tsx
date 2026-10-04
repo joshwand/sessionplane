@@ -21,6 +21,7 @@ import {
 
 import type { SidebarSearchFields } from '@vsagent/session-view';
 
+import { RunningGlyph } from '../RunningGlyph.js';
 import { onSidebarHostMessage, sidebarVscodeApi, type SidebarViewMessage } from './bridge.js';
 import {
   DEFAULT_SEARCH_THINKING,
@@ -2034,24 +2035,6 @@ function TaskRow({
 function StatusMark({ state }: { state: SidebarSessionRow['state'] }): JSX.Element {
   if (state === 'running') return <RunningGlyph className="sidebar-spinner" />;
   return <span className="sidebar-dot" data-state={state} aria-hidden="true" />;
-}
-
-/**
- * Circular arrows, drawn as two 120-degree arcs with a filled head on the end
- * of each. The heads are what make it a cycle rather than a broken ring, which
- * is what has to survive when the rotation is taken away from a reader who
- * asked for reduced motion — the stylesheet stills the turn and leaves the
- * shape, so the state stays identifiable without motion.
- */
-function RunningGlyph({ className }: { className: string }): JSX.Element {
-  return (
-    <svg className={className} viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M2.8 8A5.2 5.2 0 0 1 10.6 3.5" />
-      <polygon className="sidebar-spinner-head" points="12.5,4.6 9.8,4.89 11.4,2.11" />
-      <path d="M13.2 8A5.2 5.2 0 0 1 5.4 12.5" />
-      <polygon className="sidebar-spinner-head" points="3.5,11.4 6.2,11.11 4.6,13.89" />
-    </svg>
-  );
 }
 
 /**
