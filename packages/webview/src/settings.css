@@ -114,3 +114,16 @@ input[type='checkbox']:checked::after { display: block; width: 4px; height: 8px;
   .field input:not([type='checkbox']), .field select { width: 100%; max-width: none; }
   .environment-editor-row, .environment-editor-header { grid-template-columns: minmax(86px, .8fr) minmax(0, 1.2fr) auto; gap: 6px; }
 }
+
+.session-defaults { max-width: 740px; }
+.default-setting { margin: 14px 0 18px; min-width: 0; }
+.default-setting h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; }
+.default-setting p { margin: 5px 0; }
+.default-actions:empty { display: none; }
+.default-fallbacks { margin: 8px 0; padding-left: 24px; }
+.default-fallbacks li { padding: 5px 0; overflow-wrap: anywhere; }
+.default-fallbacks .actions { display: inline-flex; margin: 0 0 0 10px; }
+@media (max-width: 620px) {
+  .vs-settings-nav { flex-wrap: wrap; }
+  .default-fallbacks .actions { display: flex; margin: 4px 0 0; }
+}

@@ -14,8 +14,9 @@ import type {
 } from '@vsagent/session-view';
 import { onSettingsHostMessage, settingsVscodeApi } from './bridge.js';
 import { EnvironmentEditor } from './EnvironmentEditor.js';
+import { SessionDefaults } from './SessionDefaults.js';
 
-type Tab = 'providers' | 'environment';
+type Tab = 'defaults' | 'providers' | 'environment';
 type Draft = Required<Pick<SettingsProfileFields, 'displayName' | 'baseUrl' | 'harnesses' | 'credentialEnvVar' | 'noAuth' | 'primaryModel' | 'subagentModel' | 'catalog'>>;
 
 const EMPTY_DRAFT: Draft = { displayName: '', baseUrl: '', harnesses: ['claude'], credentialEnvVar: '', noAuth: false, primaryModel: '', subagentModel: '', catalog: [] };
@@ -74,9 +75,9 @@ function changedProfileFields(draft: Draft, original: Draft): SettingsProfileFie
   return Object.fromEntries(Object.entries(next).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key as keyof SettingsProfileFields]))) as SettingsProfileFields;
 }
 
-/** Custom settings editor. The EnvironmentEditor is attached in its own increment. */
+/** Custom settings editor with guarded per-form drafts and host-owned persistence. */
 export function Settings(): JSX.Element {
-  const [tab, setTab] = useState<Tab>('providers');
+  const [tab, setTab] = useState<Tab>('defaults');
   const [snapshot, setSnapshot] = useState<SettingsSnapshot>();
   const [baseline, setBaseline] = useState('');
   const [selectedId, setSelectedId] = useState<string>();
@@ -88,6 +89,8 @@ export function Settings(): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [dirtyBlocked, setDirtyBlocked] = useState(false);
   const [environmentDirty, setEnvironmentDirty] = useState(false);
+  const [defaultsDirty, setDefaultsDirty] = useState(false);
+  const [externalConflict, setExternalConflict] = useState(false);
   const [overriding, setOverriding] = useState(false);
   const [manualModelId, setManualModelId] = useState('');
   const [showAddChoices, setShowAddChoices] = useState(false);
@@ -98,7 +101,7 @@ export function Settings(): JSX.Element {
   const keyToStore = useRef<string>();
 
   const selected = snapshot?.profiles.find((profile) => profile.id === selectedId);
-  const dirty = !sameDraft(draft, profileDraft(selected)) || key !== '' || newProfile || environmentDirty;
+  const dirty = !sameDraft(draft, profileDraft(selected)) || key !== '' || newProfile || environmentDirty || defaultsDirty;
   const profileDirty = !sameDraft(draft, profileDraft(selected)) || newProfile;
   dirtyRef.current = dirty;
   selectedIdRef.current = selectedId;
@@ -106,7 +109,7 @@ export function Settings(): JSX.Element {
   const load = useCallback((scope: SettingsScope) => send({ type: 'loadSettings', requestId: requestId(), scope }), [send]);
 
   const acceptSnapshot = useCallback((next: SettingsSnapshot, nextBaseline: string, resetDraft = true) => {
-    setSnapshot(next); setBaseline(nextBaseline); setBusy(false); setError(undefined); setDirtyBlocked(false);
+    setSnapshot(next); setBaseline(nextBaseline); setBusy(false); setError(undefined); setDirtyBlocked(false); setExternalConflict(false);
     setSelectedId((current) => {
       const id = current !== undefined && next.profiles.some((profile) => profile.id === current) ? current : next.profiles[0]?.id;
       if (resetDraft) { setDraft(profileDraft(next.profiles.find((profile) => profile.id === id))); setKey(''); setNewProfile(false); setOverriding(false); }
@@ -119,7 +122,7 @@ export function Settings(): JSX.Element {
     send({ type: 'ready', requestId: requestId(), scope: initial });
     return onSettingsHostMessage((message: SettingsHostMessage) => {
       if (message.type === 'settingsSnapshot') {
-        if (message.requestId === 'external-change' && dirtyRef.current) { setBusy(false); setDirtyBlocked(true); setError('Settings changed outside this form. Reload or discard before saving.'); }
+        if (message.requestId === 'external-change' && dirtyRef.current) { setBusy(false); setDirtyBlocked(true); setExternalConflict(true); setError('Settings changed outside this form. Reload or discard before saving.'); }
         else acceptSnapshot(message.snapshot, message.baseline);
       } else if (message.ok) {
         const operation = operations.current.get(message.requestId) ?? { kind: 'other' as const }; operations.current.delete(message.requestId);
@@ -134,6 +137,7 @@ export function Settings(): JSX.Element {
       else {
         const operation = operations.current.get(message.requestId); operations.current.delete(message.requestId);
         setBusy(false); setError(message.error);
+        if (message.code === 'conflict') setExternalConflict(true);
         if (operation?.kind === 'profile' || operation?.kind === 'key') {
           keyToStore.current = undefined;
           setKey('');
@@ -158,12 +162,12 @@ export function Settings(): JSX.Element {
     setShowAddChoices(false); setTab('providers');
     chooseProfile(id);
   };
-  const discard = (): void => { keyToStore.current = undefined; setDraft(profileDraft(selected)); setKey(''); setNewProfile(false); setEnvironmentDirty(false); setEditorKey((current) => current + 1); setDirtyBlocked(false); setError(undefined); if (snapshot !== undefined) load(snapshot.scope); };
+  const discard = (): void => { keyToStore.current = undefined; setDraft(profileDraft(selected)); setKey(''); setNewProfile(false); setEnvironmentDirty(false); setDefaultsDirty(false); setExternalConflict(false); setEditorKey((current) => current + 1); setDirtyBlocked(false); setError(undefined); if (snapshot !== undefined) load(snapshot.scope); };
   const changeScope = (key: string): void => {
     const scope = snapshot?.availableScopes.find((candidate) => scopeKey(candidate) === key);
     if (scope === undefined) return;
     if (dirty) { setDirtyBlocked(true); return; }
-    if (scope.kind === 'folder') setTab('environment');
+    if (scope.kind === 'folder' && tab === 'providers') setTab('environment');
     setShowAddChoices(false); load(scope);
   };
   const setField = <K extends keyof Draft>(key: K, value: Draft[K]): void => setDraft((previous) => ({ ...previous, [key]: value }));
@@ -211,25 +215,26 @@ export function Settings(): JSX.Element {
   return <main className="vs-settings">
     <nav className="vs-settings-nav" aria-label="vsagent settings sections">
       <h1>vsagent Settings</h1>
+      <div className="settings-nav-section"><button className="settings-nav-section-button" disabled={busy} aria-current={tab === 'defaults' ? 'page' : undefined} onClick={() => { if (dirty) setDirtyBlocked(true); else { setShowAddChoices(false); setTab('defaults'); } }}>Session defaults</button></div>
       <div className="settings-nav-section">
-        <button className="settings-nav-section-button" disabled={snapshot?.scope.kind === 'folder'} onClick={() => { if (dirty) setDirtyBlocked(true); else if (snapshot?.scope.kind !== 'folder') { setShowAddChoices(false); setTab('providers'); } }}>Providers</button>
-        {snapshot?.profiles.map((profile) => <button className="provider-nav-item" disabled={snapshot.scope.kind === 'folder'} key={profile.id} aria-current={tab === 'providers' && profile.id === selectedId} onClick={() => navigateToProfile(profile.id)}>{profile.fields.displayName ?? profile.id}</button>)}
-        <button className="add-provider" disabled={snapshot?.scope.kind === 'folder'} aria-expanded={showAddChoices} aria-controls="add-provider-choices" onClick={() => { if (dirty) setDirtyBlocked(true); else setShowAddChoices((open) => !open); }}>+ Add provider</button>
+        <button className="settings-nav-section-button" disabled={busy || snapshot?.scope.kind === 'folder'} onClick={() => { if (dirty) setDirtyBlocked(true); else if (snapshot?.scope.kind !== 'folder') { setShowAddChoices(false); setTab('providers'); } }}>Providers</button>
+        {snapshot?.profiles.map((profile) => <button className="provider-nav-item" disabled={busy || snapshot.scope.kind === 'folder'} key={profile.id} aria-current={tab === 'providers' && profile.id === selectedId} onClick={() => navigateToProfile(profile.id)}>{profile.fields.displayName ?? profile.id}</button>)}
+        <button className="add-provider" disabled={busy || snapshot?.scope.kind === 'folder'} aria-expanded={showAddChoices} aria-controls="add-provider-choices" onClick={() => { if (dirty) setDirtyBlocked(true); else setShowAddChoices((open) => !open); }}>+ Add provider</button>
         {showAddChoices && <div className="add-provider-choices" id="add-provider-choices"><button onClick={addCustom}>Custom</button>{snapshot?.profiles.filter((profile) => profile.preset).map((profile) => <button key={profile.id} onClick={() => addPreset(profile.id)}>{profile.fields.displayName ?? profile.id} preset</button>)}</div>}
       </div>
       <div className="settings-nav-section">
-        <button className="settings-nav-section-button" aria-current={tab === 'environment' ? 'page' : undefined} onClick={() => { if (dirty) setDirtyBlocked(true); else { setShowAddChoices(false); setTab('environment'); } }}>Environment</button>
+        <button className="settings-nav-section-button" disabled={busy} aria-current={tab === 'environment' ? 'page' : undefined} onClick={() => { if (dirty) setDirtyBlocked(true); else { setShowAddChoices(false); setTab('environment'); } }}>Environment</button>
       </div>
     </nav>
     <section className="vs-settings-main">
-      <div className="settings-toolbar"><h2>{tab === 'providers' ? 'Providers' : 'Environment'}</h2>
+      <div className="settings-toolbar"><h2>{tab === 'defaults' ? 'Session defaults' : tab === 'providers' ? 'Providers' : 'Environment'}</h2>
         <label>Scope <select disabled={busy} className="settings-scope" value={snapshot === undefined ? 'user' : scopeKey(snapshot.scope)} onChange={(event) => changeScope(event.target.value)}>{(snapshot?.availableScopes ?? [{ kind: 'user' }]).map((scope) => <option key={scopeKey(scope)} value={scopeKey(scope)}>{scopeLabel(scope, snapshot?.remoteName)}</option>)}</select></label>
       </div>
       {snapshot?.remoteName !== undefined && snapshot.scope.kind === 'user' && <p className="muted settings-remote-note">{REMOTE_SETTINGS_NOTE}</p>}
       {dirtyBlocked && <div className="settings-error">You have unsaved changes. Save or discard them before changing sections, scope, or provider. <button onClick={discard}>Discard and reload</button></div>}
       {error !== undefined && <div className="settings-error" role="alert">{error}</div>}
       {notice !== undefined && <div className="settings-status" role="status">{notice}</div>}
-      {snapshot === undefined ? <p className="muted">Loading settings…</p> : tab === 'environment' || snapshot.scope.kind === 'folder' ? <section className="env-slot"><p className="muted">Profile variables override these variables.</p><EnvironmentEditor key={`general-${editorKey}`} rows={snapshot.environment} scope={snapshot.scope} baseline={baseline} busy={busy} {...(error === undefined ? {} : { error })} requestId={requestId} onSave={(message) => send(message)} onRemove={(message) => send(message)} onDirtyChange={setEnvironmentDirty} /></section> : <section className="profile-form">
+      {snapshot === undefined ? <p className="muted">Loading settings…</p> : tab === 'defaults' ? <SessionDefaults key={`defaults-${scopeKey(snapshot.scope)}-${editorKey}`} snapshot={snapshot} baseline={baseline} busy={busy} stale={externalConflict} requestId={requestId} onSend={send} onDirtyChange={setDefaultsDirty} /> : tab === 'environment' || snapshot.scope.kind === 'folder' ? <section className="env-slot"><p className="muted">Profile variables override these variables.</p><EnvironmentEditor key={`general-${editorKey}`} rows={snapshot.environment} scope={snapshot.scope} baseline={baseline} busy={busy} {...(error === undefined ? {} : { error })} requestId={requestId} onSave={(message) => send(message)} onRemove={(message) => send(message)} onDirtyChange={setEnvironmentDirty} /></section> : <section className="profile-form">
         <select className="mobile-provider-select" aria-label="Provider profile" value={selectedId} onChange={(event) => navigateToProfile(event.target.value)}>{newProfile && selectedId !== undefined && <option value={selectedId}>Custom provider</option>}{snapshot.profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.fields.displayName ?? profile.id}</option>)}</select>
         {selectedId === undefined ? <p className="muted">Select a provider.</p> : <>
           <h3 className="profile-heading">{newProfile ? 'Custom provider' : draft.displayName || selectedId}</h3><p className="muted profile-description">{selected?.preset && selected.source === 'inherited' && selected.sourceScope === undefined ? 'Built-in defaults. Saving creates an override here.' : selected?.source === 'inherited' ? `Inherited from ${scopeLabel(selected.sourceScope ?? { kind: 'user' }, snapshot?.remoteName)}. Saving creates an override here.` : 'Configured in this scope.'}</p>

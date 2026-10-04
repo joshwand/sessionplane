@@ -1,7 +1,7 @@
 // Browser fixture for the production settings panel. Snapshots intentionally
 // contain secret status only; no fixture, state, or rendered DOM has key bytes.
 import { createRoot } from 'react-dom/client';
-import type { SettingsSnapshot } from '@vsagent/session-view';
+import type { SettingsSnapshot, SettingsViewMessage, SettingsScopedValue } from '@vsagent/session-view';
 import { Settings } from '../src/settings/Settings.js';
 import '../src/settings.css';
 
@@ -11,8 +11,14 @@ document.documentElement.style.cssText = light
   : '--vscode-editor-background:#181818;--vscode-editor-foreground:#cccccc;--vscode-panel-border:#383838;--vscode-settings-headerBorder:#383838;--vscode-textLink-foreground:#8ba8c4;--vscode-font-size:13px;--vscode-font-family:Arial;--vscode-descriptionForeground:#999999;--vscode-input-background:#222222;--vscode-input-foreground:#dddddd;--vscode-input-border:#3f3f3f;--vscode-dropdown-background:#222222;--vscode-dropdown-foreground:#dddddd;--vscode-dropdown-border:#3f3f3f;--vscode-button-background:#0e639c;--vscode-button-foreground:#ffffff;--vscode-button-secondaryBackground:#333333;--vscode-button-secondaryForeground:#dddddd;--vscode-sideBar-background:#181818;--vscode-list-hoverBackground:#252525;--vscode-list-activeSelectionBackground:#094771;--vscode-focusBorder:#007fd4';
 document.body.style.cssText = `margin:0;background:${light ? '#ffffff' : '#181818'};color:${light ? '#333333' : '#cccccc'}`;
 
+const scoped = <T,>(value: T): SettingsScopedValue<T> => ({ value, inheritedValue: value, supported: true, sourceScope: { kind: 'user' } });
 const snapshot: SettingsSnapshot = {
   scope: { kind: 'workspace' }, availableScopes: [{ kind: 'user' }, { kind: 'workspace' }, { kind: 'folder', uri: 'file:///work/demo' }],
+  defaults: {
+    claude: { primaryProfile: { ...scoped('openrouter'), localValue: 'openrouter', inheritedValue: '' }, defaultModel: scoped(''), fallbackProfiles: scoped([]) },
+    codex: { primaryProfile: scoped(''), defaultModel: scoped(''), fallbackProfiles: scoped(['inherited-provider']) },
+    permissionMode: { ...scoped('bypassPermissions' as const), effectiveValue: 'default', clamp: { requested: 'bypassPermissions', applied: 'default' } },
+  },
   primaryProfiles: { claude: 'openrouter' }, environment: [
     { name: 'REGION', kind: 'plain', value: 'us-east-1', source: 'local' },
     { name: 'GITHUB_TOKEN', kind: 'secret', secretStatus: 'missing', source: 'inherited', sourceScope: { kind: 'user' } },
@@ -22,17 +28,36 @@ const snapshot: SettingsSnapshot = {
   ],
 };
 
-function reply(requestId: string): void {
+let revision = 0;
+function reply(requestId: string, result = false): void {
+  const baseline = `fixture-${++revision}`;
   window.setTimeout(() => window.dispatchEvent(new MessageEvent('message', {
-    data: { type: 'settingsSnapshot', requestId, snapshot, baseline: 'fixture-baseline' },
+    data: result ? { type: 'settingsResult', requestId, ok: true, snapshot, baseline } : { type: 'settingsSnapshot', requestId, snapshot, baseline },
   })), 0);
 }
 
-// Install the host bridge before React renders. Settings posts ready from an
-// effect, and this responder mirrors the panel host's asynchronous snapshot.
-(window as typeof window & { acquireVsCodeApi: () => { postMessage(message: { type: string; requestId: string }): void } }).acquireVsCodeApi = () => ({
+// The fixture uses the production controls with in-memory save/reset responses.
+(window as typeof window & { acquireVsCodeApi: () => { postMessage(message: SettingsViewMessage): void } }).acquireVsCodeApi = () => ({
   postMessage(message) {
-    if (message.type === 'ready' || message.type === 'loadSettings') reply(message.requestId);
+    if (message.type === 'ready' || message.type === 'loadSettings') {
+      snapshot.scope = message.scope;
+      for (const agent of ['claude', 'codex'] as const) {
+        snapshot.defaults![agent].primaryProfile.supported = message.scope.kind !== 'folder';
+        snapshot.defaults![agent].fallbackProfiles.supported = message.scope.kind !== 'folder';
+      }
+      reply(message.requestId);
+    } else if (message.type === 'saveDefault' || message.type === 'resetDefault') {
+      const [agent, key] = message.key.split('.');
+      const target = message.key === 'defaultPermissionMode' ? snapshot.defaults!.permissionMode : snapshot.defaults![agent as 'claude' | 'codex'][key as 'primaryProfile' | 'defaultModel' | 'fallbackProfiles'];
+      const field = target as SettingsScopedValue<string | string[]>;
+      if (message.type === 'resetDefault') { delete field.localValue; field.value = field.inheritedValue; }
+      else { field.value = message.value; field.localValue = message.value; }
+      if (message.key === 'defaultPermissionMode') {
+        snapshot.defaults!.permissionMode.effectiveValue = snapshot.defaults!.permissionMode.value;
+        delete snapshot.defaults!.permissionMode.clamp;
+      }
+      reply(message.requestId, true);
+    }
   },
 });
 
