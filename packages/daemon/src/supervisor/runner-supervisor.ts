@@ -6,11 +6,11 @@
  * bytes it carries; provider knowledge belongs to the client side.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { closeSync, fstatSync, openSync, readSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import {
-  FrameDecoder, MAX_RECORD_DATA_BYTES, ProtocolError, encodeFrame, encodeLogRecord, nextOffset, parseLogRecords,
+  FrameDecoder, LOG_RECORD_HEADER_BYTES, MAX_RECORD_DATA_BYTES, ProtocolError, encodeFrame, encodeLogRecord, nextOffset, parseLogRecords,
   type ExitInfo, type OutputStream, type SupervisorFrame,
 } from './protocol.js';
 
@@ -18,6 +18,12 @@ export const OUTPUT_LOG_FILE = 'output.log';
 export const SOCKET_FILE = 'supervisor.sock';
 export const EXIT_FILE = 'exit.json';
 export const STATUS_FILE = 'status.json';
+export const LOCK_FILE = 'supervisor.pid';
+const DIRECTORY_MODE = 0o700;
+const SOCKET_MODE = 0o600;
+const FILE_MODE = 0o600;
+/** sun_path is 104 bytes on macOS (103 usable plus the terminator) and 108 on Linux. */
+export const MAX_SOCKET_PATH_BYTES = 103;
 const DEFAULT_EXIT_LINGER_MS = 30_000;
 const REPLAY_READ_BYTES = 256 * 1024;
 
@@ -40,15 +46,49 @@ export interface SupervisorReady { type: 'ready'; pid: number; childPid: number 
 class OutputLog {
   private readonly fd: number;
   size: number;
+  /** Start offsets of every record, ascending; the valid replay positions besides `size`. */
+  private readonly boundaries: number[] = [];
   constructor(path: string) {
-    this.fd = openSync(path, 'a+');
-    this.size = fstatSync(this.fd).size;
+    this.fd = openSync(path, 'a+', FILE_MODE);
+    try {
+      this.size = this.recoverBoundaries(fstatSync(this.fd).size);
+    } catch (error) {
+      closeSync(this.fd);
+      throw error;
+    }
+  }
+  /** Indexes whole records and truncates a torn trailing record; returns the valid size. */
+  private recoverBoundaries(fileSize: number): number {
+    const header = Buffer.alloc(LOG_RECORD_HEADER_BYTES);
+    let position = 0;
+    while (position + LOG_RECORD_HEADER_BYTES <= fileSize) {
+      readSync(this.fd, header, 0, LOG_RECORD_HEADER_BYTES, position);
+      const end = position + LOG_RECORD_HEADER_BYTES + header.readUInt32BE(1);
+      if (end > fileSize) break;
+      this.boundaries.push(position);
+      position = end;
+    }
+    if (position < fileSize) ftruncateSync(this.fd, position);
+    return position;
+  }
+  isBoundary(offset: number): boolean {
+    if (offset === this.size) return true;
+    let low = 0;
+    let high = this.boundaries.length - 1;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      const value = this.boundaries[mid]!;
+      if (value === offset) return true;
+      if (value < offset) low = mid + 1; else high = mid - 1;
+    }
+    return false;
   }
   append(stream: OutputStream, data: Buffer): number {
     const offset = this.size;
     const record = encodeLogRecord(stream, data);
     let written = 0;
     while (written < record.length) written += writeSync(this.fd, record, written, record.length - written);
+    this.boundaries.push(offset);
     this.size += record.length;
     return offset;
   }
@@ -57,26 +97,72 @@ class OutputLog {
     const count = readSync(this.fd, buffer, 0, length, offset);
     return buffer.subarray(0, count);
   }
-  close(): void { closeSync(this.fd); }
+  close(): void { try { closeSync(this.fd); } catch { /* already closed */ } }
+}
+
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+
+/**
+ * Takes an exclusive pidfile lock in `directory`.  A lock whose owner is dead is
+ * stale and is replaced (together with its leftover socket); a live owner is refused.
+ */
+function acquireLock(directory: string, socketPath: string): () => void {
+  const lockPath = join(directory, LOCK_FILE);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync(lockPath, String(process.pid), { flag: 'wx', mode: FILE_MODE });
+      return () => { try { if (readFileSync(lockPath, 'utf8') === String(process.pid)) rmSync(lockPath, { force: true }); } catch { /* already gone */ } };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const owner = Number.parseInt(readFileSync(lockPath, 'utf8'), 10);
+      if (Number.isInteger(owner) && owner > 0 && processAlive(owner)) {
+        throw new Error(`Another supervisor (pid ${owner}) already owns ${directory}.`);
+      }
+      rmSync(lockPath, { force: true });
+      rmSync(socketPath, { force: true });
+    }
+  }
+  throw new Error(`Could not take the supervisor lock in ${directory}.`);
 }
 
 export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promise<{ ready: SupervisorReady; finished: Promise<void> }> {
-  const log = new OutputLog(join(config.directory, OUTPUT_LOG_FILE));
   const socketPath = config.socketPath ?? join(config.directory, SOCKET_FILE);
-  rmSync(socketPath, { force: true });
+  if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
+    throw new Error(`Socket path is ${Buffer.byteLength(socketPath)} bytes; unix sockets allow at most ${MAX_SOCKET_PATH_BYTES}: ${socketPath}`);
+  }
+  mkdirSync(config.directory, { recursive: true, mode: DIRECTORY_MODE });
+  chmodSync(config.directory, DIRECTORY_MODE);
+  const releaseLock = acquireLock(config.directory, socketPath);
+  let log: OutputLog | undefined;
+  let child: ChildProcess | undefined;
+  try {
+    log = new OutputLog(join(config.directory, OUTPUT_LOG_FILE));
+    return await startSupervisor(config, socketPath, log, releaseLock, (spawned) => { child = spawned; });
+  } catch (error) {
+    child?.kill('SIGKILL');
+    log?.close();
+    rmSync(socketPath, { force: true });
+    releaseLock();
+    throw error;
+  }
+}
 
-  const child: ChildProcess = spawn(config.executable, config.args, {
-    cwd: config.cwd,
-    env: config.environment ?? (process.env as Record<string, string>),
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
+async function startSupervisor(
+  config: RunnerSupervisorConfig, socketPath: string, log: OutputLog, releaseLock: () => void,
+  onSpawn: (child: ChildProcess) => void,
+): Promise<{ ready: SupervisorReady; finished: Promise<void> }> {
+  let child: ChildProcess | undefined;
   const clients = new Set<Socket>();
   let exit: (ExitInfo & { endOffset: number }) | undefined;
   let lingerTimer: NodeJS.Timeout | undefined;
   let resolveFinished!: () => void;
   const finished = new Promise<void>((resolve) => { resolveFinished = resolve; });
 
-  const send = (socket: Socket, frame: SupervisorFrame): void => { if (!socket.destroyed) socket.write(encodeFrame(frame)); };
+  const send = (socket: Socket, frame: SupervisorFrame): void => {
+    if (!socket.destroyed && !socket.writableEnded) socket.write(encodeFrame(frame));
+  };
   const exitFrame = (): SupervisorFrame => ({ type: 'exit', ...exit! });
 
   const capture = (stream: OutputStream) => (chunk: Buffer): void => {
@@ -86,28 +172,21 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
       for (const client of clients) send(client, { type: 'output', stream, offset, data });
     }
   };
-  child.stdout!.on('data', capture('stdout'));
-  child.stderr!.on('data', capture('stderr'));
-  child.stdin!.on('error', () => { /* child closed stdin; its exit is reported separately */ });
 
   const shutdown = (): void => {
     if (lingerTimer) clearTimeout(lingerTimer);
     for (const client of clients) client.destroy();
-    server.close();
-    log.close();
-    rmSync(socketPath, { force: true });
+    const steps: Array<() => void> = [() => { server.close(); }, () => log.close(), () => rmSync(socketPath, { force: true }), releaseLock];
+    for (const step of steps) { try { step(); } catch { /* shutdown must reach resolveFinished */ } }
     resolveFinished();
   };
   const finish = (info: ExitInfo): void => {
     if (exit) return;
     exit = { ...info, endOffset: log.size };
-    writeFileSync(join(config.directory, EXIT_FILE), JSON.stringify(exit));
+    try { writeFileSync(join(config.directory, EXIT_FILE), JSON.stringify(exit), { mode: FILE_MODE }); } catch { /* the exit frame below still reports it */ }
     for (const client of clients) send(client, exitFrame());
     lingerTimer = setTimeout(shutdown, config.exitLingerMs ?? DEFAULT_EXIT_LINGER_MS);
   };
-  child.on('error', (error) => { capture('stderr')(Buffer.from(`spawn failed: ${error.message}\n`)); finish({ code: null, signal: null }); });
-  // 'close' fires after the stdio streams drain, so the exit offset covers all output.
-  child.on('close', (code, signal) => finish({ code, signal }));
 
   // Replays [from, log.size) in order.  Runs synchronously so that nothing is
   // appended between the replay's end and the client joining the live set.
@@ -127,21 +206,27 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
   const server: Server = createServer((socket) => {
     const decoder = new FrameDecoder();
     let attached = false;
+    let failed = false;
     socket.on('data', (chunk) => {
+      if (failed) return;
       try {
         for (const frame of decoder.push(chunk)) {
           if (frame.type === 'attach') {
             if (attached) throw new ProtocolError('Already attached.');
             if (frame.ackedOffset > log.size) throw new ProtocolError('Acknowledged offset is beyond the log.');
+            if (!log.isBoundary(frame.ackedOffset)) throw new ProtocolError('Acknowledged offset is not a record boundary.');
             attached = true;
-            send(socket, { type: 'attached', startOffset: frame.ackedOffset, endOffset: log.size, childPid: child.pid });
+            // One client at a time: a new attach supersedes any previous one, which
+            // may be the dead daemon's half-open connection.
+            for (const previous of clients) { clients.delete(previous); previous.destroy(); }
+            send(socket, { type: 'attached', startOffset: frame.ackedOffset, endOffset: log.size, childPid: child?.pid });
             replay(socket, frame.ackedOffset);
             clients.add(socket);
             if (exit) send(socket, exitFrame());
           } else if (!attached) {
             throw new ProtocolError('Attach must be the first frame.');
           } else if (frame.type === 'input') {
-            if (!exit) child.stdin!.write(frame.data);
+            if (!exit) child?.stdin?.write(frame.data);
           } else if (frame.type === 'ack') {
             // Retention is not implemented; acks carry no supervisor-side effect yet.
           } else {
@@ -149,6 +234,7 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
           }
         }
       } catch (error) {
+        failed = true;
         send(socket, { type: 'error', message: error instanceof Error ? error.message : String(error) });
         socket.end();
       }
@@ -156,9 +242,26 @@ export async function runRunnerSupervisor(config: RunnerSupervisorConfig): Promi
     socket.on('close', () => { clients.delete(socket); });
     socket.on('error', () => { /* a vanished client must never affect the child */ });
   });
+
+  // Listen before spawning so a bind failure cannot orphan a child.
+  rmSync(socketPath, { force: true });
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(socketPath, resolve); });
+  chmodSync(socketPath, SOCKET_MODE);
+
+  child = spawn(config.executable, config.args, {
+    cwd: config.cwd,
+    env: config.environment ?? (process.env as Record<string, string>),
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  onSpawn(child);
+  child.stdout!.on('data', capture('stdout'));
+  child.stderr!.on('data', capture('stderr'));
+  child.stdin!.on('error', () => { /* child closed stdin; its exit is reported separately */ });
+  child.on('error', (error) => { capture('stderr')(Buffer.from(`spawn failed: ${error.message}\n`)); finish({ code: null, signal: null }); });
+  // 'close' fires after the stdio streams drain, so the exit offset covers all output.
+  child.on('close', (code, signal) => finish({ code, signal }));
 
   const ready: SupervisorReady = { type: 'ready', pid: process.pid, childPid: child.pid, socketPath };
-  writeFileSync(join(config.directory, STATUS_FILE), JSON.stringify({ supervisorPid: process.pid, childPid: child.pid, socketPath }));
+  writeFileSync(join(config.directory, STATUS_FILE), JSON.stringify({ supervisorPid: process.pid, childPid: child.pid, socketPath }), { mode: FILE_MODE });
   return { ready, finished };
 }
