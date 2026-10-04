@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-04 05:27'
-updated_date: '2026-10-04 06:09'
+updated_date: '2026-10-04 08:11'
 labels:
   - bug
   - daemon
@@ -33,6 +33,7 @@ Related: TASK-100 (webview stale-card clearing), TASK-102 (suppress the error af
 - [x] #3 A runner whose consume loop has actually ended (loop throw or exit) is still detached and its pending permissions dropped, as today
 - [x] #4 The session's error detail is still shown to the user for the error result
 - [x] #5 Tests cover: error result followed by a permission request that is then answered; error result followed by a normal turn; consume-loop failure still detaching
+- [ ] #6 A permission card already open when a recoverable error arrives stays visible and answerable in the chat panel; cards still clear when the daemon resolves or drops the request (runner exit or fatal error)
 <!-- AC:END -->
 
 ## Definition of Done
