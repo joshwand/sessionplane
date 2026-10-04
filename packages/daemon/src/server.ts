@@ -347,6 +347,13 @@ const QUOTA_SWITCH_STOP_TIMEOUT_MS = 5_000;
 const PUBLISHED_CACHE_MAX = 200;
 
 /**
+ * Coalescing window for title-marker pushes. The CLI can append several
+ * title lines (custom-title, ai-title, summary) in a burst; one republish
+ * after the burst settles carries the final winner.
+ */
+const TITLE_PUSH_DEBOUNCE_MS = 250;
+
+/**
  * The statuses a running subagent sidecar is allowed to speak over.
  *
  * All three are a session with nothing left to say for itself: the transcript
@@ -652,6 +659,7 @@ export class DaemonServer {
   private readonly pendingPermissions = new Map<string, Map<string, EventMap['permission.request']['request']>>();
   /** Most recent record any client received per session; insertion-ordered for eviction. */
   private readonly lastPublished = new Map<string, Session>();
+  private readonly titlePushTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** True while a waiting-tick pass is in flight, so passes cannot overlap. */
   private refreshingWaiting = false;
   /** Last non-empty model list any runner produced; served after runners exit. */
@@ -1012,6 +1020,36 @@ export class DaemonServer {
     } finally {
       this.refreshingWaiting = false;
     }
+  }
+
+  /**
+   * Build the feed for a Claude transcript. Title markers appended while the
+   * feed is live schedule one debounced republish of the session, so open tabs
+   * and the sidebar pick up the new title. Wired here, once per feed, rather
+   * than per subscribing connection.
+   */
+  private createSessionFeed(session: Session): SessionFeed {
+    const sessionId = session.sessionId;
+    return new SessionFeed(session.transcriptPath, {
+      onTitleMarker: () => this.scheduleTitlePush(sessionId),
+    });
+  }
+
+  private scheduleTitlePush(sessionId: string): void {
+    const pending = this.titlePushTimers.get(sessionId);
+    if (pending !== undefined) clearTimeout(pending);
+    const timer = setTimeout(() => {
+      this.titlePushTimers.delete(sessionId);
+      this.sessions.invalidate();
+      void this.pushSessionUpdate(sessionId).catch(() => undefined);
+    }, TITLE_PUSH_DEBOUNCE_MS);
+    timer.unref?.();
+    this.titlePushTimers.set(sessionId, timer);
+  }
+
+  private clearTitlePushTimers(): void {
+    for (const timer of this.titlePushTimers.values()) clearTimeout(timer);
+    this.titlePushTimers.clear();
   }
 
   /** Broadcast one session's current decorated record to every client. */
@@ -2956,7 +2994,7 @@ export class DaemonServer {
           ...(tail === undefined ? {} : { initialPageSize: tail }),
           allowUnpersistedThread: this.freshCodexThreads.has(sessionId),
         })
-        : new SessionFeed(session.transcriptPath);
+        : this.createSessionFeed(session);
       this.feeds.set(sessionId, feed);
     }
     const items = await feed.start();
@@ -3018,7 +3056,7 @@ export class DaemonServer {
         if (feed === undefined) {
           feed = session.provider === 'codex'
             ? new CodexFeed(sessionId, { transportFactory: (onNotification) => this.codexPool.lease({ onNotification }), allowUnpersistedThread: this.freshCodexThreads.has(sessionId) })
-            : new SessionFeed(session.transcriptPath);
+            : this.createSessionFeed(session);
           this.feeds.set(sessionId, feed);
         }
         const initial = await feed.start();
@@ -4497,7 +4535,7 @@ export class DaemonServer {
           // client reopening the session re-supplies the chain.
           if (status === 'exited') this.clearFallbackChainState(activeSessionId);
         }
-        void this.broadcastSessionStatus(activeSessionId, mapRunnerStatus(status));
+        void this.broadcastSessionStatus(activeSessionId, mapRunnerStatus(status), status === 'idle');
         if (status === 'error' && !detach) this.jobCompletionDelivery?.request();
         if (status === 'idle') {
           const pending = this.interruptSends.get(activeSessionId);
@@ -5383,15 +5421,37 @@ export class DaemonServer {
     }, 40);
   }
 
-  private async broadcastSessionStatus(sessionId: string, status: SessionStatus): Promise<void> {
+  /** True when the session's transcript was modified after the record's last activity time. */
+  private async transcriptNewerThan(session: Session): Promise<boolean> {
+    try {
+      const { mtimeMs } = await lstat(session.transcriptPath);
+      return mtimeMs > Date.parse(session.lastActivityAt);
+    } catch {
+      return false;
+    }
+  }
+
+  private async broadcastSessionStatus(
+    sessionId: string,
+    status: SessionStatus,
+    refreshClaudeFromDisk = false,
+  ): Promise<void> {
     // knownSession, not findSession: a session created here has no
     // transcript until its first turn lands, and a status broadcast that
     // silently dropped it would leave the row frozen at its create-time text.
     // knownSession answers from the last published record when there is one,
     // which is the common case for a runner status flap (B25) — see its doc
     // comment for the freshness trade-off.
-    const base = await this.knownSession(sessionId);
+    let base = await this.knownSession(sessionId);
     if (base === undefined) return;
+    // A Claude turn can write an ai-title while no feed is open, so the
+    // remembered record's title may be stale once the runner goes idle.
+    // Only re-read when the transcript is newer than the remembered record, so
+    // an idle flap with nothing new on disk stays off the store (B25).
+    if (refreshClaudeFromDisk && base.provider === 'claude' && (await this.transcriptNewerThan(base))) {
+      this.sessions.invalidate();
+      base = (await this.findSessionAnywhere(sessionId)) ?? base;
+    }
     // onStatus carries the raw turn transition. The asynchronous lookup gives
     // task events and a following turn time to run, so an attached runner's
     // current status is authoritative here as it is for snapshots. A terminal
@@ -5496,6 +5556,7 @@ export class DaemonServer {
     this.pendingPermissions.clear();
     this.lastPublished.clear();
     this.sessions.diffStats.dispose();
+    this.clearTitlePushTimers();
     for (const feed of this.feeds.values()) feed.dispose();
     this.feeds.clear();
     this.sessions.codexCatalog?.close();
