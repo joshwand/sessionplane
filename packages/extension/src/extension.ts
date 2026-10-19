@@ -47,6 +47,23 @@ import {
 import { stopTaskFailureMessage } from './task-errors.js';
 import { SHORT_HEAD_LENGTH, WORKTREE_PREF_KEY, pickSessionLocation, type WorktreePrefs } from './worktree-picker.js';
 
+/** Register every creation entry point against the same scoped launch flow. */
+export function registerNewSessionCommands(
+  createSession: (projectPath?: string, pickAnotherWorkspace?: boolean, providerMode?: 'default' | 'explicit') => Promise<void>,
+  register: (command: string, callback: (...args: any[]) => unknown) => vscode.Disposable = vscode.commands.registerCommand,
+): vscode.Disposable[] {
+  return [
+    register('vsagent.newSession', () => createSession()),
+    register('vsagent.newSessionWithProvider', () => createSession(undefined, false, 'explicit')),
+    register('vsagent.newSessionInAnotherWorkspace', () => createSession(undefined, true)),
+    register('vsagent.newSessionInProject', (argument: unknown) => {
+      const { projectPath } = rowCommandTarget(argument);
+      if (projectPath === undefined) return Promise.resolve();
+      return createSession(projectPath);
+    }),
+  ];
+}
+
 /** globalState key: session ids the user pinned to the top of the tree. */
 const PINNED_SESSIONS_KEY = 'vsagent.pinnedSessions';
 
@@ -864,14 +881,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
   };
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('vsagent.newSession', () => createSession()),
-    vscode.commands.registerCommand('vsagent.newSessionWithProvider', () => createSession(undefined, false, 'explicit')),
-    vscode.commands.registerCommand('vsagent.newSessionInAnotherWorkspace', () => createSession(undefined, true)),
-    vscode.commands.registerCommand('vsagent.newSessionInProject', (argument: unknown) => {
-      const { projectPath } = rowCommandTarget(argument);
-      if (projectPath === undefined) return Promise.resolve();
-      return createSession(projectPath);
-    }),
+    ...registerNewSessionCommands(createSession),
     vscode.commands.registerCommand('vsagent.searchSessions', () => sessionsView.focusSearch()),
     vscode.commands.registerCommand('vsagent.refreshSessions', () => void refresh()),
     vscode.commands.registerCommand('vsagent.restartDaemon', async () => {

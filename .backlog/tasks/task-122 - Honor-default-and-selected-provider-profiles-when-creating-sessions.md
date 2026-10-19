@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-19 18:00'
-updated_date: '2026-10-19 18:06'
+updated_date: '2026-10-19 18:07'
 labels:
   - providers
 dependencies: []
@@ -50,6 +50,8 @@ In v0.4.4 the configured Claude/Codex default is not first in the New Session pi
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent advanced_resume; user correction: ordinary New Session must ask only for agent and use its configured default; combined provider picker moves to new explicit New Session with Provider command. Implementing shared launch flow with distinct selection mode and strict missing/disabled/changed-default validation.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent advanced_resume; corrected-flow checkpoint: ordinary New Session, project and other-workspace paths now offer Claude/Codex only and automatically resolve configured primary/model; new vsagent.newSessionWithProvider command retains explicit combined picker. Shared cwd/worktree/env/credentials/persistence flow retained. Missing/incompatible/disabled defaults and default-identity changes during selection abort with actionable feedback rather than changing authentication. Added 11 helper regressions (33 picker tests total). Webview and extension builds passed; targeted picker/cwd/packaging suite passed 56 tests. Packaging initially lacked local webview artifacts; building them resolved all packaging failures. Parent must reconcile systemArchitecture.md and session-profile-selection.md to distinguish ordinary defaults from explicit provider command, with explicit-picker default-first ordering. No memory edits in worktree.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent advanced_resume; extracted the actual four-command registration boundary and added a command-routing regression that invokes every registered callback through the real selection helper. Ordinary/project/other-workspace commands resolve configured zai; explicit provider command permits CLI choice. Project path and alternate-workspace routing verified. New command test and extension build passed, adding one regression beyond the previous 56 targeted tests.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
