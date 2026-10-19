@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-02 06:02'
-updated_date: '2026-10-19 17:55'
+updated_date: '2026-10-19 18:00'
 labels:
   - settings
 dependencies: []
@@ -53,6 +53,8 @@ Expand the custom settings window to cover all vsagent-owned configuration, incl
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent settings_visibility; Session defaults UI checkpoint: new landing/nav section, Claude/Codex primary provider and manual model fields, ordered fallback editing with missing-reference retention, and shared requested/effective permission display. Each setting saves/resets independently; only one default draft at a time; dirty navigation/scope/external-refresh guards retain edits and block stale save. Folder support follows host flags. Existing provider/environment forms remain tested. Verified webview production build, 8 defaults tests, 19 provider tests and 7 environment tests (34 total); test count increased by 8. Browser fixture includes default save/reset simulation; parent performs final browser acceptance. SessionDefaults optional disabledProfileIds prop awaits host snapshot wiring; catalog selector is next increment. Reviewed systemArchitecture.md and custom-settings-window.md: parent must reconcile shipped Session defaults landing and behavior on main; no worktree memory edits.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] Resumed with explicit user authorization. Integrated host/defaults UI/runtime filtering/catalog APIs remain on main. Unfinished temporary worktrees were removed during interruption; no additional committed work existed on their branches. Recreating bridge, advanced UI and OpenRouter increments in persistent isolated .codex/worktrees directories. Parent executor codex; agents bridge_resume, advanced_resume, openrouter_resume. Preserve existing task114 metadata edit.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] agent advanced_resume committed 952f8ed: advanced endpoint/credential/discovery/catalog forms with whole-field reset semantics, manifest discovery schema, eight new tests. Agent build and42 settings tests pass. Parent integrating and checking catalog/visibility UI next. Task-history merge preserved resume checkpoint.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

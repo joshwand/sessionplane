@@ -127,3 +127,9 @@ input[type='checkbox']:checked::after { display: block; width: 4px; height: 8px;
   .vs-settings-nav { flex-wrap: wrap; }
   .default-fallbacks .actions { display: flex; margin: 4px 0 0; }
 }
+
+.advanced-profile > .actions { margin-bottom: 12px; }
+.advanced-catalog-entry { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 8px; margin-bottom: 10px; }
+.advanced-catalog-entry .field { min-width: 0; }
+.advanced-catalog-entry input { width: 100%; }
+@media (max-width: 720px) { .advanced-catalog-entry { grid-template-columns: minmax(0, 1fr); padding-bottom: 10px; border-bottom: 1px solid var(--settings-border); } }

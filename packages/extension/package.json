@@ -438,6 +438,15 @@
                 "default": false,
                 "markdownDescription": "This profile's endpoint needs no credential. A fixed placeholder is sent instead of a real key."
               },
+              "modelDiscovery": {
+                "type": "object",
+                "required": ["kind"],
+                "properties": {
+                  "kind": { "enum": ["openai-compatible"] },
+                  "url": { "type": "string", "format": "uri", "description": "Optional HTTP(S) model-list URL; otherwise derived from the profile endpoint." }
+                },
+                "markdownDescription": "Opt in to OpenAI-compatible model discovery for this profile."
+              },
               "anthropicCredentialVar": {
                 "enum": [
                   "ANTHROPIC_API_KEY",
