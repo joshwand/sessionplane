@@ -156,6 +156,31 @@ describe('Settings catalog integration', () => {
     expect(save && 'fields' in save ? save.fields : {}).not.toHaveProperty('catalog');
   });
 
+  it.each([false, true])('preserves catalog reset unless selecting a new entry (new=%s)', selectNew => {
+    const snapshot = fixture();
+    const catalog = [{ id: 'custom/model', canonical: 'manual-canonical' }];
+    snapshot.profiles = [{ ...snapshot.profiles[0]!, id: 'openrouter', preset: true,
+      fields: { ...OPENROUTER_PRESET, catalog }, localFields: { catalog } }];
+    render(<Settings />);
+    reply({ type: 'settingsSnapshot', requestId: 'initial', snapshot, baseline: 'b1' });
+    fireEvent.click(screen.getByRole('button', { name: 'Providers', exact: true }));
+    fireEvent.click(screen.getByText('Reset catalog override'));
+    if (selectNew) {
+      models(requests().at(-1)!.requestId);
+      fireEvent.change(screen.getByLabelText('Primary model'), { target: { value: 'fresh' } });
+    } else fireEvent.change(screen.getByLabelText('Primary model'), { target: { value: OPENROUTER_PRESET.subagentModel } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    const save = posted.find((message): message is Extract<SettingsViewMessage, { type: 'saveProfile' }> => message.type === 'saveProfile')!;
+    expect(save).toBeDefined();
+    if (selectNew) {
+      expect(save.resetFields ?? []).not.toContain('catalog');
+      expect(save.fields.catalog).toEqual([...catalog, live[0]]);
+    } else {
+      expect(save.resetFields).toContain('catalog');
+      expect(save.fields).not.toHaveProperty('catalog');
+    }
+  });
+
   it('does not discover an unsaved profile and allows explicit manual models', async () => {
     await mount(true); const count = requests().length;
     fireEvent.click(screen.getByRole('button', { name: '+ Add provider' }));
