@@ -2,6 +2,7 @@ import {
   PROVIDER_PRESETS,
   PERMISSION_MODES,
   type PermissionMode,
+  type RpcRequestMap,
   validateProfile,
   withCatalogOverrides,
   type ModelCatalogEntry,
@@ -22,8 +23,8 @@ import type {
 
 import { resolvePermissionMode, PERMISSION_MODE_KEY } from './preferences.js';
 import { ENVIRONMENT_SECRET_PREFIX, environmentSecretKey, parsePlainEnvironmentMap, setEnvironmentSecret } from './environment-settings.js';
-import { FALLBACK_PROFILE_KEYS, PRIMARY_PROFILE_KEYS, PROFILE_DEFINITIONS_KEY, resolveProfileDefinitions } from './profile-preferences.js';
-import { clearProfileSecret, profileCredentialStatus, setProfileSecret, type ProfileSecretStore } from './profile-secrets.js';
+import { DISABLED_PROFILE_IDS_KEY, parseDisabledProfileIds, FALLBACK_PROFILE_KEYS, PRIMARY_PROFILE_KEYS, PROFILE_DEFINITIONS_KEY, resolveProfileDefinitions } from './profile-preferences.js';
+import { clearProfileSecret, profileCredentialStatus, resolveProfileCredential, setProfileSecret, type ProfileSecretStore } from './profile-secrets.js';
 
 /** Narrow, VS Code-independent persistence boundary for the settings panel. */
 export interface SettingsStorage {
@@ -34,6 +35,11 @@ export interface SettingsStorage {
   update(key: string, value: unknown, scope: SettingsScope): Promise<void>;
   /** `vscode.env.remoteName`, when the window is a remote window (WSL, SSH, dev container, Codespaces). */
   remoteName?(): string | undefined;
+  isTrusted?(): boolean;
+}
+
+export interface SettingsModelClient {
+  request<M extends 'models.list' | 'models.discover'>(method: M, params: RpcRequestMap[M]['params']): Promise<RpcRequestMap[M]['result']>;
 }
 
 type RecordValue = Record<string, unknown>;
@@ -67,7 +73,7 @@ class PartialSettingsFailure extends Error {}
 export class SettingsService {
   private readonly baselines = new Map<string, { scope: string; targets: Map<string, string> }>();
   private mutationQueue: Promise<void> = Promise.resolve();
-  constructor(private readonly storage: SettingsStorage, private readonly secrets: ProfileSecretStore, private readonly ambient: Readonly<Record<string, string | undefined>> = process.env) {}
+  constructor(private readonly storage: SettingsStorage, private readonly secrets: ProfileSecretStore, private readonly ambient: Readonly<Record<string, string | undefined>> = process.env, private readonly modelClient?: SettingsModelClient) {}
 
   async load(scope: SettingsScope, requestId = 'load'): Promise<SettingsHostMessage> {
     if (!this.validScope(scope)) {
@@ -77,7 +83,31 @@ export class SettingsService {
     return { type: 'settingsSnapshot', requestId, snapshot, baseline: await this.baseline(scope) };
   }
 
-  async handle(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' }>): Promise<SettingsHostMessage> {
+  async loadModels(message: Extract<SettingsViewMessage, { type: 'loadModels' }>): Promise<Extract<SettingsHostMessage, { type: 'settingsModels' }>> {
+    const fallback = (catalog: readonly ModelCatalogEntry[] = []): Extract<SettingsHostMessage, { type: 'settingsModels' }> => ({ type: 'settingsModels', requestId: message.requestId, catalog: [...catalog], source: 'fallback', error: 'unavailable' });
+    if (!this.validScope(message.scope) || (message.refresh !== undefined && typeof message.refresh !== 'boolean') || (message.provider === undefined) === (message.profileId === undefined)) return fallback();
+    if (message.provider !== undefined) {
+      if (message.provider !== 'claude' && message.provider !== 'codex') return fallback();
+      try {
+        if (!this.modelClient) return fallback();
+        const result = await this.modelClient.request('models.list', { provider: message.provider, ...(message.refresh !== undefined ? { refresh: message.refresh } : {}) });
+        return { type: 'settingsModels', requestId: message.requestId, catalog: result.models.map(model => ({ id: model.value, canonical: model.value, displayName: model.displayName })), source: result.source ?? 'fallback', ...(result.error ? { error: result.error } : {}) };
+      } catch { return fallback(); }
+    }
+    if (typeof message.profileId !== 'string' || !safeProfileId(message.profileId) || !this.validScope(message.scope, message.profileId)) return fallback();
+    const profile = resolveProfileDefinitions(this.config(message.scope)).profiles.find(profile => profile.id === message.profileId);
+    if (!profile || validateProfile(profile).length) return fallback();
+    // Workspace endpoints must never receive a shared credential before trust.
+    if (message.scope.kind !== 'user' && this.storage.isTrusted?.() === false) return fallback(profile.catalog);
+    try {
+      if (!this.modelClient) return fallback(profile.catalog);
+      const { secret } = await resolveProfileCredential(this.secrets, profile, this.ambient);
+      const result = await this.modelClient.request('models.discover', { profile, ...(secret !== undefined ? { credential: secret } : {}), ...(message.refresh !== undefined ? { refresh: message.refresh } : {}) });
+      return { type: 'settingsModels', requestId: message.requestId, catalog: [...result.catalog], source: result.source, ...(result.error ? { error: result.error } : {}) };
+    } catch { return fallback(profile.catalog); }
+  }
+
+  async handle(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' | 'loadModels' }>): Promise<SettingsHostMessage> {
     let release!: () => void;
     const next = new Promise<void>(resolve => { release = resolve; });
     const previous = this.mutationQueue;
@@ -86,13 +116,14 @@ export class SettingsService {
     try { return await this.handleSerialized(message); } finally { release(); }
   }
 
-  private async handleSerialized(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' }>): Promise<SettingsHostMessage> {
+  private async handleSerialized(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' | 'loadModels' }>): Promise<SettingsHostMessage> {
     try {
       const profileTarget = 'profileId' in message ? message.profileId : undefined;
       if (!this.validScope(message.scope, profileTarget)) throw new SettingsFailure('That settings scope is not available for this operation.');
       if ('profileId' in message && message.type !== 'saveProfile' && profileTarget !== undefined && (!safeProfileId(profileTarget) || !this.knownProfile(message.scope, profileTarget))) throw new SettingsFailure('Unknown profile id.');
-      if ('baseline' in message && !(await this.matches(message.scope, message.baseline, message))) return this.conflict(message.requestId, message.scope);
+      if (typeof message.baseline !== 'string' || !(await this.matches(message.scope, message.baseline, message))) return this.conflict(message.requestId, message.scope);
       switch (message.type) {
+        case 'setProfileEnabled': await this.setProfileEnabled(message.scope, message.profileId, message.enabled); break;
         case 'saveDefault': await this.saveDefault(message.scope, message.key, message.value); break;
         case 'resetDefault': await this.resetDefault(message.scope, message.key); break;
         case 'saveProfile': await this.saveProfile(message); break;
@@ -148,18 +179,20 @@ export class SettingsService {
     }
     for (const provider of ['claude', 'codex'] as const) targets.set(`primary:${provider}`, stable({ local: this.storage.local(PRIMARY_PROFILE_KEYS[provider], scope), effective: this.storage.effective(PRIMARY_PROFILE_KEYS[provider], scope) }));
     for (const key of DEFAULT_KEYS) targets.set(`default:${key}`, stable({ local: this.storage.local(key, scope), effective: this.storage.effective(key, scope), ...(key === PERMISSION_MODE_KEY ? { user: this.storage.effective(key, { kind: 'user' }) } : {}) }));
+    targets.set('visibility', stable(this.storage.local(DISABLED_PROFILE_IDS_KEY, { kind: 'user' })));
     const token = crypto.randomUUID();
     this.baselines.set(token, { scope: this.scopeKey(scope), targets });
     if (this.baselines.size > 200) this.baselines.delete(this.baselines.keys().next().value!);
     return token;
   }
-  private target(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' }>): string {
+  private target(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' | 'loadModels' }>): string {
+    if (message.type === 'setProfileEnabled') return 'visibility';
     if (message.type === 'saveProfile' || message.type === 'resetProfile' || message.type === 'deleteProfile' || message.type === 'setProviderKey' || message.type === 'removeProviderKey') return `profile:${message.profileId}`;
     if (message.type === 'saveEnvironment' || message.type === 'removeEnvironment') return `env:${message.profileId ?? 'general'}:${message.name}`;
     if (message.type === 'saveDefault' || message.type === 'resetDefault') return `default:${message.key}`;
     return `primary:${message.provider}`;
   }
-  private async matches(scope: SettingsScope, baseline: string, message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' }>): Promise<boolean> {
+  private async matches(scope: SettingsScope, baseline: string, message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' | 'loadModels' }>): Promise<boolean> {
     const recorded = this.baselines.get(baseline);
     if (recorded === undefined || recorded.scope !== this.scopeKey(scope)) return false;
     const currentToken = await this.baseline(scope);
@@ -187,7 +220,7 @@ export class SettingsService {
     const claude = this.stringValue(this.storage.effective(PRIMARY_PROFILE_KEYS.claude, scope));
     const codex = this.stringValue(this.storage.effective(PRIMARY_PROFILE_KEYS.codex, scope));
     const remoteName = this.storage.remoteName?.();
-    return { scope, defaults: this.defaultsSnapshot(scope), availableScopes: this.storage.availableScopes(scope), profiles, environment: await this.environmentRows(scope), primaryProfiles: { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) }, ...(remoteName !== undefined ? { remoteName } : {}) };
+    return { scope, disabledProfileIds: this.disabledIds(), defaults: this.defaultsSnapshot(scope), availableScopes: this.storage.availableScopes(scope), profiles, environment: await this.environmentRows(scope), primaryProfiles: { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) }, ...(remoteName !== undefined ? { remoteName } : {}) };
   }
   private scopedValue<T>(key: SettingsDefaultKey, scope: SettingsScope, fallback: T): SettingsScopedValue<T> {
     const valid = (value: unknown): boolean => key === PERMISSION_MODE_KEY ? (PERMISSION_MODES as readonly unknown[]).includes(value) : key.endsWith('.fallbackProfiles') ? Array.isArray(value) && value.every(id => typeof id === 'string') : typeof value === 'string';
@@ -228,7 +261,9 @@ export class SettingsService {
       if (!(PERMISSION_MODES as readonly unknown[]).includes(value)) throw new SettingsFailure('Choose a valid permission mode.');
     } else if (key.endsWith('.fallbackProfiles')) {
       const provider = key.startsWith('claude.') ? 'claude' : 'codex';
-      if (!Array.isArray(value) || !value.every(id => typeof id === 'string' && this.compatibleProfile(scope, provider, id)) || new Set(value).size !== value.length) throw new SettingsFailure('Fallbacks must be distinct compatible profile IDs in the desired order.');
+      const previous = this.storage.effective(key, scope);
+      const existing = Array.isArray(previous) ? previous.filter((id): id is string => typeof id === 'string').map(id => id.trim()) : [];
+      if (!Array.isArray(value) || !value.every(id => typeof id === 'string' && (this.compatibleProfile(scope, provider, id) || (this.disabledIds().includes(id) && existing.includes(id)))) || new Set(value).size !== value.length) throw new SettingsFailure('Fallbacks must be distinct compatible profile IDs in the desired order.');
     } else {
       if (typeof value !== 'string' || value.includes('\0')) throw new SettingsFailure('Provide a valid text value.');
       value = value.trim();
@@ -237,7 +272,26 @@ export class SettingsService {
     if (stable(this.storage.local(key, scope)) !== stable(value)) await this.storage.update(key, value, scope);
   }
   private compatibleProfile(scope: SettingsScope, provider: 'claude' | 'codex', id: string): boolean {
-    return resolveProfileDefinitions(this.config(scope)).profiles.some(profile => profile.id === id && profile.harnesses.includes(provider));
+    return !this.disabledIds().includes(id) && resolveProfileDefinitions(this.config(scope)).profiles.some(profile => profile.id === id && profile.harnesses.includes(provider));
+  }
+  private disabledIds(): string[] { return parseDisabledProfileIds(this.storage.local(DISABLED_PROFILE_IDS_KEY, { kind: 'user' })); }
+  private async setProfileEnabled(scope: SettingsScope, id: string, enabled: boolean): Promise<void> {
+    if (typeof id !== 'string' || !safeProfileId(id) || !this.knownProfile(scope, id)) throw new SettingsFailure('Unknown profile id.');
+    if (typeof enabled !== 'boolean') throw new SettingsFailure('Choose whether this profile is enabled.');
+    if (!enabled) {
+      for (const candidate of this.storage.availableScopes(scope)) for (const provider of ['claude', 'codex'] as const) {
+        for (const read of [this.storage.local.bind(this.storage), this.storage.effective.bind(this.storage)]) {
+          const primary = read(PRIMARY_PROFILE_KEYS[provider], candidate);
+          const fallback = read(FALLBACK_PROFILE_KEYS[provider], candidate);
+          if (this.stringValue(primary) === id || (Array.isArray(fallback) && fallback.some(value => this.stringValue(value) === id))) {
+            throw new SettingsFailure(`Remove '${id}' from ${provider} primary/fallback settings in ${candidate.kind} scope before disabling it.`);
+          }
+        }
+      }
+    }
+    const ids = this.disabledIds().filter(value => value !== id);
+    if (!enabled) ids.push(id);
+    await this.storage.update(DISABLED_PROFILE_IDS_KEY, ids, { kind: 'user' });
   }
   private stringValue(value: unknown): string | undefined { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }
   private async profileSnapshot(profile: ProviderProfile, source: 'local' | 'inherited', sourceScope: SettingsScope | undefined, scope: SettingsScope): Promise<SettingsProfile> {
@@ -357,7 +411,7 @@ export class SettingsService {
   private async setKey(scope: SettingsScope, id: string, value: string): Promise<void> { if (!safeProfileId(id) || !this.knownProfile(scope, id)) throw new SettingsFailure('Unknown profile id.'); if (value.trim() === '') throw new SettingsFailure('API key cannot be empty.'); await setProfileSecret(this.secrets, { id }, value); }
   private async removeKey(scope: SettingsScope, id: string): Promise<void> { if (!safeProfileId(id) || !this.knownProfile(scope, id)) throw new SettingsFailure('Unknown profile id.'); await clearProfileSecret(this.secrets, { id }); }
   private knownProfile(scope: SettingsScope, id: string): boolean { return resolveProfileDefinitions(this.config(scope)).profiles.some(profile => profile.id === id); }
-  private async setPrimary(scope: SettingsScope, provider: 'claude' | 'codex', profileId: string | undefined): Promise<void> { if (scope.kind === 'folder') throw new SettingsFailure('Primary profiles are not available in folder scope.'); if (provider !== 'claude' && provider !== 'codex') throw new SettingsFailure('Unknown provider.'); if (profileId !== undefined && !resolveProfileDefinitions(this.config(scope)).profiles.some(profile => profile.id === profileId && profile.harnesses.includes(provider))) throw new SettingsFailure(`Profile '${profileId}' is unavailable for ${provider}.`); await this.storage.update(PRIMARY_PROFILE_KEYS[provider], profileId ?? '', scope); }
+  private async setPrimary(scope: SettingsScope, provider: 'claude' | 'codex', profileId: string | undefined): Promise<void> { if (scope.kind === 'folder') throw new SettingsFailure('Primary profiles are not available in folder scope.'); if (provider !== 'claude' && provider !== 'codex') throw new SettingsFailure('Unknown provider.'); if (profileId !== undefined && !this.compatibleProfile(scope, provider, profileId)) throw new SettingsFailure(`Profile '${profileId}' is unavailable for ${provider}.`); await this.storage.update(PRIMARY_PROFILE_KEYS[provider], profileId ?? '', scope); }
   private async saveEnvironment(message: Extract<SettingsViewMessage, { type: 'saveEnvironment' }>): Promise<void> {
     if ((message.kind !== 'plain' && message.kind !== 'secret') || typeof message.value !== 'string' || !variableName.test(message.name) || message.value.includes('\0') || (message.kind === 'secret' && message.value === '')) throw new SettingsFailure('Provide a valid variable name and value. Secret values cannot be empty or contain NUL characters.');
     const env = this.localEnvironment(message.scope, message.profileId);

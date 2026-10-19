@@ -1,18 +1,18 @@
 ---
 id: TASK-114
 title: Hide disabled provider profiles on each machine
-type: feature
 status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-02 06:03'
-updated_date: '2026-10-19 17:52'
+updated_date: '2026-10-19 17:59'
 labels:
   - settings
   - providers
 dependencies: []
 references:
   - _memory/knowledgeBase/designs/custom-settings-window.md
+type: feature
 ordinal: 221152
 ---
 
@@ -46,6 +46,8 @@ Allow built-in and custom provider profiles to be disabled on the current machin
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; delegated agent settings_visibility committed 3a2412e in feat/settings-visibility. Added machine-only disabled IDs and helpers, filtered new-session/composer choices, retained disabled current label and existing resume, rejected stale/forged disabled selections. Agent typecheck passed; parent independently verified 59 tests across profile-preferences, agent-profile-picker, composer-profiles and session-profiles-restart. Settings enable control/reference guard remains next increment. Task-note merge retained main approval/plan and appended this agent checkpoint through CLI.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] agent bridge_resume committed 3ab3440. Machine visibility host setter validates current raw/effective trimmed references across all available scopes, rejects stale baselines and preserves keys/definitions; incremental removal of disabled fallback references works. Catalog bridge uses saved profiles, separate responses, workspace trust before key/RPC, and request fencing. Parent independently passed 39 host tests (31 service,8 panel). UI integration remains. Task-note merge preserved main metadata and appended checkpoint via CLI.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

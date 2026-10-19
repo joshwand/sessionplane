@@ -301,3 +301,75 @@ describe('preset advanced editing', () => {
     expect(await service.handle({ type: 'saveProfile', requestId: 'duplicate', scope: user, profileId: preset.id, fields: { catalog: [model, model] }, baseline: loaded.baseline })).toMatchObject({ ok: false, code: 'validation' });
   });
 });
+
+describe('visibility and catalog host bridge', () => {
+  function bridge(trusted = true) {
+    const workspace: SettingsScope = { kind: 'workspace' };
+    const layers: Record<string, Record<string, unknown>> = { user: {}, workspace: {} };
+    let reads = 0;
+    const writes: unknown[] = [], requests: { method: string; params: unknown }[] = [];
+    let fail = false;
+    const storage: SettingsStorage = {
+      local: (key, scope) => layers[scope.kind]![key],
+      effective: (key, scope) => layers[scope.kind]![key] ?? layers.user![key],
+      availableScopes: () => [user, workspace], isTrusted: () => trusted,
+      update: async (key, value, scope) => { writes.push({ key, value, scope }); layers[scope.kind]![key] = value; },
+    };
+    const secrets = { get: async () => { reads++; return 'private-key'; }, store: async () => {}, delete: async () => {} };
+    const client = { request: async (method: string, params: unknown) => {
+      requests.push({ method, params });
+      if (fail) throw Error('private-key');
+      return method === 'models.list' ? { models: [{ value: 'cli', displayName: 'CLI model' }], source: 'cached' } : { catalog: [{ id: 'remote', canonical: 'remote' }], source: 'stale', error: 'timeout' };
+    } };
+    return { service: new SettingsService(storage, secrets, {}, client as never), layers, writes, requests, workspace, reads: () => reads, fail: () => { fail = true; } };
+  }
+  it('writes visibility only to user settings and retains definitions and credentials', async () => {
+    const b = bridge(); const loaded = await b.service.load(b.workspace);
+    if (loaded.type !== 'settingsSnapshot') throw Error('snapshot');
+    expect(await b.service.handle({ type: 'setProfileEnabled', requestId: 'hide', scope: b.workspace, profileId: 'openrouter', enabled: false, baseline: loaded.baseline })).toMatchObject({ ok: true, snapshot: { disabledProfileIds: ['openrouter'] } });
+    expect(b.writes).toEqual([{ key: 'disabledProviderProfiles', value: ['openrouter'], scope: user }]);
+  });
+  it.each(['claude.primaryProfile', 'codex.fallbackProfiles'])('checks shadowed, trimmed raw references: %s', async key => {
+    const b = bridge(); b.layers.user![key] = key.includes('fallback') ? [' openrouter '] : ' openrouter ';
+    b.layers.workspace![key] = key.includes('fallback') ? [] : '';
+    const loaded = await b.service.load(b.workspace); if (loaded.type !== 'settingsSnapshot') throw Error('snapshot');
+    expect(await b.service.handle({ type: 'setProfileEnabled', requestId: 'hide', scope: b.workspace, profileId: 'openrouter', enabled: false, baseline: loaded.baseline })).toMatchObject({ code: 'validation', error: expect.stringContaining('user scope') });
+    expect(b.writes).toEqual([]);
+  });
+  it('rejects stale machine visibility baseline even in workspace view', async () => {
+    const b = bridge(); const loaded = await b.service.load(b.workspace); if (loaded.type !== 'settingsSnapshot') throw Error('snapshot');
+    b.layers.user!.disabledProviderProfiles = ['openrouter'];
+    expect(await b.service.handle({ type: 'setProfileEnabled', requestId: 'hide', scope: b.workspace, profileId: 'zai', enabled: false, baseline: loaded.baseline })).toMatchObject({ code: 'conflict' });
+  });
+  it('rejects newly disabled default/fallback references and permits incremental repair', async () => {
+    const b = bridge(); b.layers.user!.disabledProviderProfiles = ['openrouter', 'zai']; b.layers.user!['claude.fallbackProfiles'] = ['openrouter', 'zai'];
+    const loaded = await b.service.load(user); if (loaded.type !== 'settingsSnapshot') throw Error('snapshot');
+    expect(await b.service.handle({ type: 'saveDefault', requestId: 'bad', scope: user, key: 'claude.primaryProfile', value: 'openrouter', baseline: loaded.baseline })).toMatchObject({ code: 'validation' });
+    expect(await b.service.handle({ type: 'setProfileEnabled', requestId: 'bad', scope: user, profileId: 'zai', enabled: 'yes', baseline: loaded.baseline } as never)).toMatchObject({ code: 'validation' });
+    expect(await b.service.handle({ type: 'saveDefault', requestId: 'repair', scope: user, key: 'claude.fallbackProfiles', value: ['zai'], baseline: loaded.baseline })).toMatchObject({ ok: true });
+  });
+  it('uses only saved profile and host key; returns model state without settings or secrets', async () => {
+    const b = bridge();
+    const response = await b.service.loadModels({ type: 'loadModels', requestId: 'models', scope: user, profileId: 'openrouter', refresh: true, profile: { baseUrl: 'https://attacker.test' } } as never);
+    expect(b.requests[0]).toMatchObject({ method: 'models.discover', params: { credential: 'private-key', refresh: true, profile: { id: 'openrouter' } } });
+    expect(JSON.stringify(b.requests)).not.toContain('attacker.test');
+    expect(response).toEqual({ type: 'settingsModels', requestId: 'models', catalog: [{ id: 'remote', canonical: 'remote' }], source: 'stale', error: 'timeout' });
+    expect(b.writes).toEqual([]); b.fail();
+    const failed = await b.service.loadModels({ type: 'loadModels', requestId: 'offline', scope: user, profileId: 'openrouter' });
+    expect(failed).toMatchObject({ source: 'fallback', error: 'unavailable' }); expect(failed.catalog.length).toBeGreaterThan(0); expect(JSON.stringify(failed)).not.toContain('private-key');
+  });
+  it('blocks untrusted workspace discovery before keys or RPC while allowing CLI lists', async () => {
+    const b = bridge(false);
+    expect(await b.service.loadModels({ type: 'loadModels', requestId: 'models', scope: b.workspace, profileId: 'openrouter' })).toMatchObject({ source: 'fallback', error: 'unavailable' });
+    expect(b.reads()).toBe(0); expect(b.requests).toEqual([]);
+    expect(await b.service.loadModels({ type: 'loadModels', requestId: 'cli', scope: b.workspace, provider: 'codex' })).toMatchObject({ source: 'cached', catalog: [{ id: 'cli', canonical: 'cli', displayName: 'CLI model' }] }); expect(b.reads()).toBe(0);
+  });
+  it('skips noAuth keys and rejects malformed or unknown selectors before RPC', async () => {
+    const b = bridge(); b.layers.user!.providerProfiles = { openrouter: { noAuth: true } };
+    await b.service.loadModels({ type: 'loadModels', requestId: 'models', scope: user, profileId: 'openrouter' });
+    expect(b.reads()).toBe(0); expect(b.requests[0]!.params).not.toHaveProperty('credential');
+    for (const target of [{ provider: 'codex', profileId: 'openrouter' }, { profileId: 'unknown' }, { provider: 'unknown' }, { profileId: 'openrouter', refresh: 'yes' }]) {
+      expect(await b.service.loadModels({ type: 'loadModels', requestId: 'bad', scope: user, ...target } as never)).toMatchObject({ source: 'fallback', error: 'unavailable' });
+    } expect(b.requests).toHaveLength(1);
+  });
+});
