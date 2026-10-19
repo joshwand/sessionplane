@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-19 18:00'
-updated_date: '2026-10-19 18:05'
+updated_date: '2026-10-19 18:08'
 labels:
   - providers
 dependencies: []
@@ -48,6 +48,8 @@ User clarification: ordinary New Session chooses the agent and automatically use
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex parent: user clarified ordinary New Session must automatically use the default; current manifest has no separate provider command. Assigned isolated command split and regressions to advanced_resume, retaining explicit picker ordering.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex agent bridge_resume: a3a47ee preserves solo profile identity in session projections/persistence and Codex thread ID remap. Agent verified 57 daemon tests, 16 extension tests and daemon compilation. Parent independently verified all 17 profile-set RPC tests. Main plan preserves subsequent user command clarification; architecture/design reconciliation remains.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex agent advanced_resume: 2cf18d8 orders explicit picker by default; f010946 makes ordinary New Session agent-only using configured profile/model and adds New Session with Provider; 0e055bb covers actual registered routing for all four entry points. Missing/disabled/incompatible/changed defaults refuse silently changed authentication. Agent verified build and 57 targeted tests; parent independently passed 33 picker tests plus command routing test.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

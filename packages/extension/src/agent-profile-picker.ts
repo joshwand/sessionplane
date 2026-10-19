@@ -106,13 +106,10 @@ export interface PickAgentAndProfileDeps {
 }
 
 /**
- * Build the rows for one agent: the CLI's own authentication first so it is
- * the single-select picker's Enter default, then the settings-configured
- * primary marked `default` and the other eligible profiles in
- * `resolveProfilePreferences` order. A configured profile remains a deliberate
- * per-session choice rather than silently replacing the CLI login. Collected
- * separately from the pick loop so warnings from every agent can be deduplicated
- * before any are shown.
+ * Build each agent group with its enabled configured primary first, followed
+ * by explicit CLI authentication and the other eligible profiles. If the
+ * configured primary is unavailable, CLI authentication leads the group.
+ * Collect warnings separately so they can be deduplicated across agents.
  */
 async function buildAgentSection(
   provider: AgentProvider,
@@ -123,18 +120,14 @@ async function buildAgentSection(
   for (const warning of prefs.warnings) warnings.add(warning);
 
   const eligible = prefs.profiles.filter((profile) => profile.harnesses.includes(provider) && !prefs.disabledProfileIds.includes(profile.id));
+  const primary = eligible.find((profile) => profile.id === prefs.primaryProfile?.id);
   const ordered = [
-    ...(prefs.primaryProfile !== undefined && !prefs.disabledProfileIds.includes(prefs.primaryProfile.id) ? [prefs.primaryProfile] : []),
-    ...eligible.filter((profile) => profile.id !== prefs.primaryProfile?.id),
+    ...(primary !== undefined ? [primary] : []),
+    ...eligible.filter((profile) => profile.id !== primary?.id),
   ];
 
   const items: AgentProfilePickItem[] = [
     { label: AGENT_LABELS[provider], kind: vscode.QuickPickItemKind.Separator },
-    {
-      label: "CLI's own auth",
-      description: `whatever \`${provider}\` is logged in as`,
-      provider,
-    },
   ];
   for (const profile of ordered) {
     const isDefault = profile.id === prefs.primaryProfile?.id;
@@ -152,6 +145,11 @@ async function buildAgentSection(
       ...(model !== undefined ? { model } : {}),
     });
   }
+  items.splice(primary === undefined ? 1 : 2, 0, {
+    label: "CLI's own auth",
+    description: `whatever \`${provider}\` is logged in as`,
+    provider,
+  });
   return items;
 }
 
@@ -209,8 +207,33 @@ export function resolvePickedProfile(
   return { ok: true, profile: rescoped, model: rescoped.primaryModel };
 }
 
+/** Resolve an ordinary New Session default without falling back to another authentication source. */
+export function resolveConfiguredSessionProfile(
+  config: ConfigurationReader,
+  provider: AgentProvider,
+): ResolvePickedProfileResult {
+  const requested = config.get<unknown>(`${provider}.primaryProfile`);
+  const id = typeof requested === "string" ? requested.trim() : "";
+  const preferences = resolveProfilePreferences(config, provider);
+  if (id !== "") {
+    if (preferences.disabledProfileIds.includes(id)) return { ok: false, error: disabledProfileSelectionError(id) };
+    if (preferences.primaryProfile?.id !== id) return { ok: false, error: `Configured ${provider} default profile '${id}' is unavailable. Fix the default in vsagent Settings or use New Session with Provider.` };
+  } else if (requested !== undefined && typeof requested !== "string") {
+    return { ok: false, error: `Configured ${provider} default profile is invalid. Fix it in vsagent Settings.` };
+  }
+  return { ok: true, ...(preferences.primaryProfile ? { profile: preferences.primaryProfile } : {}), ...(preferences.model !== undefined ? { model: preferences.model } : {}) };
+}
+
+/** Reject a changed default instead of silently launching a different authentication choice. */
+export function resolveConfiguredSessionPick(picked: PickAgentAndProfileResult, config: ConfigurationReader): ResolvePickedProfileResult {
+  const current = resolveConfiguredSessionProfile(config, picked.provider);
+  if (current.ok && current.profile?.id !== picked.profile?.id) return { ok: false, error: "The configured default provider changed while choosing the session. Start New Session again." };
+  return current;
+}
+
 /**
- * The combined agent-and-provider-profile pick. Selecting a profile with no
+ * Ordinary creation offers agents and applies their configured defaults;
+ * explicit creation offers the combined agent/provider picker. A profile with no
  * stored credential and no ambient environment variable prompts for a key and
  * stores it in SecretStorage before returning; cancelling that prompt returns
  * to the pick rather than resolving to a session certain to fail on its first
@@ -218,19 +241,27 @@ export function resolvePickedProfile(
  */
 export async function pickAgentAndProfile(
   deps: PickAgentAndProfileDeps,
+  mode: "default" | "explicit" = "explicit",
 ): Promise<PickAgentAndProfileResult | undefined> {
   for (;;) {
     const warnings = new Set<string>();
     const items: AgentProfilePickItem[] = [];
     for (const provider of AGENT_ORDER) {
-      items.push(...(await buildAgentSection(provider, deps, warnings)));
+      if (mode === "default") items.push({ label: AGENT_LABELS[provider], provider });
+      else items.push(...(await buildAgentSection(provider, deps, warnings)));
     }
     for (const warning of warnings) deps.showWarningMessage(`vsagent: ${warning}`);
 
-    const picked = await deps.showQuickPick(items, {
-      placeHolder: "Agent and provider for the new session",
+    let picked = await deps.showQuickPick(items, {
+      placeHolder: mode === "default" ? "Agent for the new session (uses your configured default provider)" : "Agent and provider for the new session",
     });
     if (picked === undefined || picked.provider === undefined) return undefined;
+    const provider = picked.provider;
+    if (mode === "default") {
+      const resolved = resolveConfiguredSessionProfile(deps.config, picked.provider);
+      if (!resolved.ok) { deps.showWarningMessage(`vsagent: ${resolved.error}`); return undefined; }
+      picked = { label: picked.label, provider: picked.provider, ...(resolved.profile ? { profile: resolved.profile } : {}), ...(resolved.model !== undefined ? { model: resolved.model } : {}) };
+    }
 
     if (picked.profile !== undefined) {
       if (getDisabledProfileIds(deps.config).includes(picked.profile.id)) {
@@ -251,7 +282,7 @@ export async function pickAgentAndProfile(
     }
 
     return {
-      provider: picked.provider,
+      provider,
       ...(picked.profile !== undefined ? { profile: picked.profile } : {}),
       ...(picked.model !== undefined ? { model: picked.model } : {}),
     };
