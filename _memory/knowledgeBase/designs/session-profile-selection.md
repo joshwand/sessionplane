@@ -22,8 +22,11 @@ re-resolves that ID from current configuration and SecretStorage.
 `SessionHeader.tsx` shows `Session.activeProfileId` and the latest `profileHistory`
 entry. Preset IDs resolve to display names; custom IDs fall back to the ID because a
 custom display name is not carried on the session wire record. The chip is hidden
-for unprofiled sessions. Daemon fallback metadata persists the active primary even
-when no fallback has occurred, so the chip can survive daemon restart (TASK-31.6).
+for unprofiled sessions. The daemon projects the active profile for both solo profiles
+and fallback chains on create, list, subscribe and status updates. Its profile metadata
+store persists the ID without credentials, including for a solo profile, so the label
+survives daemon restart. The record follows Codex thread-ID remapping. Resume installs
+the supplied profile again; an explicit CLI-auth launch clears the previous identity.
 
 ## Launch environment and fallback boundary
 

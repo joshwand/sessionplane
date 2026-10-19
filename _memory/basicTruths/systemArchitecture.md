@@ -50,7 +50,9 @@ logic, daemon, VS Code host, and webview rendering. See [repo structure](repoStr
 SecretStorage, presents the agent/profile picker, and records session-to-profile IDs
 for resume. CLI authentication is the first picker choice; choosing a configured
 profile is explicit. The daemon composes ambient → session → profile → derived
-provider variables; secrets stay out of persisted profile-history metadata. Codex
+provider variables. The daemon projects and persists the active profile ID for both
+single-profile sessions and fallback chains; credentials remain in memory and the
+identity follows Codex thread-ID remapping. Explicit CLI-auth launches clear it. Codex
 connection leases are isolated by environment/configuration. Daemon quota fallback
 can stop/reattach and replay with compatible model translation, but the extension
 still does not supply the configured fallback chain on create/resume. Manual live
