@@ -408,7 +408,13 @@ export class SettingsService {
     }
     const all = clone(record(this.storage.local(PROFILE_DEFINITIONS_KEY, scope)) ?? {}); delete all[id]; await this.storage.update(PROFILE_DEFINITIONS_KEY, all, scope);
   }
-  private async setKey(scope: SettingsScope, id: string, value: string): Promise<void> { if (!safeProfileId(id) || !this.knownProfile(scope, id)) throw new SettingsFailure('Unknown profile id.'); if (value.trim() === '') throw new SettingsFailure('API key cannot be empty.'); await setProfileSecret(this.secrets, { id }, value); }
+  private async setKey(scope: SettingsScope, id: string, value: string): Promise<void> {
+    const profile = resolveProfileDefinitions(this.config(scope)).profiles.find(profile => profile.id === id);
+    if (!safeProfileId(id) || profile === undefined) throw new SettingsFailure('Unknown profile id.');
+    if (profile.noAuth) throw new SettingsFailure('This profile requires no authentication. Disable that option before storing an API key.');
+    if (typeof value !== 'string' || value.trim() === '') throw new SettingsFailure('API key cannot be empty.');
+    await setProfileSecret(this.secrets, profile, value);
+  }
   private async removeKey(scope: SettingsScope, id: string): Promise<void> { if (!safeProfileId(id) || !this.knownProfile(scope, id)) throw new SettingsFailure('Unknown profile id.'); await clearProfileSecret(this.secrets, { id }); }
   private knownProfile(scope: SettingsScope, id: string): boolean { return resolveProfileDefinitions(this.config(scope)).profiles.some(profile => profile.id === id); }
   private async setPrimary(scope: SettingsScope, provider: 'claude' | 'codex', profileId: string | undefined): Promise<void> { if (scope.kind === 'folder') throw new SettingsFailure('Primary profiles are not available in folder scope.'); if (provider !== 'claude' && provider !== 'codex') throw new SettingsFailure('Unknown provider.'); if (profileId !== undefined && !this.compatibleProfile(scope, provider, profileId)) throw new SettingsFailure(`Profile '${profileId}' is unavailable for ${provider}.`); await this.storage.update(PRIMARY_PROFILE_KEYS[provider], profileId ?? '', scope); }

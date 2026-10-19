@@ -61,6 +61,19 @@ describe('SettingsService', () => {
     expect(custom).toMatchObject({ fields: { noAuth: true }, credential: { source: 'none', description: 'No authentication required' } });
   });
 
+  it('refuses a submitted key for a saved noAuth profile and preserves its existing key', async () => {
+    const { service, values, secretValues } = fake();
+    (values.providerProfiles as Record<string, Record<string, unknown>>).custom!.noAuth = true;
+    secretValues.set('custom', 'retained-key');
+    const loaded = await service.load(user);
+    if (loaded.type !== 'settingsSnapshot') throw new Error('expected snapshot');
+    const result = await service.handle({ type: 'setProviderKey', requestId: 'key', scope: user, profileId: 'custom', value: 'hidden-draft-key', baseline: loaded.baseline });
+    expect(result).toMatchObject({ ok: false, code: 'validation', error: expect.stringContaining('requires no authentication') });
+    expect(secretValues.get('custom')).toBe('retained-key');
+    expect(JSON.stringify(result)).not.toContain('hidden-draft-key');
+    expect(JSON.stringify(result)).not.toContain('retained-key');
+  });
+
   it('saves a profile with a blank credentialEnvVar and no noAuth, reporting the harness default variable', async () => {
     const { service } = fake();
     const loaded = await service.load(user);

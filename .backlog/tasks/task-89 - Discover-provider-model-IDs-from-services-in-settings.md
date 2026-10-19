@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-21 21:47'
-updated_date: '2026-10-19 18:01'
+updated_date: '2026-10-19 18:07'
 labels:
   - settings
   - providers
@@ -65,6 +65,8 @@ Follow-up to TASK-67: populate the primary and subagent model pickers in the cus
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent bridge_resume verified separate settingsModels bridge, saved-profile/host-secret resolution, noAuth and workspace trust gate, fallback catalogs and request/scope fencing. 39 focused host tests pass and extension tsc -b passes. Parent must update systemArchitecture.md and custom-settings-window.md with host ownership/trust/visibility behavior; no worktree memory edits. UI integration remains.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] agent openrouter_resume committed622ee8a: reusable ModelPicker with search, preserved saved selection, explicit manual Apply/Enter, source/error statuses and metadata callback. Agent20 component tests/typecheck/build pass; parent integration follows, preserving host bridge checkpoint during task-only merge conflict.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex agent bridge_resume review: sparse preset model validation and hidden noAuth draft key issues identified and assigned to catalog UI owner. Host guard d355e78 rejects new key writes for noAuth while preserving existing keys. Parent independently passed 32 settings-service tests; agent passed extension compilation. Baseline secret digests remain for conflict checks, noAuth launch/discovery ignores credentials.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
