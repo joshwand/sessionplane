@@ -154,11 +154,10 @@ export interface Session {
    */
   tasks?: TaskSummary[];
   /**
-   * Which provider profile is currently driving this session, when the
-   * session was started with a fallback chain (see RpcRequestMap's
-   * `profileFallbacks`). Absent for a session with no fallback chain
-   * configured, including one running under a single `profile` with no
-   * fallbacks — that case has nothing to switch to, so nothing to report.
+   * The provider profile currently or most recently driving this session,
+   * including a single profile with no fallback chain. The ID survives a
+   * daemon restart without persisting credentials. Absent for CLI-auth
+   * sessions; an explicit unprofiled launch clears the prior identity.
    */
   activeProfileId?: string;
   /**
