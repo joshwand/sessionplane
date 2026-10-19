@@ -120,11 +120,11 @@ over once a shipped preset or a provider-declared canonical names it.
 ## OpenRouter adapter
 
 `discovery/openrouter.ts` reads the public OpenRouter model endpoint without a
-credential. It handles the OpenRouter preset only when its effective harness URLs
+credential. It handles profiles only when their effective harness URLs
 match the official Claude `/api` and Codex `/api/v1` endpoints and no explicit
 `modelDiscovery` adapter is configured. Redirects are rejected. Entries use the
 provider's display name and `canonical_slug`; aliases, batch variants and models
-without text output are excluded. The shared merge policy preserves shipped/manual
+explicitly declaring only non-text output are excluded. The shared merge policy preserves shipped/manual
 canonical mappings.
 
 ## Remaining work
