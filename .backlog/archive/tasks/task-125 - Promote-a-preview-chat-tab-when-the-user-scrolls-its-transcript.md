@@ -4,6 +4,7 @@ title: Promote a preview chat tab when the user scrolls its transcript
 status: To Do
 assignee: []
 created_date: '2026-10-19 19:36'
+updated_date: '2026-10-19 19:41'
 labels:
   - bug
   - webview
@@ -33,3 +34,14 @@ TASK-41 requirement: a soft-opened (preview) chat tab becomes a normal tab once 
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-10-19 19:41
+---
+executor: claude
+session: 64135f35-eeab-422a-9a62-478e2f3279b5
+Not doing: user clarified the requirement is pin on typing only, not on scroll. Implementation branch (a838c0b) discarded unmerged.
+---
+<!-- COMMENTS:END -->
