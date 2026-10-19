@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-21 21:47'
-updated_date: '2026-10-19 17:58'
+updated_date: '2026-10-19 18:06'
 labels:
   - settings
   - providers
@@ -63,6 +63,8 @@ Follow-up to TASK-67: populate the primary and subagent model pickers in the cus
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent bridge_resume starting safe catalog bridge and scope fencing.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent bridge_resume verified separate settingsModels bridge, saved-profile/host-secret resolution, noAuth and workspace trust gate, fallback catalogs and request/scope fencing. 39 focused host tests pass and extension tsc -b passes. Parent must update systemArchitecture.md and custom-settings-window.md with host ownership/trust/visibility behavior; no worktree memory edits. UI integration remains.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent bridge_resume adversarial review found hidden draft keys could be submitted after enabling noAuth. Host now rejects setProviderKey for saved noAuth profiles without changing existing stored keys. 32 settings-service tests and extension tsc -b pass. UI owner clearing hidden drafts and fixing preset catalog overlays separately; baseline secret digests unchanged. Parent reconciles main documentation to no credential used for noAuth launch/discovery.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
