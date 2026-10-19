@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-21 21:47'
-updated_date: '2026-10-19 18:07'
+updated_date: '2026-10-19 18:10'
 labels:
   - settings
   - providers
@@ -69,6 +69,8 @@ Follow-up to TASK-67: populate the primary and subagent model pickers in the cus
 [01a0fb2c-4458-7671-ac40-a8e12f26a063; codex openrouter_resume] Starting catalog UI integration: independent target/scope/generation-aware model reads, separate CLI default catalogs and saved-profile discovery, explicit selected-entry persistence only, browser fixture and focused regression coverage.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063; codex openrouter_resume] Integrated ModelPicker with independent catalog hook: CLI provider/default lists and saved-profile discovery, target/scope/latest-request/generation fencing, and refresh restarting after all settled mutations or external snapshots even when drafts are retained. Refresh preserves drafts/defaults/canonical mappings; explicit chosen new entry alone enters profile catalog. Sparse preset overrides remain sparse while shipped catalog supports picker/validation. Hidden noAuth draft keys are not queued for storage. Verified webview typecheck, Vite build, 75 settings regressions before final review fixes and 42 targeted tests after (14 catalog + 28 custom); existing picker/default/environment counts unchanged. Browser fixture supports 180-model catalogs and error states. Parent must verify browser layout/accessibility and reconcile architecture/custom-settings/model-discovery docs on main; no memory edits here.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063; codex openrouter_resume] Review fix: selecting an existing/shipped model preserves pending Reset catalog override; only adding a new catalog entry cancels that reset. Two focused regression cases prove existing selection retains resetFields.catalog and new discovered selection cancels it with only selected metadata added. Webview typecheck and 16 catalog integration tests pass. No architecture/design contract change; parent integration documentation remains.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

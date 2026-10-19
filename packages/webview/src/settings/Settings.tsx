@@ -189,9 +189,10 @@ export function Settings(): JSX.Element {
   };
   const setField = <K extends keyof Draft>(key: K, value: Draft[K]): void => { setResetFields((fields) => fields.filter((field) => field !== key)); setDraft((previous) => ({ ...previous, [key]: value })); };
   const chooseModel = (field: 'primaryModel' | 'subagentModel', id: string, entry?: ModelCatalogEntry): void => {
-    setResetFields(fields => fields.filter(key => key !== field && key !== 'catalog'));
-    setDraft(previous => ({ ...previous, [field]: id, catalog: [...presetCatalog, ...previous.catalog].some(model => model.id === id)
-      ? previous.catalog : [...previous.catalog, entry ?? { id, canonical: id }] }));
+    const addsCatalogEntry = !effectiveCatalog.some(model => model.id === id);
+    setResetFields(fields => fields.filter(key => key !== field && !(key === 'catalog' && addsCatalogEntry)));
+    setDraft(previous => ({ ...previous, [field]: id, catalog: addsCatalogEntry
+      ? [...previous.catalog, entry ?? { id, canonical: id }] : previous.catalog }));
   };
   const addCustom = (): void => {
     if (dirty) { setDirtyBlocked(true); return; }
