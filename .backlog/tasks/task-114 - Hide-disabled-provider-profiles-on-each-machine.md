@@ -1,18 +1,18 @@
 ---
 id: TASK-114
 title: Hide disabled provider profiles on each machine
+type: feature
 status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-02 06:03'
-updated_date: '2026-10-04 05:49'
+updated_date: '2026-10-19 17:52'
 labels:
   - settings
   - providers
 dependencies: []
 references:
   - _memory/knowledgeBase/designs/custom-settings-window.md
-type: feature
 ordinal: 221152
 ---
 
