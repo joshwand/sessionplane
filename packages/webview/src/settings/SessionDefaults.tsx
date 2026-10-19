@@ -2,10 +2,14 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { PERMISSION_MODES, type AgentProvider } from '@vsagent/protocol';
 import type { SettingsDefaultKey, SettingsScopedValue, SettingsSnapshot, SettingsViewMessage } from '@vsagent/session-view';
 
+import { ModelPicker } from './ModelPicker.js';
+import { useSettingsModels } from './useSettingsModels.js';
+
 type DefaultMutation = Extract<SettingsViewMessage, { type: 'saveDefault' | 'resetDefault' }>;
 interface Props {
   snapshot: SettingsSnapshot;
   baseline: string;
+  catalogGeneration?: number;
   busy: boolean;
   stale: boolean;
   disabledProfileIds?: readonly string[];
@@ -28,6 +32,9 @@ export function SessionDefaults(props: Props): JSX.Element {
   const [draft, setDraft] = useState<Draft>();
   const defaults = props.snapshot.defaults;
   const disabled = props.disabledProfileIds ?? [];
+  const generation = `${props.baseline}:${props.catalogGeneration ?? 0}`;
+  const claudeModels = useSettingsModels(props.snapshot.scope, generation, defaults ? { provider: 'claude' } : undefined);
+  const codexModels = useSettingsModels(props.snapshot.scope, generation, defaults ? { provider: 'codex' } : undefined);
   const clear = (): void => { setDraft(undefined); props.onDirtyChange(false); };
   useEffect(() => { setDraft(undefined); props.onDirtyChange(false); }, [props.baseline, props.onDirtyChange]);
   useEffect(() => () => props.onDirtyChange(false), [props.onDirtyChange]);
@@ -83,7 +90,7 @@ export function SessionDefaults(props: Props): JSX.Element {
           {controls(primaryKey, values.primaryProfile)}
         </section>
         <section className="default-setting" aria-label={`${label} default model setting`}>
-          <label className="field">{label} default model<input value={valueFor(modelKey, values.defaultModel)} disabled={locked(modelKey, values.defaultModel)} placeholder="Use the CLI default" onChange={event => change(modelKey, event.target.value, values.defaultModel.value)} /></label>
+          <ModelPicker {...(agent === 'claude' ? claudeModels : codexModels)} label={`${label} default model`} value={valueFor(modelKey, values.defaultModel)} disabled={locked(modelKey, values.defaultModel)} allowEmpty emptyLabel="Use the CLI default" onChange={id => change(modelKey, id, values.defaultModel.value)} />
           <p className="muted">Enter a model ID, or leave blank for the CLI default. A provider profile's explicit primary model takes precedence; otherwise this model may be matched to its catalog.</p>
           {controls(modelKey, values.defaultModel)}
         </section>

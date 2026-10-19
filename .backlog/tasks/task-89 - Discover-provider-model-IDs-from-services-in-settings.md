@@ -67,6 +67,8 @@ Follow-up to TASK-67: populate the primary and subagent model pickers in the cus
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] agent openrouter_resume committed622ee8a: reusable ModelPicker with search, preserved saved selection, explicit manual Apply/Enter, source/error statuses and metadata callback. Agent20 component tests/typecheck/build pass; parent integration follows, preserving host bridge checkpoint during task-only merge conflict.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex agent bridge_resume review: sparse preset model validation and hidden noAuth draft key issues identified and assigned to catalog UI owner. Host guard d355e78 rejects new key writes for noAuth while preserving existing keys. Parent independently passed 32 settings-service tests; agent passed extension compilation. Baseline secret digests remain for conflict checks, noAuth launch/discovery ignores credentials.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex agent openrouter_resume checkpoint 1964337: settings defaults use per-agent daemon catalogs; saved profile selectors use discovery with manual IDs, source/errors, refresh and request fencing. Sparse preset overrides stay sparse; hidden noAuth key drafts are not submitted. Agent passed typecheck/build and 14 catalog, 28 custom, 20 picker, 8 defaults, 7 environment tests. Parent independently passed 28 custom tests; catalog regression verification running. Visibility UI follows separately.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
