@@ -2,7 +2,7 @@
   "name": "vsagent",
   "displayName": "vsagent",
   "description": "Manage coding-agent sessions (Claude Code and friends) from VS Code",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "publisher": "joshwand",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
@@ -444,10 +444,20 @@
               },
               "modelDiscovery": {
                 "type": "object",
-                "required": ["kind"],
+                "required": [
+                  "kind"
+                ],
                 "properties": {
-                  "kind": { "enum": ["openai-compatible"] },
-                  "url": { "type": "string", "format": "uri", "description": "Optional HTTP(S) model-list URL; otherwise derived from the profile endpoint." }
+                  "kind": {
+                    "enum": [
+                      "openai-compatible"
+                    ]
+                  },
+                  "url": {
+                    "type": "string",
+                    "format": "uri",
+                    "description": "Optional HTTP(S) model-list URL; otherwise derived from the profile endpoint."
+                  }
                 },
                 "markdownDescription": "Opt in to OpenAI-compatible model discovery for this profile."
               },
