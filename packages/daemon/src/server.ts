@@ -510,8 +510,8 @@ export class DaemonServer {
   /**
    * The profile entry of a session started or resumed with a profile but no
    * fallbacks, which therefore has no profileChains entry. Kept only so a
-   * runner restart can relaunch under the same profile; it never feeds quota
-   * fallback or activeProfileId reporting. Same secret-in-memory-only rule as
+   * runner restart can relaunch under the same profile and session projections
+   * identify it; it never feeds quota fallback. Same secret-in-memory-only rule as
    * profileChains.
    */
   private readonly soloProfiles = new Map<string, ProfileFallbackEntry>();
@@ -1945,7 +1945,8 @@ export class DaemonServer {
     const chainIndex = this.profileChainIndex.get(session.sessionId);
     const activeEntry = chain !== undefined && chainIndex !== undefined ? chain[chainIndex] : undefined;
     const activeProfileId =
-      activeEntry?.profile.id ?? this.profileFallbackStore.get(session.sessionId)?.activeProfileId;
+      activeEntry?.profile.id ?? this.soloProfiles.get(session.sessionId)?.profile.id ??
+      this.profileFallbackStore.get(session.sessionId)?.activeProfileId;
     if (activeProfileId !== undefined) {
       if (merged === session) merged = { ...session };
       merged.activeProfileId = activeProfileId;
@@ -3762,11 +3763,16 @@ export class DaemonServer {
     if (chain === undefined) {
       this.profileChains.delete(sessionId);
       this.profileChainIndex.delete(sessionId);
-      if (solo !== undefined) this.soloProfiles.set(sessionId, solo);
-      // No chain means nothing to report (see Session.activeProfileId's doc
-      // comment) and nothing to survive a restart for, so any record from an
-      // earlier chain on this session id is stale and must go with it.
-      this.forgetPersistedProfileFallback(sessionId);
+      if (solo !== undefined) {
+        this.soloProfiles.set(sessionId, solo);
+        // Profile identity is independent of quota fallback configuration.
+        // Persist only the ID so cold sessions retain their selected label.
+        this.profileFallbackStore.set(sessionId, { activeProfileId: solo.profile.id, profileHistory: [] });
+        void this.writeProfileFallbackStore();
+      } else {
+        // An explicit unprofiled launch clears any previous profile identity.
+        this.forgetPersistedProfileFallback(sessionId);
+      }
       return;
     }
     this.profileChains.set(sessionId, chain);
@@ -4699,16 +4705,14 @@ export class DaemonServer {
             this.profileHistoryEntries.delete(sessionId);
             this.profileHistoryEntries.set(providerSessionId, history);
           }
-          // The persisted mirror is keyed the same way and must follow the
-          // remap too, or the disk record is orphaned under a placeholder id
-          // nothing will ever look up again once the provider's real id takes
-          // over — silently losing it on the next daemon restart.
-          const persisted = this.profileFallbackStore.get(sessionId);
-          if (persisted !== undefined) {
-            this.profileFallbackStore.delete(sessionId);
-            this.profileFallbackStore.set(providerSessionId, persisted);
-            await this.writeProfileFallbackStore();
-          }
+        }
+        // Both solo profiles and fallback chains persist their active identity;
+        // move it when Codex assigns the actual thread ID.
+        const persisted = this.profileFallbackStore.get(sessionId);
+        if (persisted !== undefined) {
+          this.profileFallbackStore.delete(sessionId);
+          this.profileFallbackStore.set(providerSessionId, persisted);
+          await this.writeProfileFallbackStore();
         }
         // The buffered turn a quota switch would replay is keyed the same
         // way the chain bookkeeping above is: under the placeholder id until

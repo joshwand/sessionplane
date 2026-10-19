@@ -46,6 +46,8 @@ User clarification: ordinary New Session chooses the agent and automatically use
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex parent: user clarified ordinary New Session must automatically use the default; current manifest has no separate provider command. Assigned isolated command split and regressions to advanced_resume, retaining explicit picker ordering.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex agent bridge_resume: a3a47ee preserves solo profile identity in session projections/persistence and Codex thread ID remap. Agent verified 57 daemon tests, 16 extension tests and daemon compilation. Parent independently verified all 17 profile-set RPC tests. Main plan preserves subsequent user command clarification; architecture/design reconciliation remains.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

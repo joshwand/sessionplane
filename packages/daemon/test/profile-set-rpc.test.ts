@@ -3,14 +3,15 @@
 // provider-fallback-rpc.test.ts for the automatic quota-fallback path that
 // shares the same method).
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { WebSocket } from 'ws';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { ProviderProfile } from '@vsagent/protocol';
+import { transcriptPathFor } from '@vsagent/transcript';
+import type { Session, ProviderProfile } from '@vsagent/protocol';
 
 import { DaemonServer } from '../src/server.js';
 import type {
@@ -626,5 +627,71 @@ describe('profiles.set', () => {
     expect(last?.kind).toBe('manual');
 
     client.close();
+  });
+});
+
+
+describe('selected provider identity through session lifecycle', () => {
+  it.each([false, true])('reports selected profile through create, updates, list, subscribe, cold restart and resume (fallbacks=%s)', async (fallbacks) => {
+    const client = await connect();
+    const profileParams = { profile: PRIMARY, profileSecret: PRIMARY_SECRET, ...(fallbacks ? { profileFallbacks: [{ profile: SECONDARY, profileSecret: SECONDARY_SECRET }] } : {}) };
+    const { session } = await client.call<{ session: Session }>('sessions.create', { cwd: fixtureRoot, ...profileParams });
+    expect(runners[0]?.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(PRIMARY_SECRET);
+    expect(session.activeProfileId).toBe(PRIMARY.id);
+    runners[0]!.status = 'running';
+    runners[0]!.events.onStatus('running');
+    const updated = await client.waitForSessionUpdate(s => s['sessionId'] === session.sessionId && s['status'] === 'running');
+    expect(updated['activeProfileId']).toBe(PRIMARY.id);
+    const listed = await client.call<Session[]>('sessions.list');
+    expect(listed.find(s => s.sessionId === session.sessionId)?.activeProfileId).toBe(PRIMARY.id);
+    const subscribed = await client.call<{ session: Session }>('sessions.subscribe', { sessionId: session.sessionId });
+    expect(subscribed.session.activeProfileId).toBe(PRIMARY.id);
+    expect(JSON.stringify({ session, updated, listed, subscribed })).not.toContain(PRIMARY_SECRET);
+    await client.call('sessions.unsubscribe', { sessionId: session.sessionId });
+    client.close();
+    const transcript = transcriptPathFor(join(fixtureRoot, '.claude'), fixtureRoot, session.sessionId);
+    mkdirSync(dirname(transcript), { recursive: true });
+    writeFileSync(transcript, JSON.stringify({ type: 'user', uuid: 'u1', parentUuid: null, sessionId: session.sessionId, cwd: fixtureRoot, timestamp: '2026-08-01T00:00:00.000Z', message: { role: 'user', content: 'hello' } }) + '\n');
+    await server.close();
+    const persisted = readFileSync(join(fixtureRoot, '.vsagent', 'profile-fallback-history.json'), 'utf8');
+    expect(JSON.parse(persisted)[session.sessionId]).toEqual({ activeProfileId: PRIMARY.id, profileHistory: [] });
+    expect(persisted).not.toContain(PRIMARY_SECRET); expect(persisted).not.toContain(SECONDARY_SECRET);
+    server = new DaemonServer({ claudeDir: join(fixtureRoot, '.claude'), claudeStateFile: join(fixtureRoot, '.claude.json'), vsagentDir: join(fixtureRoot, '.vsagent') });
+    server.runnerFactory = events => { const runner = new CapturingRunner(events); pushRunner(runner); return runner; };
+    const info = await server.listen(); port = info.port; token = info.token;
+    const cold = await connect();
+    expect((await cold.call<Session[]>('sessions.list')).find(s => s.sessionId === session.sessionId)?.activeProfileId).toBe(PRIMARY.id);
+    expect((await cold.call<{ session: Session }>('sessions.subscribe', { sessionId: session.sessionId })).session.activeProfileId).toBe(PRIMARY.id);
+    await cold.call('sessions.resume', { sessionId: session.sessionId, ...profileParams });
+    expect(runners.at(-1)?.startedWith?.profile?.env['ANTHROPIC_AUTH_TOKEN']).toBe(PRIMARY_SECRET);
+    expect((await cold.call<Session[]>('sessions.list')).find(s => s.sessionId === session.sessionId)?.activeProfileId).toBe(PRIMARY.id);
+    await runners.at(-1)!.stop();
+    await cold.call('sessions.resume', { sessionId: session.sessionId });
+    expect(runners.at(-1)?.startedWith).not.toHaveProperty('profile');
+    expect((await cold.call<Session[]>('sessions.list')).find(s => s.sessionId === session.sessionId)?.activeProfileId).toBeUndefined();
+    cold.close();
+  });
+
+  it.each([false, true])('moves selected profile identity to the Codex assigned thread ID (fallbacks=%s)', async (fallbacks) => {
+    let temporaryId: string | undefined;
+    server.codexRunnerFactory = events => {
+      const runner = new CapturingRunner(events);
+      const start = runner.start.bind(runner);
+      runner.start = async options => { temporaryId = options.sessionId; await start(options); return 'codex-assigned-id'; };
+      pushRunner(runner); return runner;
+    };
+    const primary = { ...PRIMARY, harnesses: ['codex'] };
+    const secondary = { ...SECONDARY, harnesses: ['codex'] };
+    const client = await connect();
+    const { session } = await client.call<{ session: Session }>('sessions.create', { cwd: fixtureRoot, provider: 'codex', profile: primary, profileSecret: PRIMARY_SECRET, ...(fallbacks ? { profileFallbacks: [{ profile: secondary, profileSecret: SECONDARY_SECRET }] } : {}) });
+    expect(session.sessionId).toBe('codex-assigned-id');
+    expect(session.activeProfileId).toBe(PRIMARY.id);
+    expect(runners[0]?.startedWith?.profile?.env['PRIMARY_API_KEY']).toBe(PRIMARY_SECRET);
+    expect((await client.call<Session[]>('sessions.list')).find(s => s.sessionId === session.sessionId)?.activeProfileId).toBe(PRIMARY.id);
+    client.close(); await server.close();
+    const persisted = readFileSync(join(fixtureRoot, '.vsagent', 'profile-fallback-history.json'), 'utf8');
+    const entries = JSON.parse(persisted);
+    expect(entries[session.sessionId]).toEqual({ activeProfileId: PRIMARY.id, profileHistory: [] });
+    expect(entries[temporaryId!]).toBeUndefined(); expect(persisted).not.toContain(PRIMARY_SECRET);
   });
 });
