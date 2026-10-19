@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-09-21 21:47'
-updated_date: '2026-10-04 05:53'
+updated_date: '2026-10-19 18:01'
 labels:
   - settings
   - providers
@@ -59,6 +59,10 @@ Follow-up to TASK-67: populate the primary and subagent model pickers in the cus
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor: codex. User requests daemon-backed model dropdowns throughout the expanded custom window, including Claude/Codex CLI-auth defaults (TASK-113). Canonical custom-settings-window.md now records proposed dual catalog paths: provider-selected unprofiled daemon lists for CLI defaults, endpoint discovery for profile selectors. Current models.list has only sessionId and cannot explicitly request Codex without a session; discovery service has no server/RPC wiring. These prerequisites need bounded implementation tasks when the expansion is approved. No implementation started; existing TASK-89 UI acceptance criteria remain in force.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent settings_catalog committed 5d0ed49: additive provider-selected models.list and validated models.discover, source/error states, bounded timeout, full configuration/credential cache partition and stale retry. Agent daemon build and 64 tests pass. Parent reviewed code and independently passed 25 tests in model-discovery/model-list-provider/settings-catalog. Settings consumers remain; daemon prerequisite is TASK-120. Merge retained parent task plan and approval plus this agent checkpoint.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063; codex openrouter_resume] Starting isolated ModelPicker component increment: searchable native select, preserved saved values, explicit manual-ID apply, safe catalog status and metadata-bearing selection callbacks. Only component and focused tests; integration follows separately.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063; codex openrouter_resume] ModelPicker reusable component complete: searchable native select, saved/manual values pinned, explicit manual Apply/Enter, canonical entry returned only for chosen known ID, safe loading/source/error states, and refresh without selection mutation. 20 focused tests passed, webview TypeScript check and Vite build passed. Initial test-only matcher unsupported by installed Vitest was replaced and checks rerun. Integration/RPC and browser accessibility/layout checks remain separate. Reviewed architecture and custom-settings-window design: existing approved contracts apply; parent must reconcile shipped integration status on main, no worktree memory changes.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
