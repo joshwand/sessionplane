@@ -1,9 +1,9 @@
 # Model catalog discovery
 
 The discovery core lives in `packages/daemon/src/model-discovery.ts` (TASK-90).
-The daemon constructs it, registers the OpenAI-compatible adapter (TASK-90.4), and
-exposes it through `models.discover` (TASK-120). The remaining adapters are TASK-90.1,
-90.2, 90.3 and 90.5. Settings host/UI consumers are being integrated under TASK-89.
+The daemon constructs it, registers the OpenAI-compatible and OpenRouter adapters, and
+exposes them through `models.discover` (TASK-120). The remaining adapters are TASK-90.2,
+90.3 and 90.5. Settings host/UI consumers are being integrated under TASK-89.
 
 ## Problem
 
@@ -102,7 +102,7 @@ over once a shipped preset or a provider-declared canonical names it.
   url?: string }`, set in the `vsagent.providerProfiles` settings JSON for a custom
   profile or a preset override. It is validated by `validateProfile` and by the
   extension parser. The adapter never infers compatibility from the URL, the harness
-  list or the preset ID. The settings editor has no control for it yet.
+  list or the preset ID. The settings editor exposes this in Advanced fields.
 - Endpoint: `url` when set. Otherwise the Codex harness endpoint
   (`baseUrlFor(profile, 'codex')`), because that is the profile's OpenAI-shaped route.
   The adapter appends `/models` when that path already ends in a version segment such
@@ -117,12 +117,22 @@ over once a shipped preset or a provider-declared canonical names it.
   Entries without a string id are skipped and duplicate ids are dropped. No canonical is
   declared, so every newly discovered model gets a profile-scoped canonical.
 
+## OpenRouter adapter
+
+`discovery/openrouter.ts` reads the public OpenRouter model endpoint without a
+credential. It handles the OpenRouter preset only when its effective harness URLs
+match the official Claude `/api` and Codex `/api/v1` endpoints and no explicit
+`modelDiscovery` adapter is configured. Redirects are rejected. Entries use the
+provider's display name and `canonical_slug`; aliases, batch variants and models
+without text output are excluded. The shared merge policy preserves shipped/manual
+canonical mappings.
+
 ## Remaining work
 
-- Provider adapters: TASK-90.1 (OpenRouter), TASK-90.2 (Z.ai spike), TASK-90.3
+- Provider adapters: TASK-90.2 (Z.ai spike), TASK-90.3
   (Anthropic), TASK-90.5 (Ollama-native).
-- `vsagent.providerProfiles` can be set from workspace settings, and it is not
-  restricted under workspace trust. When discovery is wired in, decide whether
-  `modelDiscovery` (and profile endpoints generally) should need a trusted workspace.
+- Settings discovery refuses workspace-profile requests in untrusted workspaces
+  before reading credentials or calling the daemon. User-scope discovery excludes
+  workspace overrides.
 - Settings consumes the detailed RPC without changing saved choices on refresh.
   Automatic fallback catalog wiring remains separate from settings discovery.
