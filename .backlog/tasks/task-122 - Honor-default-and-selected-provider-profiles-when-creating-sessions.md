@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-19 18:00'
-updated_date: '2026-10-19 18:00'
+updated_date: '2026-10-19 18:05'
 labels:
   - providers
 dependencies: []
@@ -38,7 +38,15 @@ In v0.4.4 the configured Claude/Codex default is not first in the New Session pi
 
 <!-- SECTION:PLAN:BEGIN -->
 1. Correct configured-default ordering in each New Session agent group. 2. Trace selected profile through create, runner context, session projection and resume; fix the loss or incorrect display with regressions. 3. Independently verify both increments, merge and reconcile provider design.
+
+User clarification: ordinary New Session chooses the agent and automatically uses its configured default profile. Add a separate New Session with Provider command for explicit profile selection; default-first ordering applies to that picker.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex parent: user clarified ordinary New Session must automatically use the default; current manifest has no separate provider command. Assigned isolated command split and regressions to advanced_resume, retaining explicit picker ordering.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
