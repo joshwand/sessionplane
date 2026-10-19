@@ -1,15 +1,23 @@
 # Choosing a provider profile per session
 
-Creation-time selection and the active-profile chip are implemented. Manual live
-switching remains approved but unimplemented scope under TASK-31.7. Quota fallback
+Creation-time selection, the active-profile chip and manual live switching are
+implemented. Live-switch acceptance and fallback integration remain under TASK-31.7. Quota fallback
 has daemon support but incomplete client integration.
 
 ## Implemented creation and display
 
-`packages/extension/src/agent-profile-picker.ts` builds one picker grouped by Claude
-and Codex. The CLI-auth row comes first. Eligible configured profiles follow, with the
-configured primary labelled default. Profile rows show their model; the CLI-auth
-row still lacks the model display required by TASK-31.5 AC3.
+**New Session** chooses Claude or Codex and uses that agent's configured primary
+profile and model. **New Session in Another Workspace** and **New Session Here**
+use the same default behavior. Empty primary means CLI authentication. A missing,
+disabled or incompatible default refuses creation with repair guidance. Configuration
+is rechecked before launch; a changed default identity requires starting again.
+
+**New Session with Provider…** (`vsagent.newSessionWithProvider`) uses
+`agent-profile-picker.ts` to offer explicit choices grouped by Claude and Codex.
+Each enabled configured primary comes first, followed by CLI authentication and
+other eligible profiles. Without an available primary, CLI authentication comes
+first in this explicit picker. Profile rows show their model; the CLI-auth row
+still lacks the model display required by TASK-31.5 AC3.
 
 A missing profile credential (never the case for a `noAuth` profile) prompts for a key and stores it through SecretStorage;
 cancelling returns to the picker. Scoped session/profile environment credentials
@@ -209,8 +217,7 @@ switch is in flight is refused with a message rather than queued.
 Source owners: extension `agent-profile-picker.ts`, `profile-preferences.ts`,
 `environment-settings.ts`, `session-profiles.ts`, `extension.ts`; daemon
 `provider-profile.ts`, `provider-fallback.ts`, `profile-fallback-store.ts`, `server.ts`;
-webview `SessionHeader.tsx`, `ComposerToolbar.tsx`; extension `composer-profiles.ts`, `chat-panel.ts`. TASK-67's custom settings window remains a separate
-proposed design, not the current provider configuration UI.
+webview `SessionHeader.tsx`, `ComposerToolbar.tsx`; extension `composer-profiles.ts`, `chat-panel.ts`. The [custom settings window](custom-settings-window.md) edits the same provider configuration.
 
 ## Open questions
 

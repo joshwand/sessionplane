@@ -47,9 +47,10 @@ logic, daemon, VS Code host, and webview rendering. See [repo structure](repoStr
 **Claude observer:** watches `~/.claude/sessions/<pid>.json`, `daemon/roster.json`, `jobs/*/state.json`, `daemon-auth-status.json`. One prioritized `deriveStatus()`: authRequired → our runner → live pid entry (procStart-validated) → job state → cold tail. One-live-driver rule: `sessions.resume` refuses while an external process is busy on the session.
 
 **Provider profiles and launch environment:** the extension resolves scoped settings and
-SecretStorage, presents the agent/profile picker, and records session-to-profile IDs
-for resume. CLI authentication is the first picker choice; choosing a configured
-profile is explicit. The daemon composes ambient → session → profile → derived
+SecretStorage and records session-to-profile IDs for resume. Ordinary New Session
+chooses the agent and uses its configured default profile; New Session with Provider
+opens the explicit picker, with each agent's enabled default first. Invalid or disabled
+defaults require repair rather than silently using CLI authentication. The daemon composes ambient → session → profile → derived
 provider variables. The daemon projects and persists the active profile ID for both
 single-profile sessions and fallback chains; credentials remain in memory and the
 identity follows Codex thread-ID remapping. Explicit CLI-auth launches clear it. Codex
