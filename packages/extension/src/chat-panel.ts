@@ -36,6 +36,10 @@ const OUTDATED_DAEMON_FILE_SEARCH_MESSAGE =
   'This daemon does not support file mentions yet. Restart the daemon to pick up the update.';
 
 /** Shown when the attach-selection command runs with no chat panel to attach to. */
+/** Custom editor view type of the chat panels. */
+const CHAT_VIEW_TYPE = 'vsagent.chat';
+const CHAT_DOCUMENT_SUFFIX = '.vsagent-session';
+
 const NO_CHAT_PANEL_MESSAGE = 'Open an agent chat first, then attach the selection to it.';
 
 /** Tab label for a session that has no title of its own yet. */
@@ -235,6 +239,10 @@ export class ChatPanels {
    * which only works if every panel hears about the change.
    */
   private readonly editorStateSubscription = this.editors.onDidChange(() => this.broadcastEditorState());
+  /** True while disposeAll runs, so closes it causes are logged as shutdown rather than user closes. */
+  private disposingAll = false;
+  /** Logs the tab state (preview/pinned) of each closed chat tab. */
+  private readonly tabCloseSubscription: vscode.Disposable;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -242,10 +250,17 @@ export class ChatPanels {
     private readonly log: (message: string) => void,
     private readonly sessionProfiles?: SessionProfileAccess,
   ) {
-    this.editorProvider = vscode.window.registerCustomEditorProvider('vsagent.chat', {
+    this.tabCloseSubscription = vscode.window.tabGroups.onDidChangeTabs((event) => {
+      for (const tab of event.closed) {
+        if (!(tab.input instanceof vscode.TabInputCustom) || tab.input.viewType !== CHAT_VIEW_TYPE) continue;
+        const sessionId = decodeURIComponent(tab.input.uri.path.slice(1, -CHAT_DOCUMENT_SUFFIX.length));
+        this.log(`chat tab closed session=${sessionId} at=${new Date().toISOString()} reason=${this.closeReason()} isPreview=${tab.isPreview} isPinned=${tab.isPinned}`);
+      }
+    });
+    this.editorProvider = vscode.window.registerCustomEditorProvider(CHAT_VIEW_TYPE, {
       openCustomDocument: (uri) => ({ uri, dispose() {} }),
       resolveCustomEditor: (document, panel) => {
-        const sessionId = decodeURIComponent(document.uri.path.slice(1, -'.vsagent-session'.length));
+        const sessionId = decodeURIComponent(document.uri.path.slice(1, -CHAT_DOCUMENT_SUFFIX.length));
         this.initializePanel(sessionId, panel);
       },
     }, {
@@ -610,8 +625,9 @@ export class ChatPanels {
       const uri = vscode.Uri.from({ scheme: 'vsagent-session', path: `/${encodeURIComponent(sessionId)}.vsagent-session` });
       const existing = this.panels.get(sessionId);
       if (jump !== undefined && existing === undefined) this.pendingJumps.set(sessionId, jump);
+      this.log(`chat open session=${sessionId} preview=${preview} existing=${existing !== undefined}`);
       try {
-        await vscode.commands.executeCommand('vscode.openWith', uri, 'vsagent.chat', {
+        await vscode.commands.executeCommand('vscode.openWith', uri, CHAT_VIEW_TYPE, {
           preview,
           preserveFocus,
           viewColumn: existing?.viewColumn ?? vscode.ViewColumn.Active,
@@ -641,6 +657,7 @@ export class ChatPanels {
       }
     });
     panel.onDidDispose(() => {
+      this.log(`chat close session=${sessionId} at=${new Date().toISOString()} reason=${this.closeReason()}`);
       this.panels.delete(sessionId);
       this.sessionRoots.delete(sessionId);
       this.emptyModelLists.delete(sessionId);
@@ -1604,10 +1621,16 @@ export class ChatPanels {
     return webviewHtml(webview, this.context, 'main');
   }
 
+  private closeReason(): 'shutdown' | 'closed' {
+    return this.disposingAll ? 'shutdown' : 'closed';
+  }
+
   disposeAll(): void {
+    this.disposingAll = true;
     this.editorProvider.dispose();
     for (const panel of this.panels.values()) panel.dispose();
     this.panels.clear();
+    this.tabCloseSubscription.dispose();
     this.editorStateSubscription.dispose();
     this.editors.dispose();
   }

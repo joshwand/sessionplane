@@ -28,6 +28,12 @@ export const window = {
     customPanels.clear();
     return { dispose: () => { customEditorProvider = undefined; customEditorOptions = undefined; customPanels.clear(); } };
   },
+  /** Tab events. A test fires `tabEvents` with closed tabs to drive the tab listener. */
+  tabGroups: {
+    onDidChangeTabs: (listener: (event: { closed: readonly unknown[] }) => void) => {
+      return tabEvents.event(listener);
+    },
+  },
   createWebviewPanel: () => {
     throw new Error('createWebviewPanel is not available outside the extension host');
   },
@@ -164,6 +170,14 @@ export class EventEmitter<T> {
   dispose(): void {
     this.listeners.clear();
   }
+}
+
+/** Source for `window.tabGroups.onDidChangeTabs`. */
+export const tabEvents = new EventEmitter<{ closed: readonly unknown[] }>();
+
+/** vscode.TabInputCustom: the input of a custom-editor tab. */
+export class TabInputCustom {
+  constructor(readonly uri: Uri, readonly viewType: string) {}
 }
 
 export const ViewColumn = { Active: -1 } as const;
