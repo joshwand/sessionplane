@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-19 18:00'
-updated_date: '2026-10-19 18:00'
+updated_date: '2026-10-19 18:02'
 labels:
   - providers
 dependencies: []
@@ -39,6 +39,14 @@ In v0.4.4 the configured Claude/Codex default is not first in the New Session pi
 <!-- SECTION:PLAN:BEGIN -->
 1. Correct configured-default ordering in each New Session agent group. 2. Trace selected profile through create, runner context, session projection and resume; fix the loss or incorrect display with regressions. 3. Independently verify both increments, merge and reconcile provider design.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent advanced_resume; starting AC1 in isolated provider-default-order worktree. Reordering each New Session agent group around its enabled configured primary, preserving explicit CLI choice and existing credential/visibility guards.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent advanced_resume; AC1 verified checkpoint: New Session groups now list each enabled configured primary first, then explicit CLI authentication and remaining eligible profiles. Empty/missing/disabled primaries leave CLI first; disabled profiles remain absent. Existing default/model/missing-key metadata, credential prompts and stale guards retained. Extension build passed; all 22 agent-profile-picker tests passed, replacing the prior CLI-first expectation and adding both-agent empty/missing/disabled cases (15 prior tests, 22 now). Reviewed systemArchitecture.md and session-profile-selection.md: both currently describe CLI-first ordering and parent must update those passages on main. No runtime launch/display changes in this increment.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

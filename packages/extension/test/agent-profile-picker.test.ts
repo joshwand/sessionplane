@@ -117,21 +117,37 @@ describe("pickAgentAndProfile", () => {
     expect(result).toEqual({ provider: "codex" });
   });
 
-  it("makes Claude's CLI auth the Enter default even when Claude has a configured primary profile", async () => {
-    const cfg = config({ "claude.primaryProfile": "anthropic" });
-    const secrets = secretStore();
-    const d = deps({
-      config: cfg,
-      secrets,
-      choose: () => undefined,
-    });
+  it.each(["claude", "codex"] as const)("puts %s's configured primary first, then CLI auth and other profiles", async (provider) => {
+    const cfg = config({ [`${provider}.primaryProfile`]: "zai" });
+    const d = deps({ config: cfg, secrets: secretStore(), choose: () => undefined });
 
     await pickAgentAndProfile(d);
 
-    // showQuickPick's `picked` flag is ignored for single-select picks, so
-    // VS Code accepts the first selectable row when the user presses Enter.
-    const firstSelectable = d.offered[0]!.find((item) => item.provider !== undefined);
-    expect(firstSelectable).toMatchObject({ label: "CLI's own auth", provider: "claude" });
+    const rows = d.offered[0]!.filter((item) => item.provider === provider);
+    expect(rows[0]).toMatchObject({ provider, profile: { id: "zai" } });
+    expect(rows[0]!.description).toContain("default");
+    expect(rows[1]).toMatchObject({ label: "CLI's own auth", provider });
+    expect(rows[1]!.profile).toBeUndefined();
+    expect(rows.slice(2).every((item) => item.profile !== undefined && item.profile.id !== "zai")).toBe(true);
+    expect(rows.filter((item) => item.profile?.id === "zai")).toHaveLength(1);
+    expect(d.offered[0]!.filter((item) => item.kind !== undefined).map((item) => item.label)).toEqual(["Claude Code", "Codex CLI"]);
+  });
+
+  it.each([
+    ["claude", ""], ["codex", ""],
+    ["claude", "missing-profile"], ["codex", "missing-profile"],
+    ["claude", "zai"], ["codex", "zai"],
+  ] as const)("keeps CLI first for %s when primary '%s' is empty, missing or disabled", async (provider, primary) => {
+    const d = deps({
+      config: config({ [`${provider}.primaryProfile`]: primary, disabledProviderProfiles: ["zai"] }),
+      secrets: secretStore(),
+      choose: (items) => items.find((item) => item.provider === provider),
+    });
+
+    expect(await pickAgentAndProfile(d)).toEqual({ provider });
+    const rows = d.offered[0]!.filter((item) => item.provider === provider);
+    expect(rows[0]).toMatchObject({ label: "CLI's own auth", provider });
+    expect(rows.some((item) => item.profile?.id === "zai")).toBe(false);
   });
 
   it("selecting a profile with no stored key and no ambient variable prompts, stores the key, and returns the profile", async () => {

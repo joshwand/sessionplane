@@ -106,13 +106,10 @@ export interface PickAgentAndProfileDeps {
 }
 
 /**
- * Build the rows for one agent: the CLI's own authentication first so it is
- * the single-select picker's Enter default, then the settings-configured
- * primary marked `default` and the other eligible profiles in
- * `resolveProfilePreferences` order. A configured profile remains a deliberate
- * per-session choice rather than silently replacing the CLI login. Collected
- * separately from the pick loop so warnings from every agent can be deduplicated
- * before any are shown.
+ * Build each agent group with its enabled configured primary first, followed
+ * by explicit CLI authentication and the other eligible profiles. If the
+ * configured primary is unavailable, CLI authentication leads the group.
+ * Collect warnings separately so they can be deduplicated across agents.
  */
 async function buildAgentSection(
   provider: AgentProvider,
@@ -123,18 +120,14 @@ async function buildAgentSection(
   for (const warning of prefs.warnings) warnings.add(warning);
 
   const eligible = prefs.profiles.filter((profile) => profile.harnesses.includes(provider) && !prefs.disabledProfileIds.includes(profile.id));
+  const primary = eligible.find((profile) => profile.id === prefs.primaryProfile?.id);
   const ordered = [
-    ...(prefs.primaryProfile !== undefined && !prefs.disabledProfileIds.includes(prefs.primaryProfile.id) ? [prefs.primaryProfile] : []),
-    ...eligible.filter((profile) => profile.id !== prefs.primaryProfile?.id),
+    ...(primary !== undefined ? [primary] : []),
+    ...eligible.filter((profile) => profile.id !== primary?.id),
   ];
 
   const items: AgentProfilePickItem[] = [
     { label: AGENT_LABELS[provider], kind: vscode.QuickPickItemKind.Separator },
-    {
-      label: "CLI's own auth",
-      description: `whatever \`${provider}\` is logged in as`,
-      provider,
-    },
   ];
   for (const profile of ordered) {
     const isDefault = profile.id === prefs.primaryProfile?.id;
@@ -152,6 +145,11 @@ async function buildAgentSection(
       ...(model !== undefined ? { model } : {}),
     });
   }
+  items.splice(primary === undefined ? 1 : 2, 0, {
+    label: "CLI's own auth",
+    description: `whatever \`${provider}\` is logged in as`,
+    provider,
+  });
   return items;
 }
 
