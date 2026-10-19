@@ -1,0 +1,62 @@
+import { baseUrlFor, type ProviderProfile } from '@vsagent/protocol';
+
+import { DiscoveryError, type CatalogDiscoveryAdapter, type DiscoveredCatalogEntry } from '../model-discovery.js';
+
+const MODELS_URL = 'https://openrouter.ai/api/v1/models';
+
+function hasOfficialEndpoints(profile: ProviderProfile): boolean {
+  if (profile.modelDiscovery !== undefined || profile.harnesses.length === 0) return false;
+  return profile.harnesses.every((harness) => {
+    try {
+      const url = new URL(baseUrlFor(profile, harness));
+      return url.origin === 'https://openrouter.ai'
+        && url.pathname.replace(/\/+$/, '') === (harness === 'claude' ? '/api' : '/api/v1')
+        && !url.username && !url.password && !url.search && !url.hash;
+    } catch { return false; }
+  });
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseModels(body: unknown): DiscoveredCatalogEntry[] {
+  if (!record(body) || !Array.isArray(body.data)) throw new DiscoveryError('unavailable');
+  const entries: DiscoveredCatalogEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of body.data) {
+    if (!record(item) || typeof item.id !== 'string' || !item.id.trim()) continue;
+    const id = item.id;
+    if (id.startsWith('~') || id.endsWith(':batch') || seen.has(id)) continue;
+    const outputs = record(item.architecture) ? item.architecture.output_modalities : undefined;
+    // Older responses omit modality metadata; exclude only a known non-text list.
+    if (Array.isArray(outputs) && outputs.every((output) => typeof output === 'string') && !outputs.includes('text')) continue;
+    seen.add(id);
+    entries.push({
+      id,
+      ...(typeof item.canonical_slug === 'string' && item.canonical_slug.trim() ? { canonical: item.canonical_slug } : {}),
+      ...(typeof item.name === 'string' && item.name.trim() ? { displayName: item.name } : {}),
+    });
+  }
+  return entries;
+}
+
+/** Public catalog: never transmits profile credentials, and rejects redirects. */
+export const openRouterDiscoveryAdapter: CatalogDiscoveryAdapter = {
+  name: 'openrouter',
+  requiresCredential: false,
+  handles: hasOfficialEndpoints,
+  async fetch({ fetchImpl, signal }) {
+    try {
+      const response = await fetchImpl(MODELS_URL, { signal, redirect: 'error' });
+      if (!response.ok) {
+        throw new DiscoveryError(response.status === 401 || response.status === 403 ? 'auth'
+          : response.status === 404 || response.status === 405 ? 'unsupported' : 'unavailable');
+      }
+      return parseModels(await response.json());
+    } catch (error) {
+      if (error instanceof DiscoveryError) throw error;
+      throw new DiscoveryError('unavailable');
+    }
+  },
+};
