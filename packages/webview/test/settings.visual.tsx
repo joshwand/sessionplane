@@ -23,7 +23,7 @@ const snapshot: SettingsSnapshot = {
     { name: 'REGION', kind: 'plain', value: 'us-east-1', source: 'local' },
     { name: 'GITHUB_TOKEN', kind: 'secret', secretStatus: 'missing', source: 'inherited', sourceScope: { kind: 'user' } },
   ], profiles: [
-    { id: 'openrouter', preset: true, source: 'local', credential: { source: 'secret', description: 'Key saved' }, environment: [{ name: 'OPENROUTER_KEY', kind: 'secret', secretStatus: 'saved', source: 'local' }], fields: { displayName: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', harnesses: ['claude', 'codex'], credentialEnvVar: 'OPENROUTER_API_KEY', primaryModel: 'anthropic/claude-sonnet-4', subagentModel: 'anthropic/claude-sonnet-4', catalog: [{ id: 'anthropic/claude-sonnet-4', canonical: 'claude-sonnet-4', displayName: 'Claude Sonnet 4' }] } },
+    { id: 'openrouter', preset: true, source: 'local', credential: { source: 'secret', description: 'Key saved' }, environment: [{ name: 'OPENROUTER_KEY', kind: 'secret', secretStatus: 'saved', source: 'local' }], fields: { displayName: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', harnessBaseUrl: { codex: 'https://openrouter.ai/api/v1' }, harnesses: ['claude', 'codex'], credentialEnvVar: 'OPENROUTER_API_KEY', primaryModel: 'anthropic/claude-sonnet-4', subagentModel: 'anthropic/claude-sonnet-4', catalog: [{ id: 'anthropic/claude-sonnet-4', canonical: 'claude-sonnet-4', displayName: 'Claude Sonnet 4' }] } },
     { id: 'inherited-provider', preset: false, source: 'inherited', sourceScope: { kind: 'user' }, credential: { source: 'missing', description: 'Key not configured' }, environment: [], fields: { displayName: 'Inherited provider', baseUrl: 'https://example.test', harnesses: ['codex'], credentialEnvVar: 'EXAMPLE_KEY', primaryModel: 'model-1', subagentModel: 'model-1', catalog: [{ id: 'model-1', canonical: 'model-1' }] } },
   ],
 };
@@ -39,7 +39,21 @@ function reply(requestId: string, result = false): void {
 // The fixture uses the production controls with in-memory save/reset responses.
 (window as typeof window & { acquireVsCodeApi: () => { postMessage(message: SettingsViewMessage): void } }).acquireVsCodeApi = () => ({
   postMessage(message) {
-    if (message.type === 'ready' || message.type === 'loadSettings') {
+    if (message.type === 'loadModels') {
+      const prefix = message.profileId ?? message.provider!;
+      const error = new URLSearchParams(window.location.search).get('catalogError');
+      const source = error ? (error === 'timeout' ? 'stale' : 'fallback') : (message.refresh ? 'live' : 'cached');
+      const catalog = Array.from({ length: 180 }, (_, index) => ({ id: `${prefix}/model-${index + 1}`, canonical: `${prefix}:canonical-${index + 1}`, displayName: `${prefix} Model ${index + 1}` }));
+      window.setTimeout(() => window.dispatchEvent(new MessageEvent('message', { data: {
+        type: 'settingsModels', requestId: message.requestId, catalog, source,
+        ...(['auth', 'timeout', 'unsupported', 'unavailable'].includes(error ?? '') ? { error } : {}),
+      } })), 250);
+    } else if (message.type === 'saveProfile') {
+      const existing = snapshot.profiles.find(profile => profile.id === message.profileId);
+      if (existing) { existing.fields = { ...existing.fields, ...message.fields }; existing.localFields = { ...existing.localFields, ...message.fields }; existing.source = 'local'; }
+      else snapshot.profiles.push({ id: message.profileId, preset: false, source: 'local', credential: { source: 'missing', description: 'Key not configured' }, environment: [], fields: message.fields });
+      reply(message.requestId, true);
+    } else if (message.type === 'ready'  || message.type === 'loadSettings') {
       snapshot.scope = message.scope;
       for (const agent of ['claude', 'codex'] as const) {
         snapshot.defaults![agent].primaryProfile.supported = message.scope.kind !== 'folder';

@@ -41,7 +41,8 @@ describe('Session defaults', () => {
   it('saves only the edited setting and prevents simultaneous unrelated drafts', async () => {
     const next = fixture();
     await mount(next);
-    fireEvent.change(screen.getByLabelText('Claude default model'), { target: { value: 'manual-model' } });
+    fireEvent.change(screen.getByLabelText('Manual claude default model ID'), { target: { value: 'manual-model' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use claude default model ID' }));
     expect((screen.getByLabelText('Codex default model') as HTMLInputElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
     const save = posted.find(message => message.type === 'saveDefault');
@@ -55,7 +56,8 @@ describe('Session defaults', () => {
 
   it('preserves a dirty draft on navigation, scope changes, and external refresh until explicit discard', async () => {
     await mount();
-    fireEvent.change(screen.getByLabelText('Claude default model'), { target: { value: 'my-draft' } });
+    fireEvent.change(screen.getByLabelText('Manual claude default model ID'), { target: { value: 'my-draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use claude default model ID' }));
     fireEvent.click(screen.getByRole('button', { name: 'Environment', exact: true }));
     expect(screen.getByRole('heading', { level: 2, name: 'Session defaults' })).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Scope'), { target: { value: 'user' } });
@@ -70,7 +72,8 @@ describe('Session defaults', () => {
 
   it('retains failed saves for retry and resets a local value to inheritance', async () => {
     await mount();
-    fireEvent.change(screen.getByLabelText('Codex default model'), { target: { value: 'retry-model' } });
+    fireEvent.change(screen.getByLabelText('Manual codex default model ID'), { target: { value: 'retry-model' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use codex default model ID' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
     const save = posted.find(message => message.type === 'saveDefault')!;
     reply({ type: 'settingsResult', requestId: save.requestId, ok: false, code: 'storage', error: 'Storage failed' });

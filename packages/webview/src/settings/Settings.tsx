@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AgentProvider,
   ModelCatalogEntry,
 } from '@vsagent/protocol';
-import { DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR, DEFAULT_CODEX_CREDENTIAL_ENV_VAR } from '@vsagent/protocol';
+import { DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR, DEFAULT_CODEX_CREDENTIAL_ENV_VAR, presetById } from '@vsagent/protocol';
 import type {
   SettingsHostMessage,
   SettingsProfile,
@@ -16,6 +16,8 @@ import { onSettingsHostMessage, settingsVscodeApi } from './bridge.js';
 import { EnvironmentEditor } from './EnvironmentEditor.js';
 import { AdvancedProfileFields } from './AdvancedProfileFields.js';
 import { SessionDefaults } from './SessionDefaults.js';
+import { ModelPicker } from './ModelPicker.js';
+import { useSettingsModels } from './useSettingsModels.js';
 
 type Tab = 'defaults' | 'providers' | 'environment';
 type Draft = Required<Pick<SettingsProfileFields, 'displayName' | 'baseUrl' | 'harnesses' | 'credentialEnvVar' | 'noAuth' | 'primaryModel' | 'subagentModel' | 'catalog'>> & Pick<SettingsProfileFields, 'harnessBaseUrl' | 'anthropicCredentialVar' | 'modelDiscovery'>;
@@ -99,7 +101,7 @@ export function Settings(): JSX.Element {
   const [defaultsDirty, setDefaultsDirty] = useState(false);
   const [externalConflict, setExternalConflict] = useState(false);
   const [overriding, setOverriding] = useState(false);
-  const [manualModelId, setManualModelId] = useState('');
+  const [catalogGeneration, setCatalogGeneration] = useState(0);
   const [showAddChoices, setShowAddChoices] = useState(false);
   const [editorKey, setEditorKey] = useState(0);
   const dirtyRef = useRef(false);
@@ -109,6 +111,8 @@ export function Settings(): JSX.Element {
 
   const selected = snapshot?.profiles.find((profile) => profile.id === selectedId);
   const dirty = resetFields.length > 0 || !sameDraft(draft, profileDraft(selected)) || key !== '' || newProfile || environmentDirty || defaultsDirty;
+  const presetCatalog = selected?.preset ? presetById(selected.id)?.catalog ?? [] : [];
+  const effectiveCatalog = [...new Map([...presetCatalog, ...draft.catalog].map(entry => [entry.id, entry])).values()];
   const profileDirty = resetFields.length > 0 || !sameDraft(draft, profileDraft(selected)) || newProfile;
   dirtyRef.current = dirty;
   selectedIdRef.current = selectedId;
@@ -128,7 +132,10 @@ export function Settings(): JSX.Element {
     const initial: SettingsScope = { kind: 'user' };
     send({ type: 'ready', requestId: requestId(), scope: initial });
     return onSettingsHostMessage((message: SettingsHostMessage) => {
-      if ('catalog' in message) return;
+      if (message.type === 'settingsModels') return;
+      // Host snapshots and settled mutations invalidate in-flight catalog reads,
+      // even when a dirty form retains its editing baseline or a save fails.
+      setCatalogGeneration(current => current + 1);
       if (message.type === 'settingsSnapshot') {
         if (message.requestId === 'external-change' && dirtyRef.current) { setBusy(false); setDirtyBlocked(true); setExternalConflict(true); setError('Settings changed outside this form. Reload or discard before saving.'); }
         else acceptSnapshot(message.snapshot, message.baseline);
@@ -179,14 +186,10 @@ export function Settings(): JSX.Element {
     setShowAddChoices(false); load(scope);
   };
   const setField = <K extends keyof Draft>(key: K, value: Draft[K]): void => { setResetFields((fields) => fields.filter((field) => field !== key)); setDraft((previous) => ({ ...previous, [key]: value })); };
-  const addModel = (): void => {
-    if (manualModelId.trim() === '') return;
-    if (draft.catalog.some((item) => item.id === manualModelId.trim())) { setError('That model ID already exists. Edit its catalog entry in Advanced.'); return; }
-    const entry: ModelCatalogEntry = { id: manualModelId.trim(), canonical: manualModelId.trim() };
-    setField('catalog', [...draft.catalog, entry]);
-    if (draft.primaryModel === '') setField('primaryModel', entry.id);
-    if (draft.subagentModel === '') setField('subagentModel', entry.id);
-    setManualModelId('');
+  const chooseModel = (field: 'primaryModel' | 'subagentModel', id: string, entry?: ModelCatalogEntry): void => {
+    setResetFields(fields => fields.filter(key => key !== field && key !== 'catalog'));
+    setDraft(previous => ({ ...previous, [field]: id, catalog: [...presetCatalog, ...previous.catalog].some(model => model.id === id)
+      ? previous.catalog : [...previous.catalog, entry ?? { id, canonical: id }] }));
   };
   const addCustom = (): void => {
     if (dirty) { setDirtyBlocked(true); return; }
@@ -204,9 +207,9 @@ export function Settings(): JSX.Element {
   };
   const save = (): void => {
     if (snapshot === undefined || selectedId === undefined) return;
-    if (!resetFields.includes('catalog') && (!draft.catalog.some((entry) => entry.id === draft.primaryModel) || !draft.catalog.some((entry) => entry.id === draft.subagentModel))) { setError('Primary and subagent models must remain in the catalog. Choose replacement models before saving.'); return; }
+    if (!resetFields.includes('catalog') && (!effectiveCatalog.some((entry) => entry.id === draft.primaryModel) || !effectiveCatalog.some((entry) => entry.id === draft.subagentModel))) { setError('Primary and subagent models must remain in the catalog. Choose replacement models before saving.'); return; }
     if (!resetFields.includes('harnessBaseUrl') && Object.values(draft.harnessBaseUrl ?? {}).some((url) => !url.trim())) { setError('Per-agent endpoints cannot be blank. Use Reset endpoint overrides to restore inherited endpoints.'); return; }
-    keyToStore.current = key === '' ? undefined : key;
+    keyToStore.current = draft.noAuth || key === '' ? undefined : key;
     send({ type: 'saveProfile', requestId: requestId(), scope: snapshot.scope, profileId: selectedId, fields: newProfile ? profileFields(draft) : changedProfileFields(draft, profileDraft(selected), selected?.localFields ?? (selected?.source === 'local' ? selected.fields : {})), baseline, ...(resetFields.length ? { resetFields } : {}), ...(newProfile ? { create: true } : {}) }, 'profile');
   };
   const setProviderKey = (): void => {
@@ -220,7 +223,11 @@ export function Settings(): JSX.Element {
     send(selected?.preset ? { type: 'resetProfile', requestId: requestId(), scope: snapshot.scope, profileId: selectedId, baseline } : { type: 'deleteProfile', requestId: requestId(), scope: snapshot.scope, profileId: selectedId, baseline });
   };
 
-  const models = useMemo(() => draft.catalog.map((model) => <option key={model.id} value={model.id}>{model.displayName ?? model.id}</option>), [draft.catalog]);
+  const liveModels = useSettingsModels(snapshot?.scope, `${baseline}:${catalogGeneration}`,
+    tab === 'providers' && !newProfile && selected !== undefined ? { profileId: selected.id } : undefined);
+  // Draft mappings take precedence over remote metadata; refreshing cannot undo
+  // explicit canonical edits or add the full discovered catalog to a profile.
+  const availableModels = [...new Map([...liveModels.catalog, ...effectiveCatalog].map(entry => [entry.id, entry])).values()];
   const editable = selected?.source !== 'inherited' || overriding || newProfile;
   const providerLocked = busy || environmentDirty || externalConflict;
   return <main className="vs-settings">
@@ -245,13 +252,19 @@ export function Settings(): JSX.Element {
       {dirtyBlocked && <div className="settings-error">You have unsaved changes. Save or discard them before changing sections, scope, or provider. <button onClick={discard}>Discard and reload</button></div>}
       {error !== undefined && <div className="settings-error" role="alert">{error}</div>}
       {notice !== undefined && <div className="settings-status" role="status">{notice}</div>}
-      {snapshot === undefined ? <p className="muted">Loading settings…</p> : tab === 'defaults' ? <SessionDefaults key={`defaults-${scopeKey(snapshot.scope)}-${editorKey}`} snapshot={snapshot} baseline={baseline} busy={busy} stale={externalConflict} requestId={requestId} onSend={send} onDirtyChange={setDefaultsDirty} /> : tab === 'environment' || snapshot.scope.kind === 'folder' ? <section className="env-slot"><p className="muted">Profile variables override these variables.</p><EnvironmentEditor key={`general-${editorKey}`} rows={snapshot.environment} scope={snapshot.scope} baseline={baseline} busy={busy} {...(error === undefined ? {} : { error })} requestId={requestId} onSave={(message) => send(message)} onRemove={(message) => send(message)} onDirtyChange={setEnvironmentDirty} /></section> : <section className="profile-form">
+      {snapshot === undefined ? <p className="muted">Loading settings…</p> : tab === 'defaults' ? <SessionDefaults key={`defaults-${scopeKey(snapshot.scope)}-${editorKey}`} snapshot={snapshot} baseline={baseline} catalogGeneration={catalogGeneration} busy={busy} stale={externalConflict} disabledProfileIds={snapshot.disabledProfileIds ?? []} requestId={requestId} onSend={send} onDirtyChange={setDefaultsDirty} /> : tab === 'environment' || snapshot.scope.kind === 'folder' ? <section className="env-slot"><p className="muted">Profile variables override these variables.</p><EnvironmentEditor key={`general-${editorKey}`} rows={snapshot.environment} scope={snapshot.scope} baseline={baseline} busy={busy} {...(error === undefined ? {} : { error })} requestId={requestId} onSave={(message) => send(message)} onRemove={(message) => send(message)} onDirtyChange={setEnvironmentDirty} /></section> : <section className="profile-form">
         <select className="mobile-provider-select" aria-label="Provider profile" value={selectedId} onChange={(event) => navigateToProfile(event.target.value)}>{newProfile && selectedId !== undefined && <option value={selectedId}>Custom provider</option>}{snapshot.profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.fields.displayName ?? profile.id}</option>)}</select>
         {selectedId === undefined ? <p className="muted">Select a provider.</p> : <>
           <h3 className="profile-heading">{newProfile ? 'Custom provider' : draft.displayName || selectedId}</h3><p className="muted profile-description">{selected?.preset && selected.source === 'inherited' && selected.sourceScope === undefined ? 'Built-in defaults. Saving creates an override here.' : selected?.source === 'inherited' ? `Inherited from ${scopeLabel(selected.sourceScope ?? { kind: 'user' }, snapshot?.remoteName)}. Saving creates an override here.` : 'Configured in this scope.'}</p>
           {selected?.source === 'inherited' && !overriding && <div className="settings-status">This provider is inherited. <button onClick={() => setOverriding(true)}>Override here</button></div>}
           <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Connection</legend><div className="field-grid"><label className="field">Display name<input value={draft.displayName} onChange={(event) => setField('displayName', event.target.value)} /></label><label className="field">Endpoint<input type="url" value={draft.baseUrl} onChange={(event) => setField('baseUrl', event.target.value)} /></label><fieldset className="fieldset-agents field"><legend>Supported agents</legend><div className="harnesses">{(['claude', 'codex'] as AgentProvider[]).map((agent) => <label key={agent}><input type="checkbox" checked={draft.harnesses.includes(agent)} onChange={(event) => setField('harnesses', event.target.checked ? [...draft.harnesses, agent] : draft.harnesses.filter((item) => item !== agent))} /> {agent === 'claude' ? 'Claude' : 'Codex'}</label>)}</div></fieldset><label className="field checkbox-field"><input type="checkbox" checked={draft.noAuth} onChange={(event) => setField('noAuth', event.target.checked)} /> No authentication required (local proxy with no key)</label>{!draft.noAuth && <label className="field">Credential environment variable (optional)<input value={draft.credentialEnvVar} placeholder={credentialPlaceholder(draft.harnesses)} onChange={(event) => setField('credentialEnvVar', event.target.value)} /></label>}</div></fieldset>
-          <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Models</legend><div className="field-grid"><label className="field">Primary model<select value={draft.primaryModel} onChange={(event) => setField('primaryModel', event.target.value)}><option value="">Select a model</option>{models}</select></label><label className="field">Subagent model<select value={draft.subagentModel} onChange={(event) => setField('subagentModel', event.target.value)}><option value="">Select a model</option>{models}</select></label></div><details className="advanced"><summary>Add a manual model ID</summary><div className="actions"><input aria-label="Manual model ID" value={manualModelId} placeholder="Manual model ID" onChange={(event) => setManualModelId(event.target.value)} /><button type="button" onClick={addModel}>Add model</button></div></details></fieldset>
+          <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Models</legend>
+            <p className="muted">{newProfile ? 'Save this provider before discovering its models. Enter primary and subagent model IDs manually.' : 'Discovery uses the saved connection settings. Save connection changes before refreshing.'}</p>
+            <div className="field-grid">
+              <ModelPicker {...liveModels} label="Primary model" value={draft.primaryModel} catalog={availableModels} disabled={!editable || providerLocked} onChange={(id, entry) => chooseModel('primaryModel', id, entry)} />
+              <ModelPicker {...liveModels} label="Subagent model" value={draft.subagentModel} catalog={availableModels} disabled={!editable || providerLocked} onChange={(id, entry) => chooseModel('subagentModel', id, entry)} />
+            </div>
+          </fieldset>
           {!draft.noAuth && <fieldset className="settings-group"><legend>API key</legend><p className="key-status">{selected?.credential.description ?? 'Key not configured'}</p><div className="key-row"><input aria-label="API key" disabled={providerLocked} type="password" value={key} onChange={(event) => setKey(event.target.value)} placeholder="Paste API key" /><button disabled={busy || key === '' || profileDirty || environmentDirty} onClick={setProviderKey}>Replace key</button><button className="quiet-action" disabled={busy || profileDirty || environmentDirty} onClick={removeProviderKey}>Remove key</button></div><p className="muted">Shared across workspaces using this profile.</p></fieldset>}
           <div className="actions"><button className="primary" disabled={!editable || providerLocked} onClick={save}>Save profile</button>{dirty && <><span className="dirty">Unsaved changes</span><button disabled={busy} onClick={discard}>Discard changes</button></>}</div>
           <div className="actions">{draft.harnesses.map((provider) => <button className="quiet-action" key={provider} disabled={busy || dirty} onClick={() => primary(provider)}>Use as default for {provider === 'claude' ? 'Claude' : 'Codex'}</button>)}{!newProfile && <button className="quiet-action danger" disabled={busy || dirty} onClick={resetOrDelete}>{selected?.preset ? 'Reset overrides' : 'Delete provider'}</button>}</div>

@@ -74,6 +74,17 @@ describe('custom Settings', () => {
     await waitFor(() => expect(posted.some((message: any) => message.type === 'setProviderKey' && message.value === 'secret-value')).toBe(true));
   });
 
+  it('does not store a newly typed key hidden by the no-auth option', async () => {
+    await mount();
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'hidden-draft-secret' } });
+    fireEvent.click(screen.getByLabelText('No authentication required (local proxy with no key)'));
+    fireEvent.click(screen.getByText('Save profile'));
+    const save = posted.find((message: any) => message.type === 'saveProfile') as any;
+    reply({ type: 'settingsResult', requestId: save.requestId, ok: true, snapshot, baseline: 'b2' });
+    await waitFor(() => expect(screen.getByText('Saved.')).toBeTruthy());
+    expect(posted.some((message: any) => message.type === 'setProviderKey' || message.type === 'removeProviderKey')).toBe(false);
+  });
+
   it('keeps a newly created profile after a key write fails and retries only the key', async () => {
     await mount();
     fireEvent.click(screen.getByText('+ Add provider'));
@@ -81,8 +92,9 @@ describe('custom Settings', () => {
     fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'New provider' } });
     fireEvent.change(screen.getByLabelText('Endpoint'), { target: { value: 'https://new.example.test' } });
     fireEvent.change(screen.getByLabelText('Credential environment variable (optional)'), { target: { value: 'NEW_KEY' } });
-    fireEvent.change(screen.getByLabelText('Manual model ID'), { target: { value: 'new-model' } });
-    fireEvent.click(screen.getByText('Add model'));
+    fireEvent.change(screen.getByLabelText('Manual primary model ID'), { target: { value: 'new-model' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use primary model ID' }));
+    fireEvent.change(screen.getByLabelText('Subagent model'), { target: { value: 'new-model' } });
     fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'first-secret' } });
     fireEvent.click(screen.getByText('Save profile'));
     const create = posted.findLast((message: any) => message.type === 'saveProfile') as any;
@@ -281,10 +293,10 @@ describe('advanced profile editing', () => {
 
   it('does not silently remap a duplicate manual model ID', async () => {
     await advanced({ catalog: [{ id: 'm1', canonical: 'canonical-original' }] });
-    fireEvent.change(screen.getByLabelText('Manual model ID'), { target: { value: 'm1' } });
-    fireEvent.click(screen.getByText('Add model'));
+    fireEvent.change(screen.getByLabelText('Manual primary model ID'), { target: { value: 'm1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use primary model ID' }));
     expect((screen.getByLabelText('Canonical mapping 1') as HTMLInputElement).value).toBe('canonical-original');
-    expect(screen.getAllByRole('alert')[0]!.textContent).toContain('already exists');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('requires an explicit replacement when a selected catalog ID is edited', async () => {
@@ -315,8 +327,9 @@ describe('advanced profile editing', () => {
     await mount();
     fireEvent.click(screen.getByText('+ Add provider'));
     fireEvent.click(document.querySelector('.add-provider-choices button')!);
-    fireEvent.change(screen.getByLabelText('Manual model ID'), { target: { value: 'new-model' } });
-    fireEvent.click(screen.getByText('Add model'));
+    fireEvent.change(screen.getByLabelText('Manual primary model ID'), { target: { value: 'new-model' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use primary model ID' }));
+    fireEvent.change(screen.getByLabelText('Subagent model'), { target: { value: 'new-model' } });
     fireEvent.click(screen.getByText('Save profile'));
     expect(saveMessage().create).toBe(true);
     for (const field of ['harnessBaseUrl', 'anthropicCredentialVar', 'modelDiscovery']) expect(saveMessage().fields).not.toHaveProperty(field);
