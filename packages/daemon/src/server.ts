@@ -35,6 +35,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
 import { ModelDiscoveryService } from './model-discovery.js';
 import { openAiCompatibleDiscoveryAdapter } from './discovery/openai-compatible.js';
+import { openRouterDiscoveryAdapter } from './discovery/openrouter.js';
 
 import { validateEnvironment } from '@vsagent/protocol';
 import type {
@@ -787,7 +788,10 @@ export class DaemonServer {
     this.modelListStorePath = modelListStorePath(env);
     this.modelListFetcherOverrides = options.modelListFetchers;
     this.modelDiscovery = options.modelDiscoveryService ?? new ModelDiscoveryService({ logger: { warn: (message) => log('warn', message) } });
-    if (!options.modelDiscoveryService) this.modelDiscovery.registerAdapter(openAiCompatibleDiscoveryAdapter);
+    if (!options.modelDiscoveryService) {
+      this.modelDiscovery.registerAdapter(openAiCompatibleDiscoveryAdapter);
+      this.modelDiscovery.registerAdapter(openRouterDiscoveryAdapter);
+    }
     this.sessions = new SessionService(env, {
       onDiffStatUpdate: (sessionId) => void this.pushSessionUpdate(sessionId),
       onSessionsRemoved: (sessionIds) => this.publishRemoved(sessionIds),
