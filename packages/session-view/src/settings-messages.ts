@@ -44,6 +44,7 @@ export interface SettingsSnapshot {
   profiles: SettingsProfile[];
   environment: SettingsEnvironmentRow[];
   defaults?: SettingsDefaults;
+  disabledProfileIds?: string[];
   primaryProfiles: Partial<Record<AgentProvider, string>>;
   /** `vscode.env.remoteName` (e.g. 'wsl', 'ssh-remote'), when the window is a remote window. */
   remoteName?: string;
@@ -88,6 +89,8 @@ export interface SettingsDefaults {
 }
 
 export type SettingsViewMessage =
+  | { type: 'loadModels'; requestId: string; scope: SettingsScope; provider?: AgentProvider; profileId?: string; refresh?: boolean }
+  | { type: 'setProfileEnabled'; requestId: string; scope: SettingsScope; profileId: string; enabled: boolean; baseline: string }
   | { type: 'saveDefault'; requestId: string; scope: SettingsScope; key: SettingsDefaultKey; value: string | string[]; baseline: string }
   | { type: 'resetDefault'; requestId: string; scope: SettingsScope; key: SettingsDefaultKey; baseline: string }
   | { type: 'ready'; requestId: string; scope: SettingsScope }
@@ -102,6 +105,7 @@ export type SettingsViewMessage =
   | { type: 'setPrimaryProfile'; requestId: string; scope: SettingsScope; provider: AgentProvider; profileId?: string; baseline: string };
 
 export type SettingsHostMessage =
+  | { type: 'settingsModels'; requestId: string; catalog: ModelCatalogEntry[]; source: 'live' | 'cached' | 'stale' | 'fallback'; error?: 'auth' | 'timeout' | 'unsupported' | 'unavailable' }
   | { type: 'settingsSnapshot'; requestId: string; snapshot: SettingsSnapshot; baseline: string }
   | { type: 'settingsResult'; requestId: string; ok: true; snapshot: SettingsSnapshot; baseline: string }
   | { type: 'settingsResult'; requestId: string; ok: false; error: string; code: 'validation' | 'conflict' | 'storage' | 'notFound'; snapshot?: SettingsSnapshot; baseline?: string };

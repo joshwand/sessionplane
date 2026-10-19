@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-02 06:03'
-updated_date: '2026-10-04 05:49'
+updated_date: '2026-10-19 17:58'
 labels:
   - settings
   - providers
@@ -46,6 +46,10 @@ Allow built-in and custom provider profiles to be disabled on the current machin
 
 <!-- SECTION:NOTES:BEGIN -->
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; delegated agent settings_visibility committed 3a2412e in feat/settings-visibility. Added machine-only disabled IDs and helpers, filtered new-session/composer choices, retained disabled current label and existing resume, rejected stale/forged disabled selections. Agent typecheck passed; parent independently verified 59 tests across profile-preferences, agent-profile-picker, composer-profiles and session-profiles-restart. Settings enable control/reference guard remains next increment. Task-note merge retained main approval/plan and appended this agent checkpoint through CLI.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent bridge_resume starting isolated host visibility/reference guards.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent bridge_resume verified host visibility control: global machine write, baseline conflicts, all raw/effective scoped reference guards with trimmed IDs, disabled defaults rejection and incremental fallback repair. Definitions/credentials unchanged. Host tests and extension typecheck pass; parent to integrate/review and reconcile main memory.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

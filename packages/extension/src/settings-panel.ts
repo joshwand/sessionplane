@@ -48,6 +48,7 @@ export class VsCodeSettingsStorage implements SettingsStorage {
     for (const folder of vscode.workspace.workspaceFolders ?? []) scopes.push({ kind: 'folder', uri: folder.uri.toString() });
     return scopes;
   }
+  isTrusted(): boolean { return vscode.workspace.isTrusted; }
   remoteName(): string | undefined {
     return vscode.env.remoteName;
   }
@@ -64,6 +65,7 @@ export class SettingsPanel implements vscode.Disposable {
   private currentScope: SettingsScope = { kind: 'user' };
   private loadGeneration = 0;
   private mutationDepth = 0;
+  private readonly modelGenerations = new Map<string, number>();
   private refreshPending = false;
 
   constructor(private readonly context: vscode.ExtensionContext, private readonly service: SettingsService) {
@@ -90,6 +92,16 @@ export class SettingsPanel implements vscode.Disposable {
     if (!isSettingsMessage(message)) return;
     const activePanel = this.panel;
     if (activePanel === undefined) return;
+    if (message.type === 'loadModels') {
+      if (!this.sameScope(message.scope, this.currentScope)) return;
+      const key = message.profileId !== undefined ? `profile:${message.profileId}` : `provider:${message.provider ?? ''}`;
+      const generation = (this.modelGenerations.get(key) ?? 0) + 1;
+      this.modelGenerations.set(key, generation);
+      const loadGeneration = this.loadGeneration;
+      const response = await this.service.loadModels(message);
+      if (this.panel === activePanel && this.modelGenerations.get(key) === generation && loadGeneration === this.loadGeneration && this.sameScope(message.scope, this.currentScope)) void activePanel.webview.postMessage(response);
+      return;
+    }
     this.currentScope = message.scope;
     try {
       if (message.type === 'ready' || message.type === 'loadSettings') {
@@ -145,6 +157,6 @@ function isSettingsMessage(value: unknown): value is SettingsViewMessage {
   // limits the webview boundary to the concrete message family and rejects
   // malformed scope/request envelopes before any service call.
   return isRecord(value) && typeof value.type === 'string' && typeof value.requestId === 'string' && isSettingsScope(value.scope) && [
-    'ready', 'loadSettings', 'saveDefault', 'resetDefault', 'saveProfile', 'resetProfile', 'deleteProfile', 'setProviderKey', 'removeProviderKey', 'saveEnvironment', 'removeEnvironment', 'setPrimaryProfile',
+    'ready', 'loadSettings', 'loadModels', 'setProfileEnabled', 'saveDefault', 'resetDefault', 'saveProfile', 'resetProfile', 'deleteProfile', 'setProviderKey', 'removeProviderKey', 'saveEnvironment', 'removeEnvironment', 'setPrimaryProfile',
   ].includes(value.type);
 }

@@ -211,3 +211,30 @@ describe('settings panel host adapter', () => {
     settings.dispose();
   });
 });
+
+it('fences catalog responses by target and scope without replacing settings state', async () => {
+  const panel = fakePanel();
+  window.createWebviewPanel = (() => panel) as never;
+  workspaceApi.onDidChangeConfiguration = noConfigurationChange;
+  const requests = new Map<string, Deferred<SettingsHostMessage>>();
+  const service = {
+    load: async (scope: SettingsScope, id: string) => snapshot(scope, id),
+    loadModels: (message: { requestId: string }) => { const result = deferred<SettingsHostMessage>(); requests.set(message.requestId, result); return result.promise; },
+  };
+  const settings = new SettingsPanel({ asAbsolutePath: (path: string) => `/extension/${path}`, secrets: { onDidChange: () => ({ dispose: () => undefined }) } } as never, service as never);
+  settings.show();
+  const scope: SettingsScope = { kind: 'user' };
+  const respond = (id: string) => requests.get(id)!.resolve({ type: 'settingsModels', requestId: id, catalog: [], source: 'live' });
+  panel.receive({ type: 'loadModels', requestId: 'old', scope, provider: 'codex' });
+  panel.receive({ type: 'loadModels', requestId: 'new', scope, provider: 'codex' });
+  panel.receive({ type: 'loadModels', requestId: 'profile', scope, profileId: 'codex' });
+  respond('new'); respond('profile'); respond('old'); await settle();
+  expect(panel.posted.map(message => message.requestId)).toEqual(['new', 'profile']);
+  panel.receive({ type: 'loadModels', requestId: 'late', scope, provider: 'claude' });
+  panel.receive({ type: 'loadSettings', requestId: 'workspace', scope: { kind: 'workspace' } });
+  await settle(); respond('late'); await settle();
+  expect(panel.posted.map(message => message.requestId)).toEqual(['new', 'profile', 'workspace']);
+  panel.receive({ type: 'loadModels', requestId: 'wrong-scope', scope, provider: 'claude' });
+  expect(requests.has('wrong-scope')).toBe(false);
+  settings.dispose();
+});

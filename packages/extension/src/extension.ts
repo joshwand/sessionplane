@@ -424,7 +424,7 @@ function findDaemonScript(context: vscode.ExtensionContext): string | undefined 
 // real extension-host SecretStorage; the host ignores the return value.
 export function activate(context: vscode.ExtensionContext): vscode.ExtensionContext {
   const output = vscode.window.createOutputChannel('vsagent');
-  const settingsPanel = new SettingsPanel(context, new SettingsService(new VsCodeSettingsStorage(), context.secrets));
+  const settingsPanel = new SettingsPanel(context, new SettingsService(new VsCodeSettingsStorage(), context.secrets, process.env, { request: (method, params) => { if (!client) return Promise.reject(new Error('Daemon unavailable')); return client.call(method, params); } }));
   const sessionProfiles = new SessionProfiles(context.globalState);
   // Declared before the view so its handlers can call it; the view only calls
   // them once the user has clicked something, long after this runs. The
