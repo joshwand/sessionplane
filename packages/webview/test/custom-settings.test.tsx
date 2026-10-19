@@ -237,3 +237,88 @@ describe('custom Settings optional credential variable', () => {
     expect(types.indexOf('saveProfile')).toBeLessThan(types.indexOf('setProviderKey'));
   });
 });
+
+describe('advanced profile editing', () => {
+  async function advanced(fields: Record<string, unknown> = {}, localFields?: Record<string, unknown>) {
+    posted.length = 0; render(<Settings />);
+    await waitFor(() => expect(posted.some((message: any) => message.type === 'ready')).toBe(true));
+    reply({ type: 'settingsSnapshot', requestId: 'settings-initial', baseline: 'b1', snapshot: { ...snapshot, profiles: [{ ...snapshot.profiles[0], fields: { ...snapshot.profiles[0]!.fields, ...fields }, ...(localFields ? { localFields } : {}) }] } });
+    await openProviders();
+    fireEvent.click(screen.getByText('Advanced', { selector: 'summary' }));
+  }
+  const saveMessage = () => posted.findLast((message: any) => message.type === 'saveProfile') as any;
+
+  it('leaves advanced values untouched on unrelated edits', async () => {
+    await advanced({ harnessBaseUrl: { claude: 'https://claude.test' }, anthropicCredentialVar: 'ANTHROPIC_API_KEY', modelDiscovery: { kind: 'openai-compatible', url: 'https://models.test', futureOption: true } });
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByText('Save profile'));
+    expect(saveMessage().fields).toEqual({ displayName: 'Renamed' });
+  });
+
+  it('submits only changed endpoint overrides without copying inherited endpoints', async () => {
+    await advanced({ harnessBaseUrl: { claude: 'https://inherited.test', codex: 'https://local.test' } }, { harnessBaseUrl: { codex: 'https://local.test' } });
+    fireEvent.change(screen.getByLabelText('Codex endpoint override'), { target: { value: 'https://changed.test' } });
+    fireEvent.click(screen.getByText('Save profile'));
+    expect(saveMessage().fields).toEqual({ harnessBaseUrl: { codex: 'https://changed.test' } });
+  });
+
+  it('queues explicit scoped resets and allows undo', async () => {
+    await advanced({ harnessBaseUrl: { claude: 'https://override.test' }, anthropicCredentialVar: 'ANTHROPIC_API_KEY' });
+    fireEvent.click(screen.getByText('Reset endpoint overrides'));
+    fireEvent.click(screen.getByText('Reset Anthropic credential variable'));
+    fireEvent.click(screen.getByText('Undo reset anthropic credential variable'));
+    fireEvent.click(screen.getByText('Save profile'));
+    expect(saveMessage().resetFields).toEqual(['harnessBaseUrl']);
+    expect(saveMessage().fields).toEqual({});
+  });
+
+  it('preserves unknown discovery options when changing its URL', async () => {
+    await advanced({ modelDiscovery: { kind: 'openai-compatible', url: 'https://old.test', futureOption: true } });
+    fireEvent.change(screen.getByLabelText('Discovery URL (optional)'), { target: { value: 'https://new.test' } });
+    fireEvent.click(screen.getByText('Save profile'));
+    expect(saveMessage().fields.modelDiscovery).toEqual({ kind: 'openai-compatible', url: 'https://new.test', futureOption: true });
+  });
+
+  it('does not silently remap a duplicate manual model ID', async () => {
+    await advanced({ catalog: [{ id: 'm1', canonical: 'canonical-original' }] });
+    fireEvent.change(screen.getByLabelText('Manual model ID'), { target: { value: 'm1' } });
+    fireEvent.click(screen.getByText('Add model'));
+    expect((screen.getByLabelText('Canonical mapping 1') as HTMLInputElement).value).toBe('canonical-original');
+    expect(screen.getAllByRole('alert')[0]!.textContent).toContain('already exists');
+  });
+
+  it('requires an explicit replacement when a selected catalog ID is edited', async () => {
+    await advanced({ catalog: [{ id: 'm1', canonical: 'canonical-original' }] });
+    fireEvent.change(screen.getByLabelText('Model ID 1'), { target: { value: 'm2' } });
+    fireEvent.click(screen.getByText('Save profile'));
+    expect(saveMessage()).toBeUndefined();
+    expect(screen.getAllByRole('alert')[0]!.textContent).toContain('must remain in the catalog');
+    fireEvent.change(screen.getByLabelText('Primary model'), { target: { value: 'm2' } });
+    fireEvent.change(screen.getByLabelText('Subagent model'), { target: { value: 'm2' } });
+    fireEvent.click(screen.getByText('Save profile'));
+    expect(saveMessage().fields.catalog).toEqual([{ id: 'm2', canonical: 'canonical-original' }]);
+  });
+
+  it('blocks external refresh saves and discards advanced edits and resets together', async () => {
+    await advanced({ anthropicCredentialVar: 'ANTHROPIC_API_KEY' });
+    fireEvent.click(screen.getByText('Reset Anthropic credential variable'));
+    fireEvent.change(screen.getByLabelText('Claude endpoint override'), { target: { value: 'https://new.test' } });
+    reply({ type: 'settingsSnapshot', requestId: 'external-change', snapshot, baseline: 'newer' });
+    await waitFor(() => expect((screen.getByText('Save profile') as HTMLButtonElement).disabled).toBe(true));
+    fireEvent.click(screen.getByText('Discard changes'));
+    expect(posted.some((message: any) => message.type === 'loadSettings')).toBe(true);
+    reply({ type: 'settingsSnapshot', requestId: 'reload', snapshot, baseline: 'newer' });
+    await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
+  });
+
+  it('omits unedited advanced fields on new profiles', async () => {
+    await mount();
+    fireEvent.click(screen.getByText('+ Add provider'));
+    fireEvent.click(document.querySelector('.add-provider-choices button')!);
+    fireEvent.change(screen.getByLabelText('Manual model ID'), { target: { value: 'new-model' } });
+    fireEvent.click(screen.getByText('Add model'));
+    fireEvent.click(screen.getByText('Save profile'));
+    expect(saveMessage().create).toBe(true);
+    for (const field of ['harnessBaseUrl', 'anthropicCredentialVar', 'modelDiscovery']) expect(saveMessage().fields).not.toHaveProperty(field);
+  });
+});

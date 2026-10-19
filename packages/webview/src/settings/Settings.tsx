@@ -14,10 +14,11 @@ import type {
 } from '@vsagent/session-view';
 import { onSettingsHostMessage, settingsVscodeApi } from './bridge.js';
 import { EnvironmentEditor } from './EnvironmentEditor.js';
+import { AdvancedProfileFields } from './AdvancedProfileFields.js';
 import { SessionDefaults } from './SessionDefaults.js';
 
 type Tab = 'defaults' | 'providers' | 'environment';
-type Draft = Required<Pick<SettingsProfileFields, 'displayName' | 'baseUrl' | 'harnesses' | 'credentialEnvVar' | 'noAuth' | 'primaryModel' | 'subagentModel' | 'catalog'>>;
+type Draft = Required<Pick<SettingsProfileFields, 'displayName' | 'baseUrl' | 'harnesses' | 'credentialEnvVar' | 'noAuth' | 'primaryModel' | 'subagentModel' | 'catalog'>> & Pick<SettingsProfileFields, 'harnessBaseUrl' | 'anthropicCredentialVar' | 'modelDiscovery'>;
 
 const EMPTY_DRAFT: Draft = { displayName: '', baseUrl: '', harnesses: ['claude'], credentialEnvVar: '', noAuth: false, primaryModel: '', subagentModel: '', catalog: [] };
 
@@ -50,6 +51,9 @@ function profileDraft(profile: SettingsProfile | undefined): Draft {
     displayName: f?.displayName ?? '', baseUrl: f?.baseUrl ?? '', harnesses: [...(f?.harnesses ?? ['claude'])],
     credentialEnvVar: f?.credentialEnvVar ?? '', noAuth: f?.noAuth ?? false, primaryModel: f?.primaryModel ?? '', subagentModel: f?.subagentModel ?? '',
     catalog: [...(f?.catalog ?? [])],
+    ...(f?.harnessBaseUrl === undefined ? {} : { harnessBaseUrl: { ...f.harnessBaseUrl } }),
+    ...(f?.anthropicCredentialVar === undefined ? {} : { anthropicCredentialVar: f.anthropicCredentialVar }),
+    ...(f?.modelDiscovery === undefined ? {} : { modelDiscovery: { ...f.modelDiscovery } }),
   };
 }
 
@@ -66,13 +70,15 @@ function credentialPlaceholder(harnesses: readonly AgentProvider[]): string {
 function sameDraft(a: Draft, b: Draft): boolean { return JSON.stringify(a) === JSON.stringify(b); }
 
 function profileFields(draft: Draft): SettingsProfileFields {
-  return { displayName: draft.displayName, baseUrl: draft.baseUrl, harnesses: draft.harnesses, credentialEnvVar: draft.credentialEnvVar, noAuth: draft.noAuth, primaryModel: draft.primaryModel, subagentModel: draft.subagentModel, catalog: draft.catalog };
+  return { ...draft };
 }
 
-function changedProfileFields(draft: Draft, original: Draft): SettingsProfileFields {
+function changedProfileFields(draft: Draft, original: Draft, local: SettingsProfileFields = {}): SettingsProfileFields {
   const next = profileFields(draft);
   const before = profileFields(original);
-  return Object.fromEntries(Object.entries(next).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key as keyof SettingsProfileFields]))) as SettingsProfileFields;
+  const changed = Object.fromEntries(Object.entries(next).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key as keyof SettingsProfileFields]))) as SettingsProfileFields;
+  if (changed.harnessBaseUrl !== undefined) changed.harnessBaseUrl = { ...local.harnessBaseUrl, ...Object.fromEntries(Object.entries(changed.harnessBaseUrl).filter(([agent, url]) => url !== original.harnessBaseUrl?.[agent as AgentProvider])) };
+  return changed;
 }
 
 /** Custom settings editor with guarded per-form drafts and host-owned persistence. */
@@ -82,6 +88,7 @@ export function Settings(): JSX.Element {
   const [baseline, setBaseline] = useState('');
   const [selectedId, setSelectedId] = useState<string>();
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [resetFields, setResetFields] = useState<(keyof SettingsProfileFields)[]>([]);
   const [newProfile, setNewProfile] = useState(false);
   const [key, setKey] = useState('');
   const [error, setError] = useState<string>();
@@ -101,8 +108,8 @@ export function Settings(): JSX.Element {
   const keyToStore = useRef<string>();
 
   const selected = snapshot?.profiles.find((profile) => profile.id === selectedId);
-  const dirty = !sameDraft(draft, profileDraft(selected)) || key !== '' || newProfile || environmentDirty || defaultsDirty;
-  const profileDirty = !sameDraft(draft, profileDraft(selected)) || newProfile;
+  const dirty = resetFields.length > 0 || !sameDraft(draft, profileDraft(selected)) || key !== '' || newProfile || environmentDirty || defaultsDirty;
+  const profileDirty = resetFields.length > 0 || !sameDraft(draft, profileDraft(selected)) || newProfile;
   dirtyRef.current = dirty;
   selectedIdRef.current = selectedId;
   const send = useCallback((message: SettingsViewMessage, operation: 'profile' | 'key' | 'other' = 'other') => { operations.current.set(message.requestId, { kind: operation, ...('profileId' in message ? { profileId: message.profileId } : {}) }); setBusy(true); settingsVscodeApi().postMessage(message); }, []);
@@ -112,7 +119,7 @@ export function Settings(): JSX.Element {
     setSnapshot(next); setBaseline(nextBaseline); setBusy(false); setError(undefined); setDirtyBlocked(false); setExternalConflict(false);
     setSelectedId((current) => {
       const id = current !== undefined && next.profiles.some((profile) => profile.id === current) ? current : next.profiles[0]?.id;
-      if (resetDraft) { setDraft(profileDraft(next.profiles.find((profile) => profile.id === id))); setKey(''); setNewProfile(false); setOverriding(false); }
+      if (resetDraft) { setResetFields([]); setDraft(profileDraft(next.profiles.find((profile) => profile.id === id))); setKey(''); setNewProfile(false); setOverriding(false); }
       return id;
     });
   }, []);
@@ -121,6 +128,7 @@ export function Settings(): JSX.Element {
     const initial: SettingsScope = { kind: 'user' };
     send({ type: 'ready', requestId: requestId(), scope: initial });
     return onSettingsHostMessage((message: SettingsHostMessage) => {
+      if ('catalog' in message) return;
       if (message.type === 'settingsSnapshot') {
         if (message.requestId === 'external-change' && dirtyRef.current) { setBusy(false); setDirtyBlocked(true); setExternalConflict(true); setError('Settings changed outside this form. Reload or discard before saving.'); }
         else acceptSnapshot(message.snapshot, message.baseline);
@@ -162,7 +170,7 @@ export function Settings(): JSX.Element {
     setShowAddChoices(false); setTab('providers');
     chooseProfile(id);
   };
-  const discard = (): void => { keyToStore.current = undefined; setDraft(profileDraft(selected)); setKey(''); setNewProfile(false); setEnvironmentDirty(false); setDefaultsDirty(false); setExternalConflict(false); setEditorKey((current) => current + 1); setDirtyBlocked(false); setError(undefined); if (snapshot !== undefined) load(snapshot.scope); };
+  const discard = (): void => { setResetFields([]); keyToStore.current = undefined; setDraft(profileDraft(selected)); setKey(''); setNewProfile(false); setEnvironmentDirty(false); setDefaultsDirty(false); setExternalConflict(false); setEditorKey((current) => current + 1); setDirtyBlocked(false); setError(undefined); if (snapshot !== undefined) load(snapshot.scope); };
   const changeScope = (key: string): void => {
     const scope = snapshot?.availableScopes.find((candidate) => scopeKey(candidate) === key);
     if (scope === undefined) return;
@@ -170,11 +178,12 @@ export function Settings(): JSX.Element {
     if (scope.kind === 'folder' && tab === 'providers') setTab('environment');
     setShowAddChoices(false); load(scope);
   };
-  const setField = <K extends keyof Draft>(key: K, value: Draft[K]): void => setDraft((previous) => ({ ...previous, [key]: value }));
+  const setField = <K extends keyof Draft>(key: K, value: Draft[K]): void => { setResetFields((fields) => fields.filter((field) => field !== key)); setDraft((previous) => ({ ...previous, [key]: value })); };
   const addModel = (): void => {
     if (manualModelId.trim() === '') return;
+    if (draft.catalog.some((item) => item.id === manualModelId.trim())) { setError('That model ID already exists. Edit its catalog entry in Advanced.'); return; }
     const entry: ModelCatalogEntry = { id: manualModelId.trim(), canonical: manualModelId.trim() };
-    setField('catalog', [...draft.catalog.filter((item) => item.id !== entry.id), entry]);
+    setField('catalog', [...draft.catalog, entry]);
     if (draft.primaryModel === '') setField('primaryModel', entry.id);
     if (draft.subagentModel === '') setField('subagentModel', entry.id);
     setManualModelId('');
@@ -195,8 +204,10 @@ export function Settings(): JSX.Element {
   };
   const save = (): void => {
     if (snapshot === undefined || selectedId === undefined) return;
+    if (!resetFields.includes('catalog') && (!draft.catalog.some((entry) => entry.id === draft.primaryModel) || !draft.catalog.some((entry) => entry.id === draft.subagentModel))) { setError('Primary and subagent models must remain in the catalog. Choose replacement models before saving.'); return; }
+    if (!resetFields.includes('harnessBaseUrl') && Object.values(draft.harnessBaseUrl ?? {}).some((url) => !url.trim())) { setError('Per-agent endpoints cannot be blank. Use Reset endpoint overrides to restore inherited endpoints.'); return; }
     keyToStore.current = key === '' ? undefined : key;
-    send({ type: 'saveProfile', requestId: requestId(), scope: snapshot.scope, profileId: selectedId, fields: newProfile ? profileFields(draft) : changedProfileFields(draft, profileDraft(selected)), baseline, ...(newProfile ? { create: true } : {}) }, 'profile');
+    send({ type: 'saveProfile', requestId: requestId(), scope: snapshot.scope, profileId: selectedId, fields: newProfile ? profileFields(draft) : changedProfileFields(draft, profileDraft(selected), selected?.localFields ?? (selected?.source === 'local' ? selected.fields : {})), baseline, ...(resetFields.length ? { resetFields } : {}), ...(newProfile ? { create: true } : {}) }, 'profile');
   };
   const setProviderKey = (): void => {
     if (snapshot === undefined || selectedId === undefined || key === '') return;
@@ -211,7 +222,7 @@ export function Settings(): JSX.Element {
 
   const models = useMemo(() => draft.catalog.map((model) => <option key={model.id} value={model.id}>{model.displayName ?? model.id}</option>), [draft.catalog]);
   const editable = selected?.source !== 'inherited' || overriding || newProfile;
-  const providerLocked = busy || environmentDirty;
+  const providerLocked = busy || environmentDirty || externalConflict;
   return <main className="vs-settings">
     <nav className="vs-settings-nav" aria-label="vsagent settings sections">
       <h1>vsagent Settings</h1>
@@ -242,9 +253,9 @@ export function Settings(): JSX.Element {
           <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Connection</legend><div className="field-grid"><label className="field">Display name<input value={draft.displayName} onChange={(event) => setField('displayName', event.target.value)} /></label><label className="field">Endpoint<input type="url" value={draft.baseUrl} onChange={(event) => setField('baseUrl', event.target.value)} /></label><fieldset className="fieldset-agents field"><legend>Supported agents</legend><div className="harnesses">{(['claude', 'codex'] as AgentProvider[]).map((agent) => <label key={agent}><input type="checkbox" checked={draft.harnesses.includes(agent)} onChange={(event) => setField('harnesses', event.target.checked ? [...draft.harnesses, agent] : draft.harnesses.filter((item) => item !== agent))} /> {agent === 'claude' ? 'Claude' : 'Codex'}</label>)}</div></fieldset><label className="field checkbox-field"><input type="checkbox" checked={draft.noAuth} onChange={(event) => setField('noAuth', event.target.checked)} /> No authentication required (local proxy with no key)</label>{!draft.noAuth && <label className="field">Credential environment variable (optional)<input value={draft.credentialEnvVar} placeholder={credentialPlaceholder(draft.harnesses)} onChange={(event) => setField('credentialEnvVar', event.target.value)} /></label>}</div></fieldset>
           <fieldset className="settings-group" disabled={!editable || providerLocked}><legend>Models</legend><div className="field-grid"><label className="field">Primary model<select value={draft.primaryModel} onChange={(event) => setField('primaryModel', event.target.value)}><option value="">Select a model</option>{models}</select></label><label className="field">Subagent model<select value={draft.subagentModel} onChange={(event) => setField('subagentModel', event.target.value)}><option value="">Select a model</option>{models}</select></label></div><details className="advanced"><summary>Add a manual model ID</summary><div className="actions"><input aria-label="Manual model ID" value={manualModelId} placeholder="Manual model ID" onChange={(event) => setManualModelId(event.target.value)} /><button type="button" onClick={addModel}>Add model</button></div></details></fieldset>
           {!draft.noAuth && <fieldset className="settings-group"><legend>API key</legend><p className="key-status">{selected?.credential.description ?? 'Key not configured'}</p><div className="key-row"><input aria-label="API key" disabled={providerLocked} type="password" value={key} onChange={(event) => setKey(event.target.value)} placeholder="Paste API key" /><button disabled={busy || key === '' || profileDirty || environmentDirty} onClick={setProviderKey}>Replace key</button><button className="quiet-action" disabled={busy || profileDirty || environmentDirty} onClick={removeProviderKey}>Remove key</button></div><p className="muted">Shared across workspaces using this profile.</p></fieldset>}
-          <div className="actions"><button className="primary" disabled={!editable || providerLocked} onClick={save}>Save profile</button>{dirty && <span className="dirty">Unsaved changes</span>}</div>
+          <div className="actions"><button className="primary" disabled={!editable || providerLocked} onClick={save}>Save profile</button>{dirty && <><span className="dirty">Unsaved changes</span><button disabled={busy} onClick={discard}>Discard changes</button></>}</div>
           <div className="actions">{draft.harnesses.map((provider) => <button className="quiet-action" key={provider} disabled={busy || dirty} onClick={() => primary(provider)}>Use as default for {provider === 'claude' ? 'Claude' : 'Codex'}</button>)}{!newProfile && <button className="quiet-action danger" disabled={busy || dirty} onClick={resetOrDelete}>{selected?.preset ? 'Reset overrides' : 'Delete provider'}</button>}</div>
-          <details className="advanced"><summary>Advanced: Edit JSON</summary><p className="muted">Advanced fields are preserved. <a href="command:workbench.action.openSettings?%22vsagent.providerProfiles%22">Open provider profiles in native Settings</a> to edit them.</p></details>
+          <AdvancedProfileFields preset={selected?.preset ?? false} fields={draft} localFields={newProfile ? {} : selected?.localFields ?? (selected?.source === 'local' ? selected.fields : {})} disabled={!editable || providerLocked} resetFields={resetFields} onChange={(field, value) => { setResetFields((fields) => fields.filter((item) => item !== field)); setDraft((previous) => ({ ...previous, [field]: value })); }} onReset={(field) => setResetFields((fields) => fields.includes(field) ? fields.filter((item) => item !== field) : [...fields, field])} />
           <section className="settings-group env-slot"><h4 className="settings-group-title">Environment</h4><p className="muted">Profile variables override general variables.</p><EnvironmentEditor key={`profile-${scopeKey(snapshot.scope)}-${selectedId}-${editorKey}`} rows={selected?.environment ?? []} scope={snapshot.scope} profileId={selectedId} baseline={baseline} busy={busy || profileDirty || key !== ''} {...(error === undefined ? {} : { error })} requestId={requestId} onSave={(message) => send(message)} onRemove={(message) => send(message)} onDirtyChange={setEnvironmentDirty} /></section>
         </>}</section>}
     </section>
