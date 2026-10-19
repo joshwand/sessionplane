@@ -35,11 +35,12 @@ const OUTDATED_DAEMON_SETTINGS_MESSAGE =
 const OUTDATED_DAEMON_FILE_SEARCH_MESSAGE =
   'This daemon does not support file mentions yet. Restart the daemon to pick up the update.';
 
-/** Shown when the attach-selection command runs with no chat panel to attach to. */
 /** Custom editor view type of the chat panels. */
 const CHAT_VIEW_TYPE = 'vsagent.chat';
+/** File-name suffix of the virtual document each chat panel opens. */
 const CHAT_DOCUMENT_SUFFIX = '.vsagent-session';
 
+/** Shown when the attach-selection command runs with no chat panel to attach to. */
 const NO_CHAT_PANEL_MESSAGE = 'Open an agent chat first, then attach the selection to it.';
 
 /** Tab label for a session that has no title of its own yet. */
@@ -622,7 +623,7 @@ export class ChatPanels {
 
   private openPanel(sessionId: string, preview: boolean, jump?: JumpTarget, preserveFocus = preview): Promise<void> {
     const request = this.opening.then(async () => {
-      const uri = vscode.Uri.from({ scheme: 'vsagent-session', path: `/${encodeURIComponent(sessionId)}.vsagent-session` });
+      const uri = vscode.Uri.from({ scheme: 'vsagent-session', path: `/${encodeURIComponent(sessionId)}${CHAT_DOCUMENT_SUFFIX}` });
       const existing = this.panels.get(sessionId);
       if (jump !== undefined && existing === undefined) this.pendingJumps.set(sessionId, jump);
       this.log(`chat open session=${sessionId} preview=${preview} existing=${existing !== undefined}`);
