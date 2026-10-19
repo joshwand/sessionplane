@@ -735,10 +735,15 @@ function SubagentView({ item }: { item: Extract<ChatItem, { kind: 'subagent' }> 
     if (el !== null) el.scrollTop = el.scrollHeight;
   }, [following, children.length]);
 
+  // A background Agent call gets its tool_result straight away ("launched
+  // successfully"), which marks the item ok while the subagent is still
+  // working. A running task row overrides that; a failure is never masked.
+  const status: RowStatus = item.status !== 'error' && running ? 'pending' : item.status;
+
   return (
-    <details className={`item subagent subagent-${item.status}`}>
+    <details className={`item subagent subagent-${status}`}>
       <summary>
-        <StatusMark status={item.status} />
+        <StatusMark status={status} />
         <span className="subagent-badge">{SUB_BADGE}</span>
         {/* The lane's own collapsed row sits outside the panel's scroller and
             still ellipsizes, so its full description lives on the title. */}
