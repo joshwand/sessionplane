@@ -89,7 +89,7 @@ describe('Settings catalog integration', () => {
 
   it('ignores a response for the previous profile and starts the newly shown profile', async () => {
     await mount(true); const first = requests().at(-1)!;
-    fireEvent.click(screen.getByRole('button', { name: 'two', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'two (Disabled)', exact: true }));
     const second = requests().at(-1)!;
     models(first.requestId);
     expect(within(screen.getByLabelText('Primary model')).queryByRole('option', { name: /Fresh model/ })).toBeNull();

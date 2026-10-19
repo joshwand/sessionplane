@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-10-02 06:03'
-updated_date: '2026-10-19 17:59'
+updated_date: '2026-10-19 18:08'
 labels:
   - settings
   - providers
@@ -48,6 +48,10 @@ Allow built-in and custom provider profiles to be disabled on the current machin
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; delegated agent settings_visibility committed 3a2412e in feat/settings-visibility. Added machine-only disabled IDs and helpers, filtered new-session/composer choices, retained disabled current label and existing resume, rejected stale/forged disabled selections. Agent typecheck passed; parent independently verified 59 tests across profile-preferences, agent-profile-picker, composer-profiles and session-profiles-restart. Settings enable control/reference guard remains next increment. Task-note merge retained main approval/plan and appended this agent checkpoint through CLI.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] agent bridge_resume committed 3ab3440. Machine visibility host setter validates current raw/effective trimmed references across all available scopes, rejects stale baselines and preserves keys/definitions; incremental removal of disabled fallback references works. Catalog bridge uses saved profiles, separate responses, workspace trust before key/RPC, and request fencing. Parent independently passed 39 host tests (31 service,8 panel). UI integration remains. Task-note merge preserved main metadata and appended checkpoint via CLI.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063; codex openrouter_resume] Starting visibility UI increment: confirmed host-owned enable checkbox for saved profiles, disabled nav markers, guarded mutations and navigation to repair primary/fallback references; preserve profile definitions and secrets.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063; codex openrouter_resume] Added Enabled on this machine checkbox for selected saved built-in/custom profiles using host setProfileEnabled mutation pipeline/current scope+baseline. Checkbox changes only after confirmed snapshot; validation/storage/conflict errors preserve checked state and definitions/keys. Disabled nav/mobile labels and blocked Use-as-default actions; defaults repair navigation explains all-scope primary/fallback reference removal. Disabled IDs passed to defaults selection filtering by prior catalog checkpoint. Seven focused visibility tests and 14 catalog integration tests pass; webview typecheck and Vite build pass. Initial tests exposed accessible-label whitespace and synthetic disabled-checkbox events; explicit label and handler guard fixed, rerun passed. Parent browser verification and architecture/custom-settings documentation reconciliation on main remain; no memory edits here.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

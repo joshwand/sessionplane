@@ -48,6 +48,15 @@ function reply(requestId: string, result = false): void {
         type: 'settingsModels', requestId: message.requestId, catalog, source,
         ...(['auth', 'timeout', 'unsupported', 'unavailable'].includes(error ?? '') ? { error } : {}),
       } })), 250);
+    } else if (message.type === 'setProfileEnabled') {
+      const referenced = (['claude', 'codex'] as const).some(agent => snapshot.defaults![agent].primaryProfile.value === message.profileId || snapshot.defaults![agent].fallbackProfiles.value.includes(message.profileId));
+      if (!message.enabled && referenced) {
+        window.setTimeout(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'settingsResult', requestId: message.requestId, ok: false, code: 'validation', error: `Remove '${message.profileId}' from primary/fallback settings before disabling it.` } })), 0);
+      } else {
+        snapshot.disabledProfileIds = (snapshot.disabledProfileIds ?? []).filter(id => id !== message.profileId);
+        if (!message.enabled) snapshot.disabledProfileIds.push(message.profileId);
+        reply(message.requestId, true);
+      }
     } else if (message.type === 'saveProfile') {
       const existing = snapshot.profiles.find(profile => profile.id === message.profileId);
       if (existing) { existing.fields = { ...existing.fields, ...message.fields }; existing.localFields = { ...existing.localFields, ...message.fields }; existing.source = 'local'; }
