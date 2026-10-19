@@ -1,9 +1,11 @@
 ---
 id: TASK-123
 title: Session view shows a checkmark for a running background subagent
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-10-19 19:34'
+updated_date: '2026-10-19 19:36'
 labels:
   - bug
   - webview
@@ -20,11 +22,11 @@ In the Claude session view, a subagent launched in the background shows the succ
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A subagent whose task row is running shows the running spinner and running class in the session view, even when its Agent tool_result has arrived
-- [ ] #2 A subagent whose task row is terminal, or which has no task row, still shows its tool_result status (ok or error)
-- [ ] #3 error status is never masked by the running state
-- [ ] #4 Codex subagent rendering is unchanged
-- [ ] #5 Webview tests cover running, closed, and no-task-row cases
+- [x] #1 A subagent whose task row is running shows the running spinner and running class in the session view, even when its Agent tool_result has arrived
+- [x] #2 A subagent whose task row is terminal, or which has no task row, still shows its tool_result status (ok or error)
+- [x] #3 error status is never masked by the running state
+- [x] #4 Codex subagent rendering is unchanged
+- [x] #5 Webview tests cover running, closed, and no-task-row cases
 <!-- AC:END -->
 
 ## Definition of Done
@@ -32,3 +34,18 @@ In the Claude session view, a subagent launched in the background shows the succ
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[64135f35-eeab-422a-9a62-478e2f3279b5] SubagentView (blocks.tsx) derives status: error stays error; running task row (Codex: item pending, unchanged) gives pending; else item.status. Used for StatusMark and subagent-<status> class. 4 tests added in delegation.test.tsx (running, terminal, no row, error+running); the running test fails with the fix removed. Webview suite 1026 pass, webview build (tsc --noEmit + vite) ok. Docs: systemArchitecture.md and designs likely need no update (display-only derivation, no ownership/data-flow change); orchestrator to confirm. DoD items left unchecked for review.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-10-19 19:35
+---
+executor: claude; session: 64135f35-eeab-422a-9a62-478e2f3279b5; starting: derive effective status in SubagentView from running task row (branch worktree-agent-a50557f4bf3cbd2b3)
+---
+<!-- COMMENTS:END -->
