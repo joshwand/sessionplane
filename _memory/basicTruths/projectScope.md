@@ -10,7 +10,7 @@ clients remain future consumers of the same boundary.
 
 **Delivered scope:** M1/M2 core chat, edits, worktrees and Claude fork/model/config
 workflows; React sidebar and shared session-view logic; Codex core-loop parity;
-provider selection and environment configuration; a custom Providers/Environment
+provider selection and environment configuration; a custom Session defaults/Providers/Environment
 settings editor; packaged local releases. Codex's remaining human Extension Host acceptance is still tracked in
 TASK-18. Profile selection/fallback also retain explicit gaps under TASK-31.
 
@@ -26,8 +26,8 @@ TASK-17.5, including visible Extension Host delivery and a live provider respons
 **Planned or unfinished:** [web/remote clients](../knowledgeBase/designs/web-remote-mvp.md)
 (TASK-16), manual live provider switching (TASK-31.7), remaining fallback integration
 and acceptance. The [custom settings window](../knowledgeBase/designs/custom-settings-window.md)
-(TASK-67) covers provider and environment setup; Session defaults remain in native
-Settings. Do not equate an approved design or implemented backend with shipped UI or completed acceptance. Incompatible daemon RPC changes require explicit design approval.
+covers scoped session defaults, provider setup, advanced fields and environment
+configuration, with daemon-backed model catalogs. Do not equate an approved design or implemented backend with shipped UI or completed acceptance. Incompatible daemon RPC changes require explicit design approval.
 
 **Hard constraints:**
 

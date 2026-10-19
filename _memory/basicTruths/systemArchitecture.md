@@ -67,16 +67,17 @@ recorded session profiles remain available for existing-session resume.
 Shipped preset catalogs can be overlaid with live provider model lists by the daemon's
 `ModelDiscoveryService` (adapter interface, TTL cache, fallback to the shipped catalog,
 merge via `withCatalogOverrides()`). The additive `models.discover` RPC exposes
-validated profile discovery through the OpenAI-compatible adapter with source/error
+validated profile discovery through OpenRouter and explicit OpenAI-compatible adapters with source/error
 status. Explicit provider requests to `models.list` serve CLI-auth catalogs without
 creating a conversation or borrowing a session-specific runner environment. See
 [model catalog discovery](../knowledgeBase/designs/model-catalog-discovery.md).
 
-**Settings editor:** a singleton VS Code webview edits Providers and Environment
+**Settings editor:** a singleton VS Code webview edits Session defaults, Providers and Environment
 through typed messages in `session-view`. The extension's settings service validates
 scoped sparse writes and SecretStorage operations, retains per-target conflict
-baselines, and serializes its mutations. Its typed host contract also supports scoped
-session defaults and advanced profile fields; the expanded forms are being integrated.
+baselines, and serializes its mutations. Scoped defaults and advanced profile forms use the same contract. Model pickers
+request daemon catalogs independently of mutation state; refresh preserves saved choices
+and manual IDs, and request generations fence stale responses.
 The host adapter orders external refreshes;
 the React forms keep transient drafts and never receive stored secrets. Configuration
 and credential writes report separate outcomes. Native settings and existing secret

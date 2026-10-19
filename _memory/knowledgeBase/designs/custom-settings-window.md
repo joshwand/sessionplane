@@ -1,15 +1,11 @@
 # Custom settings window
 
-Implemented under TASK-67, limited to provider setup and environment variables.
-Existing native settings, secret commands, and the per-session SettingsPanel remain
-separate surfaces. The custom panel uses the same persisted settings and credentials.
+The custom editor covers Session defaults, Providers and Environment, including
+advanced profile fields and daemon model catalogs. Native settings and secret
+commands remain compatible alternate surfaces. The panel uses the same persisted
+settings and credentials; it does not edit CLI-owned configuration.
 
-The expansion below is approved for implementation under TASK-113, TASK-114 and
-TASK-89. The host contracts for defaults/advanced profile edits and the runtime
-machine-local profile filtering are integrated. Their new forms and model catalog
-consumers remain in implementation; the complete UI below is the target behavior.
-
-## Approved complete settings surface
+## Complete settings surface
 
 The custom window covers every vsagent-owned setting, including settings currently
 available only through native Settings or JSON. It does not edit the Claude or Codex
@@ -55,16 +51,15 @@ resume; its existing runtime integration gap remains separate work.
 
 All settings model selectors consume daemon-owned catalogs through the extension
 host. CLI-auth defaults use the corresponding unprofiled Claude or Codex model list,
-never an arbitrary session's list. The current `models.list` request has no explicit
-provider parameter, so settings needs an additive provider-selecting request path
-which preserves existing session callers and catalog isolation. Listing models must
+never an arbitrary session's list. The additive provider/refresh parameters on
+`models.list` preserve existing session callers and catalog isolation. Listing models must
 not create a conversational session or send a prompt.
 
 Profile primary/subagent selectors consume endpoint discovery through the daemon's
 `ModelDiscoveryService`, retaining shipped and manually configured entries as a
-fallback. This service currently has no server/RPC wiring; TASK-89 is the existing
-settings consumer task, and the missing discovery wiring and provider adapters must
-be completed as separate bounded deliverables. Do not substitute CLI-auth catalogs
+fallback. The host calls `models.discover` with the saved profile and resolves its
+credential without exposing secrets to the webview. OpenRouter and explicit
+OpenAI-compatible discovery are supported; unsupported endpoints retain their catalogs. Do not substitute CLI-auth catalogs
 for endpoint catalogs or label shipped entries as a successful live refresh.
 
 Offer searchable model selectors and Refresh. Preserve saved/manual IDs even when
@@ -104,8 +99,7 @@ brief: defaults host/contracts, defaults UI, advanced profile fields, machine-lo
 visibility, provider-selecting CLI catalog access, discovery wiring/adapters, and
 settings catalog UI. Sequence agents touching shared settings files. Commit each
 verified increment, review it, and independently run integration verification before
-merging. Keep this approved section distinct from the implemented specification
-below until the corresponding behavior lands.
+merging. The contract and persistence details below use the same scope rules.
 
 Verify setting coverage against the extension manifest and profile resolver; scope
 inheritance/reset, permission clamping, stale edits, storage errors and disabled
@@ -119,7 +113,7 @@ A user can choose a provider, paste an API key, select a model, and save. Adding
 environment secret requires only a variable name and its value. Common setup does
 not require JSON or manually named secret references.
 
-One **vsagent Settings** editor tab contains **Providers** and **Environment**.
+One **vsagent Settings** editor tab contains **Session defaults**, **Providers** and **Environment**.
 Open it through **vsagent: Open Settings** or a gear action in the sessions sidebar.
 Reopening focuses the existing tab in that window. Native settings descriptions link
 here for profile and secret setup.
@@ -278,7 +272,7 @@ interface StoredProfileFields {
   catalog?: { id: string; canonical: string; displayName?: string }[];
   env?: Record<string, string>;
   envSecrets?: Record<string, string>;
-  // Advanced fields remain editable through JSON and are preserved by the form.
+  // Advanced controls preserve sparse overrides and unknown stored fields.
   harnessBaseUrl?: Partial<Record<'claude' | 'codex', string>>;
   anthropicCredentialVar?: 'ANTHROPIC_API_KEY' | 'ANTHROPIC_AUTH_TOKEN';
 }
@@ -293,8 +287,9 @@ in that catalog. The credential variable is optional: when blank or absent,
 Codex `env_key`, and credential status text; the form shows the default as the empty
 field's placeholder, and a blank value is not stored. A profile with `noAuth: true`
 (for example a local proxy without authentication) ignores the credential; the form's "No
-authentication required" checkbox hides the credential and API key fields, no key is
-read or stored, and the daemon sends the `NO_AUTH_CREDENTIAL_PLACEHOLDER` constant
+authentication required" checkbox hides the credential and API key fields; new key
+submissions are rejected and existing keys are retained. Launch and discovery ignore
+them; conflict baselines may still digest stored keys. The daemon sends the `NO_AUTH_CREDENTIAL_PLACEHOLDER` constant
 from `protocol/providers.ts` as the Claude bearer token (clearing `ANTHROPIC_API_KEY`)
 or in the Codex `env_key` variable, defaulting to `VSAGENT_NO_AUTH_TOKEN` when none is
 named. Credential status for such a profile is `none` and is never reported missing. Reuse current validation. Profile IDs are map
@@ -338,12 +333,11 @@ Existing sources: `packages/protocol/src/providers.ts` and extension modules
 
 ## Deferred
 
-Custom Session defaults UI (models, permissions, fallback ordering); comprehensive
-advanced-profile forms; effective launch previews; connection tests/model discovery;
+Effective launch previews; connection tests; additional discovery adapters;
 OAuth; remote/browser settings; new scopes or credential isolation; live profile
 switching; automatic runner restarts; secret-vault management; import/export;
 transactional saves and persistent drafts. Native Settings/JSON remain available for
-these existing settings. No changes to fallback runtime behavior are part of this work.
+existing settings. No changes to fallback runtime behavior are part of this work.
 
 ## Acceptance
 
