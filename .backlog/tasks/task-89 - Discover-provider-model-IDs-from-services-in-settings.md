@@ -1,11 +1,11 @@
 ---
 id: TASK-89
 title: Discover provider model IDs from services in settings
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-21 21:47'
-updated_date: '2026-10-19 18:10'
+updated_date: '2026-10-19 18:13'
 labels:
   - settings
   - providers
@@ -29,18 +29,18 @@ Follow-up to TASK-67: populate the primary and subagent model pickers in the cus
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Users can populate and refresh both the primary and subagent model pickers from TASK-90's catalog-discovery service without starting a runner and without the UI layer making its own endpoint calls or handling credentials directly; large catalogs are searchable in both pickers.
-- [ ] #2 The UI clearly surfaces the loading, authentication-failure, timeout and unsupported-discovery states reported by the discovery service, and remains usable when the discovery service is serving a stale cached list.
-- [ ] #3 Manual IDs and saved selections survive errors or disappearance from remote results; refresh does not modify saved selections, defaults or canonical equivalence mappings.
-- [ ] #4 Discovery excludes known unsuitable non-text models per the filtering applied by the discovery service; TASK-89's part is limited to ensuring unsupported servers retain manual entry in the UI.
-- [ ] #5 Credentials remain in the extension host and go only to the intended discovery endpoint, never webview snapshots, model caches or logs.
-- [ ] #6 Tests cover UI states (loading, authentication failure, timeout, unsupported discovery, stale cache), preserved selections/defaults/canonical mappings, and manual IDs; discovery-response and failure-path tests belong to TASK-90. Canonical settings design and architecture are reconciled at completion.
+- [x] #1 Users can populate and refresh both the primary and subagent model pickers from TASK-90's catalog-discovery service without starting a runner and without the UI layer making its own endpoint calls or handling credentials directly; large catalogs are searchable in both pickers.
+- [x] #2 The UI clearly surfaces the loading, authentication-failure, timeout and unsupported-discovery states reported by the discovery service, and remains usable when the discovery service is serving a stale cached list.
+- [x] #3 Manual IDs and saved selections survive errors or disappearance from remote results; refresh does not modify saved selections, defaults or canonical equivalence mappings.
+- [x] #4 Discovery excludes known unsuitable non-text models per the filtering applied by the discovery service; TASK-89's part is limited to ensuring unsupported servers retain manual entry in the UI.
+- [x] #5 Credentials remain in the extension host and go only to the intended discovery endpoint, never webview snapshots, model caches or logs.
+- [x] #6 Tests cover UI states (loading, authentication failure, timeout, unsupported discovery, stale cache), preserved selections/defaults/canonical mappings, and manual IDs; discovery-response and failure-path tests belong to TASK-90. Canonical settings design and architecture are reconciled at completion.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -71,6 +71,8 @@ Follow-up to TASK-67: populate the primary and subagent model pickers in the cus
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex agent openrouter_resume checkpoint 1964337: settings defaults use per-agent daemon catalogs; saved profile selectors use discovery with manual IDs, source/errors, refresh and request fencing. Sparse preset overrides stay sparse; hidden noAuth key drafts are not submitted. Agent passed typecheck/build and 14 catalog, 28 custom, 20 picker, 8 defaults, 7 environment tests. Parent independently passed 28 custom tests; catalog regression verification running. Visibility UI follows separately.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex: adversarial reviewer advanced_resume found selecting shipped model cancelled pending catalog reset. Agent openrouter_resume fixed in c828c5c with two regressions (16 catalog integration tests total) and typecheck. Parent full workspace verification follows. Parent independently passed prior 14 catalog tests and 7 visibility tests.
+
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex parent verification: Parent independently passed full workspace build and all 3138 tests (5 opt-in live tests skipped), plus focused tests and isolated Chrome desktop/narrow light/dark settings interaction checks. Adversarial review findings fixed. Canonical reconciliation: _memory/basicTruths/systemArchitecture.md, projectScope.md, repoStructure.md; designs/custom-settings-window.md, model-catalog-discovery.md, session-profile-selection.md. Completed isolated branches merged with ancestry; worktrees cleaned. No release/install performed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -83,3 +85,9 @@ session: 01a0fb2c-4458-7671-ac40-a8e12f26a063
 starting: Implement daemon-backed settings catalogs with the approved expanded settings surface; prerequisite daemon wiring will be handled as a bounded increment.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] Daemon-backed searchable CLI and provider model selectors support refresh, safe source/errors and manual IDs. Saved choices/canonical metadata survive refresh; sparse preset catalogs and pending catalog reset regressions fixed. Browser verified refresh persistence, auth/timeout/unsupported states and responsive layouts. Parent independently passed full workspace build and all 3138 tests (5 opt-in live tests skipped), plus focused tests and isolated Chrome desktop/narrow light/dark settings interaction checks. Adversarial review findings fixed. Canonical reconciliation: _memory/basicTruths/systemArchitecture.md, projectScope.md, repoStructure.md; designs/custom-settings-window.md, model-catalog-discovery.md, session-profile-selection.md. Completed isolated branches merged with ancestry; worktrees cleaned. No release/install performed.
+<!-- SECTION:FINAL_SUMMARY:END -->
