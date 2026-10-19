@@ -316,7 +316,10 @@ edits, dirty state, and save status. Do not build generic field provenance, type
 patch algebra, or effective-launch snapshot abstractions.
 
 Use a small set of concrete host messages: load settings, save/reset/delete profile,
-set/remove provider key, save/remove environment variable, and set primary profile.
+set/remove provider key, save/remove environment variable, set primary profile,
+save/reset defaults, set profile visibility and load models. Catalog responses are
+read-only and separate from mutation snapshots; scope/target/request generations
+reject late responses, and settled mutations restart outstanding catalog reads.
 Each mutation includes its scope and profile/variable identity as applicable, plus a
 request ID. Responses carry success or a safe validation/storage error and refreshed
 affected data. The host retains baselines for open forms and validates every target;

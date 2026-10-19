@@ -63,7 +63,9 @@ composer's idle-only profile picker; quota and manual switches share the daemon'
 translation in `protocol`. Cross-agent switching is not implemented. See [provider profiles](../knowledgeBase/designs/session-profile-selection.md).
 Machine-scoped `disabledProviderProfiles` filters new-session and composer choices;
 the extension rechecks visibility before launching or switching. Definitions and
-recorded session profiles remain available for existing-session resume.
+recorded session profiles remain available for existing-session resume. Settings
+exposes an Enabled on this machine control; its host refuses disabling primary or
+fallback references in any available scope until those references are removed.
 Shipped preset catalogs can be overlaid with live provider model lists by the daemon's
 `ModelDiscoveryService` (adapter interface, TTL cache, fallback to the shipped catalog,
 merge via `withCatalogOverrides()`). The additive `models.discover` RPC exposes

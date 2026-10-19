@@ -3,7 +3,7 @@
 The discovery core lives in `packages/daemon/src/model-discovery.ts` (TASK-90).
 The daemon constructs it, registers the OpenAI-compatible and OpenRouter adapters, and
 exposes them through `models.discover` (TASK-120). The remaining adapters are TASK-90.2,
-90.3 and 90.5. Settings host/UI consumers are being integrated under TASK-89.
+90.3 and 90.5. Settings host/UI consumers use the detailed RPC under TASK-89.
 
 ## Problem
 
@@ -134,5 +134,4 @@ canonical mappings.
 - Settings discovery refuses workspace-profile requests in untrusted workspaces
   before reading credentials or calling the daemon. User-scope discovery excludes
   workspace overrides.
-- Settings consumes the detailed RPC without changing saved choices on refresh.
-  Automatic fallback catalog wiring remains separate from settings discovery.
+- Automatic fallback catalog wiring remains separate from settings discovery.
