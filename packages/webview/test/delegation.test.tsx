@@ -317,6 +317,49 @@ describe('subagent controls', () => {
     state: 'running',
   };
 
+  describe('status mark', () => {
+    const markOf = (container: HTMLElement): string | null =>
+      container.querySelector('summary .glyph')?.getAttribute('aria-label') ?? null;
+    const classOf = (container: HTMLElement): string =>
+      container.querySelector('details.subagent')?.className ?? '';
+
+    it('shows running, not succeeded, for an ok item whose task row is running', () => {
+      const item = subagent({ agentId: 'agent-1', status: 'ok' });
+      const { container } = withDelegation(<ChatItemView item={item} />, { tasks: [runningTask] });
+      const pending = withDelegation(<ChatItemView item={subagent({ status: 'pending' })} />);
+      expect(markOf(container)).toBe(markOf(pending.container));
+      expect(markOf(container)).not.toBe(
+        markOf(withDelegation(<ChatItemView item={item} />).container),
+      );
+      expect(container.querySelector('summary .glyph')?.textContent).not.toBe('✓');
+      expect(classOf(container)).toContain('subagent-pending');
+      expect(classOf(container)).not.toContain('subagent-ok');
+    });
+
+    it('keeps the check once the task row is terminal', () => {
+      const item = subagent({ agentId: 'agent-1', status: 'ok' });
+      const { container } = withDelegation(<ChatItemView item={item} />, {
+        tasks: [{ ...runningTask, state: 'ok' }],
+      });
+      expect(container.querySelector('summary .glyph')?.textContent).toBe('✓');
+      expect(classOf(container)).toContain('subagent-ok');
+    });
+
+    it('keeps the check when there is no task row', () => {
+      const item = subagent({ agentId: 'agent-1', status: 'ok' });
+      const { container } = withDelegation(<ChatItemView item={item} />, { tasks: [] });
+      expect(container.querySelector('summary .glyph')?.textContent).toBe('✓');
+      expect(classOf(container)).toContain('subagent-ok');
+    });
+
+    it('never masks an error with a running task row', () => {
+      const item = subagent({ agentId: 'agent-1', status: 'error' });
+      const { container } = withDelegation(<ChatItemView item={item} />, { tasks: [runningTask] });
+      expect(container.querySelector('summary .glyph')?.textContent).toBe('✕');
+      expect(classOf(container)).toContain('subagent-error');
+    });
+  });
+
   it('offers Cancel only while the task is running', () => {
     const item = subagent({ agentId: 'agent-1', status: 'pending' });
     const live = withDelegation(<ChatItemView item={item} />, { tasks: [runningTask] });
