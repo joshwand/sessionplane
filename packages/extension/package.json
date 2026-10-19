@@ -57,6 +57,10 @@
         "icon": "$(add)"
       },
       {
+        "command": "vsagent.newSessionWithProvider",
+        "title": "vsagent: New Session with Provider…"
+      },
+      {
         "command": "vsagent.newSessionInAnotherWorkspace",
         "title": "vsagent: New Session in Another Workspace…"
       },

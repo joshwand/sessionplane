@@ -8,7 +8,7 @@ import { RpcErrorCodes } from '@vsagent/protocol';
 import type { AgentProvider, ProviderProfile, Session } from '@vsagent/protocol';
 import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from '@vsagent/session-view';
 
-import { pickAgentAndProfile, resolvePickedProfile } from './agent-profile-picker.js';
+import { pickAgentAndProfile, resolvePickedProfile, resolveConfiguredSessionPick } from './agent-profile-picker.js';
 import { ChatPanels, type SetProfileResolution } from './chat-panel.js';
 import { buildComposerProfileOptions } from './composer-profiles.js';
 import { DaemonClient, DaemonRpcError, type VersionSkew } from './daemon-client.js';
@@ -741,7 +741,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
    * normal command prefers the current workspace; the other-workspace command
    * deliberately bypasses it and opens the existing recent-project picker.
    */
-  const createSession = async (projectPath?: string, pickAnotherWorkspace = false): Promise<void> => {
+  const createSession = async (projectPath?: string, pickAnotherWorkspace = false, providerMode: 'default' | 'explicit' = 'default'): Promise<void> => {
     if (client === undefined || !client.connected) {
       void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
       return;
@@ -789,7 +789,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         showQuickPick: (items, options) => vscode.window.showQuickPick(items, options),
         showInputBox: (options) => vscode.window.showInputBox(options),
         showWarningMessage: (message) => void vscode.window.showWarningMessage(message),
-      });
+      }, providerMode);
       if (picked === undefined) return;
       // VS Code configuration objects are snapshots. Refresh after the picker
       // closes so disabled/deleted profiles cannot launch through a stale row.
@@ -815,11 +815,11 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       // env/envSecrets can satisfy a credential without a redundant key
       // prompt. Re-resolve anyway: a settings edit between picking and launch
       // must not send the picker's stale profile object to the daemon.
-      const resolvedPick = resolvePickedProfile(picked, profilePreferences);
+      const resolvedPick = providerMode === 'default' ? resolveConfiguredSessionPick(picked, configuration) : resolvePickedProfile(picked, profilePreferences);
       if (!resolvedPick.ok) {
         void vscode.window.showErrorMessage(
           `vsagent: ${resolvedPick.error}; session was not started. ` +
-            'Open the new-session picker again to choose another profile.',
+            'Check the configured default or use New Session with Provider to choose another profile.',
         );
         return;
       }
@@ -865,6 +865,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
 
   context.subscriptions.push(
     vscode.commands.registerCommand('vsagent.newSession', () => createSession()),
+    vscode.commands.registerCommand('vsagent.newSessionWithProvider', () => createSession(undefined, false, 'explicit')),
     vscode.commands.registerCommand('vsagent.newSessionInAnotherWorkspace', () => createSession(undefined, true)),
     vscode.commands.registerCommand('vsagent.newSessionInProject', (argument: unknown) => {
       const { projectPath } = rowCommandTarget(argument);

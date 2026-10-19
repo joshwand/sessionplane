@@ -8,6 +8,7 @@ import type { ConfigurationReader } from "../src/preferences.js";
 import {
   pickAgentAndProfile,
   resolvePickedProfile,
+  resolveConfiguredSessionPick,
   type AgentProfilePickItem,
   type PickAgentAndProfileDeps,
 } from "../src/agent-profile-picker.js";
@@ -371,5 +372,62 @@ describe("disabled profile selections", () => {
     d.showInputBox = async () => { throw new Error("must not ask for a key"); };
     expect(await pickAgentAndProfile(d)).toBeUndefined();
     expect(d.warnings.join(" ")).toContain("disabled on this machine");
+  });
+});
+
+
+describe("ordinary New Session uses configured defaults", () => {
+  it.each(["claude", "codex"] as const)("offers only agents and automatically uses %s's default and configured model", async (provider) => {
+    const d = deps({
+      config: config({ [`${provider}.primaryProfile`]: "zai", providerProfiles: { zai: { primaryModel: "custom-model", catalog: [{ id: "custom-model", canonical: "custom-model" }] } } }),
+      secrets: secretStore({ zai: "saved-key" }),
+      choose: (items) => items.find((item) => item.provider === provider),
+    });
+    const result = await pickAgentAndProfile(d, "default");
+    expect(d.offered[0]!.map((item) => item.label)).toEqual(["Claude Code", "Codex CLI"]);
+    expect(d.offered[0]!.every((item) => item.profile === undefined)).toBe(true);
+    expect(result).toMatchObject({ provider, profile: { id: "zai" }, model: "custom-model" });
+  });
+
+  it.each(["claude", "codex"] as const)("uses %s CLI auth and CLI model when no primary is configured", async (provider) => {
+    const d = deps({ config: config({ [`${provider}.defaultModel`]: "manual-cli-model" }), secrets: secretStore(), choose: items => items.find(item => item.provider === provider) });
+    expect(await pickAgentAndProfile(d, "default")).toEqual({ provider, model: "manual-cli-model" });
+  });
+
+  it.each(["missing", "disabled", "incompatible"] as const)("refuses a %s configured primary instead of launching CLI auth", async (kind) => {
+    const primary = kind === "missing" ? "gone" : "zai";
+    const d = deps({ config: config({ "claude.primaryProfile": primary, ...(kind === "disabled" ? { disabledProviderProfiles: [primary] } : {}), ...(kind === "incompatible" ? { providerProfiles: { zai: { harnesses: ["codex"] } } } : {}) }), secrets: secretStore(), choose: items => items[0] });
+    expect(await pickAgentAndProfile(d, "default")).toBeUndefined();
+    expect(d.warnings.join(" ")).toMatch(/disabled|unavailable/);
+  });
+
+  it("prompts for the configured default's missing credential and returns to agent selection on cancel", async () => {
+    let attempts = 0;
+    const d = deps({ config: config({ "claude.primaryProfile": "zai" }), secrets: secretStore(), ambient: {}, choose: items => attempts++ === 0 ? items[0] : undefined, inputBoxAnswers: [undefined] });
+    expect(await pickAgentAndProfile(d, "default")).toBeUndefined();
+    expect(d.offered).toHaveLength(2);
+    expect(d.offered.every(items => items.length === 2)).toBe(true);
+  });
+
+  it("stores the configured default's typed key before returning it", async () => {
+    const secrets = secretStore();
+    const d = deps({ config: config({ "claude.primaryProfile": "zai" }), secrets, ambient: {}, choose: items => items[0], inputBoxAnswers: ["typed-key"] });
+    expect(await pickAgentAndProfile(d, "default")).toMatchObject({ profile: { id: "zai" } });
+    expect(secrets.stored.get("zai")).toBe("typed-key");
+  });
+
+  it("keeps explicit CLI authentication available despite a configured default", async () => {
+    const d = deps({ config: config({ "claude.primaryProfile": "zai" }), secrets: secretStore(), choose: items => items.find(item => item.provider === "claude" && item.profile === undefined) });
+    expect(await pickAgentAndProfile(d, "explicit")).toEqual({ provider: "claude" });
+    expect(d.offered[0]!.length).toBeGreaterThan(2);
+  });
+
+  it("rejects default changes or deletion after selection and re-resolves unchanged profile definitions", () => {
+    const previous = resolveProfilePreferences(config({ "claude.primaryProfile": "zai" }), "claude");
+    const picked = { provider: "claude" as const, profile: previous.primaryProfile! };
+    expect(resolveConfiguredSessionPick(picked, config({}))).toMatchObject({ ok: false });
+    expect(resolveConfiguredSessionPick(picked, config({ "claude.primaryProfile": "gone" }))).toMatchObject({ ok: false });
+    expect(resolveConfiguredSessionPick(picked, config({ "claude.primaryProfile": "zai", disabledProviderProfiles: ["zai"] }))).toMatchObject({ ok: false });
+    expect(resolveConfiguredSessionPick(picked, config({ "claude.primaryProfile": "zai", providerProfiles: { zai: { baseUrl: "https://updated.test" } } }))).toMatchObject({ ok: true, profile: { id: "zai", baseUrl: "https://updated.test" } });
   });
 });

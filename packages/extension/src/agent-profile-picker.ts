@@ -207,8 +207,33 @@ export function resolvePickedProfile(
   return { ok: true, profile: rescoped, model: rescoped.primaryModel };
 }
 
+/** Resolve an ordinary New Session default without falling back to another authentication source. */
+export function resolveConfiguredSessionProfile(
+  config: ConfigurationReader,
+  provider: AgentProvider,
+): ResolvePickedProfileResult {
+  const requested = config.get<unknown>(`${provider}.primaryProfile`);
+  const id = typeof requested === "string" ? requested.trim() : "";
+  const preferences = resolveProfilePreferences(config, provider);
+  if (id !== "") {
+    if (preferences.disabledProfileIds.includes(id)) return { ok: false, error: disabledProfileSelectionError(id) };
+    if (preferences.primaryProfile?.id !== id) return { ok: false, error: `Configured ${provider} default profile '${id}' is unavailable. Fix the default in vsagent Settings or use New Session with Provider.` };
+  } else if (requested !== undefined && typeof requested !== "string") {
+    return { ok: false, error: `Configured ${provider} default profile is invalid. Fix it in vsagent Settings.` };
+  }
+  return { ok: true, ...(preferences.primaryProfile ? { profile: preferences.primaryProfile } : {}), ...(preferences.model !== undefined ? { model: preferences.model } : {}) };
+}
+
+/** Reject a changed default instead of silently launching a different authentication choice. */
+export function resolveConfiguredSessionPick(picked: PickAgentAndProfileResult, config: ConfigurationReader): ResolvePickedProfileResult {
+  const current = resolveConfiguredSessionProfile(config, picked.provider);
+  if (current.ok && current.profile?.id !== picked.profile?.id) return { ok: false, error: "The configured default provider changed while choosing the session. Start New Session again." };
+  return current;
+}
+
 /**
- * The combined agent-and-provider-profile pick. Selecting a profile with no
+ * Ordinary creation offers agents and applies their configured defaults;
+ * explicit creation offers the combined agent/provider picker. A profile with no
  * stored credential and no ambient environment variable prompts for a key and
  * stores it in SecretStorage before returning; cancelling that prompt returns
  * to the pick rather than resolving to a session certain to fail on its first
@@ -216,19 +241,27 @@ export function resolvePickedProfile(
  */
 export async function pickAgentAndProfile(
   deps: PickAgentAndProfileDeps,
+  mode: "default" | "explicit" = "explicit",
 ): Promise<PickAgentAndProfileResult | undefined> {
   for (;;) {
     const warnings = new Set<string>();
     const items: AgentProfilePickItem[] = [];
     for (const provider of AGENT_ORDER) {
-      items.push(...(await buildAgentSection(provider, deps, warnings)));
+      if (mode === "default") items.push({ label: AGENT_LABELS[provider], provider });
+      else items.push(...(await buildAgentSection(provider, deps, warnings)));
     }
     for (const warning of warnings) deps.showWarningMessage(`vsagent: ${warning}`);
 
-    const picked = await deps.showQuickPick(items, {
-      placeHolder: "Agent and provider for the new session",
+    let picked = await deps.showQuickPick(items, {
+      placeHolder: mode === "default" ? "Agent for the new session (uses your configured default provider)" : "Agent and provider for the new session",
     });
     if (picked === undefined || picked.provider === undefined) return undefined;
+    const provider = picked.provider;
+    if (mode === "default") {
+      const resolved = resolveConfiguredSessionProfile(deps.config, picked.provider);
+      if (!resolved.ok) { deps.showWarningMessage(`vsagent: ${resolved.error}`); return undefined; }
+      picked = { label: picked.label, provider: picked.provider, ...(resolved.profile ? { profile: resolved.profile } : {}), ...(resolved.model !== undefined ? { model: resolved.model } : {}) };
+    }
 
     if (picked.profile !== undefined) {
       if (getDisabledProfileIds(deps.config).includes(picked.profile.id)) {
@@ -249,7 +282,7 @@ export async function pickAgentAndProfile(
     }
 
     return {
-      provider: picked.provider,
+      provider,
       ...(picked.profile !== undefined ? { profile: picked.profile } : {}),
       ...(picked.model !== undefined ? { model: picked.model } : {}),
     };
