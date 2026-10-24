@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-24 06:05'
-updated_date: '2026-10-24 00:27'
+updated_date: '2026-10-24 00:44'
 labels:
   - unscheduled
   - composer
@@ -35,14 +35,13 @@ Need to add the pending message to the transcript view optimistically / in memor
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Draft, awaiting user approval of the open decisions.
-Likely main cause (unmeasured): the queue clears inFlight when the status becomes running, which for Claude happens synchronously in runner.send, so the message is visible nowhere until the CLI writes JSONL and the watcher (debounce 50ms, poll fallback 5s) emits chat.append. The first send also pays ensureResumed (runner spawn).
+Approved decisions: the target covers the pending echo only (visible within one frame of Enter). Runner-to-disk latency is outside our control and is measured and recorded, with no target. The pending row is styled differently from a confirmed row, with no height change on swap. No pre-resume. Daemon-published pending rows for other clients are deferred to TASK-129.
+Likely main cause (unmeasured): the queue clears inFlight on status running, which for Claude is set synchronously in runner.send, so the message is visible nowhere until the CLI writes JSONL and the watcher (debounce 50ms, poll fallback 5s) emits chat.append. The first send also pays ensureResumed.
 1. D1: env-gated latency tracing (VSAGENT_TRACE_LATENCY) plus an optional clientMessageId threaded through ViewMessage, the sessions.send/interruptAndSend RPCs and Runner.send. No behaviour change when the flag is off.
-2. D2: measure hosted Claude (idle and first-send), hosted Codex, busy/queued sends and external CLI sessions. Verify that Claude persists SDKUserMessage.uuid as the record uuid and whether Codex turn/start accepts a clientId. Write _memory/knowledgeBase/designs/composer-latency.md with the per-hop table, the source of delay and the target.
-3. D3: runner id passthrough (claude-sdk uuid, Codex clientId or turn-order mapping, server buffered/switch queues keep the id).
-4. D4: webview-owned pending rows keyed by clientMessageId, added on queue release and reconciled by exact id on append, removed on sendFailed. queue.ts semantics unchanged.
-5. D5: hardening: stable virtualizer key/height across the swap, hydration while a row is pending, the not-confirmed fallback, and fallback matching.
-Optional D6: pre-resume to take the runner spawn off the first send (needs approval).
+2. D2: measure hosted Claude (idle and first-send), hosted Codex, busy/queued sends and external CLI sessions. Verify that Claude persists SDKUserMessage.uuid as the record uuid, whether Codex turn/start accepts a clientId, and which SDK option echoes user messages. Write _memory/knowledgeBase/designs/composer-latency.md with the per-hop table, the source of delay and the target.
+3. D3: runner id passthrough (claude-sdk uuid, Codex clientId or turn-order mapping, server buffered/switch queues keep the id). The Claude SDK user echo is forwarded as a delivery-status event only, never as a transcript item.
+4. D4: webview-owned pending rows keyed by clientMessageId, added on queue release, moved sending->delivered on the SDK echo, reconciled by exact id on append. queue.ts semantics unchanged.
+5. D5: failure and stability: "Send failed" only on an actual daemon/RPC send failure; "Not confirmed" with Resend when the turn ends with no matching row. Stable virtualizer key/height across the swap, hydration while a row is pending, fallback matching.
 Machine-wide observer polling stays untouched.
 <!-- SECTION:PLAN:END -->
 
