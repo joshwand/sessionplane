@@ -1,4 +1,5 @@
-// sessions.send with attachments, over the real RPC path.
+// Latency trace plumbing for sessions.send / interruptAndSend: clientMessageId
+// is accepted, and D1/D2 trace lines are written only when tracing is enabled.
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

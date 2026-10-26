@@ -11,6 +11,7 @@ export function formatLatencyTrace(
   hop: 'webview' | 'extension',
   id: string,
   marks: Record<string, number>,
+  outcome?: 'ok' | 'retried' | 'failed',
 ): string {
-  return `latency-trace ${JSON.stringify({ hop, id, marks })}`;
+  return `latency-trace ${JSON.stringify({ hop, id, marks, ...(outcome !== undefined ? { outcome } : {}) })}`;
 }

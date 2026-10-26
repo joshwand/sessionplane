@@ -26,6 +26,7 @@ import {
 } from '@vsagent/transcript';
 
 import { envInt, resolveSidecarMaxBytes } from './env.js';
+import { describeError, log } from './log.js';
 import { latencyTraceEnabled, traceFeedUserItem } from './latency-trace.js';
 
 const FULL_LOAD_LIMIT_BYTES = 8 * 1024 * 1024;
@@ -99,6 +100,7 @@ export class SessionFeed {
   private stopWatchingSidecars: (() => void) | undefined;
   private draining = false;
   private drainQueued = false;
+  private queuedSource: WatchTrigger | undefined;
   private refreshingSidecars = false;
   private sidecarRefreshQueued = false;
   private sidecarDebounceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -403,13 +405,16 @@ export class SessionFeed {
   async drain(source?: WatchTrigger): Promise<void> {
     if (this.draining) {
       this.drainQueued = true;
+      this.queuedSource = source;
       return;
     }
     this.draining = true;
+    let current = source;
     try {
       do {
         this.drainQueued = false;
-        await this.drainOnce(source);
+        await this.drainOnce(current);
+        current = this.queuedSource;
       } while (this.drainQueued);
     } finally {
       this.draining = false;
@@ -440,7 +445,11 @@ export class SessionFeed {
       if (!isRecordLine(parsed)) continue;
       const { appended, updated } = reducer.feed(parsed);
       for (const item of appended) {
-        if (item.kind === 'user') void this.traceUserItem(item.id, source);
+        if (item.kind === 'user') {
+          this.traceUserItem(item.id, source).catch((error: unknown) => {
+            log('warn', `latency trace failed: ${describeError(error)}`);
+          });
+        }
         for (const l of this.listeners) l.onAppend(item);
       }
       for (const item of updated) {

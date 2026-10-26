@@ -1321,11 +1321,12 @@ export class ChatPanels {
       const result = await this.client.call('sessions.send', params);
       if (trace) {
         marks['E3'] = Date.now();
-        this.log(formatLatencyTrace('extension', clientMessageId, marks));
+        this.log(formatLatencyTrace('extension', clientMessageId, marks, 'ok'));
       }
       postAttachedTokens(result);
       return;
     } catch (firstError) {
+      if (trace) marks['E3'] = Date.now();
       // NotAttached is the daemon's guarantee that this turn never reached a
       // runner. It can happen after the panel remembered a now-dead runner.
       // Resume once and retry only this known-unsent case: other failures may
@@ -1335,9 +1336,17 @@ export class ChatPanels {
         try {
           await this.ensureResumed(sessionId);
           const result = await this.client.call('sessions.send', params);
+          if (trace) {
+            marks['E3'] = Date.now();
+            this.log(formatLatencyTrace('extension', clientMessageId, marks, 'retried'));
+          }
           postAttachedTokens(result);
           return;
         } catch (retryError) {
+          if (trace) {
+            marks['E3'] = Date.now();
+            this.log(formatLatencyTrace('extension', clientMessageId, marks, 'failed'));
+          }
           this.resumed.delete(sessionId);
           this.log(`send retry failed for ${sessionId}: ${String(retryError)}`);
           void panel.webview.postMessage({
@@ -1347,6 +1356,7 @@ export class ChatPanels {
           return;
         }
       }
+      if (trace) this.log(formatLatencyTrace('extension', clientMessageId, marks, 'failed'));
       this.resumed.delete(sessionId);
       this.log(`send failed for ${sessionId}: ${String(firstError)}`);
       void panel.webview.postMessage({
@@ -1406,13 +1416,17 @@ export class ChatPanels {
       const result = await this.client.call('sessions.interruptAndSend', params);
       if (trace) {
         marks['E3'] = Date.now();
-        this.log(formatLatencyTrace('extension', clientMessageId, marks));
+        this.log(formatLatencyTrace('extension', clientMessageId, marks, 'ok'));
       }
       if (result.attachedTokens !== undefined) {
         void panel.webview.postMessage({ type: 'attachedTokens', tokens: result.attachedTokens.tokens, partial: result.attachedTokens.partial });
       }
       void panel.webview.postMessage({ type: 'interruptAndSendAccepted' });
     } catch (error) {
+      if (trace) {
+        marks['E3'] = Date.now();
+        this.log(formatLatencyTrace('extension', clientMessageId, marks, 'failed'));
+      }
       this.log(`interrupt and send failed for ${sessionId}: ${String(error)}`);
       void panel.webview.postMessage({ type: 'sendFailed', message: sendFailureMessage(error) });
     }

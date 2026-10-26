@@ -451,6 +451,7 @@ interface PendingInterruptSend {
   runner: Runner;
   text: string;
   attachments?: UserContentBlock[];
+  clientMessageId?: string;
   estimate?: RpcRequestMap['sessions.send']['result']['attachedTokens'];
   interruptConfirmed: boolean;
   yielded: boolean;
@@ -650,7 +651,7 @@ export class DaemonServer {
    */
   private readonly pendingSendsDuringSwitch = new Map<
     string,
-    { text: string; attachments?: readonly UserContentBlock[] }[]
+    { text: string; attachments?: readonly UserContentBlock[]; clientMessageId?: string }[]
   >();
 
   /**
@@ -660,7 +661,7 @@ export class DaemonServer {
    * rather than one of them risking a send straight to a runner that is
    * mid-teardown or landing ahead of the still-unsent replay.
    */
-  private queueSendDuringSwitch(sessionId: string, entry: { text: string; attachments?: readonly UserContentBlock[] }): void {
+  private queueSendDuringSwitch(sessionId: string, entry: { text: string; attachments?: readonly UserContentBlock[]; clientMessageId?: string }): void {
     const queue = this.pendingSendsDuringSwitch.get(sessionId) ?? [];
     queue.push(entry);
     this.pendingSendsDuringSwitch.set(sessionId, queue);
@@ -2519,6 +2520,7 @@ export class DaemonServer {
         const entry = {
           text: p.text,
           ...(validated !== undefined ? { attachments: validated.blocks } : {}),
+          ...(p.clientMessageId !== undefined ? { clientMessageId: p.clientMessageId } : {}),
         };
         // A quota switch or a manual profiles.set switch (including one to no
         // profile at all) removes the old runner before the new one is ready
@@ -2647,7 +2649,11 @@ export class DaemonServer {
         // back to the old status-based check.
         const turnActive = runner.turnActive ?? (runner.status !== 'idle');
         if (!turnActive) {
-          const entry = { text: p.text, ...(validated !== undefined ? { attachments: validated.blocks } : {}) };
+          const entry = {
+            text: p.text,
+            ...(validated !== undefined ? { attachments: validated.blocks } : {}),
+            ...(p.clientMessageId !== undefined ? { clientMessageId: p.clientMessageId } : {}),
+          };
           // Same in-flight-switch handling sessions.send gives an ordinary
           // send: this branch already skips the interrupt path, so without
           // this check it would send straight to a runner that a quota or
@@ -2697,6 +2703,7 @@ export class DaemonServer {
             runner,
             text: p.text,
             ...(validated !== undefined ? { attachments: validated.blocks, estimate: validated.estimate } : {}),
+            ...(p.clientMessageId !== undefined ? { clientMessageId: p.clientMessageId } : {}),
             interruptConfirmed: false,
             yielded: false,
             resolve,
@@ -4788,6 +4795,7 @@ export class DaemonServer {
           ...(pending.attachments !== undefined ? { attachments: pending.attachments } : {}),
         });
       }
+      traceRunnerSend('sessions.interruptAndSend', sessionId, pending.clientMessageId);
       runner.send(pending.text, pending.attachments);
       pending.resolve(pending.estimate === undefined ? { ok: true } : { ok: true, attachedTokens: pending.estimate });
     } catch (error) {
@@ -5258,6 +5266,7 @@ export class DaemonServer {
         const newRunner = this.runners.get(attachedSessionId);
         let lastSent: { text: string; attachments?: readonly UserContentBlock[] } | undefined;
         for (const queuedEntry of queued) {
+          traceRunnerSend('sessions.send(queued)', attachedSessionId, queuedEntry.clientMessageId);
           newRunner?.send(queuedEntry.text, queuedEntry.attachments);
           lastSent = queuedEntry;
         }
