@@ -114,6 +114,7 @@ import {
   type WorktreeInfo,
 } from './worktree.js';
 import { configureLog, describeError, log } from './log.js';
+import { traceRpcEntered, traceRunnerSend } from './latency-trace.js';
 import { Observer, isBackgroundDriver, type ExternalSessionState } from './observer.js';
 import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
 import { BUSY_RUNNER_STATUSES } from './idle.js';
@@ -450,6 +451,7 @@ interface PendingInterruptSend {
   runner: Runner;
   text: string;
   attachments?: UserContentBlock[];
+  clientMessageId?: string;
   estimate?: RpcRequestMap['sessions.send']['result']['attachedTokens'];
   interruptConfirmed: boolean;
   yielded: boolean;
@@ -649,7 +651,7 @@ export class DaemonServer {
    */
   private readonly pendingSendsDuringSwitch = new Map<
     string,
-    { text: string; attachments?: readonly UserContentBlock[] }[]
+    { text: string; attachments?: readonly UserContentBlock[]; clientMessageId?: string }[]
   >();
 
   /**
@@ -659,7 +661,7 @@ export class DaemonServer {
    * rather than one of them risking a send straight to a runner that is
    * mid-teardown or landing ahead of the still-unsent replay.
    */
-  private queueSendDuringSwitch(sessionId: string, entry: { text: string; attachments?: readonly UserContentBlock[] }): void {
+  private queueSendDuringSwitch(sessionId: string, entry: { text: string; attachments?: readonly UserContentBlock[]; clientMessageId?: string }): void {
     const queue = this.pendingSendsDuringSwitch.get(sessionId) ?? [];
     queue.push(entry);
     this.pendingSendsDuringSwitch.set(sessionId, queue);
@@ -2472,6 +2474,7 @@ export class DaemonServer {
       }
       case 'sessions.send': {
         const p = params as RpcRequestMap['sessions.send']['params'];
+        traceRpcEntered('sessions.send', p.sessionId, p.clientMessageId);
         // The prose is a string or the request is malformed; a runner that
         // inspects it (an attachment-only turn carries no text block) would
         // otherwise fail with a TypeError reported as an internal error.
@@ -2517,6 +2520,7 @@ export class DaemonServer {
         const entry = {
           text: p.text,
           ...(validated !== undefined ? { attachments: validated.blocks } : {}),
+          ...(p.clientMessageId !== undefined ? { clientMessageId: p.clientMessageId } : {}),
         };
         // A quota switch or a manual profiles.set switch (including one to no
         // profile at all) removes the old runner before the new one is ready
@@ -2546,6 +2550,7 @@ export class DaemonServer {
         if (this.profileChains.has(p.sessionId)) {
           this.bufferedTurns.set(p.sessionId, entry);
         }
+        traceRunnerSend('sessions.send', p.sessionId, p.clientMessageId);
         runner.send(p.text, validated?.blocks);
         return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
       }
@@ -2612,6 +2617,7 @@ export class DaemonServer {
       }
       case 'sessions.interruptAndSend': {
         const p = params as RpcRequestMap['sessions.interruptAndSend']['params'];
+        traceRpcEntered('sessions.interruptAndSend', p.sessionId, p.clientMessageId);
         if (typeof p.text !== 'string') throw new RpcError(RpcErrorCodes.InvalidParams, 'text must be a string');
         const target = await this.findSessionAnywhere(p.sessionId);
         this.rejectRawCodexSlashCommand(target, p.text);
@@ -2643,7 +2649,11 @@ export class DaemonServer {
         // back to the old status-based check.
         const turnActive = runner.turnActive ?? (runner.status !== 'idle');
         if (!turnActive) {
-          const entry = { text: p.text, ...(validated !== undefined ? { attachments: validated.blocks } : {}) };
+          const entry = {
+            text: p.text,
+            ...(validated !== undefined ? { attachments: validated.blocks } : {}),
+            ...(p.clientMessageId !== undefined ? { clientMessageId: p.clientMessageId } : {}),
+          };
           // Same in-flight-switch handling sessions.send gives an ordinary
           // send: this branch already skips the interrupt path, so without
           // this check it would send straight to a runner that a quota or
@@ -2657,6 +2667,7 @@ export class DaemonServer {
             return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
           }
           if (this.profileChains.has(p.sessionId)) this.bufferedTurns.set(p.sessionId, entry);
+          traceRunnerSend('sessions.interruptAndSend', p.sessionId, p.clientMessageId);
           runner.send(p.text, validated?.blocks);
           return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
         }
@@ -2692,6 +2703,7 @@ export class DaemonServer {
             runner,
             text: p.text,
             ...(validated !== undefined ? { attachments: validated.blocks, estimate: validated.estimate } : {}),
+            ...(p.clientMessageId !== undefined ? { clientMessageId: p.clientMessageId } : {}),
             interruptConfirmed: false,
             yielded: false,
             resolve,
@@ -4783,6 +4795,7 @@ export class DaemonServer {
           ...(pending.attachments !== undefined ? { attachments: pending.attachments } : {}),
         });
       }
+      traceRunnerSend('sessions.interruptAndSend', sessionId, pending.clientMessageId);
       runner.send(pending.text, pending.attachments);
       pending.resolve(pending.estimate === undefined ? { ok: true } : { ok: true, attachedTokens: pending.estimate });
     } catch (error) {
@@ -5253,6 +5266,7 @@ export class DaemonServer {
         const newRunner = this.runners.get(attachedSessionId);
         let lastSent: { text: string; attachments?: readonly UserContentBlock[] } | undefined;
         for (const queuedEntry of queued) {
+          traceRunnerSend('sessions.send(queued)', attachedSessionId, queuedEntry.clientMessageId);
           newRunner?.send(queuedEntry.text, queuedEntry.attachments);
           lastSent = queuedEntry;
         }

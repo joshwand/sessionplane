@@ -12,6 +12,9 @@ export interface FileWatchOptions {
   debounceMs?: number;
 }
 
+/** What caused an onChange callback: an fs.watch event or the poll backstop. */
+export type WatchTrigger = 'watch' | 'poll';
+
 const DEFAULT_POLL_MS = 5000;
 const DEFAULT_DEBOUNCE_MS = 50;
 
@@ -22,7 +25,7 @@ const DEFAULT_DEBOUNCE_MS = 50;
  */
 export function watchPath(
   path: string,
-  onChange: () => void,
+  onChange: (source: WatchTrigger) => void,
   options: FileWatchOptions = {},
 ): () => void {
   const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
@@ -30,17 +33,17 @@ export function watchPath(
 
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
-  const fire = (): void => {
+  const fire = (source: WatchTrigger): void => {
     if (disposed) return;
     if (debounceTimer !== undefined) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
-      if (!disposed) onChange();
+      if (!disposed) onChange(source);
     }, debounceMs);
   };
 
   let watcher: FSWatcher | undefined;
   try {
-    watcher = watch(path, { persistent: false }, fire);
+    watcher = watch(path, { persistent: false }, () => fire('watch'));
     watcher.on('error', () => {
       watcher?.close();
       watcher = undefined;
@@ -57,7 +60,7 @@ export function watchPath(
         if (s.mtimeMs !== lastMtime || s.size !== lastSize) {
           lastMtime = s.mtimeMs;
           lastSize = s.size;
-          fire();
+          fire('poll');
         }
       },
       () => {
