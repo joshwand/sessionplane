@@ -112,6 +112,8 @@ export type HostMessage =
     }
   /** A backward page: prepend items; absent `earlier` means the beginning was reached. */
   | { type: 'earlier'; items: ChatItem[]; earlier?: { cursor: string } }
+  /** Host-side configuration the webview cannot read from the environment. */
+  | { type: 'traceConfig'; latencyTrace: boolean }
   | { type: 'append'; item: ChatItem }
   | { type: 'replace'; item: ChatItem }
   | { type: 'session'; session: Session }
@@ -259,11 +261,13 @@ export type ViewMessage =
    * whole turn on the first bad one, so nothing here is pre-screened: what the
    * user attached is what goes, and the refusal comes back per index.
    */
-  | { type: 'send'; text: string; attachments?: Attachment[] }
+  | { type: 'send'; text: string; attachments?: Attachment[]; clientMessageId?: string }
   /** A native command, deliberately distinct from an ordinary user turn. */
   | { type: 'sessionCommand'; command: 'compact' | 'rename'; text: string }
   | { type: 'interrupt' }
-  | { type: 'interruptAndSend'; text: string; attachments?: Attachment[] }
+  | { type: 'interruptAndSend'; text: string; attachments?: Attachment[]; clientMessageId?: string }
+  /** Webview-hop latency marks for one message; sent only when tracing is enabled. */
+  | { type: 'latencyTrace'; id: string; marks: Record<string, number>; appendedItemId?: string }
   | {
       type: 'respondPermission';
       requestId: string;

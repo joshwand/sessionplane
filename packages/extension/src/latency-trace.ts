@@ -12,6 +12,7 @@ export function formatLatencyTrace(
   id: string,
   marks: Record<string, number>,
   outcome?: 'ok' | 'retried' | 'failed',
+  appendedItemId?: string,
 ): string {
-  return `latency-trace ${JSON.stringify({ hop, id, marks, ...(outcome !== undefined ? { outcome } : {}) })}`;
+  return `latency-trace ${JSON.stringify({ hop, id, marks, ...(outcome !== undefined ? { outcome } : {}), ...(appendedItemId !== undefined ? { appendedItemId } : {}) })}`;
 }

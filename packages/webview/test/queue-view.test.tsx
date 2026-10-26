@@ -125,7 +125,7 @@ describe('composer queueing', () => {
     const replace = container.querySelector('.composer-button.interrupt-and-send');
     expect(replace?.textContent).toContain('Interrupt and send');
     fireEvent.click(replace!);
-    expect(posted).toContainEqual({ type: 'interruptAndSend', text: 'replace this turn' });
+    expect(posted).toContainEqual({ type: 'interruptAndSend', text: 'replace this turn', clientMessageId: expect.any(String) });
     expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
     dispatch({ type: 'interruptAndSendAccepted' });
     expect(container.querySelector('.message-queue')).toBeNull();
@@ -174,7 +174,7 @@ describe('composer queueing', () => {
     const replace = container.querySelector('.message-queue-interrupt-and-send');
     expect(replace?.textContent).toContain('Interrupt and send');
     fireEvent.click(replace!);
-    expect(posted).toContainEqual({ type: 'interruptAndSend', text: 'queued replacement' });
+    expect(posted).toContainEqual({ type: 'interruptAndSend', text: 'queued replacement', clientMessageId: expect.any(String) });
     dispatch({ type: 'interruptAndSendAccepted' });
     expect(container.querySelector('.message-queue')).toBeNull();
   });

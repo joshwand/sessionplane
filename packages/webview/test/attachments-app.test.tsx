@@ -285,7 +285,7 @@ describe('the mention picker', () => {
     answerFiles('app', [suggestion('src/app.ts')]);
     fireEvent.keyDown(textarea(container), { key: 'Tab' });
     submit(container);
-    expect(sends()).toEqual([{ type: 'send', text: 'read @src/app.ts' }]);
+    expect(sends()).toEqual([{ type: 'send', text: 'read @src/app.ts', clientMessageId: expect.any(String) }]);
   });
 });
 
