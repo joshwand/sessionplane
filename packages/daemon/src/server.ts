@@ -114,6 +114,7 @@ import {
   type WorktreeInfo,
 } from './worktree.js';
 import { configureLog, describeError, log } from './log.js';
+import { traceRpcEntered, traceRunnerSend } from './latency-trace.js';
 import { Observer, isBackgroundDriver, type ExternalSessionState } from './observer.js';
 import { BUILD_ID, DAEMON_VERSION } from './build-info.js';
 import { BUSY_RUNNER_STATUSES } from './idle.js';
@@ -2472,6 +2473,7 @@ export class DaemonServer {
       }
       case 'sessions.send': {
         const p = params as RpcRequestMap['sessions.send']['params'];
+        traceRpcEntered('sessions.send', p.sessionId, p.clientMessageId);
         // The prose is a string or the request is malformed; a runner that
         // inspects it (an attachment-only turn carries no text block) would
         // otherwise fail with a TypeError reported as an internal error.
@@ -2546,6 +2548,7 @@ export class DaemonServer {
         if (this.profileChains.has(p.sessionId)) {
           this.bufferedTurns.set(p.sessionId, entry);
         }
+        traceRunnerSend('sessions.send', p.sessionId, p.clientMessageId);
         runner.send(p.text, validated?.blocks);
         return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
       }
@@ -2612,6 +2615,7 @@ export class DaemonServer {
       }
       case 'sessions.interruptAndSend': {
         const p = params as RpcRequestMap['sessions.interruptAndSend']['params'];
+        traceRpcEntered('sessions.interruptAndSend', p.sessionId, p.clientMessageId);
         if (typeof p.text !== 'string') throw new RpcError(RpcErrorCodes.InvalidParams, 'text must be a string');
         const target = await this.findSessionAnywhere(p.sessionId);
         this.rejectRawCodexSlashCommand(target, p.text);
@@ -2657,6 +2661,7 @@ export class DaemonServer {
             return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
           }
           if (this.profileChains.has(p.sessionId)) this.bufferedTurns.set(p.sessionId, entry);
+          traceRunnerSend('sessions.interruptAndSend', p.sessionId, p.clientMessageId);
           runner.send(p.text, validated?.blocks);
           return validated === undefined ? { ok: true } : { ok: true, attachedTokens: validated.estimate };
         }
