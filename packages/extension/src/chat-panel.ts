@@ -86,7 +86,7 @@ type ViewMessage =
   | { type: 'sessionCommand'; command: 'compact' | 'rename'; text: string }
   | { type: 'interrupt' }
   | { type: 'interruptAndSend'; text: string; attachments?: Attachment[]; clientMessageId?: string }
-  | { type: 'latencyTrace'; id: string; marks: Record<string, number> }
+  | { type: 'latencyTrace'; id: string; marks: Record<string, number>; appendedItemId?: string }
   | {
       type: 'respondPermission';
       requestId: string;
@@ -763,6 +763,7 @@ export class ChatPanels {
       case 'ready': {
         this.readyPanels.add(sessionId);
         this.postEditorState(panel);
+        void panel.webview.postMessage({ type: 'traceConfig', latencyTrace: LATENCY_TRACE_ENABLED });
         await this.subscribe(sessionId, panel);
         await this.postWorkProjection(sessionId, panel);
         const pending = this.pendingSubagents.get(sessionId);
@@ -785,7 +786,7 @@ export class ChatPanels {
         await this.send(sessionId, panel, message.text, message.attachments, message.clientMessageId);
         break;
       case 'latencyTrace':
-        if (LATENCY_TRACE_ENABLED) this.log(formatLatencyTrace('webview', message.id, message.marks));
+        if (LATENCY_TRACE_ENABLED) this.log(formatLatencyTrace('webview', message.id, message.marks, undefined, message.appendedItemId));
         break;
       case 'sessionCommand':
         await this.runSessionCommand(sessionId, panel, message.command, message.text, renameName);

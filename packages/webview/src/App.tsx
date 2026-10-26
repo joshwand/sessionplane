@@ -35,6 +35,7 @@ import {
 import { groupRows, openTodoIds } from './folds.js';
 import { findJumpRowIndex, pageBytesSpent, shouldKeepPaging } from './jump.js';
 import { StatusLine } from './StatusLine.js';
+import { LatencyTracer } from './latency-trace.js';
 import { WorkProjection } from './work-projection.js';
 import { BackgroundWorkDock, type BackgroundWorkDockHandle, type JobOutputView } from './BackgroundWorkDock.js';
 import { ComposerWorkSummary } from './ComposerWorkSummary.js';
@@ -118,6 +119,9 @@ export function App(): JSX.Element {
   // tasks. Keeping it here makes host snapshot/event ordering independent of
   // either surface mounting first.
   const workProjection = useRef(new WorkProjection());
+  const latencyTracer = useRef(new LatencyTracer());
+  /** Messages whose echoed row is committed but not yet painted (W3 pending). */
+  const awaitingPaint = useRef<string[]>([]);
   const [, redrawWorkProjection] = useState(0);
   const backgroundWorkDockRef = useRef<BackgroundWorkDockHandle>(null);
   const [jobOutput, setJobOutput] = useState<Record<string, JobOutputView | undefined>>({});
@@ -329,15 +333,46 @@ export function App(): JSX.Element {
       const wire = wireAttachments(released.attachments);
       const message: ViewMessage = (event.type === 'interruptAndSend' || event.type === 'interruptAndSendNext')
         ? wire.length > 0
-          ? { type: 'interruptAndSend', text: released.text, attachments: wire }
-          : { type: 'interruptAndSend', text: released.text }
+          ? { type: 'interruptAndSend', text: released.text, attachments: wire, clientMessageId: released.clientMessageId }
+          : { type: 'interruptAndSend', text: released.text, clientMessageId: released.clientMessageId }
         : wire.length > 0
-          ? { type: 'send', text: released.text, attachments: wire }
-          : { type: 'send', text: released.text };
+          ? { type: 'send', text: released.text, attachments: wire, clientMessageId: released.clientMessageId }
+          : { type: 'send', text: released.text, clientMessageId: released.clientMessageId };
       vscodeApi().postMessage(message);
+      latencyTracer.current.mark(released.clientMessageId, 'W1', Date.now());
     }
     return result;
   }, []);
+
+  /**
+   * Records W0 (and Wq when the message was queued rather than sent) for the
+   * message a submit produced. A queued submit appends to the end of the queue.
+   */
+  const markSubmitted = useCallback((result: QueueResult, submittedAt: number) => {
+    const tracer = latencyTracer.current;
+    if (!tracer.isEnabled()) return;
+    const queued = result.state.items[result.state.items.length - 1];
+    const target = result.send ?? queued;
+    if (target === undefined) return;
+    tracer.mark(target.clientMessageId, 'W0', submittedAt);
+    if (result.send === undefined) tracer.mark(target.clientMessageId, 'Wq', submittedAt);
+  }, []);
+
+  /** After each commit, reports W3 for echoed rows at the next animation frame. */
+  useEffect(() => {
+    if (awaitingPaint.current.length === 0) return;
+    const ids = awaitingPaint.current;
+    awaitingPaint.current = [];
+    requestAnimationFrame(() => {
+      const at = Date.now();
+      for (const id of ids) {
+        const payload = latencyTracer.current.noteRendered(id, at);
+        if (payload !== undefined) {
+          vscodeApi().postMessage({ type: 'latencyTrace', ...payload, marks: payload.marks as Record<string, number> });
+        }
+      }
+    });
+  }, [items]);
 
   /** Applies one change to the attachment list, keeping the mirror current. */
   const updateAttachments = useCallback(
@@ -622,7 +657,14 @@ export function App(): JSX.Element {
         case 'jumpTo':
           if (message.uuid !== '') setJumpTarget({ uuid: message.uuid, bytesSpent: 0 });
           break;
+        case 'traceConfig':
+          latencyTracer.current.setEnabled(message.latencyTrace);
+          break;
         case 'append':
+          if (message.item.kind === 'user') {
+            const traced = latencyTracer.current.noteUserAppend(message.item.id, Date.now());
+            if (traced !== undefined) awaitingPaint.current.push(traced);
+          }
           setItems((prev) => [...prev, message.item]);
           applyStatusLineEvent({ type: 'append', item: message.item });
           // An assistant item landing on disk supersedes the live stream view.
@@ -819,6 +861,7 @@ export function App(): JSX.Element {
           // is owed back to the composer; one the queue released belongs to
           // the queue, and goes back at its head.
           const refused = queueRef.current.inFlight;
+          if (refused !== undefined) latencyTracer.current.discard(refused.clientMessageId);
           const owedToComposer =
             refused !== undefined && refused.id === composerSendRef.current;
           // The claim is spent either way. Left standing after a restore this
@@ -1277,12 +1320,14 @@ export function App(): JSX.Element {
             // composer is empty afterwards either way, and the queue row is
             // where they live until the message goes out.
             setSentTokens(undefined);
+            const submittedAt = Date.now();
             const result = applyQueueEvent({
               type: 'submit',
               text,
               status: statusRef.current,
               attachments,
             });
+            markSubmitted(result, submittedAt);
             // Sent rather than queued: until the host acknowledges it, this
             // message exists nowhere the user can see, so a refusal has to
             // put it back in the composer they typed it in. A submission that
@@ -1303,7 +1348,9 @@ export function App(): JSX.Element {
           }}
           onInterruptAndSend={(text) => {
             setSentTokens(undefined);
+            const submittedAt = Date.now();
             const result = applyQueueEvent({ type: 'interruptAndSend', text, attachments });
+            markSubmitted(result, submittedAt);
             if (result.send !== undefined) composerSendRef.current = result.send.id;
             // A prior queue release can still be unacknowledged. The reducer
             // kept it and queued this draft, so preserve the ordinary stop

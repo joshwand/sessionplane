@@ -240,7 +240,7 @@ describe('ComposerWorkSummary', () => {
     const textarea = container.querySelector('textarea')!;
     fireEvent.change(textarea, { target: { value: 'keep normal send' } });
     fireEvent.keyDown(textarea, { key: 'Enter' });
-    expect(posted.filter((message) => message.type === 'send')).toEqual([{ type: 'send', text: 'keep normal send' }]);
+    expect(posted.filter((message) => message.type === 'send')).toEqual([{ type: 'send', text: 'keep normal send', clientMessageId: expect.any(String) }]);
   });
 
   describe('watched agent grace period', () => {

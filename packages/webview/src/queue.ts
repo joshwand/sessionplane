@@ -19,6 +19,12 @@ import type { PendingAttachment } from './attachments.js';
 export interface QueuedMessage {
   /** Stable identity for list keys and per-item removal. */
   id: string;
+  /**
+   * UUID sent to the host with the message so every hop can key its records
+   * (and later the optimistic echo) to this submission. Distinct from `id`,
+   * which only identifies a row in the queue list.
+   */
+  clientMessageId: string;
   text: string;
   /**
    * Attachments the message carries. They travel with the message rather than
@@ -234,7 +240,7 @@ function mint(
   attachments: PendingAttachment[],
 ): [QueuedMessage, QueueState] {
   return [
-    { id: `q${state.nextId}`, text, attachments },
+    { id: `q${state.nextId}`, clientMessageId: crypto.randomUUID(), text, attachments },
     { ...state, nextId: state.nextId + 1 },
   ];
 }
