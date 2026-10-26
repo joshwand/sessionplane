@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-24 06:05'
-updated_date: '2026-10-26 09:59'
+updated_date: '2026-10-26 10:08'
 labels:
   - unscheduled
   - composer
@@ -49,6 +49,8 @@ Machine-wide observer polling stays untouched.
 
 <!-- SECTION:NOTES:BEGIN -->
 [48f21445-4b79-4d74-88a0-6a8fcb27b5b6] D1a merged to main (branch worktree-agent-a604ca08b2de11925: 07a4b96, d1299d8, e465353, 740a5b2). Optional clientMessageId on sessions.send/interruptAndSend and ViewMessage send/interruptAndSend; ViewMessage latencyTrace; extension E1/E2(+resumed)/E3 line with outcome ok/retried/failed; daemon D1/D2 (incl. deferred interrupt and switch-queue paths) and feed D4 (Claude: trigger source watch|poll + mtime; Codex: clientId) via packages/daemon/src/latency-trace.ts, gated on VSAGENT_TRACE_LATENCY=1. No polling/debounce values changed; id not yet passed to Runner.send (D3). Sonnet review: no flag-off behaviour change; trace-only findings fixed. Verified by orchestrator: full workspace 3143 passed / 5 skipped; after fixes daemon 1263, extension 502, transcript 215 passed. Gaps: no D2 on bufferedTurns replay after profile switch; queued-trigger source and extension failure paths untested. Next: D1b webview marks W0-W3 + clientMessageId minting.
+
+[48f21445-4b79-4d74-88a0-6a8fcb27b5b6] D1b merged to main (branch worktree-agent-ade0471c7081f1da1: 6505700, 7045b01; written by a Sonnet subagent whose sandbox blocked backlog edits, logged here by the orchestrator). Webview mints a UUID clientMessageId per queue item (queue.ts mint) and sends it on send/interruptAndSend; host message traceConfig on ready gates the webview LatencyTracer (W0, Wq, W1, W2, W3) which posts latencyTrace with appendedItemId; failed sends discard their tracer entry. W2 correlation is first user append after release until D3. Verified by orchestrator: webview 1036 passed, extension 506 passed after build. Sonnet review open question for D3: queue sendFailed retry reuses the same clientMessageId, so the same SDKUserMessage.uuid would be resent; D2 must check how the CLI treats a repeated uuid (dedupe would make reuse desirable, rejection would require a fresh id per attempt). Not verified in a real VS Code webview yet. Next: D2 measurement run with the user.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
