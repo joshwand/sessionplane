@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-24 06:05'
-updated_date: '2026-10-24 00:44'
+updated_date: '2026-10-26 09:59'
 labels:
   - unscheduled
   - composer
@@ -44,6 +44,12 @@ Likely main cause (unmeasured): the queue clears inFlight on status running, whi
 5. D5: failure and stability: "Send failed" only on an actual daemon/RPC send failure; "Not confirmed" with Resend when the turn ends with no matching row. Stable virtualizer key/height across the swap, hydration while a row is pending, fallback matching.
 Machine-wide observer polling stays untouched.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[48f21445-4b79-4d74-88a0-6a8fcb27b5b6] D1a merged to main (branch worktree-agent-a604ca08b2de11925: 07a4b96, d1299d8, e465353, 740a5b2). Optional clientMessageId on sessions.send/interruptAndSend and ViewMessage send/interruptAndSend; ViewMessage latencyTrace; extension E1/E2(+resumed)/E3 line with outcome ok/retried/failed; daemon D1/D2 (incl. deferred interrupt and switch-queue paths) and feed D4 (Claude: trigger source watch|poll + mtime; Codex: clientId) via packages/daemon/src/latency-trace.ts, gated on VSAGENT_TRACE_LATENCY=1. No polling/debounce values changed; id not yet passed to Runner.send (D3). Sonnet review: no flag-off behaviour change; trace-only findings fixed. Verified by orchestrator: full workspace 3143 passed / 5 skipped; after fixes daemon 1263, extension 502, transcript 215 passed. Gaps: no D2 on bufferedTurns replay after profile switch; queued-trigger source and extension failure paths untested. Next: D1b webview marks W0-W3 + clientMessageId minting.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
