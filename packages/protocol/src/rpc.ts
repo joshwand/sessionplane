@@ -209,7 +209,14 @@ export interface RpcRequestMap {
    * API response or transcript record attributes tokens to a single block.
    */
   'sessions.send': {
-    params: { sessionId: string; text: string; attachments?: Attachment[]; nativeInputs?: CodexNativeInput[] };
+    params: {
+      sessionId: string;
+      text: string;
+      attachments?: Attachment[];
+      nativeInputs?: CodexNativeInput[];
+      /** Client-chosen correlation id for the turn; used by latency tracing. */
+      clientMessageId?: string;
+    };
     result: { ok: true; attachedTokens?: TurnTokenEstimate };
   };
   /** Execute a provider-native session command without encoding it as model input. */
@@ -222,7 +229,7 @@ export interface RpcRequestMap {
   'sessions.interrupt': { params: { sessionId: string }; result: { ok: true } };
   /** Stop the active turn, then deliver this turn after its yield is observed. */
   'sessions.interruptAndSend': {
-    params: { sessionId: string; text: string; attachments?: Attachment[] };
+    params: { sessionId: string; text: string; attachments?: Attachment[]; clientMessageId?: string };
     result: { ok: true; attachedTokens?: TurnTokenEstimate };
   };
   /**

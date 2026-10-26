@@ -20,6 +20,7 @@ import {
 import { openFileHistoryDiff } from './file-history-diff.js';
 import { PermissionNotificationController } from './permission-notification.js';
 import { sendFailureMessage, stopTaskFailureMessage, subagentTranscriptFailureMessage } from './task-errors.js';
+import { formatLatencyTrace, LATENCY_TRACE_ENABLED } from './latency-trace.js';
 import { webviewHtml } from './webview-html.js';
 
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
@@ -76,10 +77,11 @@ type ViewMessage =
   | { type: 'keepOpen' }
   | { type: 'openSession'; sessionId: string }
   | { type: 'ready' }
-  | { type: 'send'; text: string; attachments?: Attachment[] }
+  | { type: 'send'; text: string; attachments?: Attachment[]; clientMessageId?: string }
   | { type: 'sessionCommand'; command: 'compact' | 'rename'; text: string }
   | { type: 'interrupt' }
-  | { type: 'interruptAndSend'; text: string; attachments?: Attachment[] }
+  | { type: 'interruptAndSend'; text: string; attachments?: Attachment[]; clientMessageId?: string }
+  | { type: 'latencyTrace'; id: string; marks: Record<string, number> }
   | {
       type: 'respondPermission';
       requestId: string;
@@ -762,7 +764,10 @@ export class ChatPanels {
         break;
       }
       case 'send':
-        await this.send(sessionId, panel, message.text, message.attachments);
+        await this.send(sessionId, panel, message.text, message.attachments, message.clientMessageId);
+        break;
+      case 'latencyTrace':
+        if (LATENCY_TRACE_ENABLED) this.log(formatLatencyTrace('webview', message.id, message.marks));
         break;
       case 'sessionCommand':
         await this.runSessionCommand(sessionId, panel, message.command, message.text, renameName);
@@ -773,7 +778,7 @@ export class ChatPanels {
           .catch((error) => this.log(`interrupt failed: ${String(error)}`));
         break;
       case 'interruptAndSend':
-        await this.interruptAndSend(sessionId, panel, message.text, message.attachments);
+        await this.interruptAndSend(sessionId, panel, message.text, message.attachments, message.clientMessageId);
         break;
       case 'respondPermission': {
         const params: {
@@ -964,8 +969,9 @@ export class ChatPanels {
     }
   }
 
-  private async ensureResumed(sessionId: string): Promise<void> {
-    if (this.resumed.has(sessionId)) return;
+  /** Resolves true when this call performed a resume, false when already resumed. */
+  private async ensureResumed(sessionId: string): Promise<boolean> {
+    if (this.resumed.has(sessionId)) return false;
     const launch = await this.sessionProfiles?.resolve(sessionId, this.sessionRoots.get(sessionId));
     const pendingModel = this.pendingModels.get(sessionId);
     const resumeParams: RpcRequestMap['sessions.resume']['params'] = { sessionId, ...launch };
@@ -975,6 +981,7 @@ export class ChatPanels {
     // Cleared only after the resume succeeds: a failed resume leaves the pick
     // in place so the next attempt still carries it.
     if (pendingModel !== undefined) this.pendingModels.delete(sessionId);
+    return true;
   }
 
   /**
@@ -1278,15 +1285,21 @@ export class ChatPanels {
     panel: vscode.WebviewPanel,
     text: string,
     attachments?: readonly Attachment[],
+    clientMessageId?: string,
   ): Promise<void> {
+    const trace = LATENCY_TRACE_ENABLED && clientMessageId !== undefined;
+    const marks: Record<string, number> = {};
+    if (trace) marks['E1'] = Date.now();
     const params: {
       sessionId: string;
       text: string;
       attachments?: Attachment[];
+      clientMessageId?: string;
     } = {
       sessionId,
       text,
     };
+    if (clientMessageId !== undefined) params.clientMessageId = clientMessageId;
     if (attachments !== undefined && attachments.length > 0) {
       params.attachments = [...attachments];
     }
@@ -1300,8 +1313,16 @@ export class ChatPanels {
       }
     };
     try {
-      await this.ensureResumed(sessionId);
+      const didResume = await this.ensureResumed(sessionId);
+      if (trace) {
+        marks['E2'] = Date.now();
+        marks['E2resumed'] = didResume ? 1 : 0;
+      }
       const result = await this.client.call('sessions.send', params);
+      if (trace) {
+        marks['E3'] = Date.now();
+        this.log(formatLatencyTrace('extension', clientMessageId, marks));
+      }
       postAttachedTokens(result);
       return;
     } catch (firstError) {
@@ -1373,11 +1394,20 @@ export class ChatPanels {
     panel: vscode.WebviewPanel,
     text: string,
     attachments?: readonly Attachment[],
+    clientMessageId?: string,
   ): Promise<void> {
-    const params: { sessionId: string; text: string; attachments?: Attachment[] } = { sessionId, text };
+    const trace = LATENCY_TRACE_ENABLED && clientMessageId !== undefined;
+    const marks: Record<string, number> = {};
+    if (trace) marks['E1'] = Date.now();
+    const params: { sessionId: string; text: string; attachments?: Attachment[]; clientMessageId?: string } = { sessionId, text };
+    if (clientMessageId !== undefined) params.clientMessageId = clientMessageId;
     if (attachments !== undefined && attachments.length > 0) params.attachments = [...attachments];
     try {
       const result = await this.client.call('sessions.interruptAndSend', params);
+      if (trace) {
+        marks['E3'] = Date.now();
+        this.log(formatLatencyTrace('extension', clientMessageId, marks));
+      }
       if (result.attachedTokens !== undefined) {
         void panel.webview.postMessage({ type: 'attachedTokens', tokens: result.attachedTokens.tokens, partial: result.attachedTokens.partial });
       }
