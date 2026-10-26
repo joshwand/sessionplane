@@ -861,6 +861,7 @@ export function App(): JSX.Element {
           // is owed back to the composer; one the queue released belongs to
           // the queue, and goes back at its head.
           const refused = queueRef.current.inFlight;
+          if (refused !== undefined) latencyTracer.current.discard(refused.clientMessageId);
           const owedToComposer =
             refused !== undefined && refused.id === composerSendRef.current;
           // The claim is spent either way. Left standing after a restore this

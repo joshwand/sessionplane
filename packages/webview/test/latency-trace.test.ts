@@ -55,4 +55,13 @@ describe('LatencyTracer', () => {
     for (let i = 0; i <= MAX_TRACKED_MESSAGES; i++) tracer.mark(`m${i}`, 'W1', i);
     expect(tracer.noteUserAppend('u', 1)).toBe('m1');
   });
+
+  it('does not let a discarded (refused) send capture a later user append', () => {
+    const tracer = new LatencyTracer(true);
+    tracer.mark('dead', 'W1', 1);
+    tracer.mark('live', 'W1', 2);
+    tracer.discard('dead');
+    expect(tracer.noteUserAppend('u1', 3)).toBe('live');
+    expect(tracer.noteRendered('dead', 4)).toBeUndefined();
+  });
 });

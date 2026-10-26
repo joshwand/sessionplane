@@ -37,6 +37,11 @@ export class LatencyTracer {
     return this.enabled;
   }
 
+  /** Drops a message's entry, e.g. when the host refused the send, so it cannot capture a later user append. */
+  discard(id: string): void {
+    this.entries.delete(id);
+  }
+
   /** Records a mark for a message, creating its entry on first use. Does nothing when tracing is off. */
   mark(id: string, name: WebviewMark, at: number): void {
     if (!this.enabled) return;
