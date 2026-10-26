@@ -19,12 +19,14 @@ import {
   streamParsedLines,
   subagentsDirFor,
   watchPath,
+  type WatchTrigger,
   type ParsedLine,
   type SidecarRef,
   type SubagentSource,
 } from '@vsagent/transcript';
 
 import { envInt, resolveSidecarMaxBytes } from './env.js';
+import { latencyTraceEnabled, traceFeedUserItem } from './latency-trace.js';
 
 const FULL_LOAD_LIMIT_BYTES = 8 * 1024 * 1024;
 export const TAIL_SNAPSHOT_LINES = 500;
@@ -214,7 +216,7 @@ export class SessionFeed {
 
     this.reducer = reducer;
     this.reader = new JsonlTailReader(this.transcriptPath, tailOffset);
-    this.stopWatching = watchPath(this.transcriptPath, () => void this.drain());
+    this.stopWatching = watchPath(this.transcriptPath, (source) => void this.drain(source));
     // One watch plus poll for the sidecar directory, per subscribed feed. The
     // directory may not exist yet (a session that never delegated); watchPath's
     // poll fallback picks it up the moment the CLI creates it, at the cost of
@@ -398,7 +400,7 @@ export class SessionFeed {
     };
   }
 
-  async drain(): Promise<void> {
+  async drain(source?: WatchTrigger): Promise<void> {
     if (this.draining) {
       this.drainQueued = true;
       return;
@@ -407,14 +409,22 @@ export class SessionFeed {
     try {
       do {
         this.drainQueued = false;
-        await this.drainOnce();
+        await this.drainOnce(source);
       } while (this.drainQueued);
     } finally {
       this.draining = false;
     }
   }
 
-  private async drainOnce(): Promise<void> {
+  /** D4 latency trace for an appended user item; no-op unless tracing is on. */
+  private async traceUserItem(itemId: string, source: WatchTrigger | undefined): Promise<void> {
+    if (!latencyTraceEnabled()) return;
+    const wall = Date.now();
+    const fileMtimeMs = await stat(this.transcriptPath).then((s) => s.mtimeMs, () => undefined);
+    traceFeedUserItem({ feed: this.transcriptPath, itemId, source, fileMtimeMs, drainWall: wall });
+  }
+
+  private async drainOnce(source: WatchTrigger | undefined): Promise<void> {
     const reader = this.reader;
     const reducer = this.reducer;
     if (reader === undefined || reducer === undefined) return;
@@ -430,6 +440,7 @@ export class SessionFeed {
       if (!isRecordLine(parsed)) continue;
       const { appended, updated } = reducer.feed(parsed);
       for (const item of appended) {
+        if (item.kind === 'user') void this.traceUserItem(item.id, source);
         for (const l of this.listeners) l.onAppend(item);
       }
       for (const item of updated) {

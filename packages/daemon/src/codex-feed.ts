@@ -3,6 +3,7 @@ import { summarizeChain } from '@vsagent/transcript';
 
 import { loadCodexPage } from './codex-history.js';
 import { codexItemToChatItem, codexThreadToChatItems } from './codex-items.js';
+import { traceFeedUserItem } from './latency-trace.js';
 import {
   CodexAppServerTransport,
   CodexRpcError,
@@ -338,6 +339,16 @@ export class CodexFeed {
     for (const listener of this.listeners) {
       if (previous === undefined) listener.onAppend(next);
       else listener.onReplace(next);
+    }
+    if (previous === undefined && next.kind === 'user') {
+      const clientId = raw['clientId'];
+      traceFeedUserItem({
+        feed: this.sessionId,
+        itemId: id,
+        source: undefined,
+        fileMtimeMs: undefined,
+        ...(typeof clientId === 'string' ? { clientId } : {}),
+      });
     }
   }
 
