@@ -1127,6 +1127,11 @@ export function App(): JSX.Element {
       <div
         className="scroll"
         ref={scrollRef}
+        // Programmatically focusable (not a tab stop) so a click inside the
+        // transcript gives the webview document focus; without it VS Code's
+        // copy command refocuses the composer and the text selection clears
+        // before anything is copied.
+        tabIndex={-1}
         onScroll={onScroll}
         // The reader takes the transcript's place rather than floating over
         // it: hidden, not unmounted, so scroll position and virtualization

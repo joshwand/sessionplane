@@ -317,6 +317,16 @@ describe('the read-only subagent reader', () => {
     expect(container.querySelector(`${READER} .delegation-control`)).toBeNull();
   });
 
+  it('makes the transcript scroll region focusable so selecting text gives the webview focus', () => {
+    const { container } = render(<App />);
+    dispatch({ type: 'snapshot', session, items: [] });
+    const scroll = container.querySelector<HTMLElement>('.scroll');
+    if (scroll === null) throw new Error('no transcript scroll region');
+    expect(scroll.tabIndex).toBe(-1);
+    scroll.focus();
+    expect(document.activeElement).toBe(scroll);
+  });
+
   it('takes the transcript scroll region out of the accessible tree while it is shown', () => {
     const { container } = render(<App />);
     dispatch({

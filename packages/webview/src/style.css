@@ -128,6 +128,10 @@ body {
   gap: 15px;
 }
 
+.scroll:focus {
+  outline: none;
+}
+
 .scroll > * {
   flex: none;
 }
