@@ -275,3 +275,167 @@ describe('buildTree / activeChain', () => {
     expect(() => activeChain(tree)).not.toThrow();
   });
 });
+
+// Parallel tool calls: the CLI writes each tool_use block of one API response as
+// its own assistant record (same message.id), chained one after another, while
+// each tool_result hangs off the assistant record that holds its tool_use.
+function toolUse(uuid: string, parent: string, messageId: string, toolId: string) {
+  return {
+    type: 'assistant',
+    uuid,
+    parentUuid: parent,
+    message: {
+      role: 'assistant',
+      id: messageId,
+      content: [{ type: 'tool_use', id: toolId, name: 'Bash', input: {} }],
+    },
+  };
+}
+
+function toolResult(uuid: string, parent: string, toolId: string) {
+  return {
+    type: 'user',
+    uuid,
+    parentUuid: parent,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolId, content: 'ok' }] },
+  };
+}
+
+function hook(uuid: string, parent: string) {
+  return { type: 'attachment', uuid, parentUuid: parent, attachment: { type: 'hook_success' } };
+}
+
+function parallelBatch(): object[] {
+  return [
+    { type: 'user', uuid: 'u1', parentUuid: null, message: { role: 'user', content: 'go' } },
+    toolUse('a1', 'u1', 'm1', 't1'),
+    toolUse('a2', 'a1', 'm1', 't2'),
+    toolResult('r1', 'a1', 't1'),
+    hook('h1', 'r1'),
+    hook('h2', 'h1'),
+    toolResult('r2', 'a2', 't2'),
+    {
+      type: 'assistant',
+      uuid: 'a3',
+      parentUuid: 'r2',
+      message: { role: 'assistant', id: 'm2', content: [{ type: 'text', text: 'done' }] },
+    },
+    hook('h3', 'a3'),
+  ];
+}
+
+const uuids = (chain: { line: { uuid?: unknown } }[]) => chain.map((r) => r.line.uuid);
+
+describe('parallel tool results', () => {
+  it('renders through the newest record when the marker names the first parallel result', () => {
+    const tree = buildTree(
+      parseLines(jsonl([...parallelBatch(), { type: 'last-prompt', leafUuid: 'r1', sessionId: 's' }])),
+    );
+    expect(tree.markedLeaf).toBe('r1');
+    expect(activeLeaf(tree)).toBe('h3');
+    expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'a2', 'r1', 'h1', 'h2', 'r2', 'a3', 'h3']);
+  });
+
+  it('includes the other parallel results when the marker names the last result', () => {
+    const tree = buildTree(
+      parseLines(jsonl([...parallelBatch(), { type: 'last-prompt', leafUuid: 'r2', sessionId: 's' }])),
+    );
+    expect(activeLeaf(tree)).toBe('h3');
+    expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'a2', 'r1', 'h1', 'h2', 'r2', 'a3', 'h3']);
+  });
+
+  it('places every result after its tool_use', () => {
+    const tree = buildTree(parseLines(jsonl(parallelBatch())));
+    const order = uuids(activeChain(tree)) as string[];
+    expect(order.indexOf('r1')).toBeGreaterThan(order.indexOf('a1'));
+    expect(order.indexOf('r2')).toBeGreaterThan(order.indexOf('a2'));
+  });
+
+  it('keeps a mid-flight batch whose newest record is a side-result attachment', () => {
+    // The second tool is still running: the file ends inside the first result's
+    // hook records, which are not the chain's continuation.
+    const lines = parallelBatch().slice(0, 6);
+    const tree = buildTree(parseLines(jsonl([...lines, { type: 'last-prompt', leafUuid: 'r1', sessionId: 's' }])));
+    expect(tree.lastRecordUuid).toBe('h2');
+    expect(activeLeaf(tree)).toBe('a2');
+    expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'a2', 'r1', 'h1', 'h2']);
+  });
+
+  it('does not treat a single tool call result as a side branch', () => {
+    const tree = buildTree(
+      parseLines(
+        jsonl([
+          { type: 'user', uuid: 'u1', parentUuid: null },
+          toolUse('a1', 'u1', 'm1', 't1'),
+          toolResult('r1', 'a1', 't1'),
+          { type: 'last-prompt', leafUuid: 'a1', sessionId: 's' },
+        ]),
+      ),
+    );
+    expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'r1']);
+  });
+
+  it('keeps honoring a marker after a rewind even when abandoned branches had parallel calls', () => {
+    const lines = [
+      ...parallelBatch(),
+      // Rewind to the first prompt: a new branch from u1.
+      { type: 'user', uuid: 'u1b', parentUuid: 'u1', message: { role: 'user', content: 'again' } },
+      {
+        type: 'assistant',
+        uuid: 'a1b',
+        parentUuid: 'u1b',
+        message: { role: 'assistant', id: 'm3', content: [{ type: 'text', text: 'new' }] },
+      },
+    ];
+    const rewound = buildTree(parseLines(jsonl(lines)));
+    expect(uuids(activeChain(rewound))).toEqual(['u1', 'u1b', 'a1b']);
+
+    const marked = buildTree(
+      parseLines(jsonl([...lines, { type: 'last-prompt', leafUuid: 'h3', sessionId: 's' }])),
+    );
+    expect(activeLeaf(marked)).toBe('h3');
+    expect(uuids(activeChain(marked))).toEqual(['u1', 'a1', 'a2', 'r1', 'h1', 'h2', 'r2', 'a3', 'h3']);
+  });
+
+  it('does not pull results from an abandoned branch into the active chain', () => {
+    const lines = [
+      { type: 'user', uuid: 'u0', parentUuid: null, message: { role: 'user', content: 'start' } },
+      ...parallelBatch().map((o) => (('parentUuid' in o && (o as { parentUuid: unknown }).parentUuid === null) ? { ...o, parentUuid: 'u0' } : o)),
+      { type: 'user', uuid: 'u0b', parentUuid: 'u0', message: { role: 'user', content: 'retry' } },
+      toolUse('b1', 'u0b', 'm9', 'x1'),
+      toolUse('b2', 'b1', 'm9', 'x2'),
+      toolResult('br1', 'b1', 'x1'),
+      toolResult('br2', 'b2', 'x2'),
+    ];
+    const tree = buildTree(parseLines(jsonl(lines)));
+    expect(uuids(activeChain(tree))).toEqual(['u0', 'u0b', 'b1', 'b2', 'br1', 'br2']);
+  });
+
+  it('crosses a compact boundary and still includes parallel results after it', () => {
+    const lines = [
+      { type: 'user', uuid: 'p1', parentUuid: null },
+      { type: 'assistant', uuid: 'p2', parentUuid: 'p1' },
+      {
+        type: 'system',
+        subtype: 'compact_boundary',
+        uuid: 'cb',
+        parentUuid: null,
+        logicalParentUuid: 'p2',
+      },
+      {
+        type: 'user',
+        uuid: 'sum',
+        parentUuid: 'cb',
+        isCompactSummary: true,
+        message: { role: 'user', content: 'summary' },
+      },
+      toolUse('a1', 'sum', 'm1', 't1'),
+      toolUse('a2', 'a1', 'm1', 't2'),
+      toolResult('r1', 'a1', 't1'),
+      toolResult('r2', 'a2', 't2'),
+      { type: 'last-prompt', leafUuid: 'r1', sessionId: 's' },
+    ];
+    const tree = buildTree(parseLines(jsonl(lines)));
+    expect(uuids(activeChain(tree))).toEqual(['p1', 'p2', 'cb', 'sum', 'a1', 'a2', 'r1', 'r2']);
+  });
+});
