@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-29 23:57'
-updated_date: '2026-10-30 00:26'
+updated_date: '2026-10-30 01:35'
 labels:
   - bug
   - transcript
@@ -27,28 +27,27 @@ Observed 2026-10-30 in session 15ed85b1-033a-4fcb-995d-8a78fba07a50 after a daem
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A full-read cold load of a transcript whose last `last-prompt` marker names a parallel tool result on a side branch renders through to the newest record, including the final assistant message
-- [ ] #2 A genuine rewind or fork (marker on a branch the newest record does not descend from because the user rewound or forked) still renders the marked branch, as today
-- [ ] #3 Every tool call in a parallel batch on the active chain shows its own result after a cold load, in an order the reducer accepts (each result after its tool_use)
+- [x] #1 A full-read cold load of a transcript whose last `last-prompt` marker names a parallel tool result on a side branch renders through to the newest record, including the final assistant message
+- [x] #2 A genuine rewind or fork (marker on a branch the newest record does not descend from because the user rewound or forked) still renders the marked branch, as today
+- [x] #3 Every tool call in a parallel batch on the active chain shows its own result after a cold load, in an order the reducer accepts (each result after its tool_use)
 - [ ] #4 Results and records from abandoned branches (rewinds, forks) are not pulled into the active chain
-- [ ] #5 Tests in packages/transcript cover: parallel calls with marker on the first result; parallel calls with marker on the last result; a rewind; and a /compact boundary with logicalParentUuid, using synthetic fixtures (no real transcript content committed)
-- [ ] #6 The tail-window path in feed.ts is checked for the same parallel-result behaviour, and either covered by the fix or the reason it is unaffected is recorded in the task notes
+- [x] #5 Tests in packages/transcript cover: parallel calls with marker on the first result; parallel calls with marker on the last result; a rewind; and a /compact boundary with logicalParentUuid, using synthetic fixtures (no real transcript content committed)
+- [x] #6 The tail-window path in feed.ts is checked for the same parallel-result behaviour, and either covered by the fix or the reason it is unaffected is recorded in the task notes
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Classify a parallel-result side branch structurally: a user record carrying tool_result blocks whose parent assistant record holds those tool_use ids and has another child assistant record with the same message.id.
-2. activeLeaf: start from the newest record not on a side branch; ignore a marker that is a side-branch record hanging off the main path; otherwise the marker still selects a rewind or fork.
-3. activeChain: after the parent walk, add each side branch (result plus attachment descendants) hanging off a chain assistant record, after the last assistant record of that response.
-4. Tail-window cold load in feed.ts feeds records in file order, so needs no change.
-5. Synthetic fixture tests in packages/transcript/test/tree.test.ts plus a reducer-level test.
+1. activeLeaf: start from the last record in file order; a marker off its path is ignored when it is an assistant record of a response whose run touches the path, a hook beneath one, or a tool_result for one of its calls; otherwise the marker selects a rewind or fork.
+2. activeChain: treat each API response as a unit. Gather assistant records sharing message.id at or beneath the first one on the path; emit the run, then every tool_result answering its calls (with hooks leading to and beneath it) in file order, then continue. Take an off-chain result only when no chain result answers that call, and only from children of chain records.
+3. Tail-window cold load in feed.ts feeds records in file order; unchanged.
+4. Synthetic-fixture tests for in-order, completion-order, 3-way, interrupt, marker, rewind, fork and compact shapes; reducer-level check.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -59,6 +58,10 @@ Observed 2026-10-30 in session 15ed85b1-033a-4fcb-995d-8a78fba07a50 after a daem
 [15ed85b1-033a-4fcb-995d-8a78fba07a50] Orchestrator verification: transcript tests 222/222 in the worktree. Replayed this session transcript cut at the restart point (line 668): fixed code picks leaf ba7b5f2d, 0 pending tool items, last item is the final answer; main build (dist from Aug 20) picks marker e536f1bb, ends at the session-history WebFetch, 4 tool items stuck pending (Agent, Read, Read, Bash), matching the screenshot. Adversarial review (Opus) in progress.
 
 [15ed85b1-033a-4fcb-995d-8a78fba07a50] Adversarial review (Opus) of 89956b3: abandoned-branch exclusion, compact boundaries, rewinds and performance sound; orphaned tool_use on the chain across 400 real transcripts fell 940 -> 1. Blocking finding F1 (confirmed by orchestrator in 038af4f6 lines 156-165): results are written in completion order and the conversation continues from the last-written result; when that is not the result of the batch's final tool_use, later same-message assistant records and their results are dropped (117 dropped tool_use across 400 files, 118 before the change; 50 of 642 batches in 300 files continue through a non-last result). Test fixture only covered in-order results (F2). Related: P1 marker on a hook of a non-continuation result treated as a rewind; P2 interrupt parented on a non-last result; P3 (low) marker on an abandoned batch side result. Sent back to the implementer for a batch-as-unit design; not merged.
+
+[15ed85b1-033a-4fcb-995d-8a78fba07a50] Round 2 (4f43faf, 791361e, 4e0a5fe) fixes review finding F1. Re-review (Opus): dropped tool_use 117 -> 0 and orphaned 1 (in-flight) across 400 real transcripts; no duplicates or result-before-use; no rewind/fork/compact regressions; three longest transcripts 95 ms. Repinned fixtures audited: forked.jsonl +1 previously dropped Bash call; chain-tokens sidecar totals now 0 and 1 tokens from the independent substrateTotal oracle. Merged to main as e9fb7d7 (no-ff). On merged main: pnpm -r build clean; pnpm -r test all pass (protocol 66, session-view 75, transcript 235, webview 1037, daemon 1263 + 5 skipped, extension 506). Replay of session 15ed85b1 cut at its restart point renders through to the final answer with 0 pending tools; on the Aug 20 main build it stopped at the side-branch marker with 4 tools pending.
+AC4 left unchecked: re-review P4 found that hook records from an abandoned branch beneath a chain result can be emitted (synthetic only; the reducer does not render attachments; no real-data instance). Other open re-review items: P1 latent quadratic run gathering when a message.id repeats on two branches with new uuids (0 of 400 real files); P2 a marker on an abandoned batch result after a rewind selects the batch but not the rest of its turn; P3 a marker on an annotation under a shared assistant record is now dismissed; 21 off-path results/run members in real files have non-annotation descendants the chain does not show, unexamined (possibly S6-style second continuations); stale comment near chain-tokens.test.ts:106.
+Docs: designs/state-refresh.md "Active transcript chain" rewritten for leaf and batch handling with known limits; reference/claude-store-facts.md line 6 notes the marker is not authoritative and how parallel calls are recorded. systemArchitecture.md does not describe chain or leaf selection; no update needed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

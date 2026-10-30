@@ -6,10 +6,32 @@ control authority. Neither substitutes for the other.
 
 ## Active transcript chain
 
-`activeLeaf` walks parents from `tree.lastRecordUuid`. If the marked leaf lies on
-that path, the chain extends through the newest record. Otherwise the marker
-selects the rewind/fork branch. Parent traversal is bounded and guards cycles.
+`activeLeaf` walks parents from `tree.lastRecordUuid`, the newest record in file
+order. If the marked leaf (`last-prompt.leafUuid`) lies on that path, the chain
+extends through the newest record. A marked leaf that belongs to a tool batch
+whose response touches that path (an assistant record of the response, a hook
+beneath one, or a tool_result for one of its calls) is treated the same way: the
+CLI writes the marker mid-turn, writes parallel tool results in completion order
+and continues from the last one written, so the marker can sit off the parent
+path without being a rewind. Otherwise the marker selects the rewind/fork branch.
+
+`activeChain` treats each API response as one unit. Reaching any assistant record
+of a response (records sharing `message.id` at or beneath its first record on the
+path) emits all of them in order, then every tool_result answering their calls
+with the hooks beneath them in file order, then continues along the chain. A
+result off the chain is taken only when no chain result answers the same call,
+and only children of chain records are considered, so abandoned rewind and fork
+branches stay out. Parent traversal is bounded and guards cycles.
+
+Known limits: a `message.id` repeated on two branches with different uuids makes
+run gathering quadratic (no real transcript has shown this); after a rewind, a
+marker naming a result in the abandoned batch selects that batch but not the rest
+of its turn; hook records from an abandoned branch under a chain result can be
+emitted, which the reducer does not render.
+
 The feed advances its byte cursor only over records included in its snapshot.
+The tail-window cold-load path feeds records in file order and needs no chain
+resolution; it can include abandoned-branch records inside the window.
 
 ## Sidecar refresh
 
