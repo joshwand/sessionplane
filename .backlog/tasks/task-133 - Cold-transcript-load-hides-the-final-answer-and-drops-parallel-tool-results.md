@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-29 23:57'
-updated_date: '2026-10-30 00:20'
+updated_date: '2026-10-30 00:26'
 labels:
   - bug
   - transcript
@@ -57,6 +57,8 @@ Observed 2026-10-30 in session 15ed85b1-033a-4fcb-995d-8a78fba07a50 after a daem
 [15ed85b1-033a-4fcb-995d-8a78fba07a50 / subagent] Implemented on branch worktree-agent-af37f0a5b9225a7f7 (f697357 failing tests, 89956b3 fix in tree.ts, 29b66ba reducer test). Worktree was created from f8450ea, which predates the TASK-133 commit, so the agent could not log to the task; logged here by the orchestrator. Tail-window path (feed.ts readTailWindow + snapWindowToTurnStart) feeds every record in file order, so each parallel result reaches the reducer after its tool_use and there is no leaf selection; unaffected (its existing limitation: abandoned branches inside the window are fed too).
 
 [15ed85b1-033a-4fcb-995d-8a78fba07a50] Orchestrator verification: transcript tests 222/222 in the worktree. Replayed this session transcript cut at the restart point (line 668): fixed code picks leaf ba7b5f2d, 0 pending tool items, last item is the final answer; main build (dist from Aug 20) picks marker e536f1bb, ends at the session-history WebFetch, 4 tool items stuck pending (Agent, Read, Read, Bash), matching the screenshot. Adversarial review (Opus) in progress.
+
+[15ed85b1-033a-4fcb-995d-8a78fba07a50] Adversarial review (Opus) of 89956b3: abandoned-branch exclusion, compact boundaries, rewinds and performance sound; orphaned tool_use on the chain across 400 real transcripts fell 940 -> 1. Blocking finding F1 (confirmed by orchestrator in 038af4f6 lines 156-165): results are written in completion order and the conversation continues from the last-written result; when that is not the result of the batch's final tool_use, later same-message assistant records and their results are dropped (117 dropped tool_use across 400 files, 118 before the change; 50 of 642 batches in 300 files continue through a non-last result). Test fixture only covered in-order results (F2). Related: P1 marker on a hook of a non-continuation result treated as a rewind; P2 interrupt parented on a non-last result; P3 (low) marker on an abandoned batch side result. Sent back to the implementer for a batch-as-unit design; not merged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
