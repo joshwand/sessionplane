@@ -95,8 +95,12 @@ async function countedFor(agentId: string): Promise<{ counted: number; rows: Raw
 describe('a sidecar reports what it came to', () => {
   it('counts the real figures out of the fixture sidecars', async () => {
     // Exact, because the fixture is fixed.
-    expect((await countedFor('a5dba453dc0733eb1')).counted).toBe(96_150);
-    expect((await countedFor('abf0f916d9281a89b')).counted).toBe(80_995);
+    // This sidecar has a parallel batch whose results arrived out of tool
+    // order; with the whole batch on the chain the figure equals the
+    // substrate's own total exactly.
+    expect((await countedFor('a5dba453dc0733eb1')).counted).toBe(96_421);
+    // One short of the substrate's own 82,702.
+    expect((await countedFor('abf0f916d9281a89b')).counted).toBe(82_701);
   });
 
   it('lands within a couple of percent of the substrate own figure', async () => {
