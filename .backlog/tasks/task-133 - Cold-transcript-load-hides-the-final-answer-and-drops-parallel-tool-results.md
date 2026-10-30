@@ -1,9 +1,11 @@
 ---
 id: TASK-133
 title: Cold transcript load hides the final answer and drops parallel tool results
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-10-29 23:57'
+updated_date: '2026-10-30 00:20'
 labels:
   - bug
   - transcript
@@ -38,3 +40,32 @@ Observed 2026-10-30 in session 15ed85b1-033a-4fcb-995d-8a78fba07a50 after a daem
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Classify a parallel-result side branch structurally: a user record carrying tool_result blocks whose parent assistant record holds those tool_use ids and has another child assistant record with the same message.id.
+2. activeLeaf: start from the newest record not on a side branch; ignore a marker that is a side-branch record hanging off the main path; otherwise the marker still selects a rewind or fork.
+3. activeChain: after the parent walk, add each side branch (result plus attachment descendants) hanging off a chain assistant record, after the last assistant record of that response.
+4. Tail-window cold load in feed.ts feeds records in file order, so needs no change.
+5. Synthetic fixture tests in packages/transcript/test/tree.test.ts plus a reducer-level test.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[15ed85b1-033a-4fcb-995d-8a78fba07a50 / subagent] Implemented on branch worktree-agent-af37f0a5b9225a7f7 (f697357 failing tests, 89956b3 fix in tree.ts, 29b66ba reducer test). Worktree was created from f8450ea, which predates the TASK-133 commit, so the agent could not log to the task; logged here by the orchestrator. Tail-window path (feed.ts readTailWindow + snapWindowToTurnStart) feeds every record in file order, so each parallel result reaches the reducer after its tool_use and there is no leaf selection; unaffected (its existing limitation: abandoned branches inside the window are fed too).
+
+[15ed85b1-033a-4fcb-995d-8a78fba07a50] Orchestrator verification: transcript tests 222/222 in the worktree. Replayed this session transcript cut at the restart point (line 668): fixed code picks leaf ba7b5f2d, 0 pending tool items, last item is the final answer; main build (dist from Aug 20) picks marker e536f1bb, ends at the session-history WebFetch, 4 tool items stuck pending (Agent, Read, Read, Bash), matching the screenshot. Adversarial review (Opus) in progress.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-10-30 00:20
+---
+executor: claude
+session: 15ed85b1-033a-4fcb-995d-8a78fba07a50
+starting: orchestrating fix via Sonnet worktree agent; verifying and reviewing before merge
+---
+<!-- COMMENTS:END -->
