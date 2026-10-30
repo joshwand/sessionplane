@@ -354,11 +354,11 @@ describe('parallel tool results', () => {
 
   it('keeps a mid-flight batch whose newest record is a side-result attachment', () => {
     // The second tool is still running: the file ends inside the first result's
-    // hook records, which are not the chain's continuation.
+    // hook records, and the call that has not returned yet stays on the chain.
     const lines = parallelBatch().slice(0, 6);
     const tree = buildTree(parseLines(jsonl([...lines, { type: 'last-prompt', leafUuid: 'r1', sessionId: 's' }])));
     expect(tree.lastRecordUuid).toBe('h2');
-    expect(activeLeaf(tree)).toBe('a2');
+    expect(activeLeaf(tree)).toBe('h2');
     expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'a2', 'r1', 'h1', 'h2']);
   });
 
@@ -438,6 +438,215 @@ describe('parallel tool results', () => {
     ];
     const tree = buildTree(parseLines(jsonl(lines)));
     expect(uuids(activeChain(tree))).toEqual(['p1', 'p2', 'cb', 'sum', 'a1', 'a2', 'r1', 'r2']);
+  });
+});
+
+function textReply(uuid: string, parent: string, messageId: string) {
+  return {
+    type: 'assistant',
+    uuid,
+    parentUuid: parent,
+    message: { role: 'assistant', id: messageId, content: [{ type: 'text', text: 'done' }] },
+  };
+}
+
+const prompt = { type: 'user', uuid: 'u1', parentUuid: null, message: { role: 'user', content: 'go' } };
+
+describe('parallel tool results written in completion order', () => {
+  // The CLI writes results as the tools finish and the conversation continues
+  // from the one written last, which need not be the last tool call.
+
+  it('keeps every call when the turn continues through the first result', () => {
+    const tree = buildTree(
+      parseLines(
+        jsonl([
+          prompt,
+          toolUse('a1', 'u1', 'm1', 't1'),
+          toolUse('a2', 'a1', 'm1', 't2'),
+          hook('pre', 'a2'),
+          toolResult('r2', 'a2', 't2'),
+          hook('h2', 'r2'),
+          toolResult('r1', 'a1', 't1'),
+          hook('h1a', 'r1'),
+          hook('h1b', 'h1a'),
+          textReply('a3', 'h1b', 'm2'),
+        ]),
+      ),
+    );
+    expect(activeLeaf(tree)).toBe('a3');
+    expect(uuids(activeChain(tree))).toEqual([
+      'u1', 'a1', 'a2', 'r2', 'h2', 'r1', 'h1a', 'h1b', 'a3',
+    ]);
+    const tools = reduceChain(activeChain(tree)).filter((item) => item.kind === 'tool');
+    expect(tools.map((t) => t.kind === 'tool' && t.status)).toEqual(['ok', 'ok']);
+  });
+
+  it('keeps a three-call batch that continues through the middle result', () => {
+    const tree = buildTree(
+      parseLines(
+        jsonl([
+          prompt,
+          toolUse('a1', 'u1', 'm1', 't1'),
+          toolUse('a2', 'a1', 'm1', 't2'),
+          toolUse('a3', 'a2', 'm1', 't3'),
+          toolResult('r3', 'a3', 't3'),
+          toolResult('r1', 'a1', 't1'),
+          toolResult('r2', 'a2', 't2'),
+          textReply('a4', 'r2', 'm2'),
+        ]),
+      ),
+    );
+    expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'a2', 'a3', 'r3', 'r1', 'r2', 'a4']);
+  });
+
+  it('finds results behind a hook hanging off a tool_use record', () => {
+    const tree = buildTree(
+      parseLines(
+        jsonl([
+          prompt,
+          toolUse('a1', 'u1', 'm1', 't1'),
+          toolUse('a2', 'a1', 'm1', 't2'),
+          hook('pre', 'a2'),
+          toolResult('r2', 'pre', 't2'),
+          toolResult('r1', 'a1', 't1'),
+          textReply('a3', 'r2', 'm2'),
+        ]),
+      ),
+    );
+    expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'a2', 'pre', 'r2', 'r1', 'a3']);
+  });
+
+  it('ignores a hook hanging off the last tool_use record', () => {
+    const tree = buildTree(
+      parseLines(
+        jsonl([
+          prompt,
+          toolUse('a1', 'u1', 'm1', 't1'),
+          toolUse('a2', 'a1', 'm1', 't2'),
+          hook('pre', 'a2'),
+          toolResult('r2', 'a2', 't2'),
+          toolResult('r1', 'a1', 't1'),
+          textReply('a3', 'r1', 'm2'),
+        ]),
+      ),
+    );
+    expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'a2', 'r2', 'r1', 'a3']);
+  });
+
+  it('keeps the unfinished call when an interrupt is parented on a non-last result', () => {
+    const tree = buildTree(
+      parseLines(
+        jsonl([
+          prompt,
+          toolUse('a1', 'u1', 'm1', 't1'),
+          toolUse('a2', 'a1', 'm1', 't2'),
+          toolResult('r2', 'a2', 't2'),
+          toolResult('r1', 'a1', 't1'),
+          {
+            type: 'user',
+            uuid: 'int',
+            parentUuid: 'r1',
+            message: { role: 'user', content: [{ type: 'text', text: 'interrupted' }] },
+          },
+        ]),
+      ),
+    );
+    expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'a2', 'r2', 'r1', 'int']);
+  });
+
+  it('keeps the rest of the batch when an assistant record hangs off a non-last result', () => {
+    const tree = buildTree(
+      parseLines(
+        jsonl([
+          prompt,
+          toolUse('a1', 'u1', 'm1', 't1'),
+          toolUse('a2', 'a1', 'm1', 't2'),
+          toolUse('a3', 'a2', 'm1', 't3'),
+          toolResult('r2', 'a2', 't2'),
+          toolResult('r3', 'a3', 't3'),
+          toolResult('r1', 'a1', 't1'),
+          textReply('a4', 'r1', 'm2'),
+        ]),
+      ),
+    );
+    expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'a2', 'a3', 'r2', 'r3', 'r1', 'a4']);
+  });
+
+  it('does not treat a marker on the hook of a non-continuation result as a rewind', () => {
+    // The marker was written before the continuing result arrived.
+    const tree = buildTree(
+      parseLines(
+        jsonl([
+          prompt,
+          toolUse('a1', 'u1', 'm1', 't1'),
+          toolUse('a2', 'a1', 'm1', 't2'),
+          toolResult('r2', 'a2', 't2'),
+          hook('h2', 'r2'),
+          { type: 'last-prompt', leafUuid: 'h2', sessionId: 's' },
+          toolResult('r1', 'a1', 't1'),
+          hook('h1', 'r1'),
+          textReply('a3', 'h1', 'm2'),
+        ]),
+      ),
+    );
+    expect(tree.markedLeaf).toBe('h2');
+    expect(activeLeaf(tree)).toBe('a3');
+    expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'a2', 'r2', 'h2', 'r1', 'h1', 'a3']);
+  });
+
+  it('does not treat a marker on a tool_use record of the batch as a rewind', () => {
+    const tree = buildTree(
+      parseLines(
+        jsonl([
+          prompt,
+          toolUse('a1', 'u1', 'm1', 't1'),
+          toolUse('a2', 'a1', 'm1', 't2'),
+          { type: 'last-prompt', leafUuid: 'a2', sessionId: 's' },
+          toolResult('r2', 'a2', 't2'),
+          toolResult('r1', 'a1', 't1'),
+          textReply('a3', 'r1', 'm2'),
+        ]),
+      ),
+    );
+    expect(activeLeaf(tree)).toBe('a3');
+  });
+
+  it('emits no record twice and keeps a rewound batch out of the new branch', () => {
+    const tree = buildTree(
+      parseLines(
+        jsonl([
+          prompt,
+          toolUse('a1', 'u1', 'm1', 't1'),
+          toolUse('a2', 'a1', 'm1', 't2'),
+          toolResult('r2', 'a2', 't2'),
+          toolResult('r1', 'a1', 't1'),
+          { type: 'user', uuid: 'u1b', parentUuid: 'u1', message: { role: 'user', content: 'again' } },
+          textReply('b1', 'u1b', 'm3'),
+        ]),
+      ),
+    );
+    const order = uuids(activeChain(tree));
+    expect(order).toEqual(['u1', 'u1b', 'b1']);
+    expect(new Set(order).size).toBe(order.length);
+  });
+
+  it('renders the whole abandoned batch when a rewind marker names one of its results', () => {
+    const tree = buildTree(
+      parseLines(
+        jsonl([
+          prompt,
+          toolUse('a1', 'u1', 'm1', 't1'),
+          toolUse('a2', 'a1', 'm1', 't2'),
+          toolResult('r2', 'a2', 't2'),
+          toolResult('r1', 'a1', 't1'),
+          { type: 'last-prompt', leafUuid: 'r1', sessionId: 's' },
+          { type: 'user', uuid: 'u1b', parentUuid: 'u1', message: { role: 'user', content: 'again' } },
+          textReply('b1', 'u1b', 'm3'),
+        ]),
+      ),
+    );
+    expect(activeLeaf(tree)).toBe('r1');
+    expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'a2', 'r2', 'r1']);
   });
 });
 

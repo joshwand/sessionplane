@@ -114,85 +114,120 @@ function messageIdOf(record: RecordLine): string | undefined {
   return typeof id === 'string' && id.length > 0 ? id : undefined;
 }
 
+
 /** Whether a record is attachment-like: hook output and similar, never part of a turn's dialogue. */
 function isAnnotation(record: RecordLine): boolean {
   return record.kind === 'attachment' || record.kind === 'progress' || record.kind === 'system';
 }
 
-/**
- * Whether a record is the root of a parallel-result side branch.
- *
- * One API response with several tool calls is written as one assistant record
- * per tool_use block, chained one after another and sharing `message.id`, while
- * each tool_result hangs off the assistant record holding its own tool_use. For
- * every call but the last, the result is therefore a child of an assistant
- * record that also has a later sibling from the same response: a side branch
- * that the main parent chain never visits. A rewind or fork never has that
- * shape, since it forks at a user record rather than between the tool_use
- * records of one response.
- */
-function isParallelResultRoot(tree: TranscriptTree, uuid: string): boolean {
-  const record = tree.byUuid.get(uuid);
-  if (!record || record.kind !== 'user') return false;
-  const resultIds: string[] = [];
+function toolUseIdsOf(record: RecordLine): Set<string> {
+  const ids = new Set<string>();
+  if (record.kind !== 'assistant') return ids;
+  for (const block of contentBlocks(record)) {
+    if (block.type === 'tool_use' && typeof block.id === 'string') ids.add(block.id);
+  }
+  return ids;
+}
+
+function toolResultIdsOf(record: RecordLine): string[] {
+  const ids: string[] = [];
+  if (record.kind !== 'user') return ids;
   for (const block of contentBlocks(record)) {
     if (block.type === 'tool_result' && typeof block.tool_use_id === 'string') {
-      resultIds.push(block.tool_use_id);
+      ids.push(block.tool_use_id);
     }
   }
+  return ids;
+}
+
+/**
+ * Whether a record is a tool_result answering tool_use blocks held by its own
+ * parent assistant record. Such a record is a reply to that call, not a turn
+ * of its own.
+ */
+function isResultOfParent(tree: TranscriptTree, record: RecordLine): boolean {
+  const resultIds = toolResultIdsOf(record);
   if (resultIds.length === 0) return false;
   const parentUuid = record.line.parentUuid;
   if (typeof parentUuid !== 'string') return false;
   const parent = tree.byUuid.get(parentUuid);
   if (!parent || parent.kind !== 'assistant') return false;
-  const toolUseIds = new Set<string>();
-  for (const block of contentBlocks(parent)) {
-    if (block.type === 'tool_use' && typeof block.id === 'string') toolUseIds.add(block.id);
-  }
-  if (!resultIds.every((id) => toolUseIds.has(id))) return false;
-  const messageId = messageIdOf(parent);
-  if (messageId === undefined) return false;
-  return (tree.children.get(parentUuid) ?? []).some((childUuid) => {
-    if (childUuid === uuid) return false;
-    const sibling = tree.byUuid.get(childUuid);
-    return sibling !== undefined && messageIdOf(sibling) === messageId;
-  });
+  const toolUseIds = toolUseIdsOf(parent);
+  return resultIds.every((id) => toolUseIds.has(id));
 }
 
 /**
- * The root of the parallel-result side branch a record belongs to, if any.
- * The branch is the result record plus the attachment-like records the CLI
- * writes beneath it (hook output), so the walk up only passes through those.
+ * The assistant records of one API response, in chain order.
+ *
+ * One response with several tool calls is written as one assistant record per
+ * content block, chained through parentUuid and sharing `message.id`, while
+ * each tool_result hangs off the record holding its own tool_use. The CLI
+ * writes results in completion order and the conversation continues from the
+ * one written last, so the parent chain can pass through any result and skip
+ * the other records of the response. Treating the run as one unit is what
+ * keeps those calls on the chain.
  */
-function parallelResultRootOf(tree: TranscriptTree, uuid: string): string | undefined {
+function responseRun(tree: TranscriptTree, uuid: string): string[] {
+  const start = tree.byUuid.get(uuid);
+  const messageId = start === undefined ? undefined : messageIdOf(start);
+  if (messageId === undefined) return [uuid];
+  // Walk up to the first record of the response.
+  let head = uuid;
+  const seenUp = new Set<string>([head]);
+  for (;;) {
+    const record = tree.byUuid.get(head);
+    const parentUuid = record === undefined ? undefined : effectiveParentUuid(record);
+    const parent = parentUuid === undefined ? undefined : tree.byUuid.get(parentUuid);
+    if (
+      parentUuid === undefined ||
+      parent === undefined ||
+      seenUp.has(parentUuid) ||
+      messageIdOf(parent) !== messageId
+    ) {
+      break;
+    }
+    head = parentUuid;
+    seenUp.add(head);
+  }
+  // Collect the response's records downward, in file order within each fork.
+  const run: string[] = [];
+  const seen = new Set<string>();
+  const stack = [head];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    run.push(current);
+    const kids = tree.children.get(current) ?? [];
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const kid = tree.byUuid.get(kids[i]!);
+      if (kid !== undefined && messageIdOf(kid) === messageId) stack.push(kids[i]!);
+    }
+  }
+  return run;
+}
+
+/**
+ * The assistant record a marker's branch hangs off when that branch is part of
+ * a tool batch: the record itself, a hook beneath it, or a tool_result for it
+ * (with hooks beneath that). Undefined for anything else.
+ */
+function batchMemberOf(tree: TranscriptTree, uuid: string): string | undefined {
   const seen = new Set<string>();
   let current: string | undefined = uuid;
+  let passedResult = false;
   while (current !== undefined && !seen.has(current)) {
     seen.add(current);
-    if (isParallelResultRoot(tree, current)) return current;
     const record = tree.byUuid.get(current);
-    if (!record || !isAnnotation(record)) return undefined;
+    if (!record) return undefined;
+    if (record.kind === 'assistant') return current;
+    if (!isAnnotation(record)) {
+      if (passedResult || !isResultOfParent(tree, record)) return undefined;
+      passedResult = true;
+    }
     current = effectiveParentUuid(record);
   }
   return undefined;
-}
-
-/**
- * The newest record in file order that is not on a parallel-result side branch.
- * Hook records for an early result can be written after the tool_use records of
- * calls still running, so the last line of the file is not always the head of
- * the conversation.
- */
-function newestMainRecord(tree: TranscriptTree): string | undefined {
-  const { lastRecordUuid } = tree;
-  if (lastRecordUuid === undefined) return undefined;
-  if (parallelResultRootOf(tree, lastRecordUuid) === undefined) return lastRecordUuid;
-  const order = Array.from(tree.byUuid.keys());
-  for (let i = order.length - 1; i >= 0; i--) {
-    const uuid = order[i]!;
-    if (parallelResultRootOf(tree, uuid) === undefined) return uuid;
-  }
-  return lastRecordUuid;
 }
 
 /**
@@ -205,28 +240,29 @@ function newestMainRecord(tree: TranscriptTree): string | undefined {
  * record sits on a different branch — a rewind or a fork — so it wins only
  * when it is off the path from the last record back to the root.
  *
- * A marker naming a parallel tool result is also off that path, but it is not
- * a rewind: its branch hangs off a record that is on the path. It is treated
- * like a marker on the path.
+ * A marker inside a tool batch (an assistant record of one response, or a
+ * result or hook beneath it) is also off that path when the conversation
+ * continued through a different result, but it is not a rewind: the batch
+ * touches the path. It is treated like a marker on the path.
  */
 export function activeLeaf(tree: TranscriptTree): string | undefined {
-  const { markedLeaf } = tree;
-  const newest = newestMainRecord(tree);
-  if (markedLeaf === undefined || !tree.byUuid.has(markedLeaf)) return newest;
-  if (newest === undefined) return markedLeaf;
+  const { markedLeaf, lastRecordUuid } = tree;
+  if (markedLeaf === undefined || !tree.byUuid.has(markedLeaf)) return lastRecordUuid;
+  if (lastRecordUuid === undefined) return markedLeaf;
   // Cycles (which should never occur) are guarded against, as in chainToRoot.
   const path = new Set<string>();
-  let current: string | undefined = newest;
+  let current: string | undefined = lastRecordUuid;
   while (current !== undefined && !path.has(current)) {
-    if (current === markedLeaf) return newest;
+    if (current === markedLeaf) return lastRecordUuid;
     path.add(current);
     const record = tree.byUuid.get(current);
     if (!record) break;
     current = effectiveParentUuid(record);
   }
-  const sideRoot = parallelResultRootOf(tree, markedLeaf);
-  const sideParent = sideRoot === undefined ? undefined : tree.byUuid.get(sideRoot)?.line.parentUuid;
-  if (typeof sideParent === 'string' && path.has(sideParent)) return newest;
+  const member = batchMemberOf(tree, markedLeaf);
+  if (member !== undefined && responseRun(tree, member).some((uuid) => path.has(uuid))) {
+    return lastRecordUuid;
+  }
   return markedLeaf;
 }
 
@@ -249,14 +285,61 @@ export function chainToRoot(tree: TranscriptTree, leafUuid: string): RecordLine[
   return chain;
 }
 
-/** A side-branch root and its attachment-like descendants, parents first. */
-function sideBranch(tree: TranscriptTree, rootUuid: string, onChain: Set<string>): RecordLine[] {
+/**
+ * Tool_result records answering the tool calls of a response, with the hook
+ * records beneath them. The search passes through hooks hanging off the
+ * response's assistant records, so a PreToolUse-style hook in between does not
+ * hide a result.
+ */
+function batchResultRoots(tree: TranscriptTree, run: string[]): string[] {
+  const roots: string[] = [];
+  const seen = new Set<string>();
+  for (const memberUuid of run) {
+    const member = tree.byUuid.get(memberUuid);
+    if (!member) continue;
+    const stack = [...(tree.children.get(memberUuid) ?? [])].reverse();
+    while (stack.length > 0) {
+      const uuid = stack.pop()!;
+      if (seen.has(uuid)) continue;
+      seen.add(uuid);
+      const record = tree.byUuid.get(uuid);
+      if (!record) continue;
+      if (isAnnotation(record)) {
+        stack.push(...[...(tree.children.get(uuid) ?? [])].reverse());
+        continue;
+      }
+      const toolUseIds = toolUseIdsOf(member);
+      const resultIds = toolResultIdsOf(record);
+      if (resultIds.length > 0 && resultIds.every((id) => toolUseIds.has(id))) roots.push(uuid);
+    }
+  }
+  return roots;
+}
+
+/** Hook records between a result and the assistant record it answers, parents first. */
+function hooksAbove(tree: TranscriptTree, rootUuid: string): RecordLine[] {
+  const out: RecordLine[] = [];
+  const seen = new Set<string>([rootUuid]);
+  const root = tree.byUuid.get(rootUuid);
+  let current = root === undefined ? undefined : effectiveParentUuid(root);
+  while (current !== undefined && !seen.has(current)) {
+    seen.add(current);
+    const record = tree.byUuid.get(current);
+    if (!record || !isAnnotation(record)) break;
+    out.push(record);
+    current = effectiveParentUuid(record);
+  }
+  return out.reverse();
+}
+
+/** A result record and the hook records beneath it, parents first. */
+function resultBranch(tree: TranscriptTree, rootUuid: string): RecordLine[] {
   const out: RecordLine[] = [];
   const stack = [rootUuid];
   const seen = new Set<string>();
   while (stack.length > 0) {
     const uuid = stack.pop()!;
-    if (seen.has(uuid) || onChain.has(uuid)) continue;
+    if (seen.has(uuid)) continue;
     seen.add(uuid);
     const record = tree.byUuid.get(uuid);
     if (!record) continue;
@@ -269,37 +352,71 @@ function sideBranch(tree: TranscriptTree, rootUuid: string, onChain: Set<string>
 }
 
 /**
- * Add the parallel-result side branches hanging off a parent chain.
+ * Expand a parent chain so tool batches are whole.
  *
- * Each branch is placed after the last assistant record of the response it
- * answers, so every result follows its tool_use and the records of one
- * response stay contiguous. Branches of abandoned alternatives are not reached:
- * only children of records on the chain are considered.
+ * When the chain reaches an assistant record, the whole response is emitted at
+ * once: every assistant record of the run in order, then every result for its
+ * calls (with their hooks) in file order, then the chain carries on. Every
+ * result therefore follows its tool_use and no call of a reached response is
+ * lost, whichever result the conversation continued through. A result off the
+ * chain is taken only when no chain result answers the same call, and only
+ * children of records on the chain are considered, so abandoned rewind and
+ * fork branches stay out. No record is emitted twice.
  */
-function withParallelResults(tree: TranscriptTree, chain: RecordLine[]): RecordLine[] {
+function withBatches(tree: TranscriptTree, chain: RecordLine[]): RecordLine[] {
   const onChain = new Set<string>();
+  const answeredOnChain = new Set<string>();
   for (const record of chain) {
     if (typeof record.line.uuid === 'string') onChain.add(record.line.uuid);
+    for (const id of toolResultIdsOf(record)) answeredOnChain.add(id);
   }
+  let fileOrder: Map<string, number> | undefined;
+  const order = (uuid: string): number => {
+    if (fileOrder === undefined) {
+      fileOrder = new Map();
+      let i = 0;
+      for (const key of tree.byUuid.keys()) fileOrder.set(key, i++);
+    }
+    return fileOrder.get(uuid) ?? 0;
+  };
+
   const out: RecordLine[] = [];
-  let pending: RecordLine[] = [];
-  let pendingMessageId: string | undefined;
-  for (const record of chain) {
-    const messageId = messageIdOf(record);
-    if (pending.length > 0 && (messageId === undefined || messageId !== pendingMessageId)) {
-      out.push(...pending);
-      pending = [];
-    }
-    out.push(record);
+  const emitted = new Set<string>();
+  const emit = (record: RecordLine): void => {
     const uuid = record.line.uuid;
-    if (record.kind !== 'assistant' || typeof uuid !== 'string') continue;
-    for (const childUuid of tree.children.get(uuid) ?? []) {
-      if (onChain.has(childUuid) || !isParallelResultRoot(tree, childUuid)) continue;
-      pending.push(...sideBranch(tree, childUuid, onChain));
-      pendingMessageId = messageId;
+    if (typeof uuid !== 'string' || emitted.has(uuid)) return;
+    emitted.add(uuid);
+    out.push(record);
+  };
+
+  for (const record of chain) {
+    const uuid = record.line.uuid;
+    if (typeof uuid !== 'string' || emitted.has(uuid)) continue;
+    if (record.kind !== 'assistant') {
+      emit(record);
+      continue;
+    }
+    const run = responseRun(tree, uuid);
+    for (const memberUuid of run) {
+      const member = tree.byUuid.get(memberUuid);
+      if (member !== undefined) emit(member);
+    }
+    const claimed = new Set<string>();
+    const roots = batchResultRoots(tree, run)
+      .sort((a, b) => order(a) - order(b))
+      .filter((rootUuid) => {
+        const ids = toolResultIdsOf(tree.byUuid.get(rootUuid)!);
+        if (!onChain.has(rootUuid)) {
+          if (ids.some((id) => answeredOnChain.has(id) || claimed.has(id))) return false;
+        }
+        for (const id of ids) claimed.add(id);
+        return true;
+      });
+    for (const rootUuid of roots) {
+      for (const hookRecord of hooksAbove(tree, rootUuid)) emit(hookRecord);
+      for (const branchRecord of resultBranch(tree, rootUuid)) emit(branchRecord);
     }
   }
-  out.push(...pending);
   return out;
 }
 
@@ -307,7 +424,7 @@ function withParallelResults(tree: TranscriptTree, chain: RecordLine[]): RecordL
 export function activeChain(tree: TranscriptTree): RecordLine[] {
   const leaf = activeLeaf(tree);
   if (leaf === undefined) return [];
-  return withParallelResults(tree, chainToRoot(tree, leaf));
+  return withBatches(tree, chainToRoot(tree, leaf));
 }
 
 /** Uuids that have more than one child — branch/fork points. */
