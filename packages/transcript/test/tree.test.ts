@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseLines } from '../src/parser.js';
+import { reduceChain } from '../src/reduce.js';
 import { activeChain, activeLeaf, buildTree, chainToRoot, forkPoints } from '../src/tree.js';
 
 function jsonl(objects: object[]): string {
@@ -437,5 +438,17 @@ describe('parallel tool results', () => {
     ];
     const tree = buildTree(parseLines(jsonl(lines)));
     expect(uuids(activeChain(tree))).toEqual(['p1', 'p2', 'cb', 'sum', 'a1', 'a2', 'r1', 'r2']);
+  });
+});
+
+describe('parallel tool results through the reducer', () => {
+  it('resolves every tool call and ends on the final answer after a cold load', () => {
+    const tree = buildTree(
+      parseLines(jsonl([...parallelBatch(), { type: 'last-prompt', leafUuid: 'r1', sessionId: 's' }])),
+    );
+    const items = reduceChain(activeChain(tree));
+    const tools = items.filter((item) => item.kind === 'tool');
+    expect(tools.map((t) => t.kind === 'tool' && t.status)).toEqual(['ok', 'ok']);
+    expect(items[items.length - 1]?.kind).toBe('assistant-text');
   });
 });
