@@ -156,55 +156,75 @@ function isResultOfParent(tree: TranscriptTree, record: RecordLine): boolean {
   return resultIds.every((id) => toolUseIds.has(id));
 }
 
+/** Assistant uuids by `message.id`, in file order. Built once per tree. */
+const messageIndexes = new WeakMap<TranscriptTree, Map<string, string[]>>();
+
+function messageIndex(tree: TranscriptTree): Map<string, string[]> {
+  let index = messageIndexes.get(tree);
+  if (index === undefined) {
+    index = new Map();
+    for (const [uuid, record] of tree.byUuid) {
+      const messageId = messageIdOf(record);
+      if (messageId === undefined) continue;
+      const list = index.get(messageId);
+      if (list) list.push(uuid);
+      else index.set(messageId, [uuid]);
+    }
+    messageIndexes.set(tree, index);
+  }
+  return index;
+}
+
+/** Whether `uuid` is `ancestor` or sits beneath it. Cycles are guarded against. */
+function isSelfOrDescendant(tree: TranscriptTree, uuid: string, ancestor: string): boolean {
+  const seen = new Set<string>();
+  let current: string | undefined = uuid;
+  while (current !== undefined && !seen.has(current)) {
+    if (current === ancestor) return true;
+    seen.add(current);
+    const record = tree.byUuid.get(current);
+    if (!record) return false;
+    current = effectiveParentUuid(record);
+  }
+  return false;
+}
+
 /**
- * The assistant records of one API response, in chain order.
+ * The assistant records of one API response, in file order.
  *
  * One response with several tool calls is written as one assistant record per
- * content block, chained through parentUuid and sharing `message.id`, while
- * each tool_result hangs off the record holding its own tool_use. The CLI
- * writes results in completion order and the conversation continues from the
- * one written last, so the parent chain can pass through any result and skip
- * the other records of the response. Treating the run as one unit is what
- * keeps those calls on the chain.
+ * content block, sharing `message.id`, while each tool_result hangs off the
+ * record holding its own tool_use. The CLI writes results in completion order
+ * and the conversation continues from the one written last, so the parent
+ * chain can pass through any result and skip the other records of the
+ * response; a later record of the response can even hang off the hook of an
+ * earlier result. Treating the run as one unit is what keeps those calls on
+ * the chain.
+ *
+ * The run is the records sharing the message id that sit at or beneath its
+ * first record on the path from `uuid` to the root (or beneath `head`, when
+ * the caller already knows the first record). Records of the same id on a
+ * branch the path does not pass through are not part of it.
  */
-function responseRun(tree: TranscriptTree, uuid: string): string[] {
+function responseRun(tree: TranscriptTree, uuid: string, head?: string): string[] {
   const start = tree.byUuid.get(uuid);
   const messageId = start === undefined ? undefined : messageIdOf(start);
   if (messageId === undefined) return [uuid];
-  // Walk up to the first record of the response.
-  let head = uuid;
-  const seenUp = new Set<string>([head]);
-  for (;;) {
-    const record = tree.byUuid.get(head);
-    const parentUuid = record === undefined ? undefined : effectiveParentUuid(record);
-    const parent = parentUuid === undefined ? undefined : tree.byUuid.get(parentUuid);
-    if (
-      parentUuid === undefined ||
-      parent === undefined ||
-      seenUp.has(parentUuid) ||
-      messageIdOf(parent) !== messageId
-    ) {
-      break;
-    }
-    head = parentUuid;
-    seenUp.add(head);
-  }
-  // Collect the response's records downward, in file order within each fork.
-  const run: string[] = [];
-  const seen = new Set<string>();
-  const stack = [head];
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    if (seen.has(current)) continue;
-    seen.add(current);
-    run.push(current);
-    const kids = tree.children.get(current) ?? [];
-    for (let i = kids.length - 1; i >= 0; i--) {
-      const kid = tree.byUuid.get(kids[i]!);
-      if (kid !== undefined && messageIdOf(kid) === messageId) stack.push(kids[i]!);
+  const candidates = messageIndex(tree).get(messageId) ?? [uuid];
+  if (candidates.length <= 1) return [uuid];
+  let first = head ?? uuid;
+  if (head === undefined) {
+    const seen = new Set<string>();
+    let current: string | undefined = uuid;
+    while (current !== undefined && !seen.has(current)) {
+      seen.add(current);
+      const record = tree.byUuid.get(current);
+      if (!record) break;
+      if (messageIdOf(record) === messageId) first = current;
+      current = effectiveParentUuid(record);
     }
   }
-  return run;
+  return candidates.filter((candidate) => isSelfOrDescendant(tree, candidate, first));
 }
 
 /**
@@ -396,7 +416,7 @@ function withBatches(tree: TranscriptTree, chain: RecordLine[]): RecordLine[] {
       emit(record);
       continue;
     }
-    const run = responseRun(tree, uuid);
+    const run = responseRun(tree, uuid, uuid);
     for (const memberUuid of run) {
       const member = tree.byUuid.get(memberUuid);
       if (member !== undefined) emit(member);

@@ -572,6 +572,25 @@ describe('parallel tool results written in completion order', () => {
     expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'a2', 'a3', 'r2', 'r3', 'r1', 'a4']);
   });
 
+  it('keeps a later record of the response that hangs off the hook of an earlier result', () => {
+    const tree = buildTree(
+      parseLines(
+        jsonl([
+          prompt,
+          toolUse('a1', 'u1', 'm1', 't1'),
+          toolUse('a2', 'a1', 'm1', 't2'),
+          toolResult('r1', 'a1', 't1'),
+          hook('hk1', 'r1'),
+          toolUse('a3', 'hk1', 'm1', 't3'),
+          toolResult('r2', 'a2', 't2'),
+          toolResult('r3', 'a3', 't3'),
+          textReply('a4', 'r3', 'm2'),
+        ]),
+      ),
+    );
+    expect(uuids(activeChain(tree))).toEqual(['u1', 'a1', 'a2', 'a3', 'r1', 'hk1', 'r2', 'r3', 'a4']);
+  });
+
   it('does not treat a marker on the hook of a non-continuation result as a rewind', () => {
     // The marker was written before the continuing result arrived.
     const tree = buildTree(
