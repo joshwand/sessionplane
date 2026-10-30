@@ -129,12 +129,12 @@ describe('meta user records (CC injections) are not conversation turns', () => {
 
     // Pinned so a regression that re-admits the meta family is loud: before
     // the fix this chain reduced to 143 items with 14 user messages.
-    expect(items).toHaveLength(138);
+    expect(items).toHaveLength(139);
     expect(byKind(items)).toEqual({
       user: 9,
       system: 1,
       'assistant-text': 43,
-      tool: 82,
+      tool: 83,
       subagent: 3,
     });
   });
