@@ -383,41 +383,46 @@ Decision: B (notify on ownership change and disable the composer with a reason),
 
 ### 6.9 Runner process ownership across daemon restart and crash (TASK-9)
 
-Status: decided. Spikes TASK-9.1 to 9.3 are complete. Implementation: TASK-9.4 (generic supervisor), TASK-9.5 (Claude reattach), TASK-9.6 (long-lived Codex app-server), TASK-9.7 (restart policy), TASK-9.8 (ACP adapter), and TASK-46 (stop, restart and takeover). This refines 6.7 option C. The model must hold for every
+Status: decided. Spikes TASK-9.1 to 9.3 are complete. Implementation: TASK-9.4 (runtime host core), TASK-9.5 (Claude reattach), TASK-9.6 (long-lived Codex app-server), TASK-9.7 (restart policy), TASK-9.8 (ACP adapter), and TASK-46 (stop, restart and takeover). This refines 6.7 option C. The model must hold for every
 runner, not only Claude Code: Codex, pi, and ACP-speaking agents are expected.
+
+Terminology: the per-session process that owns a runner is the runtime host
+(earlier called the supervisor). Code built under TASK-9.4 keeps the supervisor
+name in its identifiers (`runner-supervisor.js`, `discoverSupervisors`,
+`SupervisorRetentionError`). The job supervisor in section 2 is a separate
+component and keeps its name.
 
 Decided:
 
-1. A per-session supervisor process owns each runner process's lifetime, and the
-   daemon reattaches to it after a restart or crash. Reopened for the cloud case
-   by 6.10, which recasts the supervisor as a runtime host that may live in a
-   sandbox. For Claude the seam is the
+1. A per-session runtime host process owns each runner process's lifetime, and
+   the daemon reattaches to it after a restart or crash. 6.10 extends this to the
+   cloud case, where the runtime host runs inside a sandbox. For Claude the seam is the
    SDK's `spawnClaudeCodeProcess(options) => SpawnedProcess` hook (SDK 0.3.283).
-2. No interim orphan stopgap. Orphans are recovered by hand until supervisors
+2. No interim orphan stopgap. Orphans are recovered by hand until runtime hosts
    exist.
-3. A live session process the daemon cannot control (an orphan, or a supervisor it
+3. A live session process the daemon cannot control (an orphan, or a runtime host it
    cannot reattach to) is treated like an external driver under 6.8B (ownership
    change notice, composer disabled with a reason), plus a "Stop and resume"
    takeover that confirms first when a turn is in flight.
-4. A supervised process lives until its runner exits, the user stops the session
+4. A process owned by a runtime host lives until its runner exits, the user stops the session
    (6.6), or an idle timeout passes with no turn, task, or subscriber. Resume
    starts it again.
 
-   Supervisor core as built (TASK-9.4):
-   - Startup: the supervisor listens before spawning its child. A failed start kills the child and releases the lock. Timer settings above 2^31-1 ms, negative or non-finite are rejected before the lock is taken.
-   - Access: a pid lock refuses a second supervisor in the same directory. The directory is 0700 and the socket and files are 0600. The socket path is limited to 103 bytes.
+   Runtime host core as built (TASK-9.4):
+   - Startup: the runtime host listens before spawning its child. A failed start kills the child and releases the lock. Timer settings above 2^31-1 ms, negative or non-finite are rejected before the lock is taken.
+   - Access: a pid lock refuses a second runtime host in the same directory. The directory is 0700 and the socket and files are 0600. The socket path is limited to 103 bytes.
    - Clients: one client is attached at a time, and a new attach replaces the old one.
    - Replay: attach offsets must fall on a record boundary. A torn trailing record is truncated on startup.
    - Child process: the child leads its own process group, so termination signals the whole group and shell wrappers cannot leave grandchildren behind.
-   - Termination: an attached client's stop frame, or the idle timeout, sends SIGTERM to the group, then SIGKILL after `killGraceMs` (default 5 s). After SIGKILL the supervisor waits at most a fixed deadline for the child's stdio to close and then finishes anyway.
+   - Termination: an attached client's stop frame, or the idle timeout, sends SIGTERM to the group, then SIGKILL after `killGraceMs` (default 5 s). After SIGKILL the runtime host waits at most a fixed deadline for the child's stdio to close and then finishes anyway.
    - Idle timeout: `idleTimeoutMs` (default 30 minutes, 0 disables) runs only while no client is attached. It starts at launch, stops on attach and restarts from zero when the client detaches.
    - Exit record: `exit.json` and the exit frame carry `reason`, one of `child-exit`, `stop`, `idle-timeout` or `log-failure`. A frame without a reason decodes as `child-exit`; an unknown reason is a protocol error. Only a spontaneous child exit lingers for `exitLingerMs` so a client can collect output; a stop during the linger ends it at once. `exit.json` and `status.json` are written to a temporary file and renamed, so readers never see a partial record. Shutdown runs once, and connections arriving after it starts are closed.
    - Known limits: a descendant that leaves the process group is caught only by the post-SIGKILL deadline, and a spontaneous child exit whose grandchild keeps stdio open has no deadline.
-   - Identity: `status.json` records the supervisor and child pids with their process start times, the socket path, an opaque caller `label`, the command, and a random per-launch attach token (at least 32 hex characters if supplied by the caller). Start time is field 22 of `/proc/<pid>/stat` on Linux and `ps -o lstart=` under UTC and the C locale elsewhere; it is an opaque string compared only for equality. On macOS it has one-second resolution, so a pid recycled within the same second is not detected.
+   - Identity: `status.json` records the runtime host and child pids with their process start times, the socket path, an opaque caller `label`, the command, and a random per-launch attach token (at least 32 hex characters if supplied by the caller). Start time is field 22 of `/proc/<pid>/stat` on Linux and `ps -o lstart=` under UTC and the C locale elsewhere; it is an opaque string compared only for equality. On macOS it has one-second resolution, so a pid recycled within the same second is not detected.
    - Attach: a client must present the token; a missing or wrong token is rejected. Old attach frames still decode but cannot attach.
-   - Directory reuse: a new supervisor takes the lock, deletes the previous `status.json` and `exit.json`, then binds the socket. It keeps `output.log` and continues offsets from the previous run's end.
-   - Discovery: `discoverSupervisors(root)` classifies each subdirectory as `live` (pid alive, start time matches, no exit record), `exited` (with whether the supervisor is still lingering), `stale` (pid dead, no exit record), `mismatch` (pid reused), `unverifiable` (pid alive, start time missing or unreadable) or `unreadable` (no usable `status.json`, a classification error, or a lock naming a different live pid during takeover). Mismatch and unverifiable take precedence over exited. It never signals a process. With `removeStaleState` it deletes only a stale entry's lock, if the lock still names the dead pid, and the socket file inside its directory, never a path read from `status.json`. A small window remains between the lock-owner check and the delete.
-   - Log layout and retention: output is stored in segment files `output-<16-digit start offset>.seg` holding whole records; offsets are absolute and stay stable when old segments are deleted. A segment rolls past `segmentBytes` (default 8 MiB). Over `maxLogBytes` (default 64 MiB) the oldest segments are deleted only if they end at or below both the last acknowledged offset and every in-progress replay position; over `hardMaxLogBytes` (default 256 MiB) they are deleted regardless. The newest segment is never deleted, and trimming runs at open, after each append and after each ack. With no client attached since the supervisor started, only the hard cap applies. A legacy single `output.log` is renamed to the first segment; if segments already exist beside it, the supervisor refuses to start.
+   - Directory reuse: a new runtime host takes the lock, deletes the previous `status.json` and `exit.json`, then binds the socket. It keeps `output.log` and continues offsets from the previous run's end.
+   - Discovery: `discoverSupervisors(root)` classifies each subdirectory as `live` (pid alive, start time matches, no exit record), `exited` (with whether the runtime host is still lingering), `stale` (pid dead, no exit record), `mismatch` (pid reused), `unverifiable` (pid alive, start time missing or unreadable) or `unreadable` (no usable `status.json`, a classification error, or a lock naming a different live pid during takeover). Mismatch and unverifiable take precedence over exited. It never signals a process. With `removeStaleState` it deletes only a stale entry's lock, if the lock still names the dead pid, and the socket file inside its directory, never a path read from `status.json`. A small window remains between the lock-owner check and the delete.
+   - Log layout and retention: output is stored in segment files `output-<16-digit start offset>.seg` holding whole records; offsets are absolute and stay stable when old segments are deleted. A segment rolls past `segmentBytes` (default 8 MiB). Over `maxLogBytes` (default 64 MiB) the oldest segments are deleted only if they end at or below both the last acknowledged offset and every in-progress replay position; over `hardMaxLogBytes` (default 256 MiB) they are deleted regardless. The newest segment is never deleted, and trimming runs at open, after each append and after each ack. With no client attached since the runtime host started, only the hard cap applies. A legacy single `output.log` is renamed to the first segment; if segments already exist beside it, the runtime host refuses to start.
    - Acknowledgements: an attach offset sets the protected offset; an `ack` frame raises it and must be a record boundary within the log, or the client is disconnected.
    - Retention refusal: an attach below the earliest retained offset receives a typed `retention-gap` frame with the requested, earliest and end offsets, and no replay. The client surfaces it as `SupervisorRetentionError`; re-attaching from the earliest offset is an explicit acceptance of the loss. An older client sees an unknown frame type.
    - Replay: streamed in bounded chunks with backpressure. A replaying client receives live output from the log until it catches up, then joins the live stream. If the hard cap deletes its unread range the replay ends with an error frame. On stop or shutdown a replaying client may finish its replay, within a fixed deadline, and then receives the exit frame.
@@ -425,19 +430,19 @@ Decided:
    - Not built yet: daemon wiring that calls discovery, and backpressure for a live (non-replaying) client.
    - Untested: the Linux `/proc` read path (only its parser is unit-tested), and the replay shutdown deadline path.
 
-5. The supervisor is a generic process holder that parses no protocol. It holds a
+5. The runtime host is a generic process holder that parses no protocol. It holds a
    stdio child, writes all output to an append-only on-disk log, and serves a local
    socket where the daemon attaches, acknowledges offsets, writes input, and
    receives exit events. On reattach it replays from the last acknowledged offset.
    Each provider adapter in the daemon rebuilds turn state and pending permissions
    from that replay and owns its handshake quirks. Rejected: a protocol-aware
-   supervisor with a plugin per provider.
+   runtime host with a plugin per provider.
 6. New runners (pi, Gemini, others) integrate through one generic ACP runner
    adapter by default. Claude and Codex keep native adapters. Rejected: a
    native adapter per runner, or deciding per runner. Whether pi has an ACP
    adapter is unverified.
 7. A bounded spike evaluates AHP for the daemon-to-client boundary, including
-   overlap with VS Code's built-in agent host. The supervisor work does not wait
+   overlap with VS Code's built-in agent host. The runtime host work does not wait
    on it. Rejected: not now, or plan to adopt.
    Result (TASK-9.3), proposed for review: partial alignment, no adoption.
    Reopened by 6.10 for the in-sandbox runtime host; TASK-9.10 found the same
@@ -450,7 +455,7 @@ Decided:
        from transcripts.
      - The spec says in-progress turns should be considered failed when the host
        dies, so AHP adds no runner supervision or reattach and does not change
-       the supervisor decision.
+       the runtime host decision.
      - AHP lacks detached jobs, provider profiles, external-CLI observation,
        transcript search and the transcript-first source of truth.
    - Overlap: VS Code's built-in agent host already provides editor-independent
@@ -486,10 +491,10 @@ Spike results:
   - Wrapper requirements: the SDK treats a stream error as fatal, so the
     `SpawnedProcess` wrapper must hand the SDK its own pass-through streams and
     retry the socket connection itself. Its `kill()` must detach, not kill the CLI.
-  - Placement under decision 5 (generic supervisor): the prototype did
-    initialize caching and pending-request tracking inside the supervisor for
+  - Placement under decision 5 (generic runtime host): the prototype did
+    initialize caching and pending-request tracking inside the runtime host for
     convenience. In the decided design they belong in the daemon's `SpawnedProcess`
-    wrapper, rebuilt from the supervisor's log replayed from the acknowledged
+    wrapper, rebuilt from the runtime host's log replayed from the acknowledged
     offset.
   - Not exercised:
     - a real model, because CLI OAuth was expired in the agent shell; turns used
@@ -497,7 +502,7 @@ Spike results:
     - a turn that completes while detached
     - backpressure on the CLI's stdout
     - a request answered twice by racing clients
-- Codex (TASK-9.2): no generic supervisor is needed; a long-lived
+- Codex (TASK-9.2): no generic runtime host is needed; a long-lived
   `codex app-server` (0.160.0) outside the daemon is enough.
   - Reconnect mid-turn: verified live over a loopback WebSocket. A disconnect only
     removes the connection. A thread unloads only when it has no subscribers and is
@@ -512,13 +517,13 @@ Spike results:
   - Adapter changes: connect over WebSocket or Unix socket instead of spawning a
     stdio child; on daemon start run `thread/loaded/list` and then `thread/resume`
     for each owned thread; de-duplicate replayed approvals.
-  - App-server lifetime: own it either through a supervisor or through the
+  - App-server lifetime: own it either through a runtime host or through the
     built-in `codex app-server daemon` subcommand (untested), so a crash of the
     app-server itself still ends turns.
   - Untested: Unix socket mode and server/client version skew.
   - Hosting (TASK-9.6 evidence, codex 0.160.0): vsagent will launch a detached
     `codex app-server --listen unix://PATH` per pool key, to be owned by the generic
-    supervisor once that supports discovery.
+    runtime host once that supports discovery.
     - Why not daemon mode: `codex app-server daemon` is isolated per `CODEX_HOME`, but it
       ignores `-c` overrides, which breaks credential-overlay isolation. It also
       installs a managed binary copy and leaves an updater process running.
@@ -531,7 +536,7 @@ Per-runner reattach needs:
 
 | Runner | Process speaks | Native reconnect | Needs |
 | --- | --- | --- | --- |
-| Claude Code | stream-json over stdio via the SDK | None for SDK hosts | Supervisor; adapter must not re-initialize (a second `initialize` returns an "Already initialized" error) and must re-surface unanswered `can_use_tool` requests by `request_id` |
+| Claude Code | stream-json over stdio via the SDK | None for SDK hosts | Runtime host; adapter must not re-initialize (a second `initialize` returns an "Already initialized" error) and must re-surface unanswered `can_use_tool` requests by `request_id` |
 | Codex | app-server over stdio, WebSocket, or Unix socket | Multi-client thread subscribe and `thread/resume` | Possibly only keeping the server alive outside the daemon; whether connection loss cancels pending approvals is unverified in source |
 | pi, ACP agents | JSON over stdio (own RPC or ACP) | Generally none mid-turn | Same as Claude |
 
@@ -558,7 +563,7 @@ anything; treat detail as medium confidence.
 
 ### 6.10 Cloud runtime: daemon as control plane, runtime host in the sandbox
 
-Status: proposed, open; the runtime host source (question 1) is decided. Reopens 6.9 items 1 (supervisor owns runner processes)
+Status: proposed, open; the runtime host source (question 1) is decided. Reopens 6.9 items 1 (a runtime host owns each runner process)
 and 7 (AHP partial alignment, no adoption) for the remote case. Spike: TASK-9.10.
 Related: TASK-16 and `web-remote-mvp.md`, whose Part 2 assumes one reachable box
 running the whole daemon.
@@ -583,7 +588,7 @@ Proposed split:
   agent's stdio (or runs the SDK in-process), exposes a network endpoint to the
   daemon, buffers events while no client is attached and serves replay or a
   snapshot on reconnect, and resumes from on-disk transcripts after a cold start.
-  This is the 6.9 supervisor's job under a different name. Locally the same
+  This is the job 6.9 assigns to the runtime host. Locally the same
   component runs as a process beside the daemon, so local and cloud sessions
   share one code path.
 - Disk resume is the correctness path; memory-preserving suspend only shortens
@@ -598,12 +603,12 @@ Runtime host per agent:
 | --- | --- | --- |
 | Codex | `codex app-server --listen unix://` already serves several clients, `thread/loaded/list` and `thread/resume` (6.9 TASK-9.2 and 9.6 evidence) | Restart after cold start; network reach to the socket (SSH or Tailscale) |
 | Claude via ACP | Zed's Claude ACP adapter | ACP is stdio-only with no mid-turn reattach, so a stdio-holding, buffering bridge is still required; loses SDK background tasks, `stopTask` and mid-turn input |
-| Claude and Codex via AHP | VS Code's Agent Host (`code agent host`), with its Claude and Codex adapters and snapshot plus missed-action reconnect | 6.9 item 7 found turns fail when the host dies and adapters exist only inside the VS Code repository; memory-preserving suspend freezes the host instead of killing it, which weakens the first objection. Headless use outside VS Code, licensing, authentication requirements and adapter feature coverage are unverified |
+| Claude and Codex via AHP | VS Code's Agent Host (`code agent host`), with its Claude and Codex adapters and snapshot plus missed-action reconnect | 6.9 item 7 found turns fail when the host dies and adapters exist only inside the VS Code repository; memory-preserving suspend freezes the host instead of killing it, which weakens the first objection. Rejected after TASK-9.10 (license, missing credential overlays and `stopTask`, Codex as a stdio child, sessions lost on host restart); see question 1 |
 
 Open questions:
 
-1. Runtime host source. Decided: vsagent builds the runtime host from the TASK-9.4
-   supervisor core and borrows AHP's reconnect vocabulary (monotonic server
+1. Runtime host source. Decided: vsagent builds the runtime host on the core built in
+   TASK-9.4 and borrows AHP's reconnect vocabulary (monotonic server
    sequence, replay or snapshot). Rejected: adopting `code agent host`. Evidence
    from TASK-9.10 (VS Code 1.144.0, macOS only, no live turn;
    `spikes/agent-host/FINDINGS.md`):
