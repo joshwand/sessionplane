@@ -18,7 +18,7 @@ import {
   type SelectionCapture,
 } from './editor-selection.js';
 import { openFileHistoryDiff } from './file-history-diff.js';
-import { readImageAsDataUri } from './image-reader.js';
+import { isNetworkPath, readImageAsDataUri } from './image-reader.js';
 import { PermissionNotificationController } from './permission-notification.js';
 import { sendFailureMessage, stopTaskFailureMessage, subagentTranscriptFailureMessage } from './task-errors.js';
 import { webviewHtml } from './webview-html.js';
@@ -1148,17 +1148,18 @@ export class ChatPanels {
     }
   }
 
-  /** Output is scoped and generation-fenced; it deliberately never calls jobs.ackOutput. */
   /** Resolves a Markdown image path like openFile does and answers with a data: URI or a reason. */
   private async readImage(sessionId: string, panel: vscode.WebviewPanel, requestId: string, path: string): Promise<void> {
     const root = this.sessionRoots.get(sessionId);
     let result: Awaited<ReturnType<typeof readImageAsDataUri>>;
-    if (isAbsolute(path)) result = await readImageAsDataUri(path);
+    if (isNetworkPath(path)) result = { ok: false, reason: 'network paths are not loaded' };
+    else if (isAbsolute(path)) result = await readImageAsDataUri(path);
     else if (root === undefined) result = { ok: false, reason: 'the session directory is not available yet' };
     else result = await readImageAsDataUri(resolve(root, path));
     if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'imageResult', requestId, ...result });
   }
 
+  /** Output is scoped and generation-fenced; it deliberately never calls jobs.ackOutput. */
   private async readJobOutput(sessionId: string, panel: vscode.WebviewPanel, jobId: string): Promise<void> {
     const key = `${sessionId}\u0000${jobId}`;
     const generation = (this.jobOutputGeneration.get(key) ?? 0) + 1;

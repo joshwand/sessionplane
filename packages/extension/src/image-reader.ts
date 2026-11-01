@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 
 /** Largest image file the host will inline into the webview as a data: URI. */
@@ -18,14 +18,26 @@ export type ImageReadResult =
   | { ok: true; dataUri: string }
   | { ok: false; reason: string };
 
+/** UNC-style paths would make the host open an outbound network connection. */
+export function isNetworkPath(path: string): boolean {
+  return path.startsWith('\\\\') || path.startsWith('//');
+}
+
+function mimeForPath(path: string): string | undefined {
+  return IMAGE_MIME_BY_EXTENSION[extname(path).toLowerCase()];
+}
+
 export async function readImageAsDataUri(absolutePath: string, maxBytes = MAX_INLINE_IMAGE_BYTES): Promise<ImageReadResult> {
-  const mime = IMAGE_MIME_BY_EXTENSION[extname(absolutePath).toLowerCase()];
-  if (mime === undefined) return { ok: false, reason: 'not an image file' };
+  if (isNetworkPath(absolutePath)) return { ok: false, reason: 'network paths are not loaded' };
+  if (mimeForPath(absolutePath) === undefined) return { ok: false, reason: 'not an image file' };
   try {
-    const info = await stat(absolutePath);
+    const realPath = await realpath(absolutePath);
+    const mime = mimeForPath(realPath);
+    if (mime === undefined) return { ok: false, reason: 'not an image file' };
+    const info = await stat(realPath);
     if (!info.isFile()) return { ok: false, reason: 'not a file' };
     if (info.size > maxBytes) return { ok: false, reason: `larger than the ${Math.round(maxBytes / (1024 * 1024))} MB limit` };
-    const bytes = await readFile(absolutePath);
+    const bytes = await readFile(realPath);
     return { ok: true, dataUri: `data:${mime};base64,${bytes.toString('base64')}` };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;

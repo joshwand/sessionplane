@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -28,6 +28,17 @@ describe('readImageAsDataUri', () => {
     const file = join(dir, 'notes.txt');
     await writeFile(file, 'hi');
     expect(await readImageAsDataUri(file)).toEqual({ ok: false, reason: 'not an image file' });
+  });
+
+  it('refuses UNC and network paths before touching the filesystem', async () => {
+    expect(await readImageAsDataUri('\\\\host\\share\\a.png')).toMatchObject({ ok: false });
+    expect(await readImageAsDataUri('//host/share/a.png')).toMatchObject({ ok: false, reason: 'network paths are not loaded' });
+  });
+
+  it('refuses a symlink named like an image that points at a non-image', async () => {
+    await writeFile(join(dir, 'secret.txt'), 'secret');
+    await symlink(join(dir, 'secret.txt'), join(dir, 'link.png'));
+    expect(await readImageAsDataUri(join(dir, 'link.png'))).toEqual({ ok: false, reason: 'not an image file' });
   });
 
   it('reports a missing file', async () => {
@@ -67,6 +78,12 @@ describe('readImage message handler', () => {
     const { run, sent } = setup(undefined);
     await run(join(dir, 'abs.webp'));
     expect(sent[0]).toMatchObject({ ok: true });
+  });
+
+  it('refuses UNC paths in the handler', async () => {
+    const { run, sent } = setup(dir);
+    await run('//host/share/a.png');
+    expect(sent).toEqual([{ type: 'imageResult', requestId: 'req-1', ok: false, reason: 'network paths are not loaded' }]);
   });
 
   it('answers a relative path with a reason when the session root is unknown', async () => {
