@@ -160,6 +160,12 @@ app-server and opens threads when no item target is provided. In-panel Find uses
 VS Code's native webview find widget over rendered content, not the entire paged
 history. See [transcript search](../knowledgeBase/designs/transcript-search.md).
 
+**Chat Markdown media:** Markdown image paths are read by the extension host
+(`image-reader.ts`) on a `readImage`/`imageResult` exchange and returned as data: URIs,
+so the webview CSP and resource roots stay narrow. The webview's `markdown-images.ts`
+owns the per-panel image cache and decides which sources load; remote images are not
+fetched. See [chat Markdown media](../knowledgeBase/designs/chat-markdown-media.md).
+
 **Backpressure:** streaming deltas coalesce on a ~40ms flush timer per session before hitting the WS.
 
 **Send latency tracing:** `VSAGENT_TRACE_LATENCY=1` in the daemon and extension host environments logs per-hop send timings keyed by the optional `clientMessageId` on `sessions.send`/`sessions.interruptAndSend`: extension marks in the chat panel log, daemon RPC/runner-send and feed user-item marks (with watcher trigger source) in `daemon.log` via `daemon/src/latency-trace.ts`. Off by default with no behaviour change. The webview always mints a UUID `clientMessageId` per composer submission (a queue-item field separate from the queue row id) and sends it with send/interruptAndSend. With tracing on, the panel tells the webview through a `traceConfig` message on `ready`; the webview records submit, post, append and first-paint marks and posts one `latencyTrace` message per send, which the panel logs. Until the runners echo the id, the webview pairs a send with the next appended user item, which is approximate. See TASK-13.
