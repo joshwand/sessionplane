@@ -30,12 +30,32 @@ prompt-injected, so media rendering assumes hostile input.
   whose source is not a data image URI, so raw HTML images are not requested even
   without the CSP. TASK-127.3 extends this hook for allow-listed hosts.
 
-## Mermaid diagrams (in progress, TASK-127.2)
+## Mermaid diagrams (shipped, TASK-127.2)
 
-Approved approach: lazy-loaded mermaid chunk, `securityLevel: 'strict'`, theme from the
-VS Code light/dark body class. A streaming fence shows as code until its closing fence
-arrives, then renders; rendered SVG is cached by source and theme so later deltas do
-not re-render. Invalid source shows the code and the parse error.
+- `webview/src/markdown-mermaid.ts` follows the image pattern. A marked `code` renderer
+  treats a ```mermaid fence as closed only when its last line is a closing fence of the
+  same character, at least as long, indented at most three spaces. An open fence while
+  streaming renders as an ordinary code block and is never sent to mermaid.
+- Mermaid 12 loads through `import('mermaid')`, a separate chunk set (about 4 MB
+  unminified across chunks, the largest being the elk layout engine) that loads only
+  when a closed mermaid fence first appears. The built output uses no `eval` or
+  `new Function`, so the CSP (`script-src` nonce plus `'strict-dynamic'`) is unchanged.
+- Renders run one at a time with `securityLevel: 'strict'`, a 10 s timeout, and
+  `secure` extended with `themeCSS`, `themeVariables` and `fontFamily` so `%%{init}%%`
+  directives cannot inject CSS. Theme is `default` for VS Code light themes and `dark`
+  otherwise; a body-class observer re-renders referenced diagrams on theme change.
+  At most 20 diagrams render per Markdown view; further ones stay code with a note.
+  A failed chunk load resets the loader and retries on the next render.
+- Results (SVG or error) are cached by theme plus source hash with a size cap;
+  entries referenced by mounted views are pinned and not evicted. Later deltas re-emit
+  the cached SVG synchronously, so diagrams do not flicker while streaming.
+- Each SVG is sanitized once by a separate DOMPurify instance (SVG and HTML profiles,
+  `foreignObject` allowed) with the same image-source hook as chat text, plus removal
+  of non-data SVG `<image>` links. The main sanitize config is unchanged. Placeholders
+  carry a per-load random token; a purifier hook drops `data-mermaid-*` attributes
+  without it, and SVGs are swapped in on a parsed DOM after sanitizing, so agent markup
+  cannot place a diagram.
+- Invalid source shows the code block and the parse error.
 
 ## Remote images (planned, TASK-127.3)
 

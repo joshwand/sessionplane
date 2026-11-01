@@ -164,7 +164,9 @@ history. See [transcript search](../knowledgeBase/designs/transcript-search.md).
 (`image-reader.ts`) on a `readImage`/`imageResult` exchange and returned as data: URIs,
 so the webview CSP and resource roots stay narrow. The webview's `markdown-images.ts`
 owns the per-panel image cache and decides which sources load; remote images are not
-fetched. See [chat Markdown media](../knowledgeBase/designs/chat-markdown-media.md).
+fetched. `markdown-mermaid.ts` renders closed mermaid fences through a lazily
+loaded mermaid chunk and injects the separately sanitized SVG after the main pass.
+See [chat Markdown media](../knowledgeBase/designs/chat-markdown-media.md).
 
 **Backpressure:** streaming deltas coalesce on a ~40ms flush timer per session before hitting the WS.
 
