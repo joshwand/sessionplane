@@ -1,4 +1,5 @@
 import DOMPurify from 'dompurify';
+import { stripDisallowedImageSources } from './markdown-images.js';
 
 type MermaidState = { ok: true; svg: string } | { ok: false; message: string };
 type MermaidTheme = 'dark' | 'default';
@@ -6,12 +7,31 @@ type MermaidTheme = 'dark' | 'default';
 export const MERMAID_LANG = 'mermaid';
 /** Upper bound on the summed length of cached SVGs; least recently used entries go first. */
 export const MERMAID_CACHE_MAX_CHARS = 32 * 1024 * 1024;
+/** Rendered diagrams per Markdown view; later ones stay code blocks. */
+export const MERMAID_MAX_DIAGRAMS_PER_VIEW = 20;
+/** A render that takes longer than this is recorded as an error and the queue moves on. */
+export const MERMAID_RENDER_TIMEOUT_MS = 10_000;
+const RENDER_TIMEOUT_MESSAGE = 'diagram took too long to render';
 const PLACEHOLDER_CLASS = 'mermaid-diagram';
+const PLACEHOLDER_KEY_ATTR = 'data-mermaid-key';
+const MERMAID_ATTR_PREFIX = 'data-mermaid-';
+/** Mermaid's default secure list plus the options that can inject CSS, so %%{init}%% cannot change them. */
+const MERMAID_SECURE_KEYS = ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'themeCSS', 'themeVariables', 'fontFamily'];
+const SVG_IMAGE_HREF_ATTRS = ['href', 'xlink:href'];
+/** Per-load secret carried by real placeholders; agent text cannot know it. */
+const PLACEHOLDER_TOKEN = (() => {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+})();
+const PLACEHOLDER_VALUE_PREFIX = `${PLACEHOLDER_TOKEN}:`;
 const OPENING_FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
 /** Diagram results by theme and source hash; Map order is recency (oldest first). */
 const resolved = new Map<string, MermaidState>();
 let resolvedChars = 0;
+let cacheMaxChars = MERMAID_CACHE_MAX_CHARS;
 const pending = new Set<string>();
 interface Subscriber {
   referencedKeys: () => ReadonlySet<string>;
@@ -26,6 +46,19 @@ let themeObserver: MutationObserver | null = null;
 
 /** Sanitizer for mermaid output only; foreignObject labels carry HTML. */
 const svgPurifier = DOMPurify(window);
+svgPurifier.addHook('afterSanitizeAttributes', (node) => {
+  stripDisallowedImageSources(node);
+  if (node.localName !== 'image') return;
+  for (const name of SVG_IMAGE_HREF_ATTRS) {
+    const value = node.getAttribute(name);
+    if (value !== null && !/^data:image\//i.test(value.trim())) node.removeAttribute(name);
+  }
+});
+
+/** Hook for the main purifier: drops data-mermaid-* attributes that lack the per-load token. */
+export function dropForgedMermaidAttribute(_node: Element, data: { attrName: string; attrValue: string; keepAttr: boolean }): void {
+  if (data.attrName.startsWith(MERMAID_ATTR_PREFIX) && !data.attrValue.startsWith(PLACEHOLDER_VALUE_PREFIX)) data.keepAttr = false;
+}
 const SVG_PURIFY_CONFIG = {
   USE_PROFILES: { svg: true, svgFilters: true, html: true },
   ADD_TAGS: ['foreignObject'],
@@ -34,10 +67,6 @@ const SVG_PURIFY_CONFIG = {
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-function unescapeHtml(value: string): string {
-  return value.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 
 /** cyrb53 string hash; the key also carries the source length. */
@@ -75,11 +104,19 @@ function storeResolved(key: string, state: MermaidState): void {
   resolved.delete(key);
   resolved.set(key, state);
   resolvedChars += stateChars(state);
+  const pinned = new Set<string>();
+  for (const subscriber of subscribers) for (const referenced of subscriber.referencedKeys()) pinned.add(referenced);
   for (const [oldKey, entry] of resolved) {
-    if (resolvedChars <= MERMAID_CACHE_MAX_CHARS || oldKey === key) break;
+    if (resolvedChars <= cacheMaxChars) break;
+    if (oldKey === key || pinned.has(oldKey)) continue;
     resolvedChars -= stateChars(entry);
     resolved.delete(oldKey);
   }
+}
+
+/** Overrides the cache size cap; used by tests. resetMermaidCache() restores the default. */
+export function setMermaidCacheMaxChars(maxChars: number): void {
+  cacheMaxChars = maxChars;
 }
 
 function notifyKey(key: string): void {
@@ -129,7 +166,9 @@ export function isClosedFence(raw: string): boolean {
   const opening = OPENING_FENCE.exec(lines[0] ?? '');
   if (opening === null || lines.length < 2) return false;
   const fence = opening[1] as string;
-  const last = (lines[lines.length - 1] as string).trim();
+  const closing = CLOSING_FENCE.exec((lines[lines.length - 1] as string).replace(/\r$/, ''));
+  if (closing === null) return false;
+  const last = closing[1] as string;
   return last.length >= fence.length && last === (fence[0] as string).repeat(last.length);
 }
 
@@ -147,24 +186,36 @@ export function renderMermaidCode(lang: string | undefined, raw: string, source:
   if (lang?.trim().split(/\s+/)[0] !== MERMAID_LANG) return false;
   if (!isClosedFence(raw)) return false;
   const key = cacheKey(currentMermaidTheme(), source);
-  activeReferences?.set(key, source);
+  if (activeReferences !== null && !activeReferences.has(key)) {
+    if (activeReferences.size >= MERMAID_MAX_DIAGRAMS_PER_VIEW) {
+      return `${codeBlock(source)}<div class="mermaid-error">diagram not rendered: this message has too many diagrams</div>\n`;
+    }
+    activeReferences.set(key, source);
+  }
   const state = resolved.get(key);
   if (state === undefined) return codeBlock(source);
   storeResolved(key, state);
-  if (state.ok) return `<div class="${PLACEHOLDER_CLASS}" data-mermaid-key="${escapeHtml(key)}"></div>\n`;
+  if (state.ok) return `<div class="${PLACEHOLDER_CLASS}" ${PLACEHOLDER_KEY_ATTR}="${PLACEHOLDER_VALUE_PREFIX}${escapeHtml(key)}"></div>\n`;
   return `${codeBlock(source)}<div class="mermaid-error" role="alert">${escapeHtml(state.message)}</div>\n`;
 }
 
 /** Fills diagram placeholders in already-sanitized HTML with the cached, separately sanitized SVG. */
 export function injectMermaidSvg(sanitizedHtml: string): string {
-  if (!sanitizedHtml.includes(PLACEHOLDER_CLASS)) return sanitizedHtml;
-  return sanitizedHtml.replace(
-    new RegExp(`<div class="${PLACEHOLDER_CLASS}" data-mermaid-key="([^"]*)"></div>`, 'g'),
-    (whole, escapedKey: string) => {
-      const state = resolved.get(unescapeHtml(escapedKey));
-      return state?.ok === true ? `<div class="${PLACEHOLDER_CLASS}">${state.svg}</div>` : whole;
-    },
-  );
+  if (!sanitizedHtml.includes(PLACEHOLDER_KEY_ATTR)) return sanitizedHtml;
+  const template = document.createElement('template');
+  template.innerHTML = sanitizedHtml;
+  const selector = `div.${PLACEHOLDER_CLASS}[${PLACEHOLDER_KEY_ATTR}]`;
+  for (const placeholder of Array.from(template.content.querySelectorAll(selector))) {
+    const value = placeholder.getAttribute(PLACEHOLDER_KEY_ATTR) ?? '';
+    if (!value.startsWith(PLACEHOLDER_VALUE_PREFIX)) continue;
+    const state = resolved.get(value.slice(PLACEHOLDER_VALUE_PREFIX.length));
+    if (state?.ok !== true) continue;
+    const svg = document.createElement('template');
+    svg.innerHTML = state.svg;
+    placeholder.removeAttribute(PLACEHOLDER_KEY_ATTR);
+    placeholder.replaceChildren(svg.content);
+  }
+  return template.innerHTML;
 }
 
 interface MermaidApi {
@@ -172,13 +223,50 @@ interface MermaidApi {
   render: (id: string, source: string) => Promise<{ svg: string }>;
 }
 
+type MermaidLoader = () => Promise<MermaidApi>;
+const defaultLoader: MermaidLoader = async () => (await import('mermaid')).default as unknown as MermaidApi;
+let loader: MermaidLoader = defaultLoader;
+let loading: Promise<MermaidApi> | null = null;
+
+/** Replaces the mermaid module loader; used by tests. resetMermaidCache() restores the default. */
+export function setMermaidLoader(replacement: MermaidLoader): void {
+  loader = replacement;
+  loading = null;
+}
+
+/** Loads mermaid once; a failed load is forgotten so a later render retries. */
+function loadMermaid(): Promise<MermaidApi> {
+  if (loading === null) {
+    const attempt = loader();
+    loading = attempt;
+    attempt.catch(() => {
+      if (loading === attempt) loading = null;
+    });
+  }
+  return loading;
+}
+
+function withTimeout<T>(work: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(RENDER_TIMEOUT_MESSAGE)), MERMAID_RENDER_TIMEOUT_MS);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
 async function renderOne(key: string, source: string): Promise<void> {
   const theme: MermaidTheme = key.startsWith('dark:') ? 'dark' : 'default';
   const id = `mermaid-${++nextRenderId}`;
+  let mermaid: MermaidApi;
   try {
-    const mermaid = (await import('mermaid')).default as unknown as MermaidApi;
-    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme });
-    const { svg } = await mermaid.render(id, source);
+    mermaid = await loadMermaid();
+  } catch {
+    // The module did not load; leave the diagram uncached so a later render retries.
+    pending.delete(key);
+    return;
+  }
+  try {
+    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme, secure: MERMAID_SECURE_KEYS });
+    const { svg } = await withTimeout(mermaid.render(id, source));
     storeResolved(key, { ok: true, svg: svgPurifier.sanitize(svg, SVG_PURIFY_CONFIG) });
   } catch (error) {
     storeResolved(key, { ok: false, message: error instanceof Error ? error.message : String(error) });
@@ -203,5 +291,8 @@ export function requestMermaid(references: ReadonlyMap<string, string>): void {
 export function resetMermaidCache(): void {
   resolved.clear();
   resolvedChars = 0;
+  cacheMaxChars = MERMAID_CACHE_MAX_CHARS;
+  loader = defaultLoader;
+  loading = null;
   pending.clear();
 }

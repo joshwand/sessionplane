@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { vscodeApi } from './bridge.js';
-import { collectMermaidReferences, injectMermaidSvg, renderMermaidCode, requestMermaid, subscribeMermaidUpdates } from './markdown-mermaid.js';
+import { collectMermaidReferences, dropForgedMermaidAttribute, injectMermaidSvg, renderMermaidCode, requestMermaid, subscribeMermaidUpdates } from './markdown-mermaid.js';
 import { collectImageReferences, renderMarkdownImage, requestImages, retryImage, stripDisallowedImageSources, subscribeImageUpdates } from './markdown-images.js';
 
 marked.setOptions({ gfm: true, breaks: false });
@@ -13,6 +13,7 @@ marked.use({ renderer: {
 
 const purifier = DOMPurify(window);
 purifier.addHook('afterSanitizeAttributes', stripDisallowedImageSources);
+purifier.addHook('uponSanitizeAttribute', dropForgedMermaidAttribute);
 
 function retryTarget(target: EventTarget): string | null {
   const element = target instanceof Element ? target.closest('[data-retry-image]') : null;
