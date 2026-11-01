@@ -291,6 +291,8 @@ export type ViewMessage =
   | { type: 'openFile'; path: string; line?: number }
   /** Ask the host to read a Markdown image; answered with an 'imageResult' carrying the same requestId. */
   | { type: 'readImage'; requestId: string; path: string }
+  /** Ask the host to fetch an allow-listed https image; answered with an 'imageResult' like readImage. */
+  | { type: 'fetchImage'; requestId: string; url: string }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }
