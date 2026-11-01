@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { MAX_IMAGE_REDIRECTS, fetchRemoteImageAsDataUri, type FetchFunction } from '../src/remote-image-fetch.js';
+import { MAX_CONCURRENT_IMAGE_FETCHES, MAX_IMAGE_REDIRECTS, fetchRemoteImageAsDataUri, type FetchFunction } from '../src/remote-image-fetch.js';
 
 const HOSTS = ['img.example.com', '*.cdn.example.org'];
 const PNG_BYTES = Uint8Array.from([137, 80, 78, 71]);
@@ -124,5 +124,52 @@ describe('fetchRemoteImageAsDataUri', () => {
     const fetchImpl: FetchFunction = () => Promise.reject(new Error('ECONNRESET'));
     const result = await fetchRemoteImageAsDataUri('https://img.example.com/a.png', { hosts: HOSTS, fetchImpl });
     expect(result).toEqual({ ok: false, reason: 'could not be fetched (ECONNRESET)' });
+  });
+
+  it('refuses non-default ports and embedded credentials, initially and on redirect', async () => {
+    for (const url of ['https://img.example.com:8443/a.png', 'https://user@example.invalid/a.png', 'https://user:user@example.invalid/a.png']) {
+      const s = scripted(image());
+      const result = await fetchRemoteImageAsDataUri(url, { hosts: HOSTS, fetchImpl: s.fetchImpl });
+      expect(result.ok).toBe(false);
+      expect(s.urls).toEqual([]);
+    }
+    const ok = scripted(image());
+    expect((await fetchRemoteImageAsDataUri('https://img.example.com:443/a.png', { hosts: HOSTS, fetchImpl: ok.fetchImpl })).ok).toBe(true);
+    for (const target of ['https://img.example.com:8443/b.png', 'https://u:user@example.invalid/b.png']) {
+      const s = scripted(redirect(target), image());
+      const result = await fetchRemoteImageAsDataUri('https://img.example.com/a.png', { hosts: HOSTS, fetchImpl: s.fetchImpl });
+      expect(result.ok).toBe(false);
+      expect(s.urls).toEqual(['https://img.example.com/a.png']);
+    }
+  });
+
+  it('limits simultaneous fetches, queues the rest, drops cancelled ones and starts the timeout at fetch start', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    let started = 0;
+    const fetchImpl: FetchFunction = async () => {
+      started++;
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight--;
+      return image();
+    };
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => fetchRemoteImageAsDataUri('https://img.example.com/a.png', { hosts: HOSTS, fetchImpl, timeoutMs: 35 })),
+    );
+    expect(results.every((r) => r.ok)).toBe(true);
+    expect(peak).toBe(MAX_CONCURRENT_IMAGE_FETCHES);
+    expect(started).toBe(10);
+
+    started = 0;
+    let cancelled = false;
+    const batch = Array.from({ length: 6 }, (_, i) =>
+      fetchRemoteImageAsDataUri('https://img.example.com/a.png', { hosts: HOSTS, fetchImpl, isCancelled: () => i >= 4 && cancelled }),
+    );
+    cancelled = true;
+    const out = await Promise.all(batch);
+    expect(started).toBe(4);
+    expect(out.slice(4)).toEqual([{ ok: false, reason: 'cancelled' }, { ok: false, reason: 'cancelled' }]);
   });
 });

@@ -7,6 +7,10 @@ export const MAX_IMAGE_REDIRECTS = 3;
 export const REMOTE_IMAGE_TIMEOUT_MS = 10_000;
 
 /** SVG is shown through <img>, which does not execute scripts. */
+/** Remote image fetches running at once across all panels; the rest wait in FIFO order. */
+export const MAX_CONCURRENT_IMAGE_FETCHES = 4;
+const HTTPS_DEFAULT_PORT = '443';
+
 const ALLOWED_IMAGE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml']);
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 const BYTES_PER_MB = 1024 * 1024;
@@ -20,6 +24,26 @@ export interface RemoteImageOptions {
   fetchImpl?: FetchFunction;
   timeoutMs?: number;
   maxBytes?: number;
+  /** Checked when a queued request reaches the front; true drops it without fetching. */
+  isCancelled?: () => boolean;
+}
+
+let activeFetches = 0;
+const waiting: Array<() => void> = [];
+
+/** Resolves when a fetch slot is held; the caller must call releaseSlot() afterwards. */
+function acquireSlot(): Promise<void> {
+  if (activeFetches < MAX_CONCURRENT_IMAGE_FETCHES) {
+    activeFetches++;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => waiting.push(resolve));
+}
+
+function releaseSlot(): void {
+  const next = waiting.shift();
+  if (next === undefined) activeFetches--;
+  else next();
 }
 
 /** The parsed URL if it is https on a listed host; otherwise the reason it is refused. */
@@ -31,6 +55,8 @@ function checkAllowed(raw: string, hosts: readonly string[]): URL | string {
     return 'not a valid URL';
   }
   if (url.protocol !== 'https:') return 'only https images are loaded';
+  if (url.port !== '' && url.port !== HTTPS_DEFAULT_PORT) return 'only the default https port is allowed';
+  if (url.username !== '' || url.password !== '') return 'URLs with credentials are refused';
   if (!isAllowedRemoteImageUrl(url, hosts)) return `${url.hostname} is not in vsagent.remoteImageHosts`;
   return url;
 }
@@ -61,6 +87,16 @@ async function readCapped(response: Response, maxBytes: number): Promise<Uint8Ar
 
 /** Fetches an allow-listed https image (no credentials) and returns it as a data: URI or a readable reason. */
 export async function fetchRemoteImageAsDataUri(rawUrl: string, options: RemoteImageOptions): Promise<ImageReadResult> {
+  await acquireSlot();
+  try {
+    if (options.isCancelled?.() === true) return { ok: false, reason: 'cancelled' };
+    return await fetchWithinSlot(rawUrl, options);
+  } finally {
+    releaseSlot();
+  }
+}
+
+async function fetchWithinSlot(rawUrl: string, options: RemoteImageOptions): Promise<ImageReadResult> {
   const fetchImpl: FetchFunction = options.fetchImpl ?? ((url, init) => fetch(url, init));
   const maxBytes = options.maxBytes ?? MAX_INLINE_IMAGE_BYTES;
   const timeoutMs = options.timeoutMs ?? REMOTE_IMAGE_TIMEOUT_MS;

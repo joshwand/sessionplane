@@ -11,6 +11,9 @@ const HOST_LABEL = '[a-z0-9](?:[a-z0-9-]*[a-z0-9])?';
 /** A dotted hostname with at least one dot-free label, optionally led by `*.` for subdomains. */
 const HOSTNAME_PATTERN = new RegExp(`^(?:\\*\\.)?${HOST_LABEL}(?:\\.${HOST_LABEL})*$`);
 
+const IPV4_LITERAL = /^\d+(?:\.\d+){3}$/;
+const LOCALHOST = 'localhost';
+
 /** A wildcard needs at least this many labels after `*.`, so `*.com` and `*.io` are refused. */
 const MIN_WILDCARD_LABELS = 2;
 
@@ -19,6 +22,8 @@ export function normalizeRemoteImageHost(entry: unknown): string | undefined {
   if (typeof entry !== 'string') return undefined;
   const host = entry.trim().toLowerCase();
   if (!HOSTNAME_PATTERN.test(host)) return undefined;
+  const bare = host.startsWith('*.') ? host.slice(2) : host;
+  if (IPV4_LITERAL.test(bare) || bare === LOCALHOST || bare.endsWith(`.${LOCALHOST}`)) return undefined;
   if (host.startsWith('*.') && host.slice(2).split('.').length < MIN_WILDCARD_LABELS) return undefined;
   return host;
 }

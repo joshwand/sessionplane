@@ -111,6 +111,7 @@ export function requestImages(paths: Iterable<string>): void {
   installHostListener();
   const now = Date.now();
   for (const path of paths) {
+    if (HTTPS_URL.test(path) && !isAllowedRemoteImage(path)) continue;
     const state = resolved.get(path);
     if (state?.ok === true) continue;
     if (state !== undefined && now - state.failedAt < IMAGE_RETRY_INTERVAL_MS) continue;
@@ -119,10 +120,6 @@ export function requestImages(paths: Iterable<string>): void {
     const requestId = `img-${++nextRequestId}`;
     inFlight.set(path, { requestId, startedAt: now });
     if (HTTPS_URL.test(path)) {
-      if (!isAllowedRemoteImage(path)) {
-        inFlight.delete(path);
-        continue;
-      }
       vscodeApi().postMessage({ type: 'fetchImage', requestId, url: path });
     } else {
       vscodeApi().postMessage({ type: 'readImage', requestId, path });
@@ -203,14 +200,16 @@ function decodePath(href: string): string {
 export function renderMarkdownImage(href: string, alt: string, title?: string | null): string {
   if (DATA_IMAGE_URI.test(href)) return imageTag(href, alt, title);
   let path: string;
-  if (REMOTE_URL.test(href)) {
-    if (!isAllowedRemoteImage(href)) {
-      return `<a href="${escapeHtml(href)}">${escapeHtml(alt === '' ? href : `${alt} (${href})`)}</a>`;
+  const decoded = decodePath(href);
+  const remote = REMOTE_URL.test(href) ? href : REMOTE_URL.test(decoded) ? decoded : undefined;
+  if (remote !== undefined) {
+    if (!isAllowedRemoteImage(remote)) {
+      return `<a href="${escapeHtml(remote)}">${escapeHtml(alt === '' ? remote : `${alt} (${remote})`)}</a>`;
     }
-    path = href;
+    path = remote;
   } else {
     if ((URL_SCHEME.test(href) && !WINDOWS_DRIVE_PATH.test(href)) || href.startsWith('//')) return placeholder(alt, 'this image source is not loaded');
-    path = decodePath(href);
+    path = decoded;
   }
   activeReferences?.add(path);
   const state = resolved.get(path);

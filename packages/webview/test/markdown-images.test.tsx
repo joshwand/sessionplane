@@ -121,6 +121,15 @@ describe('markdown images', () => {
       expect(imageRequests()).toEqual([]);
     });
 
+    it('applies the allowlist to a percent-encoded https href', () => {
+      sendHosts(['img.example.com']);
+      const view = render(<Markdown text="![d](https%3A%2F%2Fother.example.com%2Fd.png) ![e](https%3A%2F%2Fimg.example.com%2Fe.png)" />);
+      const links = [...view.container.querySelectorAll('a')].map((a) => a.textContent);
+      expect(links).toEqual(['d (https://other.example.com/d.png)']);
+      expect(fetchRequests().map((r) => r.url)).toEqual(['https://img.example.com/e.png']);
+      expect(imageRequests()).toEqual([]);
+    });
+
     it('loads an image after its host is added to an already rendered view', () => {
       const view = render(<Markdown text="![a](https://img.example.com/a.png)" />);
       expect(view.container.querySelector('a')).not.toBeNull();

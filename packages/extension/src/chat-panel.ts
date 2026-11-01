@@ -1194,7 +1194,7 @@ export class ChatPanels {
 
   /** Fetches an allow-listed https image for the webview, checking the current setting rather than the webview's list. */
   private async fetchImage(sessionId: string, panel: vscode.WebviewPanel, requestId: string, url: string): Promise<void> {
-    const result = await fetchRemoteImageAsDataUri(url, { hosts: readRemoteImageHosts(this.log) });
+    const result = await fetchRemoteImageAsDataUri(url, { hosts: readRemoteImageHosts(this.log), isCancelled: () => !this.stillOpen(sessionId, panel) });
     if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'imageResult', requestId, ...result });
   }
 

@@ -6,7 +6,6 @@ describe('remote image host allowlist', () => {
     expect(validRemoteImageHosts(['Example.com', 'example.com', '*.cdn.example.org', 'localhost', 'a-b.c1.io'])).toEqual([
       'example.com',
       '*.cdn.example.org',
-      'localhost',
       'a-b.c1.io',
     ]);
   });
@@ -22,6 +21,13 @@ describe('remote image host allowlist', () => {
     const invalid: unknown[] = [];
     const bad = ['*.com', '*.io', '*.localhost'];
     expect(validRemoteImageHosts([...bad, '*.example.com'], (entry) => invalid.push(entry))).toEqual(['*.example.com']);
+    expect(invalid).toEqual(bad);
+  });
+
+  it('rejects IP literals and localhost names', () => {
+    const invalid: unknown[] = [];
+    const bad = ['127.0.0.1', '10.0.0.5', '*.1.2.3.4', 'localhost', 'LOCALHOST', 'a.localhost', '*.a.localhost', '[::1]', '::1', 'fe80::1'];
+    expect(validRemoteImageHosts([...bad, 'example.com'], (entry) => invalid.push(entry))).toEqual(['example.com']);
     expect(invalid).toEqual(bad);
   });
 
