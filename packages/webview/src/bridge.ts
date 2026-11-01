@@ -168,6 +168,8 @@ export type HostMessage =
    */
   | { type: 'attachedTokens'; tokens: number; partial: boolean }
   | { type: 'sendFailed'; message: string }
+  | { type: 'imageResult'; requestId: string; ok: true; dataUri: string }
+  | { type: 'imageResult'; requestId: string; ok: false; reason: string }
   /** The native command reached the daemon; status events own its lifecycle. */
   | { type: 'commandAccepted' }
   /** A native session command was refused before it changed session state. */
@@ -281,6 +283,8 @@ export type ViewMessage =
   /** Ask the host for the active editor's selection as a text attachment. */
   | { type: 'captureSelection' }
   | { type: 'openFile'; path: string; line?: number }
+  /** Ask the host to read a Markdown image; answered with an 'imageResult' carrying the same requestId. */
+  | { type: 'readImage'; requestId: string; path: string }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }
