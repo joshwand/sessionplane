@@ -1,11 +1,11 @@
 ---
 id: TASK-9.10
 title: 'Spike: evaluate VS Code Agent Host as the in-sandbox runtime host'
-status: Pending Review
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-01 20:52'
-updated_date: '2026-11-01 21:01'
+updated_date: '2026-11-01 22:05'
 labels:
   - spike
   - lifecycle
@@ -45,6 +45,8 @@ agent-lifecycle.md 6.10 proposes the daemon as control plane and a runtime host 
 [55965b58-8c21-4915-b1d6-cb9def4a5e8e] Spike run by a delegated Sonnet agent (worktree-agent-ac5bdc940367e7454, based on v0.4.5 so the task file was absent there and the agent could not log). Findings in spikes/agent-host/FINDINGS.md, merged to main as 84cc775; design reconciled in agent-lifecycle.md 6.10 question 1 and 6.9 item 7.
 AC1 open: headless run verified on macOS with VS Code 1.144.0; Linux not run (Docker daemon was not running).
 AC4 open: reconnect, SIGSTOP/SIGCONT and SIGKILL tested against an idle host only; no session or live turn was created, and the replay form of reconnect was not observed.
+
+[55965b58-8c21-4915-b1d6-cb9def4a5e8e] Recommendation accepted by the user on 2026-11-01 without the remaining Linux run (AC1) and live-turn reconnect test (AC4); those stay unchecked as unverified. Decision recorded in agent-lifecycle.md 6.10 question 1. Follow-up: TASK-9.11 (restart a Claude runner from its transcript).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

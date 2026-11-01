@@ -558,7 +558,7 @@ anything; treat detail as medium confidence.
 
 ### 6.10 Cloud runtime: daemon as control plane, runtime host in the sandbox
 
-Status: proposed, open. Reopens 6.9 items 1 (supervisor owns runner processes)
+Status: proposed, open; the runtime host source (question 1) is decided. Reopens 6.9 items 1 (supervisor owns runner processes)
 and 7 (AHP partial alignment, no adoption) for the remote case. Spike: TASK-9.10.
 Related: TASK-16 and `web-remote-mvp.md`, whose Part 2 assumes one reachable box
 running the whole daemon.
@@ -589,8 +589,8 @@ Proposed split:
 - Disk resume is the correctness path; memory-preserving suspend only shortens
   resume. Every provider eventually loses processes (cold state, retention
   limits, crashes), so the runtime host must be able to restart the CLI and
-  resume its thread from disk whether or not the process survived. This widens
-  TASK-9.5 (Claude reattach) to include restart-and-resume.
+  resume its thread from disk whether or not the process survived. TASK-9.5
+  covers reattach to a live CLI; TASK-9.11 covers restart from the transcript.
 
 Runtime host per agent:
 
@@ -602,11 +602,11 @@ Runtime host per agent:
 
 Open questions:
 
-1. Runtime host source. TASK-9.10 (VS Code 1.144.0, macOS only, no live turn;
-   `spikes/agent-host/FINDINGS.md`) recommends against adopting `code agent host`
-   and for building the runtime host from the TASK-9.4 supervisor core, with AHP's
-   reconnect vocabulary (monotonic server sequence, replay or snapshot) borrowed.
-   Proposed, pending review. Findings:
+1. Runtime host source. Decided: vsagent builds the runtime host from the TASK-9.4
+   supervisor core and borrows AHP's reconnect vocabulary (monotonic server
+   sequence, replay or snapshot). Rejected: adopting `code agent host`. Evidence
+   from TASK-9.10 (VS Code 1.144.0, macOS only, no live turn;
+   `spikes/agent-host/FINDINGS.md`):
    - It runs headless (`code agent host --foreground --host --port
      --connection-token-file` plus isolated data dirs) after downloading a
      574 MB server build; connecting needs no login.
