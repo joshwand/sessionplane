@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Markdown } from '../src/markdown.js';
-import { IMAGE_CACHE_MAX_CHARS, IMAGE_REQUEST_TIMEOUT_MS, IMAGE_RETRY_INTERVAL_MS, resetImageCache } from '../src/markdown-images.js';
+import { IMAGE_REQUEST_TIMEOUT_MS, IMAGE_RETRY_INTERVAL_MS, resetImageCache, setImageCacheMaxChars } from '../src/markdown-images.js';
 
 const postMessage = vi.fn();
 const PNG_URI = 'data:image/png;base64,iVBORw0KGgo=';
@@ -99,7 +99,9 @@ describe('markdown images', () => {
   });
 
   it('evicts the least recently used image once the cache exceeds its size cap', () => {
-    const big = (name: string) => ({ ok: true as const, dataUri: `data:image/png;base64,${name.repeat(Math.floor(IMAGE_CACHE_MAX_CHARS / 2.5))}` });
+    const imageChars = 1000;
+    setImageCacheMaxChars(Math.floor(imageChars * 2.5));
+    const big = (name: string) => ({ ok: true as const, dataUri: `data:image/png;base64,${name.repeat(imageChars)}` });
     for (const name of ['A', 'B', 'C']) {
       const view = render(<Markdown text={`![${name}](/tmp/${name}.png)`} />);
       const request = imageRequests().find((r) => r.path === `/tmp/${name}.png`)!;
