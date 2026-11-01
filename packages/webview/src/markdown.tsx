@@ -2,10 +2,14 @@ import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { vscodeApi } from './bridge.js';
+import { collectMermaidReferences, injectMermaidSvg, renderMermaidCode, requestMermaid, subscribeMermaidUpdates } from './markdown-mermaid.js';
 import { collectImageReferences, renderMarkdownImage, requestImages, retryImage, stripDisallowedImageSources, subscribeImageUpdates } from './markdown-images.js';
 
 marked.setOptions({ gfm: true, breaks: false });
-marked.use({ renderer: { image: ({ href, title, text }) => renderMarkdownImage(href, text, title) } });
+marked.use({ renderer: {
+  image: ({ href, title, text }) => renderMarkdownImage(href, text, title),
+  code: ({ text, lang, raw }) => renderMermaidCode(lang, raw, text),
+} });
 
 const purifier = DOMPurify(window);
 purifier.addHook('afterSanitizeAttributes', stripDisallowedImageSources);
@@ -19,10 +23,18 @@ export function Markdown({ text }: { text: string }): JSX.Element {
   const [imageVersion, setImageVersion] = useState(0);
   const referencedPaths = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => subscribeImageUpdates(() => referencedPaths.current, () => setImageVersion((version) => version + 1)), []);
-  const { html, paths } = useMemo(() => {
-    const { result, paths: found } = collectImageReferences(() => marked.parse(text, { async: false }));
-    return { html: purifier.sanitize(typeof result === 'string' ? result : ''), paths: found };
-  }, [text, imageVersion]);
+  const [mermaidVersion, setMermaidVersion] = useState(0);
+  const referencedDiagramKeys = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => subscribeMermaidUpdates(() => referencedDiagramKeys.current, () => setMermaidVersion((version) => version + 1)), []);
+  const { html, paths, diagrams } = useMemo(() => {
+    const { result: parsed, references } = collectMermaidReferences(() => collectImageReferences(() => marked.parse(text, { async: false })));
+    const { result, paths: found } = parsed;
+    return { html: injectMermaidSvg(purifier.sanitize(typeof result === 'string' ? result : '')), paths: found, diagrams: references };
+  }, [text, imageVersion, mermaidVersion]);
+  useEffect(() => {
+    referencedDiagramKeys.current = new Set(diagrams.keys());
+    requestMermaid(diagrams);
+  }, [html, diagrams]);
   useEffect(() => {
     referencedPaths.current = paths;
     requestImages(paths);
