@@ -8,6 +8,8 @@ import { join } from 'node:path';
 
 import * as vscode from 'vscode';
 
+import { remoteImageCspSources } from './remote-image-hosts.js';
+
 /** Directory the built webview bundles are copied into by the extension build. */
 export const WEBVIEW_DIST_DIR = join('dist', 'webview');
 
@@ -32,6 +34,9 @@ const NONCE_BYTES = 16;
  * which renders sanitized markdown. A source expression next to
  * 'strict-dynamic' is ignored by the browser anyway.
  *
+ * Only the chat panel passes remoteImageHosts; every other entry keeps img-src
+ * to the extension's own resources and data URIs.
+ *
  * 'unsafe-inline' styles: the bundle injects its stylesheet at runtime. The
  * stylesheet link is emitted only when the file exists, so a partial build
  * renders the app rather than a broken document.
@@ -40,6 +45,7 @@ export function webviewHtml(
   webview: vscode.Webview,
   context: vscode.ExtensionContext,
   entry: WebviewEntry,
+  remoteImageHosts: readonly string[] = [],
 ): string {
   const scriptUri = webview.asWebviewUri(
     vscode.Uri.file(context.asAbsolutePath(join(WEBVIEW_DIST_DIR, `${entry}.js`))),
@@ -48,13 +54,14 @@ export function webviewHtml(
   const styleLink = existsSync(cssPath)
     ? `<link rel="stylesheet" href="${webview.asWebviewUri(vscode.Uri.file(cssPath))}" />`
     : '';
+  const imgSrc = [webview.cspSource, 'data:', ...remoteImageCspSources(remoteImageHosts)].join(' ');
   const nonce = randomBytes(NONCE_BYTES).toString('hex');
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}' 'strict-dynamic'; img-src ${webview.cspSource} data:;" />
+        content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}' 'strict-dynamic'; img-src ${imgSrc};" />
   ${styleLink}
 </head>
 <body>

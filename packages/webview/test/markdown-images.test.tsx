@@ -26,6 +26,15 @@ function imageRequests(): Array<{ requestId: string; path: string }> {
 }
 
 describe('markdown images', () => {
+  // Must stay the first test: no Markdown has rendered yet, so only a listener installed at module load keeps the list.
+  it('keeps a remote image host list that arrives before any Markdown renders', () => {
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'remoteImageHosts', hosts: ['img.example.com'] } }));
+    });
+    const view = render(<Markdown text="![a](https://img.example.com/a.png)" />);
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe('https://img.example.com/a.png');
+  });
+
   it('requests a local path once, shows a placeholder, then the image across re-renders', () => {
     const view = render(<Markdown text="![chart](/tmp/chart.png)" />);
     expect(view.container.textContent).toContain('chart: loading image');
@@ -63,8 +72,63 @@ describe('markdown images', () => {
     const view = render(<Markdown text="![logo](https://example.com/logo.png)" />);
     expect(view.container.querySelector('img')).toBeNull();
     expect(view.container.querySelector('a')?.getAttribute('href')).toBe('https://example.com/logo.png');
-    expect(view.container.querySelector('a')?.textContent).toBe('logo');
+    expect(view.container.querySelector('a')?.textContent).toBe('logo (https://example.com/logo.png)');
     expect(imageRequests()).toEqual([]);
+  });
+
+  describe('remote image host allowlist', () => {
+    const sendHosts = (hosts: string[]): void => {
+      act(() => {
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'remoteImageHosts', hosts } }));
+      });
+    };
+
+    it('renders https images from an allowed host and nothing else', () => {
+      const view = render(<Markdown text="![a](https://img.example.com/a.png) ![b](https://other.example.com/b.png) ![c](http://img.example.com/c.png)" />);
+      expect(view.container.querySelector('img')).toBeNull();
+      sendHosts(['img.example.com']);
+      const images = view.container.querySelectorAll('img');
+      expect(images).toHaveLength(1);
+      expect(images[0]?.getAttribute('src')).toBe('https://img.example.com/a.png');
+      const links = [...view.container.querySelectorAll('a')].map((a) => a.textContent);
+      expect(links).toEqual(['b (https://other.example.com/b.png)', 'c (http://img.example.com/c.png)']);
+      expect(imageRequests()).toEqual([]);
+    });
+
+    it('matches wildcard entries on subdomains only and compares the parsed hostname', () => {
+      sendHosts(['*.cdn.example']);
+      const view = render(<Markdown text="![a](https://x.cdn.example/a.png) ![b](https://cdn.example/b.png) ![c](https://x.cdn.example.evil.test/c.png) ![d](https://evil.test/@x.cdn.example/d.png) ![e](https://user@example.invalid/e.png)" />);
+      const sources = [...view.container.querySelectorAll('img')].map((i) => i.getAttribute('src'));
+      expect(sources).toEqual(['https://x.cdn.example/a.png']);
+    });
+
+    it('keeps allowed raw HTML images and strips others, including srcset', () => {
+      sendHosts(['img.example.com']);
+      const view = render(<Markdown text={'<img src="https://img.example.com/a.png" srcset="https://evil.example/b.png 2x"> <img src="https://evil.example/a.png"> <img src="http://img.example.com/a.png">'} />);
+      const images = view.container.querySelectorAll('img');
+      expect(images).toHaveLength(3);
+      expect(images[0]?.getAttribute('src')).toBe('https://img.example.com/a.png');
+      expect(images[0]?.hasAttribute('srcset')).toBe(false);
+      expect(images[1]?.hasAttribute('src')).toBe(false);
+      expect(images[2]?.hasAttribute('src')).toBe(false);
+    });
+
+    it('strips srcset from every element and removes source elements', () => {
+      sendHosts(['img.example.com']);
+      const view = render(<Markdown text={'<picture><source srcset="https://img.example.com/a.png"><img src="https://img.example.com/a.png"></picture> <div srcset="https://evil.example/x.png">t</div>'} />);
+      expect(view.container.querySelector('source')).toBeNull();
+      expect(view.container.querySelector('div[srcset]')).toBeNull();
+      expect(view.container.querySelector('img')?.getAttribute('src')).toBe('https://img.example.com/a.png');
+    });
+
+    it('stops rendering a host removed from the list without a reload', () => {
+      sendHosts(['img.example.com']);
+      const view = render(<Markdown text="![a](https://img.example.com/a.png)" />);
+      expect(view.container.querySelector('img')).not.toBeNull();
+      sendHosts([]);
+      expect(view.container.querySelector('img')).toBeNull();
+      expect(view.container.querySelector('a')?.textContent).toBe('a (https://img.example.com/a.png)');
+    });
   });
 
   it('refuses other schemes and sanitizes script payloads', () => {

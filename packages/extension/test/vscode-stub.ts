@@ -135,6 +135,9 @@ export const workspace = {
       return Promise.resolve();
     },
   }),
+  onDidChangeConfiguration: (_listener: (event: { affectsConfiguration: (section: string) => boolean }) => void) => ({
+    dispose: () => undefined,
+  }),
   asRelativePath: (target: unknown, _includeWorkspaceFolder?: boolean): string =>
     typeof target === 'string' ? target : String((target as { fsPath?: string }).fsPath),
   onDidCloseTextDocument: (_listener: (document: unknown) => void) => ({
