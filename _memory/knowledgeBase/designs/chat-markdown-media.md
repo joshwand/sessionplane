@@ -57,32 +57,36 @@ prompt-injected, so media rendering assumes hostile input.
   cannot place a diagram.
 - Invalid source shows the code block and the parse error.
 
-## Remote images (shipped, TASK-127.3)
+## Remote images (shipped, TASK-127.3 and TASK-127.4)
 
 - Setting `vsagent.remoteImageHosts` (machine scope, so a repository's workspace
   settings cannot add hosts; default empty). Entries are bare hostnames or `*.host`
   wildcards matching subdomains, with at least two labels after `*.`. Schemes, ports,
-  paths, a lone `*` and other invalid entries are ignored with a log line
-  (`extension/src/remote-image-hosts.ts`).
-- Only https images from listed hosts load. http images and images from other hosts
-  render as links showing alt text and URL, and are never requested.
-- The chat panel's CSP `img-src` is `cspSource data: https://<host>...` for the hosts
-  valid when the panel was created; sidebar and settings webviews are unchanged.
-- The CSP cannot change without reloading the webview, which would lose scroll and
-  composer state, so the panel remembers its CSP host list and posts the intersection
-  of that list with the current setting as `remoteImageHosts`, on `ready` and on each
-  setting change. The webview installs that listener at module load. Removing a host
-  stops Markdown images at once; added hosts apply to newly opened tabs. Raw HTML CSS
-  `url()` can still reach a removed host until the tab is reopened, since the open
-  tab's CSP still admits it.
-- The webview matches parsed `URL` hostnames, in both the Markdown renderer and the
-  shared purifier hook. The hook strips `srcset` from all elements and removes
-  `<source>` elements. A listed host can receive whatever an agent encodes in an image
-  URL; the setting description says so.
+  paths, a lone `*`, IP literals, `localhost` and `*.localhost` are ignored with a log
+  line (`extension/src/remote-image-hosts.ts`).
+- The extension host fetches remote images (`extension/src/remote-image-fetch.ts`) on a
+  `fetchImage {requestId, url}` message and answers with the same `imageResult` as local
+  reads, as a data: URI. The chat CSP stays `img-src cspSource data:`; no webview ever
+  contacts a remote host, so setting changes apply to open tabs immediately with no
+  webview reload.
+- Host policy, re-checked against the current setting on every request: https only,
+  default port only, no credentials in the URL, at most 3 redirects with each hop
+  re-checked, a 10 s timeout covering redirects and body, a 10 MB cap by
+  Content-Length and by streamed bytes, Content-Type limited to png, jpeg, gif, webp and
+  svg+xml, no credentials sent. At most 4 fetches run at once across panels; queued
+  requests for closed panels are dropped without fetching.
+- The webview receives the validated list on `ready` and on each change, as a
+  rendering hint. Allowed https Markdown images go through the same cache, retry and
+  placeholder machinery as local images; the allowlist is checked before the cache, so
+  removing a host turns cached images back into links. Other remote images, http
+  images, and raw HTML `<img src>` with any non-data source are never requested (the
+  purifier hook keeps only data image sources, strips `srcset`, and removes `<source>`).
+- A listed host can receive whatever an agent encodes in an image URL, and a wildcard
+  entry trusts whoever controls DNS under it; the setting description says so.
 
 ## Remaining
 
-- Live check in a VS Code chat panel for all three features (local image load,
-  mermaid chunk load under the CSP and theme switching, allow-listed remote image).
-- Reloading a chat tab to apply an added host immediately is an open choice; the
-  shipped behavior keeps tab state and defers additions to reopened tabs.
+- Live check in a VS Code chat panel for all of the above (local image load, mermaid
+  chunk load under the CSP and theme switching, allow-listed remote image fetch).
+- Whether the extension host's patched global `fetch` honors VS Code proxy settings is
+  unconfirmed; test behind a proxy.

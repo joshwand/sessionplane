@@ -5,7 +5,7 @@ status: Pending Review
 assignee:
   - '@claude'
 created_date: '2026-11-01 16:49'
-updated_date: '2026-11-01 19:56'
+updated_date: '2026-11-01 20:04'
 labels: []
 dependencies: []
 parent_task_id: TASK-127
@@ -23,7 +23,7 @@ Remote http(s) Markdown images load only when their host is on a user-maintained
 - [x] #1 A setting holds the remote image host allowlist, empty by default
 - [x] #2 Images from allow-listed hosts render; CSP img-src includes only those hosts
 - [x] #3 Images from other hosts are never requested and show alt text with the URL
-- [ ] #4 Changing the setting takes effect without reloading VS Code
+- [x] #4 Changing the setting takes effect without reloading VS Code
 - [x] #5 Tests cover the CSP string and the allowed and blocked rendering paths
 <!-- AC:END -->
 
