@@ -1,18 +1,56 @@
 import { onHostMessage, vscodeApi } from './bridge.js';
 
-type ImageState = { ok: true; dataUri: string } | { ok: false; reason: string };
+type ImageState = { ok: true; dataUri: string } | { ok: false; reason: string; failedAt: number };
 
-const DATA_IMAGE_URI = /^data:image\/(?:png|jpe?g|gif|webp|svg\+xml)[;,]/i;
+export const DATA_IMAGE_URI = /^data:image\/(?:png|jpe?g|gif|webp|svg\+xml)[;,]/i;
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const WINDOWS_DRIVE_PATH = /^[a-z]:[\\/]/i;
 const REMOTE_URL = /^https?:\/\//i;
 
-/** Resolved host reads, keyed by the path as written in the Markdown. */
+/** A failed read is requested again on a later render once this much time has passed. */
+export const IMAGE_RETRY_INTERVAL_MS = 2000;
+/** A request with no reply after this long is treated as lost and may be re-sent. */
+export const IMAGE_REQUEST_TIMEOUT_MS = 10_000;
+/** Upper bound on the summed length of cached data URIs; least recently used entries go first. */
+export const IMAGE_CACHE_MAX_CHARS = 64 * 1024 * 1024;
+
+/** Host reads by path as written in the Markdown; Map order is recency (oldest first). */
 const resolved = new Map<string, ImageState>();
-/** Request id by path for reads that have not been answered yet. */
-const inFlight = new Map<string, string>();
-const listeners = new Set<() => void>();
+let resolvedChars = 0;
+/** Pending reads by path. */
+const inFlight = new Map<string, { requestId: string; startedAt: number }>();
+interface Subscriber {
+  referencedPaths: () => ReadonlySet<string>;
+  notify: () => void;
+}
+const subscribers = new Set<Subscriber>();
 let nextRequestId = 0;
 let hostListenerInstalled = false;
+/** Paths referenced by the parse in progress (parses are synchronous). */
+let activeReferences: Set<string> | null = null;
+
+function stateChars(state: ImageState): number {
+  return state.ok ? state.dataUri.length : 0;
+}
+
+function storeResolved(path: string, state: ImageState): void {
+  const previous = resolved.get(path);
+  if (previous !== undefined) resolvedChars -= stateChars(previous);
+  resolved.delete(path);
+  resolved.set(path, state);
+  resolvedChars += stateChars(state);
+  for (const [key, entry] of resolved) {
+    if (resolvedChars <= IMAGE_CACHE_MAX_CHARS || key === path) break;
+    resolvedChars -= stateChars(entry);
+    resolved.delete(key);
+  }
+}
+
+function notifyPath(path: string): void {
+  for (const subscriber of subscribers) {
+    if (subscriber.referencedPaths().has(path)) subscriber.notify();
+  }
+}
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -23,34 +61,77 @@ function installHostListener(): void {
   hostListenerInstalled = true;
   onHostMessage((message) => {
     if (message.type !== 'imageResult') return;
-    for (const [path, requestId] of inFlight) {
-      if (requestId !== message.requestId) continue;
+    for (const [path, pending] of inFlight) {
+      if (pending.requestId !== message.requestId) continue;
       inFlight.delete(path);
-      resolved.set(path, message.ok ? { ok: true, dataUri: message.dataUri } : { ok: false, reason: message.reason });
-      for (const listener of listeners) listener();
+      storeResolved(path, message.ok ? { ok: true, dataUri: message.dataUri } : { ok: false, reason: message.reason, failedAt: Date.now() });
+      notifyPath(path);
       return;
     }
   });
 }
 
-/** Called when any image read completes, so Markdown views can re-render. */
-export function subscribeImageUpdates(listener: () => void): () => void {
+/**
+ * Subscribes a Markdown view to image results. The notify callback runs only
+ * when a path returned by referencedPaths() resolves.
+ */
+export function subscribeImageUpdates(referencedPaths: () => ReadonlySet<string>, notify: () => void): () => void {
   installHostListener();
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  const subscriber = { referencedPaths, notify };
+  subscribers.add(subscriber);
+  return () => subscribers.delete(subscriber);
 }
 
-function requestImage(path: string): void {
-  if (resolved.has(path) || inFlight.has(path)) return;
-  installHostListener();
-  const requestId = `img-${++nextRequestId}`;
-  inFlight.set(path, requestId);
-  vscodeApi().postMessage({ type: 'readImage', requestId, path });
+/** Runs a synchronous parse and returns the image paths its renderer referenced. */
+export function collectImageReferences<T>(parse: () => T): { result: T; paths: Set<string> } {
+  const previous = activeReferences;
+  const paths = new Set<string>();
+  activeReferences = paths;
+  try {
+    return { result: parse(), paths };
+  } finally {
+    activeReferences = previous;
+  }
 }
 
-function placeholder(alt: string, reason: string): string {
+/** Sends a read for each path that is not cached, pending, or recently failed. */
+export function requestImages(paths: Iterable<string>): void {
+  installHostListener();
+  const now = Date.now();
+  for (const path of paths) {
+    const state = resolved.get(path);
+    if (state?.ok === true) continue;
+    if (state !== undefined && now - state.failedAt < IMAGE_RETRY_INTERVAL_MS) continue;
+    const pending = inFlight.get(path);
+    if (pending !== undefined && now - pending.startedAt < IMAGE_REQUEST_TIMEOUT_MS) continue;
+    const requestId = `img-${++nextRequestId}`;
+    inFlight.set(path, { requestId, startedAt: now });
+    vscodeApi().postMessage({ type: 'readImage', requestId, path });
+  }
+}
+
+/** Re-requests a failed image immediately and re-renders the views that show it. */
+export function retryImage(path: string): void {
+  resolved.delete(path);
+  inFlight.delete(path);
+  requestImages([path]);
+  notifyPath(path);
+}
+
+function placeholder(alt: string, reason: string, retryPath?: string): string {
   const label = alt === '' ? 'image' : alt;
-  return `<span class="markdown-image-placeholder">[${escapeHtml(label)}: ${escapeHtml(reason)}]</span>`;
+  const text = `[${escapeHtml(label)}: ${escapeHtml(reason)}]`;
+  if (retryPath === undefined) return `<span class="markdown-image-placeholder">${text}</span>`;
+  return `<span class="markdown-image-placeholder markdown-image-retry" role="button" tabindex="0" data-retry-image="${escapeHtml(retryPath)}" aria-label="Retry loading image ${escapeHtml(label)}">${text}</span>`;
+}
+
+/** Removes any image source other than a data: image URI; extend here to allow listed remote hosts. */
+export function stripDisallowedImageSources(node: Element): void {
+  if (node.tagName !== 'IMG') return;
+  const src = node.getAttribute('src');
+  if (src !== null && DATA_IMAGE_URI.test(src)) return;
+  node.removeAttribute('src');
+  node.removeAttribute('srcset');
 }
 
 function imageTag(src: string, alt: string, title: string | null | undefined): string {
@@ -76,16 +157,18 @@ export function renderMarkdownImage(href: string, alt: string, title?: string | 
   if (REMOTE_URL.test(href)) {
     return `<a href="${escapeHtml(href)}">${escapeHtml(alt === '' ? href : alt)}</a>`;
   }
-  if (URL_SCHEME.test(href) || href.startsWith('//')) return placeholder(alt, 'this image source is not loaded');
+  if ((URL_SCHEME.test(href) && !WINDOWS_DRIVE_PATH.test(href)) || href.startsWith('//')) return placeholder(alt, 'this image source is not loaded');
   const path = decodePath(href);
-  requestImage(path);
+  activeReferences?.add(path);
   const state = resolved.get(path);
   if (state === undefined) return placeholder(alt, 'loading image');
-  return state.ok ? imageTag(state.dataUri, alt, title) : placeholder(alt, state.reason);
+  storeResolved(path, state);
+  return state.ok ? imageTag(state.dataUri, alt, title) : placeholder(alt, state.reason, path);
 }
 
 /** Forgets resolved and pending reads; used by tests. */
 export function resetImageCache(): void {
   resolved.clear();
+  resolvedChars = 0;
   inFlight.clear();
 }
