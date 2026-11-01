@@ -22,6 +22,7 @@ import { isNetworkPath, readImageAsDataUri } from './image-reader.js';
 import { PermissionNotificationController } from './permission-notification.js';
 import { sendFailureMessage, stopTaskFailureMessage, subagentTranscriptFailureMessage } from './task-errors.js';
 import { formatLatencyTrace, LATENCY_TRACE_ENABLED } from './latency-trace.js';
+import { REMOTE_IMAGE_HOSTS_SETTING, readRemoteImageHosts } from './remote-image-hosts.js';
 import { webviewHtml } from './webview-html.js';
 
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
@@ -248,6 +249,16 @@ export class ChatPanels {
   private disposingAll = false;
   /** Logs the tab state (preview/pinned) of each closed chat tab. */
   private readonly tabCloseSubscription: vscode.Disposable;
+  /**
+   * Pushes the validated remote image host list to every ready chat webview.
+   * The CSP is fixed when a panel's HTML is set, so a host added later is
+   * allowed by the webview's list but blocked by the panel's CSP until the
+   * panel is reopened; a removed host stops rendering at once.
+   */
+  private readonly imageHostsSubscription = vscode.workspace.onDidChangeConfiguration((event) => {
+    if (!event.affectsConfiguration(REMOTE_IMAGE_HOSTS_SETTING)) return;
+    for (const sessionId of this.readyPanels) this.postRemoteImageHosts(this.panels.get(sessionId));
+  });
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -766,6 +777,7 @@ export class ChatPanels {
         this.readyPanels.add(sessionId);
         this.postEditorState(panel);
         void panel.webview.postMessage({ type: 'traceConfig', latencyTrace: LATENCY_TRACE_ENABLED });
+        this.postRemoteImageHosts(panel);
         await this.subscribe(sessionId, panel);
         await this.postWorkProjection(sessionId, panel);
         const pending = this.pendingSubagents.get(sessionId);
@@ -1679,8 +1691,13 @@ export class ChatPanels {
     }
   }
 
+  private postRemoteImageHosts(panel: vscode.WebviewPanel | undefined): void {
+    if (panel === undefined) return;
+    void panel.webview.postMessage({ type: 'remoteImageHosts', hosts: readRemoteImageHosts(this.log) });
+  }
+
   private html(webview: vscode.Webview): string {
-    return webviewHtml(webview, this.context, 'main');
+    return webviewHtml(webview, this.context, 'main', readRemoteImageHosts(this.log));
   }
 
   private closeReason(): 'shutdown' | 'closed' {
@@ -1693,6 +1710,7 @@ export class ChatPanels {
     for (const panel of this.panels.values()) panel.dispose();
     this.panels.clear();
     this.tabCloseSubscription.dispose();
+    this.imageHostsSubscription.dispose();
     this.editorStateSubscription.dispose();
     this.editors.dispose();
   }

@@ -114,6 +114,8 @@ export type HostMessage =
   | { type: 'earlier'; items: ChatItem[]; earlier?: { cursor: string } }
   /** Host-side configuration the webview cannot read from the environment. */
   | { type: 'traceConfig'; latencyTrace: boolean }
+  /** The user's validated remote image host allowlist; replaces the previous list. */
+  | { type: 'remoteImageHosts'; hosts: string[] }
   | { type: 'append'; item: ChatItem }
   | { type: 'replace'; item: ChatItem }
   | { type: 'session'; session: Session }

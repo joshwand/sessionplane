@@ -344,6 +344,13 @@
     "configuration": {
       "title": "vsagent",
       "properties": {
+        "vsagent.remoteImageHosts": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "machine",
+          "markdownDescription": "Hostnames chat Markdown may load remote images from, for example `example.com` or `*.example.com` (subdomains only). Only `https://` images from these hosts load; every other remote image shows its alt text and URL as a link. Entries must be bare hostnames: no scheme, path, port or lone `*`. A host added while a chat tab is open applies after that tab is reopened; a removed host stops loading immediately. This setting is not read from workspace settings."
+        },
         "vsagent.claude.defaultModel": {
           "type": "string",
           "default": "",
