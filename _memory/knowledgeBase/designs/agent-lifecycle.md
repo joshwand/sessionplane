@@ -440,7 +440,8 @@ Decided:
    overlap with VS Code's built-in agent host. The supervisor work does not wait
    on it. Rejected: not now, or plan to adopt.
    Result (TASK-9.3), proposed for review: partial alignment, no adoption.
-   Reopened by 6.10 for the in-sandbox runtime host (TASK-9.10).
+   Reopened by 6.10 for the in-sandbox runtime host; TASK-9.10 found the same
+   conclusion holds there (see 6.10 question 1).
    - Why not adopt:
      - AHP 1.0.0 (MIT) was tagged 2026-10-02, and its TypeScript SDK still has
        breaking renames.
@@ -601,9 +602,27 @@ Runtime host per agent:
 
 Open questions:
 
-1. Can `code agent host` serve as the in-sandbox runtime (TASK-9.10)? If yes, the
-   daemon becomes an AHP client plus orchestrator; if no, vsagent builds the
-   runtime host from the TASK-9.4 supervisor core.
+1. Runtime host source. TASK-9.10 (VS Code 1.144.0, macOS only, no live turn;
+   `spikes/agent-host/FINDINGS.md`) recommends against adopting `code agent host`
+   and for building the runtime host from the TASK-9.4 supervisor core, with AHP's
+   reconnect vocabulary (monotonic server sequence, replay or snapshot) borrowed.
+   Proposed, pending review. Findings:
+   - It runs headless (`code agent host --foreground --host --port
+     --connection-token-file` plus isolated data dirs) after downloading a
+     574 MB server build; connecting needs no login.
+   - The server build is under the VS Code Remote Development pre-release
+     license, which forbids hosting it or offering it inside another product.
+     The source is MIT.
+   - Its adapters cover permissions, mid-turn input and transcript resume, but
+     have no per-session credential overlay (base URL, API key, `CODEX_HOME`),
+     no `stopTask` or detached jobs, and run Codex's app-server as a stdio child.
+     Claude traffic goes through a Copilot proxy when the host is signed in to
+     GitHub.
+   - SIGSTOP and SIGCONT of the host kept the client socket and answered queued
+     requests afterwards. SIGKILL ended the connection; the respawned host had
+     reset its sequence and had no sessions.
+   - Not verified: Linux, a live or in-flight turn across suspend or kill, and
+     the replay form of `reconnect`.
 2. Which compute provider is first. Candidates by between-turn behaviour (vendor
    claims, 2026-11, none measured):
    - Fly.io Sprites: warm state keeps processes, 0.1-0.5 s wake; cold keeps disk
