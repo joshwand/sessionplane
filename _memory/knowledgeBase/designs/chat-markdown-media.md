@@ -37,7 +37,7 @@ prompt-injected, so media rendering assumes hostile input.
   same character, at least as long, indented at most three spaces. An open fence while
   streaming renders as an ordinary code block and is never sent to mermaid.
 - Mermaid 12 loads through `import('mermaid')`, a separate chunk set (about 4 MB
-  unminified across chunks, the largest being the elk layout engine) that loads only
+  minified across chunks, the largest being the elk layout engine) that loads only
   when a closed mermaid fence first appears. The built output uses no `eval` or
   `new Function`, so the CSP (`script-src` nonce plus `'strict-dynamic'`) is unchanged.
 - Renders run one at a time with `securityLevel: 'strict'`, a 10 s timeout, and
