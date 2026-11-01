@@ -156,16 +156,20 @@ export function isAllowedRemoteImage(url: string): boolean {
   return remoteImageHosts.some((entry) => (entry.startsWith('*.') ? hostname.endsWith(entry.slice(1)) && hostname.length > entry.length - 1 : hostname === entry));
 }
 
-/** Removes any image source other than a data: image URI or an https URL on an allowed host. */
+/**
+ * Removes any image source other than a data: image URI or an https URL on an allowed host,
+ * strips `srcset` from every element, and drops `<source>` elements.
+ */
 export function stripDisallowedImageSources(node: Element): void {
-  if (node.tagName !== 'IMG') return;
-  const src = node.getAttribute('src');
-  if (src !== null && (DATA_IMAGE_URI.test(src) || isAllowedRemoteImage(src.trim()))) {
-    node.removeAttribute('srcset');
+  node.removeAttribute('srcset');
+  if (node.tagName === 'SOURCE') {
+    node.remove();
     return;
   }
+  if (node.tagName !== 'IMG') return;
+  const src = node.getAttribute('src');
+  if (src !== null && (DATA_IMAGE_URI.test(src) || isAllowedRemoteImage(src.trim()))) return;
   node.removeAttribute('src');
-  node.removeAttribute('srcset');
 }
 
 function imageTag(src: string, alt: string, title: string | null | undefined): string {
@@ -209,3 +213,6 @@ export function resetImageCache(): void {
   cacheMaxChars = IMAGE_CACHE_MAX_CHARS;
   inFlight.clear();
 }
+
+// Installed at load so a host list posted right after `ready` is kept even before any Markdown mounts.
+if (typeof window !== 'undefined') installHostListener();

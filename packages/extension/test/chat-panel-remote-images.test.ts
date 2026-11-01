@@ -63,13 +63,25 @@ describe('chat panel remote image hosts', () => {
   });
 
   it('sends the list on ready and re-sends it when the setting changes', async () => {
-    const h = setup([]);
+    const h = setup(['img.example.com']);
     await h.panels.open('a');
     h.ready();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(hostMessages(h.posted)).toEqual([{ type: 'remoteImageHosts', hosts: [] }]);
+    expect(hostMessages(h.posted)).toEqual([{ type: 'remoteImageHosts', hosts: ['img.example.com'] }]);
     h.setHosts(['img.example.com', 'nope/x']);
     expect(hostMessages(h.posted).at(-1)).toEqual({ type: 'remoteImageHosts', hosts: ['img.example.com'] });
+    h.panels.disposeAll();
+  });
+
+  it('posts only hosts the panel CSP already allows: added hosts wait for a reopen, removed hosts stop at once', async () => {
+    const h = setup(['a.example.com', 'b.example.com']);
+    await h.panels.open('a');
+    h.ready();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    h.setHosts(['a.example.com', 'c.example.com']);
+    expect(hostMessages(h.posted).at(-1)).toEqual({ type: 'remoteImageHosts', hosts: ['a.example.com'] });
+    h.setHosts([]);
+    expect(hostMessages(h.posted).at(-1)).toEqual({ type: 'remoteImageHosts', hosts: [] });
     h.panels.disposeAll();
   });
 });

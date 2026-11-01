@@ -18,6 +18,13 @@ describe('remote image host allowlist', () => {
     expect(invalid).toEqual(bad);
   });
 
+  it('rejects wildcards with fewer than two labels after the star', () => {
+    const invalid: unknown[] = [];
+    const bad = ['*.com', '*.io', '*.localhost'];
+    expect(validRemoteImageHosts([...bad, '*.example.com'], (entry) => invalid.push(entry))).toEqual(['*.example.com']);
+    expect(invalid).toEqual(bad);
+  });
+
   it('treats a non-array setting value as empty', () => {
     expect(validRemoteImageHosts(undefined)).toEqual([]);
     expect(validRemoteImageHosts('example.com')).toEqual([]);

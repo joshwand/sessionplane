@@ -22,7 +22,7 @@ import { isNetworkPath, readImageAsDataUri } from './image-reader.js';
 import { PermissionNotificationController } from './permission-notification.js';
 import { sendFailureMessage, stopTaskFailureMessage, subagentTranscriptFailureMessage } from './task-errors.js';
 import { formatLatencyTrace, LATENCY_TRACE_ENABLED } from './latency-trace.js';
-import { REMOTE_IMAGE_HOSTS_SETTING, readRemoteImageHosts } from './remote-image-hosts.js';
+import { REMOTE_IMAGE_HOSTS_SETTING, intersectRemoteImageHosts, readRemoteImageHosts } from './remote-image-hosts.js';
 import { webviewHtml } from './webview-html.js';
 
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
@@ -229,6 +229,8 @@ export class ChatPanels {
    * existence.
    */
   private readonly readyPanels = new Set<string>();
+  /** Remote image hosts each panel's CSP was built with; the CSP cannot change after creation. */
+  private readonly cspImageHosts = new Map<string, readonly string[]>();
   /** Each refresh owns one async epoch; late replies must not overwrite newer facts. */
   private readonly workProjectionGeneration = new Map<string, number>();
   /** A control may rely only on the resource whose current snapshot loaded. */
@@ -252,12 +254,12 @@ export class ChatPanels {
   /**
    * Pushes the validated remote image host list to every ready chat webview.
    * The CSP is fixed when a panel's HTML is set, so a host added later is
-   * allowed by the webview's list but blocked by the panel's CSP until the
-   * panel is reopened; a removed host stops rendering at once.
+   * withheld from the webview until the panel is reopened (it would be blocked
+   * by the CSP); a removed host stops rendering at once.
    */
   private readonly imageHostsSubscription = vscode.workspace.onDidChangeConfiguration((event) => {
     if (!event.affectsConfiguration(REMOTE_IMAGE_HOSTS_SETTING)) return;
-    for (const sessionId of this.readyPanels) this.postRemoteImageHosts(this.panels.get(sessionId));
+    for (const sessionId of this.readyPanels) this.postRemoteImageHosts(sessionId, this.panels.get(sessionId));
   });
 
   constructor(
@@ -680,6 +682,7 @@ export class ChatPanels {
       this.pendingSubagents.delete(sessionId);
       this.pendingJumps.delete(sessionId);
       this.readyPanels.delete(sessionId);
+      this.cspImageHosts.delete(sessionId);
       this.codexSessions.delete(sessionId);
       if (this.lastFocusedSessionId === sessionId) {
         this.lastFocusedSessionId = undefined;
@@ -692,7 +695,9 @@ export class ChatPanels {
       void this.onViewMessage(sessionId, panel, message);
     });
 
-    panel.webview.html = this.html(panel.webview);
+    const imageHosts = readRemoteImageHosts(this.log);
+    this.cspImageHosts.set(sessionId, imageHosts);
+    panel.webview.html = this.html(panel.webview, imageHosts);
   }
 
   /**
@@ -777,7 +782,7 @@ export class ChatPanels {
         this.readyPanels.add(sessionId);
         this.postEditorState(panel);
         void panel.webview.postMessage({ type: 'traceConfig', latencyTrace: LATENCY_TRACE_ENABLED });
-        this.postRemoteImageHosts(panel);
+        this.postRemoteImageHosts(sessionId, panel);
         await this.subscribe(sessionId, panel);
         await this.postWorkProjection(sessionId, panel);
         const pending = this.pendingSubagents.get(sessionId);
@@ -1691,13 +1696,15 @@ export class ChatPanels {
     }
   }
 
-  private postRemoteImageHosts(panel: vscode.WebviewPanel | undefined): void {
+  /** Posts the current setting limited to the hosts the panel's CSP already allows. */
+  private postRemoteImageHosts(sessionId: string, panel: vscode.WebviewPanel | undefined): void {
     if (panel === undefined) return;
-    void panel.webview.postMessage({ type: 'remoteImageHosts', hosts: readRemoteImageHosts(this.log) });
+    const hosts = intersectRemoteImageHosts(readRemoteImageHosts(this.log), this.cspImageHosts.get(sessionId) ?? []);
+    void panel.webview.postMessage({ type: 'remoteImageHosts', hosts });
   }
 
-  private html(webview: vscode.Webview): string {
-    return webviewHtml(webview, this.context, 'main', readRemoteImageHosts(this.log));
+  private html(webview: vscode.Webview, imageHosts: readonly string[]): string {
+    return webviewHtml(webview, this.context, 'main', imageHosts);
   }
 
   private closeReason(): 'shutdown' | 'closed' {

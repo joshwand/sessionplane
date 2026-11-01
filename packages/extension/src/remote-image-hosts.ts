@@ -11,11 +11,16 @@ const HOST_LABEL = '[a-z0-9](?:[a-z0-9-]*[a-z0-9])?';
 /** A dotted hostname with at least one dot-free label, optionally led by `*.` for subdomains. */
 const HOSTNAME_PATTERN = new RegExp(`^(?:\\*\\.)?${HOST_LABEL}(?:\\.${HOST_LABEL})*$`);
 
+/** A wildcard needs at least this many labels after `*.`, so `*.com` and `*.io` are refused. */
+const MIN_WILDCARD_LABELS = 2;
+
 /** Lower-cased host if the entry is a bare hostname or `*.hostname`; otherwise undefined. */
 export function normalizeRemoteImageHost(entry: unknown): string | undefined {
   if (typeof entry !== 'string') return undefined;
   const host = entry.trim().toLowerCase();
-  return HOSTNAME_PATTERN.test(host) ? host : undefined;
+  if (!HOSTNAME_PATTERN.test(host)) return undefined;
+  if (host.startsWith('*.') && host.slice(2).split('.').length < MIN_WILDCARD_LABELS) return undefined;
+  return host;
 }
 
 /** Valid, de-duplicated hosts from a raw setting value; rejected entries go to `onInvalid`. */
@@ -28,6 +33,12 @@ export function validRemoteImageHosts(raw: unknown, onInvalid?: (entry: unknown)
     else hosts.add(host);
   }
   return [...hosts];
+}
+
+/** Hosts present in both lists. */
+export function intersectRemoteImageHosts(a: readonly string[], b: readonly string[]): string[] {
+  const allowed = new Set(b);
+  return a.filter((host) => allowed.has(host));
 }
 
 /** CSP img-src source expressions (https only) for the given validated hosts. */
