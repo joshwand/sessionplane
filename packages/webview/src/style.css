@@ -303,6 +303,9 @@ body {
 
 .markdown img.markdown-image { max-width: 100%; height: auto; }
 .markdown .markdown-image-placeholder { opacity: 0.7; font-style: italic; }
+.markdown .mermaid-diagram { margin: 8px 0; overflow-x: auto; }
+.markdown .mermaid-diagram svg { max-width: 100%; height: auto; }
+.markdown .mermaid-error { color: var(--vscode-errorForeground, #f48771); font-size: 0.9em; margin: -4px 0 8px; white-space: pre-wrap; }
 .markdown p:first-child { margin-top: 4px; }
 .markdown p:last-child { margin-bottom: 4px; }
 .markdown pre {

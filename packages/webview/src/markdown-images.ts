@@ -13,6 +13,12 @@ export const IMAGE_RETRY_INTERVAL_MS = 2000;
 export const IMAGE_REQUEST_TIMEOUT_MS = 10_000;
 /** Upper bound on the summed length of cached data URIs; least recently used entries go first. */
 export const IMAGE_CACHE_MAX_CHARS = 64 * 1024 * 1024;
+let cacheMaxChars = IMAGE_CACHE_MAX_CHARS;
+
+/** Overrides the cache size cap; used by tests. resetImageCache() restores the default. */
+export function setImageCacheMaxChars(maxChars: number): void {
+  cacheMaxChars = maxChars;
+}
 
 /** Host reads by path as written in the Markdown; Map order is recency (oldest first). */
 const resolved = new Map<string, ImageState>();
@@ -40,7 +46,7 @@ function storeResolved(path: string, state: ImageState): void {
   resolved.set(path, state);
   resolvedChars += stateChars(state);
   for (const [key, entry] of resolved) {
-    if (resolvedChars <= IMAGE_CACHE_MAX_CHARS || key === path) break;
+    if (resolvedChars <= cacheMaxChars || key === path) break;
     resolvedChars -= stateChars(entry);
     resolved.delete(key);
   }
@@ -170,5 +176,6 @@ export function renderMarkdownImage(href: string, alt: string, title?: string | 
 export function resetImageCache(): void {
   resolved.clear();
   resolvedChars = 0;
+  cacheMaxChars = IMAGE_CACHE_MAX_CHARS;
   inFlight.clear();
 }
