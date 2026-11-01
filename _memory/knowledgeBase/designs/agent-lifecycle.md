@@ -389,7 +389,9 @@ runner, not only Claude Code: Codex, pi, and ACP-speaking agents are expected.
 Decided:
 
 1. A per-session supervisor process owns each runner process's lifetime, and the
-   daemon reattaches to it after a restart or crash. For Claude the seam is the
+   daemon reattaches to it after a restart or crash. Reopened for the cloud case
+   by 6.10, which recasts the supervisor as a runtime host that may live in a
+   sandbox. For Claude the seam is the
    SDK's `spawnClaudeCodeProcess(options) => SpawnedProcess` hook (SDK 0.3.283).
 2. No interim orphan stopgap. Orphans are recovered by hand until supervisors
    exist.
@@ -438,6 +440,7 @@ Decided:
    overlap with VS Code's built-in agent host. The supervisor work does not wait
    on it. Rejected: not now, or plan to adopt.
    Result (TASK-9.3), proposed for review: partial alignment, no adoption.
+   Reopened by 6.10 for the in-sandbox runtime host (TASK-9.10).
    - Why not adopt:
      - AHP 1.0.0 (MIT) was tagged 2026-10-02, and its TypeScript SDK still has
        breaking renames.
@@ -551,6 +554,83 @@ https://code.claude.com/docs/en/agent-view ,
 https://github.com/anthropics/claude-code/issues/54838 ,
 https://opencode.ai/docs/server/ . The survey used web summaries and did not run
 anything; treat detail as medium confidence.
+
+### 6.10 Cloud runtime: daemon as control plane, runtime host in the sandbox
+
+Status: proposed, open. Reopens 6.9 items 1 (supervisor owns runner processes)
+and 7 (AHP partial alignment, no adoption) for the remote case. Spike: TASK-9.10.
+Related: TASK-16 and `web-remote-mvp.md`, whose Part 2 assumes one reachable box
+running the whole daemon.
+
+Requirements:
+
+- Single user. No multi-tenant scheduling or cross-user isolation.
+- Agents run unattended in the cloud, controlled from a phone or desktop while
+  the laptop is closed.
+- Sandboxes suspend between turns, while a session waits on a human for minutes
+  to hours. Resume latency and what survives suspend (memory and processes, or
+  disk only) are the main selection criteria. Idle-suspend, expiry and deletion
+  limits are still to be set.
+
+Proposed split:
+
+- The daemon is the control plane: session registry and placement, wake on
+  attach, relay to phone and desktop clients, push notifications for permission
+  requests and finished turns, expiry policy. It runs on something always
+  reachable (a small VM, or an equivalent hosted service).
+- A runtime host inside each sandbox owns the agent processes. It holds the
+  agent's stdio (or runs the SDK in-process), exposes a network endpoint to the
+  daemon, buffers events while no client is attached and serves replay or a
+  snapshot on reconnect, and resumes from on-disk transcripts after a cold start.
+  This is the 6.9 supervisor's job under a different name. Locally the same
+  component runs as a process beside the daemon, so local and cloud sessions
+  share one code path.
+- Disk resume is the correctness path; memory-preserving suspend only shortens
+  resume. Every provider eventually loses processes (cold state, retention
+  limits, crashes), so the runtime host must be able to restart the CLI and
+  resume its thread from disk whether or not the process survived. This widens
+  TASK-9.5 (Claude reattach) to include restart-and-resume.
+
+Runtime host per agent:
+
+| Agent | Off-the-shelf host | Gap |
+| --- | --- | --- |
+| Codex | `codex app-server --listen unix://` already serves several clients, `thread/loaded/list` and `thread/resume` (6.9 TASK-9.2 and 9.6 evidence) | Restart after cold start; network reach to the socket (SSH or Tailscale) |
+| Claude via ACP | Zed's Claude ACP adapter | ACP is stdio-only with no mid-turn reattach, so a stdio-holding, buffering bridge is still required; loses SDK background tasks, `stopTask` and mid-turn input |
+| Claude and Codex via AHP | VS Code's Agent Host (`code agent host`), with its Claude and Codex adapters and snapshot plus missed-action reconnect | 6.9 item 7 found turns fail when the host dies and adapters exist only inside the VS Code repository; memory-preserving suspend freezes the host instead of killing it, which weakens the first objection. Headless use outside VS Code, licensing, authentication requirements and adapter feature coverage are unverified |
+
+Open questions:
+
+1. Can `code agent host` serve as the in-sandbox runtime (TASK-9.10)? If yes, the
+   daemon becomes an AHP client plus orchestrator; if no, vsagent builds the
+   runtime host from the TASK-9.4 supervisor core.
+2. Which compute provider is first. Candidates by between-turn behaviour (vendor
+   claims, 2026-11, none measured):
+   - Fly.io Sprites: warm state keeps processes, 0.1-0.5 s wake; cold keeps disk
+     only, 1-2 s wake. The warm-to-cold interval and what keeps a Sprite awake
+     are unclear.
+   - E2B: pause keeps memory and processes, about 1 s resume, no paused TTL, no
+     idle trigger; self-hostable (Apache-2.0).
+   - EC2 hibernate (Graviton supported): memory kept, 60-day cap, disk-only
+     billing while hibernated, resume latency unpublished.
+   - Lambda MicroVMs: memory and processes kept, 8 h ceiling on lifetime and on
+     suspended state.
+   - Blaxel: claims process-preserving standby with resume under 25 ms;
+     unverified beyond the vendor.
+3. Resume latency must be measured before choosing; no vendor figure has been
+   reproduced.
+4. Idle-suspend, expiry and deletion limits per session.
+5. Whether the always-on control plane is a cloud daemon or a lighter relay in
+   front of a daemon that can itself sleep.
+
+Rejected for now: vendor-hosted runtimes (Claude Managed Agents or the
+self-hosted runner with Remote Control, Codex cloud) as the primary path. They
+cover one agent each, keep the vendor's control plane, and bypass vsagent's
+runner and UI. They remain references.
+
+Research notes: `../reference/cloud-runtime/` (startups, conventional cloud,
+control planes). Sources are dated 2026-11-01 and partly vendor claims or
+third-party roundups, as marked in each file.
 
 ## 7. Unknowns to verify before implementation
 

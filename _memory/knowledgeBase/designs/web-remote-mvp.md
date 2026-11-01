@@ -43,7 +43,10 @@ stylesheet.
 
 ## Part 2: remote sessions MVP
 
-Two tiers.
+Two tiers. Both assume one reachable box running the whole daemon. The
+proposed cloud model in `agent-lifecycle.md` 6.10 instead keeps the daemon as
+an always-reachable control plane and moves agent processes into per-session
+sandboxes that suspend between turns.
 
 **Tier 0 — ssh port-forward.** Zero daemon code; already works in principle:
 `ssh -L <port>:127.0.0.1:<port> box` plus the token from the remote
