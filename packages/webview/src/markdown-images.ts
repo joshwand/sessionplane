@@ -6,6 +6,7 @@ export const DATA_IMAGE_URI = /^data:image\/(?:png|jpe?g|gif|webp|svg\+xml)[;,]/
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const WINDOWS_DRIVE_PATH = /^[a-z]:[\\/]/i;
 const REMOTE_URL = /^https?:\/\//i;
+const HTTPS_URL = /^https:\/\//i;
 
 /** A failed read is requested again on a later render once this much time has passed. */
 export const IMAGE_RETRY_INTERVAL_MS = 2000;
@@ -20,7 +21,7 @@ export function setImageCacheMaxChars(maxChars: number): void {
   cacheMaxChars = maxChars;
 }
 
-/** Host reads by path as written in the Markdown; Map order is recency (oldest first). */
+/** Host reads keyed by the file path as written in the Markdown, or by the URL for allowed remote images; Map order is recency (oldest first). */
 const resolved = new Map<string, ImageState>();
 let resolvedChars = 0;
 /** Pending reads by path. */
@@ -105,7 +106,7 @@ export function collectImageReferences<T>(parse: () => T): { result: T; paths: S
   }
 }
 
-/** Sends a read for each path that is not cached, pending, or recently failed. */
+/** Sends a read (or, for an allowed https URL, a fetch) for each key that is not cached, pending, or recently failed. */
 export function requestImages(paths: Iterable<string>): void {
   installHostListener();
   const now = Date.now();
@@ -117,7 +118,15 @@ export function requestImages(paths: Iterable<string>): void {
     if (pending !== undefined && now - pending.startedAt < IMAGE_REQUEST_TIMEOUT_MS) continue;
     const requestId = `img-${++nextRequestId}`;
     inFlight.set(path, { requestId, startedAt: now });
-    vscodeApi().postMessage({ type: 'readImage', requestId, path });
+    if (HTTPS_URL.test(path)) {
+      if (!isAllowedRemoteImage(path)) {
+        inFlight.delete(path);
+        continue;
+      }
+      vscodeApi().postMessage({ type: 'fetchImage', requestId, url: path });
+    } else {
+      vscodeApi().postMessage({ type: 'readImage', requestId, path });
+    }
   }
 }
 
@@ -157,8 +166,8 @@ export function isAllowedRemoteImage(url: string): boolean {
 }
 
 /**
- * Removes any image source other than a data: image URI or an https URL on an allowed host,
- * strips `srcset` from every element, and drops `<source>` elements.
+ * Removes any image source other than a data: image URI, strips `srcset` from every element,
+ * and drops `<source>` elements. Remote images only ever reach the page as data: URIs from the host.
  */
 export function stripDisallowedImageSources(node: Element): void {
   node.removeAttribute('srcset');
@@ -168,7 +177,7 @@ export function stripDisallowedImageSources(node: Element): void {
   }
   if (node.tagName !== 'IMG') return;
   const src = node.getAttribute('src');
-  if (src !== null && (DATA_IMAGE_URI.test(src) || isAllowedRemoteImage(src.trim()))) return;
+  if (src !== null && DATA_IMAGE_URI.test(src)) return;
   node.removeAttribute('src');
 }
 
@@ -186,18 +195,23 @@ function decodePath(href: string): string {
 }
 
 /**
- * HTML for a Markdown image. Data image URIs render directly; https URLs on allowed hosts render directly;
- * other remote URLs are never fetched (alt text and a link instead); every other scheme is refused;
- * anything else is a file path the host reads. Sanitization happens afterwards.
+ * HTML for a Markdown image. Data image URIs render directly; https URLs on allowed hosts are fetched by the
+ * host and render from the returned data URI; other remote URLs are never requested (alt text and a link
+ * instead); every other scheme is refused; anything else is a file path the host reads.
+ * Sanitization happens afterwards.
  */
 export function renderMarkdownImage(href: string, alt: string, title?: string | null): string {
   if (DATA_IMAGE_URI.test(href)) return imageTag(href, alt, title);
-  if (isAllowedRemoteImage(href)) return imageTag(href, alt, title);
+  let path: string;
   if (REMOTE_URL.test(href)) {
-    return `<a href="${escapeHtml(href)}">${escapeHtml(alt === '' ? href : `${alt} (${href})`)}</a>`;
+    if (!isAllowedRemoteImage(href)) {
+      return `<a href="${escapeHtml(href)}">${escapeHtml(alt === '' ? href : `${alt} (${href})`)}</a>`;
+    }
+    path = href;
+  } else {
+    if ((URL_SCHEME.test(href) && !WINDOWS_DRIVE_PATH.test(href)) || href.startsWith('//')) return placeholder(alt, 'this image source is not loaded');
+    path = decodePath(href);
   }
-  if ((URL_SCHEME.test(href) && !WINDOWS_DRIVE_PATH.test(href)) || href.startsWith('//')) return placeholder(alt, 'this image source is not loaded');
-  const path = decodePath(href);
   activeReferences?.add(path);
   const state = resolved.get(path);
   if (state === undefined) return placeholder(alt, 'loading image');
