@@ -5,7 +5,7 @@ status: Pending Review
 assignee:
   - '@claude'
 created_date: '2026-11-01 16:49'
-updated_date: '2026-11-01 17:23'
+updated_date: '2026-11-01 19:56'
 labels: []
 dependencies: []
 parent_task_id: TASK-127
@@ -37,6 +37,8 @@ Remote http(s) Markdown images load only when their host is on a user-maintained
 
 <!-- SECTION:NOTES:BEGIN -->
 [bd5796f9-1c95-48c6-97ee-d8e6882b4a66] Commits 8e91ea1 (setting, validation, chat-panel CSP, webview matching) and f4e2c68 (review fixes: host-list listener at module load so the first list is not lost, per-panel CSP/setting intersection, srcset stripped everywhere and <source> removed, *.tld wildcards rejected, trust warning in setting description). Merged as 09ba49c. Verified on main: pnpm -r build clean, webview 58 files / 1073 tests, extension 42 files / 647 tests. AC4 partly met: removals take effect without reload, additions need the chat tab reopened because the CSP is fixed at webview creation. The early-list test must remain first in markdown-images.test.tsx (module-level listener state). Docs: chat-markdown-media.md remote section, systemArchitecture.md. Remaining: live VS Code check; user decision on reload-on-add.
+
+[bd5796f9-1c95-48c6-97ee-d8e6882b4a66] User asked that adding a host not lose tab state; superseded the CSP-at-creation approach with TASK-127.4 (host-side fetch).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
