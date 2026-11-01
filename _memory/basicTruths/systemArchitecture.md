@@ -163,8 +163,9 @@ history. See [transcript search](../knowledgeBase/designs/transcript-search.md).
 **Chat Markdown media:** Markdown image paths are read by the extension host
 (`image-reader.ts`) on a `readImage`/`imageResult` exchange and returned as data: URIs,
 so the webview CSP and resource roots stay narrow. The webview's `markdown-images.ts`
-owns the per-panel image cache and decides which sources load; remote images are not
-fetched. `markdown-mermaid.ts` renders closed mermaid fences through a lazily
+owns the per-panel image cache and decides which sources load; remote https images load only from hosts in the
+machine-scoped `vsagent.remoteImageHosts` setting, which also feeds the chat panel's
+CSP `img-src` at panel creation. `markdown-mermaid.ts` renders closed mermaid fences through a lazily
 loaded mermaid chunk and injects the separately sanitized SVG after the main pass.
 See [chat Markdown media](../knowledgeBase/designs/chat-markdown-media.md).
 

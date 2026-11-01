@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-24 00:25'
-updated_date: '2026-11-01 16:49'
+updated_date: '2026-11-01 17:23'
 labels: []
 dependencies: []
 ---
@@ -15,6 +15,12 @@ dependencies: []
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Chat Markdown (packages/webview/src/markdown.tsx, marked + DOMPurify) shows image syntax and mermaid fences as raw or broken output. Render local images, allow-listed remote images, and mermaid diagrams in both streaming (live) and settled assistant text. Remote images are an exfiltration path for a prompt-injected agent, so they load only from a user-maintained host allowlist. Local images are the priority.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[bd5796f9-1c95-48c6-97ee-d8e6882b4a66] All three subtasks merged to main (127.1 aff86d3, 127.2 939302f, 127.3 09ba49c), each after an adversarial review and fix pass. Final main: build clean, webview 1073 and extension 647 tests pass. Design: _memory/knowledgeBase/designs/chat-markdown-media.md. Remaining: live check in a VS Code chat panel.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

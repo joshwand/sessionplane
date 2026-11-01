@@ -57,7 +57,32 @@ prompt-injected, so media rendering assumes hostile input.
   cannot place a diagram.
 - Invalid source shows the code block and the parse error.
 
-## Remote images (planned, TASK-127.3)
+## Remote images (shipped, TASK-127.3)
 
-Remote http(s) images load only from a user-maintained host allowlist setting (empty by
-default); the CSP `img-src` admits exactly those hosts. Other remote images stay links.
+- Setting `vsagent.remoteImageHosts` (machine scope, so a repository's workspace
+  settings cannot add hosts; default empty). Entries are bare hostnames or `*.host`
+  wildcards matching subdomains, with at least two labels after `*.`. Schemes, ports,
+  paths, a lone `*` and other invalid entries are ignored with a log line
+  (`extension/src/remote-image-hosts.ts`).
+- Only https images from listed hosts load. http images and images from other hosts
+  render as links showing alt text and URL, and are never requested.
+- The chat panel's CSP `img-src` is `cspSource data: https://<host>...` for the hosts
+  valid when the panel was created; sidebar and settings webviews are unchanged.
+- The CSP cannot change without reloading the webview, which would lose scroll and
+  composer state, so the panel remembers its CSP host list and posts the intersection
+  of that list with the current setting as `remoteImageHosts`, on `ready` and on each
+  setting change. The webview installs that listener at module load. Removing a host
+  stops Markdown images at once; added hosts apply to newly opened tabs. Raw HTML CSS
+  `url()` can still reach a removed host until the tab is reopened, since the open
+  tab's CSP still admits it.
+- The webview matches parsed `URL` hostnames, in both the Markdown renderer and the
+  shared purifier hook. The hook strips `srcset` from all elements and removes
+  `<source>` elements. A listed host can receive whatever an agent encodes in an image
+  URL; the setting description says so.
+
+## Remaining
+
+- Live check in a VS Code chat panel for all three features (local image load,
+  mermaid chunk load under the CSP and theme switching, allow-listed remote image).
+- Reloading a chat tab to apply an added host immediately is an open choice; the
+  shipped behavior keeps tab state and defers additions to reopened tabs.
