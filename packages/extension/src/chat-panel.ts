@@ -22,7 +22,8 @@ import { isNetworkPath, readImageAsDataUri } from './image-reader.js';
 import { PermissionNotificationController } from './permission-notification.js';
 import { sendFailureMessage, stopTaskFailureMessage, subagentTranscriptFailureMessage } from './task-errors.js';
 import { formatLatencyTrace, LATENCY_TRACE_ENABLED } from './latency-trace.js';
-import { REMOTE_IMAGE_HOSTS_SETTING, intersectRemoteImageHosts, readRemoteImageHosts } from './remote-image-hosts.js';
+import { fetchRemoteImageAsDataUri } from './remote-image-fetch.js';
+import { REMOTE_IMAGE_HOSTS_SETTING, readRemoteImageHosts } from './remote-image-hosts.js';
 import { webviewHtml } from './webview-html.js';
 
 /** Human-readable text for a caught error: the message for Error instances, String() otherwise. */
@@ -100,6 +101,7 @@ type ViewMessage =
   | { type: 'captureSelection' }
   | { type: 'openFile'; path: string; line?: number }
   | { type: 'readImage'; requestId: string; path: string }
+  | { type: 'fetchImage'; requestId: string; url: string }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }
@@ -230,7 +232,6 @@ export class ChatPanels {
    */
   private readonly readyPanels = new Set<string>();
   /** Remote image hosts each panel's CSP was built with; the CSP cannot change after creation. */
-  private readonly cspImageHosts = new Map<string, readonly string[]>();
   /** Each refresh owns one async epoch; late replies must not overwrite newer facts. */
   private readonly workProjectionGeneration = new Map<string, number>();
   /** A control may rely only on the resource whose current snapshot loaded. */
@@ -259,7 +260,7 @@ export class ChatPanels {
    */
   private readonly imageHostsSubscription = vscode.workspace.onDidChangeConfiguration((event) => {
     if (!event.affectsConfiguration(REMOTE_IMAGE_HOSTS_SETTING)) return;
-    for (const sessionId of this.readyPanels) this.postRemoteImageHosts(sessionId, this.panels.get(sessionId));
+    for (const sessionId of this.readyPanels) this.postRemoteImageHosts(this.panels.get(sessionId));
   });
 
   constructor(
@@ -682,7 +683,6 @@ export class ChatPanels {
       this.pendingSubagents.delete(sessionId);
       this.pendingJumps.delete(sessionId);
       this.readyPanels.delete(sessionId);
-      this.cspImageHosts.delete(sessionId);
       this.codexSessions.delete(sessionId);
       if (this.lastFocusedSessionId === sessionId) {
         this.lastFocusedSessionId = undefined;
@@ -695,9 +695,7 @@ export class ChatPanels {
       void this.onViewMessage(sessionId, panel, message);
     });
 
-    const imageHosts = readRemoteImageHosts(this.log);
-    this.cspImageHosts.set(sessionId, imageHosts);
-    panel.webview.html = this.html(panel.webview, imageHosts);
+    panel.webview.html = this.html(panel.webview);
   }
 
   /**
@@ -782,7 +780,7 @@ export class ChatPanels {
         this.readyPanels.add(sessionId);
         this.postEditorState(panel);
         void panel.webview.postMessage({ type: 'traceConfig', latencyTrace: LATENCY_TRACE_ENABLED });
-        this.postRemoteImageHosts(sessionId, panel);
+        this.postRemoteImageHosts(panel);
         await this.subscribe(sessionId, panel);
         await this.postWorkProjection(sessionId, panel);
         const pending = this.pendingSubagents.get(sessionId);
@@ -850,6 +848,9 @@ export class ChatPanels {
           if (root !== undefined) await this.openFile(resolve(root, message.path), message.line);
           else void vscode.window.showWarningMessage('The session directory is not available yet. Retry after the conversation loads.');
         }
+        break;
+      case 'fetchImage':
+        await this.fetchImage(sessionId, panel, message.requestId, message.url);
         break;
       case 'readImage':
         await this.readImage(sessionId, panel, message.requestId, message.path);
@@ -1189,6 +1190,12 @@ export class ChatPanels {
       this.log(`task transcript route failed for ${sessionId}/${ref.taskKey}: ${String(error)}`);
       if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'error', message: `Could not open task transcript: ${errorMessage(error)}` });
     }
+  }
+
+  /** Fetches an allow-listed https image for the webview, checking the current setting rather than the webview's list. */
+  private async fetchImage(sessionId: string, panel: vscode.WebviewPanel, requestId: string, url: string): Promise<void> {
+    const result = await fetchRemoteImageAsDataUri(url, { hosts: readRemoteImageHosts(this.log) });
+    if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'imageResult', requestId, ...result });
   }
 
   /** Resolves a Markdown image path like openFile does and answers with a data: URI or a reason. */
@@ -1696,15 +1703,14 @@ export class ChatPanels {
     }
   }
 
-  /** Posts the current setting limited to the hosts the panel's CSP already allows. */
-  private postRemoteImageHosts(sessionId: string, panel: vscode.WebviewPanel | undefined): void {
+  /** Posts the current validated setting; the webview uses it only to decide which images to request. */
+  private postRemoteImageHosts(panel: vscode.WebviewPanel | undefined): void {
     if (panel === undefined) return;
-    const hosts = intersectRemoteImageHosts(readRemoteImageHosts(this.log), this.cspImageHosts.get(sessionId) ?? []);
-    void panel.webview.postMessage({ type: 'remoteImageHosts', hosts });
+    void panel.webview.postMessage({ type: 'remoteImageHosts', hosts: readRemoteImageHosts(this.log) });
   }
 
-  private html(webview: vscode.Webview, imageHosts: readonly string[]): string {
-    return webviewHtml(webview, this.context, 'main', imageHosts);
+  private html(webview: vscode.Webview): string {
+    return webviewHtml(webview, this.context, 'main');
   }
 
   private closeReason(): 'shutdown' | 'closed' {

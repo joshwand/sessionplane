@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { remoteImageCspSources, validRemoteImageHosts } from '../src/remote-image-hosts.js';
+import { isAllowedRemoteImageUrl, validRemoteImageHosts } from '../src/remote-image-hosts.js';
 
 describe('remote image host allowlist', () => {
   it('accepts bare hostnames and subdomain wildcards, lower-cased and de-duplicated', () => {
@@ -30,8 +30,13 @@ describe('remote image host allowlist', () => {
     expect(validRemoteImageHosts('example.com')).toEqual([]);
   });
 
-  it('builds https-only CSP sources', () => {
-    expect(remoteImageCspSources(['example.com', '*.cdn.example.org'])).toEqual(['https://example.com', 'https://*.cdn.example.org']);
-    expect(remoteImageCspSources([])).toEqual([]);
+  it('matches exact hosts, wildcard subdomains and https only', () => {
+    const hosts = ['example.com', '*.cdn.example.org'];
+    const allowed = (url: string) => isAllowedRemoteImageUrl(new URL(url), hosts);
+    expect(allowed('https://example.com/a.png')).toBe(true);
+    expect(allowed('https://x.cdn.example.org/a.png')).toBe(true);
+    expect(allowed('https://cdn.example.org/a.png')).toBe(false);
+    expect(allowed('https://sub.example.com/a.png')).toBe(false);
+    expect(allowed('http://example.com/a.png')).toBe(false);
   });
 });

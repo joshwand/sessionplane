@@ -8,7 +8,6 @@ import { join } from 'node:path';
 
 import * as vscode from 'vscode';
 
-import { remoteImageCspSources } from './remote-image-hosts.js';
 
 /** Directory the built webview bundles are copied into by the extension build. */
 export const WEBVIEW_DIST_DIR = join('dist', 'webview');
@@ -34,8 +33,8 @@ const NONCE_BYTES = 16;
  * which renders sanitized markdown. A source expression next to
  * 'strict-dynamic' is ignored by the browser anyway.
  *
- * Only the chat panel passes remoteImageHosts; every other entry keeps img-src
- * to the extension's own resources and data URIs.
+ * img-src is the extension's own resources and data URIs: remote images reach
+ * the webview as data URIs fetched by the extension host.
  *
  * 'unsafe-inline' styles: the bundle injects its stylesheet at runtime. The
  * stylesheet link is emitted only when the file exists, so a partial build
@@ -45,7 +44,6 @@ export function webviewHtml(
   webview: vscode.Webview,
   context: vscode.ExtensionContext,
   entry: WebviewEntry,
-  remoteImageHosts: readonly string[] = [],
 ): string {
   const scriptUri = webview.asWebviewUri(
     vscode.Uri.file(context.asAbsolutePath(join(WEBVIEW_DIST_DIR, `${entry}.js`))),
@@ -54,7 +52,7 @@ export function webviewHtml(
   const styleLink = existsSync(cssPath)
     ? `<link rel="stylesheet" href="${webview.asWebviewUri(vscode.Uri.file(cssPath))}" />`
     : '';
-  const imgSrc = [webview.cspSource, 'data:', ...remoteImageCspSources(remoteImageHosts)].join(' ');
+  const imgSrc = `${webview.cspSource} data:`;
   const nonce = randomBytes(NONCE_BYTES).toString('hex');
   return `<!DOCTYPE html>
 <html lang="en">

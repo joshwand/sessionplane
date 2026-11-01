@@ -53,33 +53,25 @@ function setup(initialHosts: unknown) {
 const hostMessages = (posted: Posted[]): Posted[] => posted.filter((m) => m.type === 'remoteImageHosts');
 
 describe('chat panel remote image hosts', () => {
-  it('puts only the valid configured hosts in the panel CSP and logs the invalid ones', async () => {
+  it('keeps remote hosts out of the panel CSP and logs invalid entries when posting', async () => {
     const h = setup(['img.example.com', 'https://bad.example', '*.cdn.example.org']);
     await h.panels.open('a');
     const csp = /content="([^"]+)"/.exec(h.webview.html)?.[1] ?? '';
-    expect(/img-src ([^;]+)/.exec(csp)?.[1]).toBe('vscode-webview://host data: https://img.example.com https://*.cdn.example.org');
+    expect(/img-src ([^;]+)/.exec(csp)?.[1]).toBe('vscode-webview://host data:');
+    h.ready();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(h.lines.some((line) => line.includes('ignoring invalid vsagent.remoteImageHosts entry: "https://bad.example"'))).toBe(true);
     h.panels.disposeAll();
   });
 
-  it('sends the list on ready and re-sends it when the setting changes', async () => {
+  it('sends the list on ready and re-sends the full current list on every change', async () => {
     const h = setup(['img.example.com']);
     await h.panels.open('a');
     h.ready();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(hostMessages(h.posted)).toEqual([{ type: 'remoteImageHosts', hosts: ['img.example.com'] }]);
-    h.setHosts(['img.example.com', 'nope/x']);
-    expect(hostMessages(h.posted).at(-1)).toEqual({ type: 'remoteImageHosts', hosts: ['img.example.com'] });
-    h.panels.disposeAll();
-  });
-
-  it('posts only hosts the panel CSP already allows: added hosts wait for a reopen, removed hosts stop at once', async () => {
-    const h = setup(['a.example.com', 'b.example.com']);
-    await h.panels.open('a');
-    h.ready();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    h.setHosts(['a.example.com', 'c.example.com']);
-    expect(hostMessages(h.posted).at(-1)).toEqual({ type: 'remoteImageHosts', hosts: ['a.example.com'] });
+    h.setHosts(['img.example.com', 'nope/x', 'new.example.com']);
+    expect(hostMessages(h.posted).at(-1)).toEqual({ type: 'remoteImageHosts', hosts: ['img.example.com', 'new.example.com'] });
     h.setHosts([]);
     expect(hostMessages(h.posted).at(-1)).toEqual({ type: 'remoteImageHosts', hosts: [] });
     h.panels.disposeAll();

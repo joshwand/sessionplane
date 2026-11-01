@@ -945,11 +945,7 @@ describe('webviewHtml', () => {
     expect(csp).toContain('img-src vscode-resource://test');
   });
 
-  it('adds only the given https hosts to img-src, and nothing by default', () => {
-    const fake = fakeView();
-    const webview = fake.view.webview as unknown as import('vscode').Webview;
-    const withHosts = cspOf(webviewHtml(webview, context, 'main', ['img.example.com', '*.cdn.example.org']));
-    expect(/img-src ([^;]+)/.exec(withHosts)?.[1]).toBe('vscode-resource://test data: https://img.example.com https://*.cdn.example.org');
+  it('keeps img-src to the extension origin and data URIs for every entry', () => {
     expect(/img-src ([^;]+)/.exec(cspOf(html('main')))?.[1]).toBe('vscode-resource://test data:');
     expect(/img-src ([^;]+)/.exec(cspOf(html('sidebar')))?.[1]).toBe('vscode-resource://test data:');
   });
