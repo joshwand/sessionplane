@@ -1,9 +1,11 @@
 ---
 id: TASK-127.2
 title: Render mermaid diagrams in chat Markdown
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-11-01 16:49'
+updated_date: '2026-11-01 17:09'
 labels: []
 dependencies: []
 parent_task_id: TASK-127
@@ -32,3 +34,20 @@ Fenced mermaid blocks render as diagrams. Mermaid loads lazily as a separate chu
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[bd5796f9-1c95-48c6-97ee-d8e6882b4a66] Subagent commit 89b8779: markdown-mermaid.ts (lazy import('mermaid') chunk, securityLevel strict, theme from body class, SVG sanitized once and cached by theme plus source hash, closed-fence detection, per-key subscriptions). Mermaid 12.2.0; no eval/new Function in built output, CSP unchanged. Webview chunks: mermaid.core 655 kB, elk 1.48 MB, all lazy. Adversarial review found: post-sanitize string splice with forgeable placeholders (medium), SVG purifier lacking the image-source hook, no render timeout or per-message cap, LRU thrash of visible diagrams, themeCSS directives not locked, 4-space-indented closer misdetected. Fix agent running on the same branch.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-01 17:09
+---
+executor: claude
+session: bd5796f9-1c95-48c6-97ee-d8e6882b4a66
+starting: delegated implementation in worktree branch worktree-agent-a96c79b26ccd60d5d
+---
+<!-- COMMENTS:END -->
