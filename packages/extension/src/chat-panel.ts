@@ -18,6 +18,7 @@ import {
   type SelectionCapture,
 } from './editor-selection.js';
 import { openFileHistoryDiff } from './file-history-diff.js';
+import { isNetworkPath, readImageAsDataUri } from './image-reader.js';
 import { PermissionNotificationController } from './permission-notification.js';
 import { sendFailureMessage, stopTaskFailureMessage, subagentTranscriptFailureMessage } from './task-errors.js';
 import { formatLatencyTrace, LATENCY_TRACE_ENABLED } from './latency-trace.js';
@@ -97,6 +98,7 @@ type ViewMessage =
   | { type: 'queryFiles'; query: string }
   | { type: 'captureSelection' }
   | { type: 'openFile'; path: string; line?: number }
+  | { type: 'readImage'; requestId: string; path: string }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }
@@ -832,6 +834,9 @@ export class ChatPanels {
           else void vscode.window.showWarningMessage('The session directory is not available yet. Retry after the conversation loads.');
         }
         break;
+      case 'readImage':
+        await this.readImage(sessionId, panel, message.requestId, message.path);
+        break;
       case 'openDiff':
         await this.openDiff(sessionId, message.path, message.timestamp);
         break;
@@ -1167,6 +1172,17 @@ export class ChatPanels {
       this.log(`task transcript route failed for ${sessionId}/${ref.taskKey}: ${String(error)}`);
       if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'error', message: `Could not open task transcript: ${errorMessage(error)}` });
     }
+  }
+
+  /** Resolves a Markdown image path like openFile does and answers with a data: URI or a reason. */
+  private async readImage(sessionId: string, panel: vscode.WebviewPanel, requestId: string, path: string): Promise<void> {
+    const root = this.sessionRoots.get(sessionId);
+    let result: Awaited<ReturnType<typeof readImageAsDataUri>>;
+    if (isNetworkPath(path)) result = { ok: false, reason: 'network paths are not loaded' };
+    else if (isAbsolute(path)) result = await readImageAsDataUri(path);
+    else if (root === undefined) result = { ok: false, reason: 'the session directory is not available yet' };
+    else result = await readImageAsDataUri(resolve(root, path));
+    if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'imageResult', requestId, ...result });
   }
 
   /** Output is scoped and generation-fenced; it deliberately never calls jobs.ackOutput. */
