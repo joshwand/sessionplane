@@ -408,6 +408,21 @@ Decided:
    (6.6), or an idle timeout passes with no turn, task, or subscriber. Resume
    starts it again.
 
+   Implementation status (TASK-9.9): the daemon applies this rule to its current
+   unsupervised runners. `IdleRelease` (`daemon/src/idle-release.ts`) arms a timer when
+   `DaemonServer.isIdleReleasable` holds: runner status idle (the Claude getter reports
+   running while background tasks run), no active turn, no pending permission, no
+   profile switch or staged interrupt-and-send, and no connection subscribed to the
+   session. Status, permission, subscribe/unsubscribe, socket close and switch-guard
+   events re-evaluate it, and expiry re-checks before acting. Release stops the runner
+   through `stopAndForgetRunner` (shared with worktree removal), so the session reads as
+   done and not attached. The next send fails NotAttached and the extension resumes
+   and retries with the session's stored profile. The grace period is
+   `DEFAULT_IDLE_RELEASE_GRACE_MS` (30 minutes), overridden by
+   `VSAGENT_IDLE_RELEASE_GRACE_MS`; 0 disables. A Codex runner's idle status does not
+   account for child threads, so a Codex session with running children can be
+   released. TASK-9.5 carries the rule to supervised runners (detach instead of stop).
+
    Runtime host core as built (TASK-9.4):
    - Startup: the runtime host listens before spawning its child. A failed start kills the child and releases the lock. Timer settings above 2^31-1 ms, negative or non-finite are rejected before the lock is taken.
    - Access: a pid lock refuses a second runtime host in the same directory. The directory is 0700 and the socket and files are 0600. The socket path is limited to 103 bytes.
