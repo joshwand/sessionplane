@@ -3,7 +3,7 @@
 
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 import type { SessionDiffStat } from '@vsagent/protocol';
 
@@ -41,6 +41,13 @@ interface DirScan {
 interface MetaScan {
   meta: SessionMeta | undefined;
   observed: boolean;
+}
+
+/** A transcript's scan result, valid while the file's size and mtime still match. */
+interface CachedMetaScan {
+  sizeBytes: number;
+  mtimeMs: number;
+  meta: SessionMeta;
 }
 
 /**
@@ -296,6 +303,12 @@ interface TitleParts {
 export class ClaudeStore {
   readonly claudeDir: string;
   readonly claudeStateFile: string;
+  /**
+   * Successful transcript scans by path. An entry is reused only while the
+   * file's stat size and mtimeMs are unchanged, so an unchanged transcript
+   * costs one stat per scan. Failed reads are never stored.
+   */
+  private readonly metaCache = new Map<string, CachedMetaScan>();
 
   constructor(options: StoreOptions = {}) {
     this.claudeDir = options.claudeDir ?? join(homedir(), '.claude');
@@ -357,6 +370,14 @@ export class ClaudeStore {
       fileStat = await stat(transcriptPath);
     } catch (error) {
       return { meta: undefined, observed: provesAbsent(error) };
+    }
+    const cached = this.metaCache.get(transcriptPath);
+    if (
+      cached !== undefined &&
+      cached.sizeBytes === fileStat.size &&
+      cached.mtimeMs === fileStat.mtimeMs
+    ) {
+      return { meta: { ...cached.meta }, observed: true };
     }
     const sessionId = basename(transcriptPath, '.jsonl');
 
@@ -464,7 +485,12 @@ export class ClaudeStore {
       meta.diffStat = { added: addedLines, removed: removedLines, files: editedFiles.size };
     }
     if (lastToolUse !== undefined) meta.lastToolUse = lastToolUse;
-    return { meta, observed: true };
+    this.metaCache.set(transcriptPath, {
+      sizeBytes: fileStat.size,
+      mtimeMs: fileStat.mtimeMs,
+      meta,
+    });
+    return { meta: { ...meta }, observed: true };
   }
 
   private absorbMeta(
@@ -537,17 +563,43 @@ export class ClaudeStore {
     const projects = await this.scanProjectDirs();
     let complete = projects.observed;
     const metas: SessionMeta[] = [];
+    const listedPaths = new Set<string>();
+    const listedDirs = new Set<string>();
     for (const dir of projects.names) {
       const transcripts = await this.scanTranscripts(dir);
       if (!transcripts.observed) complete = false;
+      else listedDirs.add(join(this.projectsDir, dir));
+      for (const name of transcripts.names) listedPaths.add(name);
       const results = await Promise.all(transcripts.names.map((t) => this.scanSessionMeta(t)));
       for (const result of results) {
         if (!result.observed) complete = false;
         if (result.meta !== undefined) metas.push(result.meta);
       }
     }
+    this.evictUnlisted(projects, listedDirs, listedPaths);
     metas.sort((a, b) => b.mtimeMs - a.mtimeMs);
     return { sessions: metas, complete };
+  }
+
+  /**
+   * Drop cached scans for transcripts a successful listing did not show: those
+   * in a successfully listed project dir that no longer holds them, and those
+   * under a project dir that the successfully listed projects dir no longer has.
+   * Paths in a dir whose listing failed are kept, since the failure proves
+   * nothing about them.
+   */
+  private evictUnlisted(
+    projects: DirScan,
+    listedDirs: Set<string>,
+    listedPaths: Set<string>,
+  ): void {
+    const projectDirPaths = new Set(projects.names.map((name) => join(this.projectsDir, name)));
+    for (const path of this.metaCache.keys()) {
+      if (listedPaths.has(path)) continue;
+      const dir = dirname(path);
+      const dirGone = projects.observed && !projectDirPaths.has(dir);
+      if (dirGone || listedDirs.has(dir)) this.metaCache.delete(path);
+    }
   }
 
   /** Group sessions into projects by real cwd. */

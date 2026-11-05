@@ -3,9 +3,11 @@ id: TASK-134
 title: >-
   Cache per-transcript session metadata so session listing stops rescanning
   every transcript
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-11-05 19:52'
+updated_date: '2026-11-05 20:00'
 labels:
   - daemon
   - performance
@@ -37,3 +39,18 @@ Outcome: a scan re-reads only transcripts whose size or mtime changed; unchanged
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented ClaudeStore.metaCache in packages/transcript/src/store.ts: per-path cache of successful scanSessionMeta results keyed by stat size and mtimeMs; a hit costs one stat and no open. Failed reads are never cached. Cached meta is returned as a shallow copy. scanAllSessions evicts entries missing from a successfully listed project dir, or under a project dir missing from a successful projects listing; failed listings keep entries. Tests: packages/transcript/test/store-meta-cache.test.ts, 6 tests (hit proven by swapping same-length content with restored mtime, size change, mtime change, deleted file, removed project dir, copy isolation). Transcript package 219 tests pass. pnpm -r: protocol 66, session-view 75, transcript 219, webview 1022 pass. Daemon (27) and extension (6) failures on first run were unbuilt artifacts; after building daemon the 5 failing daemon files pass 42/42; extension packaging and sidebar-view tests need an extension build and were not rerun. Bench on real ~/.claude/projects (1136 sessions): cold 1516ms, warm 91ms and 90ms. Docs reviewed: no statement is wrong; optional additions listed in the final report.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-05 19:54
+---
+executor: claude (subagent). parent session: 9ddac880-2594-4139-8033-db8f313c01b4. starting: per-file metadata cache in ClaudeStore
+---
+<!-- COMMENTS:END -->
