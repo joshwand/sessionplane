@@ -96,6 +96,7 @@ import { loadCodexPage } from './codex-history.js';
 import { searchCodex, searchCodexSession, mergeProviderSearch } from './codex-search.js';
 import { CodexFeed } from './codex-feed.js';
 import { CodexCatalog } from './codex-catalog.js';
+import { IdleRelease, resolveIdleReleaseGraceMs } from './idle-release.js';
 import { listCommands } from './commands.js';
 import { listFileHistoryVersions, readFileHistoryVersion } from './file-history.js';
 import { FILE_SEARCH_LIMIT, FileIndex } from './file-search.js';
@@ -222,6 +223,8 @@ export interface DaemonServerOptions {
   scheduleTeardown?: (fn: () => void) => void;
   /** Overrides WAITING_REFRESH_MS; tests use a short interval. */
   waitingRefreshMs?: number;
+  /** Overrides the idle-release grace period (env VSAGENT_IDLE_RELEASE_GRACE_MS); 0 disables release. */
+  idleReleaseGraceMs?: number;
   /** Override/disable Codex discovery; primarily an integration-test seam. */
   codexCatalog?: CodexCatalog | null;
   /**
@@ -477,6 +480,8 @@ export class DaemonServer {
   /** A replacement turn staged behind an interrupt; see PendingInterruptSend. */
   private readonly interruptSends = new Map<string, PendingInterruptSend>();
   private readonly interruptSendTimeoutMs: number;
+  /** Stops attached runners that stay idle and unreferenced past the grace period. */
+  private readonly idleRelease: IdleRelease;
   /** Runner-reported model/mode/context per attached session; cleared on runner exit. */
   private readonly runnerState = new Map<string, RunnerState>();
   /**
@@ -848,6 +853,11 @@ export class DaemonServer {
     this.detachedJobsEnabled = options.detachedJobsEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
     this.scheduleJobEventFlush = options.scheduleJobEventFlush ?? ((fn) => setTimeout(fn, 100));
     this.interruptSendTimeoutMs = options.interruptSendTimeoutMs ?? INTERRUPT_SEND_TIMEOUT_MS;
+    this.idleRelease = new IdleRelease({
+      graceMs: options.idleReleaseGraceMs ?? resolveIdleReleaseGraceMs(),
+      isReleasable: (sessionId) => this.isIdleReleasable(sessionId),
+      release: (sessionId, idleMs) => void this.releaseIdleRunner(sessionId, idleMs),
+    });
     this.supervisorScript = options.supervisorScript ?? defaultSupervisorScript();
     this.adoptedJobLogRoots = options.adoptedJobLogRoots ?? [];
     this.adoptedJobIdentity = options.adoptedJobIdentity;
@@ -2136,6 +2146,7 @@ export class DaemonServer {
     this.connections.add(connection);
     socket.on('message', (data) => void this.onMessage(connection, data));
     socket.on('close', () => {
+      const unsubscribedSessions = [...connection.subscriptions.keys()];
       for (const unsubscribe of connection.subscriptions.values()) unsubscribe();
       connection.subscriptions.clear();
       // Nobody is left to receive the answer; stop scanning for it.
@@ -2143,6 +2154,7 @@ export class DaemonServer {
       connection.search = undefined;
       connection.taskRoots.clear();
       this.connections.delete(connection);
+      for (const sessionId of unsubscribedSessions) this.idleRelease.evaluate(sessionId);
       this.reapFeeds();
     });
   }
@@ -2458,6 +2470,7 @@ export class DaemonServer {
         connection.subscriptions.get(p.sessionId)?.();
         connection.subscriptions.delete(p.sessionId);
         this.reapFeeds();
+        this.idleRelease.evaluate(p.sessionId);
         return { ok: true };
       }
       case 'sessions.resume': {
@@ -3032,6 +3045,7 @@ export class DaemonServer {
         this.notify(connection, 'chat.replace', { sessionId, item, cursor: String(Date.now()) }),
     });
     connection.subscriptions.set(sessionId, unsubscribe);
+    this.idleRelease.cancel(sessionId);
 
     // Approval requests outlive their windows. Replay the current pending set
     // on every subscription, including reopening a panel on the same socket.
@@ -4397,18 +4411,50 @@ export class DaemonServer {
       if (session === undefined) continue;
       const cwd = resolve(session.project.rootPath);
       if (cwd !== target && !cwd.startsWith(target + sep)) continue;
-      await runner.stop().catch(() => undefined);
-      // stop() normally emits 'exited', which already detaches the runner;
-      // delete defensively for runners that exit without the event. The
-      // overlay goes with the runner: facts like the task list describe a live
-      // runner, and one left behind here would keep being broadcast.
-      this.runners.delete(sessionId);
-      this.runnerContext.delete(sessionId);
-      this.runnerState.delete(sessionId);
-      this.runnerStatusSince.delete(sessionId);
-      this.dropPendingPermissions(sessionId);
-      this.clearFallbackChainState(sessionId);
+      await this.stopAndForgetRunner(sessionId, runner);
     }
+  }
+
+  /**
+   * Stops a runner and clears everything the daemon holds about it.
+   * stop() normally emits 'exited', which already detaches the runner; the
+   * deletes are defensive for runners that exit without the event. The
+   * overlay goes with the runner: facts like the task list describe a live
+   * runner, and one left behind here would keep being broadcast.
+   */
+  private async stopAndForgetRunner(sessionId: string, runner: Runner): Promise<void> {
+    await runner.stop().catch(() => undefined);
+    this.runners.delete(sessionId);
+    this.runnerContext.delete(sessionId);
+    this.runnerState.delete(sessionId);
+    this.runnerStatusSince.delete(sessionId);
+    this.dropPendingPermissions(sessionId);
+    this.clearFallbackChainState(sessionId);
+  }
+
+  /**
+   * True when the session has an attached runner that is idle (no turn, no
+   * running background task) and nothing else holds it: no pending
+   * permission, no profile switch or interrupt-and-send in flight, and no
+   * subscribed client.
+   */
+  private isIdleReleasable(sessionId: string): boolean {
+    const runner = this.runners.get(sessionId);
+    if (runner === undefined || runner.status !== 'idle' || runner.turnActive === true) return false;
+    if ((this.pendingPermissions.get(sessionId)?.size ?? 0) > 0) return false;
+    if (this.quotaFailureInFlight.has(sessionId) || this.interruptSends.has(sessionId)) return false;
+    for (const connection of this.connections) {
+      if (connection.subscriptions.has(sessionId)) return false;
+    }
+    return true;
+  }
+
+  /** Stops an idle, unreferenced runner; the session stays on disk and resumes on demand. */
+  private async releaseIdleRunner(sessionId: string, idleMs: number): Promise<void> {
+    const runner = this.runners.get(sessionId);
+    if (runner === undefined) return;
+    log('info', `idle release: stopping runner for session ${sessionId} after ${Math.round(idleMs / 1000)}s idle`);
+    await this.stopAndForgetRunner(sessionId, runner);
   }
 
   /** The store knows sessions with transcripts; `created` covers new ones before their first send. */
@@ -4597,6 +4643,7 @@ export class DaemonServer {
           // client reopening the session re-supplies the chain.
           if (status === 'exited') this.clearFallbackChainState(activeSessionId);
         }
+        this.idleRelease.evaluate(activeSessionId);
         void this.broadcastSessionStatus(activeSessionId, mapRunnerStatus(status));
         if (status === 'error' && !detach) this.jobCompletionDelivery?.request();
         if (status === 'idle') {
@@ -4658,6 +4705,7 @@ export class DaemonServer {
           this.pendingPermissions.set(activeSessionId, pending);
         }
         pending.set(request.requestId, enriched);
+        this.idleRelease.evaluate(activeSessionId);
         for (const connection of this.connections) {
           this.notify(connection, 'permission.request', {
             request: enriched,
@@ -4673,6 +4721,7 @@ export class DaemonServer {
         if (pending === undefined || !pending.has(requestId)) return;
         pending.delete(requestId);
         if (pending.size === 0) this.pendingPermissions.delete(activeSessionId);
+        this.idleRelease.evaluate(activeSessionId);
         for (const connection of this.connections) {
           this.notify(connection, 'permission.resolved', { sessionId: activeSessionId, requestId });
         }
@@ -5024,7 +5073,10 @@ export class DaemonServer {
       });
       return this.finishProfileSwitch(sessionId, result);
     } catch (error) {
-      if (guardOwnedHere) this.quotaFailureInFlight.delete(sessionId);
+      if (guardOwnedHere) {
+        this.quotaFailureInFlight.delete(sessionId);
+        this.idleRelease.evaluate(sessionId);
+      }
       throw error;
     }
   }
@@ -5296,6 +5348,7 @@ export class DaemonServer {
   /** Clears the in-flight claim for `sessionId` and wakes anything waiting on it. */
   private releaseSwitchGuard(sessionId: string): void {
     this.quotaFailureInFlight.delete(sessionId);
+    this.idleRelease.evaluate(sessionId);
     this.jobCompletionDelivery?.request();
     const waiters = this.quotaSwitchWaiters.get(sessionId);
     if (waiters !== undefined) {
@@ -5553,6 +5606,7 @@ export class DaemonServer {
     this.jobRetirement = undefined;
     this.jobResources = undefined;
     await resources?.dispose();
+    this.idleRelease.dispose();
     if (this.deltaFlushTimer !== undefined) clearTimeout(this.deltaFlushTimer);
     if (this.jobUpdateFlushTimer !== undefined) clearTimeout(this.jobUpdateFlushTimer);
     this.jobUpdateFlushTimer = undefined;
