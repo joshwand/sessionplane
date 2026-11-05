@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-24 00:27'
-updated_date: '2026-11-05 23:44'
+updated_date: '2026-11-05 23:48'
 labels:
   - lifecycle
   - daemon
@@ -41,6 +41,12 @@ agent-lifecycle.md section 6.9 decision 4 already sets the policy: a runner proc
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[9ddac880-2594-4139-8033-db8f313c01b4 / subagent] Added packages/daemon/src/idle-release.ts (IdleRelease timer module, env VSAGENT_IDLE_RELEASE_GRACE_MS, default 30min, 0 disables) wired in server.ts (isIdleReleasable, releaseIdleRunner, stopAndForgetRunner shared with stopRunnersUnder). Unit tests pass (test/idle-release.test.ts). Left: server-level release+resume test, detached delivery check, full suite.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
