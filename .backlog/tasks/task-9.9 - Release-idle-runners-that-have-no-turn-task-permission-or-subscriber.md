@@ -1,9 +1,11 @@
 ---
 id: TASK-9.9
 title: 'Release idle runners that have no turn, task, permission or subscriber'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-10-24 00:27'
+updated_date: '2026-11-05 23:44'
 labels:
   - lifecycle
   - daemon
@@ -39,3 +41,14 @@ agent-lifecycle.md section 6.9 decision 4 already sets the policy: a runner proc
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-05 23:44
+---
+executor: claude
+session: 9ddac880-2594-4139-8033-db8f313c01b4
+starting: delegating idle-runner release (30 min default grace) to a Sonnet worktree agent
+---
+<!-- COMMENTS:END -->
