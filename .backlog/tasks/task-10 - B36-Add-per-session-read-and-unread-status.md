@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-24 06:04'
-updated_date: '2026-11-11 18:16'
+updated_date: '2026-11-11 18:54'
 labels:
   - later
   - sessions
@@ -38,6 +38,12 @@ Design: _memory/knowledgeBase/designs/session-read-state.md
 3. webview/session-view: unread dot + title weight, row menu actions, mark-all-read in overflow and project group, unread count in project rollup
 4. Integrate, run full suite, reconcile architecture and design docs
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[f825ba50-e6f0-4ec0-bb39-4f8388f04c89 / agent-aafef9e5591c9a29c] Increment 1 (protocol + daemon) on branch worktree-agent-aafef9e5591c9a29c: 0110d2d adds Session.unread, sessions.markRead, daemon read-state store (read-state.json), unread stamped in decorate(), prune on full sessions.list. c22f247 + 46457e4: pruning skips providers whose listing failed, via SessionService.listSessionsWithCompleteness returning {sessions, incompleteProviders} per call (records carry provider). Orchestrator verification: full daemon suite at 46457e4 fails 3 waiting-clock tests deterministically (regression, being fixed); not merged yet.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
