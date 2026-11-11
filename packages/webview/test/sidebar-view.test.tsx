@@ -2686,3 +2686,89 @@ describe('Sidebar nested task rows', () => {
     expect(row('a').querySelector('.sidebar-status-word')?.textContent).toBe('idle · no tasks');
   });
 });
+
+describe('Sidebar read state', () => {
+  const readControl = (el: HTMLElement): HTMLButtonElement | null =>
+    el.querySelector<HTMLButtonElement>('.sidebar-read-toggle');
+
+  it('draws the dot only on a row whose unread is true', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [session('u', { unread: true }), session('r', { unread: false }), session('n')],
+    });
+    expect(row('u').querySelector('.sidebar-unread-dot')?.getAttribute('aria-label')).toBe('Unread');
+    expect(row('u').classList.contains('is-unread')).toBe(true);
+    expect(row('r').querySelector('.sidebar-unread-dot')).toBeNull();
+    expect(row('n').querySelector('.sidebar-unread-dot')).toBeNull();
+  });
+
+  it('offers Mark read on an unread row and Mark unread on a read one, none without state', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [session('u', { unread: true }), session('r', { unread: false }), session('n')],
+    });
+    expect(readControl(row('u'))?.getAttribute('aria-label')).toBe('Mark read');
+    expect(readControl(row('r'))?.getAttribute('aria-label')).toBe('Mark unread');
+    expect(readControl(row('n'))).toBeNull();
+    posted.length = 0;
+    fireEvent.click(readControl(row('u')) as HTMLButtonElement);
+    fireEvent.click(readControl(row('r')) as HTMLButtonElement);
+    expect(posted).toEqual([
+      { type: 'setRead', sessionIds: ['u'], read: true },
+      { type: 'setRead', sessionIds: ['r'], read: false },
+    ]);
+  });
+
+  it('shows an unread count on the project header and marks that group read', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', { unread: true }),
+        session('b', { unread: true }),
+        session('c', { unread: false }),
+        session('z', { unread: true, project: { rootPath: '/repos/beta', name: 'beta' } }),
+      ],
+    });
+    const alpha = groupRow('alpha');
+    expect(alpha.querySelector('.sidebar-unread-count')?.textContent).toBe('2');
+    posted.length = 0;
+    fireEvent.click(alpha.querySelector('.sidebar-mark-group-read') as HTMLButtonElement);
+    expect(posted).toEqual([{ type: 'setRead', sessionIds: ['a', 'b'], read: true }]);
+  });
+
+  it('marks every unread session in the listing read from the toolbar, and hides it when none are', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('a', { unread: true }),
+        session('z', { unread: true, project: { rootPath: '/repos/beta', name: 'beta' } }),
+        session('c', { unread: false }),
+      ],
+    });
+    posted.length = 0;
+    const toolbarButton = document.querySelector('.sidebar-mark-all-read') as HTMLButtonElement;
+    expect(toolbarButton.getAttribute('aria-label')).toBe('Mark all read');
+    fireEvent.click(toolbarButton);
+    expect(posted).toHaveLength(1);
+    const message = posted[0] as Extract<SidebarViewMessage, { type: 'setRead' }>;
+    expect(message.read).toBe(true);
+    expect([...message.sessionIds].sort()).toEqual(['a', 'z']);
+
+    push({ type: 'sessions', sessions: [session('a', { unread: false }), session('n')] });
+    expect(document.querySelector('.sidebar-mark-all-read')).toBeNull();
+    expect(document.querySelector('.sidebar-unread-count')).toBeNull();
+  });
+
+  it('archive and pin do not send setRead', () => {
+    render(<Sidebar />);
+    push({ type: 'sessions', sessions: [session('a', { unread: true })] });
+    posted.length = 0;
+    fireEvent.click(row('a').querySelector('.sidebar-archive') as HTMLButtonElement);
+    fireEvent.click(row('a').querySelector('.sidebar-pin') as HTMLButtonElement);
+    expect(posted.map((m) => m.type)).toEqual(['setArchived', 'setPinned']);
+  });
+});

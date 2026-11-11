@@ -321,6 +321,12 @@ export interface SidebarSessionRow {
    * way `pinned` is, for the native context menu's when-clause.
    */
   archived: boolean;
+  /**
+   * The daemon's read state for the session: true when it has output the user
+   * has not seen. Undefined when the daemon predates read state, in which case
+   * the row draws no unread chrome and offers no read actions.
+   */
+  unread: boolean | undefined;
   /** True when the session has delegated work the twisty stands for. */
   hasChildren: boolean;
   /** True when that work is on screen: the task rows follow this row. */
@@ -465,12 +471,16 @@ const ERROR_DETAIL_PREFIX = 'error: ';
  * with nothing on screen behind it, and a reader arriving at the row still
  * hears the title, the state and the time first.
  */
+/** What a reader hears for the unread dot, and the dot's tooltip. */
+export const UNREAD_LABEL = 'Unread';
+
 export function sessionRowAccessibleName(row: Omit<SidebarSessionRow, 'accessibleName' | 'tooltip'>): string {
   const branch = row.branch === undefined ? undefined : `${BRANCH_NAME_PREFIX}${row.branch}`;
   const detail =
     row.statusDetail === undefined ? undefined : `${ERROR_DETAIL_PREFIX}${row.statusDetail}`;
   const parts = [
     row.title,
+    row.unread === true ? UNREAD_LABEL : undefined,
     row.statusWord,
     row.time,
     branch,
@@ -843,6 +853,28 @@ export function taskRowTooltip(row: Omit<SidebarTaskRow, 'accessibleName' | 'too
 }
 
 /** A group row: project header, standalone group, or hidden-project footer. */
+/**
+ * The ids of the sessions the daemon reports as unread. A session whose
+ * `unread` is absent (an older daemon) is not counted as unread.
+ */
+export function unreadSessionIds(
+  sessions: readonly { sessionId: string; unread?: boolean }[],
+): string[] {
+  return sessions.filter((s) => s.unread === true).map((s) => s.sessionId);
+}
+
+/**
+ * The ids a "Mark all read" over the given rows sends: every session row in the
+ * listing that is unread, each once.
+ */
+export function unreadRowSessionIds(rows: readonly SidebarRow[]): string[] {
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (row.kind === 'session' && row.unread === true) ids.add(row.sessionId);
+  }
+  return [...ids];
+}
+
 export interface SidebarGroupRow {
   kind: 'group';
   id: string;
@@ -879,6 +911,13 @@ export interface SidebarGroupRow {
    * holding back rather than ones actually on screen under it.
    */
   sessionIds: readonly string[];
+  /**
+   * The unread sessions among the ones listed under this group: the header's
+   * unread rollup count and the ids its Mark all read sends. Archived sessions
+   * are filed under the Archived bucket rather than their project, so they
+   * never appear here. Empty on every group without sessions of its own.
+   */
+  unreadSessionIds: readonly string[];
   /**
    * The project group row this one nests under. Set only on a time subgroup —
    * every other group row (a project header, Pinned, Auto-archived, or an
@@ -1825,11 +1864,12 @@ export function sidebarRows(
   const rows: SidebarRow[] = [];
 
   const pushGroup = (
-    group: Omit<SidebarGroupRow, 'kind' | 'collapsed'>,
+    group: Omit<SidebarGroupRow, 'kind' | 'collapsed' | 'unreadSessionIds'> &
+      Partial<Pick<SidebarGroupRow, 'unreadSessionIds'>>,
     timeBucket?: TimeBucketId,
   ): boolean => {
     const collapsed = group.collapsible && isGroupCollapsed(group.id, expansion, timeBucket);
-    rows.push({ kind: 'group', collapsed, ...group });
+    rows.push({ kind: 'group', collapsed, unreadSessionIds: [], ...group });
     return !collapsed;
   };
 
@@ -1902,6 +1942,7 @@ export function sidebarRows(
         // "archived" here, since it already folds the auto-archive heuristic
         // together with the manual override.
         archived: groupId === ARCHIVED_GROUP_ROW_ID,
+        unread: session.unread,
         hasChildren: hasTaskRows(session),
         expanded,
         isWorktree: isWorktreeSession(session),
@@ -2013,6 +2054,7 @@ export function sidebarRows(
           collapsible: true,
           projectPath: node.project.rootPath,
           sessionIds: node.sessions.map((s) => s.sessionId),
+          unreadSessionIds: unreadSessionIds(node.sessions),
         });
         if (open) {
           // Time subgroups are an All-scope affordance: under Active, Today

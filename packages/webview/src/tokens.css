@@ -337,6 +337,13 @@
   --va-pin-hover-bg: var(--va-pill-bg); /* mock #2a2a2a */
   --va-activity-icon-size: 10px; /* mock 10px, the width the pencil sat in */
   --va-pin-glyph-size: 11px;
+
+  /* Unread: a dot beside the title and a heavier title weight, in the link
+     colour so it is distinct from every status colour and stays visible in
+     high-contrast themes. */
+  --va-unread-dot: var(--vscode-textLink-foreground);
+  --va-unread-dot-size: 7px;
+  --va-font-row-title-weight-unread: 600;
   --va-pin-target-size: 16px;
 
   /* Archive toggle on a session row, and the bulk archive control on a
