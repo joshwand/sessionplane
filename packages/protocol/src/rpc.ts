@@ -56,6 +56,15 @@ export interface RpcRequestMap {
   'projects.list': { params: Record<string, never>; result: ProjectRef[] };
   'sessions.list': { params: { projectPath?: string }; result: Session[] };
   /**
+   * Mark sessions read (the watermark moves to now) or unread (kept unread
+   * until the next read). Republishes session.updated for each session whose
+   * read state changed.
+   */
+  'sessions.markRead': {
+    params: { sessionIds: string[]; read: boolean };
+    result: { ok: true };
+  };
+  /**
    * Subscribe to a session's chat stream. Returns a snapshot of the most recent
    * items plus a cursor; subsequent changes arrive as chat.* notifications.
    * `earlier` is present when the snapshot was a tail window of a large

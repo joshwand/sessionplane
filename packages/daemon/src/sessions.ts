@@ -5,7 +5,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
-import type { ProjectRef, Session, SessionStatus } from '@vsagent/protocol';
+import type { AgentProvider, ProjectRef, Session, SessionStatus } from '@vsagent/protocol';
 import { ClaudeStore, type LastToolUse, type SessionMeta } from '@vsagent/transcript';
 
 import type { DaemonEnv } from './env.js';
@@ -260,7 +260,7 @@ export class SessionService {
         lastActivityMs: project.lastActivityMs,
       }]),
     );
-    for (const session of await this.listCodexSessions()) {
+    for (const session of (await this.listCodexSessions()).sessions) {
       const activity = Date.parse(session.lastActivityAt);
       const previous = projects.get(session.project.rootPath);
       if (previous === undefined || activity > previous.lastActivityMs) {
@@ -272,14 +272,25 @@ export class SessionService {
       .map((p) => ({ rootPath: p.rootPath, name: p.name }));
   }
 
-  async listSessions(projectPath?: string): Promise<Session[]> {
+  /**
+   * List sessions. `reportIncomplete`, when given, is called with the providers
+   * that could not be enumerated by this very call: an absent session from an
+   * incomplete provider proves nothing about whether it still exists, so
+   * callers that act on absence (pruning) must consult it. Reporting per call
+   * keeps concurrent listings from seeing each other's outcome.
+   */
+  async listSessions(
+    projectPath?: string,
+    reportIncomplete?: (providers: ReadonlySet<AgentProvider>) => void,
+  ): Promise<Session[]> {
     const sessions = await this.allSessions();
     const filtered =
       projectPath === undefined ? sessions : sessions.filter((s) => s.cwd === projectPath);
-    return [
-      ...filtered.map((meta) => this.toSession(meta)),
-      ...(await this.listCodexSessions(projectPath)),
-    ].sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
+    const codex = await this.listCodexSessions(projectPath);
+    reportIncomplete?.(new Set<AgentProvider>(codex.complete ? [] : ['codex']));
+    return [...filtered.map((meta) => this.toSession(meta)), ...codex.sessions].sort((x, y) =>
+      y.lastActivityAt.localeCompare(x.lastActivityAt),
+    );
   }
 
   async findSession(sessionId: string): Promise<Session | undefined> {
@@ -304,16 +315,19 @@ export class SessionService {
     return this.codexCatalog.createSession(options);
   }
 
-  private async listCodexSessions(projectPath?: string): Promise<Session[]> {
-    if (this.codexCatalog === undefined) return [];
+  /** `complete` is false when Codex is not configured or its catalog failed. */
+  private async listCodexSessions(
+    projectPath?: string,
+  ): Promise<{ sessions: Session[]; complete: boolean }> {
+    if (this.codexCatalog === undefined) return { sessions: [], complete: false };
     try {
-      return await this.codexCatalog.listSessions(projectPath);
+      return { sessions: await this.codexCatalog.listSessions(projectPath), complete: true };
     } catch (error) {
       // Claude remains usable when Codex is not installed or not signed in.
       if (process.env['VSAGENT_DEBUG_RUNNER'] === '1') {
         console.error(`[codex-catalog] ${String(error)}`);
       }
-      return [];
+      return { sessions: [], complete: false };
     }
   }
 
