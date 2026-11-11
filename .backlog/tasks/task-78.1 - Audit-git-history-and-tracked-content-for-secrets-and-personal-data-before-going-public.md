@@ -3,10 +3,11 @@ id: TASK-78.1
 title: >-
   Audit git history and tracked content for secrets and personal data before
   going public
-status: To Do
+status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11 18:20'
+updated_date: '2026-11-11 20:52'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -33,3 +34,11 @@ The repo is going public with full history kept. Before visibility changes, ever
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[6e78991e-8150-4a9b-bd30-6be16b7fc01a] Audit by delegated agent, branch worktree-agent-a58c4884cc9763b88 commit 178022e (not merged). gitleaks with default rules and --redact over all refs (1240 commits scanned): 0 findings. A manual sweep found private content in the transcript fixtures (real sessions from two private projects: personal email, a third party's name and email, calendar data, a cloud account ID, home paths). The branch sanitizes the fixtures, 9 test/spike files and two comments. Orchestrator verified the branch on 2026-11-11: build ok, pnpm -r test all green (protocol 66, session-view 75, transcript 213, webview 1022, daemon 1260 + 5 skipped, extension 502). Blocking merge: the new sanitize-identity.mjs hard-codes the private identifiers it removes, so merging it would publish them; the rules must move to an untracked local file and the branch must be squashed so the identifiers never reach main. Still open in the current tree: home paths in 13 .backlog task files, and a private project name in _memory/knowledgeBase/reference/Agent Hub.dc.html (the agent missed this one). History-only exposure: the fixture commits before the scrub, older test/spike/_memory/.backlog home paths, and the private project name in .backlog history. Rewrite or accept is a user decision. All commits carry the owner's author email.
+
+[6e78991e-8150-4a9b-bd30-6be16b7fc01a] User decision: rewrite history (tracked as a separate subtask) and keep the author email. Remaining here: move sanitizer rules out of the tracked script into an untracked rules file, then merge.
+<!-- SECTION:NOTES:END -->

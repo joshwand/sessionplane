@@ -1,0 +1,36 @@
+---
+id: TASK-78.6
+title: Rewrite git history to remove private identifiers and remap commit references
+status: To Do
+assignee:
+  - '@claude'
+created_date: '2026-11-11 20:52'
+labels: []
+dependencies:
+  - TASK-78.1
+parent_task_id: TASK-78
+ordinal: 258152
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Old commits contain real private sessions in transcript fixtures plus home paths and a private project name in tests, spikes, _memory and .backlog. The user chose to rewrite this repository (not a fresh repo) and keep the author email. Every commit ID after the first rewritten blob changes, so commit references in .backlog, _memory and docs must be remapped to the new IDs, and the old-to-new map kept for lookup.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 No blob or commit message reachable from any ref matches any rule in the private identity rules file
+- [ ] #2 gitleaks over all refs reports no real findings and the scanned commit count matches git rev-list --all
+- [ ] #3 The tip tree of main differs from the pre-rewrite tip only by the intended replacements
+- [ ] #4 Build and the full test suite pass on the rewritten main
+- [ ] #5 Commit IDs referenced in .backlog, _memory and docs resolve to the rewritten commits; unresolved or ambiguous references are listed
+- [ ] #6 The full old-to-new commit map is preserved where the user chose
+- [ ] #7 origin, tags, GitHub Releases, the main checkout and any kept branches/worktrees point at rewritten history, and old objects cannot be reached from the public repository
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+<!-- DOD:END -->
