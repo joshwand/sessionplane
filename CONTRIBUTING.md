@@ -74,9 +74,9 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which repeats typec
 
 | Package | Role |
 | --- | --- |
-| `packages/protocol` | Shared message and type definitions |
-| `packages/transcript` | Transcript parsing |
-| `packages/session-view` | Session view model shared by the extension and webview |
+| `packages/protocol` | Shared contracts: domain types, RPC methods, events, provider catalogs |
+| `packages/transcript` | Read-only reader and reducer for Claude Code transcripts under `~/.claude` |
+| `packages/session-view` | Session grouping and presentation helpers shared by extension and webview |
 | `packages/daemon` | Local daemon that hosts Claude and Codex sessions |
 | `packages/webview` | React webview UI |
 | `packages/extension` | VS Code extension; bundles the daemon and webview |
