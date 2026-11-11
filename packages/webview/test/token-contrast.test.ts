@@ -461,7 +461,7 @@ const STYLE = readFileSync(resolve(process.cwd(), 'src/style.css'), 'utf8');
  * It is still a large improvement on all four — Light+ yellow goes 3.12 -> 4.04
  * — so this is an unfinished fix, not a regression.
  *
- * The obvious lever is cheaper than it looks and is left for Alex rather than
+ * The obvious lever is cheaper than it looks and is left for the maintainer rather than
  * taken here, because it moves the whole palette: 30% accent / 8% tint clears
  * all six hues on all six bundled themes, worst case 4.64:1. It costs hue
  * separation but does not destroy it — the closest pair of label colours goes

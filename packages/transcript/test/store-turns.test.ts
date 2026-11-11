@@ -151,7 +151,7 @@ describe('sessionMeta turn count, injected records', () => {
   });
 
   it('a command-driven session keeps the instruction the person gave', async () => {
-    // Shape taken from ~/.claude/projects/-Users-dev-work-project-b: the only
+    // Shape taken from a real ~/.claude/projects directory: the only
     // trace of what was asked for is the args inside the command record.
     // Scoring that zero made a 21-response session look never-used, and the
     // extension archives on turn count.

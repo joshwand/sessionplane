@@ -1,0 +1,5 @@
+regex:/Users/exampleuser\b==>/Users/dev
+literal:Example Person==>Casey Contact
+regex:[A-Za-z0-9._%+-]+@example-corp\.test==>user@example.invalid
+regex:\b123456789012\b==>000000000000
+regex:[Ss]ecret-[Pp]roject==>project-a

@@ -4,8 +4,8 @@ import { mangleProjectPath, transcriptPathFor } from '../src/store.js';
 
 describe('project path mangling', () => {
   it('replaces every non-alphanumeric character with a dash', () => {
-    expect(mangleProjectPath('/Users/dev/work/vsagent')).toBe(
-      '-Users-dev-work-vsagent',
+    expect(mangleProjectPath('/Users/dev/Dropbox/documents/_code/vsagent')).toBe(
+      '-Users-dev-Dropbox-documents--code-vsagent',
     );
     expect(mangleProjectPath('/Users/test/projects/alpha')).toBe('-Users-test-projects-alpha');
     expect(mangleProjectPath('/tmp/a.b c_d')).toBe('-tmp-a-b-c-d');

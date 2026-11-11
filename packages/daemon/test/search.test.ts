@@ -3,7 +3,7 @@
 // allowed to say about their own truncation.
 //
 // Every test builds its own temp claudeDir. Nothing here reads the real
-// ~/.claude — a test whose result depends on what Alex worked on last week is
+// ~/.claude — a test whose result depends on what the user worked on last week is
 // not a test.
 
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
@@ -206,12 +206,12 @@ describe('SearchService pre-filter never drops a real hit', () => {
 
   it('finds a term containing a backslash, which the file doubles', async () => {
     const claudeDir = newStoreRoot();
-    writeSession(claudeDir, ALPHA, sessionId(41), [prompt('open C:\\Users\\josh now')]);
+    writeSession(claudeDir, ALPHA, sessionId(41), [prompt('open C:\\Users\\dev now')]);
 
-    const result = await serviceFor(claudeDir).search({ query: 'c:\\users\\josh' });
+    const result = await serviceFor(claudeDir).search({ query: 'c:\\users\\dev' });
 
     expect(result.hits).toHaveLength(1);
-    expect(result.hits[0]!.snippet).toContain('C:\\Users\\josh');
+    expect(result.hits[0]!.snippet).toContain('C:\\Users\\dev');
   });
 
   it('finds a term a \\u escape wrote out of the raw bytes', async () => {
