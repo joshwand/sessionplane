@@ -43,6 +43,7 @@ import {
   resolveRowSession,
   rowCommandTarget,
   rowFolderPath,
+  unreadIdsTarget,
 } from './sidebar-view.js';
 import { stopTaskFailureMessage } from './task-errors.js';
 import { SHORT_HEAD_LENGTH, WORKTREE_PREF_KEY, pickSessionLocation, type WorktreePrefs } from './worktree-picker.js';
@@ -1056,6 +1057,26 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       const { sessionId } = rowCommandTarget(argument);
       if (sessionId === undefined) return;
       await sessionState.setArchived(sessionId, false);
+    }),
+    vscode.commands.registerCommand('vsagent.markSessionRead', async (argument: unknown) => {
+      const { sessionId } = rowCommandTarget(argument);
+      if (sessionId === undefined) return;
+      await markSessionsRead(client, [sessionId], true, (m) => output.appendLine(m));
+    }),
+    vscode.commands.registerCommand('vsagent.markSessionUnread', async (argument: unknown) => {
+      const { sessionId } = rowCommandTarget(argument);
+      if (sessionId === undefined) return;
+      await markSessionsRead(client, [sessionId], false, (m) => output.appendLine(m));
+    }),
+    vscode.commands.registerCommand('vsagent.markProjectSessionsRead', async (argument: unknown) => {
+      const sessionIds = unreadIdsTarget(argument);
+      if (sessionIds.length === 0) return;
+      await markSessionsRead(client, sessionIds, true, (m) => output.appendLine(m));
+    }),
+    vscode.commands.registerCommand('vsagent.markAllSessionsRead', async () => {
+      const sessionIds = sessionsView.unreadSessionIds();
+      if (sessionIds.length === 0) return;
+      await markSessionsRead(client, sessionIds, true, (m) => output.appendLine(m));
     }),
     vscode.commands.registerCommand('vsagent.archiveProjectSessions', async (argument: unknown) => {
       const { projectName, sessionIds } = groupCommandTarget(argument);

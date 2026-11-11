@@ -157,6 +157,8 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   private readonly viewSubscriptions = new Map<vscode.WebviewView, vscode.Disposable[]>();
 
   private sessions: Session[] = [];
+  /** The last value given to the hasUnread context key; an unset key reads as false. */
+  private publishedHasUnread = false;
   private status: string | undefined = CONNECTING_STATUS;
   private pinnedSessionIds: string[] = [];
   private archivedSessionIds: string[] = [];
@@ -282,6 +284,11 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
    */
   getSession(sessionId: string): Session | undefined {
     return this.sessions.find((s) => s.sessionId === sessionId);
+  }
+
+  /** Ids of the sessions the daemon currently reports as unread. */
+  unreadSessionIds(): string[] {
+    return this.sessions.filter((s) => s.unread === true).map((s) => s.sessionId);
   }
 
   /**
@@ -423,6 +430,11 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
    * for. Zero clears the badge rather than drawing a "0".
    */
   private showBadge(): void {
+    const hasUnread = this.sessions.some((s) => s.unread === true);
+    if (hasUnread !== this.publishedHasUnread) {
+      this.publishedHasUnread = hasUnread;
+      void vscode.commands.executeCommand('setContext', HAS_UNREAD_CONTEXT_KEY, hasUnread);
+    }
     if (this.view === undefined) return;
     const count = this.sessions.filter((s) => s.status === 'needs-input').length;
     this.view.badge = count === 0 ? undefined : { value: count, tooltip: badgeTooltip(count) };
@@ -460,6 +472,21 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     for (const view of [...this.viewSubscriptions.keys()]) this.disposeView(view);
     for (const subscription of this.hostSubscriptions.splice(0)) subscription.dispose();
   }
+}
+
+/** Context key that is true while any session is unread; gates the overflow Mark All Read. */
+export const HAS_UNREAD_CONTEXT_KEY = 'vsagent.hasUnread';
+
+/**
+ * The unread session ids a project group's Mark All Read command was invoked
+ * with, from the group row's `data-vscode-context` object.
+ */
+export function unreadIdsTarget(argument: unknown): string[] {
+  if (typeof argument !== 'object' || argument === null) return [];
+  const { unreadSessionIds } = argument as { unreadSessionIds?: unknown };
+  return Array.isArray(unreadSessionIds)
+    ? unreadSessionIds.filter((id): id is string => typeof id === 'string')
+    : [];
 }
 
 /**

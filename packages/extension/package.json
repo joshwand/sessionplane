@@ -156,6 +156,22 @@
         "title": "Unarchive Session"
       },
       {
+        "command": "vsagent.markSessionRead",
+        "title": "Mark Read"
+      },
+      {
+        "command": "vsagent.markSessionUnread",
+        "title": "Mark Unread"
+      },
+      {
+        "command": "vsagent.markProjectSessionsRead",
+        "title": "Mark All Read"
+      },
+      {
+        "command": "vsagent.markAllSessionsRead",
+        "title": "Mark All Read"
+      },
+      {
         "command": "vsagent.archiveProjectSessions",
         "title": "Archive All Sessions",
         "icon": "$(archive)"
@@ -180,6 +196,11 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "vsagent.markAllSessionsRead",
+          "when": "view == vsagent.sessions && vsagent.hasUnread",
+          "group": "1_read"
+        },
         {
           "command": "vsagent.newSession",
           "when": "view == vsagent.sessions",
@@ -235,6 +256,16 @@
           "group": "1_archive"
         },
         {
+          "command": "vsagent.markSessionRead",
+          "when": "webviewSection == 'vsagentSession' && vsagentReadState == 'unread'",
+          "group": "1_read"
+        },
+        {
+          "command": "vsagent.markSessionUnread",
+          "when": "webviewSection == 'vsagentSession' && vsagentReadState == 'read'",
+          "group": "1_read"
+        },
+        {
           "command": "vsagent.revealTranscript",
           "when": "webviewSection == 'vsagentSession' && !vsagentNoTranscript",
           "group": "2_session"
@@ -268,6 +299,11 @@
           "command": "vsagent.newSessionInProject",
           "when": "webviewSection == 'vsagentProject'",
           "group": "1_new"
+        },
+        {
+          "command": "vsagent.markProjectSessionsRead",
+          "when": "webviewSection == 'vsagentProject' && vsagentHasUnread",
+          "group": "1_read"
         },
         {
           "command": "vsagent.archiveProjectSessions",
@@ -310,6 +346,22 @@
         {
           "command": "vsagent.unarchiveSession",
           "when": "false"
+        },
+        {
+          "command": "vsagent.markSessionRead",
+          "when": "false"
+        },
+        {
+          "command": "vsagent.markSessionUnread",
+          "when": "false"
+        },
+        {
+          "command": "vsagent.markProjectSessionsRead",
+          "when": "false"
+        },
+        {
+          "command": "vsagent.markAllSessionsRead",
+          "when": "vsagent.hasUnread"
         },
         {
           "command": "vsagent.archiveProjectSessions",

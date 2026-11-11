@@ -1655,6 +1655,26 @@ describe('Sidebar native context menus', () => {
     expect(context('b').vsagentWorktree).toBe(false);
   });
 
+  it('carries vsagentReadState only when the daemon reports unread, and lists a group\'s unread ids', () => {
+    render(<Sidebar />);
+    push({
+      type: 'sessions',
+      sessions: [
+        session('u', { unread: true }),
+        session('r', { unread: false }),
+        session('old'),
+      ],
+    });
+    const context = (sessionId: string): Record<string, unknown> =>
+      JSON.parse(row(sessionId).dataset.vscodeContext ?? '{}') as Record<string, unknown>;
+    expect(context('u').vsagentReadState).toBe('unread');
+    expect(context('r').vsagentReadState).toBe('read');
+    expect('vsagentReadState' in context('old')).toBe(false);
+    const group = JSON.parse(groupRow('alpha').dataset.vscodeContext ?? '{}') as Record<string, unknown>;
+    expect(group.unreadSessionIds).toEqual(['u']);
+    expect(group.vsagentHasUnread).toBe(true);
+  });
+
   it('marks a session in the Archived bucket as vsagentArchived', () => {
     render(<Sidebar />);
     push({
@@ -1727,6 +1747,8 @@ describe('Sidebar native context menus', () => {
       projectName: 'alpha',
       sessionIds: ['a'],
       vsagentArchivable: true,
+      unreadSessionIds: [],
+      vsagentHasUnread: false,
     });
     expect(groupRow('Archived').dataset.vscodeContext).toBeUndefined();
   });

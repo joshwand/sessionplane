@@ -281,6 +281,7 @@ function sessionMenuContext(row: SidebarSessionRow): string {
     sessionId: row.sessionId,
     vsagentPinned: row.pinned,
     vsagentArchived: row.archived,
+    ...(row.unread === undefined ? {} : { vsagentReadState: row.unread ? 'unread' : 'read' }),
     vsagentWorktree: row.isWorktree,
     vsagentNoTranscript: row.hasTranscript === false,
   });
@@ -289,7 +290,9 @@ function sessionMenuContext(row: SidebarSessionRow): string {
 /**
  * Context object for a project row's native menu, or none for other groups.
  *
- * `vsagentArchivable` is what the bulk-archive command's when-clause gates
+ * `vsagentHasUnread` likewise gates Mark All Read, whose ids are
+ * `unreadSessionIds`. `vsagentArchivable` is what the bulk-archive command's
+ * when-clause gates
  * on: the section is `vsagentProject` on both a project header and the
  * hidden-project footer beneath a collapsed scope, and only the header has
  * sessions actually listed under it for the command to act on. `sessionIds`
@@ -306,6 +309,8 @@ function groupMenuContext(row: SidebarGroupRow): string | undefined {
     projectName: row.label,
     sessionIds: row.sessionIds,
     vsagentArchivable: row.variant === 'project' && row.sessionIds.length > 0,
+    unreadSessionIds: row.unreadSessionIds,
+    vsagentHasUnread: row.variant === 'project' && row.unreadSessionIds.length > 0,
   });
 }
 
