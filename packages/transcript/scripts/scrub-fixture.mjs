@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { sanitizeIdentity } from './sanitize-identity.mjs';
 
 const CONTENT_KEYS = new Set([
   'text',
@@ -57,7 +58,7 @@ function scrubJsonl(inputPath, outputPath) {
       out.push(line.slice(0, 200)); // keep malformed lines malformed
     }
   }
-  writeFileSync(outputPath, out.join('\n') + '\n');
+  writeFileSync(outputPath, sanitizeIdentity(out.join('\n') + '\n'));
 }
 
 const [, , input, outputDir, fixtureName] = process.argv;
