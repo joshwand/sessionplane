@@ -272,28 +272,25 @@ export class SessionService {
       .map((p) => ({ rootPath: p.rootPath, name: p.name }));
   }
 
-  async listSessions(projectPath?: string): Promise<Session[]> {
-    return (await this.listSessionsWithCompleteness(projectPath)).sessions;
-  }
-
   /**
-   * List sessions and report which providers could not be enumerated. An
-   * absent session from an incomplete provider proves nothing about whether it
-   * still exists, so callers that act on absence (pruning) must consult this.
+   * List sessions. `reportIncomplete`, when given, is called with the providers
+   * that could not be enumerated by this very call: an absent session from an
+   * incomplete provider proves nothing about whether it still exists, so
+   * callers that act on absence (pruning) must consult it. Reporting per call
+   * keeps concurrent listings from seeing each other's outcome.
    */
-  async listSessionsWithCompleteness(
+  async listSessions(
     projectPath?: string,
-  ): Promise<{ sessions: Session[]; incompleteProviders: Set<AgentProvider> }> {
+    reportIncomplete?: (providers: ReadonlySet<AgentProvider>) => void,
+  ): Promise<Session[]> {
     const sessions = await this.allSessions();
     const filtered =
       projectPath === undefined ? sessions : sessions.filter((s) => s.cwd === projectPath);
     const codex = await this.listCodexSessions(projectPath);
-    return {
-      sessions: [...filtered.map((meta) => this.toSession(meta)), ...codex.sessions].sort((x, y) =>
-        y.lastActivityAt.localeCompare(x.lastActivityAt),
-      ),
-      incompleteProviders: new Set<AgentProvider>(codex.complete ? [] : ['codex']),
-    };
+    reportIncomplete?.(new Set<AgentProvider>(codex.complete ? [] : ['codex']));
+    return [...filtered.map((meta) => this.toSession(meta)), ...codex.sessions].sort((x, y) =>
+      y.lastActivityAt.localeCompare(x.lastActivityAt),
+    );
   }
 
   async findSession(sessionId: string): Promise<Session | undefined> {

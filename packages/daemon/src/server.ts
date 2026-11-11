@@ -2456,7 +2456,12 @@ export class DaemonServer {
       }
       case 'sessions.list': {
         const p = params as RpcRequestMap['sessions.list']['params'];
-        const { sessions, incompleteProviders } = await this.sessions.listSessionsWithCompleteness(p.projectPath);
+        // Until the listing reports otherwise, assume Codex is incomplete so a
+        // listing that never reports cannot cause Codex records to be pruned.
+        let incompleteProviders: ReadonlySet<AgentProvider> = new Set<AgentProvider>(['codex']);
+        const sessions = await this.sessions.listSessions(p.projectPath, (providers) => {
+          incompleteProviders = providers;
+        });
         const known = new Set(sessions.map((s) => s.sessionId));
         for (const session of this.created.values()) {
           if (known.has(session.sessionId)) continue;
