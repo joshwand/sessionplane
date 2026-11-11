@@ -513,6 +513,82 @@ button.sidebar-twisty:hover {
   color: var(--va-text-muted); /* mock #7a7a7a */
 }
 
+/* An unread session: a dot ahead of the title and a heavier title. Colour
+   alone never carries it: the weight and the dot's shape do too. */
+.sidebar-unread-dot {
+  flex: none;
+  align-self: center;
+  width: var(--va-unread-dot-size);
+  height: var(--va-unread-dot-size);
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--va-unread-dot);
+  outline: 1px solid transparent; /* shows in forced-colors / high-contrast */
+}
+
+.sidebar-session.is-unread .sidebar-session-title {
+  font-weight: var(--va-font-row-title-weight-unread);
+  color: var(--va-text-strong);
+}
+
+.sidebar-unread-count {
+  flex: none;
+  padding: 3px 7px;
+  border-radius: var(--va-radius-count-pill);
+  border: 1px solid var(--va-unread-dot);
+  color: var(--va-text-strong);
+  font: var(--va-font-mono-small);
+}
+
+.sidebar-read-toggle,
+.sidebar-mark-group-read,
+.sidebar-mark-all-read {
+  display: grid;
+  flex: none;
+  align-self: center;
+  place-items: center;
+  width: var(--va-pin-target-size);
+  height: var(--va-pin-target-size);
+  padding: 0;
+  border: none;
+  border-radius: var(--va-radius-chip);
+  background: none;
+  color: var(--va-pin);
+  cursor: pointer;
+}
+
+.sidebar-read-toggle,
+.sidebar-mark-group-read {
+  opacity: 0;
+}
+
+.sidebar-session:hover .sidebar-read-toggle,
+.sidebar-session:focus .sidebar-read-toggle,
+.sidebar-session:focus-within .sidebar-read-toggle,
+.sidebar-group:hover .sidebar-mark-group-read,
+.sidebar-group:focus .sidebar-mark-group-read,
+.sidebar-group:focus-within .sidebar-mark-group-read {
+  opacity: 1;
+}
+
+.sidebar-read-toggle:hover,
+.sidebar-mark-group-read:hover,
+.sidebar-mark-all-read:hover {
+  background: var(--va-pin-hover-bg);
+  color: var(--va-pin-hover);
+  opacity: 1;
+}
+
+.sidebar-mark-read-glyph {
+  width: var(--va-pin-glyph-size);
+  height: var(--va-pin-glyph-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* The pin sits at the end of the title line, outside the timestamp, and holds
    its box on every row whether or not it is showing: revealing it on hover must
    not move the title or the time under the pointer. */

@@ -34,6 +34,7 @@ import {
   taskTokensLabel,
   taskTokensSpoken,
   treeRowMeta,
+  unreadRowSessionIds,
   type SidebarGroupRow,
   type SidebarHitRow,
   type SidebarHitSessionRow,
@@ -1675,5 +1676,59 @@ describe('session removal', () => {
     expect(
       applySidebarMessage(before, { type: 'sessionRemoved', sessionId: 'ghost' }).sessions,
     ).toHaveLength(1);
+  });
+});
+
+describe('read state', () => {
+  it('counts unread sessions on a project group and leaves archived ones out', () => {
+    const rows = sidebarRows(
+      state({
+        scope: 'workspace',
+        sessions: [
+          session('a', { unread: true }),
+          session('b', { unread: false }),
+          session('c'),
+          { ...archivable('d'), unread: true },
+        ],
+      }),
+      NOW,
+    );
+    const project = groups(rows).find((g) => g.variant === 'project');
+    expect(project?.unreadSessionIds).toEqual(['a']);
+    const archived = groups(rows).find((g) => g.variant === 'archived');
+    expect(archived?.unreadSessionIds).toEqual([]);
+  });
+
+  it('carries unread on the row only as the daemon reported it', () => {
+    const rows = sidebarRows(
+      state({
+        scope: 'workspace',
+        sessions: [session('a', { unread: true }), session('b', { unread: false }), session('c')],
+      }),
+      NOW,
+    );
+    expect(sessions(rows).map((r) => [r.sessionId, r.unread])).toEqual([
+      ['a', true],
+      ['b', false],
+      ['c', undefined],
+    ]);
+    expect(sessions(rows)[0]?.accessibleName).toContain('Unread');
+    expect(sessions(rows)[1]?.accessibleName).not.toContain('Unread');
+  });
+
+  it('selects every unread session in the listing once for Mark all read', () => {
+    const rows = sidebarRows(
+      state({
+        scope: 'workspace',
+        sessions: [
+          session('a', { unread: true }),
+          session('b', { unread: false }),
+          session('c', { unread: true, project: { rootPath: '/repos/beta', name: 'beta' } }),
+        ],
+      }),
+      NOW,
+    );
+    expect(unreadRowSessionIds(rows).sort()).toEqual(['a', 'c']);
+    expect(unreadRowSessionIds([])).toEqual([]);
   });
 });

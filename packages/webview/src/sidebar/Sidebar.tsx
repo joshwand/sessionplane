@@ -60,6 +60,8 @@ import {
   type SidebarSessionRow,
   type SidebarTaskRow,
   type SidebarTreeRow,
+  UNREAD_LABEL,
+  unreadRowSessionIds,
 } from './model.js';
 
 /** What the daemon called the phrase on a row's activity line. */
@@ -184,6 +186,17 @@ const UNARCHIVE_LABEL = 'Unarchive session';
  * anything, so the label states only what the press asks for.
  */
 const ARCHIVE_GROUP_LABEL = 'Archive all sessions';
+
+/**
+ * The read-state controls. A session row offers the opposite of its current
+ * state; a project header and the toolbar offer Mark all read for their scope.
+ * They post the ask and draw nothing of their own: the daemon republishes the
+ * session and the dot follows `Session.unread`.
+ */
+const MARK_READ_LABEL = 'Mark read';
+const MARK_UNREAD_LABEL = 'Mark unread';
+const MARK_ALL_READ_LABEL = 'Mark all read';
+const MARK_READ_PATH = 'M3 8.5l3.2 3.2L13 5';
 
 /**
  * The stop control on a running tool-run's row, and the shortcut that reaches
@@ -459,6 +472,7 @@ export function Sidebar(): JSX.Element {
     [state, query, search, now, expansion],
   );
   const treeRows = useMemo(() => rows.filter(isTreeRow), [rows]);
+  const unreadIds = useMemo(() => unreadRowSessionIds(rows), [rows]);
   const messages = useMemo(() => rows.filter(isMessageRow), [rows]);
   const footer = useMemo(() => rows.find(isSearchFooterRow), [rows]);
   const meta = useMemo(() => treeRowMeta(rows), [rows]);
@@ -636,6 +650,24 @@ export function Sidebar(): JSX.Element {
    * ask, never applies a change itself — so a dismissal here costs nothing
    * more than the round trip.
    */
+  const setRead = useCallback((sessionIds: readonly string[], read: boolean): void => {
+    if (sessionIds.length === 0) return;
+    sidebarVscodeApi().postMessage({ type: 'setRead', sessionIds: [...sessionIds], read });
+  }, []);
+
+  const toggleRead = useCallback(
+    (row: SidebarSessionRow): void => {
+      if (row.unread === undefined) return;
+      setRead([row.sessionId], row.unread);
+    },
+    [setRead],
+  );
+
+  const markGroupRead = useCallback(
+    (row: SidebarGroupRow): void => setRead(row.unreadSessionIds, true),
+    [setRead],
+  );
+
   const archiveGroup = useCallback((row: SidebarGroupRow): void => {
     sidebarVscodeApi().postMessage({
       type: 'archiveGroup',
@@ -1036,6 +1068,8 @@ export function Sidebar(): JSX.Element {
         expanded={expandedSomewhere}
         canToggleAll={treeRows.length > 0}
         onToggleAll={toggleAll}
+        canMarkAllRead={unreadIds.length > 0}
+        onMarkAllRead={() => setRead(unreadIds, true)}
       />
       {/* The results header's own toggles (B43 increment 5): what a
           transcript search widens beyond title, prompt, assistant text and
@@ -1118,6 +1152,7 @@ export function Sidebar(): JSX.Element {
                           onToggle={toggle}
                           onTogglePin={togglePin}
                           onToggleArchive={toggleArchive}
+                          onToggleRead={toggleRead}
                           onRef={registerRow}
                           onFocusRow={onRowFocus}
                           onBlurRow={onRowBlur}
@@ -1150,6 +1185,7 @@ export function Sidebar(): JSX.Element {
                   focused={item.row.id === focusedRowId}
                   onToggle={toggle}
                   onArchiveGroup={archiveGroup}
+                  onMarkGroupRead={markGroupRead}
                   onRef={registerRow}
                   onFocusRow={onRowFocus}
                   onBlurRow={onRowBlur}
@@ -1221,6 +1257,8 @@ function SidebarHeader({
   expanded,
   canToggleAll,
   onToggleAll,
+  canMarkAllRead,
+  onMarkAllRead,
 }: {
   chips: readonly ScopeChip[];
   query: string;
@@ -1238,6 +1276,9 @@ function SidebarHeader({
   /** False when there are no rows for the toggle to act on. */
   canToggleAll: boolean;
   onToggleAll: () => void;
+  /** False when nothing in the listing is unread. */
+  canMarkAllRead: boolean;
+  onMarkAllRead: () => void;
 }): JSX.Element {
   return (
     <div className="sidebar-header">
@@ -1306,6 +1347,19 @@ function SidebarHeader({
             </button>
           ))}
         </div>
+        {canMarkAllRead ? (
+          <button
+            type="button"
+            className="sidebar-mark-all-read"
+            aria-label={MARK_ALL_READ_LABEL}
+            title={MARK_ALL_READ_LABEL}
+            onClick={onMarkAllRead}
+          >
+            <svg className="sidebar-mark-read-glyph" viewBox="0 0 16 16" aria-hidden="true">
+              <path d={MARK_READ_PATH} />
+            </svg>
+          </button>
+        ) : null}
         {canToggleAll ? (
           <button
             type="button"
@@ -1429,6 +1483,7 @@ function GroupRow({
   focused,
   onToggle,
   onArchiveGroup,
+  onMarkGroupRead,
   onRef,
   onFocusRow,
   onBlurRow,
@@ -1436,6 +1491,7 @@ function GroupRow({
   row: SidebarGroupRow;
   onToggle: (row: SidebarTreeRow) => void;
   onArchiveGroup: (row: SidebarGroupRow) => void;
+  onMarkGroupRead: (row: SidebarGroupRow) => void;
 } & TreeItemProps): JSX.Element {
   const twisty = row.collapsed ? TWISTY_CLOSED : TWISTY_OPEN;
   return (
@@ -1474,6 +1530,33 @@ function GroupRow({
           {row.subtext}
         </span>
       )}
+      {row.unreadSessionIds.length > 0 ? (
+        <>
+          <span
+            className="sidebar-unread-count"
+            title={`${row.unreadSessionIds.length} unread`}
+            aria-label={`${row.unreadSessionIds.length} unread`}
+          >
+            {row.unreadSessionIds.length}
+          </span>
+          <button
+            type="button"
+            className="sidebar-mark-group-read"
+            tabIndex={-1}
+            aria-label={MARK_ALL_READ_LABEL}
+            title={MARK_ALL_READ_LABEL}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onMarkGroupRead(row);
+            }}
+          >
+            <svg className="sidebar-mark-read-glyph" viewBox="0 0 16 16" aria-hidden="true">
+              <path d={MARK_READ_PATH} />
+            </svg>
+          </button>
+        </>
+      ) : null}
       {row.variant === 'project' && row.sessionIds.length > 0 ? (
         <ArchiveGroupToggle row={row} onArchiveGroup={onArchiveGroup} />
       ) : null}
@@ -1544,12 +1627,14 @@ function SessionRow({
   onToggle,
   onTogglePin,
   onToggleArchive,
+  onToggleRead,
   onRef,
   onFocusRow,
   onBlurRow,
 }: {
   row: SidebarSessionRow;
   selected: boolean;
+  onToggleRead: (row: SidebarSessionRow) => void;
   onOpen: (sessionId: string) => void;
   onKeepOpen: (sessionId: string) => void;
   onToggle: (row: SidebarTreeRow) => void;
@@ -1560,6 +1645,7 @@ function SessionRow({
   if (selected) classes.push('is-selected');
   if (row.pinned) classes.push('is-pinned');
   if (row.archived) classes.push('is-archived');
+  if (row.unread === true) classes.push('is-unread');
   return (
     <div
       ref={(element) => onRef(row.id, element)}
@@ -1621,8 +1707,12 @@ function SessionRow({
           name would then hear most of it again. */}
       <span className="sidebar-session-body" title={row.tooltip}>
         <span className="sidebar-session-line">
+          {row.unread === true ? (
+            <span className="sidebar-unread-dot" role="img" aria-label={UNREAD_LABEL} title={UNREAD_LABEL} />
+          ) : null}
           <span className="sidebar-session-title">{row.title}</span>
           <span className="sidebar-session-time">{row.time}</span>
+          <ReadToggle row={row} onToggleRead={onToggleRead} />
           <PinToggle row={row} onTogglePin={onTogglePin} />
           <ArchiveToggle row={row} onToggleArchive={onToggleArchive} />
         </span>
@@ -1841,6 +1931,39 @@ function HitRow({
  * The box it occupies is reserved on every row whether the pin is showing or
  * not, so revealing it on hover moves neither the title nor the time.
  */
+/**
+ * The mark read / mark unread control on a session row. It names the action a
+ * press performs, and is absent when the daemon sends no read state.
+ */
+function ReadToggle({
+  row,
+  onToggleRead,
+}: {
+  row: SidebarSessionRow;
+  onToggleRead: (row: SidebarSessionRow) => void;
+}): JSX.Element | null {
+  if (row.unread === undefined) return null;
+  const label = row.unread ? MARK_READ_LABEL : MARK_UNREAD_LABEL;
+  return (
+    <button
+      type="button"
+      className="sidebar-read-toggle"
+      tabIndex={-1}
+      aria-label={label}
+      title={label}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggleRead(row);
+      }}
+    >
+      <svg className="sidebar-mark-read-glyph" viewBox="0 0 16 16" aria-hidden="true">
+        <path d={MARK_READ_PATH} />
+      </svg>
+    </button>
+  );
+}
+
 function PinToggle({
   row,
   onTogglePin,
