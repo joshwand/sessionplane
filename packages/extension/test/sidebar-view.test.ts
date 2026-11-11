@@ -132,6 +132,7 @@ describe('SidebarViewProvider', () => {
   let openedCalls: { sessionId: string; jump?: { uuid: string; cursor: string }; soft?: boolean }[];
   let pinCalls: { sessionId: string; pinned: boolean }[];
   let archiveCalls: { sessionId: string; archived: boolean }[];
+  let readCalls: { sessionIds: string[]; read: boolean }[];
   let archiveGroupCalls: { projectName: string; sessionIds: string[] }[];
   let stopCalls: { sessionId: string; taskId: string }[];
   let subagentCalls: { sessionId: string; ref: SubagentRef }[];
@@ -155,6 +156,7 @@ describe('SidebarViewProvider', () => {
     pinCalls = [];
     archiveCalls = [];
     archiveGroupCalls = [];
+    readCalls = [];
     stopCalls = [];
     subagentCalls = [];
     searchCalls = [];
@@ -181,6 +183,7 @@ describe('SidebarViewProvider', () => {
       },
       setPinned: (sessionId, pinned) => pinCalls.push({ sessionId, pinned }),
       setArchived: (sessionId, archived) => archiveCalls.push({ sessionId, archived }),
+      setRead: (sessionIds, read) => readCalls.push({ sessionIds, read }),
       archiveGroup: (projectName, sessionIds) => archiveGroupCalls.push({ projectName, sessionIds }),
       stopTask: (sessionId, taskId) => stopCalls.push({ sessionId, taskId }),
       openSubagent: (sessionId, ref) => subagentCalls.push({ sessionId, ref }),
@@ -386,6 +389,19 @@ describe('SidebarViewProvider', () => {
     expect(archiveCalls).toEqual([
       { sessionId: 'a', archived: true },
       { sessionId: 'a', archived: false },
+    ]);
+  });
+
+  it('hands a setRead message to the host with its ids and read flag', () => {
+    const p = provider();
+    const fake = fakeView();
+    p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
+    fake.send({ type: 'setRead', sessionIds: ['a', 'b'], read: true });
+    fake.send({ type: 'setRead', sessionIds: ['c'], read: false });
+
+    expect(readCalls).toEqual([
+      { sessionIds: ['a', 'b'], read: true },
+      { sessionIds: ['c'], read: false },
     ]);
   });
 

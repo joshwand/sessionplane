@@ -40,6 +40,9 @@ const OUTDATED_DAEMON_FILE_SEARCH_MESSAGE =
   'This daemon does not support file mentions yet. Restart the daemon to pick up the update.';
 
 /** Custom editor view type of the chat panels. */
+/** Delay before a viewed, unread session is marked read, so bursts of updates cost one RPC. */
+const MARK_READ_DEBOUNCE_MS = 500;
+
 const CHAT_VIEW_TYPE = 'vsagent.chat';
 /** File-name suffix of the virtual document each chat panel opens. */
 const CHAT_DOCUMENT_SUFFIX = '.vsagent-session';
@@ -252,6 +255,10 @@ export class ChatPanels {
   private disposingAll = false;
   /** Logs the tab state (preview/pinned) of each closed chat tab. */
   private readonly tabCloseSubscription: vscode.Disposable;
+  /** Latest session snapshot per open panel; `unread` decides whether a mark-read RPC is needed. */
+  private readonly latestSessions = new Map<string, Session>();
+  private readonly markReadTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly windowStateSubscription: vscode.Disposable;
   /**
    * Pushes the validated remote image host list to every ready chat webview.
    * The CSP is fixed when a panel's HTML is set, so a host added later is
@@ -269,6 +276,9 @@ export class ChatPanels {
     private readonly log: (message: string) => void,
     private readonly sessionProfiles?: SessionProfileAccess,
   ) {
+    this.windowStateSubscription = vscode.window.onDidChangeWindowState(() => {
+      for (const sessionId of this.panels.keys()) this.scheduleMarkRead(sessionId);
+    });
     this.tabCloseSubscription = vscode.window.tabGroups.onDidChangeTabs((event) => {
       for (const tab of event.closed) {
         if (!(tab.input instanceof vscode.TabInputCustom) || tab.input.viewType !== CHAT_VIEW_TYPE) continue;
@@ -348,7 +358,35 @@ export class ChatPanels {
     });
   }
 
+  /**
+   * Marks the session read once its panel is being looked at: visible, in a
+   * focused window, with the latest known session unread. Does nothing when
+   * `unread` is absent (an older daemon) or false.
+   */
+  private scheduleMarkRead(sessionId: string): void {
+    const panel = this.panels.get(sessionId);
+    if (panel === undefined || !panel.visible || !vscode.window.state.focused) return;
+    if (this.latestSessions.get(sessionId)?.unread !== true) return;
+    if (this.markReadTimers.has(sessionId)) return;
+    this.markReadTimers.set(
+      sessionId,
+      setTimeout(() => {
+        this.markReadTimers.delete(sessionId);
+        const current = this.panels.get(sessionId);
+        if (current === undefined || !current.visible || !vscode.window.state.focused) return;
+        if (this.latestSessions.get(sessionId)?.unread !== true) return;
+        void this.client
+          .call('sessions.markRead', { sessionIds: [sessionId], read: true })
+          .catch((error) => this.log(`mark read failed for ${sessionId}: ${String(error)}`));
+      }, MARK_READ_DEBOUNCE_MS),
+    );
+  }
+
   routeSessionUpdate(session: Session): void {
+    if (this.panels.has(session.sessionId)) {
+      this.latestSessions.set(session.sessionId, session);
+      this.scheduleMarkRead(session.sessionId);
+    }
     // A session whose runner errored or exited (surfaced here as status
     // 'error' or 'done'; the daemon's own 'exited' runner state maps to
     // 'done' before reaching the extension, see mapRunnerStatus in
@@ -670,6 +708,7 @@ export class ChatPanels {
     this.panels.set(sessionId, panel);
     this.lastFocusedSessionId = sessionId;
     panel.onDidChangeViewState(() => {
+      this.scheduleMarkRead(sessionId);
       if (panel.active) {
         this.lastFocusedSessionId = sessionId;
         void vscode.commands.executeCommand('setContext', 'vsagent.codexChat', this.codexSessions.has(sessionId));
@@ -678,6 +717,9 @@ export class ChatPanels {
     panel.onDidDispose(() => {
       this.log(`chat close session=${sessionId} at=${new Date().toISOString()} reason=${this.closeReason()}`);
       this.panels.delete(sessionId);
+      this.latestSessions.delete(sessionId);
+      clearTimeout(this.markReadTimers.get(sessionId));
+      this.markReadTimers.delete(sessionId);
       this.sessionRoots.delete(sessionId);
       this.emptyModelLists.delete(sessionId);
       this.pendingSubagents.delete(sessionId);
@@ -1047,6 +1089,8 @@ export class ChatPanels {
       else this.codexSessions.delete(sessionId);
       if (this.lastFocusedSessionId === sessionId) void vscode.commands.executeCommand('setContext', 'vsagent.codexChat', snapshot.session.provider === 'codex');
       this.setPanelTitle(panel, snapshot.session.title);
+      this.latestSessions.set(sessionId, snapshot.session);
+      this.scheduleMarkRead(sessionId);
       // Reopening a panel after a pick made while the session was done should
       // still show that pick rather than the last recorded model; see the
       // matching override in routeSessionUpdate.
@@ -1723,6 +1767,9 @@ export class ChatPanels {
     for (const panel of this.panels.values()) panel.dispose();
     this.panels.clear();
     this.tabCloseSubscription.dispose();
+    this.windowStateSubscription.dispose();
+    for (const timer of this.markReadTimers.values()) clearTimeout(timer);
+    this.markReadTimers.clear();
     this.imageHostsSubscription.dispose();
     this.editorStateSubscription.dispose();
     this.editors.dispose();
