@@ -5,10 +5,11 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11 20:52'
-updated_date: '2026-11-11 21:08'
+updated_date: '2026-11-11 21:16'
 labels: []
 dependencies:
   - TASK-78.1
+  - TASK-78.7
 parent_task_id: TASK-78
 ordinal: 258152
 ---
@@ -44,6 +45,8 @@ Old commits contain real private sessions in transcript fixtures plus home paths
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Rehearsal on a throwaway mirror clone (report and maps under ~/.config/vsagent/history-rewrite/). All 31 rules compile in Python; filter-repo needed --force. Blobs and messages are clean except placeholder addresses. The owner email remains in author headers by user decision. Tip diff: 48 paths, as expected, plus two unintended changes: the copyright line in packages/extension/LICENSE (owner-name rules) and one pnpm-lock.yaml line (generic email rule). Rewritten clone: install, build and pnpm -r test all green (3441 passed, 5 skipped). gitleaks: 1259 commits, no leaks (the rest are merge commits). Remap tool: 598 tokens replaced in 124 files, 0 ambiguous, spot checks OK. Two hex tokens resolve to source commits missing from the map, to be checked at cutover. Cutover constraints: push explicit refspecs only; do not push refs/stash, refs/agents/*, refs/claude/checkpoint-* or the stray copilot branch; disable Actions on the new repo before pushing tags, because release.yml fires on v* tags; re-upload releases by hand. Open questions for the user: whether the owner-name rules should exclude LICENSE, and whether identifier-scrubbed private conversation text in the fixtures is acceptable in public history.
 
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Pre-rewrite cleanup, approved by the user. Deleted 34 local branches whose content is already on main: 10 Codex branches with no unique patches (git cherry), plus branches merged by ancestry. Their names and SHAs are listed in ~/.config/vsagent/history-rewrite/deleted-branches.txt. Removed 2 clean worktrees with nothing ahead of main and pruned the stale worktree records. Kept, by user decision: codex/job-capture-wiring, codex/parity-session-features, codex/parity-turn-loop, codex/parity-ui, task-49-41-37, task86-data, worktree-agent-a113b95dacd236a94, worktree-agent-a44a09f63519a67d1, worktree-agent-ace8ddaadd83e8de2, worktree-release-process. The user is handling the uncommitted backlog edits and the stashes. Cutover is on hold until the user gives the go.
+
+[6e78991e-8150-4a9b-bd30-6be16b7fc01a] User decisions: (1) exclude packages/extension/LICENSE from the owner-name rules. Do this with a path-aware filter-repo callback rather than a regex lookbehind, then check that LICENSE history keeps the real copyright holder. (2) Replace the private fixtures (TASK-78.7) and substitute the new content for every historical version of those paths during the rewrite.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
