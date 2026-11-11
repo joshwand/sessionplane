@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-24 06:04'
-updated_date: '2026-11-11 19:40'
+updated_date: '2026-11-11 20:55'
 labels:
   - later
   - sessions
@@ -49,6 +49,8 @@ Design: _memory/knowledgeBase/designs/session-read-state.md
 [f825ba50-e6f0-4ec0-bb39-4f8388f04c89 / agent-a35fb85aa1a3a345a] Increment 2 (extension host), commit f2fbdbd, merged to main: sidebar-to-host message setRead { sessionIds, read } in session-view; sidebar-view forwards to markSessionsRead in extension.ts (sessions.markRead, logs and warns on error). ChatPanels keeps latest session per open panel and marks it read through a 500 ms per-panel debounce only when the panel is visible, the window focused and unread === true; re-evaluated on session updates, subscribe snapshot, panel view-state and window-state changes; absent unread ignored. No read state in the extension. Orchestrator verification on branch: extension 673 passed, session-view 75 passed. Not exercised in a real VS Code window yet. Increment 3 (webview) next.
 
 [f825ba50-e6f0-4ec0-bb39-4f8388f04c89 / agent-a27c7b2dc4591370d] Increment 3 (webview) on branch worktree-agent-a27c7b2dc4591370d, commit 251e8f7, NOT merged: unread dot (.sidebar-unread-dot, --va-unread-dot) and weight-600 title with "Unread" in accessible name; row Mark read/unread hover toggle; project header unread count (non-archived) and Mark all read button; toolbar Mark all read; all post setRead, nothing when unread undefined. Orchestrator verification: webview 1085 passed. Deviation awaiting user decision: actions are inline buttons, not native webview/context or overflow menu entries (brief wrongly excluded extension changes). Options put to user: both, native only, inline only. Visual check in real VS Code window pending.
+
+[f825ba50-e6f0-4ec0-bb39-4f8388f04c89] Increment 3 (251e8f7) merged as 3478eb8 after user chose to keep inline controls AND add native menus. Increment 4 (agent-aff7d6ce2e8c6084b, b5a4145) merged as 677fa62: row menu Mark Read/Unread via vsagentReadState context key; group menu Mark All Read (vsagent.markProjectSessionsRead, gated by vsagentHasUnread); overflow Mark All Read (vsagent.markAllSessionsRead, gated by vsagent.hasUnread set by SidebarViewProvider); all through markSessionsRead. Orchestrator verification on main 677fa62: pnpm -r build ok; pnpm -r test daemon 1293 passed/5 skipped, extension 680, protocol 66, session-view 75, transcript 241, webview 1086, 0 failed. Docs: systemArchitecture.md (Session read state paragraph) and designs/session-read-state.md updated. Remaining: user visual/interactive acceptance in a real VS Code window before checking ACs.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

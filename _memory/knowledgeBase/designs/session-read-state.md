@@ -1,8 +1,7 @@
 # Session read/unread state
 
-Status: approved (TASK-10). Daemon store, extension wiring and sidebar rendering with
-inline controls are implemented; native menu entries are in progress. Visual acceptance
-in a real VS Code window is outstanding.
+Status: approved and implemented (TASK-10). Visual and interactive acceptance in a real
+VS Code window is outstanding.
 
 Read state tells the user which sessions have produced something they have not
 yet looked at. It is vsagent-owned state, independent of session status, pin,
@@ -79,5 +78,10 @@ exist in the listing are pruned.
 - `extension`: `ChatPanels` marks a session read (500 ms per-panel debounce) only while
   its panel is visible, the window is focused and the latest session is unread;
   sidebar `setRead` messages and native menu commands go through `markSessionsRead`.
+  Native commands: `vsagent.markSessionRead`/`markSessionUnread` (row, via the
+  `vsagentReadState` context key), `vsagent.markProjectSessionsRead` (group header),
+  `vsagent.markAllSessionsRead` (overflow, gated by `vsagent.hasUnread`). The overflow
+  command covers every session the host holds, including archived and filtered-out
+  ones; the inline toolbar button covers visible rows only.
 - `session-view`: the `setRead` sidebar message. `webview/src/sidebar/`: unread
   selection and rollup helpers in `model.ts`, row and header rendering in `Sidebar.tsx`.
