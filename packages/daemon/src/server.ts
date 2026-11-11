@@ -88,6 +88,7 @@ import {
   modelListStorePath,
   saveModelListStore,
 } from './model-list-store.js';
+import { ReadStateStore, readStatePath } from './read-state.js';
 import { buildActivity, type ActivityInput } from './activity.js';
 import { ColdTaskCache } from './cold-tasks.js';
 import { SessionFeed, TAIL_SNAPSHOT_LINES } from './feed.js';
@@ -682,6 +683,10 @@ export class DaemonServer {
   private readonly modelDiscovery: ModelDiscoveryService;
   private readonly modelListRefreshes = new Map<AgentProvider, Promise<RpcRequestMap['models.list']['result']>>();
   private readonly modelListStorePath: string;
+  /** Per-session read state; opened in listen(), absent before then. */
+  private readState: ReadStateStore | undefined;
+  /** When this daemon observed each session enter needs-input. */
+  private readonly needsInputSince = new Map<string, string>();
   private modelListWrites: Promise<void> = Promise.resolve();
   /** See DaemonServerOptions.modelListFetchers; undefined means "compute the real gated set". */
   private readonly modelListFetcherOverrides: Partial<Record<AgentProvider, () => Promise<ModelChoice[]>>> | undefined;
@@ -1855,7 +1860,7 @@ export class DaemonServer {
       decorated = { ...decorated };
       delete decorated.needs;
     }
-    const result = this.overlay(decorated);
+    const result = this.withReadState(this.overlay(decorated));
     this.remember(result);
     return result;
   }
@@ -1866,6 +1871,34 @@ export class DaemonServer {
    * the subtitle always describes the status the client is about to see
    * rather than the cold status the store derived.
    */
+  /**
+   * Stamp `unread` from the read-state store, tracking when each session last
+   * entered needs-input. A transition is only observed when a previous record
+   * existed with another status; a session first seen already blocked has no
+   * observed time, and the formula falls back to its lastActivityAt.
+   */
+  private withReadState(session: Session): Session {
+    const store = this.readState;
+    if (store === undefined) return session;
+    const id = session.sessionId;
+    if (session.status === 'needs-input') {
+      const previous = this.lastPublished.get(id);
+      if (!this.needsInputSince.has(id) && previous !== undefined && previous.status !== 'needs-input') {
+        this.needsInputSince.set(id, new Date().toISOString());
+      }
+    } else {
+      this.needsInputSince.delete(id);
+    }
+    const since = this.needsInputSince.get(id);
+    const unread = store.isUnread({
+      sessionId: id,
+      status: session.status,
+      lastActivityAt: session.lastActivityAt,
+      ...(since === undefined ? {} : { needsInputSince: since }),
+    });
+    return { ...session, unread };
+  }
+
   private overlay(session: Session): Session {
     const state = this.runnerState.get(session.sessionId);
     let merged: Session = session;
@@ -2059,6 +2092,7 @@ export class DaemonServer {
   async listen(port = 0): Promise<DaemonServerInfo> {
     await this.restoreProfileFallbackStore();
     await this.restoreModelListStore();
+    this.readState = await ReadStateStore.open(readStatePath(this.env));
     // Best-effort catalog fetch for any provider with nothing cached yet
     // (TASK-97 AC #3): never awaited, so a wedged or slow CLI cannot delay
     // this listen() call or fail it -- see fetchMissingModelListsAtStartup.
@@ -2434,7 +2468,27 @@ export class DaemonServer {
         await Promise.all(
           sessions.map((s) => this.coldTasks.revalidate(s.sessionId, s.transcriptPath)),
         );
+        if (p.projectPath === undefined && this.readState !== undefined) {
+          const pruned = this.readState.prune(new Set(sessions.map((s) => s.sessionId)));
+          if (pruned.length > 0) await this.readState.flush().catch((error: unknown) => log('error', `failed to write read state: ${String(error)}`));
+        }
         return sessions.map((s) => this.decorate(s));
+      }
+      case 'sessions.markRead': {
+        const p = params as RpcRequestMap['sessions.markRead']['params'];
+        const store = this.readState;
+        if (store === undefined) throw new RpcError(RpcErrorCodes.InvalidParams, 'read state unavailable');
+        const found: Session[] = [];
+        for (const sessionId of p.sessionIds) {
+          const session = await this.findSessionAnywhere(sessionId);
+          if (session !== undefined) found.push(session);
+        }
+        const changed = store.mark(found, p.read);
+        if (changed.length > 0) {
+          await store.flush();
+          for (const sessionId of changed) await this.pushSessionUpdate(sessionId);
+        }
+        return { ok: true };
       }
       case 'sessions.subscribe': {
         const p = params as RpcRequestMap['sessions.subscribe']['params'];

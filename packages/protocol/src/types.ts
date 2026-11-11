@@ -107,6 +107,12 @@ export interface Session {
   repoRootPath?: string;
   /** ISO timestamp of last transcript activity. */
   lastActivityAt: string;
+  /**
+   * Whether the session has produced attention-worthy activity the user has
+   * not yet seen. Computed by the daemon on every published session; absent
+   * means an older daemon, and clients should render nothing rather than guess.
+   */
+  unread?: boolean;
   contextUsage?: ContextUsage;
   /** Best-effort fork lineage. */
   parentSessionId?: string;
