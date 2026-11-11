@@ -3,10 +3,11 @@ id: TASK-78.7
 title: >-
   Replace private-session transcript fixtures with fixtures recorded from
   non-private sessions
-status: To Do
+status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11 21:16'
+updated_date: '2026-11-11 21:19'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -34,3 +35,17 @@ Some transcript fixtures under packages/transcript/test/fixtures are scrubbed re
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Investigation report: ~/.config/vsagent/history-rewrite/task-78.7-investigation.md (untracked; a read-only agent produced it).
+Private fixtures: forked.jsonl with 3 sidecars and their .meta.json files; compaction-and-patch.jsonl with its acompact sidecar. Needs review: subagents.jsonl, where one sidecar lists other projects' directory names. Keep: compact-boundary.jsonl (synthetic). search.test.ts also has private inline strings. scrub-fixture.mjs copies .meta.json verbatim.
+Increments, each in its own worktree and about 40 tool calls:
+1. Tooling: make scrub-fixture.mjs scrub .meta.json; add a leak-check script driven by the identity rules; experiment with /compact and --fork-session under claude -p.
+2. Replace compaction-and-patch (needs compaction, a non-empty structuredPatch, more than 10 tools, more than 90% resolved); adjust sidecar.test.ts:135.
+3. Replace forked (Agent calls with matching sidecar meta, titles, file-history, meta caveat, slash and /clear records, a Bash pair); re-pin the search.test.ts ids and strings and the reduce.test.ts counts at equal strength; genericize the private test literals.
+4. Review or re-record subagents.jsonl and its sidecars; re-pin chain-tokens, reduce and store-meta if re-recorded.
+5. Run the transcript tests, the full suite and the leak check; record the replaced paths for TASK-78.6; the owner reads every new fixture.
+Sourcing (awaiting user choice): (b) record new sessions in a throwaway demo project with the claude CLI, or (a) reuse existing vsagent dev sessions, which still need a full read.
+<!-- SECTION:PLAN:END -->

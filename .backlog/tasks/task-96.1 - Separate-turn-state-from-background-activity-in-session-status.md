@@ -4,7 +4,7 @@ title: Separate turn state from background activity in session status
 status: To Do
 assignee: []
 created_date: '2026-09-27 22:37'
-updated_date: '2026-09-29 04:45'
+updated_date: '2026-11-11 18:22'
 labels:
   - lifecycle
 dependencies: []

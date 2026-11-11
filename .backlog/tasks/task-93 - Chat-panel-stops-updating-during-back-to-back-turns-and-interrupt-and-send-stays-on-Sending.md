@@ -3,17 +3,18 @@ id: TASK-93
 title: >-
   Chat panel stops updating during back-to-back turns and interrupt-and-send
   stays on Sending
+type: bug
 status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-27 05:23'
-updated_date: '2026-09-28 02:14'
+updated_date: '2026-11-11 18:22'
 labels:
   - lifecycle
-dependencies: []
+dependencies:
+  - TASK-96.1
 documentation:
   - _memory/knowledgeBase/designs/agent-lifecycle.md
-type: bug
 ordinal: 195152
 ---
 

@@ -3,11 +3,11 @@ id: TASK-45
 title: >-
   sidebar/daemon/tab-title - session title needs to be updated without manual
   refresh
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:10'
-updated_date: '2026-10-04 08:35'
+updated_date: '2026-11-11 20:55'
 labels: []
 dependencies: []
 ---
