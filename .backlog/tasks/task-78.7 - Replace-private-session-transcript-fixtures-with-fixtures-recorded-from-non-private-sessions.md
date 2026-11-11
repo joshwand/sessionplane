@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11 21:16'
-updated_date: '2026-11-11 21:19'
+updated_date: '2026-11-11 21:22'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -51,3 +51,9 @@ Sourcing (awaiting user choice): (b) record new sessions in a throwaway demo pro
 
 User choice: sourcing (a), reuse existing vsagent development sessions. The claude -p experiment is dropped from increment 1. Candidates get an agent pre-screen for private content (reported by category and line, never quoted), then the owner reads each chosen scrubbed fixture.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[6e78991e-8150-4a9b-bd30-6be16b7fc01a] Candidate screening (read-only agent; report at ~/.config/vsagent/history-rewrite/task-78.7-screening.md). Recommended: session 17997339 for compaction-and-patch, with its subagents dir dropped so listSidecars returns []; 8700cc1b for forked, pruned to 3 sidecars and leaving out the sidecar that lists other projects' directories. Neither the old forked fixture nor any candidate has forkedFrom or duplicate-parent structure, so the fixture name does not imply a structural requirement. Gaps: no skill-preamble isMeta record anywhere; Agent counts and isMeta counts must be re-pinned. Privacy findings: (1) usernames survive in truncated form ("/Users/j"), because scrub-fixture truncates strings before sanitizing, so it must sanitize first; (2) the username appears in ls owner columns; (3) a claude.ai design-project URL with a project id; (4) names of the owner's connected mail and drive services in tool lists. Awaiting a user decision on (4).
+<!-- SECTION:NOTES:END -->
