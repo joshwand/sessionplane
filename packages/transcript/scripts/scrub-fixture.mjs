@@ -4,11 +4,18 @@
 // usage numbers) while shortening and hashing free-text content so fixtures
 // are safe to commit. Also copies + scrubs subagent sidecars.
 //
+// Sidecar *.meta.json files get the same string truncation and identity
+// sanitizing; identifier-like fields (STRUCTURAL_META_KEYS) are kept intact.
+//
 // Usage: node scrub-fixture.mjs <transcript.jsonl> <output-dir> [fixture-name]
+//
+// Check committed fixtures for leftover private content with
+// check-fixture-leaks.mjs (`pnpm --filter @vsagent/transcript run check:fixtures`).
 
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { sanitizeIdentity } from './sanitize-identity.mjs';
 
 const CONTENT_KEYS = new Set([
@@ -47,6 +54,21 @@ function scrubValue(value, key) {
   return value;
 }
 
+// Meta fields the transcript reader and tests depend on; copied unchanged.
+const STRUCTURAL_META_KEYS = new Set(['agentId', 'agentType', 'toolUseId', 'model', 'permissionMode', 'spawnDepth']);
+
+export function scrubMeta(meta) {
+  const out = {};
+  for (const [k, v] of Object.entries(meta)) {
+    out[k] = STRUCTURAL_META_KEYS.has(k) ? v : scrubValue(v, k);
+  }
+  return out;
+}
+
+export function scrubMetaText(text, rules) {
+  return sanitizeIdentity(JSON.stringify(scrubMeta(JSON.parse(text))) + '\n', rules);
+}
+
 function scrubJsonl(inputPath, outputPath) {
   const lines = readFileSync(inputPath, 'utf8').split('\n');
   const out = [];
@@ -61,25 +83,27 @@ function scrubJsonl(inputPath, outputPath) {
   writeFileSync(outputPath, sanitizeIdentity(out.join('\n') + '\n'));
 }
 
-const [, , input, outputDir, fixtureName] = process.argv;
-if (!input || !outputDir) {
-  console.error('usage: scrub-fixture.mjs <transcript.jsonl> <output-dir> [fixture-name]');
-  process.exit(1);
-}
-
-const sessionId = basename(input, '.jsonl');
-const name = fixtureName ?? sessionId;
-mkdirSync(outputDir, { recursive: true });
-scrubJsonl(input, join(outputDir, `${name}.jsonl`));
-
-const subagentsDir = join(dirname(input), sessionId, 'subagents');
-if (existsSync(subagentsDir)) {
-  const outSub = join(outputDir, name, 'subagents');
-  mkdirSync(outSub, { recursive: true });
-  for (const entry of readdirSync(subagentsDir)) {
-    const src = join(subagentsDir, entry);
-    if (entry.endsWith('.meta.json')) copyFileSync(src, join(outSub, entry));
-    else if (entry.endsWith('.jsonl')) scrubJsonl(src, join(outSub, entry));
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [, , input, outputDir, fixtureName] = process.argv;
+  if (!input || !outputDir) {
+    console.error('usage: scrub-fixture.mjs <transcript.jsonl> <output-dir> [fixture-name]');
+    process.exit(1);
   }
+
+  const sessionId = basename(input, '.jsonl');
+  const name = fixtureName ?? sessionId;
+  mkdirSync(outputDir, { recursive: true });
+  scrubJsonl(input, join(outputDir, `${name}.jsonl`));
+
+  const subagentsDir = join(dirname(input), sessionId, 'subagents');
+  if (existsSync(subagentsDir)) {
+    const outSub = join(outputDir, name, 'subagents');
+    mkdirSync(outSub, { recursive: true });
+    for (const entry of readdirSync(subagentsDir)) {
+      const src = join(subagentsDir, entry);
+      if (entry.endsWith('.meta.json')) writeFileSync(join(outSub, entry), scrubMetaText(readFileSync(src, 'utf8')));
+      else if (entry.endsWith('.jsonl')) scrubJsonl(src, join(outSub, entry));
+    }
+  }
+  console.log(`fixture written: ${join(outputDir, `${name}.jsonl`)}`);
 }
-console.log(`fixture written: ${join(outputDir, `${name}.jsonl`)}`);
