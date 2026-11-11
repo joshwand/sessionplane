@@ -21,7 +21,7 @@ function run(paths: string[], rules = rulesPath) {
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'leak-check-'));
   rulesPath = join(root, 'rules.txt');
-  writeFileSync(rulesPath, 'literal:Acme Widgets==>Project A\nregex:zebra-[0-9]+\n');
+  writeFileSync(rulesPath, 'literal:Acme Widgets==>Project A\nregex:zebra-[0-9]+\nregex:[a-z]+@example\\.com==>user@example.invalid\n');
   mkdirSync(join(root, 'clean'));
   mkdirSync(join(root, 'dirty'));
   writeFileSync(
@@ -38,6 +38,7 @@ beforeAll(() => {
       '{"d":"-home-someone-proj"} zebra-42',
     ].join('\n') + '\n',
   );
+  writeFileSync(join(root, 'clean', 'c.jsonl'), '{"mail":"user@example.invalid"}\n');
 });
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));

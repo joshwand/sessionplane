@@ -3,7 +3,7 @@
 //
 // Applies every rule of the private identity rules file (see sanitize-identity.mjs;
 // $VSAGENT_IDENTITY_RULES, default ~/.config/vsagent/identity-rules.txt) as a
-// detector, and adds generic checks:
+// detector (a match counts only if applying the rule would change the text), and adds generic checks:
 //   home-path     absolute /Users/<name> or /home/<name> other than the placeholder user
 //   email         e-mail addresses outside example.invalid and example.com
 //   project-dir   mangled ~/.claude/projects directory names (-Users-<name>-...)
@@ -41,11 +41,13 @@ function hasDisallowed(text, pattern, isAllowed) {
 }
 
 export function buildChecks(rules) {
-  const checks = rules.map(([pattern], index) => ({
+  const checks = rules.map(([pattern, replacement], index) => ({
     name: `rule ${index + 1}`,
+    // A match counts only when replacing it would change the text; a replacement
+    // that matches its own pattern (a placeholder) is not a leak.
     test: (text) => {
       pattern.lastIndex = 0;
-      return pattern.test(text);
+      return text.replace(pattern, replacement) !== text;
     },
   }));
   checks.push(
