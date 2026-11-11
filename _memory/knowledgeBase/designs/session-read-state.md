@@ -1,6 +1,8 @@
 # Session read/unread state
 
-Status: approved product decisions (TASK-10); implementation in progress.
+Status: approved (TASK-10). Daemon store, extension wiring and sidebar rendering with
+inline controls are implemented; native menu entries are in progress. Visual acceptance
+in a real VS Code window is outstanding.
 
 Read state tells the user which sessions have produced something they have not
 yet looked at. It is vsagent-owned state, independent of session status, pin,
@@ -57,15 +59,25 @@ exist in the listing are pruned.
 
 ## Presentation
 
-- Sidebar row: a small unread dot in the content column and a stronger title
-  weight, distinct from status marks and colors (see sidebar visual spec).
-- Row context menu: Mark read / Mark unread. Overflow and project group menus:
-  Mark all read for the scope.
-- Project group header rollup includes an unread count of non-archived sessions.
+- Sidebar row: a small unread dot (`--va-unread-dot`) before the title and a heavier
+  title weight, distinct from status marks and colors. "Unread" is part of the row's
+  accessible name.
+- Each action is offered both inline (hover controls, like pin and archive) and in
+  the native VS Code menus: Mark read / Mark unread on the row; Mark all read on the
+  project group header and in the sidebar toolbar/overflow menu.
+- Project group header shows an unread count of non-archived sessions.
+- When `Session.unread` is absent (older daemon) no dot, count or read action appears.
 
 ## Owners
 
 - `protocol`: `Session.unread`, `sessions.markRead`.
-- `daemon`: read-state store, unread computation in session publication.
-- `extension`: chat panel visibility to `markRead`, sidebar message routing.
-- `session-view` and `webview/src/sidebar/`: rollup counts, row and menu rendering.
+- `daemon`: `read-state.ts` (`ReadStateStore`, `read-state.json` in the vsagent home).
+- `daemon`: unread stamped in `DaemonServer.decorate()`; pruning on a full
+  `sessions.list` skips providers whose listing was incomplete in that call
+  (`SessionService.listSessions(projectPath, reportIncomplete)`), so a failed Codex
+  listing never erases Codex records.
+- `extension`: `ChatPanels` marks a session read (500 ms per-panel debounce) only while
+  its panel is visible, the window is focused and the latest session is unread;
+  sidebar `setRead` messages and native menu commands go through `markSessionsRead`.
+- `session-view`: the `setRead` sidebar message. `webview/src/sidebar/`: unread
+  selection and rollup helpers in `model.ts`, row and header rendering in `Sidebar.tsx`.
