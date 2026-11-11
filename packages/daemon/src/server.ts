@@ -2456,7 +2456,7 @@ export class DaemonServer {
       }
       case 'sessions.list': {
         const p = params as RpcRequestMap['sessions.list']['params'];
-        const sessions = await this.sessions.listSessions(p.projectPath);
+        const { sessions, incompleteProviders } = await this.sessions.listSessionsWithCompleteness(p.projectPath);
         const known = new Set(sessions.map((s) => s.sessionId));
         for (const session of this.created.values()) {
           if (known.has(session.sessionId)) continue;
@@ -2469,9 +2469,7 @@ export class DaemonServer {
           sessions.map((s) => this.coldTasks.revalidate(s.sessionId, s.transcriptPath)),
         );
         if (p.projectPath === undefined && this.readState !== undefined) {
-          const incomplete = new Set<AgentProvider>();
-          if (!this.sessions.codexListingComplete) incomplete.add('codex');
-          const pruned = this.readState.prune(new Set(sessions.map((s) => s.sessionId)), incomplete);
+          const pruned = this.readState.prune(new Set(sessions.map((s) => s.sessionId)), incompleteProviders);
           if (pruned.length > 0) await this.readState.flush().catch((error: unknown) => log('error', `failed to write read state: ${String(error)}`));
         }
         return sessions.map((s) => this.decorate(s));

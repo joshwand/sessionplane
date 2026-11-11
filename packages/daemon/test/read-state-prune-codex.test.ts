@@ -32,6 +32,8 @@ const codexSession: Session = {
 
 let codexFails = false;
 let codexListed: Session[] = [codexSession];
+/** Per-call overrides consumed in call order: reject, or resolve after a delay. */
+const codexCalls: ('fail' | 'slow-ok')[] = [];
 let server: DaemonServer;
 let port: number;
 let token: string;
@@ -55,6 +57,9 @@ beforeAll(async () => {
       return { state: 'available' };
     },
     async listSessions() {
+      const next = codexCalls.shift();
+      if (next === 'fail') throw new Error('app-server down');
+      if (next === 'slow-ok') await new Promise((r) => setTimeout(r, 150));
       if (codexFails) throw new Error('app-server down');
       return codexListed;
     },
@@ -116,5 +121,20 @@ describe('read-state pruning with a failing Codex listing', () => {
     codexListed = [];
     await call('sessions.list');
     expect(records()[CODEX_ID]).toBeUndefined();
+  });
+
+  it('does not let a concurrent successful listing vouch for a failed one', async () => {
+    codexListed = [codexSession];
+    await call('sessions.markRead', { sessionIds: [CODEX_ID], read: false });
+    codexListed = [];
+    // The first listing fails at once; the second succeeds later but, being a
+    // separate call, must not change what the first call concludes.
+    codexCalls.push('fail', 'slow-ok');
+    const failing = call('sessions.list');
+    await new Promise((r) => setTimeout(r, 20));
+    const succeeding = call('sessions.list');
+    await failing;
+    expect(records()[CODEX_ID]).toBeDefined();
+    await succeeding;
   });
 });

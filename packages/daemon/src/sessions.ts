@@ -5,7 +5,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
-import type { ProjectRef, Session, SessionStatus } from '@vsagent/protocol';
+import type { AgentProvider, ProjectRef, Session, SessionStatus } from '@vsagent/protocol';
 import { ClaudeStore, type LastToolUse, type SessionMeta } from '@vsagent/transcript';
 
 import type { DaemonEnv } from './env.js';
@@ -260,7 +260,7 @@ export class SessionService {
         lastActivityMs: project.lastActivityMs,
       }]),
     );
-    for (const session of await this.listCodexSessions()) {
+    for (const session of (await this.listCodexSessions()).sessions) {
       const activity = Date.parse(session.lastActivityAt);
       const previous = projects.get(session.project.rootPath);
       if (previous === undefined || activity > previous.lastActivityMs) {
@@ -273,13 +273,27 @@ export class SessionService {
   }
 
   async listSessions(projectPath?: string): Promise<Session[]> {
+    return (await this.listSessionsWithCompleteness(projectPath)).sessions;
+  }
+
+  /**
+   * List sessions and report which providers could not be enumerated. An
+   * absent session from an incomplete provider proves nothing about whether it
+   * still exists, so callers that act on absence (pruning) must consult this.
+   */
+  async listSessionsWithCompleteness(
+    projectPath?: string,
+  ): Promise<{ sessions: Session[]; incompleteProviders: Set<AgentProvider> }> {
     const sessions = await this.allSessions();
     const filtered =
       projectPath === undefined ? sessions : sessions.filter((s) => s.cwd === projectPath);
-    return [
-      ...filtered.map((meta) => this.toSession(meta)),
-      ...(await this.listCodexSessions(projectPath)),
-    ].sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
+    const codex = await this.listCodexSessions(projectPath);
+    return {
+      sessions: [...filtered.map((meta) => this.toSession(meta)), ...codex.sessions].sort((x, y) =>
+        y.lastActivityAt.localeCompare(x.lastActivityAt),
+      ),
+      incompleteProviders: new Set<AgentProvider>(codex.complete ? [] : ['codex']),
+    };
   }
 
   async findSession(sessionId: string): Promise<Session | undefined> {
@@ -304,29 +318,19 @@ export class SessionService {
     return this.codexCatalog.createSession(options);
   }
 
-  /**
-   * Whether the most recent listing enumerated Codex sessions successfully.
-   * False when Codex is not configured or its catalog failed, in which case
-   * an absent Codex session proves nothing about whether it still exists.
-   */
-  codexListingComplete = false;
-
-  private async listCodexSessions(projectPath?: string): Promise<Session[]> {
-    if (this.codexCatalog === undefined) {
-      this.codexListingComplete = false;
-      return [];
-    }
+  /** `complete` is false when Codex is not configured or its catalog failed. */
+  private async listCodexSessions(
+    projectPath?: string,
+  ): Promise<{ sessions: Session[]; complete: boolean }> {
+    if (this.codexCatalog === undefined) return { sessions: [], complete: false };
     try {
-      const listed = await this.codexCatalog.listSessions(projectPath);
-      this.codexListingComplete = true;
-      return listed;
+      return { sessions: await this.codexCatalog.listSessions(projectPath), complete: true };
     } catch (error) {
-      this.codexListingComplete = false;
       // Claude remains usable when Codex is not installed or not signed in.
       if (process.env['VSAGENT_DEBUG_RUNNER'] === '1') {
         console.error(`[codex-catalog] ${String(error)}`);
       }
-      return [];
+      return { sessions: [], complete: false };
     }
   }
 
