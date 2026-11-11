@@ -171,6 +171,13 @@ export type SidebarViewMessage =
    */
   | { type: 'archiveGroup'; projectName: string; sessionIds: string[] }
   /**
+   * Mark sessions read or unread, from a row's Mark read / Mark unread
+   * actions and the Mark all read control. The host forwards it to the
+   * daemon's `sessions.markRead`; the daemon owns the state and republishes
+   * the changed sessions, so the view waits for that update to redraw.
+   */
+  | { type: 'setRead'; sessionIds: string[]; read: boolean }
+  /**
    * Stop one delegated task from its nested row, through the existing
    * `sessions.stopTask` RPC. The task is named by the session it belongs to
    * and the substrate's own task id, which is what that RPC takes. Success is

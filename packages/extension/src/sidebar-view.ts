@@ -103,6 +103,11 @@ export interface SidebarHandlers {
    */
   archiveGroup: (projectName: string, sessionIds: string[]) => void;
   /**
+   * Mark sessions read or unread, which the host forwards to the daemon's
+   * `sessions.markRead`; the daemon's session updates redraw the rows.
+   */
+  setRead: (sessionIds: string[], read: boolean) => void;
+  /**
    * Stop one delegated task, from the stop control on its nested row. The
    * daemon's `sessions.stopTask` is what answers it; the view is told nothing
    * on success, because the session update carrying the task's stopped state
@@ -204,6 +209,8 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
           this.handlers.setPinned(message.sessionId, message.pinned);
         } else if (message.type === 'setArchived') {
           this.handlers.setArchived(message.sessionId, message.archived);
+        } else if (message.type === 'setRead') {
+          this.handlers.setRead(message.sessionIds, message.read);
         } else if (message.type === 'archiveGroup') {
           this.handlers.archiveGroup(message.projectName, message.sessionIds);
         } else if (message.type === 'stopTask') {

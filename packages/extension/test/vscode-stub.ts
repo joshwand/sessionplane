@@ -44,6 +44,10 @@ export const window = {
   },
   /** The active VS Code window receives permission toasts; inactive windows do not queue them. */
   state: { focused: true },
+  /** Source for window focus changes; a test fires `windowStateEvents` after flipping `state.focused`. */
+  onDidChangeWindowState: (listener: (state: { focused: boolean }) => void) => {
+    return windowStateEvents.event(listener);
+  },
   showWarningMessage: (message: string) => {
     window.warnings.push(message);
     return Promise.resolve(undefined);
@@ -174,6 +178,9 @@ export class EventEmitter<T> {
     this.listeners.clear();
   }
 }
+
+/** Source for `window.onDidChangeWindowState`. */
+export const windowStateEvents = new EventEmitter<{ focused: boolean }>();
 
 /** Source for `window.tabGroups.onDidChangeTabs`. */
 export const tabEvents = new EventEmitter<{ closed: readonly unknown[] }>();

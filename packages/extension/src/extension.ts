@@ -469,6 +469,9 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     setArchived: (sessionId, archived) => {
       void sessionState.setArchived(sessionId, archived);
     },
+    setRead: (sessionIds, read) => {
+      void markSessionsRead(client, sessionIds, read, (m) => output.appendLine(m));
+    },
     archiveGroup: (projectName, sessionIds) => {
       void archiveGroupWithConfirm(sessionState, confirmArchiveGroup, projectName, sessionIds);
     },
@@ -1127,6 +1130,25 @@ const DAEMON_NOT_CONNECTED_MESSAGE = 'daemon not connected yet';
  * row that asked, which is what hands its stop control back. The row cannot
  * infer either for itself — nothing else is ever posted about a stop.
  */
+/** Asks the daemon to mark sessions read or unread; failures are logged and warned about. */
+export async function markSessionsRead(
+  daemon: Pick<DaemonClient, 'call' | 'connected'> | undefined,
+  sessionIds: string[],
+  read: boolean,
+  log: (message: string) => void,
+): Promise<void> {
+  if (daemon === undefined || !daemon.connected) {
+    void vscode.window.showWarningMessage(`vsagent: ${DAEMON_NOT_CONNECTED_MESSAGE}`);
+    return;
+  }
+  try {
+    await daemon.call('sessions.markRead', { sessionIds, read });
+  } catch (error) {
+    log(`mark ${read ? 'read' : 'unread'} failed for ${sessionIds.length} session(s): ${String(error)}`);
+    void vscode.window.showWarningMessage(`vsagent: could not mark sessions ${read ? 'read' : 'unread'}: ${String(error)}`);
+  }
+}
+
 async function stopSessionTask(
   sessionId: string,
   taskId: string,
