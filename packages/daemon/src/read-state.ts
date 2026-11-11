@@ -9,7 +9,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-import type { SessionStatus } from '@vsagent/protocol';
+import type { AgentProvider, SessionStatus } from '@vsagent/protocol';
 
 import type { DaemonEnv } from './env.js';
 
@@ -17,6 +17,8 @@ export const READ_STATE_VERSION = 1;
 const READ_STATE_FILE_NAME = 'read-state.json';
 
 export interface ReadRecord {
+  /** Owning runtime, so pruning can spare a source whose listing failed. */
+  provider?: AgentProvider;
   /** ISO watermark: activity at or before this time has been seen. */
   readAt?: string;
   /** Keeps the session unread until the next read event. */
@@ -66,6 +68,7 @@ function parseFile(raw: string): ReadStateFile | undefined {
     for (const [id, value] of Object.entries(rawSessions)) {
       if (!isRecord(value)) continue;
       const record: ReadRecord = {};
+      if (value['provider'] === 'claude' || value['provider'] === 'codex') record.provider = value['provider'];
       if (isIsoTime(value['readAt'])) record.readAt = value['readAt'];
       if (value['markedUnread'] === true) record.markedUnread = true;
       sessions[id] = record;
@@ -125,26 +128,35 @@ export class ReadStateStore {
    * activity time so a read watermark is never earlier than it. Returns the
    * ids whose record changed.
    */
-  mark(sessions: { sessionId: string; lastActivityAt: string }[], read: boolean): string[] {
+  mark(
+    sessions: { sessionId: string; lastActivityAt: string; provider?: AgentProvider }[],
+    read: boolean,
+  ): string[] {
     const changed: string[] = [];
     const nowIso = this.now().toISOString();
-    for (const { sessionId, lastActivityAt } of sessions) {
+    for (const { sessionId, lastActivityAt, provider } of sessions) {
       const before = this.records.get(sessionId);
+      const owner = provider === undefined ? {} : { provider };
       const after: ReadRecord = read
-        ? { readAt: laterOf(nowIso, lastActivityAt) }
-        : { ...(before?.readAt === undefined ? {} : { readAt: before.readAt }), markedUnread: true };
-      if (before?.readAt === after.readAt && before?.markedUnread === after.markedUnread) continue;
+        ? { ...owner, readAt: laterOf(nowIso, lastActivityAt) }
+        : { ...owner, ...(before?.readAt === undefined ? {} : { readAt: before.readAt }), markedUnread: true };
+      if (before?.readAt === after.readAt && before?.markedUnread === after.markedUnread && before?.provider === after.provider) continue;
       this.records.set(sessionId, after);
       changed.push(sessionId);
     }
     return changed;
   }
 
-  /** Drop records for sessions not in `live`. Returns the dropped ids. */
-  prune(live: ReadonlySet<string>): string[] {
+  /**
+   * Drop records for sessions not in `live`, sparing records owned by a
+   * provider in `incomplete` (its listing failed, so absence proves nothing).
+   * Records without a provider are Claude's. Returns the dropped ids.
+   */
+  prune(live: ReadonlySet<string>, incomplete: ReadonlySet<AgentProvider> = new Set()): string[] {
     const dropped: string[] = [];
-    for (const id of [...this.records.keys()]) {
+    for (const [id, record] of [...this.records]) {
       if (live.has(id)) continue;
+      if (incomplete.has(record.provider ?? 'claude')) continue;
       this.records.delete(id);
       dropped.push(id);
     }

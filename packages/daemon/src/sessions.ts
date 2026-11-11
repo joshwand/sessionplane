@@ -304,11 +304,24 @@ export class SessionService {
     return this.codexCatalog.createSession(options);
   }
 
+  /**
+   * Whether the most recent listing enumerated Codex sessions successfully.
+   * False when Codex is not configured or its catalog failed, in which case
+   * an absent Codex session proves nothing about whether it still exists.
+   */
+  codexListingComplete = false;
+
   private async listCodexSessions(projectPath?: string): Promise<Session[]> {
-    if (this.codexCatalog === undefined) return [];
+    if (this.codexCatalog === undefined) {
+      this.codexListingComplete = false;
+      return [];
+    }
     try {
-      return await this.codexCatalog.listSessions(projectPath);
+      const listed = await this.codexCatalog.listSessions(projectPath);
+      this.codexListingComplete = true;
+      return listed;
     } catch (error) {
+      this.codexListingComplete = false;
       // Claude remains usable when Codex is not installed or not signed in.
       if (process.env['VSAGENT_DEBUG_RUNNER'] === '1') {
         console.error(`[codex-catalog] ${String(error)}`);

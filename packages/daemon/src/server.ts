@@ -2469,7 +2469,9 @@ export class DaemonServer {
           sessions.map((s) => this.coldTasks.revalidate(s.sessionId, s.transcriptPath)),
         );
         if (p.projectPath === undefined && this.readState !== undefined) {
-          const pruned = this.readState.prune(new Set(sessions.map((s) => s.sessionId)));
+          const incomplete = new Set<AgentProvider>();
+          if (!this.sessions.codexListingComplete) incomplete.add('codex');
+          const pruned = this.readState.prune(new Set(sessions.map((s) => s.sessionId)), incomplete);
           if (pruned.length > 0) await this.readState.flush().catch((error: unknown) => log('error', `failed to write read state: ${String(error)}`));
         }
         return sessions.map((s) => this.decorate(s));
