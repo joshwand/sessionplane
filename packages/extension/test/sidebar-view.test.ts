@@ -25,6 +25,8 @@ import {
   resolveRowSession,
   rowCommandTarget,
   rowFolderPath,
+  unreadIdsTarget,
+  HAS_UNREAD_CONTEXT_KEY,
   type SubagentRef,
 } from '../src/sidebar-view.js';
 import { WEBVIEW_DIST_DIR, webviewHtml } from '../src/webview-html.js';
@@ -1044,6 +1046,86 @@ describe('groupCommandTarget', () => {
     for (const argument of [undefined, null, 42, {}, { sessionIds: 'not-an-array' }]) {
       expect(groupCommandTarget(argument)).toEqual({ projectName: undefined, sessionIds: [] });
     }
+  });
+});
+
+describe('unreadIdsTarget', () => {
+  it('reads the unread ids off a group context and drops non-strings', () => {
+    expect(unreadIdsTarget({ unreadSessionIds: ['a', 7, 'b'] })).toEqual(['a', 'b']);
+  });
+
+  it('names nothing for an argument that names nothing', () => {
+    for (const argument of [undefined, null, 42, {}, { unreadSessionIds: 'x' }]) {
+      expect(unreadIdsTarget(argument)).toEqual([]);
+    }
+  });
+});
+
+describe('the Mark Read menu contributions', () => {
+  const manifest = JSON.parse(readFileSync(join(EXTENSION_ROOT, 'package.json'), 'utf8')) as {
+    contributes: {
+      commands: { command: string; title: string }[];
+      menus: Record<string, { command: string; when: string; group?: string }[]>;
+    };
+  };
+  const menus = manifest.contributes.menus;
+  const whenOf = (menu: string, command: string): string =>
+    menus[menu].find((item) => item.command === command)?.when ?? '';
+
+  it('contributes the four commands and hides the context-only ones from the palette', () => {
+    const known = new Set(manifest.contributes.commands.map((c) => c.command));
+    for (const command of [
+      'vsagent.markSessionRead',
+      'vsagent.markSessionUnread',
+      'vsagent.markProjectSessionsRead',
+      'vsagent.markAllSessionsRead',
+    ]) {
+      expect(known.has(command), command).toBe(true);
+    }
+    for (const command of [
+      'vsagent.markSessionRead',
+      'vsagent.markSessionUnread',
+      'vsagent.markProjectSessionsRead',
+    ]) {
+      expect(whenOf('commandPalette', command), command).toBe('false');
+    }
+    expect(whenOf('commandPalette', 'vsagent.markAllSessionsRead')).toBe(HAS_UNREAD_CONTEXT_KEY);
+  });
+
+  it('offers Mark Read on unread rows and Mark Unread on read rows, neither when unknown', () => {
+    expect(whenOf('webview/context', 'vsagent.markSessionRead')).toContain(
+      "vsagentReadState == 'unread'",
+    );
+    expect(whenOf('webview/context', 'vsagent.markSessionUnread')).toContain(
+      "vsagentReadState == 'read'",
+    );
+  });
+
+  it('offers group Mark All Read only on a group with unread sessions', () => {
+    const when = whenOf('webview/context', 'vsagent.markProjectSessionsRead');
+    expect(when).toContain("webviewSection == 'vsagentProject'");
+    expect(when).toContain('vsagentHasUnread');
+  });
+
+  it('puts overflow Mark All Read in the overflow menu, shown only while something is unread', () => {
+    const item = menus['view/title'].find((i) => i.command === 'vsagent.markAllSessionsRead');
+    expect(item?.when).toBe(`view == vsagent.sessions && ${HAS_UNREAD_CONTEXT_KEY}`);
+    expect(item?.group?.startsWith('navigation')).toBe(false);
+  });
+});
+
+describe('unread tracking on the provider', () => {
+  it('lists unread ids and publishes the hasUnread context key as the list changes', () => {
+    commands.executed.length = 0;
+    const p = new SidebarViewProvider(context, {} as never);
+    p.setSessions([session('a', { unread: true }), session('b', { unread: false }), session('c')]);
+    expect(p.unreadSessionIds()).toEqual(['a']);
+    const last = (): unknown =>
+      commands.executed.filter((c) => c.args[0] === HAS_UNREAD_CONTEXT_KEY).at(-1)?.args[1];
+    expect(last()).toBe(true);
+    p.setSessions([session('b', { unread: false })]);
+    expect(p.unreadSessionIds()).toEqual([]);
+    expect(last()).toBe(false);
   });
 });
 
