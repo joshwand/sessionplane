@@ -48,4 +48,6 @@ Increments, each in its own worktree and about 40 tool calls:
 4. Review or re-record subagents.jsonl and its sidecars; re-pin chain-tokens, reduce and store-meta if re-recorded.
 5. Run the transcript tests, the full suite and the leak check; record the replaced paths for TASK-78.6; the owner reads every new fixture.
 Sourcing (awaiting user choice): (b) record new sessions in a throwaway demo project with the claude CLI, or (a) reuse existing vsagent dev sessions, which still need a full read.
+
+User choice: sourcing (a), reuse existing vsagent development sessions. The claude -p experiment is dropped from increment 1. Candidates get an agent pre-screen for private content (reported by category and line, never quoted), then the owner reads each chosen scrubbed fixture.
 <!-- SECTION:PLAN:END -->
