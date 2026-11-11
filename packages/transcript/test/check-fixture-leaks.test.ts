@@ -1,0 +1,68 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+const script = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'check-fixture-leaks.mjs');
+
+let root: string;
+let rulesPath: string;
+
+function run(paths: string[], rules = rulesPath) {
+  return spawnSync(process.execPath, [script, ...paths], {
+    encoding: 'utf8',
+    env: { ...process.env, VSAGENT_IDENTITY_RULES: rules },
+  });
+}
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'leak-check-'));
+  rulesPath = join(root, 'rules.txt');
+  writeFileSync(rulesPath, 'literal:Acme Widgets==>Project A\nregex:zebra-[0-9]+\n');
+  mkdirSync(join(root, 'clean'));
+  mkdirSync(join(root, 'dirty'));
+  writeFileSync(
+    join(root, 'clean', 'a.jsonl'),
+    '{"cwd":"/Users/dev/proj","mail":"user@example.invalid","d":"-Users-dev-proj"}\n',
+  );
+  writeFileSync(
+    join(root, 'dirty', 'b.jsonl'),
+    [
+      '{"ok":1}',
+      '{"t":"about Acme Widgets"}',
+      '{"cwd":"/Users/someone/proj"}',
+      '{"mail":"user@example.invalid"}',
+      '{"d":"-home-someone-proj"} zebra-42',
+    ].join('\n') + '\n',
+  );
+});
+
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+describe('check-fixture-leaks', () => {
+  it('passes clean fixtures', () => {
+    const r = run([join(root, 'clean')]);
+    expect(r.status).toBe(0);
+  });
+
+  it('reports rule numbers, check names and lines without matched text', () => {
+    const r = run([join(root, 'dirty')]);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('b.jsonl: rule 1: line 2');
+    expect(r.stdout).toContain('b.jsonl: rule 2: line 5');
+    expect(r.stdout).toContain('b.jsonl: home-path: line 3');
+    expect(r.stdout).toContain('b.jsonl: email: line 4');
+    expect(r.stdout).toContain('b.jsonl: project-dir: line 5');
+    expect(r.stdout).not.toMatch(/Acme|someone|corp\.test|zebra/);
+  });
+
+  it('fails loudly when the rules file is missing', () => {
+    const missing = join(root, 'nope.txt');
+    const r = run([join(root, 'clean')], missing);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain(missing);
+  });
+});

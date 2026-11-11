@@ -15,7 +15,8 @@
     "build": "tsc -b",
     "watch": "tsc -b --watch",
     "test": "vitest run",
-    "demo": "tsc -b && node dist/demo.js"
+    "demo": "tsc -b && node dist/demo.js",
+    "check:fixtures": "node scripts/check-fixture-leaks.mjs"
   },
   "dependencies": {
     "@vsagent/protocol": "workspace:*",

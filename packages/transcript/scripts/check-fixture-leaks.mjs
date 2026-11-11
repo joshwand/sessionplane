@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+// Detects private content left in committed test fixtures.
+//
+// Applies every rule of the private identity rules file (see sanitize-identity.mjs;
+// $VSAGENT_IDENTITY_RULES, default ~/.config/vsagent/identity-rules.txt) as a
+// detector, and adds generic checks:
+//   home-path     absolute /Users/<name> or /home/<name> other than the placeholder user
+//   email         e-mail addresses outside example.invalid and example.com
+//   project-dir   mangled ~/.claude/projects directory names (-Users-<name>-...)
+//                 other than the placeholder user
+//
+// Output lists, per file, the rule number (1-based among non-blank rule lines) or
+// check name and the line numbers. Matched text is never printed. Line 0 means the
+// file path itself matched. Exit status is 1 on any finding, 2 when the rules file
+// is missing or unreadable.
+//
+// Usage: node check-fixture-leaks.mjs [path...]   (default: ../test/fixtures)
+//        pnpm --filter @vsagent/transcript run check:fixtures
+// Scrub a transcript into a fixture (including sidecar meta files) with
+// scrub-fixture.mjs.
+
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { identityRulesPath, loadIdentityRules } from './sanitize-identity.mjs';
+
+const PLACEHOLDER_USER = 'dev';
+const ALLOWED_EMAIL_DOMAINS = new Set(['example.invalid', 'example.com']);
+const DEFAULT_FIXTURES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'test', 'fixtures');
+
+const HOME_PATH = /\/(?:Users|home)\/([A-Za-z0-9_.-]+)/g;
+const EMAIL = /[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
+const PROJECT_DIR = /-(?:Users|home)-([A-Za-z0-9_]+)-/g;
+
+function hasDisallowed(text, pattern, isAllowed) {
+  pattern.lastIndex = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (!isAllowed(match[1])) return true;
+  }
+  return false;
+}
+
+export function buildChecks(rules) {
+  const checks = rules.map(([pattern], index) => ({
+    name: `rule ${index + 1}`,
+    test: (text) => {
+      pattern.lastIndex = 0;
+      return pattern.test(text);
+    },
+  }));
+  checks.push(
+    { name: 'home-path', test: (t) => hasDisallowed(t, HOME_PATH, (u) => u === PLACEHOLDER_USER) },
+    { name: 'email', test: (t) => hasDisallowed(t, EMAIL, (d) => ALLOWED_EMAIL_DOMAINS.has(d.toLowerCase())) },
+    { name: 'project-dir', test: (t) => hasDisallowed(t, PROJECT_DIR, (u) => u === PLACEHOLDER_USER) },
+  );
+  return checks;
+}
+
+// Returns [{ file, check, lines }] with no matched text.
+export function findLeaks(text, file, checks) {
+  const lines = text.split('\n');
+  const findings = [];
+  for (const check of checks) {
+    const hits = [];
+    lines.forEach((line, i) => {
+      if (check.test(line)) hits.push(i + 1);
+    });
+    if (hits.length > 0) findings.push({ file, check: check.name, lines: hits });
+  }
+  return findings;
+}
+
+function* walk(path) {
+  if (statSync(path).isDirectory()) {
+    for (const entry of readdirSync(path).sort()) yield* walk(join(path, entry));
+  } else {
+    yield path;
+  }
+}
+
+export function checkPaths(paths, checks, base = process.cwd()) {
+  const findings = [];
+  for (const root of paths) {
+    for (const file of walk(root)) {
+      const shown = relative(base, file);
+      findings.push(...findLeaks(readFileSync(file, 'utf8'), shown, checks));
+      for (const f of findLeaks(shown, shown, checks)) findings.push({ ...f, lines: [0] });
+    }
+  }
+  return findings;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  let rules;
+  try {
+    rules = loadIdentityRules();
+  } catch {
+    console.error(`identity rules file missing or unreadable: ${identityRulesPath()}`);
+    process.exit(2);
+  }
+  const args = process.argv.slice(2);
+  const findings = checkPaths(args.length > 0 ? args : [DEFAULT_FIXTURES_DIR], buildChecks(rules));
+  for (const f of findings) console.log(`${f.file}: ${f.check}: line ${f.lines.join(', ')}`);
+  console.log(`${findings.length} finding(s)`);
+  process.exit(findings.length > 0 ? 1 : 0);
+}
