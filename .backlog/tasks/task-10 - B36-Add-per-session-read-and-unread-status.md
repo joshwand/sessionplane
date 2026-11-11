@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-08-24 06:04'
-updated_date: '2026-11-11 19:22'
+updated_date: '2026-11-11 19:25'
 labels:
   - later
   - sessions
@@ -45,6 +45,8 @@ Design: _memory/knowledgeBase/designs/session-read-state.md
 [f825ba50-e6f0-4ec0-bb39-4f8388f04c89 / agent-aafef9e5591c9a29c] Increment 1 (protocol + daemon) on branch worktree-agent-aafef9e5591c9a29c: 0110d2d adds Session.unread, sessions.markRead, daemon read-state store (read-state.json), unread stamped in decorate(), prune on full sessions.list. c22f247 + 46457e4: pruning skips providers whose listing failed, via SessionService.listSessionsWithCompleteness returning {sessions, incompleteProviders} per call (records carry provider). Orchestrator verification: full daemon suite at 46457e4 fails 3 waiting-clock tests deterministically (regression, being fixed); not merged yet.
 
 [f825ba50-e6f0-4ec0-bb39-4f8388f04c89] Increment 1 merged to main as 24d0152 (branch tip 1a2e27a). 1a2e27a fixed a waiting-clock regression: completeness is now reported via SessionService.listSessions(projectPath, reportIncomplete) callback, Codex assumed incomplete unless reported complete. Orchestrator verification at 1a2e27a: full daemon suite 1276 passed, 5 skipped; on merged main daemon tsc clean and 21 read-state/waiting-clock tests pass. Increment 2 (extension: setRead sidebar message, chat-panel visible+focused markRead) delegated.
+
+[f825ba50-e6f0-4ec0-bb39-4f8388f04c89 / agent-a35fb85aa1a3a345a] Increment 2 (extension host), commit f2fbdbd, merged to main: sidebar-to-host message setRead { sessionIds, read } in session-view; sidebar-view forwards to markSessionsRead in extension.ts (sessions.markRead, logs and warns on error). ChatPanels keeps latest session per open panel and marks it read through a 500 ms per-panel debounce only when the panel is visible, the window focused and unread === true; re-evaluated on session updates, subscribe snapshot, panel view-state and window-state changes; absent unread ignored. No read state in the extension. Orchestrator verification on branch: extension 673 passed, session-view 75 passed. Not exercised in a real VS Code window yet. Increment 3 (webview) next.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
