@@ -1,9 +1,11 @@
 ---
 id: TASK-10
 title: B36 Add per-session read and unread status
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-08-24 06:04'
+updated_date: '2026-11-11 18:16'
 labels:
   - later
   - sessions
@@ -26,3 +28,24 @@ Track read/unread state per session in vsagent-owned state. Keep this concern se
 - [ ] #3 Opening or explicitly acknowledging a session marks it read
 - [ ] #4 Archive and filtering behavior do not implicitly redefine read state
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Design: _memory/knowledgeBase/designs/session-read-state.md
+1. protocol + daemon: Session.unread, sessions.markRead, persisted read-state store with seed, unread computation, pruning, tests
+2. extension: chat panel visible -> markRead (debounced), sidebar mark read/unread/all-read message routing
+3. webview/session-view: unread dot + title weight, row menu actions, mark-all-read in overflow and project group, unread count in project rollup
+4. Integrate, run full suite, reconcile architecture and design docs
+<!-- SECTION:PLAN:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-11 18:16
+---
+executor: claude
+session: f825ba50-e6f0-4ec0-bb39-4f8388f04c89
+starting: design approved by user (daemon-owned state, attention-only unread, all-read seed, dot+menus+mark-all+rollup); delegating in three briefs
+---
+<!-- COMMENTS:END -->
