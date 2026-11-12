@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -65,5 +65,25 @@ describe('check-fixture-leaks', () => {
     const r = run([join(root, 'clean')], missing);
     expect(r.status).toBe(2);
     expect(r.stderr).toContain(missing);
+  });
+
+  it('flags truncated fragments of the running user name in home paths', () => {
+    const owner = userInfo().username;
+    const fragment = owner.slice(0, 1);
+    const frag = join(root, 'frag');
+    mkdirSync(frag);
+    writeFileSync(
+      join(frag, 'f.jsonl'),
+      [
+        '{"ok":"/Users/dev/x -Users-dev-Drop"}',
+        `{"p":"/Users/${fragment}"}`,
+        `{"p":"/tmp/-Users-${fragment}-Dropbox"}`,
+        `{"p":"/Users/${owner}"}`,
+      ].join('\n') + '\n',
+    );
+    const r = run([frag]);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('f.jsonl: username-fragment: line 2, 3, 4');
+    expect(r.stdout).not.toContain(owner);
   });
 });

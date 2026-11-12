@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sanitizeIdentity } from './sanitize-identity.mjs';
+import { loadIdentityRules, sanitizeIdentity } from './sanitize-identity.mjs';
 
 const CONTENT_KEYS = new Set([
   'text',
@@ -36,8 +36,11 @@ function scrubString(value, keepPrefix) {
   return `${value.slice(0, keepPrefix)}…[scrubbed len=${value.length} sha=${hash}]`;
 }
 
-function scrubValue(value, key) {
+// Identity rules run on the full string before truncation so that a truncated
+// fragment of a home path or name cannot escape a rule that needs the whole token.
+export function scrubValue(value, key, rules) {
   if (typeof value === 'string') {
+    value = sanitizeIdentity(value, rules);
     if (key === 'signature') return '[scrubbed-signature]';
     if (key !== undefined && CONTENT_KEYS.has(key)) return scrubString(value, 48);
     // content can be a plain string body on user lines
@@ -45,10 +48,10 @@ function scrubValue(value, key) {
     if (key === 'command') return scrubString(value, KEEP_SHORT_LIMIT);
     return scrubString(value, 160);
   }
-  if (Array.isArray(value)) return value.map((v) => scrubValue(v, key));
+  if (Array.isArray(value)) return value.map((v) => scrubValue(v, key, rules));
   if (typeof value === 'object' && value !== null) {
     const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = scrubValue(v, k);
+    for (const [k, v] of Object.entries(value)) out[k] = scrubValue(v, k, rules);
     return out;
   }
   return value;
@@ -57,30 +60,30 @@ function scrubValue(value, key) {
 // Meta fields the transcript reader and tests depend on; copied unchanged.
 const STRUCTURAL_META_KEYS = new Set(['agentId', 'agentType', 'toolUseId', 'model', 'permissionMode', 'spawnDepth']);
 
-export function scrubMeta(meta) {
+export function scrubMeta(meta, rules = loadIdentityRules()) {
   const out = {};
   for (const [k, v] of Object.entries(meta)) {
-    out[k] = STRUCTURAL_META_KEYS.has(k) ? v : scrubValue(v, k);
+    out[k] = STRUCTURAL_META_KEYS.has(k) ? v : scrubValue(v, k, rules);
   }
   return out;
 }
 
-export function scrubMetaText(text, rules) {
-  return sanitizeIdentity(JSON.stringify(scrubMeta(JSON.parse(text))) + '\n', rules);
+export function scrubMetaText(text, rules = loadIdentityRules()) {
+  return sanitizeIdentity(JSON.stringify(scrubMeta(JSON.parse(text), rules)) + '\n', rules);
 }
 
-function scrubJsonl(inputPath, outputPath) {
+function scrubJsonl(inputPath, outputPath, rules = loadIdentityRules()) {
   const lines = readFileSync(inputPath, 'utf8').split('\n');
   const out = [];
   for (const line of lines) {
     if (line.trim().length === 0) continue;
     try {
-      out.push(JSON.stringify(scrubValue(JSON.parse(line), undefined)));
+      out.push(JSON.stringify(scrubValue(JSON.parse(line), undefined, rules)));
     } catch {
       out.push(line.slice(0, 200)); // keep malformed lines malformed
     }
   }
-  writeFileSync(outputPath, sanitizeIdentity(out.join('\n') + '\n'));
+  writeFileSync(outputPath, sanitizeIdentity(out.join('\n') + '\n', rules));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
