@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11 21:16'
-updated_date: '2026-11-11 21:22'
+updated_date: '2026-11-12 07:24'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -58,4 +58,6 @@ User choice: sourcing (a), reuse existing vsagent development sessions. The clau
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Candidate screening (read-only agent; report at ~/.config/vsagent/history-rewrite/task-78.7-screening.md). Recommended: session 17997339 for compaction-and-patch, with its subagents dir dropped so listSidecars returns []; 8700cc1b for forked, pruned to 3 sidecars and leaving out the sidecar that lists other projects' directories. Neither the old forked fixture nor any candidate has forkedFrom or duplicate-parent structure, so the fixture name does not imply a structural requirement. Gaps: no skill-preamble isMeta record anywhere; Agent counts and isMeta counts must be re-pinned. Privacy findings: (1) usernames survive in truncated form ("/Users/j"), because scrub-fixture truncates strings before sanitizing, so it must sanitize first; (2) the username appears in ls owner columns; (3) a claude.ai design-project URL with a project id; (4) names of the owner's connected mail and drive services in tool lists. Awaiting a user decision on (4).
 
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Increment 1 merged as dc1b9ff (branch commits 147be89, af4511f, 51fe46f). scrub-fixture.mjs now scrubs .meta.json files. check-fixture-leaks.mjs is run with `pnpm --filter @vsagent/transcript run check:fixtures`; a rule counts as a finding only when applying it would change the text. Orchestrator verified on main: transcript tests 22 files, 245 passed; check:fixtures reports 0 findings. Next increment: scrub-fixture must sanitize before truncating, and the leak check must catch truncated username fragments.
+
+[6e78991e-8150-4a9b-bd30-6be16b7fc01a] Increment 2 merged as 7aceadf (branch commit c0632ba). The scrubber now sanitizes before it truncates, and the leak check has a username-fragment check. The rules file now has 41 rules: lines 32-39 cover the ls owner column, the claude.ai design URL, and the mail and drive connector names; the orchestrator added lines 40-41 for the calendar connector. Candidates are staged outside the repo in /tmp/task-78.7-candidates/staged/: compaction-and-patch from session 17997339 with no sidecars, and forked from 8700cc1b with sidecars agent-a030e7d39e60d8ce0, agent-a414e0f23374c802f and agent-a4585d2db42fb0c95. Staged leak check: 0 findings; all lines parse as JSON; the 4 remaining -Users-d fragments are a truncated placeholder. Verified on main: transcript tests 22 files, 247 passed. check:fixtures on the committed fixtures now reports 49 findings, all in forked.jsonl and its sidecars, which are to be replaced. Waiting for the owner to read the staged files.
 <!-- SECTION:NOTES:END -->
