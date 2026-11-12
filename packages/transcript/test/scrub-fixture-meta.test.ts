@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error plain .mjs script without type declarations
-import { scrubMetaText } from '../scripts/scrub-fixture.mjs';
+import { scrubMetaText, scrubValue } from '../scripts/scrub-fixture.mjs';
 // @ts-expect-error plain .mjs script without type declarations
 import { parseIdentityRules } from '../scripts/sanitize-identity.mjs';
 
@@ -29,5 +29,20 @@ describe('scrubMetaText', () => {
     expect(out.note).toContain('[scrubbed len=');
     expect(out.note.length).toBeLessThan(long.length);
     expect(JSON.stringify(out)).not.toMatch(/acme/i);
+  });
+});
+
+describe('scrubValue ordering', () => {
+  it('sanitizes identity text in the full string before truncating', () => {
+    const pathRules = parseIdentityRules('regex:/Users/fakeowner==>/Users/dev\nregex:-Users-fakeowner==>-Users-dev\n');
+    const prefix = 'x'.repeat(150);
+    const value = `${prefix}/Users/fakeowner/project and -Users-fakeowner-project`;
+    // Truncation at 160 would cut the path to "/Users/f" if truncating first.
+    const out = scrubValue(value, 'note', pathRules) as string;
+    expect(out).toContain('/Users/dev');
+    expect(out).not.toMatch(/\/Users\/f(?!akeowner)(?!ake)/);
+    expect(out).not.toContain('fakeowner');
+    const content = scrubValue(`${'y'.repeat(40)}-Users-fakeowner-proj`, 'text', pathRules) as string;
+    expect(content).not.toMatch(/-Users-f/);
   });
 });

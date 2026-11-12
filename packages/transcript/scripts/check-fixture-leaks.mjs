@@ -6,6 +6,8 @@
 // detector (a match counts only if applying the rule would change the text), and adds generic checks:
 //   home-path     absolute /Users/<name> or /home/<name> other than the placeholder user
 //   email         e-mail addresses outside example.invalid and example.com
+//   username-fragment  /Users/<x> or -Users-<x> where <x> is a prefix of the running
+//                 user's login name (from os.userInfo()) other than the placeholder user
 //   project-dir   mangled ~/.claude/projects directory names (-Users-<name>-...)
 //                 other than the placeholder user
 //
@@ -20,6 +22,7 @@
 // scrub-fixture.mjs.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { identityRulesPath, loadIdentityRules } from './sanitize-identity.mjs';
@@ -32,6 +35,19 @@ const HOME_PATH = /\/(?:Users|home)\/([A-Za-z0-9_.-]+)/g;
 const EMAIL = /[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
 const PROJECT_DIR = /-(?:Users|home)-([A-Za-z0-9_]+)-/g;
 
+const FRAGMENT_PATH = /(?:\/Users\/|-Users-)([A-Za-z0-9_.]*)/g;
+
+// A truncated home path leaves a prefix of the owner's login name after the
+// separator. Longer or unrelated names are covered by the other checks.
+export function isUsernameFragment(candidate, username) {
+  return (
+    username.length > 0 &&
+    candidate.length > 0 &&
+    candidate !== PLACEHOLDER_USER &&
+    username.toLowerCase().startsWith(candidate.toLowerCase())
+  );
+}
+
 function hasDisallowed(text, pattern, isAllowed) {
   pattern.lastIndex = 0;
   for (const match of text.matchAll(pattern)) {
@@ -40,7 +56,7 @@ function hasDisallowed(text, pattern, isAllowed) {
   return false;
 }
 
-export function buildChecks(rules) {
+export function buildChecks(rules, username = userInfo().username) {
   const checks = rules.map(([pattern, replacement], index) => ({
     name: `rule ${index + 1}`,
     // A match counts only when replacing it would change the text; a replacement
@@ -53,6 +69,14 @@ export function buildChecks(rules) {
   checks.push(
     { name: 'home-path', test: (t) => hasDisallowed(t, HOME_PATH, (u) => u === PLACEHOLDER_USER) },
     { name: 'email', test: (t) => hasDisallowed(t, EMAIL, (d) => ALLOWED_EMAIL_DOMAINS.has(d.toLowerCase())) },
+    {
+      name: 'username-fragment',
+      test: (t) => {
+        FRAGMENT_PATH.lastIndex = 0;
+        for (const m of t.matchAll(FRAGMENT_PATH)) if (isUsernameFragment(m[1], username)) return true;
+        return false;
+      },
+    },
     { name: 'project-dir', test: (t) => hasDisallowed(t, PROJECT_DIR, (u) => u === PLACEHOLDER_USER) },
   );
   return checks;
