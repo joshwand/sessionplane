@@ -22,6 +22,8 @@ const SPAWN_WAIT_MS = 15_000;
  */
 const SPAWN_WAIT_MAX_MS = 60_000;
 /** Total time initial-connect retries may fail before onConnectStalled fires. */
+/** Rejection text for a connect attempt abandoned because the client was disposed. */
+const CLIENT_DISPOSED_MESSAGE = 'client disposed';
 const CONNECT_STALL_MS = 45_000;
 /** Startup-election directory and owner-file naming, matching packages/daemon/src/registration.ts. */
 const DAEMON_LOCK_DIRECTORY = 'daemon.lock';
@@ -154,6 +156,16 @@ export class DaemonClient {
   /** When this client last spawned a daemon, so retries do not respawn mid-startup. */
   private lastSpawnAt: number | undefined;
   private closed = false;
+  /** Pending backoff retry; at most one, cleared on connect, open and dispose. */
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The connect attempt currently running, shared by concurrent callers. */
+  private connectInFlight: Promise<void> | undefined;
+  /**
+   * Set when a wait with no published daemon ran out. daemon.lock may then be
+   * a stale leftover (crash, recycled pid), so it stops suppressing spawns:
+   * a spawned daemon either reclaims a stale lock or exits as a losing contender.
+   */
+  private lockWaitExhausted = false;
   private readonly vsagentDir: string;
   /** Cached sidecar stamp; the bundle on disk cannot change while we run. */
   private expectedBuildId: string | undefined | null = null;
@@ -178,6 +190,7 @@ export class DaemonClient {
     try {
       await this.connect();
     } catch (error) {
+      if (this.closed) return;
       this.noteConnectFailure(error);
       this.scheduleReconnect();
     }
@@ -198,7 +211,21 @@ export class DaemonClient {
     this.options.log?.(message);
   }
 
-  async connect(): Promise<void> {
+  connect(): Promise<void> {
+    this.clearRetryTimer();
+    this.connectInFlight ??= this.connectOnce().finally(() => {
+      this.connectInFlight = undefined;
+    });
+    return this.connectInFlight;
+  }
+
+  private clearRetryTimer(): void {
+    if (this.retryTimer === undefined) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+  }
+
+  private async connectOnce(): Promise<void> {
     this.closed = false;
     // Re-entry (a manual reconnect, or a restart) must not leave the previous
     // socket open: the daemon would keep counting it as an attached client.
@@ -206,6 +233,7 @@ export class DaemonClient {
     this.options.onStateChange?.('connecting');
     let info = await this.readInfo();
     if (info === undefined || !(await this.probe(info))) {
+      if (this.closed) throw new Error(CLIENT_DISPOSED_MESSAGE);
       if (await this.startupInProgress()) {
         this.log('daemon startup in progress (daemon.lock held); waiting');
       } else {
@@ -213,7 +241,13 @@ export class DaemonClient {
         await this.spawnDaemon();
       }
       info = await this.waitForInfo();
+      if (info === undefined) {
+        this.lockWaitExhausted = true;
+        // A daemon that outlasted the wait gets one more base wait before a retry respawns.
+        if (this.lastSpawnAt !== undefined) this.lastSpawnAt = Date.now();
+      }
     }
+    if (this.closed) throw new Error(CLIENT_DISPOSED_MESSAGE);
     if (info === undefined) throw new Error('vsagent daemon did not start');
     await this.open(info);
     await this.checkVersionSkew(info);
@@ -435,7 +469,7 @@ export class DaemonClient {
   private async startupInProgress(): Promise<boolean> {
     const baseWait = this.options.spawnWaitMs ?? SPAWN_WAIT_MS;
     if (this.lastSpawnAt !== undefined && Date.now() - this.lastSpawnAt < baseWait) return true;
-    return this.lockOwnerLive();
+    return !this.lockWaitExhausted && (await this.lockOwnerLive());
   }
 
   /** True when daemon.lock holds an owner file whose pid is a live process. */
@@ -510,6 +544,10 @@ export class DaemonClient {
       };
     });
 
+    if (this.closed) {
+      socket.close();
+      throw new Error(CLIENT_DISPOSED_MESSAGE);
+    }
     socket.onmessage = (event) => this.onMessage(String(event.data));
     socket.onclose = () => {
       this.socket = undefined;
@@ -522,14 +560,19 @@ export class DaemonClient {
     this.reconnectDelay = this.options.reconnectBaseMs ?? RECONNECT_BASE_MS;
     this.connectFailingSince = undefined;
     this.stallReported = false;
+    this.lockWaitExhausted = false;
+    this.clearRetryTimer();
     this.options.onStateChange?.('connected');
   }
 
   private scheduleReconnect(): void {
+    if (this.closed) return;
+    this.clearRetryTimer();
     const delay = this.reconnectDelay;
     this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX_MS);
     this.log(`reconnecting in ${delay}ms`);
-    setTimeout(() => {
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
       if (this.closed) return;
       void this.connect().catch((error) => {
         if (this.closed) return;
@@ -609,7 +652,8 @@ export class DaemonClient {
 
   dispose(): void {
     this.closed = true;
-    this.failPending(new Error('client disposed'));
+    this.clearRetryTimer();
+    this.failPending(new Error(CLIENT_DISPOSED_MESSAGE));
     this.dropSocket();
   }
 }

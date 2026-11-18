@@ -16,6 +16,7 @@ const SLOW_START_MS = 700;
 const SHORT_SPAWN_WAIT_MS = 250;
 const LONG_SPAWN_CAP_MS = 8_000;
 const RETRY_BASE_MS = 40;
+const SPAWN_BASE_FOR_RESPAWN_MS = 600;
 const WAIT_TIMEOUT_MS = 6_000;
 const WAIT_STEP_MS = 25;
 
@@ -108,7 +109,6 @@ describe('DaemonClient initial connect', () => {
     setTimeout(publishDaemon, SLOW_START_MS);
     const client = makeClient({ spawnWaitMs: SHORT_SPAWN_WAIT_MS, spawnWaitMaxMs: LONG_SPAWN_CAP_MS });
     await client.connect();
-    await sleep(200);
     expect(existsSync(join(root, 'spawned'))).toBe(false);
   });
 
@@ -153,5 +153,46 @@ describe('DaemonClient initial connect', () => {
     publishDaemon();
     await sleep(600);
     expect(client.connected).toBe(false);
+  });
+
+  it('spawns once the lock-extended wait expires on a stale lock owner', async () => {
+    // The owner pid is a live, unrelated process and no daemon ever publishes.
+    holdLock();
+    const client = makeClient({ spawnWaitMs: 50, spawnWaitMaxMs: 120 });
+    await expect(client.connect()).rejects.toThrow('vsagent daemon did not start');
+    expect(existsSync(join(root, 'spawned'))).toBe(false);
+    await expect(client.connect()).rejects.toThrow('vsagent daemon did not start');
+    await waitUntil(() => existsSync(join(root, 'spawned')));
+  });
+
+  it('does not respawn while its own spawn is still within the base wait', async () => {
+    const client = makeClient({ spawnWaitMs: SPAWN_BASE_FOR_RESPAWN_MS });
+    // Own spawn, then a slow daemon: the wait ends but a retry must not spawn again.
+    const first = client.connect();
+    await waitUntil(() => existsSync(join(root, 'spawned')));
+    rmSync(join(root, 'spawned'));
+    await expect(first).rejects.toThrow('vsagent daemon did not start');
+    await expect(client.connect()).rejects.toThrow('vsagent daemon did not start');
+    expect(existsSync(join(root, 'spawned'))).toBe(false);
+  });
+
+  it('opens no socket and spawns nothing when disposed during an in-flight connect', async () => {
+    holdLock();
+    const client = makeClient({ spawnWaitMs: SHORT_SPAWN_WAIT_MS, spawnWaitMaxMs: LONG_SPAWN_CAP_MS });
+    const attempt = client.connect();
+    await sleep(100);
+    client.dispose();
+    publishDaemon();
+    await expect(attempt).rejects.toThrow();
+    await sleep(200);
+    expect(accepted.length).toBe(0);
+    expect(existsSync(join(root, 'spawned'))).toBe(false);
+  });
+
+  it('shares one in-flight attempt between concurrent connect calls', async () => {
+    publishDaemon();
+    const client = makeClient();
+    await Promise.all([client.connect(), client.connect()]);
+    expect(accepted.length).toBe(1);
   });
 });
