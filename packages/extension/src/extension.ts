@@ -558,6 +558,10 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
   client = new DaemonClient({
     daemonScriptPath,
     log: (m) => output.appendLine(m),
+    onConnectStalled: (error) => {
+      sessionsView.setMessage('Could not start daemon — retrying; see vsagent output');
+      output.appendLine(`daemon connect stalled: ${String(error)}`);
+    },
     onVersionSkew: (skew) => {
       if (client === undefined) return;
       void offerDaemonRestart(skew, client, (m) => output.appendLine(m));
@@ -1124,10 +1128,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     }),
   );
 
-  void client.connect().catch((error) => {
-    sessionsView.setMessage('Could not start daemon — see vsagent output');
-    output.appendLine(`connect failed: ${String(error)}`);
-  });
+  void client.connectWithRetry();
   return context;
 }
 
