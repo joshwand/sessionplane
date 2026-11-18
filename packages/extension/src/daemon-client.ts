@@ -3,7 +3,7 @@
 // when absent, and maintains a WS JSON-RPC connection with reconnect backoff.
 
 import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -14,7 +14,19 @@ import type { EventMap, EventName, RpcMethod, RpcRequestMap } from '@vsagent/pro
 import { withLoginShellPath } from './login-shell-path.js';
 
 const CONNECT_TIMEOUT_MS = 5_000;
-const SPAWN_WAIT_MS = 4_000;
+/** Base wait for a freshly spawned daemon to publish daemon.json and answer /healthz. */
+const SPAWN_WAIT_MS = 15_000;
+/**
+ * Upper bound on a spawn wait that is extended because daemon.lock has a live
+ * owner (a daemon, ours or another window's, that is still starting up).
+ */
+const SPAWN_WAIT_MAX_MS = 60_000;
+/** Total time initial-connect retries may fail before onConnectStalled fires. */
+const CONNECT_STALL_MS = 45_000;
+/** Startup-election directory and owner-file naming, matching packages/daemon/src/registration.ts. */
+const DAEMON_LOCK_DIRECTORY = 'daemon.lock';
+const LOCK_OWNER_PREFIX = 'owner-';
+const LOCK_OWNER_SUFFIX = '.json';
 const RECONNECT_BASE_MS = 500;
 const RECONNECT_MAX_MS = 15_000;
 const RPC_TIMEOUT_MS = 30_000;
@@ -112,6 +124,19 @@ export interface DaemonClientOptions {
    * reconnect loop cannot spam the user.
    */
   onVersionSkew?: (skew: VersionSkew) => void;
+  /**
+   * Called once when connectWithRetry has failed continuously for
+   * `connectStallMs`. Retrying continues afterwards.
+   */
+  onConnectStalled?: (error: unknown) => void;
+  /** Base spawn wait; defaults to SPAWN_WAIT_MS. */
+  spawnWaitMs?: number;
+  /** Cap on a lock-extended spawn wait; defaults to SPAWN_WAIT_MAX_MS. */
+  spawnWaitMaxMs?: number;
+  /** Continuous initial-connect failure before onConnectStalled; defaults to CONNECT_STALL_MS. */
+  connectStallMs?: number;
+  /** First retry delay; defaults to RECONNECT_BASE_MS. */
+  reconnectBaseMs?: number;
   log?: (message: string) => void;
 }
 
@@ -122,7 +147,12 @@ export class DaemonClient {
     number,
     { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }
   >();
-  private reconnectDelay = RECONNECT_BASE_MS;
+  private reconnectDelay: number;
+  /** Start of the current run of failed connectWithRetry attempts. */
+  private connectFailingSince: number | undefined;
+  private stallReported = false;
+  /** When this client last spawned a daemon, so retries do not respawn mid-startup. */
+  private lastSpawnAt: number | undefined;
   private closed = false;
   private readonly vsagentDir: string;
   /** Cached sidecar stamp; the bundle on disk cannot change while we run. */
@@ -134,6 +164,34 @@ export class DaemonClient {
 
   constructor(private readonly options: DaemonClientOptions) {
     this.vsagentDir = options.vsagentDir ?? join(homedir(), '.vsagent');
+    this.reconnectDelay = options.reconnectBaseMs ?? RECONNECT_BASE_MS;
+  }
+
+  /**
+   * Initial connect that never gives up: a failed attempt enters the same
+   * backoff loop as a dropped socket, until connected or disposed. After
+   * `connectStallMs` of continuous failure onConnectStalled fires once.
+   */
+  async connectWithRetry(): Promise<void> {
+    this.connectFailingSince = undefined;
+    this.stallReported = false;
+    try {
+      await this.connect();
+    } catch (error) {
+      this.noteConnectFailure(error);
+      this.scheduleReconnect();
+    }
+  }
+
+  private noteConnectFailure(error: unknown): void {
+    this.log(`connect failed: ${errorText(error)}`);
+    const now = Date.now();
+    this.connectFailingSince ??= now;
+    const stallMs = this.options.connectStallMs ?? CONNECT_STALL_MS;
+    if (!this.stallReported && now - this.connectFailingSince >= stallMs) {
+      this.stallReported = true;
+      this.options.onConnectStalled?.(error);
+    }
   }
 
   private log(message: string): void {
@@ -148,8 +206,12 @@ export class DaemonClient {
     this.options.onStateChange?.('connecting');
     let info = await this.readInfo();
     if (info === undefined || !(await this.probe(info))) {
-      this.log('no live daemon found; spawning');
-      await this.spawnDaemon();
+      if (await this.startupInProgress()) {
+        this.log('daemon startup in progress (daemon.lock held); waiting');
+      } else {
+        this.log('no live daemon found; spawning');
+        await this.spawnDaemon();
+      }
       info = await this.waitForInfo();
     }
     if (info === undefined) throw new Error('vsagent daemon did not start');
@@ -365,7 +427,43 @@ export class DaemonClient {
     }
   }
 
+  /**
+   * True when a daemon is plausibly still starting: this client spawned one
+   * within the base wait, or daemon.lock names a live owner (another window's
+   * daemon won the spawn race and has not published daemon.json yet).
+   */
+  private async startupInProgress(): Promise<boolean> {
+    const baseWait = this.options.spawnWaitMs ?? SPAWN_WAIT_MS;
+    if (this.lastSpawnAt !== undefined && Date.now() - this.lastSpawnAt < baseWait) return true;
+    return this.lockOwnerLive();
+  }
+
+  /** True when daemon.lock holds an owner file whose pid is a live process. */
+  private async lockOwnerLive(): Promise<boolean> {
+    const lockDir = join(this.vsagentDir, DAEMON_LOCK_DIRECTORY);
+    let names: string[];
+    try {
+      names = await readdir(lockDir);
+    } catch {
+      return false;
+    }
+    for (const name of names) {
+      if (!name.startsWith(LOCK_OWNER_PREFIX) || !name.endsWith(LOCK_OWNER_SUFFIX)) continue;
+      try {
+        const owner = JSON.parse(await readFile(join(lockDir, name), 'utf8')) as { pid?: unknown };
+        if (typeof owner.pid !== 'number' || !Number.isInteger(owner.pid) || owner.pid < 1) continue;
+        process.kill(owner.pid, 0);
+        return true;
+      } catch (error) {
+        // EPERM means the process exists but belongs to someone else.
+        if ((error as NodeJS.ErrnoException)?.code === 'EPERM') return true;
+      }
+    }
+    return false;
+  }
+
   private async spawnDaemon(): Promise<void> {
+    this.lastSpawnAt = Date.now();
     // Scrub debugger/electron env: when the extension host runs under js-debug,
     // NODE_OPTIONS carries its bootloader, which would instrument (and can
     // wedge) the detached daemon.
@@ -384,13 +482,18 @@ export class DaemonClient {
   }
 
   private async waitForInfo(): Promise<DaemonInfo | undefined> {
-    const deadline = Date.now() + SPAWN_WAIT_MS;
-    while (Date.now() < deadline) {
+    const started = Date.now();
+    const baseDeadline = started + (this.options.spawnWaitMs ?? SPAWN_WAIT_MS);
+    const hardDeadline = started + (this.options.spawnWaitMaxMs ?? SPAWN_WAIT_MAX_MS);
+    for (;;) {
       const info = await this.readInfo();
       if (info !== undefined && (await this.probe(info))) return info;
+      if (this.closed) return undefined;
+      const now = Date.now();
+      if (now >= hardDeadline) return undefined;
+      if (now >= baseDeadline && !(await this.lockOwnerLive())) return undefined;
       await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
     }
-    return undefined;
   }
 
   private async open(info: DaemonInfo): Promise<void> {
@@ -416,7 +519,9 @@ export class DaemonClient {
     };
     this.socket = socket;
     this.lastEventSeq = undefined;
-    this.reconnectDelay = RECONNECT_BASE_MS;
+    this.reconnectDelay = this.options.reconnectBaseMs ?? RECONNECT_BASE_MS;
+    this.connectFailingSince = undefined;
+    this.stallReported = false;
     this.options.onStateChange?.('connected');
   }
 
@@ -426,7 +531,11 @@ export class DaemonClient {
     this.log(`reconnecting in ${delay}ms`);
     setTimeout(() => {
       if (this.closed) return;
-      void this.connect().catch(() => this.scheduleReconnect());
+      void this.connect().catch((error) => {
+        if (this.closed) return;
+        this.noteConnectFailure(error);
+        this.scheduleReconnect();
+      });
     }, delay);
   }
 
