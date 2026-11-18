@@ -51,6 +51,35 @@ The watchdog remains recovery for registration damage and legacy splits. It
 must not publish a registration without ownership, and orphan retirement must
 preserve both running work and sessions waiting for user input.
 
+## Client connect and startup wait
+
+A window's `DaemonClient` reads `daemon.json` and probes `/healthz`. When no
+live daemon answers, it spawns one unless a daemon is plausibly already starting:
+this client spawned within the base spawn wait, or `daemon.lock` names an owner
+whose PID is alive. The client checks only PID liveness, not the start stamp, so
+a recycled PID can lengthen a wait but cannot outlast the cap. A window that loses
+the spawn race therefore waits for the winner instead of spawning a contender
+that would lose the lock and exit. Because the lock outlives a crashed or killed
+daemon, a live owner suppresses spawning only until one wait has run out with no
+daemon answering; the next attempt spawns regardless, and that contender either
+reclaims a stale lock or exits as the loser. After a timed-out wait that followed
+its own spawn, the client allows one further base wait before spawning again.
+
+The spawn wait polls registration and health for a base 15 seconds, extended up
+to 60 seconds while `daemon.lock` has a live owner. Startup can be slow when many
+extension hosts cold-start together; one observed daemon took about 7 seconds to
+listen.
+
+Extension activation uses `connectWithRetry()`. A failed first connect enters the
+same capped exponential backoff as a dropped socket and continues until connected
+or disposed. The sidebar reports a startup problem only after 45 seconds of
+continuous failure (`onConnectStalled`, fired once per failing run); a later
+successful connect replaces that message with the session list. Concurrent `connect()` calls share one
+in-flight attempt, and at most one retry timer is pending; it is cleared on
+connect, successful open, and dispose. A disposed client abandons an in-flight
+attempt before spawning or opening a socket. `restartDaemon()` still calls
+`connect()` directly and surfaces its failure to the caller.
+
 ## Build changes and legacy windows
 
 The extension detects disagreement between the registered daemon's build stamp

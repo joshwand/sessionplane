@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-14 06:15'
-updated_date: '2026-11-18 05:35'
+updated_date: '2026-11-18 05:45'
 labels: []
 dependencies: []
 type: bug
@@ -19,10 +19,10 @@ on fresh vscode launch i often have to restart exthost or reload window to get t
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 When the first connect() fails (daemon slow to start, or spawn wait times out), the client keeps retrying with backoff instead of giving up; a window recovers without restarting the extension host
-- [ ] #2 Spawn wait accommodates a daemon that takes >4s to listen under load (observed ~7s with 7 extension hosts cold-starting)
-- [ ] #3 A window that loses the spawn race (another window holds daemon.lock) waits for and connects to that daemon rather than failing
-- [ ] #4 Regression tests cover slow-start and lost-race initial connect in daemon-client
+- [x] #1 When the first connect() fails (daemon slow to start, or spawn wait times out), the client keeps retrying with backoff instead of giving up; a window recovers without restarting the extension host
+- [x] #2 Spawn wait accommodates a daemon that takes >4s to listen under load (observed ~7s with 7 extension hosts cold-starting)
+- [x] #3 A window that loses the spawn race (another window holds daemon.lock) waits for and connects to that daemon rather than failing
+- [x] #4 Regression tests cover slow-start and lost-race initial connect in daemon-client
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -33,6 +33,14 @@ on fresh vscode launch i often have to restart exthost or reload window to get t
 3. Sidebar shows connecting during retries; error message only after sustained failure
 4. Tests in packages/extension for slow-start and lost-race
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[139af37b-5f05-4fd7-b8ca-18652070b89f] Branch worktree-agent-a804f305e6d641979 @5d45697: connectWithRetry backoff, spawn wait 15s extended to 60s while daemon.lock live, lost-race waits. Orchestrator verified: tsc clean, extension suite 39 files / 508 tests pass after pnpm -r build. Sonnet review found: stale lock + recycled pid prevents spawn forever (client checks pid only, not procStart); overlapping connect attempts (untracked retry timer, no in-flight guard); dispose mid-connect can still spawn/open. Sent back to implementer for fixes plus tests.
+
+[139af37b-5f05-4fd7-b8ca-18652070b89f] Review fixes 7fc94c0: lock stops suppressing spawn after one exhausted wait (stale lock/recycled pid); single in-flight connect + single tracked retry timer; dispose honored mid-connect; lastSpawnAt refreshed after a timed-out own-spawn wait. fe83bce comment placement. Merged to main 73d7a6e (merge, not squash). Verified on merged main: pnpm -r build clean; pnpm -r test all pass (protocol 66, session-view 75, transcript 247, webview 1086, daemon 1293 + 5 skipped, extension 690); daemon-client-startup.test.ts 10 tests cover slow start under held lock, lost race, stale lock spawn, no respawn mid-startup, retry recovery, one stall report, dispose mid-connect, concurrent connect. Docs: daemon-lifecycle.md gains "Client connect and startup wait"; systemArchitecture.md daemon lifecycle sentence updated. Remaining: real multi-window cold start with the installed build not yet exercised; status left In Progress until it is.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
