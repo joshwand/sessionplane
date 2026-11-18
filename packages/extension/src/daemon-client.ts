@@ -21,9 +21,9 @@ const SPAWN_WAIT_MS = 15_000;
  * owner (a daemon, ours or another window's, that is still starting up).
  */
 const SPAWN_WAIT_MAX_MS = 60_000;
-/** Total time initial-connect retries may fail before onConnectStalled fires. */
 /** Rejection text for a connect attempt abandoned because the client was disposed. */
 const CLIENT_DISPOSED_MESSAGE = 'client disposed';
+/** Total time initial-connect retries may fail before onConnectStalled fires. */
 const CONNECT_STALL_MS = 45_000;
 /** Startup-election directory and owner-file naming, matching packages/daemon/src/registration.ts. */
 const DAEMON_LOCK_DIRECTORY = 'daemon.lock';
