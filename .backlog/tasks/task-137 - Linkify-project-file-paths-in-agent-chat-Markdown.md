@@ -1,11 +1,11 @@
 ---
 id: TASK-137
 title: Linkify project file paths in agent chat Markdown
-status: Pending Review
+status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-20 05:17'
-updated_date: '2026-11-20 05:30'
+updated_date: '2026-11-20 07:20'
 labels: []
 dependencies: []
 type: feature
@@ -61,6 +61,13 @@ created: 2026-11-20 05:18
 executor: claude
 session: ffc69768-46d5-4ddd-81d4-06f30652cf94
 starting: split into host-side path verification and webview linkification; delegating both to Sonnet agents in worktrees
+---
+
+created: 2026-11-20 07:20
+---
+executor: claude
+session: ffc69768-46d5-4ddd-81d4-06f30652cf94
+starting: user reported ~/ paths not linkified; user chose to widen scope to project dir plus home dir. Adding ~ expansion and home-dir containment.
 ---
 <!-- COMMENTS:END -->
 
