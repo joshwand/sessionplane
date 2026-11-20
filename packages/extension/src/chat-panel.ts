@@ -900,10 +900,14 @@ export class ChatPanels {
         await this.readImage(sessionId, panel, message.requestId, message.path);
         break;
       case 'resolvePaths': {
-        const resolved = await resolveProjectPaths(this.sessionRoots.get(sessionId), message.paths).catch(
-          () => ({}) as Record<string, string>,
-        );
-        if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'pathsResolved', requestId: message.requestId, resolved });
+        const resolved = await resolveProjectPaths(this.sessionRoots.get(sessionId), message.paths).catch(() => undefined);
+        if (this.stillOpen(sessionId, panel)) {
+          void panel.webview.postMessage(
+            resolved === undefined
+              ? { type: 'pathsResolved', requestId: message.requestId, unavailable: true }
+              : { type: 'pathsResolved', requestId: message.requestId, resolved },
+          );
+        }
         break;
       }
       case 'openDiff':

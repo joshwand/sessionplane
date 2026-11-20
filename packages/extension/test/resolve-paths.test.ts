@@ -52,8 +52,9 @@ describe('resolveProjectPaths', () => {
     expect(await resolveProjectPaths(root, candidates)).toEqual({});
   });
 
-  it('returns an empty map when the root is unknown or missing', async () => {
-    expect(await resolveProjectPaths(undefined, ['src/a.ts'])).toEqual({});
-    expect(await resolveProjectPaths(join(base, 'nope'), ['src/a.ts'])).toEqual({});
+  it('returns undefined when the root is unknown or missing', async () => {
+    expect(await resolveProjectPaths(undefined, ['src/a.ts'])).toBeUndefined();
+    expect(await resolveProjectPaths(join(base, 'nope'), ['src/a.ts'])).toBeUndefined();
+    expect(await resolveProjectPaths('', ['src/a.ts'])).toBeUndefined();
   });
 });

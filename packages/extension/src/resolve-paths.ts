@@ -34,19 +34,20 @@ async function resolveOne(root: string, candidate: string): Promise<string | und
 /**
  * Maps each candidate that is an existing regular file inside `root` (after
  * symlink resolution) to its absolute path. Relative candidates resolve against
- * `root`. Returns an empty map when the root is unknown or unreadable.
+ * `root`. Returns undefined when the root is unknown or unreadable, so callers can
+ * tell "could not check" apart from "none exist".
  */
 export async function resolveProjectPaths(
   root: string | undefined,
   candidates: readonly string[],
-): Promise<Record<string, string>> {
+): Promise<Record<string, string> | undefined> {
   const resolved: Record<string, string> = {};
-  if (root === undefined || root === '') return resolved;
+  if (root === undefined || root === '') return undefined;
   let realRoot: string;
   try {
     realRoot = await fs.realpath(root);
   } catch {
-    return resolved;
+    return undefined;
   }
   const unique = [...new Set(candidates.slice(0, MAX_RESOLVE_PATHS))];
   let next = 0;

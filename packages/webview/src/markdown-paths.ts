@@ -13,6 +13,8 @@ const PATH_WITH_NAME = /\w/;
 /** Text inside these is already a link, a code block, a diagram, or an image placeholder. */
 const UNLINKABLE_ANCESTORS = 'a, pre, svg, [data-retry-image]';
 const MAX_PATHS_PER_REQUEST = 100;
+/** A missing answer is re-requested after this long, since the file may have been created since. */
+export const MISSING_RETRY_MS = 10_000;
 
 export interface PathMatch {
   /** Candidate sent to the host (suffix and trailing punctuation removed). */
@@ -24,8 +26,7 @@ export interface PathMatch {
   end: number;
 }
 
-const MISSING = Symbol('missing');
-type CacheEntry = typeof MISSING | 'pending' | { abs: string };
+type CacheEntry = 'pending' | { missingSince: number } | { abs: string };
 
 // One webview panel hosts one session, so a module-level cache is scoped to a single cwd.
 const cache = new Map<string, CacheEntry>();
@@ -55,7 +56,7 @@ export function findPathMatches(text: string): PathMatch[] {
 
 export function resolvedPath(path: string): string | undefined {
   const entry = cache.get(path);
-  return typeof entry === 'object' ? entry.abs : undefined;
+  return typeof entry === 'object' && 'abs' in entry ? entry.abs : undefined;
 }
 
 export function subscribePathUpdates(listener: () => void): () => void {
@@ -70,9 +71,15 @@ function ensureSubscribed(): void {
     if (message?.type !== 'pathsResolved' || !inflight.delete(message.requestId)) return;
     const asked = requested.get(message.requestId) ?? [];
     requested.delete(message.requestId);
+    const resolved = message.unavailable === true ? undefined : (message.resolved ?? {});
+    const now = Date.now();
     for (const path of asked) {
-      const abs = Object.hasOwn(message.resolved, path) ? message.resolved[path] : undefined;
-      cache.set(path, typeof abs === 'string' ? { abs } : MISSING);
+      if (resolved === undefined) {
+        cache.delete(path);
+        continue;
+      }
+      const abs = Object.hasOwn(resolved, path) ? resolved[path] : undefined;
+      cache.set(path, typeof abs === 'string' ? { abs } : { missingSince: now });
     }
     for (const listener of [...listeners]) listener();
   });
@@ -81,7 +88,11 @@ const requested = new Map<string, string[]>();
 
 /** Asks the host about candidates that have no cached or pending answer. */
 export function requestPaths(paths: Iterable<string>): void {
-  const fresh = [...new Set(paths)].filter((p) => !cache.has(p));
+  const now = Date.now();
+  const fresh = [...new Set(paths)].filter((p) => {
+    const entry = cache.get(p);
+    return entry === undefined || (typeof entry === 'object' && 'missingSince' in entry && now - entry.missingSince >= MISSING_RETRY_MS);
+  });
   if (fresh.length === 0) return;
   ensureSubscribed();
   for (let i = 0; i < fresh.length; i += MAX_PATHS_PER_REQUEST) {

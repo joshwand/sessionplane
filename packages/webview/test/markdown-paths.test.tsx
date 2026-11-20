@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { Markdown } from '../src/markdown.js';
-import { resetPathCache } from '../src/markdown-paths.js';
+import { MISSING_RETRY_MS, resetPathCache } from '../src/markdown-paths.js';
 
 const postMessage = vi.fn();
 beforeAll(() => {
@@ -79,4 +79,36 @@ it('requests each candidate once across re-renders', () => {
   reply(requests()[0]!.requestId, { 'src/app.ts': '/proj/src/app.ts' });
   render(<Markdown text={'Also src/app.ts'} />);
   expect(requests()).toHaveLength(1);
+});
+
+it('re-requests a missing path only after the retry interval', () => {
+  vi.useFakeTimers();
+  try {
+    const view = render(<Markdown text={'Look at later/file.ts now'} />);
+    reply(requests()[0]!.requestId, {});
+    view.rerender(<Markdown text={'Look at later/file.ts now!'} />);
+    expect(requests()).toHaveLength(1);
+    vi.advanceTimersByTime(MISSING_RETRY_MS - 1);
+    view.rerender(<Markdown text={'Look at later/file.ts now?'} />);
+    expect(requests()).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    view.rerender(<Markdown text={'Look at later/file.ts now.'} />);
+    expect(requests()).toHaveLength(2);
+    reply(requests()[1]!.requestId, { 'later/file.ts': '/proj/later/file.ts' });
+    expect(view.container.querySelector('a')?.getAttribute('href')).toBe('/proj/later/file.ts');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('leaves candidates retryable when the host reports unavailable', () => {
+  const view = render(<Markdown text={'Look at src/app.ts now'} />);
+  const [first] = requests();
+  act(() => {
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'pathsResolved', requestId: first!.requestId, unavailable: true } }));
+  });
+  view.rerender(<Markdown text={'Look at src/app.ts now!'} />);
+  expect(requests()).toHaveLength(2);
+  reply(requests()[1]!.requestId, { 'src/app.ts': '/proj/src/app.ts' });
+  expect(view.container.querySelector('a')?.getAttribute('href')).toBe('/proj/src/app.ts');
 });

@@ -171,8 +171,11 @@ export type HostMessage =
    * attachment could not be estimated, making the number a floor.
    */
   | { type: 'attachedTokens'; tokens: number; partial: boolean }
-  /** Answer to resolvePaths: candidate to absolute path, only for existing project files. */
-  | { type: 'pathsResolved'; requestId: string; resolved: Record<string, string> }
+  /**
+   * Answer to resolvePaths: candidate to absolute path, only for existing project files.
+   * `unavailable` means the host could not check, so no candidate should be treated as missing.
+   */
+  | { type: 'pathsResolved'; requestId: string; resolved?: Record<string, string>; unavailable?: true }
   | { type: 'sendFailed'; message: string }
   | { type: 'imageResult'; requestId: string; ok: true; dataUri: string }
   | { type: 'imageResult'; requestId: string; ok: false; reason: string }
