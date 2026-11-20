@@ -19,6 +19,7 @@ import {
 } from './editor-selection.js';
 import { openFileHistoryDiff } from './file-history-diff.js';
 import { isNetworkPath, readImageAsDataUri } from './image-reader.js';
+import { resolveProjectPaths } from './resolve-paths.js';
 import { PermissionNotificationController } from './permission-notification.js';
 import { sendFailureMessage, stopTaskFailureMessage, subagentTranscriptFailureMessage } from './task-errors.js';
 import { formatLatencyTrace, LATENCY_TRACE_ENABLED } from './latency-trace.js';
@@ -105,6 +106,7 @@ type ViewMessage =
   | { type: 'openFile'; path: string; line?: number }
   | { type: 'readImage'; requestId: string; path: string }
   | { type: 'fetchImage'; requestId: string; url: string }
+  | { type: 'resolvePaths'; requestId: string; paths: string[] }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }
@@ -897,6 +899,13 @@ export class ChatPanels {
       case 'readImage':
         await this.readImage(sessionId, panel, message.requestId, message.path);
         break;
+      case 'resolvePaths': {
+        const resolved = await resolveProjectPaths(this.sessionRoots.get(sessionId), message.paths).catch(
+          () => ({}) as Record<string, string>,
+        );
+        if (this.stillOpen(sessionId, panel)) void panel.webview.postMessage({ type: 'pathsResolved', requestId: message.requestId, resolved });
+        break;
+      }
       case 'openDiff':
         await this.openDiff(sessionId, message.path, message.timestamp);
         break;
