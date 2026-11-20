@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { homedir } from 'node:os';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /** Maximum candidates checked per resolvePaths request; extras are ignored. */
 export const MAX_RESOLVE_PATHS = 200;
@@ -18,12 +19,27 @@ function isInside(root: string, target: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-async function resolveOne(root: string, candidate: string): Promise<string | undefined> {
+/** Expands a leading `~` or `~/`; `~user/...` is left unexpanded and never resolves. */
+function expandHome(candidate: string, home: string): string | undefined {
+  if (candidate === '~') return home;
+  if (candidate.startsWith('~/')) return join(home, candidate.slice(2));
+  if (candidate.startsWith('~')) return undefined;
+  return candidate;
+}
+
+async function resolveOne(
+  roots: readonly string[],
+  root: string,
+  home: string,
+  candidate: string,
+): Promise<string | undefined> {
   if (candidate === '' || candidate.includes('\0') || isRemoteLocation(candidate)) return undefined;
-  const absolute = isAbsolute(candidate) ? resolve(candidate) : resolve(root, candidate);
+  const expanded = expandHome(candidate, home);
+  if (expanded === undefined) return undefined;
+  const absolute = isAbsolute(expanded) ? resolve(expanded) : resolve(root, expanded);
   try {
     const real = await fs.realpath(absolute);
-    if (!isInside(root, real)) return undefined;
+    if (!roots.some((allowed) => isInside(allowed, real))) return undefined;
     const stat = await fs.stat(real);
     return stat.isFile() ? absolute : undefined;
   } catch {
@@ -32,14 +48,18 @@ async function resolveOne(root: string, candidate: string): Promise<string | und
 }
 
 /**
- * Maps each candidate that is an existing regular file inside `root` (after
- * symlink resolution) to its absolute path. Relative candidates resolve against
- * `root`. Returns undefined when the root is unknown or unreadable, so callers can
+ * Maps each candidate that is an existing regular file to its absolute path,
+ * provided its real path (after symlink resolution) is inside `root` or inside the
+ * home directory. Relative candidates resolve against `root`; a leading `~` or `~/`
+ * expands to `homeDir` (default: the current user's home), while `~user/...` never
+ * resolves. If the home directory cannot be resolved, only `root` is accepted.
+ * Returns undefined when the root is unknown or unreadable, so callers can
  * tell "could not check" apart from "none exist".
  */
 export async function resolveProjectPaths(
   root: string | undefined,
   candidates: readonly string[],
+  homeDir: string = homedir(),
 ): Promise<Record<string, string> | undefined> {
   const resolved: Record<string, string> = {};
   if (root === undefined || root === '') return undefined;
@@ -49,12 +69,18 @@ export async function resolveProjectPaths(
   } catch {
     return undefined;
   }
+  const roots = [realRoot];
+  try {
+    roots.push(await fs.realpath(homeDir));
+  } catch {
+    // Home is unreadable: fall back to root-only containment.
+  }
   const unique = [...new Set(candidates.slice(0, MAX_RESOLVE_PATHS))];
   let next = 0;
   const worker = async (): Promise<void> => {
     while (next < unique.length) {
       const candidate = unique[next++]!;
-      const hit = await resolveOne(realRoot, candidate);
+      const hit = await resolveOne(roots, realRoot, homeDir, candidate);
       if (hit !== undefined) resolved[candidate] = hit;
     }
   };
