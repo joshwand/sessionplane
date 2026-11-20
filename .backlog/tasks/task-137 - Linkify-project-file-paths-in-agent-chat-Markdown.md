@@ -1,11 +1,11 @@
 ---
 id: TASK-137
 title: Linkify project file paths in agent chat Markdown
-status: In Progress
+status: Pending Review
 assignee:
   - '@claude'
 created_date: '2026-11-20 05:17'
-updated_date: '2026-11-20 05:22'
+updated_date: '2026-11-20 05:30'
 labels: []
 dependencies: []
 type: feature
@@ -20,12 +20,12 @@ When an agent mentions a file path in prose or inline code without making it a M
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Absolute paths and paths relative to the session cwd that appear in assistant Markdown prose or inline code become clickable when they name an existing regular file inside the session's project directory
-- [ ] #2 Optional :line (and :line:col) suffixes are preserved and open the file at that line via the existing openFile bridge
-- [ ] #3 Paths outside the project directory, non-existent paths, directories, text inside existing links, and fenced code blocks are not linkified
-- [ ] #4 Existence is verified by the extension host against the filesystem, not guessed in the webview; results are cached so re-renders do not re-query
-- [ ] #5 Unit tests cover host-side verification and webview linkification; workspace build and test suite pass
-- [ ] #6 chat-markdown-media design and systemArchitecture reconciled with what was built
+- [x] #1 Absolute paths and paths relative to the session cwd that appear in assistant Markdown prose or inline code become clickable when they name an existing regular file inside the session's project directory
+- [x] #2 Optional :line (and :line:col) suffixes are preserved and open the file at that line via the existing openFile bridge
+- [x] #3 Paths outside the project directory, non-existent paths, directories, text inside existing links, and fenced code blocks are not linkified
+- [x] #4 Existence is verified by the extension host against the filesystem, not guessed in the webview; results are cached so re-renders do not re-query
+- [x] #5 Unit tests cover host-side verification and webview linkification; workspace build and test suite pass
+- [x] #6 chat-markdown-media design and systemArchitecture reconciled with what was built
 <!-- AC:END -->
 
 ## Definition of Done
@@ -49,6 +49,8 @@ Protocol: webview posts {type:"resolvePaths", requestId, paths: string[]} (raw c
 [ffc69768-46d5-4ddd-81d4-06f30652cf94] Host half done on branch worktree-agent-a519dd14c8f25b5db: new packages/extension/src/resolve-paths.ts (realpath containment, regular files only, MAX_RESOLVE_PATHS=200, concurrency 16) and resolvePaths dispatch in chat-panel.ts. Agent worktrees were created from stale v0.4.5 (f8450ea); orchestrator rebased the host branch onto main, resolved chat-panel.ts conflicts with readImage/fetchImage, renamed its helper to isRemoteLocation to avoid clashing with image-reader isNetworkPath, and added a stillOpen guard on the reply. Verified: resolve-paths.test.ts 7/7, extension tsc clean. No chat-panel-level dispatch test yet. Webview half still running.
 
 [ffc69768-46d5-4ddd-81d4-06f30652cf94 / webview-agent] Webview half done on branch worktree-agent-aacb3db521e541f75 (7ea2141): new markdown-paths.ts (DOM walk of sanitized HTML skipping a/pre/svg/image placeholders, per-candidate cache, batched resolvePaths of up to 100), Markdown wiring, bridge types, click handler accepts :line:col. markdown-paths.test.tsx 7/7; webview suite 1079 passed, summary-agreement.test.ts failed to import unbuilt @vsagent/transcript in the worktree. Orchestrator confirmed one session per chat panel (ChatPanel.panels keyed by sessionId), so a module-level cache is session-scoped.
+
+[ffc69768-46d5-4ddd-81d4-06f30652cf94] Adversarial Sonnet review found no XSS or containment escape. It found two bugs: permanent caching of missing answers, and an empty reply indistinguishable from unavailable. Both were fixed in 7852961 (MISSING_RETRY_MS=10s re-query; pathsResolved {unavailable:true}). Not addressed: Windows drive paths, and each host reply re-parsing every mounted Markdown component (a performance cost, not a loop). Merged to main by fast-forward of task-137-integration (merge 7a78b54 of both agent branches, plus 7852961). Full workspace build passed and pnpm -r test passed: protocol 66, session-view 75, transcript 247, webview 1095, daemon 1293 (+5 skipped), extension 697. Updated chat-markdown-media.md (new file path links section) and systemArchitecture.md (Chat Markdown media paragraph).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -61,3 +63,9 @@ session: ffc69768-46d5-4ddd-81d4-06f30652cf94
 starting: split into host-side path verification and webview linkification; delegating both to Sonnet agents in worktrees
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[ffc69768-46d5-4ddd-81d4-06f30652cf94] Agent prose and inline code now link file paths that the extension host confirms are regular files inside the session root. Relative paths and :line[:col] suffixes are supported, and links open through the existing openFile bridge. Verified with new unit tests (resolve-paths.test.ts, markdown-paths.test.tsx) and a green full workspace build and test run. A live check in a VS Code chat panel is still outstanding.
+<!-- SECTION:FINAL_SUMMARY:END -->

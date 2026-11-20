@@ -1,4 +1,4 @@
-# Images and diagrams in chat Markdown
+# Images, diagrams and file path links in chat Markdown
 
 Tracked by TASK-127 and its subtasks. Chat Markdown (`packages/webview/src/markdown.tsx`)
 renders agent text with `marked` and a dedicated DOMPurify instance. Agent text may be
@@ -84,9 +84,40 @@ prompt-injected, so media rendering assumes hostile input.
 - A listed host can receive whatever an agent encodes in an image URL, and a wildcard
   entry trusts whoever controls DNS under it; the setting description says so.
 
+## File path links in prose (shipped, TASK-137)
+
+Agents often mention project files without making them Markdown links. Those
+mentions become links only when the extension host confirms the file exists.
+
+- `webview/src/markdown-paths.ts` walks the text nodes of the sanitized HTML, after
+  mermaid injection, and skips text inside `a`, `pre`, `svg` and image placeholders.
+  A candidate contains a `/` or is a bare filename with an alphabetic extension, made
+  of `[\w.@+~-]` characters, so paths with spaces or `%` are not detected. Trailing
+  punctuation and a `:line` or `:line:col` suffix are stripped before lookup.
+- Candidates are posted in batches of up to 100 as `resolvePaths {requestId, paths}`.
+  The chat panel calls `extension/src/resolve-paths.ts` with the session root. That
+  module checks at most 200 unique candidates (16 at a time) and rejects UNC and
+  URL-style locations. It resolves relative paths against the root and accepts only
+  regular files whose realpath lies inside the root's realpath. The reply is
+  `pathsResolved {requestId, resolved}`, mapping each candidate to its absolute
+  (non-realpath) path. If the root is unknown or unreadable, or the check throws, the
+  reply is `pathsResolved {requestId, unavailable: true}` instead.
+- The webview cache is module-level, so it lasts for one panel, which serves one
+  session. Each entry is pending, resolved or missing. Missing entries are re-queried
+  on a render after 10 s (`MISSING_RETRY_MS`), so files created later and complete
+  tokens from streamed text still link. An `unavailable` reply leaves its candidates
+  uncached. A reply bumps a version counter that re-renders Markdown components.
+- An inline `code` element whose whole text is a verified path is wrapped in the
+  anchor; otherwise only the matched text is wrapped. The href is the URI-encoded
+  absolute path plus any `:line[:col]` suffix. The anchor is opened by the existing
+  click handler through `openFile`; the column is dropped.
+- Windows drive paths are not linkified, because the click handler only opens hrefs
+  that start with `/`.
+
 ## Remaining
 
 - Live check in a VS Code chat panel for all of the above (local image load, mermaid
-  chunk load under the CSP and theme switching, allow-listed remote image fetch).
+  chunk load under the CSP and theme switching, allow-listed remote image fetch, file
+  path links in prose).
 - Whether the extension host's patched global `fetch` honors VS Code proxy settings is
   unconfirmed; test behind a proxy.

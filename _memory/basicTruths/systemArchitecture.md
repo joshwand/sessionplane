@@ -172,6 +172,9 @@ owns the per-panel image cache and decides which sources load; remote https imag
 (`remote-image-fetch.ts`, `fetchImage` message) and also returned as data: URIs, so no
 webview contacts a remote host. `markdown-mermaid.ts` renders closed mermaid fences through a lazily
 loaded mermaid chunk and injects the separately sanitized SVG after the main pass.
+File paths mentioned in prose are linkified only after the host confirms them as
+regular files inside the session root (`resolve-paths.ts`, `resolvePaths` message;
+webview cache in `markdown-paths.ts`).
 See [chat Markdown media](../knowledgeBase/designs/chat-markdown-media.md).
 
 **Backpressure:** streaming deltas coalesce on a ~40ms flush timer per session before hitting the WS.
