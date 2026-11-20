@@ -86,8 +86,9 @@ prompt-injected, so media rendering assumes hostile input.
 
 ## File path links in prose (shipped, TASK-137)
 
-Agents often mention project files without making them Markdown links. Those
-mentions become links only when the extension host confirms the file exists.
+Agents often mention files without making them Markdown links. Those mentions
+become links only when the extension host confirms the file exists in the project
+or under the home directory.
 
 - `webview/src/markdown-paths.ts` walks the text nodes of the sanitized HTML, after
   mermaid injection, and skips text inside `a`, `pre`, `svg` and image placeholders.
@@ -97,8 +98,11 @@ mentions become links only when the extension host confirms the file exists.
 - Candidates are posted in batches of up to 100 as `resolvePaths {requestId, paths}`.
   The chat panel calls `extension/src/resolve-paths.ts` with the session root. That
   module checks at most 200 unique candidates (16 at a time) and rejects UNC and
-  URL-style locations. It resolves relative paths against the root and accepts only
-  regular files whose realpath lies inside the root's realpath. The reply is
+  URL-style locations. It expands a leading `~` or `~/` to the home directory
+  (`~user/...` never resolves), resolves other relative paths against the root, and
+  accepts only regular files whose realpath lies inside the root's realpath or the
+  home directory's realpath. Agents often write output to sibling directories under
+  home, so home is in scope; `.gitignore` is not consulted. The reply is
   `pathsResolved {requestId, resolved}`, mapping each candidate to its absolute
   (non-realpath) path. If the root is unknown or unreadable, or the check throws, the
   reply is `pathsResolved {requestId, unavailable: true}` instead.

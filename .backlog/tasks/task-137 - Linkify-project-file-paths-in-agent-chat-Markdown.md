@@ -1,11 +1,11 @@
 ---
 id: TASK-137
 title: Linkify project file paths in agent chat Markdown
-status: In Progress
+status: Pending Review
 assignee:
   - '@claude'
 created_date: '2026-11-20 05:17'
-updated_date: '2026-11-20 07:20'
+updated_date: '2026-11-20 07:22'
 labels: []
 dependencies: []
 type: feature
@@ -51,6 +51,8 @@ Protocol: webview posts {type:"resolvePaths", requestId, paths: string[]} (raw c
 [ffc69768-46d5-4ddd-81d4-06f30652cf94 / webview-agent] Webview half done on branch worktree-agent-aacb3db521e541f75 (7ea2141): new markdown-paths.ts (DOM walk of sanitized HTML skipping a/pre/svg/image placeholders, per-candidate cache, batched resolvePaths of up to 100), Markdown wiring, bridge types, click handler accepts :line:col. markdown-paths.test.tsx 7/7; webview suite 1079 passed, summary-agreement.test.ts failed to import unbuilt @vsagent/transcript in the worktree. Orchestrator confirmed one session per chat panel (ChatPanel.panels keyed by sessionId), so a module-level cache is session-scoped.
 
 [ffc69768-46d5-4ddd-81d4-06f30652cf94] Adversarial Sonnet review found no XSS or containment escape. It found two bugs: permanent caching of missing answers, and an empty reply indistinguishable from unavailable. Both were fixed in 7852961 (MISSING_RETRY_MS=10s re-query; pathsResolved {unavailable:true}). Not addressed: Windows drive paths, and each host reply re-parsing every mounted Markdown component (a performance cost, not a loop). Merged to main by fast-forward of task-137-integration (merge 7a78b54 of both agent branches, plus 7852961). Full workspace build passed and pnpm -r test passed: protocol 66, session-view 75, transcript 247, webview 1095, daemon 1293 (+5 skipped), extension 697. Updated chat-markdown-media.md (new file path links section) and systemArchitecture.md (Chat Markdown media paragraph).
+
+[ffc69768-46d5-4ddd-81d4-06f30652cf94] The user reported that ~/ paths were not linkified, and chose to widen the scope to the project dir plus the home dir. Commit 7a7bba3 (fast-forwarded to main) makes resolve-paths.ts expand ~ and ~/; ~user is rejected. It also accepts realpaths inside the session root or the home realpath, and falls back to root-only when home is unreadable. resolve-paths.test.ts passes 13/13, and the extension build passes with 703/703 tests. Updated chat-markdown-media.md and systemArchitecture.md.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -74,5 +76,5 @@ starting: user reported ~/ paths not linkified; user chose to widen scope to pro
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[ffc69768-46d5-4ddd-81d4-06f30652cf94] Agent prose and inline code now link file paths that the extension host confirms are regular files inside the session root. Relative paths and :line[:col] suffixes are supported, and links open through the existing openFile bridge. Verified with new unit tests (resolve-paths.test.ts, markdown-paths.test.tsx) and a green full workspace build and test run. A live check in a VS Code chat panel is still outstanding.
+[ffc69768-46d5-4ddd-81d4-06f30652cf94] Agent prose and inline code now link file paths that the extension host confirms are regular files inside the session root or the home directory. ~/ paths, relative paths and :line[:col] suffixes are supported, and links open through the existing openFile bridge. Verified with unit tests (resolve-paths.test.ts, markdown-paths.test.tsx) and green workspace and extension test runs. A live check in a VS Code chat panel is still outstanding.
 <!-- SECTION:FINAL_SUMMARY:END -->

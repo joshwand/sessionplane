@@ -173,7 +173,7 @@ owns the per-panel image cache and decides which sources load; remote https imag
 webview contacts a remote host. `markdown-mermaid.ts` renders closed mermaid fences through a lazily
 loaded mermaid chunk and injects the separately sanitized SVG after the main pass.
 File paths mentioned in prose are linkified only after the host confirms them as
-regular files inside the session root (`resolve-paths.ts`, `resolvePaths` message;
+regular files inside the session root or the home directory (`resolve-paths.ts`, `resolvePaths` message;
 webview cache in `markdown-paths.ts`).
 See [chat Markdown media](../knowledgeBase/designs/chat-markdown-media.md).
 
