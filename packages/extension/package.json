@@ -2,7 +2,7 @@
   "name": "vsagent",
   "displayName": "vsagent",
   "description": "Manage coding-agent sessions (Claude Code and friends) from VS Code",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "publisher": "joshwand",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
@@ -398,7 +398,9 @@
       "properties": {
         "vsagent.remoteImageHosts": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "scope": "machine",
           "markdownDescription": "Hostnames chat Markdown may load remote images from, for example `example.com` or `*.example.com` (subdomains only). Only `https://` images from these hosts load; every other remote image shows its alt text and URL as a link. Entries must be bare hostnames: no scheme, path, port or lone `*`. Wildcards need at least two labels after `*.` (`*.example.com`, not `*.com`). A listed host can receive data an agent puts in an image URL, so list only hosts you trust, and avoid wildcards on domains that serve user content. The extension host fetches these images and hands them to the chat as data, so changes apply immediately to open tabs. This setting is not read from workspace settings."
