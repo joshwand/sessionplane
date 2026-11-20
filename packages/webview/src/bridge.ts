@@ -171,6 +171,8 @@ export type HostMessage =
    * attachment could not be estimated, making the number a floor.
    */
   | { type: 'attachedTokens'; tokens: number; partial: boolean }
+  /** Answer to resolvePaths: candidate to absolute path, only for existing project files. */
+  | { type: 'pathsResolved'; requestId: string; resolved: Record<string, string> }
   | { type: 'sendFailed'; message: string }
   | { type: 'imageResult'; requestId: string; ok: true; dataUri: string }
   | { type: 'imageResult'; requestId: string; ok: false; reason: string }
@@ -293,6 +295,8 @@ export type ViewMessage =
   | { type: 'readImage'; requestId: string; path: string }
   /** Ask the host to fetch an allow-listed https image; answered with an 'imageResult' like readImage. */
   | { type: 'fetchImage'; requestId: string; url: string }
+  /** Ask the host which candidate paths (no :line suffix; absolute or session-cwd relative) are project files. */
+  | { type: 'resolvePaths'; requestId: string; paths: string[] }
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }

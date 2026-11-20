@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { vscodeApi } from './bridge.js';
 import { collectMermaidReferences, dropForgedMermaidAttribute, injectMermaidSvg, renderMermaidCode, requestMermaid, subscribeMermaidUpdates } from './markdown-mermaid.js';
 import { collectImageReferences, renderMarkdownImage, requestImages, retryImage, stripDisallowedImageSources, subscribeImageUpdates } from './markdown-images.js';
+import { collectCandidates, linkifyPaths, requestPaths, subscribePathUpdates } from './markdown-paths.js';
 
 marked.setOptions({ gfm: true, breaks: false });
 marked.use({ renderer: {
@@ -27,11 +28,18 @@ export function Markdown({ text }: { text: string }): JSX.Element {
   const [mermaidVersion, setMermaidVersion] = useState(0);
   const referencedDiagramKeys = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => subscribeMermaidUpdates(() => referencedDiagramKeys.current, () => setMermaidVersion((version) => version + 1)), []);
-  const { html, paths, diagrams } = useMemo(() => {
+  const { html: renderedHtml, paths, diagrams } = useMemo(() => {
     const { result: parsed, references } = collectMermaidReferences(() => collectImageReferences(() => marked.parse(text, { async: false })));
     const { result, paths: found } = parsed;
     return { html: injectMermaidSvg(purifier.sanitize(typeof result === 'string' ? result : '')), paths: found, diagrams: references };
   }, [text, imageVersion, mermaidVersion]);
+  const [pathVersion, setPathVersion] = useState(0);
+  useEffect(() => {
+    requestPaths(collectCandidates(renderedHtml));
+    return subscribePathUpdates(() => setPathVersion((version) => version + 1));
+  }, [renderedHtml]);
+  // pathVersion invalidates the memo when the host answers a path request.
+  const html = useMemo(() => linkifyPaths(renderedHtml), [renderedHtml, pathVersion]);
   useEffect(() => {
     referencedDiagramKeys.current = new Set(diagrams.keys());
     requestMermaid(diagrams);
@@ -58,7 +66,7 @@ export function Markdown({ text }: { text: string }): JSX.Element {
     const href = anchor?.getAttribute('href');
     if (!href?.startsWith('/') || href.startsWith('//')) return;
     event.preventDefault();
-    const location = /^(.*?)(?::([1-9]\d*)|#L([1-9]\d*))$/.exec(href);
+    const location = /^(.*?)(?::([1-9]\d*)(?::\d+)?|#L([1-9]\d*))$/.exec(href);
     let path = location?.[1] ?? href;
     try {
       path = decodeURIComponent(path);
