@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-20 05:17'
-updated_date: '2026-11-20 05:18'
+updated_date: '2026-11-20 05:22'
 labels: []
 dependencies: []
 type: feature
@@ -42,6 +42,14 @@ Protocol: webview posts {type:"resolvePaths", requestId, paths: string[]} (raw c
 2. Webview (bridge.ts types, markdown.tsx, new markdown-paths module): detect candidates in sanitized HTML text nodes and inline code (skip a, pre), request + cache per path, rewrite verified ones as <a href="/abs:line"> so the existing click handler opens them; tests.
 3. Merge both, run workspace build/tests, reconcile chat-markdown-media.md and systemArchitecture.md.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[ffc69768-46d5-4ddd-81d4-06f30652cf94] Host half done on branch worktree-agent-a519dd14c8f25b5db: new packages/extension/src/resolve-paths.ts (realpath containment, regular files only, MAX_RESOLVE_PATHS=200, concurrency 16) and resolvePaths dispatch in chat-panel.ts. Agent worktrees were created from stale v0.4.5 (f8450ea); orchestrator rebased the host branch onto main, resolved chat-panel.ts conflicts with readImage/fetchImage, renamed its helper to isRemoteLocation to avoid clashing with image-reader isNetworkPath, and added a stillOpen guard on the reply. Verified: resolve-paths.test.ts 7/7, extension tsc clean. No chat-panel-level dispatch test yet. Webview half still running.
+
+[ffc69768-46d5-4ddd-81d4-06f30652cf94 / webview-agent] Webview half done on branch worktree-agent-aacb3db521e541f75 (7ea2141): new markdown-paths.ts (DOM walk of sanitized HTML skipping a/pre/svg/image placeholders, per-candidate cache, batched resolvePaths of up to 100), Markdown wiring, bridge types, click handler accepts :line:col. markdown-paths.test.tsx 7/7; webview suite 1079 passed, summary-agreement.test.ts failed to import unbuilt @vsagent/transcript in the worktree. Orchestrator confirmed one session per chat panel (ChatPanel.panels keyed by sessionId), so a module-level cache is session-scoped.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
