@@ -1,0 +1,38 @@
+---
+id: TASK-143.3
+title: Replace both native model selects with a shared searchable combobox
+status: To Do
+assignee: []
+created_date: '2026-11-21 20:09'
+labels: []
+dependencies:
+  - TASK-143.1
+  - TASK-143.2
+documentation:
+  - _memory/knowledgeBase/designs/model-picker.md
+parent_task_id: TASK-143
+ordinal: 267152
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Build one webview combobox and use it in settings/ModelPicker.tsx and ComposerToolbar.tsx in place of the native select elements, so a catalog of several hundred models is navigable. Shortlist behavior (stars and recents) is a separate subtask.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Typing filters by model ID and display name; the list is virtualized and stays responsive with 500 entries
+- [ ] #2 Arrow keys, Enter and Escape operate the picker, and it exposes combobox ARIA roles
+- [ ] #3 The current selection is always present, including a saved ID missing from the catalog
+- [ ] #4 Rows show display name, ID, and context length and pricing when present
+- [ ] #5 Settings keeps manual-ID entry, Refresh and the catalog source/error status; the composer keeps optimistic selection
+- [ ] #6 Catalogs at or below the shortlist threshold list every model, matching what the native lists show today
+- [ ] #7 Component tests cover filtering, keyboard selection and the missing-ID case in both hosts
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+<!-- DOD:END -->

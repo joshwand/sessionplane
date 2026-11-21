@@ -22,6 +22,7 @@ documentation check before task completion.
 - [Custom settings window](custom-settings-window.md)
 - [Session profile selection](session-profile-selection.md)
 - [Model catalog discovery](model-catalog-discovery.md)
+- [Model picker for large catalogs](model-picker.md)
 - [State refresh](state-refresh.md)
 - [Transcript search](transcript-search.md)
 - [Web and remote MVP](web-remote-mvp.md)
