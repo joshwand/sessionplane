@@ -1,11 +1,11 @@
 ---
 id: TASK-31.10
 title: Provider profiles with no authentication for local proxies
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-09-29 05:34'
-updated_date: '2026-09-29 06:12'
+updated_date: '2026-11-21 02:07'
 labels: []
 dependencies: []
 parent_task_id: TASK-31
@@ -46,6 +46,8 @@ A profile pointing at an unauthenticated endpoint (for example a local LiteLLM p
 [claude-31.10-implementer] Full verification complete. pnpm -r build: all 6 packages build clean. pnpm -r test per package: protocol 65/65, session-view 75/75, transcript 213/213, daemon 1097 passed/5 skipped (104 files), extension(vsagent) 448/448, webview 918/919 (1 failing test in sidebar-view.test.tsx 'closes search... restores focus to the previously selected session on Escape' is a pre-existing focus-state flake unrelated to this change: re-ran that file alone immediately after and got 144/144). No changes touched sidebar/search code. Branch: task-31.10-no-auth-profiles, 3 commits: fc91a5c (protocol+daemon), 905820f (extension), c82907a (webview+package.json schema). Field name chosen: ProviderProfile.noAuth (boolean, optional). Placeholder constant: NO_AUTH_CREDENTIAL_PLACEHOLDER = 'vsagent-no-auth' in packages/protocol/src/providers.ts; DEFAULT_NO_AUTH_CREDENTIAL_ENV_VAR = 'VSAGENT_NO_AUTH_TOKEN' used only for Codex env_key when credentialEnvVar is omitted. New CredentialSource/ProfileCredentialSource value 'none' distinguishes no-auth from 'missing' throughout daemon and extension. Not merged to main; not marked Done; ACs not checked per instructions. Documentation recommendation (not applied, per instructions to leave _memory untouched): _memory/knowledgeBase/designs/custom-settings-window.md StoredProfileFields table (~line 153-167) should add 'noAuth?: boolean' next to credentialEnvVar, and its validation-requirements paragraph (~line 169-171) should note noAuth as an alternative to a nonempty credential variable. No other design file appears to need updating; systemArchitecture.md was not found to reference credentialEnvVar/provider-profile internals at this level of detail.
 
 [9653068d-f725-4252-83b7-33e3d740ccb8] Orchestrator: a Sonnet review raised one plausible defect, which I confirmed: credentialStatusForProfile (agent-profile-picker.ts) let a leftover credentialEnvVar that resolves in the environment report a noAuth profile as source 'environment'. Fixed to return early on source 'none', with a composer-profiles test that fails on the pre-fix code ('environment' vs 'none'). Merged to main as 2b82b07. On main: pnpm -r build clean; pnpm -r test protocol 65, session-view 75, transcript 213, webview 919, daemon 1102 (5 skipped), extension 451, 0 failures. Docs: custom-settings-window.md (StoredProfileFields noAuth, validation and placeholder behavior) and session-profile-selection.md (missing-credential prompt). systemArchitecture.md: no change, since credential plumbing is below its level of detail. Not yet checked by hand in VS Code.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-20: confirmed 2b82b07 is on main. Owner chose to close without the hand check in VS Code.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -58,3 +60,9 @@ session: 9653068d-f725-4252-83b7-33e3d740ccb8 (parent), sub-agent: TASK-31.10-im
 starting: add no-auth profile field across protocol/daemon/extension/webview
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added a noAuth option on provider profiles (settings checkbox and vsagent.providerProfiles JSON field) that sends the fixed placeholder NO_AUTH_CREDENTIAL_PLACEHOLDER ('vsagent-no-auth'), clears ANTHROPIC_API_KEY for Claude, uses a default env_key for Codex, and hides key entry. Merged to main as 2b82b07; pnpm -r build clean and pnpm -r test 0 failures on main at merge. Manual VS Code check against a local proxy was not performed; closed on the owner's decision.
+<!-- SECTION:FINAL_SUMMARY:END -->

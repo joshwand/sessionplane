@@ -1,15 +1,15 @@
 ---
 id: TASK-137
 title: Linkify project file paths in agent chat Markdown
-status: Pending Review
+type: feature
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-20 05:17'
-updated_date: '2026-11-20 07:22'
+updated_date: '2026-11-21 01:58'
 labels: []
 dependencies: []
-type: feature
-ordinal: 260152
+ordinal: 2000
 ---
 
 ## Description

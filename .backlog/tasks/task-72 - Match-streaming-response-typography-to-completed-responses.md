@@ -1,14 +1,14 @@
 ---
 id: TASK-72
 title: Match streaming response typography to completed responses
-status: Pending Review
+type: bug
+status: Done
 assignee: []
 created_date: '2026-09-10 23:43'
-updated_date: '2026-09-10 23:53'
+updated_date: '2026-11-21 01:58'
 labels: []
 dependencies: []
-type: bug
-ordinal: 79000
+ordinal: 1500
 ---
 
 ## Acceptance Criteria

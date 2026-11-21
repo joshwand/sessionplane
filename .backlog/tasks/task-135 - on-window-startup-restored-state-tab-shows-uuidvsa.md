@@ -4,10 +4,10 @@ title: >-
   on window startup, restored-state tab shows uuid.vsagent-session instead of
   title
 type: bug
-status: To Do
+status: Up Next
 assignee: []
 created_date: '2026-11-11 20:56'
-updated_date: '2026-11-11 20:56'
+updated_date: '2026-11-11 21:20'
 labels: []
 dependencies: []
 ---

@@ -2,14 +2,14 @@
 id: TASK-71
 title: Let subagent lanes use available transcript width
 type: bug
-status: Pending Review
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-10 23:43'
-updated_date: '2026-09-14 06:15'
+updated_date: '2026-11-21 01:58'
 labels: []
 dependencies: []
-ordinal: 79000
+ordinal: 1500
 ---
 
 ## Acceptance Criteria
