@@ -3,11 +3,11 @@ id: TASK-116
 title: >-
   Blocking cards (question, permission, plan) are height-capped, scrollable and
   drag-resizable
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-10-04 05:15'
-updated_date: '2026-10-04 05:26'
+updated_date: '2026-11-21 02:08'
 labels: []
 dependencies: []
 ordinal: 225152
@@ -49,6 +49,8 @@ Sonnet implementer (parent session 9db3762c-31f9-4ac3-9a31-618714274266). 1) New
 [9db3762c-31f9-4ac3-9a31-618714274266] sonnet implementer: review fixes. Max fraction 0.5; .blocking-bar-body no longer scrolls (flex column), cards shrink and only .permission-card-body scrolls; handle moved inside card (top 0) with touch-action none; tests for rendered offsetHeight and window-resize re-clamp. 953 webview tests pass, tsc clean.
 
 [9db3762c-31f9-4ac3-9a31-618714274266] orchestrator: Sonnet review of 18fce65 confirmed a 75% drag clamp that squeezed the composer, nested scrollers (.blocking-bar-body plus card body) that could scroll the actions out of view, and a half-clipped handle; fixed in fb361ff (0.5 clamp, card shrinks in a flex chain so only .permission-card-body scrolls, handle inside card, touch-action none). Merged to main; pnpm -r build exit 0; pnpm -r test all green: protocol 66, session-view 75, transcript 213, webview 953 (blocking-card-resize 14), daemon 1107 passed + 5 skipped, extension 454. Docs: repoStructure.md lists BlockingCardFrame.tsx; systemArchitecture.md and designs describe no card layout, no update needed. Unverified: real VS Code webview layout; AC5 transcript-scroll part rests on height-unchanged tests plus App re-pinning only on dock resize. Deferred: keyboard-operable separator; uncapped waiting-rows list. Left In Progress pending a manual check.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-20: confirmed 3c20828 is on main; owner chose to close.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -61,3 +63,9 @@ session: 9db3762c-31f9-4ac3-9a31-618714274266
 starting: delegate to a Sonnet implementer in a worktree
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Question, permission and plan cards render through a shared BlockingCardFrame: content height up to 40 percent of the panel, only the card body scrolls with header and actions fixed, top-edge drag handle clamped to 50 percent with reset, height shared and persisted in localStorage (vsagent.blockingCardHeight). Review fixes in fb361ff. Verified on main with pnpm -r build and pnpm -r test all green (blocking-card-resize 14 tests, jsdom). Closed on the owner's decision.
+<!-- SECTION:FINAL_SUMMARY:END -->
