@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SettingsSnapshot } from '@vsagent/session-view';
+import { pick, stubElementSizes } from './model-picker-helpers.js';
 import { Settings } from '../src/settings/Settings.js';
 import { DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR, DEFAULT_CODEX_CREDENTIAL_ENV_VAR } from '@vsagent/protocol';
 
+stubElementSizes();
 const posted: unknown[] = [];
 (globalThis as typeof globalThis & { acquireVsCodeApi: () => { postMessage(message: unknown): void } }).acquireVsCodeApi = () => ({ postMessage: (message) => posted.push(message) });
 
@@ -94,7 +96,7 @@ describe('custom Settings', () => {
     fireEvent.change(screen.getByLabelText('Credential environment variable (optional)'), { target: { value: 'NEW_KEY' } });
     fireEvent.change(screen.getByLabelText('Manual primary model ID'), { target: { value: 'new-model' } });
     fireEvent.click(screen.getByRole('button', { name: 'Use primary model ID' }));
-    fireEvent.change(screen.getByLabelText('Subagent model'), { target: { value: 'new-model' } });
+    pick('Subagent model', 'new-model');
     fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'first-secret' } });
     fireEvent.click(screen.getByText('Save profile'));
     const create = posted.findLast((message: any) => message.type === 'saveProfile') as any;
@@ -305,8 +307,8 @@ describe('advanced profile editing', () => {
     fireEvent.click(screen.getByText('Save profile'));
     expect(saveMessage()).toBeUndefined();
     expect(screen.getAllByRole('alert')[0]!.textContent).toContain('must remain in the catalog');
-    fireEvent.change(screen.getByLabelText('Primary model'), { target: { value: 'm2' } });
-    fireEvent.change(screen.getByLabelText('Subagent model'), { target: { value: 'm2' } });
+    pick('Primary model', 'm2');
+    pick('Subagent model', 'm2');
     fireEvent.click(screen.getByText('Save profile'));
     expect(saveMessage().fields.catalog).toEqual([{ id: 'm2', canonical: 'canonical-original' }]);
   });
@@ -329,7 +331,7 @@ describe('advanced profile editing', () => {
     fireEvent.click(document.querySelector('.add-provider-choices button')!);
     fireEvent.change(screen.getByLabelText('Manual primary model ID'), { target: { value: 'new-model' } });
     fireEvent.click(screen.getByRole('button', { name: 'Use primary model ID' }));
-    fireEvent.change(screen.getByLabelText('Subagent model'), { target: { value: 'new-model' } });
+    pick('Subagent model', 'new-model');
     fireEvent.click(screen.getByText('Save profile'));
     expect(saveMessage().create).toBe(true);
     for (const field of ['harnessBaseUrl', 'anthropicCredentialVar', 'modelDiscovery']) expect(saveMessage().fields).not.toHaveProperty(field);
