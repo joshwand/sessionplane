@@ -1,11 +1,11 @@
 ---
 id: TASK-102
 title: Treat the CLI's error after a vsagent interrupt as a normal interrupt
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:55'
-updated_date: '2026-09-28 18:35'
+updated_date: '2026-11-21 02:13'
 labels:
   - bug
   - daemon
@@ -21,16 +21,16 @@ When vsagent interrupts a Claude turn while a permission request is pending, Cla
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 An error_during_execution result that arrives after vsagent's own interrupt (while a permission was pending) does not surface a session error and leaves the session idle
-- [ ] #2 Interrupt-and-send still delivers the queued message in that case
-- [ ] #3 error_during_execution results not preceded by a vsagent interrupt still surface as errors
-- [ ] #4 Tests cover the interrupt-with-pending-permission path and the unrelated-error path
+- [x] #1 An error_during_execution result that arrives after vsagent's own interrupt (while a permission was pending) does not surface a session error and leaves the session idle
+- [x] #2 Interrupt-and-send still delivers the queued message in that case
+- [x] #3 error_during_execution results not preceded by a vsagent interrupt still surface as errors
+- [x] #4 Tests cover the interrupt-with-pending-permission path and the unrelated-error path
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -51,6 +51,8 @@ When vsagent interrupts a Claude turn while a permission request is pending, Cla
 [d0516402-3756-4f0b-8e49-57b1e704c6f1] Two review rounds: (1) flag cleared on send() let the stale result surface during interrupt-and-send; fixed by clearing on the next result. (2) suppression forced setStatus('idle') mid replacement turn, swallowing its real completion; fixed by leaving status alone, flag also cleared on loop exit/catch. Merged to main as 7ad295d. Orchestrator reran daemon build and claude-sdk-errors/permissions/interrupt-send tests (27/27). Not verified against a live CLI; user will retry session f5a5e4f3 after merge.
 
 [d0516402-3756-4f0b-8e49-57b1e704c6f1] Docs: updated _memory/basicTruths/systemArchitecture.md (runner abstraction / composer interruption / recursive tasks paragraphs). No design file covers this behavior; no design update needed.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-20: confirmed 7ad295d on main. ACs ticked on the strength of the merge-time tests (claude-sdk-errors, permissions, interrupt-send 27/27). Docs: systemArchitecture.md updated at merge, no design file covers this. Live CLI retry not confirmed; owner chose to close.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -61,3 +63,9 @@ created: 2026-09-28 17:56
 executor: claude / session: d0516402-3756-4f0b-8e49-57b1e704c6f1 (subagent worktree-agent-a7aef7753fe367b08) / starting: add runner-state flag to distinguish vsagent-initiated interrupt from real error_during_execution errors
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+ClaudeSdkRunner remembers a vsagent interrupt with a permission pending and suppresses the resulting error_during_execution without touching status; unrelated errors still surface; interrupt-and-send still delivers. Merged as 7ad295d after two review rounds; 27/27 daemon tests. Not verified against a live CLI; closed on the owner's decision.
+<!-- SECTION:FINAL_SUMMARY:END -->
