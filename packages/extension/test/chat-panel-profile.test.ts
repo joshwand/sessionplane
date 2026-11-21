@@ -78,7 +78,7 @@ describe("ChatPanels provider profile wiring", () => {
       }
     ).postModels("session-1", panel);
 
-    expect(daemonCalls).toEqual([]);
+    expect(daemonCalls).toEqual(["models.discover"]);
     expect(posted).toEqual([
       {
         type: "models",

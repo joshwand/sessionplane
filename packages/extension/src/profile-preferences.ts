@@ -403,6 +403,19 @@ export function resolveProfileDefinitions(
   return { profiles, warnings };
 }
 
+/**
+ * True when workspace or folder settings carry any definition or override for
+ * the profile, so its endpoint may come from the workspace rather than the
+ * user. Such a profile must not receive a stored credential in an untrusted
+ * workspace.
+ */
+export function profileDefinedInWorkspace(config: ConfigurationReader, profileId: string): boolean {
+  const inspected = config.inspect<unknown>(PROFILE_DEFINITIONS_KEY);
+  return [inspected?.workspaceValue, inspected?.workspaceFolderValue].some(
+    (value) => isRecord(value) && Object.prototype.hasOwnProperty.call(value, profileId),
+  );
+}
+
 /** Resolve profile selection, model designations, and legacy model compatibility. */
 export function resolveProfilePreferences(
   config: ConfigurationReader,

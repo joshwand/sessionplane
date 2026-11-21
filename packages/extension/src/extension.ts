@@ -23,6 +23,7 @@ import { CONFIG_SECTION, resolveSessionDefaults } from './preferences.js';
 import {
   profileEnvironmentSecretReferences,
   disabledProfileSelectionError,
+  profileDefinedInWorkspace,
   resolveProfileDefinitions,
   resolveProfilePreferences,
 } from './profile-preferences.js';
@@ -702,6 +703,12 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         ...(launch.env === undefined ? {} : { env: launch.env }),
       };
     },
+    credentialTrusted: (profile, cwd) =>
+      vscode.workspace.isTrusted ||
+      !profileDefinedInWorkspace(
+        vscode.workspace.getConfiguration(CONFIG_SECTION, cwd === undefined ? undefined : vscode.Uri.file(cwd)),
+        profile.id,
+      ),
     copy: (sourceSessionId, targetSessionId) =>
       sessionProfiles.copy(sourceSessionId, targetSessionId).then(() => undefined),
     options: async (session, knownCwd) => {

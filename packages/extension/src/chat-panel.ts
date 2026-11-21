@@ -6,7 +6,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 
 import * as vscode from 'vscode';
 
-import type { AgentProvider, Attachment, ChainSummary, ChatItem, DetachedJob, ProviderProfile, RpcRequestMap, Session, TaskNode, TaskRef } from '@vsagent/protocol';
+import type { AgentProvider, Attachment, ChainSummary, ChatItem, DetachedJob, ModelCatalogEntry, ProviderProfile, RpcRequestMap, Session, TaskNode, TaskRef } from '@vsagent/protocol';
 import { FILE_SEARCH_LIMIT, RpcErrorCodes } from '@vsagent/protocol';
 
 import { DaemonRpcError, type DaemonClient } from './daemon-client.js';
@@ -172,6 +172,12 @@ export interface SessionProfileAccess {
     sessionId: string,
     cwd?: string,
   ): Promise<{ profile?: ProviderProfile; profileSecret?: string; env?: Record<string, string> } | undefined>;
+  /**
+   * Whether the profile's stored credential may be sent to its endpoint for
+   * discovery: false when the profile is defined in workspace or folder
+   * settings of an untrusted workspace. Absent means allowed.
+   */
+  credentialTrusted?(profile: ProviderProfile, cwd?: string): boolean;
   copy?(sourceSessionId: string, targetSessionId: string): Promise<void> | void;
   /**
    * Composer profile-select rows serving this session's agent, from
@@ -190,6 +196,17 @@ export interface SessionProfileAccess {
   ): Promise<SetProfileResolution>;
   /** Persist (or, for `null`, clear) the session's stored profile mapping after a successful switch. */
   persistProfile?(sessionId: string, profileId: string | null): Promise<void>;
+}
+
+/** One composer model row per catalog entry, carrying context length and pricing when known. */
+function composerModelRows(catalog: readonly ModelCatalogEntry[]): RpcRequestMap['models.list']['result']['models'] {
+  return catalog.map((entry) => ({
+    value: entry.id,
+    displayName: entry.displayName ?? entry.id,
+    description: entry.canonical,
+    ...(entry.contextLength === undefined ? {} : { contextLength: entry.contextLength }),
+    ...(entry.pricing === undefined ? {} : { pricing: entry.pricing }),
+  }));
 }
 
 export class ChatPanels {
@@ -211,6 +228,9 @@ export class ChatPanels {
   private readonly pendingModels = new Map<string, string>();
   /** Sessions whose last posted models list was empty; refetched once attached. */
   private readonly emptyModelLists = new Set<string>();
+  // Bumped whenever a session's composer catalog request starts or its profile
+  // changes, so a slower discovery result can tell it has been superseded.
+  private readonly modelCatalogGeneration = new Map<string, number>();
   /** Toasts awaiting a choice in this VS Code window. */
   private readonly permissionNotifications = new PermissionNotificationController();
   /** Session whose panel was last focused, for commands that target "the chat". */
@@ -445,18 +465,19 @@ export class ChatPanels {
     panel.title = panelTitle(title);
   }
 
-  /** Fetch and post the model list; best-effort, tracks empty results for retry. */
+  /**
+   * Fetch and post the model list; best-effort, tracks empty results for retry.
+   * A profiled session posts its configured catalog at once, then replaces it
+   * with the discovered catalog when `models.discover` returns.
+   */
   private async postModels(sessionId: string, panel: vscode.WebviewPanel): Promise<void> {
     try {
+      const generation = this.bumpModelCatalogGeneration(sessionId);
       const launch = await this.sessionProfiles?.resolve(sessionId, this.sessionRoots.get(sessionId));
       if (launch?.profile !== undefined) {
-        const models = launch.profile.catalog.map((entry) => ({
-          value: entry.id,
-          displayName: entry.displayName ?? entry.id,
-          description: entry.canonical,
-        }));
-        void panel.webview.postMessage({ type: 'models', models });
+        void panel.webview.postMessage({ type: 'models', models: composerModelRows(launch.profile.catalog) });
         this.emptyModelLists.delete(sessionId);
+        await this.postDiscoveredModels(sessionId, panel, generation, launch.profile, launch.profileSecret);
         return;
       }
       const { models } = await this.client.call('models.list', { sessionId });
@@ -465,6 +486,38 @@ export class ChatPanels {
       else this.emptyModelLists.delete(sessionId);
     } catch (error) {
       this.log(`models list failed for ${sessionId}: ${String(error)}`);
+    }
+  }
+
+  private bumpModelCatalogGeneration(sessionId: string): number {
+    const generation = (this.modelCatalogGeneration.get(sessionId) ?? 0) + 1;
+    this.modelCatalogGeneration.set(sessionId, generation);
+    return generation;
+  }
+
+  /**
+   * Replace the composer's configured catalog with the profile's discovered
+   * one. Any failure, an empty result, a closed panel or a superseded request
+   * leaves the configured catalog in place.
+   */
+  private async postDiscoveredModels(
+    sessionId: string,
+    panel: vscode.WebviewPanel,
+    generation: number,
+    profile: ProviderProfile,
+    secret: string | undefined,
+  ): Promise<void> {
+    const trusted = this.sessionProfiles?.credentialTrusted?.(profile, this.sessionRoots.get(sessionId)) !== false;
+    try {
+      const result = await this.client.call('models.discover', {
+        profile,
+        ...(trusted && secret !== undefined ? { credential: secret } : {}),
+      });
+      if (!this.stillOpen(sessionId, panel) || this.modelCatalogGeneration.get(sessionId) !== generation) return;
+      if (result.catalog.length === 0) return;
+      void panel.webview.postMessage({ type: 'models', models: composerModelRows(result.catalog) });
+    } catch (error) {
+      this.log(`models discover failed for ${sessionId}: ${String(error)}`);
     }
   }
 
@@ -724,6 +777,7 @@ export class ChatPanels {
       this.markReadTimers.delete(sessionId);
       this.sessionRoots.delete(sessionId);
       this.emptyModelLists.delete(sessionId);
+      this.modelCatalogGeneration.delete(sessionId);
       this.pendingSubagents.delete(sessionId);
       this.pendingJumps.delete(sessionId);
       this.readyPanels.delete(sessionId);
@@ -1042,6 +1096,7 @@ export class ChatPanels {
           // (or cleared, for unprofiled) so a later restart re-resolves that
           // one rather than the profile the session was created with (AC8).
           await this.sessionProfiles?.persistProfile?.(sessionId, message.profileId);
+          this.bumpModelCatalogGeneration(sessionId);
           if (this.stillOpen(sessionId, panel)) await this.postProfiles(session, panel);
         } catch (error) {
           this.log(`set profile failed for ${sessionId}: ${String(error)}`);
