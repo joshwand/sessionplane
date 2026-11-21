@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-21 22:36'
+updated_date: '2026-11-21 22:42'
 labels: []
 dependencies: []
 documentation:
@@ -31,6 +31,7 @@ The composer model picker for a profiled session shows only the configured catal
 - [ ] #6 A workspace-scoped profile in an untrusted workspace never sends a credential, matching the settings discovery rule
 - [ ] #7 Composer model rows carry contextLength and pricing when the catalog entry has them
 - [ ] #8 Extension tests cover running and cold profiled sessions, discovery failure, the untrusted-workspace rule and the stale-result guard
+- [ ] #9 Switching a session profile from the composer posts the new profile catalog (configured at once, then discovered); any in-flight result for the previous profile is discarded
 <!-- AC:END -->
 
 ## Definition of Done
@@ -53,6 +54,8 @@ Extend SessionProfileAccess.resolve with discoveryTrusted flag (workspace-define
 [f13cb7e3-1864-4bad-b66d-535e16fb322b] Re-scoped to extension-side discovery after the user chose option 1. Removed models.list-specific criteria; kept the unprofiled, live setModel and fallback criteria.
 
 [f13cb7e3-1864-4bad-b66d-535e16fb322b; agent task-143.1-ext] postModels posts configured catalog then models.discover result (profile + stored secret); trust via new optional SessionProfileAccess.credentialTrusted (extension.ts: untrusted workspace and profile id present in workspace/folder providerProfiles => no credential); generation counter plus stillOpen discard stale results; rows carry contextLength/pricing. New test chat-panel-profile-discovery.test.ts; extension typecheck clean. Left: full build/test run, live check of AC2.
+
+[f13cb7e3-1864-4bad-b66d-535e16fb322b; orchestrator] User asked for the profile-switch reload to be fixed in this task; added as a criterion. Adversarial review (Sonnet) of 43618a4+f9dac70 confirmed: (1) profileDefinedInWorkspace compares raw keys while resolveProfiles trims them, so a padded workspace key bypasses the untrusted gate; (2) credentialTrusted absent means allowed (fails open) and the gate is looser than settings; (3) the configured-catalog post is unguarded, so a slow older call can overwrite a newer discovered list; (4) subscribe path awaits discovery before posting profiles, up to the 5s discovery timeout. Earlier orchestrator finding fixed in f9dac70: untrusted profiles were still sent to discovery without a key, which lets the daemon use ambient credentials.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

@@ -1,16 +1,17 @@
 ---
 id: TASK-6
 title: B60 Summarize Bash commands in available session UI space
+type: enhancement
 status: To Do
 assignee: []
 created_date: '2026-08-24 06:04'
+updated_date: '2026-11-21 22:40'
 labels:
   - triage
   - session
   - tools
   - ai
 dependencies: []
-type: enhancement
 ordinal: 6000
 ---
 
@@ -18,6 +19,8 @@ ordinal: 6000
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Use a small model to produce a compact explanation of what a Bash command is doing for the space available in the session UI. Scope cost, latency, privacy, fallback, and trust behavior before implementation.
+
+related/follow-up - actually even more important and maybe implement first: this needs to go in composer eyebrow and sidebar expansions/subtask lists
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

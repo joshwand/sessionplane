@@ -1,11 +1,11 @@
 ---
 id: TASK-31.5
 title: Choose a provider profile when starting a session
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:01'
-updated_date: '2026-09-08 02:58'
+updated_date: '2026-11-21 22:41'
 labels: []
 dependencies:
   - TASK-31.3
@@ -69,6 +69,8 @@ Left AC checkboxes and task status untouched per instructions, for review.
 AC6 still NOT checked. packages/extension/test/session-profiles-restart.test.ts proves the second half of the criterion - a recorded id round-trips through a persisting store into a fresh SessionProfiles instance and re-resolves to the same definition, with the missing-id case covered - but not the first half, that createSession records the PICKED profile rather than the settings primary. That single line is the thing the original defect was about, and it remains covered only by the adversarial reviewer hand-trace. It cannot be tested without exporting a seam from the activate() closure, which was deliberately out of scope for a test-only brief.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c /root; executor: codex] Reconciled with TASK-53/TASK-44: AC2 now reflects the requested CLI-first default; AC4 includes configured environment credentials. Reopened AC3 because the CLI-auth row has no model display; AC6 remains unchecked because the creation closure is not exercised by the store-primitive tests. Retained In Progress and existing assignee; this is a metadata audit, not an implementation claim. Fresh direct Vitest run: agent-profile-picker 12 + session-profiles-restart 2 = 14 passing. The pnpm wrapper attempted dependency reinstall and aborted for no TTY; direct existing Vitest binary ran successfully without reinstalling dependencies.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: closed by owner decision with AC3 and AC6 unticked; both moved to a follow-up task. Tests for AC5 and AC6 primitives are on main (profile-pick-settings-write, session-profiles-restart).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -86,3 +88,9 @@ session: 5f0c0403-87b4-4294-82f2-a75901c026b3
 starting: adding AC5/AC6 tests for TASK-31.5 on branch test-31.5-ac5-ac6
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shared agent/profile picker for all session-creation paths: CLI existing auth is the default, configured profiles are explicit choices, missing credentials prompt and store in SecretStorage, the pick is per-session and never written to settings. Merged as 70d303a; agent-profile-picker 12 tests, restart and settings-write tests on main. AC3 (model on the CLI-auth row) and AC6 (creation-path test) are not met and are tracked in the follow-up task.
+<!-- SECTION:FINAL_SUMMARY:END -->
