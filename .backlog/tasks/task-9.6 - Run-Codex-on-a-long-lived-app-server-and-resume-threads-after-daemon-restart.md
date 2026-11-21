@@ -1,11 +1,10 @@
 ---
 id: TASK-9.6
 title: Run Codex on a long-lived app-server and resume threads after daemon restart
-status: In Progress
-assignee:
-  - '@claude'
+status: To Do
+assignee: []
 created_date: '2026-10-04 05:48'
-updated_date: '2026-10-04 06:42'
+updated_date: '2026-11-21 09:42'
 labels:
   - lifecycle
   - daemon
@@ -49,6 +48,8 @@ Agent-lifecycle section 6.9: spike TASK-9.2 showed codex app-server 0.160.0 keep
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Review fixes. Finding: real codex 0.160.0 launched with --listen unix:// and stdin pipe does NOT exit on stdin EOF (alive 4s after stdin.end(); exited only on SIGTERM), so a SIGKILLed daemon orphans its socket servers. Implemented pidfile (server.json: server and owner pid+ps lstart) in each vsagent-codex-* dir plus sweepOrphanedCodexServers() at server startup: kills only when owner gone, server pid+start time match and command line names that dir; removes dirs, skips pidfile-less dirs younger than 60s. Also: per-transport socket dir removed on failure/replace/close; ws handshakeTimeout and per-attempt deadline; stderr tail and --listen unix:// version hint on early exit; socket path length check (104 darwin/108 linux, ENAMETOOLONG not retried); write() throws when ws not OPEN. Not done: dedicated test for write() on a closed socket.
 
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 1 (e099160, review fixes 5bbebf2) merged to main at 37b54dc. Verified: full daemon suite on merged branch passed (1160 passed, 5 skipped); live real codex 0.160.0 turn replied OK over the unix socket; after kill -9 of the daemon the orphaned app-server was killed and its socket dir removed by the next daemon within about 1s. Docs updated: systemArchitecture.md (Codex pool), repoStructure.md, agent-lifecycle.md 6.9 hosting decision. Untested: write() on a non-open socket; sweep with pid or command-line mismatch. Next: servers outliving the daemon (supervisor-owned), rediscovery, thread/resume, approval de-duplication.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: moved back to To Do; no work since 2026-10-04. Done: increment 1 (hosting over a unix socket, orphan sweep) merged as 37b54dc. Next: servers outliving the daemon, then reconnect and thread resume with a turn in flight, pending approvals, recovery of events missed while disconnected, credential-overlay isolation (AC5), and Codex version-mismatch handling. No ACs ticked yet.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
