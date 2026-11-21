@@ -14,11 +14,13 @@ elements, which cannot be navigated at that size:
 - Composer (`packages/webview/src/ComposerToolbar.tsx`): a bare `<select>` over
   `ModelChoice[]` with no search.
 
-The composer also does not receive the profile catalog. For a profiled session
-`models.list` returns what the harness reports (`supportedModels()` for Claude,
-`model/list` for Codex) and an empty list when no runner on that profile is attached.
-Discovery results reach only settings, through `models.discover`
-(see [model catalog discovery](model-catalog-discovery.md)).
+The composer does not receive discovered models. For a profiled session the extension
+(`postModels` in `packages/extension/src/chat-panel.ts`) posts the profile's configured
+catalog (shipped and saved entries) and never calls `models.list`. Discovery results
+reach only settings, through `models.discover`
+(see [model catalog discovery](model-catalog-discovery.md)). The daemon's `models.list`
+for a profiled session returns the harness-reported list, which the VS Code composer
+does not use.
 
 ## Decisions
 
@@ -46,12 +48,13 @@ Approved by the user:
 
 ### Catalog delivery to the composer
 
-For a session attached under a profile, `models.list` returns that profile's resolved
-catalog from `ModelDiscoveryService`, with the same `source` and safe `error` fields
-`models.discover` returns. The harness-reported list is used only for unprofiled
-sessions. A profiled session with no attached runner therefore still gets a list.
-The profile-scoping rule in `listModels()` is unchanged: a profiled catalog is never
-cached as, or served from, the shared unprofiled list.
+For a session attached under a profile, the composer receives that profile's resolved
+catalog (shipped, saved and discovered entries) with the same `source` and safe `error`
+status `models.discover` returns. Whether the extension requests discovery itself, as
+settings does with the stored credential, or the daemon's `models.list` serves the
+resolved catalog, is decided in TASK-143.1; a client without the extension (the web
+client) needs a daemon route eventually. A profiled catalog is never cached as, or
+served from, the shared unprofiled list.
 
 Open implementation questions for this step: where the daemon obtains the profile's
 credential for discovery outside a settings request, and whether each harness accepts

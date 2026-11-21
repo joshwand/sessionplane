@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-21 20:23'
+updated_date: '2026-11-21 20:31'
 labels: []
 dependencies: []
 documentation:
@@ -34,6 +34,12 @@ With hundreds of similar model IDs, rows need metadata to be told apart. Add opt
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[f13cb7e3-1864-4bad-b66d-535e16fb322b; orchestrator, logging for agent task-143.2 whose worktree predated the task] Implemented on branch worktree-agent-a60723baf334f602b, commit 26e9e92: optional contextLength and pricing on ModelCatalogEntry and ModelChoice with protocol validators; OpenRouter adapter fills both; OpenAI-compatible adapter fills contextLength from max_model_len only; merge keeps metadata with shipped values winning; RPC zod schema and extension profile parser validate. Orchestrator verified on the branch: tsc clean for protocol, daemon, extension, webview; focused protocol and daemon discovery/settings-catalog tests pass (19 and 70). Not yet verified: full workspace build and suite (data volume has under 400MiB free; the agent run hit ENOSPC in transcript jsonl-tail test), live OpenRouter response shape, adversarial review in progress. Known gap: extension settings-service.ts does not carry the new fields. Not merged.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
