@@ -1,11 +1,11 @@
 ---
 id: TASK-59.3
 title: Map Codex thread status onto session status honestly
-status: Pending Review
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-09-05 05:57'
-updated_date: '2026-09-05 06:04'
+updated_date: '2026-11-21 22:53'
 labels: []
 dependencies: []
 parent_task_id: TASK-59
@@ -46,6 +46,8 @@ Also fixed liveness: codexThreadToSession previously hardcoded liveness: 'cold' 
 Tests: extended packages/daemon/test/codex-catalog.test.ts with one case per ThreadStatus variant plus both activeFlags and an unrecognised value (14 tests total in that file, up from 7), asserting both status and liveness.
 Verified: pnpm --filter @vsagent/daemon exec vitest run test/codex-catalog.test.ts -> 14 passed. pnpm --filter @vsagent/daemon test (after pnpm -r build, needed first because workspace dist wasn't built) -> 602 passed, 4 skipped, 0 failed. pnpm -r test (full workspace) -> all packages passed, 0 failures (webview 799 passed, extension 308 passed, daemon 602 passed, others green).
 Not merged to main; left as a commit on the worktree branch worktree-agent-a20322c04d0bc5002 for the orchestrator to review and merge.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: confirmed 7f2d9f0 on main, all ACs ticked; closed by owner decision.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -61,5 +63,5 @@ starting: correcting the Codex ThreadStatus mapping (notLoaded->done, active fla
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Rewrote sessionStatus()/added threadLiveness() in packages/daemon/src/codex-catalog.ts: notLoaded->done/cold (matches cold Claude sessions instead of unknown), idle->idle/observed (app-server holds it live, distinct from notLoaded now that notLoaded is no longer a catch-all), active reads activeFlags so waitingOnApproval/waitingOnUserInput ->needs-input/observed and no-flag active->running/observed, systemError->error/cold, unrecognised stays done/cold without throwing. Extended packages/daemon/test/codex-catalog.test.ts with one case per variant (14 tests, up from 7). Verified: single-file vitest run (14 passed), full daemon suite after pnpm -r build (602 passed/4 skipped/0 failed), full workspace pnpm -r test (0 failures across all packages). Left as commit 708563d on branch worktree-agent-a20322c04d0bc5002, not merged to main.
+Codex thread status maps honestly onto session status: notLoaded renders like a cold Claude session, waiting-on-approval or user-input flags render as needs-input, active without a waiting flag renders as running; daemon tests cover each ThreadStatus case. Merged to main.
 <!-- SECTION:FINAL_SUMMARY:END -->

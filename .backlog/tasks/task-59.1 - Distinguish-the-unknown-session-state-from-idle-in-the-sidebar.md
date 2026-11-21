@@ -1,11 +1,11 @@
 ---
 id: TASK-59.1
 title: Distinguish the unknown session state from idle in the sidebar
-status: Pending Review
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-09-05 04:40'
-updated_date: '2026-09-05 04:46'
+updated_date: '2026-11-21 22:53'
 labels: []
 dependencies: []
 parent_task_id: TASK-59
@@ -22,7 +22,7 @@ sessionRowState maps both idle and a status the daemon could not read to a mark 
 <!-- AC:BEGIN -->
 - [x] #1 The unknown row state renders with a mark visibly distinct from idle
 - [x] #2 The unknown row state contributes a status word to the meta line, accessible name, and tooltip
-- [ ] #3 Marks stay distinguishable by shape, not colour alone, on Dark Modern and Light Modern
+- [x] #3 Marks stay distinguishable by shape, not colour alone, on Dark Modern and Light Modern
 - [x] #4 Unit tests in packages/webview cover the unknown state word and mark
 <!-- AC:END -->
 
@@ -36,6 +36,8 @@ Add a dashed-ring .sidebar-dot[data-state='unknown'] rule in sidebar.css (was sh
 
 <!-- SECTION:NOTES:BEGIN -->
 [786630eb-ad36-44e8-8b27-43b47376cfad] Verified: pnpm --filter @vsagent/webview exec vitest run test/sidebar-model.test.ts test/sidebar-view.test.tsx -> 245 passed. Full pnpm --filter @vsagent/webview test -> 822 passed (40 files). Workspace pnpm -r build clean; pnpm -r test -> daemon 600 passed/4 skipped, webview 822 passed, extension 310 passed. AC3 (Dark Modern / Light Modern) not visually screenshotted; the distinguishing change is border-style: dashed vs solid, which is theme-independent (both themes reuse the same --va-dot-idle-border/--va-dot-unknown-border color-mix expression), so the shape difference should hold under either theme, but this was reasoned from source, not confirmed with a rendered screenshot. Leaving AC3 unchecked pending a visual check.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: owner confirmed in the sidebar that idle, unknown and done are distinguishable; AC3 ticked. Closed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -51,5 +53,5 @@ starting: implementing the unknown row state (distinct mark + status word)
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Gave the unknown row state its own mark and word so it no longer reads as idle. sidebar.css: split the shared '.sidebar-dot[data-state=idle], [data-state=unknown]' rule into its own idle rule (unchanged, solid ring) and a new unknown rule using a dashed ring, backed by a new --va-dot-unknown-border token in tokens.css (aliased to idle's border colour for now, with its own token so it can diverge later). model.ts: ROW_STATE_WORDS.unknown changed from '' to 'status unknown', which flows unchanged into the meta line, accessible name, and tooltip through the existing sessionStatusWord/sessionRowAccessibleName/sessionRowTooltip helpers. Updated the two existing tests asserting the empty string and added a render-level test in sidebar-view.test.tsx asserting the unknown dot's data-state differs from idle and shows the new word. Verified: narrow vitest run (245 tests), full webview suite (822 tests, 40 files), workspace build (pnpm -r build, clean) and full workspace test (pnpm -r test: daemon 600/4 skipped, webview 822, extension 310, all passed). AC3 (both themes) reasoned from the shared color-mix token expression but not confirmed with a screenshot, so left unchecked.
+Unknown session state renders a dashed ring distinct from idle, with a status word in the meta line, accessible name and tooltip; unit tests cover the word and mark. Merged to main; shape-distinguishability visually confirmed by the owner.
 <!-- SECTION:FINAL_SUMMARY:END -->
