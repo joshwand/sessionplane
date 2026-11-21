@@ -45,3 +45,5 @@
 .model-combobox-meta { color: var(--va-text-muted); font: var(--va-font-mono-meta); }
 .model-combobox-meta { flex-basis: 100%; }
 .model-combobox-note { padding: 6px 8px; margin: 0; }
+.model-combobox-popup.above { margin-top: 0; margin-bottom: 2px; bottom: 100%; }
+.model-combobox-option.active[aria-selected='true'] { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }

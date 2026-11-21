@@ -1,10 +1,12 @@
+import type { ModelPricing } from '@vsagent/protocol';
+
 /** Neutral model shape shared by every host of the combobox. */
 export interface ModelComboboxItem {
   id: string;
   displayName?: string;
   description?: string;
   contextLength?: number;
-  pricing?: { inputPerMillionTokens: number; outputPerMillionTokens: number };
+  pricing?: ModelPricing;
 }
 
 /** One listed row; `missing` marks the synthetic row for a value absent from the catalog. */
@@ -17,6 +19,8 @@ export interface ComboboxRow {
 
 const THOUSAND = 1_000;
 const MILLION = 1_000_000;
+const PRICE_MAX_FRACTION_DIGITS = 4;
+const PRICE_FORMAT = new Intl.NumberFormat('en-US', { maximumFractionDigits: PRICE_MAX_FRACTION_DIGITS, useGrouping: false });
 
 /** First occurrence of each ID wins, in catalog order. */
 export function dedupeItems(items: readonly ModelComboboxItem[]): ModelComboboxItem[] {
@@ -36,18 +40,19 @@ function trimNumber(value: number): string {
 
 /** Compact token count: 200000 -> "200K", 1000000 -> "1M". */
 export function formatContextLength(tokens: number): string {
-  if (tokens >= MILLION) return `${trimNumber(tokens / MILLION)}M`;
-  if (tokens >= THOUSAND) return `${trimNumber(tokens / THOUSAND)}K`;
+  const thousands = trimNumber(tokens / THOUSAND);
+  if (tokens >= MILLION || Number(thousands) >= THOUSAND) return `${trimNumber(tokens / MILLION)}M`;
+  if (tokens >= THOUSAND) return `${thousands}K`;
   return String(tokens);
 }
 
 function formatPrice(dollars: number): string {
   if (dollars === 0) return 'free';
-  return `$${Number.isInteger(dollars) ? dollars : dollars.toFixed(2).replace(/0$/, '')}`;
+  return `$${PRICE_FORMAT.format(dollars)}`;
 }
 
 /** "$3 / $15 per M tokens" (input / output); a zero price reads "free". */
-export function formatPricing(pricing: NonNullable<ModelComboboxItem['pricing']>): string {
+export function formatPricing(pricing: ModelPricing): string {
   return `${formatPrice(pricing.inputPerMillionTokens)} / ${formatPrice(pricing.outputPerMillionTokens)} per M tokens`;
 }
 
@@ -69,6 +74,8 @@ export interface BuiltRows {
   rows: ComboboxRow[];
   /** True when a query is active and nothing but the retained current selection remains. */
   noOtherMatches: boolean;
+  /** Index of the first matching row that is neither the empty option nor the retained current/missing row; 0 if none. */
+  firstMatchIndex: number;
 }
 
 /** Rows for the listbox: optional empty row, the current value (always kept), then matches in catalog order. */
@@ -78,9 +85,10 @@ export function buildRows({ items, value, query, emptyOption }: BuildRowsInput):
   if (emptyOption !== undefined) rows.push({ kind: 'empty', id: '' });
   if (value !== '' && !unique.some(item => item.id === value)) rows.push({ kind: 'item', id: value, missing: true });
   let others = 0;
+  let firstMatchIndex = -1;
   for (const item of unique) {
     if (item.id === value) rows.push({ kind: 'item', id: item.id, item });
-    else if (matchesQuery(item, query)) { rows.push({ kind: 'item', id: item.id, item }); others += 1; }
+    else if (matchesQuery(item, query)) { if (firstMatchIndex < 0) firstMatchIndex = rows.length; rows.push({ kind: 'item', id: item.id, item }); others += 1; }
   }
-  return { rows, noOtherMatches: query.trim() !== '' && others === 0 };
+  return { rows, noOtherMatches: query.trim() !== '' && others === 0, firstMatchIndex: Math.max(0, firstMatchIndex) };
 }

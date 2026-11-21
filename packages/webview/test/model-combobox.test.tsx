@@ -230,3 +230,116 @@ describe('ModelCombobox', () => {
     });
   });
 });
+
+describe('review fixes', () => {
+  it('formats small prices without losing significant digits', () => {
+    const f = (n: number): string => formatPricing({ inputPerMillionTokens: n, outputPerMillionTokens: 15 });
+    expect(f(0.15)).toBe('$0.15 / $15 per M tokens');
+    expect(f(0.125)).toBe('$0.125 / $15 per M tokens');
+    expect(f(0.001)).toBe('$0.001 / $15 per M tokens');
+    expect(f(3)).toBe('$3 / $15 per M tokens');
+  });
+
+  it('promotes a near-million context length to M', () => {
+    expect(formatContextLength(999_999)).toBe('1M');
+    expect(formatContextLength(999_000)).toBe('999K');
+  });
+
+  it('activates the first match after a query, skipping the current row', () => {
+    const { open, onSelect } = setup({ value: 'misc/other' });
+    const input = open();
+    fireEvent.change(input, { target: { value: 'o' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith('anthropic/claude-sonnet');
+  });
+
+  it('skips a missing row and the empty option when activating a match', () => {
+    const { open, onSelect } = setup({ value: 'saved-id', emptyOption: { label: 'Default', selectable: true } });
+    const input = open();
+    fireEvent.change(input, { target: { value: 'gpt' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith('openai/gpt-5');
+  });
+
+  it('ignores keys while IME composing', () => {
+    const { open, onSelect } = setup({ value: '' });
+    const input = open();
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.getByRole('listbox')).toBeTruthy();
+  });
+
+  it('closes when disabled becomes true while open', () => {
+    const onSelect = vi.fn();
+    const { rerender } = render(<ModelCombobox items={items} value="" onSelect={onSelect} label="Model" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    expect(screen.getByRole('listbox')).toBeTruthy();
+    rerender(<ModelCombobox items={items} value="" onSelect={onSelect} label="Model" disabled />);
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('keeps the active option rendered and referenced on End in a 500-row list', () => {
+    const many: ModelComboboxItem[] = Array.from({ length: 500 }, (_, i) => ({ id: `v/m-${i}` }));
+    const { open } = setup({ items: many, value: '' });
+    const input = open();
+    fireEvent.keyDown(input, { key: 'End' });
+    const last = screen.getAllByRole('option').at(-1)!;
+    expect(last.textContent).toBe('v/m-499');
+    expect(last.getAttribute('aria-posinset')).toBe('500');
+    expect(last.getAttribute('aria-setsize')).toBe('500');
+    expect(input.getAttribute('aria-activedescendant')).toBe(last.id);
+  });
+
+  it('stops Escape from reaching document listeners only while open', () => {
+    const seen = vi.fn();
+    document.addEventListener('keydown', seen);
+    const { open } = setup();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Model' }), { key: 'Escape' });
+    expect(seen).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(open(), { key: 'Escape' });
+    expect(seen).toHaveBeenCalledTimes(1);
+    document.removeEventListener('keydown', seen);
+  });
+
+  it('renders description as a title and applies aria-describedby', () => {
+    const { open } = setup({ items: [{ id: 'a', description: 'fast one' }], value: '', ariaDescribedBy: 'hint' });
+    expect(screen.getByRole('button', { name: 'Model' }).getAttribute('aria-describedby')).toBe('hint');
+    const input = open();
+    expect(input.getAttribute('aria-describedby')).toBe('hint');
+    expect(screen.getAllByRole('option')[0]?.getAttribute('title')).toBe('fast one');
+  });
+
+  it('opens upward when requested', () => {
+    const { open, container } = setup({ placement: 'above' });
+    open();
+    expect(container.querySelector('.model-combobox-popup.above')).not.toBeNull();
+  });
+
+  it('closes on blur', () => {
+    const { open } = setup();
+    const input = open();
+    fireEvent.blur(input, { relatedTarget: document.body });
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('reflects value changes while closed and open', () => {
+    const onSelect = vi.fn();
+    const { rerender } = render(<ModelCombobox items={items} value="openai/gpt-5" onSelect={onSelect} label="Model" />);
+    rerender(<ModelCombobox items={items} value="anthropic/claude-sonnet" onSelect={onSelect} label="Model" />);
+    expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('Sonnet');
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    rerender(<ModelCombobox items={items} value="openai/gpt-5" onSelect={onSelect} label="Model" />);
+    const selected = screen.getAllByRole('option').filter(o => o.getAttribute('aria-selected') === 'true');
+    expect(selected[0]?.textContent).toContain('GPT Five');
+  });
+
+  it('clamps the active index when the list shrinks', () => {
+    const { open, onSelect } = setup({ value: '' });
+    const input = open();
+    fireEvent.keyDown(input, { key: 'End' });
+    fireEvent.change(input, { target: { value: 'sonn' } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith('anthropic/claude-sonnet');
+  });
+});

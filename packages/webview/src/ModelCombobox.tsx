@@ -1,4 +1,4 @@
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import './model-combobox/model-combobox.css';
@@ -24,6 +24,10 @@ export interface ModelComboboxProps {
   title?: string;
   /** A row that selects '' (for example "Use default model"). */
   emptyOption?: { label: string; selectable: boolean };
+  /** ID of an element describing the control, applied to the trigger and the input. */
+  ariaDescribedBy?: string;
+  /** Popup side; measured from available space when omitted. */
+  placement?: 'below' | 'above';
   /** Suffix on a value that is not in the catalog. */
   missingLabel?: string;
   placeholder?: string;
@@ -32,6 +36,8 @@ export interface ModelComboboxProps {
 const ROW_HEIGHT_ESTIMATE = 44;
 const LIST_MAX_HEIGHT = 280;
 const ROW_OVERSCAN = 6;
+const IME_KEY_CODE = 229;
+const POPUP_MAX_WIDTH = 'min(480px, calc(100vw - 16px))';
 const DEFAULT_MISSING_LABEL = 'not in catalog';
 const DEFAULT_PLACEHOLDER = 'Choose a model';
 const SEARCH_PLACEHOLDER = 'Search models';
@@ -48,6 +54,9 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const [openUp, setOpenUp] = useState(false);
+  const [triggerWidth, setTriggerWidth] = useState<number | undefined>(undefined);
+  const activeRef = useRef(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -63,14 +72,20 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
   const currentText = value === '' ? (emptyOption?.label ?? props.placeholder ?? DEFAULT_PLACEHOLDER)
     : currentItem?.displayName ?? (currentRow?.id ?? value);
 
+  const activeIndex = Math.min(active, Math.max(0, rows.length - 1));
+  activeRef.current = activeIndex;
   const virtualizer = useVirtualizer({
+    rangeExtractor: (range: Range) => {
+      const indexes = defaultRangeExtractor(range);
+      if (rows.length > 0 && !indexes.includes(activeRef.current)) indexes.push(activeRef.current);
+      return indexes.sort((a, b) => a - b);
+    },
     count: open ? rows.length : 0,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT_ESTIMATE,
     overscan: ROW_OVERSCAN,
     initialRect: { width: 0, height: LIST_MAX_HEIGHT },
   });
-  const activeIndex = Math.min(active, Math.max(0, rows.length - 1));
 
   useEffect(() => {
     if (open) virtualizer.scrollToIndex(activeIndex);
@@ -89,8 +104,18 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
     return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
 
+  useEffect(() => {
+    if (disabled === true && open) close(false);
+  }, [disabled]);
+
   function openList(): void {
     if (disabled === true) return;
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect !== undefined) {
+      setTriggerWidth(rect.width > 0 ? rect.width : undefined);
+      const below = window.innerHeight - rect.bottom;
+      setOpenUp(props.placement === undefined ? below < LIST_MAX_HEIGHT && rect.top > below : props.placement === 'above');
+    } else setOpenUp(props.placement === 'above');
     setQuery('');
     setActive(Math.max(0, selectedIndex));
     setOpen(true);
@@ -101,7 +126,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
     if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
   }
   function choose(row: ComboboxRow | undefined): void {
-    if (row === undefined) return;
+    if (row === undefined || disabled === true) return;
     if (row.kind === 'empty' && emptyOption?.selectable !== true) return;
     if (row.id !== value) onSelect(row.id);
     close(true);
@@ -112,13 +137,15 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
   }
 
   function onKeyDown(event: React.KeyboardEvent): void {
+    if (event.nativeEvent.isComposing || event.keyCode === IME_KEY_CODE) return;
+    if (disabled === true) return;
     switch (event.key) {
       case 'ArrowDown': event.preventDefault(); if (open) move(1); else openList(); break;
       case 'ArrowUp': event.preventDefault(); if (open) move(-1); else openList(); break;
       case 'Home': if (open) { event.preventDefault(); setActive(0); } break;
       case 'End': if (open) { event.preventDefault(); setActive(Math.max(0, rows.length - 1)); } break;
       case 'Enter': if (open) { event.preventDefault(); choose(rows[activeIndex]); } break;
-      case 'Escape': if (open) { event.preventDefault(); event.stopPropagation(); close(true); } break;
+      case 'Escape': if (open) { event.preventDefault(); event.stopPropagation(); event.nativeEvent.stopImmediatePropagation(); close(true); } break;
       default: break;
     }
   }
@@ -126,15 +153,17 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
   return <div className="model-combobox" ref={rootRef} onKeyDown={onKeyDown}
     onBlur={event => { if (open && !event.currentTarget.contains(event.relatedTarget)) close(false); }}>
     {!open && <button type="button" id={baseId} ref={triggerRef} className="model-combobox-trigger"
-      aria-label={label} aria-haspopup="listbox" aria-expanded={false} disabled={disabled} title={title}
+      aria-label={label} aria-describedby={props.ariaDescribedBy} aria-haspopup="listbox" aria-expanded={false} disabled={disabled} title={title}
       onClick={openList}>{currentText}</button>}
     {open && <>
       <input ref={inputRef} role="combobox" type="text" className="model-combobox-input" id={baseId}
-        aria-label={label} aria-expanded aria-controls={listId} aria-autocomplete="list"
+        aria-label={label} aria-describedby={props.ariaDescribedBy} aria-expanded aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={rows.length > 0 ? optionId(activeIndex) : undefined}
-        placeholder={SEARCH_PLACEHOLDER} value={query} title={title}
-        onChange={event => { setQuery(event.target.value); setActive(0); }} />
-      <div className="model-combobox-popup">
+        placeholder={SEARCH_PLACEHOLDER} value={query} title={title} disabled={disabled}
+        style={triggerWidth !== undefined ? { width: triggerWidth } : undefined}
+        onChange={event => { setQuery(event.target.value); setActive(buildRows({ items, value, query: event.target.value, ...(emptyOption !== undefined ? { emptyOption } : {}) }).firstMatchIndex); }} />
+      <div className={`model-combobox-popup${openUp ? ' above' : ''}`} style={{ maxWidth: POPUP_MAX_WIDTH }}
+        onMouseDown={event => event.preventDefault()}>
         <div ref={scrollRef} className="model-combobox-scroll" style={{ maxHeight: LIST_MAX_HEIGHT }}>
           <div id={listId} role="listbox" aria-label={label}
             style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
@@ -142,7 +171,8 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
               const row = rows[virtual.index];
               if (row === undefined) return null;
               return <div key={`${row.kind}:${row.id}`} id={optionId(virtual.index)} role="option"
-                aria-selected={virtual.index === selectedIndex}
+                aria-selected={virtual.index === selectedIndex} aria-setsize={rows.length} aria-posinset={virtual.index + 1}
+                title={row.item?.description}
                 className={`model-combobox-option${virtual.index === activeIndex ? ' active' : ''}`}
                 style={{ position: 'absolute', top: 0, left: 0, right: 0, height: virtual.size,
                   transform: `translateY(${virtual.start}px)` }}
