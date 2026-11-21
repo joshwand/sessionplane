@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-09-14 06:15'
-updated_date: '2026-11-18 05:45'
+updated_date: '2026-11-21 09:38'
 labels: []
 dependencies: []
 type: bug
@@ -40,6 +40,8 @@ on fresh vscode launch i often have to restart exthost or reload window to get t
 [139af37b-5f05-4fd7-b8ca-18652070b89f] Branch worktree-agent-a804f305e6d641979 @5d45697: connectWithRetry backoff, spawn wait 15s extended to 60s while daemon.lock live, lost-race waits. Orchestrator verified: tsc clean, extension suite 39 files / 508 tests pass after pnpm -r build. Sonnet review found: stale lock + recycled pid prevents spawn forever (client checks pid only, not procStart); overlapping connect attempts (untracked retry timer, no in-flight guard); dispose mid-connect can still spawn/open. Sent back to implementer for fixes plus tests.
 
 [139af37b-5f05-4fd7-b8ca-18652070b89f] Review fixes 7fc94c0: lock stops suppressing spawn after one exhausted wait (stale lock/recycled pid); single in-flight connect + single tracked retry timer; dispose honored mid-connect; lastSpawnAt refreshed after a timed-out own-spawn wait. fe83bce comment placement. Merged to main 73d7a6e (merge, not squash). Verified on merged main: pnpm -r build clean; pnpm -r test all pass (protocol 66, session-view 75, transcript 247, webview 1086, daemon 1293 + 5 skipped, extension 690); daemon-client-startup.test.ts 10 tests cover slow start under held lock, lost race, stale lock spawn, no respawn mid-startup, retry recovery, one stall report, dispose mid-connect, concurrent connect. Docs: daemon-lifecycle.md gains "Client connect and startup wait"; systemArchitecture.md daemon lifecycle sentence updated. Remaining: real multi-window cold start with the installed build not yet exercised; status left In Progress until it is.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: confirmed 73d7a6e on main, all ACs ticked. Kept In Progress by owner decision until a multi-window cold start on the installed build is tried.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
