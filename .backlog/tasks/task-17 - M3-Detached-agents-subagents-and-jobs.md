@@ -1,11 +1,11 @@
 ---
 id: TASK-17
 title: 'M3 Detached agents, subagents, and jobs'
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:05'
-updated_date: '2026-09-17 06:23'
+updated_date: '2026-11-21 09:43'
 labels:
   - m3
   - detached
@@ -58,6 +58,8 @@ Produced the design-only M3 detached-work specification in doc-1. It covers lane
 [01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 
 [01a0a1a6-448e-77d3-ba37-70bd68eb0899] User requested a separate completion/exit delivery task and spec. Created TASK-17.5 (To Do), canonical _memory/knowledgeBase/designs/detached-job-completion-delivery.md. Independent of terminal access and periodic sampling; proposed configuration and automatic-turn behavior are not implemented or approved by task creation. No changes to existing terminal or periodic approval gates.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: all 4 parent ACs met; closed by owner decision. Open scope continues in its own tasks: TASK-17.3 (dock, remaining 17.3.4 terminal handoff) and TASK-17.4 (periodic sampling, behind the visible-delivery approval gate).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -89,3 +91,9 @@ agent: /root
 Backlog decomposition and scope reconciliation only; no implementation or completion claimed.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+M3 detached work delivered: approved design (m3-detached-work.md), detached-job substrate (17.2), compact composer summary (17.1), completion delivery (17.5), and the shared projection and guarded controls of the dock (17.3.1-17.3.3). Final suites at completion: protocol 49, session-view 73, transcript 213, daemon 934, webview 853, extension 361 passed. Remaining dock terminal handoff (17.3.4) and approval-gated periodic sampling (17.4) are tracked in their own tasks.
+<!-- SECTION:FINAL_SUMMARY:END -->
