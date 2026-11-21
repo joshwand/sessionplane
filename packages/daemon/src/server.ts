@@ -204,7 +204,7 @@ const discoveryProfileSchema = z.object({
   credentialEnvVar: z.string().optional(), env: z.record(z.string()).optional(),
   anthropicCredentialVar: z.enum(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']).optional(),
   noAuth: z.boolean().optional(),
-  catalog: z.array(z.object({ id: z.string().min(1), canonical: z.string().min(1), displayName: z.string().optional() })).min(1),
+  catalog: z.array(z.object({ id: z.string().min(1), canonical: z.string().min(1), displayName: z.string().optional(), contextLength: z.number().finite().positive().optional(), pricing: z.object({ inputPerMillionTokens: z.number().finite().nonnegative(), outputPerMillionTokens: z.number().finite().nonnegative() }).optional() })).min(1),
   primaryModel: z.string(), subagentModel: z.string(),
   modelDiscovery: z.object({ kind: z.literal('openai-compatible'), url: z.string().url().optional() }).optional(),
 });

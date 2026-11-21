@@ -114,6 +114,48 @@ describe("resolveProfilePreferences", () => {
     expect(profileEnvironmentSecretReferences(config(values), "gateway")).toEqual({ GATEWAY_TOKEN: "gateway-token" });
   });
 
+  it("keeps valid catalog metadata and omits malformed metadata without dropping the entry", () => {
+    const result = resolve(
+      {
+        "codex.primaryProfile": "gateway",
+        providerProfiles: {
+          gateway: {
+            displayName: "Gateway",
+            baseUrl: "https://gateway.example/v1",
+            harnesses: ["codex"],
+            credentialEnvVar: "GATEWAY_KEY",
+            catalog: [
+              {
+                id: "vendor/valid",
+                canonical: "valid",
+                contextLength: 128000,
+                pricing: { inputPerMillionTokens: 0.5, outputPerMillionTokens: 1.5 },
+              },
+              {
+                id: "vendor/invalid",
+                canonical: "invalid",
+                contextLength: 0,
+                pricing: { inputPerMillionTokens: -1, outputPerMillionTokens: 1 },
+              },
+            ],
+            primaryModel: "vendor/valid",
+            subagentModel: "vendor/valid",
+          },
+        },
+      },
+      "codex",
+    );
+    expect(result.primaryProfile?.catalog).toEqual([
+      {
+        id: "vendor/valid",
+        canonical: "valid",
+        contextLength: 128000,
+        pricing: { inputPerMillionTokens: 0.5, outputPerMillionTokens: 1.5 },
+      },
+      { id: "vendor/invalid", canonical: "invalid" },
+    ]);
+  });
+
   it("accepts a custom noAuth profile with no credentialEnvVar", () => {
     const result = resolve(
       {

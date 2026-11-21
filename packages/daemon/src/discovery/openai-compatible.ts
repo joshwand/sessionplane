@@ -10,7 +10,7 @@
 // a request to an endpoint that never asked for it.
 
 import type { ProviderProfile } from '@vsagent/protocol';
-import { baseUrlFor } from '@vsagent/protocol';
+import { baseUrlFor, isValidContextLength } from '@vsagent/protocol';
 
 import { DiscoveryError, type CatalogDiscoveryAdapter, type DiscoveredCatalogEntry } from '../model-discovery.js';
 
@@ -50,6 +50,13 @@ export function buildOpenAiCompatibleModelsUrl(profile: ProviderProfile, overrid
   return url.toString();
 }
 
+/**
+ * Field under which vLLM's model list reports a model's context window in
+ * tokens. The OpenAI list shape itself defines no context or pricing field,
+ * and no other documented server reports pricing, so pricing is never read.
+ */
+const VLLM_CONTEXT_LENGTH_FIELD = 'max_model_len';
+
 /** Shape of one entry in an OpenAI-style model list. Extra fields are ignored. */
 interface OpenAiModelListEntry {
   id?: unknown;
@@ -79,7 +86,8 @@ function parseOpenAiModelList(body: unknown): DiscoveredCatalogEntry[] {
     if (typeof id !== 'string' || id.trim() === '') continue;
     if (seen.has(id)) continue;
     seen.add(id);
-    entries.push({ id });
+    const contextLength = item[VLLM_CONTEXT_LENGTH_FIELD];
+    entries.push({ id, ...(isValidContextLength(contextLength) ? { contextLength } : {}) });
   }
   return entries;
 }

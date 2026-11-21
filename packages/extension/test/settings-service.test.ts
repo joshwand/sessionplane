@@ -386,3 +386,22 @@ describe('visibility and catalog host bridge', () => {
     } expect(b.requests).toHaveLength(1);
   });
 });
+
+describe('catalog model metadata', () => {
+  it('drops a malformed contextLength from a stored catalog entry and keeps the entry', async () => {
+    const { values, service } = fake();
+    values.providerProfiles = { custom: { displayName: 'Custom', baseUrl: 'https://example.test', harnesses: ['codex'], credentialEnvVar: 'CUSTOM_KEY', catalog: [{ id: 'a', canonical: 'a', contextLength: -1 }], primaryModel: 'a', subagentModel: 'a' } };
+    const loaded = await service.load(user, 'load');
+    if (loaded.type !== 'settingsSnapshot') throw new Error('Expected snapshot');
+    expect(loaded.snapshot.profiles.find(p => p.id === 'custom')?.fields.catalog).toEqual([{ id: 'a', canonical: 'a' }]);
+  });
+
+  it('keeps valid contextLength and pricing on a stored catalog entry', async () => {
+    const { values, service } = fake();
+    const entry = { id: 'b', canonical: 'b', contextLength: 8192, pricing: { inputPerMillionTokens: 1, outputPerMillionTokens: 2 } };
+    values.providerProfiles = { custom: { displayName: 'Custom', baseUrl: 'https://example.test', harnesses: ['codex'], credentialEnvVar: 'CUSTOM_KEY', catalog: [entry], primaryModel: 'b', subagentModel: 'b' } };
+    const loaded = await service.load(user, 'load');
+    if (loaded.type !== 'settingsSnapshot') throw new Error('Expected snapshot');
+    expect(loaded.snapshot.profiles.find(p => p.id === 'custom')?.fields.catalog).toEqual([entry]);
+  });
+});

@@ -51,6 +51,18 @@ it('validates discovery, resolves ambient credentials, honors noAuth and returns
   }
 });
 
+it('validates catalog metadata at the models.discover boundary', async () => {
+  const discovery = new ModelDiscoveryService({ fetchImpl: vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ data: [] }) })) });
+  discovery.registerAdapter(openAiCompatibleDiscoveryAdapter);
+  const s = server({ modelDiscoveryService: discovery, modelListFetchers: {} });
+  const withEntry = (extra: object) => ({ profile: { ...profile, catalog: [{ id: 'manual', canonical: 'manual', ...extra }] } });
+  const pricing = { inputPerMillionTokens: 1, outputPerMillionTokens: 2 };
+  expect(await s.call('models.discover', withEntry({ contextLength: 8192, pricing }))).toMatchObject({ catalog: [{ id: 'manual', contextLength: 8192, pricing }] });
+  for (const bad of [{ contextLength: -1 }, { contextLength: 'big' }, { pricing: { inputPerMillionTokens: -1, outputPerMillionTokens: 2 } }, { pricing: { inputPerMillionTokens: 1 } }]) {
+    await expect(s.call('models.discover', withEntry(bad))).rejects.toThrow('Invalid model discovery request');
+  }
+});
+
 it('bounds a stuck CLI refresh', async () => {
   vi.useFakeTimers();
   const s = server({ modelListFetchers: { codex: () => new Promise(() => {}) } });

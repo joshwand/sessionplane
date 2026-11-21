@@ -174,7 +174,7 @@ describe('openAiCompatibleDiscoveryAdapter', () => {
       fetchImpl,
       signal: new AbortController().signal,
     });
-    expect(entries).toEqual([{ id: 'meta-llama/Llama-3.1-8B-Instruct' }]);
+    expect(entries).toEqual([{ id: 'meta-llama/Llama-3.1-8B-Instruct', contextLength: 131072 }]);
   });
 
   it('sends an Authorization bearer header when a credential is given', async () => {

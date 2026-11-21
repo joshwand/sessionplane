@@ -4,7 +4,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { withCatalogOverrides, type CatalogDiscoveryError, type CatalogDiscoverySource, type ModelCatalogEntry, type ProviderProfile } from '@vsagent/protocol';
+import { isValidContextLength, parseModelPricing, withCatalogOverrides, type ModelPricing, type CatalogDiscoveryError, type CatalogDiscoverySource, type ModelCatalogEntry, type ProviderProfile } from '@vsagent/protocol';
 
 /** How long a fetched catalog is reused before a lookup refetches it. */
 export const DISCOVERY_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -37,6 +37,10 @@ export interface DiscoveredCatalogEntry {
   canonical?: string;
   /** Human label for a picker. */
   displayName?: string;
+  /** Context window in tokens, when the provider reports a valid one. */
+  contextLength?: number;
+  /** Token prices in USD, when the provider reports valid input and output prices. */
+  pricing?: ModelPricing;
 }
 
 /**
@@ -208,6 +212,25 @@ export class ModelDiscoveryService {
 }
 
 /**
+ * Context length and pricing for a merged entry. Each field is decided
+ * independently: the discovered entry's valid value wins, and the existing
+ * profile entry's valid value fills in only when the discovered entry has none.
+ * Malformed values on either side are ignored.
+ */
+function discoveredMetadata(
+  shipped: ModelCatalogEntry | undefined,
+  entry: DiscoveredCatalogEntry,
+): Pick<ModelCatalogEntry, 'contextLength' | 'pricing'> {
+  const contextLength = isValidContextLength(entry.contextLength) ? entry.contextLength
+    : isValidContextLength(shipped?.contextLength) ? shipped?.contextLength : undefined;
+  const pricing = parseModelPricing(entry.pricing) ?? parseModelPricing(shipped?.pricing);
+  return {
+    ...(contextLength !== undefined ? { contextLength } : {}),
+    ...(pricing !== undefined ? { pricing } : {}),
+  };
+}
+
+/**
  * Merge discovered entries over a profile's shipped catalog via
  * withCatalogOverrides(), applying the canonical-name policy for models the
  * shipped catalog does not already know:
@@ -243,6 +266,7 @@ export function mergeDiscoveredCatalog(
         id: entry.id,
         canonical: shipped.canonical,
         ...(displayName !== undefined ? { displayName } : {}),
+        ...discoveredMetadata(shipped, entry),
       });
       continue;
     }
@@ -259,6 +283,7 @@ export function mergeDiscoveredCatalog(
       id: entry.id,
       canonical,
       ...(entry.displayName !== undefined ? { displayName: entry.displayName } : {}),
+      ...discoveredMetadata(undefined, entry),
     });
   }
 

@@ -192,7 +192,9 @@ export function Settings(): JSX.Element {
     const addsCatalogEntry = !effectiveCatalog.some(model => model.id === id);
     setResetFields(fields => fields.filter(key => key !== field && !(key === 'catalog' && addsCatalogEntry)));
     setDraft(previous => ({ ...previous, [field]: id, catalog: addsCatalogEntry
-      ? [...previous.catalog, entry ?? { id, canonical: id }] : previous.catalog }));
+      ? [...previous.catalog, entry
+        ? { id: entry.id, canonical: entry.canonical, ...(entry.displayName !== undefined ? { displayName: entry.displayName } : {}) }
+        : { id, canonical: id }] : previous.catalog }));
   };
   const addCustom = (): void => {
     if (dirty) { setDirtyBlocked(true); return; }

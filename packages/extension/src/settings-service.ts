@@ -23,7 +23,7 @@ import type {
 
 import { resolvePermissionMode, PERMISSION_MODE_KEY } from './preferences.js';
 import { ENVIRONMENT_SECRET_PREFIX, environmentSecretKey, parsePlainEnvironmentMap, setEnvironmentSecret } from './environment-settings.js';
-import { DISABLED_PROFILE_IDS_KEY, parseDisabledProfileIds, FALLBACK_PROFILE_KEYS, PRIMARY_PROFILE_KEYS, PROFILE_DEFINITIONS_KEY, resolveProfileDefinitions } from './profile-preferences.js';
+import { DISABLED_PROFILE_IDS_KEY, parseDisabledProfileIds, FALLBACK_PROFILE_KEYS, PRIMARY_PROFILE_KEYS, PROFILE_DEFINITIONS_KEY, catalogMetadata, resolveProfileDefinitions } from './profile-preferences.js';
 import { clearProfileSecret, profileCredentialStatus, resolveProfileCredential, setProfileSecret, type ProfileSecretStore } from './profile-secrets.js';
 
 /** Narrow, VS Code-independent persistence boundary for the settings panel. */
@@ -56,6 +56,17 @@ function mergeFields(lower: RecordValue, higher: RecordValue): RecordValue {
   const result = { ...lower };
   for (const [key, value] of Object.entries(higher)) result[key] = record(result[key]) && record(value) ? mergeFields(record(result[key])!, record(value)!) : value;
   return result;
+}
+/** Drops contextLength and pricing from each record when they are malformed, keeping the entry itself. */
+function withValidCatalogMetadata(items: readonly unknown[]): unknown[] {
+  return items.map(item => {
+    const entry = record(item);
+    if (!entry) return item;
+    const rest: RecordValue = { ...entry };
+    delete rest.contextLength;
+    delete rest.pricing;
+    return { ...rest, ...catalogMetadata(entry) };
+  });
 }
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
 function stable(value: unknown): string {
@@ -302,7 +313,7 @@ export class SettingsService {
     return { id: profile.id, preset: PROVIDER_PRESETS.some(preset => preset.id === profile.id), source, ...(sourceScope ? { sourceScope } : {}), fields: { ...this.visibleFields(profile as unknown as RecordValue), displayName: fields.displayName ?? profile.displayName, baseUrl: fields.baseUrl ?? profile.baseUrl, harnesses: fields.harnesses ?? [...profile.harnesses], credentialEnvVar: fields.credentialEnvVar ?? profile.credentialEnvVar ?? '', noAuth: fields.noAuth ?? profile.noAuth ?? false, primaryModel: fields.primaryModel ?? profile.primaryModel, subagentModel: fields.subagentModel ?? profile.subagentModel, catalog: fields.catalog ?? [...profile.catalog] }, ...(localFields ? { localFields } : {}), credential: await profileCredentialStatus(this.secrets, profile, this.ambient), environment: await this.environmentRows(scope, profile.id) };
   }
   private visibleFields(fields: RecordValue): SettingsProfileFields {
-    return { ...this.advancedFields(fields), ...(typeof fields.displayName === 'string' ? { displayName: fields.displayName } : {}), ...(typeof fields.baseUrl === 'string' ? { baseUrl: fields.baseUrl } : {}), ...(Array.isArray(fields.harnesses) ? { harnesses: fields.harnesses.filter(item => item === 'claude' || item === 'codex') as ('claude' | 'codex')[] } : {}), ...(typeof fields.credentialEnvVar === 'string' ? { credentialEnvVar: fields.credentialEnvVar } : {}), ...(typeof fields.noAuth === 'boolean' ? { noAuth: fields.noAuth } : {}), ...(typeof fields.primaryModel === 'string' ? { primaryModel: fields.primaryModel } : {}), ...(typeof fields.subagentModel === 'string' ? { subagentModel: fields.subagentModel } : {}), ...(Array.isArray(fields.catalog) ? { catalog: fields.catalog.filter(item => record(item) && typeof item.id === 'string' && typeof item.canonical === 'string') as ModelCatalogEntry[] } : {}) };
+    return { ...this.advancedFields(fields), ...(typeof fields.displayName === 'string' ? { displayName: fields.displayName } : {}), ...(typeof fields.baseUrl === 'string' ? { baseUrl: fields.baseUrl } : {}), ...(Array.isArray(fields.harnesses) ? { harnesses: fields.harnesses.filter(item => item === 'claude' || item === 'codex') as ('claude' | 'codex')[] } : {}), ...(typeof fields.credentialEnvVar === 'string' ? { credentialEnvVar: fields.credentialEnvVar } : {}), ...(typeof fields.noAuth === 'boolean' ? { noAuth: fields.noAuth } : {}), ...(typeof fields.primaryModel === 'string' ? { primaryModel: fields.primaryModel } : {}), ...(typeof fields.subagentModel === 'string' ? { subagentModel: fields.subagentModel } : {}), ...(Array.isArray(fields.catalog) ? { catalog: withValidCatalogMetadata(fields.catalog.filter(item => record(item) && typeof item.id === 'string' && typeof item.canonical === 'string')) as ModelCatalogEntry[] } : {}) };
   }
   private async invalidProfileSnapshot(id: string, value: unknown, scope: SettingsScope): Promise<SettingsProfile> {
     const fields = record(value) ?? {};
@@ -386,7 +397,7 @@ export class SettingsService {
   private validateRawProfile(id: string, raw: RecordValue): void {
     const preset = PROVIDER_PRESETS.find(item => item.id === id);
     const candidate: ProviderProfile | undefined = preset ? {
-      ...withCatalogOverrides(preset, Array.isArray(raw.catalog) ? raw.catalog as ProviderProfile['catalog'] : []),
+      ...withCatalogOverrides(preset, Array.isArray(raw.catalog) ? withValidCatalogMetadata(raw.catalog) as ProviderProfile['catalog'] : []),
       ...(typeof raw.displayName === 'string' ? { displayName: raw.displayName.trim() } : {}), ...(typeof raw.baseUrl === 'string' ? { baseUrl: raw.baseUrl.trim() } : {}), ...(Array.isArray(raw.harnesses) ? { harnesses: raw.harnesses as ProviderProfile['harnesses'] } : {}), ...(typeof raw.credentialEnvVar === 'string' ? { credentialEnvVar: raw.credentialEnvVar.trim() } : {}), ...(typeof raw.noAuth === 'boolean' ? { noAuth: raw.noAuth } : {}), ...(typeof raw.primaryModel === 'string' ? { primaryModel: raw.primaryModel.trim() } : {}), ...(typeof raw.subagentModel === 'string' ? { subagentModel: raw.subagentModel.trim() } : {})
     } : this.customCandidate(id, raw);
     if (candidate) Object.assign(candidate, this.advancedFields(raw, true));
@@ -395,7 +406,7 @@ export class SettingsService {
   }
   private customCandidate(id: string, raw: RecordValue): ProviderProfile | undefined {
     if (typeof raw.displayName !== 'string' || typeof raw.baseUrl !== 'string' || !Array.isArray(raw.harnesses) || (raw.credentialEnvVar !== undefined && typeof raw.credentialEnvVar !== 'string') || !Array.isArray(raw.catalog) || typeof raw.primaryModel !== 'string' || typeof raw.subagentModel !== 'string') return undefined;
-    return { id, displayName: raw.displayName.trim(), baseUrl: raw.baseUrl.trim(), harnesses: raw.harnesses as ProviderProfile['harnesses'], ...(typeof raw.credentialEnvVar === 'string' && raw.credentialEnvVar.trim() !== '' ? { credentialEnvVar: raw.credentialEnvVar.trim() } : {}), ...(typeof raw.noAuth === 'boolean' ? { noAuth: raw.noAuth } : {}), catalog: raw.catalog as ProviderProfile['catalog'], primaryModel: raw.primaryModel.trim(), subagentModel: raw.subagentModel.trim(), ...(record(raw.env) ? { env: raw.env as Record<string, string> } : {}) };
+    return { id, displayName: raw.displayName.trim(), baseUrl: raw.baseUrl.trim(), harnesses: raw.harnesses as ProviderProfile['harnesses'], ...(typeof raw.credentialEnvVar === 'string' && raw.credentialEnvVar.trim() !== '' ? { credentialEnvVar: raw.credentialEnvVar.trim() } : {}), ...(typeof raw.noAuth === 'boolean' ? { noAuth: raw.noAuth } : {}), catalog: withValidCatalogMetadata(raw.catalog) as ProviderProfile['catalog'], primaryModel: raw.primaryModel.trim(), subagentModel: raw.subagentModel.trim(), ...(record(raw.env) ? { env: raw.env as Record<string, string> } : {}) };
   }
   private async resetProfile(scope: SettingsScope, id: string): Promise<void> { const all = clone(record(this.storage.local(PROFILE_DEFINITIONS_KEY, scope)) ?? {}); if (!PROVIDER_PRESETS.some(profile => profile.id === id)) throw new SettingsFailure('Only built-in profiles can be reset.'); delete all[id]; await this.storage.update(PROFILE_DEFINITIONS_KEY, all, scope); }
   private async deleteProfile(scope: SettingsScope, id: string): Promise<void> {

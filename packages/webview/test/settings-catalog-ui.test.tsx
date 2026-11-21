@@ -87,6 +87,18 @@ describe('Settings catalog integration', () => {
     expect(JSON.stringify(save)).not.toContain('provider/unused');
   });
 
+  it('saves a chosen provider model without its reported context length or pricing', async () => {
+    await mount(true);
+    models(requests().at(-1)!.requestId, [{ id: 'priced', canonical: 'provider/priced', displayName: 'Priced model', contextLength: 8192, pricing: { inputPerMillionTokens: 1, outputPerMillionTokens: 2 } }]);
+    fireEvent.change(screen.getByLabelText('Primary model'), { target: { value: 'priced' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    const save = posted.find(message => message.type === 'saveProfile');
+    expect(save).toMatchObject({ fields: { primaryModel: 'priced' } });
+    expect((save as Extract<SettingsViewMessage, { type: 'saveProfile' }>).fields?.catalog).toContainEqual({ id: 'priced', canonical: 'provider/priced', displayName: 'Priced model' });
+    expect(JSON.stringify(save)).not.toContain('contextLength');
+    expect(JSON.stringify(save)).not.toContain('pricing');
+  });
+
   it('ignores a response for the previous profile and starts the newly shown profile', async () => {
     await mount(true); const first = requests().at(-1)!;
     fireEvent.click(screen.getByRole('button', { name: 'two (Disabled)', exact: true }));
