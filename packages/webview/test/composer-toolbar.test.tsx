@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
   PERMISSION_MODES,
@@ -19,6 +19,24 @@ import {
 import type { ComposerProfileOption, ModelChoice } from '../src/bridge.js';
 
 afterEach(cleanup);
+const heightDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+const widthDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+afterAll(() => {
+  if (heightDescriptor !== undefined) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', heightDescriptor);
+  else delete (HTMLElement.prototype as unknown as Record<string, unknown>)['offsetHeight'];
+  if (widthDescriptor !== undefined) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', widthDescriptor);
+  else delete (HTMLElement.prototype as unknown as Record<string, unknown>)['offsetWidth'];
+});
+beforeAll(() => {
+  (globalThis as Record<string, unknown>)['ResizeObserver'] ??= class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  };
+  // jsdom reports zero sizes; the combobox virtualizer needs a viewport.
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 280 });
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => 400 });
+});
 
 const baseSession: Session = {
   sessionId: 's1',
@@ -152,7 +170,7 @@ describe('ComposerToolbar: permission mode', () => {
     // The footer is one non-wrapping row and the words did not fit, so hover
     // text is the only thing telling a sighted user what "fable-5" selects.
     const { container } = renderToolbar();
-    expect(select(container, 'model-select').getAttribute('title')).toBe(
+    expect(container.querySelector('#model-select')?.getAttribute('title')).toBe(
       'Model for the next turn',
     );
     // A mode with no description of its own still says what it is.
@@ -207,41 +225,155 @@ describe('ComposerToolbar: permission mode', () => {
 });
 
 describe('ComposerToolbar: model picker', () => {
-  it('model change posts setModel through the callback and updates the selection', () => {
+  const trigger = (): HTMLButtonElement => screen.getByRole('button', { name: 'Model' }) as HTMLButtonElement;
+  const open = (): HTMLInputElement => {
+    fireEvent.click(trigger());
+    return screen.getByRole('combobox', { name: 'Model' }) as HTMLInputElement;
+  };
+  const optionTexts = (): string[] => within(screen.getByRole('listbox')).queryAllByRole('option').map((o) => o.textContent ?? '');
+
+  it('choosing a model posts setModel through the callback and shows it at once', () => {
     const onSetModel = vi.fn();
-    const { container } = renderToolbar({
-      session: { ...baseSession, model: 'sonnet' },
-      onSetModel,
-    });
-    const picker = select(container, 'model-select');
-    expect(picker.value).toBe('sonnet');
-    fireEvent.change(picker, { target: { value: 'opus' } });
+    renderToolbar({ session: { ...baseSession, model: 'sonnet' }, onSetModel });
+    expect(trigger().textContent).toBe('Sonnet');
+    open();
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: /Opus/ }));
     expect(onSetModel).toHaveBeenCalledWith('opus');
-    expect(picker.value).toBe('opus');
+    expect(trigger().textContent).toBe('Opus');
   });
 
-  it('an empty models list still shows the current model', () => {
-    const { container } = renderToolbar({
-      session: { ...baseSession, model: 'claude-sonnet-5' },
-      models: [],
-    });
-    const picker = select(container, 'model-select');
-    expect(picker.value).toBe('claude-sonnet-5');
-    expect(picker.options).toHaveLength(1);
-    expect(picker.options[0]?.textContent).toBe('claude-sonnet-5');
+  it('re-syncs the optimistic value when the session reports a model', () => {
+    const { rerender } = renderToolbar({ session: { ...baseSession, model: 'sonnet' } });
+    open();
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: /Opus/ }));
+    expect(trigger().textContent).toBe('Opus');
+    const props = {
+      permissionMode: 'default',
+      models,
+      profiles,
+      currentProfileId: null,
+      onSetPermissionMode: () => undefined,
+      onSetModel: () => undefined,
+      onSetProfile: () => undefined,
+    };
+    rerender(<ComposerPickers session={{ ...baseSession, model: 'sonnet' }} {...props} />);
+    expect(trigger().textContent).toBe('Sonnet');
   });
 
-  it('a session model missing from the list is prepended as its own option', () => {
-    const { container } = renderToolbar({
-      session: { ...baseSession, model: 'claude-opus-4-7' },
+  it('filters by ID and by display name', () => {
+    renderToolbar({
+      session: { ...baseSession, model: 'sonnet' },
+      models: [
+        { value: 'vendor/alpha-1', displayName: 'Alpha' },
+        { value: 'vendor/beta-2', displayName: 'Beta' },
+        { value: 'sonnet', displayName: 'Sonnet' },
+      ],
     });
-    const picker = select(container, 'model-select');
-    expect(picker.value).toBe('claude-opus-4-7');
-    expect([...picker.options].map((o) => o.value)).toEqual([
-      'claude-opus-4-7',
-      'sonnet',
-      'opus',
-    ]);
+    const input = open();
+    fireEvent.change(input, { target: { value: 'vendor/beta' } });
+    expect(optionTexts().some((t) => t.includes('Beta'))).toBe(true);
+    expect(optionTexts().some((t) => t.includes('Alpha'))).toBe(false);
+    fireEvent.change(input, { target: { value: 'alph' } });
+    expect(optionTexts().some((t) => t.includes('Alpha'))).toBe(true);
+    expect(optionTexts().some((t) => t.includes('Beta'))).toBe(false);
+  });
+
+  it('keyboard selection calls onSetModel', () => {
+    const onSetModel = vi.fn();
+    renderToolbar({ session: { ...baseSession, model: 'sonnet' }, onSetModel });
+    const input = open();
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSetModel).toHaveBeenCalledWith('opus');
+  });
+
+  it('lists every model with an empty query', () => {
+    const many: ModelChoice[] = Array.from({ length: 40 }, (_, i) => ({
+      value: `m${i}`,
+      displayName: `Model ${i}`,
+    }));
+    renderToolbar({ session: { ...baseSession, model: 'm0' }, models: many });
+    open();
+    // The listbox is virtualized, so the set size reports the full row count.
+    expect(within(screen.getByRole('listbox')).getAllByRole('option')[0]?.getAttribute('aria-setsize')).toBe('40');
+  });
+
+  it('shows row metadata', () => {
+    renderToolbar({
+      session: { ...baseSession, model: 'sonnet' },
+      models: [
+        {
+          value: 'sonnet',
+          displayName: 'Sonnet',
+          contextLength: 200_000,
+          pricing: { inputPerMillionTokens: 3, outputPerMillionTokens: 15 },
+        },
+      ],
+    });
+    open();
+    expect(optionTexts()[0]).toContain('200K tokens');
+    expect(optionTexts()[0]).toContain('$3 / $15 per M tokens');
+  });
+
+  it('an empty models list still shows and offers the current model', () => {
+    renderToolbar({ session: { ...baseSession, model: 'claude-sonnet-5' }, models: [] });
+    expect(trigger().textContent).toBe('claude-sonnet-5');
+    expect(trigger().disabled).toBe(false);
+    open();
+    expect(optionTexts()).toHaveLength(1);
+  });
+
+  it('a session model missing from the catalog stays listed first without a warning suffix', () => {
+    renderToolbar({ session: { ...baseSession, model: 'claude-opus-4-7' } });
+    expect(trigger().textContent).toBe('claude-opus-4-7');
+    open();
+    const texts = optionTexts();
+    expect(texts).toHaveLength(3);
+    expect(texts[0]).toBe('claude-opus-4-7');
+    expect(texts.join('|')).not.toContain('not in catalog');
+  });
+
+  it('returns focus to the trigger after selecting and after Escape', async () => {
+    renderToolbar({ session: { ...baseSession, model: 'sonnet' } });
+    open();
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: /Opus/ }));
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
+    const input = open();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
+  });
+
+  it('is disabled with no session', () => {
+    renderToolbar({ session: undefined });
+    expect(trigger().disabled).toBe(true);
+  });
+
+  it('keeps the visible label association and tooltip', () => {
+    const { container } = renderToolbar();
+    expect(container.querySelector('label[for="model-select"]')).not.toBeNull();
+    expect(container.querySelector('#model-select')).toBe(trigger());
+  });
+
+  it('Escape closes the popup without reaching ancestor key handlers', () => {
+    const onKeyDown = vi.fn();
+    render(
+      <div onKeyDown={onKeyDown}>
+        <ComposerPickers
+          session={{ ...baseSession, model: 'sonnet' }}
+          permissionMode="default"
+          models={models}
+          profiles={profiles}
+          currentProfileId={null}
+          onSetPermissionMode={() => undefined}
+          onSetModel={() => undefined}
+          onSetProfile={() => undefined}
+        />
+      </div>,
+    );
+    const input = open();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(onKeyDown).not.toHaveBeenCalled();
   });
 });
 

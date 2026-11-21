@@ -58,7 +58,7 @@ describe('closed-session hydration', () => {
 
     expect(container.querySelector('.metric-context')?.textContent).toBe('42k / 200k · 21% ctx');
     expect(container.querySelector('.context-meter')?.textContent).toBe('42k / 200k · 21%');
-    expect((container.querySelector('#model-select') as HTMLSelectElement).value).toBe('claude-sonnet-5');
+    expect(container.querySelector('#model-select')?.textContent).toBe('claude-sonnet-5');
     expect((container.querySelector('#permission-mode') as HTMLSelectElement).value).toBe('plan');
 
     fireEvent.change(container.querySelector('#permission-mode') as HTMLSelectElement, {
