@@ -72,7 +72,13 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
   const currentText = value === '' ? (emptyOption?.label ?? props.placeholder ?? DEFAULT_PLACEHOLDER)
     : currentItem?.displayName ?? (currentRow?.id ?? value);
 
-  const activeIndex = Math.min(active, Math.max(0, rows.length - 1));
+  const isSelectable = (index: number): boolean => {
+    const row = rows[index];
+    return row !== undefined && (row.kind !== 'empty' || emptyOption?.selectable === true);
+  };
+  const firstSelectable = Math.max(0, rows.findIndex((_, index) => isSelectable(index)));
+  const clampedActive = Math.min(active, Math.max(0, rows.length - 1));
+  const activeIndex = isSelectable(clampedActive) ? clampedActive : firstSelectable;
   activeRef.current = activeIndex;
   const virtualizer = useVirtualizer({
     rangeExtractor: (range: Range) => {
@@ -117,7 +123,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
       setOpenUp(props.placement === undefined ? below < LIST_MAX_HEIGHT && rect.top > below : props.placement === 'above');
     } else setOpenUp(props.placement === 'above');
     setQuery('');
-    setActive(Math.max(0, selectedIndex));
+    setActive(selectedIndex >= 0 && isSelectable(selectedIndex) ? selectedIndex : firstSelectable);
     setOpen(true);
   }
   function close(restoreFocus: boolean): void {
@@ -133,7 +139,11 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
   }
   function move(delta: number): void {
     if (rows.length === 0) return;
-    setActive((activeIndex + delta + rows.length) % rows.length);
+    let next = activeIndex;
+    for (let step = 0; step < rows.length; step += 1) {
+      next = (next + delta + rows.length) % rows.length;
+      if (isSelectable(next)) { setActive(next); return; }
+    }
   }
 
   function onKeyDown(event: React.KeyboardEvent): void {
@@ -142,8 +152,8 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
     switch (event.key) {
       case 'ArrowDown': event.preventDefault(); if (open) move(1); else openList(); break;
       case 'ArrowUp': event.preventDefault(); if (open) move(-1); else openList(); break;
-      case 'Home': if (open) { event.preventDefault(); setActive(0); } break;
-      case 'End': if (open) { event.preventDefault(); setActive(Math.max(0, rows.length - 1)); } break;
+      case 'Home': if (open) { event.preventDefault(); setActive(firstSelectable); } break;
+      case 'End': if (open) { event.preventDefault(); setActive(Math.max(firstSelectable, rows.map((_, index) => index).filter(isSelectable).pop() ?? 0)); } break;
       case 'Enter': if (open) { event.preventDefault(); choose(rows[activeIndex]); } break;
       case 'Escape': if (open) { event.preventDefault(); event.stopPropagation(); event.nativeEvent.stopImmediatePropagation(); close(true); } break;
       default: break;
@@ -153,7 +163,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
   return <div className="model-combobox" ref={rootRef} onKeyDown={onKeyDown}
     onBlur={event => { if (open && !event.currentTarget.contains(event.relatedTarget)) close(false); }}>
     {!open && <button type="button" id={baseId} ref={triggerRef} className="model-combobox-trigger"
-      aria-label={label} aria-describedby={props.ariaDescribedBy} aria-haspopup="listbox" aria-expanded={false} disabled={disabled} title={title}
+      aria-label={label} aria-describedby={props.ariaDescribedBy} aria-haspopup="listbox" aria-expanded={false} disabled={disabled} title={title ?? (currentItem?.displayName !== undefined && currentItem.displayName !== value ? value : undefined)}
       onClick={openList}>{currentText}</button>}
     {open && <>
       <input ref={inputRef} role="combobox" type="text" className="model-combobox-input" id={baseId}
@@ -171,7 +181,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
               const row = rows[virtual.index];
               if (row === undefined) return null;
               return <div key={`${row.kind}:${row.id}`} id={optionId(virtual.index)} role="option"
-                aria-selected={virtual.index === selectedIndex} aria-setsize={rows.length} aria-posinset={virtual.index + 1}
+                aria-selected={virtual.index === selectedIndex && isSelectable(virtual.index)} aria-setsize={rows.length} aria-posinset={virtual.index + 1}
                 title={row.item?.description}
                 className={`model-combobox-option${virtual.index === activeIndex ? ' active' : ''}`}
                 style={{ position: 'absolute', top: 0, left: 0, right: 0, height: virtual.size,

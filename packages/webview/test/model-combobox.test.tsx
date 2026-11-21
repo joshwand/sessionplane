@@ -342,4 +342,36 @@ describe('review fixes', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onSelect).toHaveBeenCalledWith('anthropic/claude-sonnet');
   });
+
+  it('skips a non-selectable empty row for initial focus, arrows, Home and End', () => {
+    const { open, onSelect } = setup({ value: '', emptyOption: { label: 'Choose a model', selectable: false } });
+    const input = open();
+    const active = (): string => screen.getAllByRole('option').find(o => o.className.includes('active'))?.textContent ?? '';
+    expect(active()).toContain('Sonnet');
+    expect(screen.getAllByRole('option')[0]?.getAttribute('aria-selected')).toBe('false');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(active()).toContain('misc/other');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(active()).toContain('Sonnet');
+    fireEvent.keyDown(input, { key: 'End' });
+    expect(active()).toContain('misc/other');
+    fireEvent.keyDown(input, { key: 'Home' });
+    expect(active()).toContain('Sonnet');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith('anthropic/claude-sonnet');
+  });
+
+  it('titles the closed trigger with the ID only when it differs from the display name', () => {
+    setup({ value: 'openai/gpt-5' });
+    expect(screen.getByRole('button', { name: 'Model' }).getAttribute('title')).toBe('openai/gpt-5');
+    cleanup();
+    setup({ value: 'misc/other' });
+    expect(screen.getByRole('button', { name: 'Model' }).getAttribute('title')).toBeNull();
+    cleanup();
+    setup({ value: 'openai/gpt-5', title: 'Pick a model' });
+    expect(screen.getByRole('button', { name: 'Model' }).getAttribute('title')).toBe('Pick a model');
+  });
 });

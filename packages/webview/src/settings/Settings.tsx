@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AgentProvider,
   ModelCatalogEntry,
@@ -132,8 +132,11 @@ export function Settings(): JSX.Element {
   const selectedDisabled = selectedId !== undefined && disabledIds.includes(selectedId);
   const selected = snapshot?.profiles.find((profile) => profile.id === selectedId);
   const dirty = resetFields.length > 0 || !sameDraft(draft, profileDraft(selected)) || key !== '' || newProfile || environmentDirty || defaultsDirty;
-  const presetCatalog = selected?.preset ? presetById(selected.id)?.catalog ?? [] : [];
-  const effectiveCatalog = [...new Map([...presetCatalog, ...draft.catalog].map(entry => [entry.id, entry])).values()];
+  const selectedPresetId = selected?.preset ? selected.id : undefined;
+  const effectiveCatalog = useMemo(() => {
+    const presetCatalog = selectedPresetId !== undefined ? presetById(selectedPresetId)?.catalog ?? [] : [];
+    return [...new Map([...presetCatalog, ...draft.catalog].map(entry => [entry.id, entry])).values()];
+  }, [selectedPresetId, draft.catalog]);
   const profileDirty = resetFields.length > 0 || !sameDraft(draft, profileDraft(selected)) || newProfile;
   dirtyRef.current = dirty;
   selectedIdRef.current = selectedId;
@@ -252,7 +255,7 @@ export function Settings(): JSX.Element {
   // Draft mappings take precedence over remote metadata; refreshing cannot undo
   // explicit canonical edits or add the full discovered catalog to a profile.
   // Live context length and pricing still show on rows for saved models.
-  const availableModels = mergeLiveAndSaved(liveModels.catalog, effectiveCatalog);
+  const availableModels = useMemo(() => mergeLiveAndSaved(liveModels.catalog, effectiveCatalog), [liveModels.catalog, effectiveCatalog]);
   const editable = selected?.source !== 'inherited' || overriding || newProfile;
   const providerLocked = busy || environmentDirty || externalConflict;
   return <main className="vs-settings">

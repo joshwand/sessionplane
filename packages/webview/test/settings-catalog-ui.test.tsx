@@ -236,6 +236,16 @@ function HookHarness({ baseline = 'b1' }: { baseline?: string }) {
   return <><button onClick={models.onRefresh}>Refresh hook</button><output>{models.catalog.map(entry => entry.id).join(',')}</output></>;
 }
 describe('useSettingsModels request fencing', () => {
+  it('does not merge a reply for a superseded baseline into the catalog', () => {
+    const { rerender } = render(<HookHarness baseline="b1" />); const stale = requests()[0]!;
+    rerender(<HookHarness baseline="b2" />);
+    expect(requests()).toHaveLength(2);
+    models(stale.requestId, live);
+    expect(screen.getByRole('status').textContent).toBe('');
+    models(requests()[1]!.requestId, [{ id: 'current', canonical: 'current' }]);
+    expect(screen.getByRole('status').textContent).toBe('current');
+  });
+
   it('accepts only the newest refresh request for a context', async () => {
     render(<HookHarness />); const first = requests()[0]!;
     fireEvent.click(screen.getByRole('button', { name: 'Refresh hook' }));
