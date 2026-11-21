@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-21 22:42'
+updated_date: '2026-11-21 22:47'
 labels: []
 dependencies: []
 documentation:
@@ -43,7 +43,7 @@ The composer model picker for a profiled session shows only the configured catal
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Extend SessionProfileAccess.resolve with discoveryTrusted flag (workspace-defined profile in untrusted workspace => false). postModels posts configured catalog, then calls models.discover with profile+secret (unless untrusted), posts resolved catalog if panel open and profile unchanged. Map catalog entry to composer row in one function carrying contextLength/pricing. Tests in chat-panel-profile-discovery.test.ts.
+1. postModels posts the configured profile catalog at once, guarded by stillOpen and a per-session generation counter, then fires models.discover with the profile and stored secret without blocking the caller. 2. Discovery is skipped unless SessionProfileAccess.credentialTrusted returns true; extension.ts allows it when the workspace is trusted or workspace and folder settings define no profiles (workspaceDefinesNoProfiles). 3. Late or superseded results are discarded; failures and empty results keep the configured catalog. 4. The set-profile handler re-runs postModels for the new profile. 5. Rows carry contextLength and pricing via composerModelRows.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
