@@ -3,11 +3,11 @@ id: TASK-117
 title: >-
   Keep a Claude runner answerable after an error result when its process keeps
   running
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-10-04 05:27'
-updated_date: '2026-10-04 08:17'
+updated_date: '2026-11-21 02:26'
 labels:
   - bug
   - daemon
@@ -29,7 +29,7 @@ Related: TASK-100 (webview stale-card clearing), TASK-102 (suppress the error af
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 A runner that reports 'error' from a result message and then emits further activity (permission request, status change, or messages) can still be driven: permissions.respond, sessions.send and interrupt reach it
-- [ ] #2 A permission request raised after such an error can be answered from the chat panel and the toast, and resolves the CLI's canUseTool
+- [x] #2 A permission request raised after such an error can be answered from the chat panel and the toast, and resolves the CLI's canUseTool
 - [x] #3 A runner whose consume loop has actually ended (loop throw or exit) is still detached and its pending permissions dropped, as today
 - [x] #4 The session's error detail is still shown to the user for the error result
 - [x] #5 Tests cover: error result followed by a permission request that is then answered; error result followed by a normal turn; consume-loop failure still detaching
@@ -54,6 +54,8 @@ Related: TASK-100 (webview stale-card clearing), TASK-102 (suppress the error af
 [c349758a-9240-4e9e-a883-812a939e7108] Orchestrator: AC6 merged to main (no-ff). On merged main: webview tsc clean, webview suite 970/970, extension suite 473/473 (the 6 extension failures in the agent's worktree came from its unbuilt dist/webview). systemArchitecture.md Runner abstraction paragraph updated for card handling on error. Remaining: AC2 needs a real-app check after the daemon and extension are rebuilt and restarted; deferred by the user because of ongoing work.
 
 [c349758a-9240-4e9e-a883-812a939e7108 / agent ac54a5c344bfe13ce] AC6 implemented in commit 8ddcaf7 on branch worktree-agent-ac54a5c344bfe13ce (not merged, AC not ticked). Change in packages/webview/src/App.tsx: isPermissionTerminalStatus is now idle/done only, so the session-update handler no longer clears cards on error. Snapshot handler trusts message.pendingPermissions whenever present (even with status error); when absent (older daemon) it still clears for idle/done/error. Cards then clear only via permissionResolved (daemon dropPendingPermissions on exit/fatal error). Extension side checked: chat-panel.ts routeSessionUpdate only deletes the resumed entry on error/done (no card clearing, kept); permission-notification.ts has no status-based clearing; no change. Tests in packages/webview/test/permission-cards-app.test.tsx: idle/done clear, card survives session error then clears on permissionResolved, card survives error snapshot listing it, error snapshot with empty list or older daemon clears. Webview 970/970, tsc clean. Extension: 452 pass, 6 fail only because dist/webview was not built in the worktree (packaging, sidebar-view dist checks); extension tsc clean.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-20: confirmed 95bb0a2 and 9a8c060 on main. Owner confirmed AC2 (answering a permission request after an error from the chat panel and toast) in the real app; ticked.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -66,3 +68,9 @@ session: c349758a-9240-4e9e-a883-812a939e7108
 starting: fix runner detach on recoverable error result
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+A Claude runner whose process keeps running after an error result stays attached and answerable, including pending permission requests from the chat panel and toast. Daemon fix 95bb0a2, webview 9a8c060 (verification 8e52296); full daemon suite 1123 pass; docs updated. Real-app check of permission answering confirmed by the owner.
+<!-- SECTION:FINAL_SUMMARY:END -->
