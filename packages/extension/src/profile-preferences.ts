@@ -87,6 +87,15 @@ function stringArray(value: unknown): string[] | undefined {
   return value.map((item) => item.trim()).filter(Boolean);
 }
 
+/** Optional catalog metadata, keeping only the valid fields; a malformed field is omitted, not rejected. */
+export function catalogMetadata(item: ProfileRecord): Pick<ModelCatalogEntry, 'contextLength' | 'pricing'> {
+  const pricing = parseModelPricing(item.pricing);
+  return {
+    ...(isValidContextLength(item.contextLength) ? { contextLength: item.contextLength } : {}),
+    ...(pricing !== undefined ? { pricing } : {}),
+  };
+}
+
 function catalogEntries(value: unknown): ModelCatalogEntry[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const entries: ModelCatalogEntry[] = [];
@@ -96,13 +105,11 @@ function catalogEntries(value: unknown): ModelCatalogEntry[] | undefined {
     const canonical = nonemptyString(item.canonical);
     if (id === undefined || canonical === undefined) return undefined;
     const displayName = nonemptyString(item.displayName);
-    const pricing = parseModelPricing(item.pricing);
     entries.push({
       id,
       canonical,
       ...(displayName !== undefined ? { displayName } : {}),
-      ...(isValidContextLength(item.contextLength) ? { contextLength: item.contextLength } : {}),
-      ...(pricing !== undefined ? { pricing } : {}),
+      ...catalogMetadata(item),
     });
   }
   return entries;

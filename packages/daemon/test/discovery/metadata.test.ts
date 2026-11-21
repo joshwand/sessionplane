@@ -77,4 +77,45 @@ describe('discovery metadata', () => {
       expect(catalog.find((e) => e.id === id)).not.toHaveProperty('contextLength');
     }
   });
+
+  it('prefers discovered metadata over differing values on the existing entry', async () => {
+    const existing = profile({ catalog: [{ id: 'vendor/x', canonical: 'x', contextLength: 4000, pricing: { inputPerMillionTokens: 9, outputPerMillionTokens: 9 } }] });
+    const catalog = await discover([
+      { id: 'vendor/x', context_length: 1000, pricing: { prompt: '0.000001', completion: '0.000002' } },
+    ], existing);
+    expect(catalog.find((e) => e.id === 'vendor/x')).toMatchObject({
+      canonical: 'x',
+      contextLength: 1000,
+      pricing: { inputPerMillionTokens: 1, outputPerMillionTokens: 2 },
+    });
+  });
+
+  it('keeps existing metadata when the discovered entry lacks that field', async () => {
+    const existing = profile({ catalog: [{ id: 'vendor/x', canonical: 'x', contextLength: 4000, pricing: { inputPerMillionTokens: 9, outputPerMillionTokens: 9 } }] });
+    const catalog = await discover([{ id: 'vendor/x' }], existing);
+    expect(catalog.find((e) => e.id === 'vendor/x')).toMatchObject({
+      contextLength: 4000,
+      pricing: { inputPerMillionTokens: 9, outputPerMillionTokens: 9 },
+    });
+  });
+
+  it('combines existing pricing with a discovered context length', async () => {
+    const existing = profile({ catalog: [{ id: 'vendor/x', canonical: 'x', pricing: { inputPerMillionTokens: 9, outputPerMillionTokens: 9 } }] });
+    const catalog = await discover([{ id: 'vendor/x', context_length: 1000 }], existing);
+    expect(catalog.find((e) => e.id === 'vendor/x')).toEqual({
+      id: 'vendor/x',
+      canonical: 'x',
+      contextLength: 1000,
+      pricing: { inputPerMillionTokens: 9, outputPerMillionTokens: 9 },
+    });
+  });
+
+  it('rounds scaled OpenRouter prices to exact per-million values', async () => {
+    const catalog = await discover([
+      { id: 'vendor/rounded', pricing: { prompt: '0.0000001', completion: '0.000003' } },
+    ]);
+    expect(catalog.find((e) => e.id === 'vendor/rounded')).toMatchObject({
+      pricing: { inputPerMillionTokens: 0.1, outputPerMillionTokens: 3 },
+    });
+  });
 });

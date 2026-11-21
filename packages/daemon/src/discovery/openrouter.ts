@@ -5,6 +5,8 @@ import { DiscoveryError, type CatalogDiscoveryAdapter, type DiscoveredCatalogEnt
 const MODELS_URL = 'https://openrouter.ai/api/v1/models';
 /** OpenRouter quotes prices in USD per token; catalog pricing is per million tokens. */
 const TOKENS_PER_MILLION = 1_000_000;
+/** Significant digits kept after scaling a per-token price, which drops binary floating-point noise. */
+const PRICE_SIGNIFICANT_DIGITS = 12;
 
 function hasOfficialEndpoints(profile: ProviderProfile): boolean {
   if (profile.modelDiscovery !== undefined || profile.harnesses.length === 0) return false;
@@ -27,7 +29,7 @@ function pricePerMillion(value: unknown): number | undefined {
   if (typeof value !== 'string' || !value.trim()) return undefined;
   const perToken = Number(value);
   if (!isValidPrice(perToken)) return undefined;
-  const perMillion = perToken * TOKENS_PER_MILLION;
+  const perMillion = Number((perToken * TOKENS_PER_MILLION).toPrecision(PRICE_SIGNIFICANT_DIGITS));
   return isValidPrice(perMillion) ? perMillion : undefined;
 }
 

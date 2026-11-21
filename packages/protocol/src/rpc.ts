@@ -2,7 +2,7 @@
 // Requests flow client -> daemon; notifications flow daemon -> client (see events.ts).
 
 import type { Attachment, CodexNativeInput, TurnTokenEstimate } from './attachments.js';
-import type { ModelCatalogEntry, ProviderProfile } from './providers.js';
+import type { ModelCatalogEntry, ModelPricing, ProviderProfile } from './providers.js';
 import type {
   AgentProvider,
   ChainSummary,
@@ -446,7 +446,7 @@ export interface RpcRequestMap {
    */
   'models.list': {
     params: { sessionId?: string; provider?: AgentProvider; refresh?: boolean };
-    result: { models: { value: string; displayName: string; description?: string }[]; source?: CatalogDiscoverySource; error?: CatalogDiscoveryError };
+    result: { models: { value: string; displayName: string; description?: string; contextLength?: number; pricing?: ModelPricing }[]; source?: CatalogDiscoverySource; error?: CatalogDiscoveryError };
   };
   /** Discover a profile catalog without starting a conversational session. */
   'models.discover': {

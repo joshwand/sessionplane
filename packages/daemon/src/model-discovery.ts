@@ -212,6 +212,25 @@ export class ModelDiscoveryService {
 }
 
 /**
+ * Context length and pricing for a merged entry. Each field is decided
+ * independently: the discovered entry's valid value wins, and the existing
+ * profile entry's valid value fills in only when the discovered entry has none.
+ * Malformed values on either side are ignored.
+ */
+function discoveredMetadata(
+  shipped: ModelCatalogEntry | undefined,
+  entry: DiscoveredCatalogEntry,
+): Pick<ModelCatalogEntry, 'contextLength' | 'pricing'> {
+  const contextLength = isValidContextLength(entry.contextLength) ? entry.contextLength
+    : isValidContextLength(shipped?.contextLength) ? shipped?.contextLength : undefined;
+  const pricing = parseModelPricing(entry.pricing) ?? parseModelPricing(shipped?.pricing);
+  return {
+    ...(contextLength !== undefined ? { contextLength } : {}),
+    ...(pricing !== undefined ? { pricing } : {}),
+  };
+}
+
+/**
  * Merge discovered entries over a profile's shipped catalog via
  * withCatalogOverrides(), applying the canonical-name policy for models the
  * shipped catalog does not already know:
@@ -228,20 +247,6 @@ export class ModelDiscoveryService {
  * - A new id with no adapter-declared canonical always gets a profile-scoped
  *   canonical.
  */
-/** Context length and pricing for a merged entry: shipped values win, discovered values fill gaps, and malformed values are dropped. */
-function discoveredMetadata(
-  shipped: ModelCatalogEntry | undefined,
-  entry: DiscoveredCatalogEntry,
-): Pick<ModelCatalogEntry, 'contextLength' | 'pricing'> {
-  const contextLength = isValidContextLength(shipped?.contextLength) ? shipped?.contextLength
-    : isValidContextLength(entry.contextLength) ? entry.contextLength : undefined;
-  const pricing = parseModelPricing(shipped?.pricing) ?? parseModelPricing(entry.pricing);
-  return {
-    ...(contextLength !== undefined ? { contextLength } : {}),
-    ...(pricing !== undefined ? { pricing } : {}),
-  };
-}
-
 export function mergeDiscoveredCatalog(
   profile: ProviderProfile,
   discovered: readonly DiscoveredCatalogEntry[],
