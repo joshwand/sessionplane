@@ -76,6 +76,39 @@ its transport, message pump, file-read capability and static serving; remote tie
 adds durable discovery/authentication and headless lifecycle behavior. The target
 is a reachable daemon plus a browser client, including narrow mobile layouts.
 
+## Open question: ownership of provider profiles and credentials
+
+Undecided; must be settled before a web client can start, resume or list models for a
+profiled session. Tracked as TASK-16.4.
+
+The extension currently owns everything a profiled session needs:
+
+| Item | Owner | Source |
+| --- | --- | --- |
+| Profile definitions (endpoints, catalogs, defaults) | Extension | VS Code settings, user and workspace scope |
+| API keys | Extension | VS Code SecretStorage |
+| Workspace trust (gates sending keys to workspace profiles) | Extension | VS Code API |
+| Active profile ID per session | Daemon | Persisted; the profile record and key are held only in memory while the session's runner or fallback chain exists |
+
+A browser client has none of these and no suitable place to keep API keys, so the
+statement above that a remote client "must supply endpoint/credential configuration"
+does not hold for profiled sessions. Candidate directions:
+
+1. **Daemon owns profiles and keys.** Profiles in a daemon configuration file, keys in
+   the OS keychain; VS Code settings and SecretStorage become an editor that writes
+   through RPC. Costs: workspace-scoped profiles and Settings Sync need replacements,
+   and keys sit at rest in a network-reachable process, which raises the bar for the
+   tier 1 authentication work.
+2. **Extension mirrors into the daemon.** The extension remains the source of truth and
+   pushes profiles and keys to the daemon, which persists them. Less disruptive, but
+   web users cannot edit configuration while VS Code is closed, and the mirror needs a
+   rule for workspace-scoped profiles and trust.
+
+Either direction moves the composer's model-list request from the extension
+(extension-side `models.discover`, see [model picker](model-picker.md)) into the daemon.
+An unmerged daemon-side profile-aware `models.list` exists on branch
+`worktree-agent-af3e1feee87baca1c` as a starting point.
+
 ## Constraints carried over
 
 - Package boundaries stay as-is: daemon and protocol never import `vscode`; the web
