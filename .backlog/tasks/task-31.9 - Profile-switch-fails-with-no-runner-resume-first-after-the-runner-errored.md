@@ -1,11 +1,11 @@
 ---
 id: TASK-31.9
 title: Profile switch fails with 'no runner; resume first' after the runner errored
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-09-29 05:34'
-updated_date: '2026-09-29 05:48'
+updated_date: '2026-11-21 02:11'
 labels: []
 dependencies: []
 references:
@@ -31,8 +31,8 @@ After a Claude runner fails (for example a CLI 'Not logged in' error), the daemo
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -52,6 +52,8 @@ After a Claude runner fails (for example a CLI 'Not logged in' error), the daemo
 [9653068d-f725-4252-83b7-33e3d740ccb8/subagent-31.9] Implemented in packages/extension/src/chat-panel.ts: (1) setProfile case now catches NotAttached from profiles.set, deletes the resumed entry, calls ensureResumed, and retries profiles.set once before falling through to the existing error/revert handling; (2) routeSessionUpdate now deletes the resumed entry when session.status is 'error' or 'done' (the daemon's 'exited' runner status maps to 'done' before reaching the extension, per mapRunnerStatus in server.ts, so this covers all three terms in AC3). pendingModels is untouched by this change and is still read/cleared only by ensureResumed. Added two tests to packages/extension/test/chat-panel-profile-switch.test.ts: one proving the NotAttached retry succeeds and calls sessions.resume, one proving routeSessionUpdate with status error/done clears resumed while leaving a pending model pick intact. Verified both new tests fail against pre-fix code by stashing the chat-panel.ts fix only, rerunning (2 failures, exact assertions: profileSetCalls 1 vs 2, resumed.has('s1') true vs false), then restoring the fix and confirming green (7/7). Full pnpm --filter vsagent test: 443 passed, 0 failed (workspace deps @vsagent/protocol, @vsagent/session-view, @vsagent/webview needed a one-time local build in this fresh worktree; unrelated pre-existing gap, not a regression). pnpm --filter vsagent run build: clean. Scope respected: only chat-panel.ts and its test file touched; no daemon/protocol/webview/settings-service/composer-profiles.ts/profile-preferences.ts changes. _memory not edited per brief; recommend one addition to _memory/knowledgeBase/designs/session-profile-selection.md under the TASK-31.7 live-switch bullets: note that ChatPanel.resumed can go stale after a runner errors/exits, that routeSessionUpdate now clears it on status error/done, and that setProfile now retries once on NotAttached like send and setModel (TASK-31.9). systemArchitecture.md needs no change (chat-panel's resumed-set bookkeeping is below its level of detail). Committed as 4590d04 on branch worktree-agent-a115b7100f3ba27ed. Not merged to main. ACs not checked and status not changed per instructions; leaving for finalization review.
 
 [9653068d-f725-4252-83b7-33e3d740ccb8] Orchestrator: merged branch worktree-agent-a115b7100f3ba27ed into main after a read-only Sonnet adversarial review (no findings). On main, chat-panel-profile-switch.test.ts passes 7/7. Updated _memory/knowledgeBase/designs/session-profile-selection.md (live switch section); systemArchitecture.md needs no change. Still open: manual check in the real WSL remote window, and the workspace build and test run after TASK-31.10 merges.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-20: confirmed 4590d04 on main; docs were reconciled at merge (session-profile-selection.md). Owner chose to close without the manual WSL remote check.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -64,3 +66,9 @@ session: 9653068d-f725-4252-83b7-33e3d740ccb8/subagent-31.9
 starting: implementing setProfile NotAttached retry and resumed-clear on error/exited/done status; scope limited to packages/extension/src/chat-panel.ts and its tests
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+setProfile retries once after NotAttached by clearing the resumed entry and resuming; routeSessionUpdate clears resumed on error/done. Merged as 4590d04; chat-panel-profile-switch tests 7/7, adversarial review clean. Manual WSL remote check not performed; closed on the owner's decision.
+<!-- SECTION:FINAL_SUMMARY:END -->
