@@ -1,11 +1,11 @@
 ---
 id: TASK-143.1
 title: Serve the profile catalog to the composer through models.list
-status: In Progress
+status: Pending Review
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-21 22:47'
+updated_date: '2026-11-21 22:50'
 labels: []
 dependencies: []
 documentation:
@@ -23,21 +23,21 @@ The composer model picker for a profiled session shows only the configured catal
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Unprofiled sessions keep the harness-reported list, and a profiled catalog is never cached as or served from the unprofiled list
+- [x] #1 Unprofiled sessions keep the harness-reported list, and a profiled catalog is never cached as or served from the unprofiled list
 - [ ] #2 Choosing a discovered model in the composer takes effect on the next turn for Claude and Codex harnesses, verified against a real profile, or the limitation is recorded and raised
-- [ ] #3 Discovery failure falls back to the shipped or cached catalog without an error surfacing as an empty picker
-- [ ] #4 For a profiled session the composer receives the resolved catalog (shipped, saved and discovered) obtained by the extension through models.discover with the stored credential, whether the session is running, finished or cold
-- [ ] #5 The configured catalog is posted immediately and replaced when discovery returns; a result arriving after the panel closed or the session profile changed is discarded
-- [ ] #6 A workspace-scoped profile in an untrusted workspace never sends a credential, matching the settings discovery rule
-- [ ] #7 Composer model rows carry contextLength and pricing when the catalog entry has them
-- [ ] #8 Extension tests cover running and cold profiled sessions, discovery failure, the untrusted-workspace rule and the stale-result guard
-- [ ] #9 Switching a session profile from the composer posts the new profile catalog (configured at once, then discovered); any in-flight result for the previous profile is discarded
+- [x] #3 Discovery failure falls back to the shipped or cached catalog without an error surfacing as an empty picker
+- [x] #4 For a profiled session the composer receives the resolved catalog (shipped, saved and discovered) obtained by the extension through models.discover with the stored credential, whether the session is running, finished or cold
+- [x] #5 The configured catalog is posted immediately and replaced when discovery returns; a result arriving after the panel closed or the session profile changed is discarded
+- [x] #6 A workspace-scoped profile in an untrusted workspace never sends a credential, matching the settings discovery rule
+- [x] #7 Composer model rows carry contextLength and pricing when the catalog entry has them
+- [x] #8 Extension tests cover running and cold profiled sessions, discovery failure, the untrusted-workspace rule and the stale-result guard
+- [x] #9 Switching a session profile from the composer posts the new profile catalog (configured at once, then discovered); any in-flight result for the previous profile is discarded
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -56,6 +56,8 @@ The composer model picker for a profiled session shows only the configured catal
 [f13cb7e3-1864-4bad-b66d-535e16fb322b; agent task-143.1-ext] postModels posts configured catalog then models.discover result (profile + stored secret); trust via new optional SessionProfileAccess.credentialTrusted (extension.ts: untrusted workspace and profile id present in workspace/folder providerProfiles => no credential); generation counter plus stillOpen discard stale results; rows carry contextLength/pricing. New test chat-panel-profile-discovery.test.ts; extension typecheck clean. Left: full build/test run, live check of AC2.
 
 [f13cb7e3-1864-4bad-b66d-535e16fb322b; orchestrator] User asked for the profile-switch reload to be fixed in this task; added as a criterion. Adversarial review (Sonnet) of 43618a4+f9dac70 confirmed: (1) profileDefinedInWorkspace compares raw keys while resolveProfiles trims them, so a padded workspace key bypasses the untrusted gate; (2) credentialTrusted absent means allowed (fails open) and the gate is looser than settings; (3) the configured-catalog post is unguarded, so a slow older call can overwrite a newer discovered list; (4) subscribe path awaits discovery before posting profiles, up to the 5s discovery timeout. Earlier orchestrator finding fixed in f9dac70: untrusted profiles were still sent to discovery without a key, which lets the daemon use ambient credentials.
+
+[f13cb7e3-1864-4bad-b66d-535e16fb322b] Merged as 73a2e37 (merge commit). Commits 43618a4 (extension-side discovery), f9dac70 (skip discovery for untrusted profiles: the daemon otherwise uses ambient credentials), 4581039 (review fixes: fail-closed trust rule workspaceDefinesNoProfiles, absent callback skips discovery, guarded configured post, non-blocking discovery, profile switch reloads models). Full workspace build and suite on the merged branch: protocol 85, session-view 75, transcript 247, webview 1096, daemon 1308 (+5 skipped), extension 719, all passed. AC2 (discovered model takes effect next turn) is unverified: needs a live session with a real profile; code reading shows the daemon passes any ID through. Unmerged daemon-side models.list branch worktree-agent-af3e1feee87baca1c kept for TASK-16.4. Docs reconciled: designs/model-picker.md (status, Catalog delivery), basicTruths/systemArchitecture.md (Model lists).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -68,3 +70,9 @@ session: f13cb7e3-1864-4bad-b66d-535e16fb322b
 starting: orchestrating; 143.1 and 143.2 delegated to Sonnet agents in separate worktrees
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Composer model picker for profiled sessions shows the configured catalog at once, then the live catalog the extension gets from models.discover with the stored key, for running, finished and cold sessions; rows carry context length and pricing; profile switch reloads the list; stale results are discarded; failures keep the configured list. Untrusted workspace profiles are never sent to discovery (fail-closed). Verified by the full workspace suite on the merged branch. Open: live check that a discovered model ID takes effect next turn (AC2). Session f13cb7e3-1864-4bad-b66d-535e16fb322b.
+<!-- SECTION:FINAL_SUMMARY:END -->

@@ -1,6 +1,7 @@
 # Model picker for large catalogs
 
-Status: proposed. Nothing in this document is implemented. Execution is tracked under
+Status: partly implemented. Catalog delivery and row metadata are implemented; the
+shared combobox and shortlist are proposed. Execution is tracked under
 the TASK-143 and its subtasks.
 
 ## Problem
@@ -48,17 +49,36 @@ Approved by the user:
 
 ### Catalog delivery to the composer
 
-For a session attached under a profile, the composer receives that profile's resolved
-catalog (shipped, saved and discovered entries) with the same `source` and safe `error`
-status `models.discover` returns. Whether the extension requests discovery itself, as
-settings does with the stored credential, or the daemon's `models.list` serves the
-resolved catalog, is decided in TASK-143.1; a client without the extension (the web
-client) needs a daemon route eventually. A profiled catalog is never cached as, or
-served from, the shared unprofiled list.
+Implemented (TASK-143.1) in the extension. For a profiled session, `postModels` in
+`packages/extension/src/chat-panel.ts` posts the configured catalog (shipped and saved
+entries) at once, then calls `models.discover` with the profile and its SecretStorage
+credential without blocking the caller, and replaces the list with the resolved
+catalog. This works for running, finished and cold sessions alike, because the
+extension always holds the profile and key.
 
-Open implementation questions for this step: where the daemon obtains the profile's
-credential for discovery outside a settings request, and whether each harness accepts
-an arbitrary catalog ID through `setModel` mid-session.
+- Rows carry `contextLength` and `pricing` when the entry has them (`composerModelRows`).
+- A per-session generation counter plus the open-panel check discard a configured or
+  discovered post that a newer request, a profile switch or a closed panel superseded.
+- Switching profile from the composer re-runs `postModels` for the new profile; switching
+  to unprofiled uses `models.list`.
+- Failure or an empty result keeps the configured catalog; a profiled session never
+  receives an empty list. The composer also keeps the current model pickable when the
+  catalog omits it.
+- Trust: discovery runs only when `SessionProfileAccess.credentialTrusted` returns true;
+  an absent callback skips it. The extension allows it when the workspace is trusted or
+  when neither workspace nor folder settings define any provider profile
+  (`workspaceDefinesNoProfiles`). Untrusted profiles are never sent to discovery,
+  because the daemon falls back to its ambient credentials when no key is supplied.
+- Unprofiled sessions keep the harness-reported `models.list` path and its empty-list
+  retry.
+
+Unverified: whether each harness honors a discovered provider model ID through
+`setModel` mid-session. The daemon passes any ID through (Claude SDK `setModel`; Codex
+sends it on the next `turn/start`); this needs a live check with a real profile.
+
+A daemon-side profile-aware `models.list`, for clients without the extension, exists
+unmerged on branch `worktree-agent-af3e1feee87baca1c`; see the open question on profile
+and credential ownership in [web and remote](web-remote-mvp.md) (TASK-16.4).
 
 ### Row metadata
 
@@ -82,8 +102,7 @@ free model) and `parseModelPricing` (both prices valid, else none).
 - Choosing a model in settings saves only `id`, `canonical` and `displayName`;
   provider metadata is never written to user settings.
 
-Not yet done: the composer path does not carry the fields (depends on catalog
-delivery), and the settings picker lists a saved entry in place of the live one, which
+Not yet done: the settings picker lists a saved entry in place of the live one, which
 hides live metadata (TASK-143.3).
 
 ### Shared combobox
