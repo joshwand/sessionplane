@@ -1,9 +1,11 @@
 ---
 id: TASK-143.3
 title: Replace both native model selects with a shared searchable combobox
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-11-21 20:09'
+updated_date: '2026-11-21 23:08'
 labels: []
 dependencies:
   - TASK-143.1
@@ -36,3 +38,14 @@ Build one webview combobox and use it in settings/ModelPicker.tsx and ComposerTo
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-21 23:08
+---
+executor: claude
+session: a93f2ca5-ecfb-4e92-af21-258279a7445f
+starting: orchestrating three Sonnet briefs (shared combobox, settings swap, composer swap)
+---
+<!-- COMMENTS:END -->
