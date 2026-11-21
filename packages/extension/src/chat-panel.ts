@@ -173,9 +173,10 @@ export interface SessionProfileAccess {
     cwd?: string,
   ): Promise<{ profile?: ProviderProfile; profileSecret?: string; env?: Record<string, string> } | undefined>;
   /**
-   * Whether the profile's stored credential may be sent to its endpoint for
-   * discovery: false when the profile is defined in workspace or folder
-   * settings of an untrusted workspace. Absent means allowed.
+   * Whether the profile may be sent to discovery with its stored credential:
+   * false when the profile is defined in workspace or folder settings of an
+   * untrusted workspace, in which case discovery is skipped entirely. Absent
+   * means allowed.
    */
   credentialTrusted?(profile: ProviderProfile, cwd?: string): boolean;
   copy?(sourceSessionId: string, targetSessionId: string): Promise<void> | void;
@@ -498,7 +499,9 @@ export class ChatPanels {
   /**
    * Replace the composer's configured catalog with the profile's discovered
    * one. Any failure, an empty result, a closed panel or a superseded request
-   * leaves the configured catalog in place.
+   * leaves the configured catalog in place. A profile whose credential is not
+   * trusted for its workspace is never sent to discovery, so the configured
+   * catalog stands; the daemon's ambient credentials are never used for it.
    */
   private async postDiscoveredModels(
     sessionId: string,
@@ -507,11 +510,11 @@ export class ChatPanels {
     profile: ProviderProfile,
     secret: string | undefined,
   ): Promise<void> {
-    const trusted = this.sessionProfiles?.credentialTrusted?.(profile, this.sessionRoots.get(sessionId)) !== false;
+    if (this.sessionProfiles?.credentialTrusted?.(profile, this.sessionRoots.get(sessionId)) === false) return;
     try {
       const result = await this.client.call('models.discover', {
         profile,
-        ...(trusted && secret !== undefined ? { credential: secret } : {}),
+        ...(secret !== undefined ? { credential: secret } : {}),
       });
       if (!this.stillOpen(sessionId, panel) || this.modelCatalogGeneration.get(sessionId) !== generation) return;
       if (result.catalog.length === 0) return;

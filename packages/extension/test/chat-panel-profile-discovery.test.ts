@@ -89,13 +89,16 @@ describe('composer catalog for a profiled session', () => {
     }
   });
 
-  it('withholds the credential when the profile is untrusted', async () => {
-    const { calls, post } = setup({
+  it('skips discovery entirely when the profile is untrusted and posts only the configured catalog', async () => {
+    const { calls, posted, post } = setup({
       discover: async () => ({ catalog: DISCOVERED, source: 'live' }),
       access: { credentialTrusted: () => false },
     });
     await post();
-    expect(discoverCalls(calls)[0]!.params).toEqual({ profile: OPENROUTER_PRESET });
+    expect(discoverCalls(calls)).toHaveLength(0);
+    const messages = modelMessages(posted);
+    expect(messages).toHaveLength(1);
+    expect((messages[0]!.models as unknown[]).length).toBe(OPENROUTER_PRESET.catalog.length);
   });
 
   it('discards a result arriving after the panel closed', async () => {
