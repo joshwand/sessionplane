@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-21 23:08'
+updated_date: '2026-11-21 23:09'
 labels: []
 dependencies:
   - TASK-143.1
@@ -38,6 +38,21 @@ Build one webview combobox and use it in settings/ModelPicker.tsx and ComposerTo
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Brief 1 (Sonnet, worktree): shared ModelCombobox in packages/webview using the existing @tanstack/react-virtual dependency; filter by ID and display name, virtualized rows, combobox ARIA and keyboard, always-present current/missing selection, metadata rows, optional empty option; component tests incl. 500-entry window. No shortlist or stars (TASK-143.4); with no shortlist every catalog lists all entries (AC6).
+2. Brief 2 (settings): ModelPicker.tsx uses the combobox, keeping manual ID, Refresh and source/error status; settings lists live entries so live metadata shows.
+3. Brief 3 (composer, parallel with 2): ComposerToolbar.tsx uses the combobox, keeping optimistic selection and current-model-always-pickable.
+4. After each: adversarial Sonnet review, full build and suite by orchestrator, --no-ff merge, reconcile model-picker.md and systemArchitecture.md on main, log here.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[a93f2ca5-ecfb-4e92-af21-258279a7445f] No new dependency: @tanstack/react-virtual is already in packages/webview. Brief 1 (combobox component) started.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
