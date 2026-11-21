@@ -1,11 +1,11 @@
 ---
 id: TASK-97
 title: Choose the model for a done session before resuming it
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-09-28 17:40'
-updated_date: '2026-09-28 19:01'
+updated_date: '2026-11-21 09:37'
 labels: []
 dependencies: []
 type: bug
@@ -29,8 +29,8 @@ The composer model picker is disabled for a session with no live process (status
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Notes
@@ -106,6 +106,8 @@ Tests: packages/daemon/test/fetch-claude-model-list.test.ts (new): mocks '@anthr
 Verified: pnpm --filter @vsagent/daemon exec vitest run test/fetch-claude-model-list.test.ts test/model-list-startup-fetch.test.ts -- 6 passed. Full suite: pnpm --filter @vsagent/daemon test -- 1091 passed / 5 skipped (up from 1090/5 before this pass, +1 for the new file, no regressions). tsc -b clean.
 
 [c8ace180-6846-4cd7-a0b8-fdae01380553] Merged startup fetch (e35f4bf) after review fixes a1ba918 (abort on timeout; user settings only; persistSession false). Daemon suite on main: first run had 2 failures in detached-runner-cold-fallback.test.ts (TASK-99, another session; passes alone), rerun 1094 passed, 5 skipped. systemArchitecture.md gained a Model lists paragraph. Remaining: live check in VS Code (done session: pick model, send, confirm model; fresh cache: picker populated after daemon start).
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: confirmed 5ba5e36, 2e548c5 and e35f4bf on main. Owner confirmed live behavior (done session: pick model, send; picker populated after daemon start). Docs: systemArchitecture.md Model lists paragraph added at merge.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -128,3 +130,9 @@ created: 2026-09-28 18:02
 f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05: review-fix commit 9a6df41 landed (stale-resumed NotAttached handling); resume()-already-attached model-drop race investigated and reported, not fixed.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Model lists are scoped per provider and profile with a persisted cache for the unprofiled group; the daemon fetches a list at startup with a short-lived process when none is saved (abort on timeout); picking a model on a done session is stored and applied on the next send via sessions.resume. Merged as 5ba5e36, 2e548c5, e35f4bf after several review fixes; daemon suite 1094 pass on main. Confirmed by the owner in VS Code.
+<!-- SECTION:FINAL_SUMMARY:END -->
