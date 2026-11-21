@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
   PERMISSION_MODES,
@@ -19,6 +19,14 @@ import {
 import type { ComposerProfileOption, ModelChoice } from '../src/bridge.js';
 
 afterEach(cleanup);
+const heightDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+const widthDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+afterAll(() => {
+  if (heightDescriptor !== undefined) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', heightDescriptor);
+  else delete (HTMLElement.prototype as unknown as Record<string, unknown>)['offsetHeight'];
+  if (widthDescriptor !== undefined) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', widthDescriptor);
+  else delete (HTMLElement.prototype as unknown as Record<string, unknown>)['offsetWidth'];
+});
 beforeAll(() => {
   (globalThis as Record<string, unknown>)['ResizeObserver'] ??= class {
     observe(): void {}
@@ -286,8 +294,8 @@ describe('ComposerToolbar: model picker', () => {
     }));
     renderToolbar({ session: { ...baseSession, model: 'm0' }, models: many });
     open();
-    // The listbox is virtualized, so its full height proves every row exists.
-    expect(screen.getByRole('listbox').getAttribute('style')).toContain('height: 1760px');
+    // The listbox is virtualized, so the set size reports the full row count.
+    expect(within(screen.getByRole('listbox')).getAllByRole('option')[0]?.getAttribute('aria-setsize')).toBe('40');
   });
 
   it('shows row metadata', () => {
@@ -323,6 +331,16 @@ describe('ComposerToolbar: model picker', () => {
     expect(texts).toHaveLength(3);
     expect(texts[0]).toBe('claude-opus-4-7');
     expect(texts.join('|')).not.toContain('not in catalog');
+  });
+
+  it('returns focus to the trigger after selecting and after Escape', async () => {
+    renderToolbar({ session: { ...baseSession, model: 'sonnet' } });
+    open();
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: /Opus/ }));
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
+    const input = open();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
   });
 
   it('is disabled with no session', () => {

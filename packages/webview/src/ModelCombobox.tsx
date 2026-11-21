@@ -33,7 +33,7 @@ export interface ModelComboboxProps {
   placeholder?: string;
 }
 
-const ROW_HEIGHT_ESTIMATE = 44;
+export const ROW_HEIGHT_ESTIMATE = 44;
 const LIST_MAX_HEIGHT = 280;
 const ROW_OVERSCAN = 6;
 const IME_KEY_CODE = 229;

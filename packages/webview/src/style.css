@@ -1507,12 +1507,20 @@ pre.stderr { color: var(--va-error); }
    session header carries the same context and spend figures — so they stand
    down rather than squeezing the pickers out. */
 @container (max-width: 520px) {
+  .composer-footer .toolbar-pickers select,
+  .composer-footer .toolbar-pickers .model-combobox {
+    min-width: 3em;
+  }
   .composer-footer .toolbar-readouts .context-meter {
     display: none;
   }
 }
 
 @container (max-width: 420px) {
+  .composer-footer .toolbar-pickers select,
+  .composer-footer .toolbar-pickers .model-combobox {
+    min-width: 0;
+  }
   .composer-footer .toolbar-readouts .spend-meter {
     display: none;
   }
