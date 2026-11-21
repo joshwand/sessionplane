@@ -1,11 +1,10 @@
 ---
 id: TASK-17.3
 title: Build the detached-work dock
-status: In Progress
-assignee:
-  - '@codex'
+status: Done
+assignee: []
 created_date: '2026-08-24 06:06'
-updated_date: '2026-09-16 17:33'
+updated_date: '2026-11-21 09:44'
 labels:
   - m3
   - detached
@@ -49,6 +48,8 @@ The dock shows managed/observed jobs and explicitly backgrounded provider tasks,
 [01a0a1a6-448e-77d3-ba37-70bd68eb0899] Shared projection, visible dock inspection, targeted controls and composer consumer are implemented, reviewed, tested and merged. TASK-17.3.1/.2/.3 and TASK-17.1 Done. Dock parent remains In Progress: AC6 includes safe terminal handoff and applicable Extension Host acceptance, which await the terminal design preference recorded in17.3.4. Root final suites passed2483 tests with4 existing skips; no production restart or deployment.
 
 [01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: closed by owner decision. AC6 left unticked: keyboard-accessible expand/focus, reconnect/stale/targeted-control coverage and live acceptance are not separately verified, and the safe fresh-terminal job-log handoff continues in TASK-17.3.4 (To Do, waiting on the terminal design preference).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -77,3 +78,9 @@ agent: /root
 starting: Continue approved Task 17 with shared client projection (17.3.1), then dock presentation and controls; substrate is complete, periodic sampling remains gated.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shared work projection, collapsed and expanded dock inspection and exact-target controls with failure feedback are merged (17.3.1-17.3.3), consumed by the composer summary. Final suites at completion: protocol 49, session-view 73, transcript 213, daemon 934, webview 853, extension 361 passed. AC6 is not fully met: terminal job-log handoff remains in TASK-17.3.4.
+<!-- SECTION:FINAL_SUMMARY:END -->
