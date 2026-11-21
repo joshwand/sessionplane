@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-21 20:23'
+updated_date: '2026-11-21 20:36'
 labels: []
 dependencies: []
 documentation:
@@ -36,6 +36,12 @@ For a profiled session, models.list currently returns the harness-reported list 
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[f13cb7e3-1864-4bad-b66d-535e16fb322b; orchestrator] Branch worktree-agent-af3e1feee87baca1c (4a26829, c3073af) makes daemon models.list return the resolved profile catalog from the in-memory profile entry. Finding after the fact: the extension postModels in chat-panel.ts posts the configured profile catalog for profiled sessions and never calls models.list, so this branch does not change the VS Code composer. The original brief rested on a wrong premise about that path. Routing decision pending with the user: extension calls models.discover; models.list accepts optional profile and credential; or extension calls models.list as built. Agent-reported daemon suite 1297 passed on rerun after ENOSPC failures; no clean full-workspace run. Not merged.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
