@@ -1,11 +1,11 @@
 ---
 id: TASK-31.7
 title: Switch a running session to a different provider profile
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-08-31 00:02'
-updated_date: '2026-09-28 17:39'
+updated_date: '2026-11-21 22:50'
 labels: []
 dependencies:
   - TASK-31.4
@@ -31,16 +31,16 @@ Design, including the three decisions the manual path faces that the quota path 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The composer toolbar offers the profiles serving the session agent plus an unprofiled row, with the current one selected
-- [ ] #2 Selecting a profile stops the runner and reattaches it under the new endpoint, credential and model, keeping the conversation
-- [ ] #3 The picker is disabled while the session is running, with a tooltip saying why, and a manual switch requested during an in-flight quota switch is refused rather than queued
-- [ ] #4 The switch is recorded in profileHistory as user-initiated, distinguishable from a quota fallback
-- [ ] #5 The new runner keeps the running model when the target catalog has a canonical equivalent, and otherwise starts on the target primary model, saying which in the recorded detail
+- [x] #1 The composer toolbar offers the profiles serving the session agent plus an unprofiled row, with the current one selected
+- [x] #2 Selecting a profile stops the runner and reattaches it under the new endpoint, credential and model, keeping the conversation
+- [x] #3 The picker is disabled while the session is running, with a tooltip saying why, and a manual switch requested during an in-flight quota switch is refused rather than queued
+- [x] #4 The switch is recorded in profileHistory as user-initiated, distinguishable from a quota fallback
+- [x] #5 The new runner keeps the running model when the target catalog has a canonical equivalent, and otherwise starts on the target primary model, saying which in the recorded detail
 - [ ] #6 After the switch the fallback chain is the chosen profile followed by the configured fallbacks minus that profile, in configured order
-- [ ] #7 Switching to the unprofiled row clears the chain and reattaches on the CLI existing auth
-- [ ] #8 The extension updates its stored session-to-profile mapping so a restart re-resolves the profile switched to, not the one created with
-- [ ] #9 The shared switch path is extracted from handleQuotaFailure with the existing fallback tests still passing unchanged
-- [ ] #10 No secret is written to the profile fallback store or any log line
+- [x] #7 Switching to the unprofiled row clears the chain and reattaches on the CLI existing auth
+- [x] #8 The extension updates its stored session-to-profile mapping so a restart re-resolves the profile switched to, not the one created with
+- [x] #9 The shared switch path is extracted from handleQuotaFailure with the existing fallback tests still passing unchanged
+- [x] #10 No secret is written to the profile fallback store or any log line
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -78,6 +78,8 @@ Verification: pnpm -r build clean; workspace pnpm -r test: 2700 tests passed, 5 
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] User decision: AC6 end to end waits for TASK-31 fallback resolution; not widening this task.
 
 [c8ace180-6846-4cd7-a0b8-fdae01380553] Provider picker enabled for done and error sessions (b045d0f, merged 623eabf): disabled only while running or needs-input, and for unknown (possible external CLI owner, TASK-96.6). composer-toolbar tests cover each status; orchestrator reran the file on main (42 passed). Design session-profile-selection.md updated (2e6385e).
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: confirmed 21b973c, bae9b64 and 623eabf on main. ACs 1-5 and 7-10 ticked against tests: composer-toolbar (picker rows, disabled states), daemon profile-set-rpc (switch, history, running/quota-in-flight refusal, model choice, clear chain, no secret on disk), chat-panel-profile-switch (mapping persisted or cleared). AC6 left unticked: chain after a switch needs the extension to send profileFallbacks (TASK-142); daemon chain logic is tested. No manual VS Code check recorded. The resume-broadcasts-idle finding is already tracked as TASK-92. Closed by owner decision.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -90,3 +92,9 @@ session: f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05
 starting: delegating TASK-31.7 in three briefs (daemon+protocol, webview picker, extension wiring); cross-agent switching split out to TASK-31.8
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Composer toolbar profile picker with a profiles.set RPC that stops and reattaches the runner under the new profile, keeping the conversation; shared switch path extracted from the quota fallback; user-initiated history entries; model kept by canonical equivalent else target primary; unprofiled row clears the chain; extension persists the session-to-profile mapping; picker enabled for done and error sessions. Merged through 623eabf after two adversarial reviews; workspace 2700 tests passed, 0 failures. AC6 (fallback chain after a switch, end to end) is not met and waits on TASK-142.
+<!-- SECTION:FINAL_SUMMARY:END -->

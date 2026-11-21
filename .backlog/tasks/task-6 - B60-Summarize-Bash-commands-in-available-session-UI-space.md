@@ -1,11 +1,11 @@
 ---
 id: TASK-6
-title: B60 Summarize Bash commands in available session UI space
+title: 'B60 Summarize Bash commands in composer, sidebar, and transcript views'
 type: enhancement
 status: To Do
 assignee: []
 created_date: '2026-08-24 06:04'
-updated_date: '2026-11-21 22:40'
+updated_date: '2026-11-21 22:41'
 labels:
   - triage
   - session
