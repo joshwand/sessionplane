@@ -24,7 +24,8 @@ Node APIs. Protocol contributes only the data types and `withCatalogOverrides()`
 
 - `CatalogDiscoveryAdapter`: one per provider. Declares which profiles it
   handles (`handles(profile)`), whether it needs a credential, and a `fetch` that returns
-  discovered entries `{ id, canonical?, displayName? }`.
+  discovered entries `{ id, canonical?, displayName?, contextLength?, pricing? }`.
+  Metadata rules are in [model picker](model-picker.md#row-metadata).
 - `DiscoveryFetch`: the injectable fetch-like function adapters call, defaulting
   to global `fetch`. The service applies `DISCOVERY_FETCH_TIMEOUT_MS` through an
   `AbortSignal`.

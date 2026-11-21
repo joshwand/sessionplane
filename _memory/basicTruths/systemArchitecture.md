@@ -74,7 +74,8 @@ Shipped preset catalogs can be overlaid with live provider model lists by the da
 `ModelDiscoveryService` (adapter interface, TTL cache, fallback to the shipped catalog,
 merge via `withCatalogOverrides()`). The additive `models.discover` RPC exposes
 validated profile discovery through OpenRouter and explicit OpenAI-compatible adapters with source/error
-status. Explicit provider requests to `models.list` serve CLI-auth catalogs without
+status. Catalog entries may carry provider-reported context length and pricing,
+never estimated. Explicit provider requests to `models.list` serve CLI-auth catalogs without
 creating a conversation or borrowing a session-specific runner environment. See
 [model catalog discovery](../knowledgeBase/designs/model-catalog-discovery.md).
 

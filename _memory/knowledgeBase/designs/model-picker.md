@@ -62,11 +62,29 @@ an arbitrary catalog ID through `setModel` mid-session.
 
 ### Row metadata
 
-`ModelCatalogEntry` and `ModelChoice` gain optional `contextLength` (tokens) and
-`pricing` (input and output price per million tokens, USD). Adapters fill them only
-from provider metadata. The OpenRouter adapter supplies both; the OpenAI-compatible
-adapter supplies neither unless the server's response carries them. Fields a provider
-does not report are absent, never estimated.
+Implemented (TASK-143.2). `ModelCatalogEntry` (protocol) and `ModelChoice` (daemon
+runner interface, webview bridge, `models.list` result type) carry optional
+`contextLength` (tokens) and `pricing` (`inputPerMillionTokens`,
+`outputPerMillionTokens`, USD). Protocol exports the validators
+`isValidContextLength` (positive, finite), `isValidPrice` (finite, non-negative; 0 is a
+free model) and `parseModelPricing` (both prices valid, else none).
+
+- OpenRouter: `context_length`, and `pricing.prompt` / `pricing.completion` converted
+  from USD per token to per million and rounded to 12 significant digits. A pair with
+  an invalid or negative (dynamic) price yields no pricing.
+- OpenAI-compatible: context length from vLLM's `max_model_len` only; pricing is never
+  read, since the OpenAI list shape defines none.
+- Merge: per field, a valid discovered value wins and the profile's existing entry
+  fills in only when discovery reports none.
+- Validation: the daemon's `models.discover` schema rejects malformed metadata; the
+  extension's profile parser and settings service drop a malformed field and keep the
+  entry, so a hand-edited value cannot make discovery fail.
+- Choosing a model in settings saves only `id`, `canonical` and `displayName`;
+  provider metadata is never written to user settings.
+
+Not yet done: the composer path does not carry the fields (depends on catalog
+delivery), and the settings picker lists a saved entry in place of the live one, which
+hides live metadata (TASK-143.3).
 
 ### Shared combobox
 
