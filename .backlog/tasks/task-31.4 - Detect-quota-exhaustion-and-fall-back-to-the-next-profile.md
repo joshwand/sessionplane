@@ -1,11 +1,11 @@
 ---
 id: TASK-31.4
 title: Detect quota exhaustion and fall back to the next profile
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-08-26 18:51'
-updated_date: '2026-09-08 02:57'
+updated_date: '2026-11-21 09:45'
 labels: []
 dependencies:
   - TASK-31.2
@@ -287,4 +287,12 @@ Preceding that, 6 consecutive daemon-package runs under deliberate 12-core CPU l
 [5f0c0403-87b4-4294-82f2-a75901c026b3] The restart-persistence fix merged to main at 70d303a (fix commit dafddee) is not represented by any acceptance criterion on this task: AC1-AC7 all concern quota classification and switching, none covers activeProfileId surviving a daemon restart. This task needs a new AC for that before it can be finalized honestly. AC2 also remains unchecked and deferred to TASK-32, which is still an empty stub with no criteria of its own. Verified tonight: daemon suite 516 passed / 2 skipped, up from 515, exactly the one test added; the new test was proven to fail against pre-fix code by stashing server.ts, and asserts no secret reaches the persisted store file.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c /root; executor: codex] Remaining-work clarification after TASK-44: the daemon accepts and tests profileFallbacks and now retains session env across supplied fallback entries. The extension still does not populate profileFallbacks on create/resume; parsing fallbackProfiles settings alone does not make UI-started sessions fall back. Track that client integration under TASK-31 AC4, including secure resolution of each fallback profile's env/credentials. TASK-32's real exhausted-key classification/acceptance gap also remains. TASK-44 completion and its synthetic/local RPC tests do not close either gap. Existing status and acceptance boxes retained.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: closed by owner decision with AC2 unticked. Daemon side (classification, chain, history, canonical model translation) is merged and tested. Remaining: extension never sends profileFallbacks (new follow-up task) and HTTP 403 'Key limit exceeded' classification (TASK-32). Restart-persistence fix 70d303a has no AC.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Daemon-side provider fallback: structured quota classification, ordered profileFallbacks chain with canonical model translation, activeProfileId and profileHistory persisted across restarts, termination when all profiles are exhausted. Verified at merge by the full workspace suite. AC2 (retry on next profile end to end) is not met: the extension does not send profileFallbacks, tracked in the follow-up task, and 403 'Key limit exceeded' is not classified as quota (TASK-32).
+<!-- SECTION:FINAL_SUMMARY:END -->
