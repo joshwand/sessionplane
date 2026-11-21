@@ -1,11 +1,11 @@
 ---
 id: TASK-143.3
 title: Replace both native model selects with a shared searchable combobox
-status: In Progress
+status: Pending Review
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-21 23:25'
+updated_date: '2026-11-21 23:38'
 labels: []
 dependencies:
   - TASK-143.1
@@ -24,19 +24,19 @@ Build one webview combobox and use it in settings/ModelPicker.tsx and ComposerTo
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Typing filters by model ID and display name; the list is virtualized and stays responsive with 500 entries
-- [ ] #2 Arrow keys, Enter and Escape operate the picker, and it exposes combobox ARIA roles
-- [ ] #3 The current selection is always present, including a saved ID missing from the catalog
-- [ ] #4 Rows show display name, ID, and context length and pricing when present
-- [ ] #5 Settings keeps manual-ID entry, Refresh and the catalog source/error status; the composer keeps optimistic selection
-- [ ] #6 Catalogs at or below the shortlist threshold list every model, matching what the native lists show today
-- [ ] #7 Component tests cover filtering, keyboard selection and the missing-ID case in both hosts
+- [x] #1 Typing filters by model ID and display name; the list is virtualized and stays responsive with 500 entries
+- [x] #2 Arrow keys, Enter and Escape operate the picker, and it exposes combobox ARIA roles
+- [x] #3 The current selection is always present, including a saved ID missing from the catalog
+- [x] #4 Rows show display name, ID, and context length and pricing when present
+- [x] #5 Settings keeps manual-ID entry, Refresh and the catalog source/error status; the composer keeps optimistic selection
+- [x] #6 Catalogs at or below the shortlist threshold list every model, matching what the native lists show today
+- [x] #7 Component tests cover filtering, keyboard selection and the missing-ID case in both hosts
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -56,6 +56,8 @@ Build one webview combobox and use it in settings/ModelPicker.tsx and ComposerTo
 [a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice 1 merged as bd95287 (commits 9a1bd02 component, 66c7230 review fixes). Worktree had been cut from a stale base (a48abcf, 53 commits behind); rebased onto main before review. Adversarial Sonnet review found: Enter after typing selected the retained current/empty row; sub-cent price formatting; no IME guard; disabled-while-open still operable; dangling aria-activedescendant; scrollbar mousedown blur; popup always opened downward; Escape reaching document listeners; local pricing type. All fixed with tests. Full workspace build and suite on the branch: protocol 85, session-view 75, transcript 247, webview 1131, daemon 1308 (+5 skipped), extension 719, all passed. Slices 2 (settings) and 3 (composer) started in parallel.
 
 [a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice 3 (composer) merged as af01392 (32d654f swap, 90424c3 review follow-ups). Composer keeps host-side unshift of the current model (plain row, no missing label), opens the popup upward, removes overflow:hidden from .toolbar-pickers and lowers picker min-width floors in the existing 520px/420px container queries. Review found no defects beyond the narrow-panel spill (fixed). Full build and suite on the branch: protocol 85, session-view 75, transcript 247, webview 1140, daemon 1308 (+5 skipped), extension 719. Worktrees again started on a stale base; the mandatory base check caught it. Slice 2 (settings) in review.
+
+[a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice 2 (settings) merged as 14ffaa5 (bdf259a swap and mergeLiveAndSaved, 440cdc3 tests, 5f17d88 review follow-ups: non-selectable rows skipped, trigger titled with model ID, memoized catalog, stale-response hook test; 26ba955 build fix). The first full build failed: with both entries importing ModelCombobox, Vite emitted a shared ModelCombobox.css that no webview host links (vsagent-assert-linkable-stylesheets). Fixed by @import of model-combobox.css from style.css and settings.css; rules verified in dist/main.css and dist/settings.css, absent from sidebar.css. One unreproduced failure of settings-defaults "saves only the edited setting..." in an agent full webview run; passed in 5 isolated runs and every later full run; undiagnosed. Final full build and suite on main e9b222c: protocol 85, session-view 75, transcript 247, webview 1148, daemon 1308 (+5 skipped), extension 719, all passed. AC evidence: 1 model-combobox.test.tsx filter-by-ID/name and 500-item window tests; 2 keyboard/ARIA tests (arrows, Home/End, Enter, Escape, activedescendant, setsize); 3 missing-value row tests in combobox and settings, missing current model in composer-toolbar; 4 metadata row tests in all three files; 5 settings manual ID/Refresh/status tests, composer optimistic selection and re-sync test; 6 settings lists 300 models and composer 40 with an empty query (no shortlist exists, so every size lists all); 7 settings-model-picker.test.tsx and composer-toolbar.test.tsx. Docs: designs/model-picker.md (status, problem, row metadata merge rule, Shared combobox as implemented, remaining work) and basicTruths/systemArchitecture.md (Model lists) in e9b222c. Unverified: real VS Code webview layout (popup placement above the composer, narrow-panel picker widths, settings layout); needs a manual check.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -68,3 +70,9 @@ session: a93f2ca5-ecfb-4e92-af21-258279a7445f
 starting: orchestrating three Sonnet briefs (shared combobox, settings swap, composer swap)
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Both native model selects are replaced by one shared webview ModelCombobox: substring filtering by ID and display name, virtualized rows with an always-rendered active row, combobox ARIA and keyboard operation, the current value always pickable, and rows with context length and pricing. Settings keeps manual ID, Refresh and the status line and now shows live metadata for saved models; the composer keeps optimistic selection and opens the popup upward. Merges bd95287, af01392, 14ffaa5; docs e9b222c. Verified by component tests in both hosts and the full workspace build and suite on main (webview 1148). Real webview layout awaits a manual check. Session a93f2ca5-ecfb-4e92-af21-258279a7445f.
+<!-- SECTION:FINAL_SUMMARY:END -->
