@@ -17,7 +17,7 @@
 
 - Strict package boundaries (see projectScope.md); zod `.passthrough()` tolerance for CC schema drift.
 - Transcript fixtures are scrubbed real data; regenerate with `scripts/scrub-fixture.mjs`.
-- Daemon spawned by the extension has `stdio: 'ignore'`; raw stderr is lost. The daemon logger writes bounded/rotated `daemon.log` and `daemon.log.1` under `VSAGENT_HOME`; the vsagent output channel logs client-side connection state. Use the explicit Restart Daemon command after replacing a running bundle.
+- Daemon spawned by the extension has `stdio: 'ignore'`; raw stderr is lost. The daemon logger writes bounded/rotated `daemon.log` and `daemon.log.1` under `VSAGENT_HOME`; the vsagent output channel logs client-side connection state and each chat panel open and close, with the preview flag and whether the close came from extension shutdown. Use the explicit Restart Daemon command after replacing a running bundle.
 - The live tests leave tiny throwaway sessions under temp-dir project folders in `~/.claude/projects`; harmless.
 - Screen capture covers the active desktop Space; host verification must target the relevant VS Code window.
 

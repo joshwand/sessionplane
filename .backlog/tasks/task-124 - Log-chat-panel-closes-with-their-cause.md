@@ -1,11 +1,11 @@
 ---
 id: TASK-124
 title: Log chat panel closes with their cause
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-10-19 19:34'
-updated_date: '2026-10-19 19:38'
+updated_date: '2026-11-21 02:10'
 labels:
   - bug
   - extension
@@ -30,14 +30,16 @@ Users see session chat tabs close without explanation. Chat panels are a custom 
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 [64135f35-eeab-422a-9a62-478e2f3279b5] Commit 392ed07 on worktree-agent-a6cb7bd68f6393026. ChatPanels logs 'chat open', 'chat close' (reason shutdown via disposingAll flag, else closed), and 'chat tab closed' with isPreview/isPinned from tabGroups.onDidChangeTabs; listener disposed in disposeAll. Tests: test/chat-panel-close-log.test.ts; extension package 506 tests pass, tsc and build clean. Docs: systemArchitecture.md has no mention of output-channel logging or panel lifecycle at this granularity, so no update judged needed; no design change. DoD items left unchecked for orchestrator.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-20: confirmed 82dd219 on main. Docs: theTechContext.md output-channel line now lists chat open/close logging; systemArchitecture.md and designs do not describe panel logging, no update needed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -48,3 +50,9 @@ created: 2026-10-19 19:35
 executor: claude / session: 64135f35-eeab-422a-9a62-478e2f3279b5 / starting: add open/close logging to chat-panel.ts (delegated agent, worktree branch worktree-agent-a6cb7bd68f6393026)
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+ChatPanels logs 'chat open' (session id, preview flag), 'chat close' (shutdown vs closed) and 'chat tab closed' (isPreview/isPinned via tabGroups.onDidChangeTabs) to the vsagent Output channel. Merged as 82dd219; chat-panel-close-log tests, extension suite 506 pass, build clean.
+<!-- SECTION:FINAL_SUMMARY:END -->
