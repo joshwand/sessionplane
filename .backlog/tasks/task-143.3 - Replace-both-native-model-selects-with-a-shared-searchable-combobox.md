@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-21 23:09'
+updated_date: '2026-11-21 23:18'
 labels: []
 dependencies:
   - TASK-143.1
@@ -52,6 +52,8 @@ Build one webview combobox and use it in settings/ModelPicker.tsx and ComposerTo
 
 <!-- SECTION:NOTES:BEGIN -->
 [a93f2ca5-ecfb-4e92-af21-258279a7445f] No new dependency: @tanstack/react-virtual is already in packages/webview. Brief 1 (combobox component) started.
+
+[a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice 1 merged as bd95287 (commits 9a1bd02 component, 66c7230 review fixes). Worktree had been cut from a stale base (a48abcf, 53 commits behind); rebased onto main before review. Adversarial Sonnet review found: Enter after typing selected the retained current/empty row; sub-cent price formatting; no IME guard; disabled-while-open still operable; dangling aria-activedescendant; scrollbar mousedown blur; popup always opened downward; Escape reaching document listeners; local pricing type. All fixed with tests. Full workspace build and suite on the branch: protocol 85, session-view 75, transcript 247, webview 1131, daemon 1308 (+5 skipped), extension 719, all passed. Slices 2 (settings) and 3 (composer) started in parallel.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
