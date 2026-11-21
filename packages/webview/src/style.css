@@ -792,7 +792,13 @@ pre.stderr { color: var(--va-error); }
 .toolbar-pickers {
   flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
+}
+
+/* The model combobox opens its popup above the footer, so the group cannot
+   clip overflow; the trigger itself shrinks and ellipsizes like the selects. */
+.toolbar-pickers .model-combobox {
+  flex: 0 1 auto;
+  min-width: 4.5em;
 }
 
 /* The pickers absorb what the footer cannot fit, down to a floor that still

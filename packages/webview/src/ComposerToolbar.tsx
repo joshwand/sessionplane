@@ -15,6 +15,7 @@ import {
 } from '@vsagent/protocol';
 
 import type { ComposerProfileOption, ModelChoice } from './bridge.js';
+import { ModelCombobox, type ModelComboboxItem } from './ModelCombobox.js';
 
 // The context readout's own formatting lives in context-meter.ts, which the
 // sidebar row model also reads; re-exported here so the callers that have
@@ -29,6 +30,7 @@ export { contextMeterText, formatTokens } from './context-meter.js';
  * ("fable-5", "Default") to go on and no clue what it selects.
  */
 const MODEL_PICKER_TITLE = 'Model for the next turn';
+const MODEL_PICKER_LABEL = 'Model';
 const PERMISSION_PICKER_LABEL = 'Permission mode';
 /**
  * A profile switch cannot apply to the running turn the way a model change
@@ -181,6 +183,14 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
     options.unshift({ value: current, displayName: current });
   }
 
+  const comboboxItems: ModelComboboxItem[] = options.map((m) => ({
+    id: m.value,
+    displayName: m.displayName,
+    ...(m.description !== undefined ? { description: m.description } : {}),
+    ...(m.contextLength !== undefined ? { contextLength: m.contextLength } : {}),
+    ...(m.pricing !== undefined ? { pricing: m.pricing } : {}),
+  }));
+
   // Optimistic profile selection, re-synced whenever a new `profiles` message
   // arrives — including one that re-sends the prior current id, which is how
   // a refused or failed switch reverts the control.
@@ -231,22 +241,19 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
       <label className="picker-label" htmlFor="model-select">
         Model
       </label>
-      <select
+      <ModelCombobox
         id="model-select"
+        label={MODEL_PICKER_LABEL}
         title={MODEL_PICKER_TITLE}
+        placement="above"
+        items={comboboxItems}
         value={current ?? ''}
         disabled={props.session === undefined || options.length === 0}
-        onChange={(e) => {
-          setModel(e.target.value);
-          props.onSetModel(e.target.value);
+        onSelect={(id) => {
+          setModel(id);
+          props.onSetModel(id);
         }}
-      >
-        {options.map((m) => (
-          <option key={m.value} value={m.value} title={m.description}>
-            {m.displayName}
-          </option>
-        ))}
-      </select>
+      />
       <label className="picker-label" htmlFor="permission-mode">
         Permissions
       </label>
