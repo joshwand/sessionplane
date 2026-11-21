@@ -1,11 +1,11 @@
 ---
 id: TASK-94
 title: Interrupt and send cancels the session's background agents
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-09-27 05:37'
-updated_date: '2026-09-27 23:21'
+updated_date: '2026-11-21 09:36'
 labels:
   - lifecycle
 dependencies: []
@@ -24,14 +24,14 @@ Using Interrupt and send in the composer on a Claude session that had background
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 Root cause identified and recorded: vsagent interrupt path versus SDK interrupt semantics
-- [ ] #2 Interrupting the current turn (plain interrupt and interrupt and send) leaves running background agents alive and their completions still delivered
+- [x] #2 Interrupting the current turn (plain interrupt and interrupt and send) leaves running background agents alive and their completions still delivered
 - [x] #3 A test or recorded manual reproduction shows background agents surviving an interrupt
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Notes
@@ -44,6 +44,8 @@ Using Interrupt and send in the composer on a Claude session that had background
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] (subagent task-94-implementer, follow-up review fix) Defect found in review: Query.stopTask has no timeout/AbortSignal, so a wedged or already-exited CLI could hang the sequential stopTask loop in stop() forever, blocking input.close()/interrupt() from ever running. Fix in packages/daemon/src/runners/claude-sdk.ts: stopTask calls for all running tasks now go out concurrently via Promise.allSettled, raced against a new named constant STOP_TASKS_TIMEOUT_MS=2000 (a couple seconds: past a healthy control-request round trip, short enough not to stall the unbounded callers at server.ts stop() sites -- worktree removal and daemon close). The timer is cleared in a finally block. After the race, taskTracker.reset()/onTasksChanged([])/input.close()/interrupt() always run regardless of whether stops confirmed. Corrected the interrupt() catch comment to describe what it actually covers (query already ended -- process exited or turn already settled). Tests added to packages/daemon/test/claude-sdk-lifecycle.test.ts: two running tasks both get stopTask; stopTask is issued before interrupt (ordering); stopTask that never resolves still lets stop() complete within the bound (vi.useFakeTimers + vi.advanceTimersByTimeAsync) and interrupt still fires. All 5 tests in that file pass; full daemon suite passes (see final report). Open item for lifecycle follow-ups: background work the task tracker never saw (a task_started notification not yet received when stop() runs) is neither interrupted nor explicitly stopped here -- whether CLI process exit alone kills it is unverified.
 
 [f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05] Merged to main (f21e488 declare perTaskStopAffordance; 3b89655 bounded concurrent stopTask in stop()). Adversarial Sonnet review found the unbounded sequential stopTask hang, fixed in 3b89655. Orchestrator reran daemon suite on the branch and on merged main. Memory: agent-lifecycle.md sections 3 table, 4.1, 5.1, 6.1 status and systemArchitecture.md runner paragraph updated. AC #2 awaits a live check in VS Code: start a background agent, interrupt, confirm it survives and its completion is delivered.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: confirmed f21e488 and 3b89655 on main. Owner confirmed a background agent survives an interrupt and its completion is delivered; AC2 ticked. Docs: agent-lifecycle.md and systemArchitecture.md updated at merge.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -56,3 +58,9 @@ session: f5a5e4f3-22a6-40ae-bb72-ec854d7a5f05 (subagent task-94-implementer)
 starting: implementing perTaskStopAffordance in claude-sdk.ts runner, checking stop(), adding daemon test
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+ClaudeSdkRunner declares perTaskStopAffordance so interrupt and interrupt-and-send stop only the current turn and background agents survive; stop() explicitly stops running tasks concurrently with a 2s bound (STOP_TASKS_TIMEOUT_MS). Merged as f21e488 and 3b89655 after an adversarial review fix; daemon suite green on merged main. Live behavior confirmed by the owner.
+<!-- SECTION:FINAL_SUMMARY:END -->
