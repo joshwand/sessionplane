@@ -1,11 +1,10 @@
 ---
 id: TASK-46
 title: Explicitly stop and restart a session runner
-status: In Progress
-assignee:
-  - '@claude'
+status: To Do
+assignee: []
 created_date: '2026-08-31 07:04'
-updated_date: '2026-10-04 08:30'
+updated_date: '2026-11-21 22:52'
 labels:
   - lifecycle
 dependencies:
@@ -55,6 +54,8 @@ Two design questions to settle with Alex before implementing: how a user-stopped
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Review fixes 81be59b merged to main at cfc260b. Orchestrator verified: 74 tests in 7 files passed on the branch; after merge the full daemon suite passed (1150 passed, 5 skipped) and tsc was clean. Docs updated: systemArchitecture.md (runner process control), repoStructure.md, agent-lifecycle.md 6.6 status. Known gap: a session created with a profile but no profileFallbacks has no profileChains entry, so restart starts without its profile. Next increment: sessions.stop/restart RPC (needs explicit review per AC9), stop as an idle status detail, history entries, UI, takeover of unowned processes.
 
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Increment 2 merged to main at 6ae7258 (ba2ba9e profile gap fix via soloProfiles; 15a2569 review fixes: clear solo entry on Codex attach failure, profiles.set uses it as prior entry; 5c04931 test asserts env carry-over and prior profile, confirmed failing without the fix). Orchestrator verified on main: daemon tsc clean; full daemon suite 1170 passed, 5 skipped, 1 failed in test/job-supervisor.test.ts (tiny-chunk index roll), which passed 18/18 three times alone and is untouched by this change. Untested: Codex create/resume solo path and Codex attach-failure cleanup. Docs: agent-lifecycle.md 6.6 status updated; systemArchitecture.md needs no change (no responsibility or interface change). sessions.stop/restart RPC proposal drafted, awaiting user review (AC9); not committed to the design until approved.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: moved back to To Do; no work since 2026-10-04. Merged: process-control seam and daemon restartRunner (5bc4118, 81be59b, merged cfc260b), solo-profile restart fix (6ae7258). Not started: sessions.stop/restart RPC (proposal drafted, awaiting owner review per AC9), stopped state, history entries, resume of a stopped session, sidebar menu, MCP pickup check, takeover of unowned processes. No ACs ticked. Next step: owner reviews the RPC proposal.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
