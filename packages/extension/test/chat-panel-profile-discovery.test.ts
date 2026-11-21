@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { OPENROUTER_PRESET, type ModelCatalogEntry } from '@vsagent/protocol';
 
 import { ChatPanels, type SessionProfileAccess } from '../src/chat-panel.js';
-import { profileDefinedInWorkspace } from '../src/profile-preferences.js';
+import { workspaceDefinesNoProfiles } from '../src/profile-preferences.js';
 
 const SESSION = 's1';
 const SECRET = 'stored-secret';
@@ -19,6 +19,11 @@ function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+
+async function waitFor(condition: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 200 && !condition(); attempt += 1) await tick();
+  expect(condition()).toBe(true);
+}
 
 function setup(options: {
   discover?: (params: unknown) => Promise<unknown>;
@@ -38,6 +43,7 @@ function setup(options: {
   const panel = { webview: { postMessage: (message: Record<string, unknown>) => posted.push(message) } };
   const access: SessionProfileAccess = {
     resolve: async () => (options.profiled === false ? {} : { profile: OPENROUTER_PRESET, profileSecret: SECRET }),
+    credentialTrusted: () => true,
     ...options.access,
   };
   const panels = new ChatPanels({} as never, client as never, () => undefined, access);
@@ -63,8 +69,8 @@ describe('composer catalog for a profiled session', () => {
     expect(modelMessages(posted)).toHaveLength(1);
     gate.resolve({ catalog: DISCOVERED, source: 'live' });
     await pending;
+    await waitFor(() => modelMessages(posted).length === 2);
     const messages = modelMessages(posted);
-    expect(messages).toHaveLength(2);
     expect(messages[1]!.models).toEqual([
       { value: 'vendor/big', displayName: 'Big', description: 'big', contextLength: 200000, pricing: { inputPerMillionTokens: 1, outputPerMillionTokens: 2 } },
       { value: 'vendor/small', displayName: 'vendor/small', description: 'small' },
@@ -76,13 +82,15 @@ describe('composer catalog for a profiled session', () => {
   it('discovers for a cold session without consulting attach state', async () => {
     const { calls, post } = setup({ discover: async () => ({ catalog: DISCOVERED, source: 'cache' }) });
     await post();
-    expect(discoverCalls(calls)).toHaveLength(1);
+    await waitFor(() => discoverCalls(calls).length === 1);
   });
 
   it('keeps the configured catalog when discovery throws or returns nothing', async () => {
     for (const discover of [async () => { throw new Error('down'); }, async () => ({ catalog: [], source: 'fallback' })]) {
-      const { posted, post } = setup({ discover });
+      const { calls, posted, post } = setup({ discover });
       await post();
+      await waitFor(() => discoverCalls(calls).length === 1);
+      await tick();
       const messages = modelMessages(posted);
       expect(messages).toHaveLength(1);
       expect((messages[0]!.models as unknown[]).length).toBe(OPENROUTER_PRESET.catalog.length);
@@ -109,7 +117,51 @@ describe('composer catalog for a profiled session', () => {
     internals.panels.delete(SESSION);
     gate.resolve({ catalog: DISCOVERED, source: 'live' });
     await pending;
+    await tick();
     expect(modelMessages(posted)).toHaveLength(1);
+  });
+
+  it('does not discover when credentialTrusted is absent', async () => {
+    const { calls, posted, post } = setup({
+      discover: async () => ({ catalog: DISCOVERED, source: 'live' }),
+      access: { credentialTrusted: undefined },
+    });
+    await post();
+    await tick();
+    expect(discoverCalls(calls)).toHaveLength(0);
+    expect(modelMessages(posted)).toHaveLength(1);
+  });
+
+  it('resolves before discovery completes', async () => {
+    const gate = deferred<unknown>();
+    const { posted, post } = setup({ discover: () => gate.promise });
+    await post();
+    expect(modelMessages(posted)).toHaveLength(1);
+    gate.resolve({ catalog: DISCOVERED, source: 'live' });
+    await waitFor(() => modelMessages(posted).length === 2);
+  });
+
+  it('skips the configured catalog when a slow resolve is superseded by a newer request', async () => {
+    const slow = deferred<{ profile: typeof OPENROUTER_PRESET; profileSecret: string }>();
+    let first = true;
+    const { posted, post } = setup({
+      discover: async () => ({ catalog: [{ id: 'new', canonical: 'new' }], source: 'live' }),
+      access: {
+        resolve: () => {
+          if (first) { first = false; return slow.promise; }
+          return Promise.resolve({ profile: OPENROUTER_PRESET, profileSecret: SECRET });
+        },
+      },
+    });
+    const stale = post();
+    await post();
+    await waitFor(() => modelMessages(posted).length === 2);
+    slow.resolve({ profile: OPENROUTER_PRESET, profileSecret: SECRET });
+    await stale;
+    await tick();
+    const messages = modelMessages(posted);
+    expect(messages).toHaveLength(2);
+    expect((messages[1]!.models as { value: string }[]).map((r) => r.value)).toEqual(['new']);
   });
 
   it('discards a result superseded by a newer request', async () => {
@@ -124,8 +176,10 @@ describe('composer catalog for a profiled session', () => {
     const stale = post();
     await tick();
     await post();
+    await waitFor(() => modelMessages(posted).length === 3);
     gate.resolve({ catalog: DISCOVERED, source: 'live' });
     await stale;
+    await tick();
     const rows = modelMessages(posted).map((m) => (m.models as { value: string }[]).map((r) => r.value));
     expect(rows.flat()).not.toContain('vendor/big');
     expect(rows[rows.length - 1]).toEqual(['new']);
@@ -139,12 +193,91 @@ describe('composer catalog for a profiled session', () => {
   });
 });
 
-describe('profileDefinedInWorkspace', () => {
+describe('workspaceDefinesNoProfiles', () => {
   const reader = (inspected: object) => ({ get: () => undefined, inspect: () => inspected }) as never;
-  it('is true only when workspace or folder settings mention the profile', () => {
-    expect(profileDefinedInWorkspace(reader({ globalValue: { p: {} } }), 'p')).toBe(false);
-    expect(profileDefinedInWorkspace(reader({ workspaceValue: { p: {} } }), 'p')).toBe(true);
-    expect(profileDefinedInWorkspace(reader({ workspaceFolderValue: { p: {} } }), 'p')).toBe(true);
-    expect(profileDefinedInWorkspace(reader({ workspaceValue: { other: {} } }), 'p')).toBe(false);
+  it('is true only when workspace and folder values are absent or empty', () => {
+    expect(workspaceDefinesNoProfiles(reader({}))).toBe(true);
+    expect(workspaceDefinesNoProfiles(reader({ globalValue: { p: {} } }))).toBe(true);
+    expect(workspaceDefinesNoProfiles(reader({ workspaceValue: {}, workspaceFolderValue: {} }))).toBe(true);
+    expect(workspaceDefinesNoProfiles(reader({ workspaceValue: { p: {} } }))).toBe(false);
+    expect(workspaceDefinesNoProfiles(reader({ workspaceFolderValue: { p: {} } }))).toBe(false);
+    expect(workspaceDefinesNoProfiles(reader({ workspaceValue: { ' p ': {} } }))).toBe(false);
+    expect(workspaceDefinesNoProfiles(reader({ workspaceValue: { other: {} } }))).toBe(false);
+    expect(workspaceDefinesNoProfiles(reader({ workspaceValue: 'junk' }))).toBe(false);
+  });
+});
+
+describe('switching profile reloads the composer catalog', () => {
+  const profileA = { ...OPENROUTER_PRESET, id: 'a', catalog: [{ id: 'a/cfg', canonical: 'acfg' }] };
+  const profileB = { ...OPENROUTER_PRESET, id: 'b', catalog: [{ id: 'b/cfg', canonical: 'bcfg' }] };
+  const values = (message: Record<string, unknown>) => (message.models as { value: string }[]).map((r) => r.value);
+
+  it('posts the new profile configured then discovered catalog and drops the old profile result', async () => {
+    const gateA = deferred<unknown>();
+    let current: typeof profileA | undefined = profileA;
+    const { calls, posted, internals } = setup({
+      discover: (params) =>
+        (params as { profile: { id: string } }).profile.id === 'a'
+          ? gateA.promise
+          : Promise.resolve({ catalog: [{ id: 'b/live', canonical: 'blive' }], source: 'live' }),
+      access: {
+        resolve: async () => ({ profile: current, profileSecret: SECRET }),
+        setProfile: async () => {
+          current = profileB;
+          return { ok: true, profile: profileB, profileSecret: SECRET };
+        },
+        persistProfile: async () => undefined,
+        options: async () => ({ profiles: [], currentProfileId: 'b' }),
+      } as Partial<SessionProfileAccess>,
+    });
+    const panel = internals.panels.get(SESSION);
+    (internals as unknown as { resumed: Set<string> }).resumed.add(SESSION);
+    await internals.postModels(SESSION, panel);
+    await waitFor(() => discoverCalls(calls).length === 1);
+
+    const client = (internals as unknown as { client: { call: (m: string, p: unknown) => Promise<unknown> } }).client;
+    const original = client.call;
+    client.call = async (method, params) =>
+      method === 'profiles.set'
+        ? { session: { sessionId: SESSION, provider: 'claude', project: { rootPath: '/p' } } }
+        : original(method, params);
+    await (internals as unknown as {
+      onViewMessage(sessionId: string, panel: unknown, message: unknown): Promise<void>;
+    }).onViewMessage(SESSION, panel, { type: 'setProfile', profileId: 'b' });
+    await waitFor(() => modelMessages(posted).length === 3);
+
+    gateA.resolve({ catalog: [{ id: 'a/live', canonical: 'alive' }], source: 'live' });
+    await tick();
+    const rows = modelMessages(posted).map(values);
+    expect(rows).toEqual([['a/cfg'], ['b/cfg'], ['b/live']]);
+  });
+
+  it('uses models.list when switching to unprofiled', async () => {
+    let current: typeof profileA | undefined = profileA;
+    const { calls, posted, internals } = setup({
+      discover: async () => ({ catalog: DISCOVERED, source: 'live' }),
+      access: {
+        resolve: async () => ({ ...(current === undefined ? {} : { profile: current }) }),
+        setProfile: async () => {
+          current = undefined;
+          return { ok: true };
+        },
+        persistProfile: async () => undefined,
+        options: async () => ({ profiles: [], currentProfileId: null }),
+      } as Partial<SessionProfileAccess>,
+    });
+    const panel = internals.panels.get(SESSION);
+    (internals as unknown as { resumed: Set<string> }).resumed.add(SESSION);
+    const client = (internals as unknown as { client: { call: (m: string, p: unknown) => Promise<unknown> } }).client;
+    const original = client.call;
+    client.call = async (method, params) =>
+      method === 'profiles.set'
+        ? { session: { sessionId: SESSION, provider: 'claude', project: { rootPath: '/p' } } }
+        : original(method, params);
+    await (internals as unknown as {
+      onViewMessage(sessionId: string, panel: unknown, message: unknown): Promise<void>;
+    }).onViewMessage(SESSION, panel, { type: 'setProfile', profileId: null });
+    expect(calls.some((c) => c.method === 'models.list')).toBe(true);
+    expect(modelMessages(posted)[0]!.models).toEqual([{ value: 'harness', displayName: 'Harness' }]);
   });
 });

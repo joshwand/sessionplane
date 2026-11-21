@@ -404,15 +404,17 @@ export function resolveProfileDefinitions(
 }
 
 /**
- * True when workspace or folder settings carry any definition or override for
- * the profile, so its endpoint may come from the workspace rather than the
- * user. Such a profile must not receive a stored credential in an untrusted
- * workspace.
+ * True when neither the workspace nor the folder value of the profile
+ * definitions setting holds any entry, so every profile comes from the user.
+ * Fail-closed: any other value, including a non-object, counts as workspace
+ * content. Profile ids are matched after trimming during resolution, so the
+ * check does not look at individual keys. In an untrusted workspace a profile
+ * may receive a stored credential only when this holds.
  */
-export function profileDefinedInWorkspace(config: ConfigurationReader, profileId: string): boolean {
+export function workspaceDefinesNoProfiles(config: ConfigurationReader): boolean {
   const inspected = config.inspect<unknown>(PROFILE_DEFINITIONS_KEY);
-  return [inspected?.workspaceValue, inspected?.workspaceFolderValue].some(
-    (value) => isRecord(value) && Object.prototype.hasOwnProperty.call(value, profileId),
+  return [inspected?.workspaceValue, inspected?.workspaceFolderValue].every(
+    (value) => value === undefined || value === null || (isRecord(value) && Object.keys(value).length === 0),
   );
 }
 

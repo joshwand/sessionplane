@@ -176,7 +176,7 @@ export interface SessionProfileAccess {
    * Whether the profile may be sent to discovery with its stored credential:
    * false when the profile is defined in workspace or folder settings of an
    * untrusted workspace, in which case discovery is skipped entirely. Absent
-   * means allowed.
+   * means not allowed: discovery is skipped.
    */
   credentialTrusted?(profile: ProviderProfile, cwd?: string): boolean;
   copy?(sourceSessionId: string, targetSessionId: string): Promise<void> | void;
@@ -469,16 +469,18 @@ export class ChatPanels {
   /**
    * Fetch and post the model list; best-effort, tracks empty results for retry.
    * A profiled session posts its configured catalog at once, then replaces it
-   * with the discovered catalog when `models.discover` returns.
+   * with the discovered catalog when `models.discover` returns; this method
+   * resolves after the configured post without waiting for discovery.
    */
   private async postModels(sessionId: string, panel: vscode.WebviewPanel): Promise<void> {
     try {
       const generation = this.bumpModelCatalogGeneration(sessionId);
       const launch = await this.sessionProfiles?.resolve(sessionId, this.sessionRoots.get(sessionId));
       if (launch?.profile !== undefined) {
+        if (!this.stillOpen(sessionId, panel) || this.modelCatalogGeneration.get(sessionId) !== generation) return;
         void panel.webview.postMessage({ type: 'models', models: composerModelRows(launch.profile.catalog) });
         this.emptyModelLists.delete(sessionId);
-        await this.postDiscoveredModels(sessionId, panel, generation, launch.profile, launch.profileSecret);
+        void this.postDiscoveredModels(sessionId, panel, generation, launch.profile, launch.profileSecret);
         return;
       }
       const { models } = await this.client.call('models.list', { sessionId });
@@ -510,7 +512,7 @@ export class ChatPanels {
     profile: ProviderProfile,
     secret: string | undefined,
   ): Promise<void> {
-    if (this.sessionProfiles?.credentialTrusted?.(profile, this.sessionRoots.get(sessionId)) === false) return;
+    if (this.sessionProfiles?.credentialTrusted?.(profile, this.sessionRoots.get(sessionId)) !== true) return;
     try {
       const result = await this.client.call('models.discover', {
         profile,
@@ -1099,8 +1101,12 @@ export class ChatPanels {
           // (or cleared, for unprofiled) so a later restart re-resolves that
           // one rather than the profile the session was created with (AC8).
           await this.sessionProfiles?.persistProfile?.(sessionId, message.profileId);
-          this.bumpModelCatalogGeneration(sessionId);
-          if (this.stillOpen(sessionId, panel)) await this.postProfiles(session, panel);
+          if (this.stillOpen(sessionId, panel)) {
+            await this.postModels(sessionId, panel);
+            await this.postProfiles(session, panel);
+          } else {
+            this.bumpModelCatalogGeneration(sessionId);
+          }
         } catch (error) {
           this.log(`set profile failed for ${sessionId}: ${String(error)}`);
           void panel.webview.postMessage({
