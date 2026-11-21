@@ -1,11 +1,11 @@
 ---
 id: TASK-133
 title: Cold transcript load hides the final answer and drops parallel tool results
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-10-29 23:57'
-updated_date: '2026-10-30 01:35'
+updated_date: '2026-11-21 02:32'
 labels:
   - bug
   - transcript
@@ -62,6 +62,8 @@ Observed 2026-10-30 in session 15ed85b1-033a-4fcb-995d-8a78fba07a50 after a daem
 [15ed85b1-033a-4fcb-995d-8a78fba07a50] Round 2 (4f43faf, 791361e, 4e0a5fe) fixes review finding F1. Re-review (Opus): dropped tool_use 117 -> 0 and orphaned 1 (in-flight) across 400 real transcripts; no duplicates or result-before-use; no rewind/fork/compact regressions; three longest transcripts 95 ms. Repinned fixtures audited: forked.jsonl +1 previously dropped Bash call; chain-tokens sidecar totals now 0 and 1 tokens from the independent substrateTotal oracle. Merged to main as e9fb7d7 (no-ff). On merged main: pnpm -r build clean; pnpm -r test all pass (protocol 66, session-view 75, transcript 235, webview 1037, daemon 1263 + 5 skipped, extension 506). Replay of session 15ed85b1 cut at its restart point renders through to the final answer with 0 pending tools; on the Aug 20 main build it stopped at the side-branch marker with 4 tools pending.
 AC4 left unchecked: re-review P4 found that hook records from an abandoned branch beneath a chain result can be emitted (synthetic only; the reducer does not render attachments; no real-data instance). Other open re-review items: P1 latent quadratic run gathering when a message.id repeats on two branches with new uuids (0 of 400 real files); P2 a marker on an abandoned batch result after a rewind selects the batch but not the rest of its turn; P3 a marker on an annotation under a shared assistant record is now dismissed; 21 off-path results/run members in real files have non-annotation descendants the chain does not show, unexamined (possibly S6-style second continuations); stale comment near chain-tokens.test.ts:106.
 Docs: designs/state-refresh.md "Active transcript chain" rewritten for leaf and batch handling with known limits; reference/claude-store-facts.md line 6 notes the marker is not authoritative and how parallel calls are recorded. systemArchitecture.md does not describe chain or leaf selection; no update needed.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-20: confirmed e9fb7d7 on main. AC4 left unticked on purpose; its remaining cases (and P1-P3 from the re-review) moved to a follow-up task. Owner chose to close.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -74,3 +76,9 @@ session: 15ed85b1-033a-4fcb-995d-8a78fba07a50
 starting: orchestrating fix via Sonnet worktree agent; verifying and reviewing before merge
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Cold-load active chain now ignores mid-turn last-prompt markers that point at a parallel tool result and gathers every result in a parallel batch, with genuine rewinds, forks and compact boundaries preserved. Merged as e9fb7d7 after two Opus review rounds: across 400 real transcripts tool_use with no result fell 940 to 1 (in flight) and dropped tool_use 117 to 0. Build and all package tests green; docs in state-refresh.md and claude-store-facts.md. AC4 (abandoned-branch hook records) and known limits P1-P3 are tracked in the follow-up task.
+<!-- SECTION:FINAL_SUMMARY:END -->
