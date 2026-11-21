@@ -1,42 +1,99 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { optionIds, pick, shown, stubElementSizes } from './model-picker-helpers.js';
 import { ModelPicker, type ModelPickerProps } from '../src/settings/ModelPicker.js';
 
 const catalog = [
   { id: 'vendor/alpha', canonical: 'canonical-alpha', displayName: 'Alpha' },
-  { id: 'vendor/beta', canonical: 'canonical-beta', displayName: 'Beta' },
+  { id: 'vendor/beta', canonical: 'canonical-beta', displayName: 'Beta', contextLength: 200_000, pricing: { inputPerMillionTokens: 3, outputPerMillionTokens: 15 } },
 ];
 function props(overrides: Partial<ModelPickerProps> = {}): ModelPickerProps {
   return { label: 'Primary model', value: 'vendor/alpha', catalog, onChange: vi.fn(), onRefresh: vi.fn(), ...overrides };
 }
-const selected = () => screen.getByLabelText('Primary model') as HTMLSelectElement;
+const LABEL = 'Primary model';
+const open = (): HTMLInputElement => {
+  fireEvent.click(screen.getByRole('button', { name: LABEL }));
+  return screen.getByRole('combobox', { name: LABEL }) as HTMLInputElement;
+};
+const optionTexts = (): string[] => screen.queryAllByRole('option').map(option => option.textContent ?? '');
+stubElementSizes();
 afterEach(cleanup);
 
 describe('ModelPicker', () => {
-  it('searches IDs and names while retaining the selected option', () => {
+  it('filters by ID and display name while retaining the selected row', () => {
     const p = props(); render(<ModelPicker {...p} />);
-    fireEvent.change(screen.getByLabelText('Search primary model'), { target: { value: 'BETA' } });
-    expect(selected().options.length).toBe(3);
-    expect(selected().value).toBe(p.value);
-    fireEvent.change(screen.getByLabelText('Search primary model'), { target: { value: 'no-match' } });
-    expect(selected().options.length).toBe(2);
-    expect(selected().value).toBe(p.value);
+    const input = open();
+    fireEvent.change(input, { target: { value: 'BETA' } });
+    expect(optionTexts().some(text => text.includes('vendor/beta'))).toBe(true);
+    expect(optionTexts().some(text => text.includes('Alpha'))).toBe(true);
+    fireEvent.change(input, { target: { value: 'vendor/b' } });
+    expect(optionTexts().filter(text => text.includes('Beta'))).toHaveLength(1);
+    fireEvent.change(input, { target: { value: 'no-match' } });
+    expect(optionTexts()).toHaveLength(2);
+    expect(screen.getAllByText(/No other matching models/)).toHaveLength(1);
     expect(p.onChange).not.toHaveBeenCalled();
   });
 
-  it('returns only the explicitly selected catalog entry including its canonical', () => {
+  it('selects by keyboard and returns the catalog entry including its canonical', () => {
     const p = props(); render(<ModelPicker {...p} />);
-    fireEvent.change(selected(), { target: { value: 'vendor/beta' } });
+    const input = open();
+    fireEvent.change(input, { target: { value: 'beta' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
     expect(p.onChange).toHaveBeenCalledOnce();
     expect(p.onChange).toHaveBeenCalledWith('vendor/beta', catalog[1]);
   });
 
-  it('preserves missing saved IDs across catalog changes and failures without callbacks', () => {
-    const p = props(); const { rerender } = render(<ModelPicker {...p} />);
+  it('selects by click', () => {
+    const p = props(); render(<ModelPicker {...p} />);
+    pick(LABEL, 'vendor/beta');
+    expect(p.onChange).toHaveBeenCalledWith('vendor/beta', catalog[1]);
+  });
+
+  it('lists every model with an empty query and shows row metadata', () => {
+    const many = Array.from({ length: 300 }, (_, index) => ({ id: `m/${index}`, canonical: `c${index}` }));
+    const { unmount } = render(<ModelPicker {...props({ catalog: many, value: 'm/0' })} />);
+    open();
+    // 300 models plus the non-selectable placeholder row.
+    expect(screen.getAllByRole('option')[0]?.getAttribute('aria-setsize')).toBe('301');
+    unmount();
+    render(<ModelPicker {...props()} />);
+    open();
+    const beta = optionTexts().find(text => text.includes('vendor/beta'));
+    expect(beta).toContain('200K tokens');
+    expect(beta).toContain('$3 / $15 per M tokens');
+  });
+
+  it('keeps a missing saved ID present and current across catalog changes without callbacks', () => {
+    const p = props({ value: 'vendor/gone' }); const { rerender } = render(<ModelPicker {...p} />);
     rerender(<ModelPicker {...p} catalog={[]} source="fallback" error="auth" />);
-    expect(selected().value).toBe(p.value);
-    expect(screen.getByRole('option', { name: /saved\/manual ID/ })).toBeTruthy();
+    expect(shown(LABEL)).toBe('vendor/gone');
+    open();
+    expect(optionTexts()).toEqual(['Choose a model', 'vendor/gone (saved/manual ID)']);
+    expect(screen.getAllByRole('option')[1]?.getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getAllByRole('option')[1]!);
     expect(p.onChange).not.toHaveBeenCalled();
+    expect(shown(LABEL)).toBe('vendor/gone');
+  });
+
+  it('offers a selectable empty option only when allowed', () => {
+    const p = props({ value: 'vendor/alpha', allowEmpty: true, emptyLabel: 'CLI default' });
+    const { rerender } = render(<ModelPicker {...p} />);
+    open();
+    expect(optionTexts()[0]).toBe('CLI default');
+    fireEvent.click(screen.getAllByRole('option')[0]!);
+    expect(p.onChange).toHaveBeenCalledWith('', undefined);
+    rerender(<ModelPicker {...p} value="" allowEmpty={false} emptyLabel={undefined} />);
+    expect(shown(LABEL)).toBe('Choose a model');
+    open();
+    fireEvent.click(screen.getAllByRole('option')[0]!);
+    expect(p.onChange).toHaveBeenCalledOnce();
+  });
+
+  it('describes the combobox with the status line', () => {
+    render(<ModelPicker {...props({ source: 'live' })} />);
+    const status = screen.getByRole('status');
+    expect(screen.getByRole('button', { name: LABEL }).getAttribute('aria-describedby')).toBe(status.id);
+    expect(open().getAttribute('aria-describedby')).toBe(status.id);
   });
 
   it('refreshes without changing selection or publishing catalog metadata', () => {
@@ -44,7 +101,7 @@ describe('ModelPicker', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh primary model catalog' }));
     expect(p.onRefresh).toHaveBeenCalledOnce();
     expect(p.onChange).not.toHaveBeenCalled();
-    expect(selected().value).toBe(p.value);
+    expect(shown(LABEL)).toBe('Alpha');
   });
 
   it.each(['auth', 'timeout', 'unsupported', 'unavailable'] as const)('retains manual entry during %s errors', error => {
@@ -71,7 +128,7 @@ describe('ModelPicker', () => {
   ] as const)('shows %s source while keeping choices usable', (source, message) => {
     render(<ModelPicker {...props({ source })} />);
     expect(screen.getByRole('status').textContent).toContain(message);
-    expect(selected().disabled).toBe(false);
+    expect((screen.getByRole('button', { name: LABEL }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it.each([
@@ -85,29 +142,29 @@ describe('ModelPicker', () => {
     render(<ModelPicker {...props({ loading: true, source: 'stale' })} />);
     expect(screen.getByRole('status').textContent).toContain('Loading models.');
     expect((screen.getByRole('button', { name: 'Refresh primary model catalog' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(selected().disabled).toBe(false);
+    expect((screen.getByRole('button', { name: LABEL }) as HTMLButtonElement).disabled).toBe(false);
     expect((screen.getByLabelText('Manual primary model ID') as HTMLInputElement).disabled).toBe(false);
   });
 
   it('allows an explicit empty default only when configured', () => {
     const p = props({ value: '', allowEmpty: true, emptyLabel: 'CLI default' });
     const { rerender } = render(<ModelPicker {...p} />);
-    expect(selected().value).toBe('');
+    expect(shown(LABEL)).toBe('CLI default');
     fireEvent.click(screen.getByRole('button', { name: 'Use primary model ID' }));
     expect(p.onChange).toHaveBeenCalledOnce();
     expect(p.onChange).toHaveBeenCalledWith('', undefined);
     rerender(<ModelPicker {...p} allowEmpty={false} />);
     expect((screen.getByRole('button', { name: 'Use primary model ID' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(selected().value).toBe('');
+    expect(shown(LABEL)).toBe('CLI default');
   });
 
   it('disables all editing when locked and synchronizes externally changed values', () => {
     const p = props({ disabled: true }); const { rerender } = render(<ModelPicker {...p} />);
-    expect(selected().disabled).toBe(true);
+    expect((screen.getByRole('button', { name: LABEL }) as HTMLButtonElement).disabled).toBe(true);
     for (const button of screen.getAllByRole('button')) expect((button as HTMLButtonElement).disabled).toBe(true);
     rerender(<ModelPicker {...p} value="external" />);
     expect((screen.getByLabelText('Manual primary model ID') as HTMLInputElement).value).toBe('external');
-    expect(selected().value).toBe('external');
+    expect(shown(LABEL)).toBe('external');
     expect(p.onChange).not.toHaveBeenCalled();
   });
 });

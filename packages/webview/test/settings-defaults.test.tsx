@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SettingsSnapshot, SettingsScopedValue, SettingsViewMessage } from '@vsagent/session-view';
+import { optionIds, pick, shown, stubElementSizes } from './model-picker-helpers.js';
 import { Settings } from '../src/settings/Settings.js';
 import { SessionDefaults } from '../src/settings/SessionDefaults.js';
 
+stubElementSizes();
 const posted: SettingsViewMessage[] = [];
 (globalThis as typeof globalThis & { acquireVsCodeApi: () => { postMessage(message: SettingsViewMessage): void } }).acquireVsCodeApi = () => ({ postMessage: message => posted.push(message) });
 const inherited = <T,>(value: T): SettingsScopedValue<T> => ({ value, inheritedValue: value, supported: true, sourceScope: { kind: 'user' } });
@@ -50,8 +52,8 @@ describe('Session defaults', () => {
     next.defaults!.claude.defaultModel = { ...inherited('manual-model'), localValue: 'manual-model' };
     reply({ type: 'settingsResult', requestId: save!.requestId, ok: true, snapshot: next, baseline: 'b2' });
     await waitFor(() => expect((screen.getByLabelText('Codex default model') as HTMLInputElement).disabled).toBe(false));
-    expect((screen.getByLabelText('Claude default model') as HTMLInputElement).value).toBe('manual-model');
-    expect((screen.getByLabelText('Codex default model') as HTMLInputElement).value).toBe('gpt-model');
+    expect(shown('Claude default model')).toBe('manual-model');
+    expect(shown('Codex default model')).toBe('gpt-model');
   });
 
   it('preserves a dirty draft on navigation, scope changes, and external refresh until explicit discard', async () => {
@@ -64,7 +66,7 @@ describe('Session defaults', () => {
     expect(posted.some(message => message.type === 'loadSettings')).toBe(false);
     reply({ type: 'settingsSnapshot', requestId: 'external-change', snapshot: fixture(), baseline: 'b2' });
     await screen.findByText(/Settings changed outside this form/);
-    expect((screen.getByLabelText('Claude default model') as HTMLInputElement).value).toBe('my-draft');
+    expect(shown('Claude default model')).toBe('my-draft');
     expect((screen.getByRole('button', { name: 'Save', exact: true }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Discard and reload' }));
     expect(posted.some(message => message.type === 'loadSettings')).toBe(true);
@@ -78,7 +80,7 @@ describe('Session defaults', () => {
     const save = posted.find(message => message.type === 'saveDefault')!;
     reply({ type: 'settingsResult', requestId: save.requestId, ok: false, code: 'storage', error: 'Storage failed' });
     await screen.findByRole('alert');
-    expect((screen.getByLabelText('Codex default model') as HTMLInputElement).value).toBe('retry-model');
+    expect(shown('Codex default model')).toBe('retry-model');
     fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true }));
     const row = screen.getByRole('region', { name: 'Codex default model setting' });
     fireEvent.click(within(row).getByRole('button', { name: 'Reset to inherited' }));

@@ -2,9 +2,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SettingsSnapshot, SettingsViewMessage, SettingsScopedValue } from '@vsagent/session-view';
 import { OPENROUTER_PRESET } from '@vsagent/protocol';
+import { optionIds, pick, shown, stubElementSizes } from './model-picker-helpers.js';
 import { Settings } from '../src/settings/Settings.js';
 import { useSettingsModels } from '../src/settings/useSettingsModels.js';
 
+stubElementSizes();
 const posted: SettingsViewMessage[] = [];
 (globalThis as typeof globalThis & { acquireVsCodeApi: () => { postMessage(message: SettingsViewMessage): void } }).acquireVsCodeApi = () => ({ postMessage: message => posted.push(message) });
 const scoped = <T,>(value: T): SettingsScopedValue<T> => ({ value, inheritedValue: value, supported: true });
@@ -41,9 +43,9 @@ describe('Settings catalog integration', () => {
     const claude = requests()[0]!; const codex = requests()[1]!;
     models(codex.requestId, [{ id: 'codex-live', canonical: 'codex:live' }]);
     models(claude.requestId, [{ id: 'claude-live', canonical: 'claude:live' }]);
-    expect(within(screen.getByLabelText('Claude default model')).queryByText('codex-live')).toBeNull();
-    expect(within(screen.getByLabelText('Codex default model')).queryByText('claude-live')).toBeNull();
-    expect((screen.getByLabelText('Claude default model') as HTMLSelectElement).value).toBe('saved-claude');
+    expect(optionIds('Claude default model')).not.toContain('codex-live');
+    expect(optionIds('Codex default model')).not.toContain('claude-live');
+    expect(shown('Claude default model')).toBe('saved-claude');
     expect((screen.getByRole('button', { name: 'Providers', exact: true }) as HTMLButtonElement).disabled).toBe(false);
     expect(requests()).toHaveLength(2);
     expect(screen.queryByText('Unsaved changes')).toBeNull();
@@ -52,12 +54,12 @@ describe('Settings catalog integration', () => {
 
   it('saves just a chosen CLI default string after an independent refresh', async () => {
     await mount(); models(requests()[0]!.requestId);
-    fireEvent.change(screen.getByLabelText('Claude default model'), { target: { value: 'fresh' } });
+    pick('Claude default model', 'fresh');
     fireEvent.click(screen.getByRole('button', { name: 'Refresh claude default model catalog' }));
     const refresh = requests().at(-1)!;
     expect(refresh).toMatchObject({ provider: 'claude', refresh: true });
     models(refresh.requestId, [], 'fallback', 'timeout');
-    expect((screen.getByLabelText('Claude default model') as HTMLSelectElement).value).toBe('fresh');
+    expect(shown('Claude default model')).toBe('fresh');
     fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
     const save = posted.find(message => message.type === 'saveDefault');
     expect(save).toMatchObject({ key: 'claude.defaultModel', value: 'fresh', baseline: 'b1' });
@@ -78,7 +80,7 @@ describe('Settings catalog integration', () => {
     models(requests().at(-1)!.requestId, [...live, { id: 'saved', canonical: 'remote-overwrite' }], 'stale', 'timeout');
     expect((screen.getByLabelText('Display name') as HTMLInputElement).value).toBe('Draft display name');
     expect((screen.getByLabelText('Canonical mapping 1') as HTMLInputElement).value).toBe('edited-equivalence');
-    fireEvent.change(screen.getByLabelText('Primary model'), { target: { value: 'fresh' } });
+    pick('Primary model', 'fresh');
     fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
     const save = posted.find(message => message.type === 'saveProfile');
     expect(save).toMatchObject({ baseline: 'b1', fields: { primaryModel: 'fresh', catalog: [
@@ -90,7 +92,7 @@ describe('Settings catalog integration', () => {
   it('saves a chosen provider model without its reported context length or pricing', async () => {
     await mount(true);
     models(requests().at(-1)!.requestId, [{ id: 'priced', canonical: 'provider/priced', displayName: 'Priced model', contextLength: 8192, pricing: { inputPerMillionTokens: 1, outputPerMillionTokens: 2 } }]);
-    fireEvent.change(screen.getByLabelText('Primary model'), { target: { value: 'priced' } });
+    pick('Primary model', 'priced');
     fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
     const save = posted.find(message => message.type === 'saveProfile');
     expect(save).toMatchObject({ fields: { primaryModel: 'priced' } });
@@ -99,14 +101,28 @@ describe('Settings catalog integration', () => {
     expect(JSON.stringify(save)).not.toContain('pricing');
   });
 
+  it('shows live metadata for a saved model while keeping its saved mapping', async () => {
+    await mount(true);
+    models(requests().at(-1)!.requestId, [{ id: 'saved', canonical: 'provider/live-canonical', displayName: 'Live name', contextLength: 128_000, pricing: { inputPerMillionTokens: 0.5, outputPerMillionTokens: 2 } }, { id: 'other', canonical: 'provider/other' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Primary model' }));
+    const saved = screen.getAllByRole('option').find(option => option.textContent?.includes('128K tokens'));
+    expect(saved?.textContent).toContain('$0.5 / $2 per M tokens');
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Primary model' }), { key: 'Escape' });
+    pick('Subagent model', 'other');
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    const save = posted.find(message => message.type === 'saveProfile') as Extract<SettingsViewMessage, { type: 'saveProfile' }>;
+    expect(save.fields?.catalog).toEqual([{ id: 'saved', canonical: 'custom-equivalence' }, { id: 'other', canonical: 'provider/other' }]);
+    expect(JSON.stringify(save)).not.toContain('contextLength');
+  });
+
   it('ignores a response for the previous profile and starts the newly shown profile', async () => {
     await mount(true); const first = requests().at(-1)!;
     fireEvent.click(screen.getByRole('button', { name: 'two (Disabled)', exact: true }));
     const second = requests().at(-1)!;
     models(first.requestId);
-    expect(within(screen.getByLabelText('Primary model')).queryByRole('option', { name: /Fresh model/ })).toBeNull();
+    expect(optionIds('Primary model')).not.toContain('fresh');
     models(second.requestId, [{ id: 'second-only', canonical: 'second' }]);
-    expect(within(screen.getByLabelText('Primary model')).getByRole('option', { name: 'second-only' })).toBeTruthy();
+    expect(optionIds('Primary model')).toContain('second-only');
     expect(requests().filter(request => request.profileId)).toHaveLength(2);
   });
 
@@ -117,9 +133,9 @@ describe('Settings catalog integration', () => {
     reply({ type: 'settingsSnapshot', requestId: 'external-change', snapshot: fixture(), baseline: 'b2' });
     expect(requests()).toHaveLength(4);
     models(first.requestId);
-    expect(within(screen.getByLabelText('Claude default model')).queryByRole('option', { name: /Fresh model/ })).toBeNull();
+    expect(shown('Claude default model')).toBe('draft-id');
     models(requests()[2]!.requestId);
-    expect((screen.getByLabelText('Claude default model') as HTMLSelectElement).value).toBe('draft-id');
+    expect(shown('Claude default model')).toBe('draft-id');
     expect((screen.getByRole('button', { name: 'Save', exact: true }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -133,7 +149,7 @@ describe('Settings catalog integration', () => {
     expect(requests()).toHaveLength(6);
     expect(requests().at(-1)!.scope).toEqual({ kind: 'workspace' });
     models(old.requestId);
-    expect(within(screen.getByLabelText('Claude default model')).queryByRole('option', { name: /Fresh model/ })).toBeNull();
+    expect(optionIds('Claude default model')).not.toContain('fresh');
   });
 
   it('restarts dropped catalog reads after a failed mutation without losing drafts', async () => {
@@ -145,7 +161,7 @@ describe('Settings catalog integration', () => {
     reply({ type: 'settingsResult', requestId: save.requestId, ok: false, code: 'storage', error: 'Storage failed' });
     expect(requests()).toHaveLength(4);
     models(requests()[2]!.requestId);
-    expect((screen.getByLabelText('Claude default model') as HTMLSelectElement).value).toBe('retry-draft');
+    expect(shown('Claude default model')).toBe('retry-draft');
     expect((screen.getByRole('button', { name: 'Save', exact: true }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -157,11 +173,11 @@ describe('Settings catalog integration', () => {
     render(<Settings />);
     reply({ type: 'settingsSnapshot', requestId: 'initial', snapshot, baseline: 'b1' });
     fireEvent.click(screen.getByRole('button', { name: 'Providers', exact: true }));
-    expect((screen.getByLabelText('Primary model') as HTMLSelectElement).value).toBe(OPENROUTER_PRESET.primaryModel);
+    expect(shown('Primary model')).toBe(OPENROUTER_PRESET.catalog.find(entry => entry.id === OPENROUTER_PRESET.primaryModel)?.displayName);
     expect((screen.getByLabelText('Model ID 1') as HTMLInputElement).value).toBe('custom/model');
     expect(screen.queryByLabelText('Model ID 2')).toBeNull();
     fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Renamed router' } });
-    fireEvent.change(screen.getByLabelText('Primary model'), { target: { value: OPENROUTER_PRESET.subagentModel } });
+    pick('Primary model', OPENROUTER_PRESET.subagentModel);
     fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
     const save = posted.find(message => message.type === 'saveProfile');
     expect(save).toMatchObject({ fields: { displayName: 'Renamed router', primaryModel: OPENROUTER_PRESET.subagentModel } });
@@ -179,8 +195,8 @@ describe('Settings catalog integration', () => {
     fireEvent.click(screen.getByText('Reset catalog override'));
     if (selectNew) {
       models(requests().at(-1)!.requestId);
-      fireEvent.change(screen.getByLabelText('Primary model'), { target: { value: 'fresh' } });
-    } else fireEvent.change(screen.getByLabelText('Primary model'), { target: { value: OPENROUTER_PRESET.subagentModel } });
+      pick('Primary model', 'fresh');
+    } else pick('Primary model', OPENROUTER_PRESET.subagentModel);
     fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
     const save = posted.find((message): message is Extract<SettingsViewMessage, { type: 'saveProfile' }> => message.type === 'saveProfile')!;
     expect(save).toBeDefined();
@@ -201,17 +217,17 @@ describe('Settings catalog integration', () => {
     expect(screen.getByText(/Save this provider before discovering/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Manual primary model ID'), { target: { value: 'manual-new' } });
     fireEvent.click(screen.getByRole('button', { name: 'Use primary model ID' }));
-    fireEvent.change(screen.getByLabelText('Subagent model'), { target: { value: 'manual-new' } });
+    pick('Subagent model', 'manual-new');
     fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
     expect(posted.find(message => message.type === 'saveProfile')).toMatchObject({ create: true, fields: { primaryModel: 'manual-new', subagentModel: 'manual-new', catalog: [{ id: 'manual-new', canonical: 'manual-new' }] } });
   });
 
   it.each(['auth', 'timeout', 'unsupported', 'unavailable'])('retains manual and saved IDs for %s discovery failures', async error => {
     await mount(true); models(requests().at(-1)!.requestId, [], 'fallback', error);
-    expect((screen.getByLabelText('Primary model') as HTMLSelectElement).value).toBe('saved');
+    expect(shown('Primary model')).toBe('saved');
     fireEvent.change(screen.getByLabelText('Manual subagent model ID'), { target: { value: 'manual-on-error' } });
     fireEvent.click(screen.getByRole('button', { name: 'Use subagent model ID' }));
-    expect((screen.getByLabelText('Subagent model') as HTMLSelectElement).value).toBe('manual-on-error');
+    expect(shown('Subagent model')).toBe('manual-on-error');
   });
 });
 
@@ -220,6 +236,16 @@ function HookHarness({ baseline = 'b1' }: { baseline?: string }) {
   return <><button onClick={models.onRefresh}>Refresh hook</button><output>{models.catalog.map(entry => entry.id).join(',')}</output></>;
 }
 describe('useSettingsModels request fencing', () => {
+  it('does not merge a reply for a superseded baseline into the catalog', () => {
+    const { rerender } = render(<HookHarness baseline="b1" />); const stale = requests()[0]!;
+    rerender(<HookHarness baseline="b2" />);
+    expect(requests()).toHaveLength(2);
+    models(stale.requestId, live);
+    expect(screen.getByRole('status').textContent).toBe('');
+    models(requests()[1]!.requestId, [{ id: 'current', canonical: 'current' }]);
+    expect(screen.getByRole('status').textContent).toBe('current');
+  });
+
   it('accepts only the newest refresh request for a context', async () => {
     render(<HookHarness />); const first = requests()[0]!;
     fireEvent.click(screen.getByRole('button', { name: 'Refresh hook' }));

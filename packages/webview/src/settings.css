@@ -1,3 +1,5 @@
+@import './model-combobox/model-combobox.css';
+
 /* This editor follows VS Code's settings workbench tokens directly. */
 :root {
   --settings-bg: var(--vscode-editor-background, #1e1e1e);

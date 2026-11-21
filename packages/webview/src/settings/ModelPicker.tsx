@@ -1,5 +1,7 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { CatalogDiscoveryError, CatalogDiscoverySource, ModelCatalogEntry } from '@vsagent/protocol';
+
+import { ModelCombobox, type ModelComboboxItem } from '../ModelCombobox.js';
 
 export interface ModelPickerProps {
   label: string;
@@ -26,29 +28,33 @@ const errorLabels: Record<CatalogDiscoveryError, string> = {
   unavailable: 'Model discovery is unavailable.',
 };
 
+const MISSING_LABEL = 'saved/manual ID';
+
+function toItem(entry: ModelCatalogEntry): ModelComboboxItem {
+  return {
+    id: entry.id,
+    ...(entry.displayName !== undefined ? { displayName: entry.displayName } : {}),
+    ...(entry.contextLength !== undefined ? { contextLength: entry.contextLength } : {}),
+    ...(entry.pricing !== undefined ? { pricing: entry.pricing } : {}),
+  };
+}
+
 /** Catalog updates are read-only; only an explicit choice emits a model change. */
 export function ModelPicker(props: ModelPickerProps): JSX.Element {
   const id = useId();
-  const [search, setSearch] = useState('');
   const [manual, setManual] = useState(props.value);
   useEffect(() => { setManual(props.value); }, [props.value]);
-  const query = search.trim().toLowerCase();
-  const entries = [...new Map(props.catalog.map(entry => [entry.id, entry])).values()];
-  const visible = entries.filter(entry => entry.id === props.value || `${entry.id} ${entry.displayName ?? ''}`.toLowerCase().includes(query));
-  const missing = props.value !== '' && !entries.some(entry => entry.id === props.value);
+  const entries = useMemo(() => [...new Map(props.catalog.map(entry => [entry.id, entry])).values()], [props.catalog]);
+  const items = useMemo(() => entries.map(toItem), [entries]);
+  const emptyOption = useMemo(() => props.allowEmpty === true
+    ? { label: props.emptyLabel ?? 'Use default model', selectable: true }
+    : { label: props.emptyLabel ?? 'Choose a model', selectable: false }, [props.allowEmpty, props.emptyLabel]);
   const choose = (value: string): void => props.onChange(value, entries.find(entry => entry.id === value));
   const manualId = manual.trim();
   const canApply = !props.disabled && (manualId !== '' || props.allowEmpty === true);
   return <div className="field wide" role="group" aria-label={`${props.label} picker`}>
-    <label htmlFor={`${id}-search`}>Search {props.label.toLowerCase()}</label>
-    <input id={`${id}-search`} type="search" value={search} disabled={props.disabled} onChange={event => setSearch(event.target.value)} />
-    <label htmlFor={`${id}-select`}>{props.label}</label>
-    <select id={`${id}-select`} value={props.value} disabled={props.disabled} aria-describedby={`${id}-status`} onChange={event => choose(event.target.value)}>
-      <option value="" disabled={!props.allowEmpty}>{props.emptyLabel ?? (props.allowEmpty ? 'Use default model' : 'Choose a model')}</option>
-      {missing && <option value={props.value}>{props.value} (saved/manual ID)</option>}
-      {visible.map(entry => <option key={entry.id} value={entry.id}>{entry.displayName ? `${entry.displayName} — ${entry.id}` : entry.id}</option>)}
-    </select>
-    {query !== '' && visible.filter(entry => entry.id !== props.value).length === 0 && <p className="muted">No other matching models. Your current selection is retained.</p>}
+    <label htmlFor={`${id}-combobox`}>{props.label}</label>
+    <ModelCombobox id={`${id}-combobox`} label={props.label} items={items} value={props.value} onSelect={choose} disabled={props.disabled === true} emptyOption={emptyOption} ariaDescribedBy={`${id}-status`} missingLabel={MISSING_LABEL} />
     <p id={`${id}-status`} className="muted" role="status">
       {props.loading ? 'Loading models. ' : ''}
       {props.source ? `${sourceLabels[props.source]} ` : ''}

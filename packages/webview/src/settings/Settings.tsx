@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AgentProvider,
   ModelCatalogEntry,
@@ -69,6 +69,25 @@ function credentialPlaceholder(harnesses: readonly AgentProvider[]): string {
   return names.join(CREDENTIAL_PLACEHOLDER_SEPARATOR);
 }
 
+/** Live entries first, then saved-only ones. A saved entry keeps its canonical and display name; live metadata fills the rest. */
+function mergeLiveAndSaved(live: readonly ModelCatalogEntry[], saved: readonly ModelCatalogEntry[]): ModelCatalogEntry[] {
+  const merged = new Map<string, ModelCatalogEntry>();
+  for (const entry of live) merged.set(entry.id, entry);
+  for (const entry of saved) {
+    const discovered = merged.get(entry.id);
+    const contextLength = discovered?.contextLength ?? entry.contextLength;
+    const pricing = discovered?.pricing ?? entry.pricing;
+    merged.set(entry.id, {
+      id: entry.id,
+      canonical: entry.canonical,
+      ...(entry.displayName !== undefined ? { displayName: entry.displayName } : discovered?.displayName !== undefined ? { displayName: discovered.displayName } : {}),
+      ...(contextLength !== undefined ? { contextLength } : {}),
+      ...(pricing !== undefined ? { pricing } : {}),
+    });
+  }
+  return [...merged.values()];
+}
+
 function sameDraft(a: Draft, b: Draft): boolean { return JSON.stringify(a) === JSON.stringify(b); }
 
 function profileFields(draft: Draft): SettingsProfileFields {
@@ -113,8 +132,11 @@ export function Settings(): JSX.Element {
   const selectedDisabled = selectedId !== undefined && disabledIds.includes(selectedId);
   const selected = snapshot?.profiles.find((profile) => profile.id === selectedId);
   const dirty = resetFields.length > 0 || !sameDraft(draft, profileDraft(selected)) || key !== '' || newProfile || environmentDirty || defaultsDirty;
-  const presetCatalog = selected?.preset ? presetById(selected.id)?.catalog ?? [] : [];
-  const effectiveCatalog = [...new Map([...presetCatalog, ...draft.catalog].map(entry => [entry.id, entry])).values()];
+  const selectedPresetId = selected?.preset ? selected.id : undefined;
+  const effectiveCatalog = useMemo(() => {
+    const presetCatalog = selectedPresetId !== undefined ? presetById(selectedPresetId)?.catalog ?? [] : [];
+    return [...new Map([...presetCatalog, ...draft.catalog].map(entry => [entry.id, entry])).values()];
+  }, [selectedPresetId, draft.catalog]);
   const profileDirty = resetFields.length > 0 || !sameDraft(draft, profileDraft(selected)) || newProfile;
   dirtyRef.current = dirty;
   selectedIdRef.current = selectedId;
@@ -232,7 +254,8 @@ export function Settings(): JSX.Element {
     tab === 'providers' && !newProfile && selected !== undefined ? { profileId: selected.id } : undefined);
   // Draft mappings take precedence over remote metadata; refreshing cannot undo
   // explicit canonical edits or add the full discovered catalog to a profile.
-  const availableModels = [...new Map([...liveModels.catalog, ...effectiveCatalog].map(entry => [entry.id, entry])).values()];
+  // Live context length and pricing still show on rows for saved models.
+  const availableModels = useMemo(() => mergeLiveAndSaved(liveModels.catalog, effectiveCatalog), [liveModels.catalog, effectiveCatalog]);
   const editable = selected?.source !== 'inherited' || overriding || newProfile;
   const providerLocked = busy || environmentDirty || externalConflict;
   return <main className="vs-settings">
