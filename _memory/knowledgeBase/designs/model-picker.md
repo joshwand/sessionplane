@@ -1,27 +1,17 @@
 # Model picker for large catalogs
 
-Status: partly implemented. Catalog delivery and row metadata are implemented; the
-shared combobox and shortlist are proposed. Execution is tracked under
-the TASK-143 and its subtasks.
+Status: partly implemented. Catalog delivery, row metadata and the shared combobox
+are implemented; the shortlist (stars and recents) is proposed. Execution is tracked
+under TASK-143 and its subtasks.
 
 ## Problem
 
 A provider profile's catalog can hold hundreds of models once discovery is on (the
-OpenRouter endpoint returns several hundred). Both model pickers are native `<select>`
-elements, which cannot be navigated at that size:
-
-- Settings (`packages/webview/src/settings/ModelPicker.tsx`): a search input filters a
-  separate native `<select>`, beside a manual-ID field and a Refresh button.
-- Composer (`packages/webview/src/ComposerToolbar.tsx`): a bare `<select>` over
-  `ModelChoice[]` with no search.
-
-The composer does not receive discovered models. For a profiled session the extension
-(`postModels` in `packages/extension/src/chat-panel.ts`) posts the profile's configured
-catalog (shipped and saved entries) and never calls `models.list`. Discovery results
-reach only settings, through `models.discover`
-(see [model catalog discovery](model-catalog-discovery.md)). The daemon's `models.list`
-for a profiled session returns the harness-reported list, which the VS Code composer
-does not use.
+OpenRouter endpoint returns several hundred). Both model pickers were native `<select>`
+elements, which cannot be navigated at that size: settings filtered a separate select
+through a search input, and the composer had a bare select with no search. The
+composer also received only the profile's configured catalog, never discovered models
+(see [model catalog discovery](model-catalog-discovery.md)).
 
 ## Decisions
 
@@ -102,21 +92,61 @@ free model) and `parseModelPricing` (both prices valid, else none).
 - Choosing a model in settings saves only `id`, `canonical` and `displayName`;
   provider metadata is never written to user settings.
 
-Not yet done: the settings picker lists a saved entry in place of the live one, which
-hides live metadata (TASK-143.3).
+Settings merges the live and saved catalogs with `mergeLiveAndSaved`
+(`settings/Settings.tsx`): live order first, saved-only IDs appended. For an ID in
+both, the saved entry's `id`, `canonical` and `displayName` win (a saved canonical
+edit survives Refresh) and `contextLength` and `pricing` come from the live entry,
+falling back to the saved one.
 
 ### Shared combobox
 
-One webview component replaces both native selects:
+Implemented (TASK-143.3) as `ModelCombobox` (`packages/webview/src/ModelCombobox.tsx`),
+with pure filtering, row building and formatting in `src/model-combobox/filter.ts` and
+styles in `src/model-combobox/model-combobox.css`, which `style.css` and `settings.css`
+`@import` so the rules land in each entry's own stylesheet (a component-level CSS import
+would emit a shared chunk stylesheet that no webview host links). Both hosts use it.
 
-- a text input that filters by ID and display name, with the list virtualized so
-  several hundred rows render without lag
-- full keyboard operation (arrow keys, Enter, Escape) and combobox ARIA roles
-- the current selection always present, including a saved ID missing from the catalog
-- each row showing display name, ID and available metadata, with a star toggle
+- Host-neutral items: `id`, optional `displayName`, `description` (shown as the row
+  title), `contextLength` and `pricing` (`ModelPricing` from protocol). Duplicate IDs
+  collapse, first wins.
+- Closed, it is a trigger button showing the current display name, titled with the
+  host's `title` or else the model ID when it differs. Opening swaps in a
+  text input (`role="combobox"`, `aria-expanded`, `aria-controls`,
+  `aria-activedescendant`) over a `role="listbox"` popup of `role="option"` rows with
+  `aria-selected`, `aria-setsize` and `aria-posinset`.
+- Filtering is a case-insensitive substring match over ID and display name. An empty
+  query lists every entry in catalog order. After a query change the active row is the
+  first match other than the retained current row or the empty option.
+- Rows are virtualized with `@tanstack/react-virtual`; a range extractor keeps the
+  active row rendered so `aria-activedescendant` never dangles.
+- Arrow keys, Home, End, Enter and Escape operate it; non-selectable rows are skipped.
+  Keys are ignored during IME composition. Escape closes without selecting, stops the
+  native event and returns focus to the trigger. Mousedown inside the popup does not
+  blur the input, so scrollbar drags keep it open.
+- The current value is always present: a value missing from the items gets a synthetic
+  first row marked with `missingLabel`, and the current row survives any query.
+- An optional `emptyOption` row selects `''`; it can be non-selectable (a placeholder).
+- Rows show display name, the ID when it differs, compact context length (`200K`,
+  `1M`) and input/output price per million tokens (`free` for 0).
+- `placement` forces the popup above or below; otherwise it opens upward when there is
+  not enough room below. Width is clamped to the viewport.
+- Becoming disabled while open closes it.
 
-The settings picker keeps manual-ID entry, Refresh and the catalog source/error status
-line around the combobox. The composer picker keeps its optimistic selection behavior.
+Settings (`settings/ModelPicker.tsx`) maps catalog entries to items, uses
+`missingLabel` "saved/manual ID", maps `allowEmpty`/`emptyLabel` to the empty option,
+and wires the source/error status line through `ariaDescribedBy`. It keeps the
+manual-ID field, the "Use model ID" button and Refresh. `onChange(id, entry)` passes the
+catalog entry for a chosen ID and none for a manual or empty choice.
+
+The composer (`ComposerToolbar.tsx`) maps `ModelChoice` to items and opens the popup
+upward (`placement="above"`). It keeps optimistic selection, and it still prepends the
+current model as a plain item when the catalog omits it, so no missing-ID label shows
+in the composer. `.toolbar-pickers` no longer clips (the popup would be cut off); the
+picker minimum widths drop in the existing 520px and 420px composer container queries
+instead.
+
+No star toggle yet; that belongs to the shortlist. Real webview layout (popup
+placement, narrow panels) has been checked only by CSS reasoning, not in a browser.
 
 ### Shortlist
 
@@ -132,6 +162,6 @@ selectable and is marked as a saved ID.
 
 ## Remaining work
 
-All of the above. Suggested order: catalog delivery, row metadata, shared combobox,
-shortlist. The combobox and shortlist both edit `ComposerToolbar.tsx` and
-`ModelPicker.tsx`, so they run in sequence.
+The shortlist, including the star toggle in combobox rows and the
+`MODEL_PICKER_SHORTLIST_THRESHOLD` and `MODEL_PICKER_RECENTS_LIMIT` constants, which do
+not exist yet. Until then every catalog lists all its models with an empty query.
