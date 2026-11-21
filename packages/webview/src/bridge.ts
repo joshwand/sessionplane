@@ -49,6 +49,10 @@ export interface ModelChoice {
   value: string;
   displayName: string;
   description?: string;
+  /** Context window in tokens, only when the provider reports it. */
+  contextLength?: number;
+  /** Token prices in USD per million tokens, only when the provider reports both. */
+  pricing?: import('@vsagent/protocol').ModelPricing;
 }
 
 /**

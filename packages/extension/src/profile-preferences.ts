@@ -4,6 +4,8 @@
 import {
   PROVIDER_PRESETS,
   isHttpUrl,
+  isValidContextLength,
+  parseModelPricing,
   modelIdFor,
   validateProfile,
   withCatalogOverrides,
@@ -94,10 +96,13 @@ function catalogEntries(value: unknown): ModelCatalogEntry[] | undefined {
     const canonical = nonemptyString(item.canonical);
     if (id === undefined || canonical === undefined) return undefined;
     const displayName = nonemptyString(item.displayName);
+    const pricing = parseModelPricing(item.pricing);
     entries.push({
       id,
       canonical,
       ...(displayName !== undefined ? { displayName } : {}),
+      ...(isValidContextLength(item.contextLength) ? { contextLength: item.contextLength } : {}),
+      ...(pricing !== undefined ? { pricing } : {}),
     });
   }
   return entries;

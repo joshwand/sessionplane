@@ -29,6 +29,34 @@ export interface ModelCatalogEntry {
   canonical: string;
   /** Human label for a picker. Falls back to `id` when absent. */
   displayName?: string;
+  /** Context window in tokens, only when the provider reports it. */
+  contextLength?: number;
+  /** Token prices in USD, only when the provider reports both. */
+  pricing?: ModelPricing;
+}
+
+/** Input and output token prices in USD per million tokens. */
+export interface ModelPricing {
+  inputPerMillionTokens: number;
+  outputPerMillionTokens: number;
+}
+
+/** A context length is a positive finite number of tokens. */
+export function isValidContextLength(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+/** A price is a finite, non-negative USD amount; zero is a legitimate free price. */
+export function isValidPrice(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+/** Returns the value as pricing when both prices are valid, otherwise undefined. */
+export function parseModelPricing(value: unknown): ModelPricing | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const { inputPerMillionTokens, outputPerMillionTokens } = value as Record<string, unknown>;
+  if (!isValidPrice(inputPerMillionTokens) || !isValidPrice(outputPerMillionTokens)) return undefined;
+  return { inputPerMillionTokens, outputPerMillionTokens };
 }
 
 /**
