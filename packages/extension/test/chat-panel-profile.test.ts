@@ -64,6 +64,7 @@ describe("ChatPanels provider profile wiring", () => {
       () => undefined,
       {
         resolve: async () => ({ profile: OPENROUTER_PRESET }),
+        credentialTrusted: () => true,
       },
     );
     const panel = {
@@ -71,6 +72,7 @@ describe("ChatPanels provider profile wiring", () => {
         postMessage: async (message: unknown) => posted.push(message),
       },
     };
+    (panels as unknown as { panels: Map<string, unknown> }).panels.set("session-1", panel);
 
     await (
       panels as unknown as {
@@ -78,7 +80,7 @@ describe("ChatPanels provider profile wiring", () => {
       }
     ).postModels("session-1", panel);
 
-    expect(daemonCalls).toEqual([]);
+    expect(daemonCalls).toEqual(["models.discover"]);
     expect(posted).toEqual([
       {
         type: "models",

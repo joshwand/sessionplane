@@ -403,6 +403,21 @@ export function resolveProfileDefinitions(
   return { profiles, warnings };
 }
 
+/**
+ * True when neither the workspace nor the folder value of the profile
+ * definitions setting holds any entry, so every profile comes from the user.
+ * Fail-closed: any other value, including a non-object, counts as workspace
+ * content. Profile ids are matched after trimming during resolution, so the
+ * check does not look at individual keys. In an untrusted workspace a profile
+ * may receive a stored credential only when this holds.
+ */
+export function workspaceDefinesNoProfiles(config: ConfigurationReader): boolean {
+  const inspected = config.inspect<unknown>(PROFILE_DEFINITIONS_KEY);
+  return [inspected?.workspaceValue, inspected?.workspaceFolderValue].every(
+    (value) => value === undefined || value === null || (isRecord(value) && Object.keys(value).length === 0),
+  );
+}
+
 /** Resolve profile selection, model designations, and legacy model compatibility. */
 export function resolveProfilePreferences(
   config: ConfigurationReader,

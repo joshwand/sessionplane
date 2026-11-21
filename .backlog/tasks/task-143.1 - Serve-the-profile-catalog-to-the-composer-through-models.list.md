@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-21 22:42'
+updated_date: '2026-11-21 22:47'
 labels: []
 dependencies: []
 documentation:
@@ -40,12 +40,20 @@ The composer model picker for a profiled session shows only the configured catal
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. postModels posts the configured profile catalog at once, guarded by stillOpen and a per-session generation counter, then fires models.discover with the profile and stored secret without blocking the caller. 2. Discovery is skipped unless SessionProfileAccess.credentialTrusted returns true; extension.ts allows it when the workspace is trusted or workspace and folder settings define no profiles (workspaceDefinesNoProfiles). 3. Late or superseded results are discarded; failures and empty results keep the configured catalog. 4. The set-profile handler re-runs postModels for the new profile. 5. Rows carry contextLength and pricing via composerModelRows.
+<!-- SECTION:PLAN:END -->
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 [f13cb7e3-1864-4bad-b66d-535e16fb322b; orchestrator] Branch worktree-agent-af3e1feee87baca1c (4a26829, c3073af) makes daemon models.list return the resolved profile catalog from the in-memory profile entry. Finding after the fact: the extension postModels in chat-panel.ts posts the configured profile catalog for profiled sessions and never calls models.list, so this branch does not change the VS Code composer. The original brief rested on a wrong premise about that path. Routing decision pending with the user: extension calls models.discover; models.list accepts optional profile and credential; or extension calls models.list as built. Agent-reported daemon suite 1297 passed on rerun after ENOSPC failures; no clean full-workspace run. Not merged.
 
 [f13cb7e3-1864-4bad-b66d-535e16fb322b] Re-scoped to extension-side discovery after the user chose option 1. Removed models.list-specific criteria; kept the unprofiled, live setModel and fallback criteria.
+
+[f13cb7e3-1864-4bad-b66d-535e16fb322b; agent task-143.1-ext] postModels posts configured catalog then models.discover result (profile + stored secret); trust via new optional SessionProfileAccess.credentialTrusted (extension.ts: untrusted workspace and profile id present in workspace/folder providerProfiles => no credential); generation counter plus stillOpen discard stale results; rows carry contextLength/pricing. New test chat-panel-profile-discovery.test.ts; extension typecheck clean. Left: full build/test run, live check of AC2.
 
 [f13cb7e3-1864-4bad-b66d-535e16fb322b; orchestrator] User asked for the profile-switch reload to be fixed in this task; added as a criterion. Adversarial review (Sonnet) of 43618a4+f9dac70 confirmed: (1) profileDefinedInWorkspace compares raw keys while resolveProfiles trims them, so a padded workspace key bypasses the untrusted gate; (2) credentialTrusted absent means allowed (fails open) and the gate is looser than settings; (3) the configured-catalog post is unguarded, so a slow older call can overwrite a newer discovered list; (4) subscribe path awaits discovery before posting profiles, up to the 5s discovery timeout. Earlier orchestrator finding fixed in f9dac70: untrusted profiles were still sent to discovery without a key, which lets the daemon use ambient credentials.
 <!-- SECTION:NOTES:END -->
