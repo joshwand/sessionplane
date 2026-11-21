@@ -1,11 +1,11 @@
 ---
 id: TASK-31
 title: add openrouter/etc configs for each harness type
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-08-26 05:14'
-updated_date: '2026-09-08 02:57'
+updated_date: '2026-11-21 22:51'
 labels: []
 dependencies: []
 ---
@@ -60,4 +60,12 @@ NOT checked:
 ACs 1, 2, 3, 7, 9 and 10 belong to TASK-31.1, TASK-31.2 and TASK-31.3, all three Done with their own acceptance criteria checked. They are left unchecked here only because this pass verified TASK-31.4's surface and did not re-verify theirs; they need a short confirmation pass before TASK-31 itself moves to a terminal status.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c /root; executor: codex] Current completion/remaining reconciliation: TASK-44/53/63 are Done and integrated (environment/SecretStorage overlays, CLI-first picker, workspace command split). TASK-31 remains unfinished. Confirmed in current extension sources: fallbackProfiles is parsed in profile-preferences.ts, but create/resume do not send profileFallbacks to the daemon. AC4 therefore still lacks extension-to-daemon fallback-chain wiring and per-entry credential/environment resolution, independently of the TASK-32 quota-classification gap. TASK-31.5 still needs CLI-row model display (AC3) and creation-to-restart persistence coverage (AC6). TASK-31.7 remains the separate running-session profile switch feature. No parent acceptance boxes were inferred from the six completed tasks.
+
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: closed by owner decision with ACs 1-4, 7, 9 and 10 unticked. ACs 1, 2, 3, 7, 9, 10 belong to Done children 31.1-31.3 but were not re-verified in this pass. AC4 (automatic retry end to end) is not met: the extension does not send profileFallbacks (TASK-142) and HTTP 403 'Key limit exceeded' is not classified as quota (TASK-32). Remaining children: 31.8 (switch between agents), 31.12 (optional credentialEnvVar default), 31.13 (keep typed key on failed save); picker follow-up TASK-146.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Provider profiles delivered across children: profile model and presets (31.1), runner launch under a profile (31.2), settings and SecretStorage key entry (31.3), daemon quota fallback with canonical model translation (31.4), picker at session start (31.5), active profile in the session UI (31.6), live profile switch (31.7), and fixes 31.9-31.11. Not met: AC4, automatic retry end to end, because the extension does not send fallback profiles (TASK-142) and 403 quota is unclassified (TASK-32). ACs 1, 2, 3, 7, 9, 10 were not re-verified against their Done children. Open children: 31.8, 31.12, 31.13.
+<!-- SECTION:FINAL_SUMMARY:END -->
