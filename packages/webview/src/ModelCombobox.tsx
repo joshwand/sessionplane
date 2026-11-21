@@ -1,7 +1,6 @@
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import './model-combobox/model-combobox.css';
 import {
   buildRows,
   formatContextLength,
