@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-21 22:34'
+updated_date: '2026-11-21 22:36'
 labels: []
 dependencies: []
 documentation:
@@ -39,12 +39,20 @@ The composer model picker for a profiled session shows only the configured catal
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Extend SessionProfileAccess.resolve with discoveryTrusted flag (workspace-defined profile in untrusted workspace => false). postModels posts configured catalog, then calls models.discover with profile+secret (unless untrusted), posts resolved catalog if panel open and profile unchanged. Map catalog entry to composer row in one function carrying contextLength/pricing. Tests in chat-panel-profile-discovery.test.ts.
+<!-- SECTION:PLAN:END -->
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 [f13cb7e3-1864-4bad-b66d-535e16fb322b; orchestrator] Branch worktree-agent-af3e1feee87baca1c (4a26829, c3073af) makes daemon models.list return the resolved profile catalog from the in-memory profile entry. Finding after the fact: the extension postModels in chat-panel.ts posts the configured profile catalog for profiled sessions and never calls models.list, so this branch does not change the VS Code composer. The original brief rested on a wrong premise about that path. Routing decision pending with the user: extension calls models.discover; models.list accepts optional profile and credential; or extension calls models.list as built. Agent-reported daemon suite 1297 passed on rerun after ENOSPC failures; no clean full-workspace run. Not merged.
 
 [f13cb7e3-1864-4bad-b66d-535e16fb322b] Re-scoped to extension-side discovery after the user chose option 1. Removed models.list-specific criteria; kept the unprofiled, live setModel and fallback criteria.
+
+[f13cb7e3-1864-4bad-b66d-535e16fb322b; agent task-143.1-ext] postModels posts configured catalog then models.discover result (profile + stored secret); trust via new optional SessionProfileAccess.credentialTrusted (extension.ts: untrusted workspace and profile id present in workspace/folder providerProfiles => no credential); generation counter plus stillOpen discard stale results; rows carry contextLength/pricing. New test chat-panel-profile-discovery.test.ts; extension typecheck clean. Left: full build/test run, live check of AC2.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
