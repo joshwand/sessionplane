@@ -1,0 +1,176 @@
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+
+import './model-combobox/model-combobox.css';
+import {
+  buildRows,
+  formatContextLength,
+  formatPricing,
+  type ComboboxRow,
+  type ModelComboboxItem,
+} from './model-combobox/filter.js';
+
+export type { ModelComboboxItem } from './model-combobox/filter.js';
+
+export interface ModelComboboxProps {
+  items: readonly ModelComboboxItem[];
+  /** Current model ID; may be '' or an ID absent from `items`. */
+  value: string;
+  onSelect(id: string): void;
+  /** Accessible name. */
+  label: string;
+  id?: string;
+  disabled?: boolean;
+  title?: string;
+  /** A row that selects '' (for example "Use default model"). */
+  emptyOption?: { label: string; selectable: boolean };
+  /** Suffix on a value that is not in the catalog. */
+  missingLabel?: string;
+  placeholder?: string;
+}
+
+const ROW_HEIGHT_ESTIMATE = 44;
+const LIST_MAX_HEIGHT = 280;
+const ROW_OVERSCAN = 6;
+const DEFAULT_MISSING_LABEL = 'not in catalog';
+const DEFAULT_PLACEHOLDER = 'Choose a model';
+const SEARCH_PLACEHOLDER = 'Search models';
+const NO_MATCH_TEXT = 'No other matching models. Your current selection is retained.';
+
+/** Searchable, virtualized model picker. */
+export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
+  const { items, value, onSelect, label, disabled, title, emptyOption } = props;
+  const missingLabel = props.missingLabel ?? DEFAULT_MISSING_LABEL;
+  const autoId = useId();
+  const baseId = props.id ?? autoId;
+  const listId = `${baseId}-list`;
+  const optionId = (index: number): string => `${baseId}-opt-${index}`;
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const { rows, noOtherMatches } = useMemo(
+    () => buildRows({ items, value, query, ...(emptyOption !== undefined ? { emptyOption } : {}) }),
+    [items, value, query, emptyOption],
+  );
+  const selectedIndex = rows.findIndex(row => row.id === value && (row.kind === 'item' || value === ''));
+  const currentRow = rows.find(row => row.kind === 'item' && row.id === value);
+  const currentItem = items.find(item => item.id === value);
+  const currentText = value === '' ? (emptyOption?.label ?? props.placeholder ?? DEFAULT_PLACEHOLDER)
+    : currentItem?.displayName ?? (currentRow?.id ?? value);
+
+  const virtualizer = useVirtualizer({
+    count: open ? rows.length : 0,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT_ESTIMATE,
+    overscan: ROW_OVERSCAN,
+    initialRect: { width: 0, height: LIST_MAX_HEIGHT },
+  });
+  const activeIndex = Math.min(active, Math.max(0, rows.length - 1));
+
+  useEffect(() => {
+    if (open) virtualizer.scrollToIndex(activeIndex);
+  }, [open, activeIndex, virtualizer]);
+
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: MouseEvent): void => {
+      if (rootRef.current !== null && !rootRef.current.contains(event.target as Node)) close(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open]);
+
+  function openList(): void {
+    if (disabled === true) return;
+    setQuery('');
+    setActive(Math.max(0, selectedIndex));
+    setOpen(true);
+  }
+  function close(restoreFocus: boolean): void {
+    setOpen(false);
+    setQuery('');
+    if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
+  }
+  function choose(row: ComboboxRow | undefined): void {
+    if (row === undefined) return;
+    if (row.kind === 'empty' && emptyOption?.selectable !== true) return;
+    if (row.id !== value) onSelect(row.id);
+    close(true);
+  }
+  function move(delta: number): void {
+    if (rows.length === 0) return;
+    setActive((activeIndex + delta + rows.length) % rows.length);
+  }
+
+  function onKeyDown(event: React.KeyboardEvent): void {
+    switch (event.key) {
+      case 'ArrowDown': event.preventDefault(); if (open) move(1); else openList(); break;
+      case 'ArrowUp': event.preventDefault(); if (open) move(-1); else openList(); break;
+      case 'Home': if (open) { event.preventDefault(); setActive(0); } break;
+      case 'End': if (open) { event.preventDefault(); setActive(Math.max(0, rows.length - 1)); } break;
+      case 'Enter': if (open) { event.preventDefault(); choose(rows[activeIndex]); } break;
+      case 'Escape': if (open) { event.preventDefault(); event.stopPropagation(); close(true); } break;
+      default: break;
+    }
+  }
+
+  return <div className="model-combobox" ref={rootRef} onKeyDown={onKeyDown}
+    onBlur={event => { if (open && !event.currentTarget.contains(event.relatedTarget)) close(false); }}>
+    {!open && <button type="button" id={baseId} ref={triggerRef} className="model-combobox-trigger"
+      aria-label={label} aria-haspopup="listbox" aria-expanded={false} disabled={disabled} title={title}
+      onClick={openList}>{currentText}</button>}
+    {open && <>
+      <input ref={inputRef} role="combobox" type="text" className="model-combobox-input" id={baseId}
+        aria-label={label} aria-expanded aria-controls={listId} aria-autocomplete="list"
+        aria-activedescendant={rows.length > 0 ? optionId(activeIndex) : undefined}
+        placeholder={SEARCH_PLACEHOLDER} value={query} title={title}
+        onChange={event => { setQuery(event.target.value); setActive(0); }} />
+      <div className="model-combobox-popup">
+        <div ref={scrollRef} className="model-combobox-scroll" style={{ maxHeight: LIST_MAX_HEIGHT }}>
+          <div id={listId} role="listbox" aria-label={label}
+            style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+            {virtualizer.getVirtualItems().map(virtual => {
+              const row = rows[virtual.index];
+              if (row === undefined) return null;
+              return <div key={`${row.kind}:${row.id}`} id={optionId(virtual.index)} role="option"
+                aria-selected={virtual.index === selectedIndex}
+                className={`model-combobox-option${virtual.index === activeIndex ? ' active' : ''}`}
+                style={{ position: 'absolute', top: 0, left: 0, right: 0, height: virtual.size,
+                  transform: `translateY(${virtual.start}px)` }}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => choose(row)}>
+                <OptionBody row={row} emptyLabel={emptyOption?.label ?? ''} missingLabel={missingLabel} />
+              </div>;
+            })}
+          </div>
+        </div>
+        {noOtherMatches && <p className="model-combobox-note muted">{NO_MATCH_TEXT}</p>}
+      </div>
+    </>}
+  </div>;
+}
+
+function OptionBody(props: { row: ComboboxRow; emptyLabel: string; missingLabel: string }): JSX.Element {
+  const { row } = props;
+  if (row.kind === 'empty') return <span className="model-combobox-name">{props.emptyLabel}</span>;
+  const item = row.item;
+  const name = item?.displayName ?? row.id;
+  const meta = [
+    item?.contextLength !== undefined ? `${formatContextLength(item.contextLength)} tokens` : undefined,
+    item?.pricing !== undefined ? formatPricing(item.pricing) : undefined,
+  ].filter((part): part is string => part !== undefined);
+  return <>
+    <span className="model-combobox-name">{name}{row.missing === true ? ` (${props.missingLabel})` : ''}</span>
+    {name !== row.id && <span className="model-combobox-id">{row.id}</span>}
+    {meta.length > 0 && <span className="model-combobox-meta">{meta.join(' · ')}</span>}
+  </>;
+}

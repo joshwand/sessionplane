@@ -1,0 +1,86 @@
+/** Neutral model shape shared by every host of the combobox. */
+export interface ModelComboboxItem {
+  id: string;
+  displayName?: string;
+  description?: string;
+  contextLength?: number;
+  pricing?: { inputPerMillionTokens: number; outputPerMillionTokens: number };
+}
+
+/** One listed row; `missing` marks the synthetic row for a value absent from the catalog. */
+export interface ComboboxRow {
+  kind: 'empty' | 'item';
+  id: string;
+  item?: ModelComboboxItem;
+  missing?: boolean;
+}
+
+const THOUSAND = 1_000;
+const MILLION = 1_000_000;
+
+/** First occurrence of each ID wins, in catalog order. */
+export function dedupeItems(items: readonly ModelComboboxItem[]): ModelComboboxItem[] {
+  const seen = new Set<string>();
+  const out: ModelComboboxItem[] = [];
+  for (const item of items) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
+}
+
+function trimNumber(value: number): string {
+  return String(Math.round(value * 10) / 10);
+}
+
+/** Compact token count: 200000 -> "200K", 1000000 -> "1M". */
+export function formatContextLength(tokens: number): string {
+  if (tokens >= MILLION) return `${trimNumber(tokens / MILLION)}M`;
+  if (tokens >= THOUSAND) return `${trimNumber(tokens / THOUSAND)}K`;
+  return String(tokens);
+}
+
+function formatPrice(dollars: number): string {
+  if (dollars === 0) return 'free';
+  return `$${Number.isInteger(dollars) ? dollars : dollars.toFixed(2).replace(/0$/, '')}`;
+}
+
+/** "$3 / $15 per M tokens" (input / output); a zero price reads "free". */
+export function formatPricing(pricing: NonNullable<ModelComboboxItem['pricing']>): string {
+  return `${formatPrice(pricing.inputPerMillionTokens)} / ${formatPrice(pricing.outputPerMillionTokens)} per M tokens`;
+}
+
+/** Case-insensitive substring match over ID and display name. */
+export function matchesQuery(item: ModelComboboxItem, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (needle === '') return true;
+  return item.id.toLowerCase().includes(needle) || (item.displayName ?? '').toLowerCase().includes(needle);
+}
+
+export interface BuildRowsInput {
+  items: readonly ModelComboboxItem[];
+  value: string;
+  query: string;
+  emptyOption?: { label: string; selectable: boolean };
+}
+
+export interface BuiltRows {
+  rows: ComboboxRow[];
+  /** True when a query is active and nothing but the retained current selection remains. */
+  noOtherMatches: boolean;
+}
+
+/** Rows for the listbox: optional empty row, the current value (always kept), then matches in catalog order. */
+export function buildRows({ items, value, query, emptyOption }: BuildRowsInput): BuiltRows {
+  const unique = dedupeItems(items);
+  const rows: ComboboxRow[] = [];
+  if (emptyOption !== undefined) rows.push({ kind: 'empty', id: '' });
+  if (value !== '' && !unique.some(item => item.id === value)) rows.push({ kind: 'item', id: value, missing: true });
+  let others = 0;
+  for (const item of unique) {
+    if (item.id === value) rows.push({ kind: 'item', id: item.id, item });
+    else if (matchesQuery(item, query)) { rows.push({ kind: 'item', id: item.id, item }); others += 1; }
+  }
+  return { rows, noOtherMatches: query.trim() !== '' && others === 0 };
+}

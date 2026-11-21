@@ -1,0 +1,47 @@
+/* Shared model combobox: closed button, search input, virtualized listbox.
+   Imported by the component so the composer and settings bundles both carry it;
+   colors come from the tokens both bundles import. */
+.model-combobox { position: relative; display: inline-block; min-width: 0; max-width: 100%; }
+.model-combobox-trigger,
+.model-combobox-input {
+  background: var(--va-secondary-bg);
+  color: var(--va-secondary-fg);
+  border: 1px solid var(--va-dropdown-border);
+  border-radius: var(--va-radius-pill);
+  font: var(--va-font-control);
+  padding: 6px 9px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-combobox-popup {
+  position: absolute;
+  z-index: 10;
+  min-width: 260px;
+  margin-top: 2px;
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  border: 1px solid var(--va-dropdown-border);
+  border-radius: 4px;
+}
+.model-combobox-scroll { overflow-y: auto; }
+.model-combobox-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 0 0.6em;
+  padding: 2px 8px;
+  cursor: pointer;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.model-combobox-option.active { background: var(--vscode-list-hoverBackground); }
+.model-combobox-option[aria-selected='true'] {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+.model-combobox-id,
+.model-combobox-meta { color: var(--va-text-muted); font: var(--va-font-mono-meta); }
+.model-combobox-meta { flex-basis: 100%; }
+.model-combobox-note { padding: 6px 8px; margin: 0; }
