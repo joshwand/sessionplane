@@ -10,9 +10,11 @@ import { loadSessionItems, loadSubagents } from '../src/session.js';
 import { ChainReducer, type SubagentSource } from '../src/reduce.js';
 import { summarizeChain } from '../src/summary.js';
 import { parseLine } from '../src/parser.js';
-import { activeChain, buildTree, isRecordLine, type RecordLine } from '../src/tree.js';
+import { activeChain, activeLeaf, buildTree, isRecordLine, type RecordLine } from '../src/tree.js';
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
+
+const COMPACTION_AND_PATCH_LEAF_UUID = '615fb6bf-e6d2-4e53-b58e-dd1188eb7935';
 
 function byKind(items: ChatItem[]): Record<string, number> {
   const counts: Record<string, number> = {};
@@ -24,7 +26,23 @@ describe('reduce over real (scrubbed) transcripts', () => {
   it('reduces a session with compaction and file edits', async () => {
     const items = await loadSessionItems(join(fixturesDir, 'compaction-and-patch.jsonl'));
     const counts = byKind(items);
-    expect(counts['compaction'] ?? 0).toBeGreaterThan(0);
+    // The only compaction in this session sits on an abandoned branch (a dead-end
+    // leaf off the pre-compaction history), so the active chain renders none.
+    const rawRecords = readFileSync(join(fixturesDir, 'compaction-and-patch.jsonl'), 'utf8')
+      .split('\n')
+      .filter((l) => l.length > 0)
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(
+      rawRecords.some((r) => r['type'] === 'system' && r['subtype'] === 'compact_boundary'),
+    ).toBe(true);
+    expect(rawRecords.some((r) => r['isCompactSummary'] === true)).toBe(true);
+    const tree = buildTree(
+      rawRecords.map((r) => parseLine(JSON.stringify(r))).filter(isRecordLine),
+    );
+    expect(activeLeaf(tree)).toBe(COMPACTION_AND_PATCH_LEAF_UUID);
+    expect(rawRecords[763 - 1]?.['uuid']).toBe(COMPACTION_AND_PATCH_LEAF_UUID);
+    expect(counts['compaction'] ?? 0).toBe(0);
+    expect(items.length).toBe(182);
     expect(counts['tool'] ?? 0).toBeGreaterThan(0);
     expect(counts['assistant-text'] ?? 0).toBeGreaterThan(0);
 
