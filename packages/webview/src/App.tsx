@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
-import type { ChatItem, ModelShortlist, Session, TaskSummary, TurnTokenEstimate } from '@vsagent/protocol';
+import type { ChatItem, ModelShortlist, ModelShortlistKey, Session, TaskSummary, TurnTokenEstimate } from '@vsagent/protocol';
 
 import {
   onHostMessage,
@@ -133,13 +133,16 @@ export function App(): JSX.Element {
   const [permissions, setPermissions] = useState<PermissionRequestState[]>([]);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [models, setModels] = useState<ModelChoice[]>([]);
-  const currentProfileIdRef = useRef<string | null>(null);
-  const [shortlist, setShortlist] = useState<ModelShortlist | undefined>(undefined);
+  const [shortlistEntry, setShortlistEntry] = useState<{ key: ModelShortlistKey; shortlist: ModelShortlist } | undefined>(undefined);
   // undefined means no 'profiles' message has arrived for this session yet —
   // distinct from an answer that carries only the unprofiled row.
   const [profiles, setProfiles] = useState<ComposerProfileOption[] | undefined>(undefined);
   const [currentProfileId, setCurrentProfileId] = useState<string | null>(null);
-  currentProfileIdRef.current = currentProfileId;
+  // The shortlist applies only to the profile (or, unprofiled, the provider) it was keyed for,
+  // whichever of the `modelShortlist` and `profiles` messages arrives first.
+  const shortlist = shortlistEntry !== undefined && ('profileId' in shortlistEntry.key
+    ? shortlistEntry.key.profileId === currentProfileId
+    : currentProfileId === null) ? shortlistEntry.shortlist : undefined;
   const [suggestions, setSuggestions] = useState<FileSuggestionState | undefined>();
   /** Attachments the next turn will carry, in the order they were added. */
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
@@ -569,7 +572,7 @@ export function App(): JSX.Element {
             // catalog masquerade as choices for this cold session while its
             // host fetch is in flight.
             setModels([]);
-            setShortlist(undefined);
+            setShortlistEntry(undefined);
             setProfiles(undefined);
             setCurrentProfileId(null);
             setSettings(undefined);
@@ -689,7 +692,7 @@ export function App(): JSX.Element {
             confirmedPermissionModeRef.current = mode;
             setPermissionMode(mode);
             setModels([]);
-            setShortlist(undefined);
+            setShortlistEntry(undefined);
             setProfiles(undefined);
             setCurrentProfileId(null);
             setSettings(undefined);
@@ -794,13 +797,12 @@ export function App(): JSX.Element {
           setCommands(message.commands);
           break;
         case 'modelShortlist':
-          setShortlist(message.shortlist);
+          setShortlistEntry({ key: message.key, shortlist: message.shortlist });
           break;
         case 'models':
           setModels(message.models);
           break;
         case 'profiles':
-          if (message.currentProfileId !== currentProfileIdRef.current) setShortlist(undefined);
           setProfiles(message.profiles);
           setCurrentProfileId(message.currentProfileId);
           break;
@@ -1279,7 +1281,7 @@ export function App(): JSX.Element {
               models={models}
               shortlist={shortlist}
               onToggleStar={(modelId, starred) => {
-                setShortlist((prev) => prev === undefined ? prev : applyStar(prev, modelId, starred));
+                setShortlistEntry((prev) => prev === undefined ? prev : { ...prev, shortlist: applyStar(prev.shortlist, modelId, starred) });
                 vscodeApi().postMessage({ type: 'toggleModelStar', modelId, starred });
               }}
               profiles={profiles}

@@ -523,7 +523,7 @@ export class ChatPanels {
       if (!(await this.shortlistSupported())) return;
       const shortlist = await this.client.call('models.shortlist.get', { key });
       if (!this.stillOpen(sessionId, panel) || this.modelCatalogGeneration.get(sessionId) !== generation) return;
-      void panel.webview.postMessage({ type: 'modelShortlist', shortlist });
+      void panel.webview.postMessage({ type: 'modelShortlist', key, shortlist });
     } catch (error) {
       this.log(`model shortlist failed for ${sessionId}: ${String(error)}`);
     }
@@ -542,7 +542,7 @@ export class ChatPanels {
     for (const [sessionId, panel] of this.panels) {
       const current = this.shortlistKeys.get(sessionId);
       if (current === undefined || !sameShortlistKey(current, key)) continue;
-      void panel.webview.postMessage({ type: 'modelShortlist', shortlist });
+      void panel.webview.postMessage({ type: 'modelShortlist', key, shortlist });
     }
   }
 

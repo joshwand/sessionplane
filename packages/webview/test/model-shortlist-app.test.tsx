@@ -67,32 +67,55 @@ describe('App: model shortlist', () => {
 
   it('applies modelShortlist and posts toggleModelStar with an optimistic update', () => {
     openPicker();
-    dispatch({ type: 'modelShortlist', shortlist: shortlist(['m2']) });
+    dispatch({ type: 'modelShortlist', key: { provider: 'claude' }, shortlist: shortlist(['m2']) });
     fireEvent.click(screen.getByRole('button', { name: 'Model' }));
     expect(document.querySelectorAll('.model-combobox-star.starred')).toHaveLength(1);
     const first = stars()[0]!;
     fireEvent.click(first);
     expect(posted).toContainEqual({ type: 'toggleModelStar', modelId: 'm1', starred: true });
     expect(document.querySelectorAll('.model-combobox-star.starred')).toHaveLength(2);
-    dispatch({ type: 'modelShortlist', shortlist: shortlist(['m2']) });
+    dispatch({ type: 'modelShortlist', key: { provider: 'claude' }, shortlist: shortlist(['m2']) });
     expect(document.querySelectorAll('.model-combobox-star.starred')).toHaveLength(1);
   });
 });
 
-describe('App: shortlist and profile changes', () => {
-  it('clears the shortlist when the current profile changes', () => {
+describe('App: shortlist keyed to the current profile', () => {
+  const profiles = [{ id: null, label: 'CLI auth' }, { id: 'work', label: 'Work' }];
+  function setupApp(): void {
     render(<App />);
     dispatch({ type: 'snapshot', session, items: [] });
     dispatch({ type: 'models', models });
-    const profiles = [{ id: null, label: 'CLI auth' }, { id: 'work', label: 'Work' }];
-    dispatch({ type: 'profiles', profiles, currentProfileId: null });
-    dispatch({ type: 'modelShortlist', shortlist: shortlist(['m2']) });
-    dispatch({ type: 'profiles', profiles, currentProfileId: null });
+  }
+  const openStars = (): number => {
     fireEvent.click(screen.getByRole('button', { name: 'Model' }));
-    expect(stars().length).toBeGreaterThan(0);
+    const count = stars().length;
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search models' }), { key: 'Escape' });
+    return count;
+  };
+
+  it('applies a profile shortlist that arrives before the profiles message', () => {
+    setupApp();
+    dispatch({ type: 'modelShortlist', key: { profileId: 'work' }, shortlist: shortlist(['m2']) });
+    expect(openStars()).toBe(0);
     dispatch({ type: 'profiles', profiles, currentProfileId: 'work' });
+    expect(openStars()).toBeGreaterThan(0);
+  });
+
+  it('ignores a shortlist keyed for a different profile or provider', () => {
+    setupApp();
+    dispatch({ type: 'profiles', profiles, currentProfileId: 'work' });
+    dispatch({ type: 'modelShortlist', key: { profileId: 'other' }, shortlist: shortlist(['m2']) });
+    expect(openStars()).toBe(0);
+    dispatch({ type: 'modelShortlist', key: { provider: 'claude' }, shortlist: shortlist(['m2']) });
+    expect(openStars()).toBe(0);
+  });
+
+  it('keeps the optimistic toggle on a keyed shortlist', () => {
+    setupApp();
+    dispatch({ type: 'modelShortlist', key: { provider: 'claude' }, shortlist: shortlist([]) });
     fireEvent.click(screen.getByRole('button', { name: 'Model' }));
-    expect(stars()).toHaveLength(0);
+    fireEvent.click(stars()[0]!);
+    expect(posted).toContainEqual({ type: 'toggleModelStar', modelId: 'm1', starred: true });
+    expect(document.querySelectorAll('.model-combobox-star.starred')).toHaveLength(1);
   });
 });

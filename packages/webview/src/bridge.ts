@@ -129,7 +129,7 @@ export type HostMessage =
   | { type: 'commands'; commands: CommandInfo[] }
   | { type: 'models'; models: ModelChoice[] }
   /** Starred and recent model IDs for the session's profile; absent when the daemon lacks support. */
-  | { type: 'modelShortlist'; shortlist: import('@vsagent/protocol').ModelShortlist }
+  | { type: 'modelShortlist'; key: import('@vsagent/protocol').ModelShortlistKey; shortlist: import('@vsagent/protocol').ModelShortlist }
   /**
    * The provider profiles serving this session's agent, plus an unprofiled
    * row, with `currentProfileId` naming the one the session is attached under
