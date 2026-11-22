@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11 21:16'
-updated_date: '2026-11-22 02:11'
+updated_date: '2026-11-22 02:17'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -62,4 +62,6 @@ User choice: sourcing (a), reuse existing vsagent development sessions. The clau
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Increment 2 merged as 7aceadf (branch commit c0632ba). The scrubber now sanitizes before it truncates, and the leak check has a username-fragment check. The rules file now has 41 rules: lines 32-39 cover the ls owner column, the claude.ai design URL, and the mail and drive connector names; the orchestrator added lines 40-41 for the calendar connector. Candidates are staged outside the repo in /tmp/task-78.7-candidates/staged/: compaction-and-patch from session 17997339 with no sidecars, and forked from 8700cc1b with sidecars agent-a030e7d39e60d8ce0, agent-a414e0f23374c802f and agent-a4585d2db42fb0c95. Staged leak check: 0 findings; all lines parse as JSON; the 4 remaining -Users-d fragments are a truncated placeholder. Verified on main: transcript tests 22 files, 247 passed. check:fixtures on the committed fixtures now reports 49 findings, all in forked.jsonl and its sidecars, which are to be replaced. Waiting for the owner to read the staged files.
 
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Owner read and approved the staged candidate fixtures (copies in ~/.config/vsagent/history-rewrite/staged/, with .review.txt renderings). Next: increment 3a replaces compaction-and-patch; increment 3b replaces forked.
+
+[6e78991e-8150-4a9b-bd30-6be16b7fc01a] Increment 3a blocker: in session 17997339 the compaction is on an abandoned branch (lines 653-654 dead-end), so the reduce.test.ts check that the active chain contains a compaction fails. Read-only check with loadSessionItems: 8700cc1b has 1 compaction on the active chain, 0ff3b75b has 2, 533515c5 has 0. Owner decision (option 1): keep 17997339 as compaction-and-patch for the patch and tool checks; move the real-data active-chain compaction check to forked.jsonl (8700cc1b) at equal strength; add a test that the abandoned-branch compaction is not rendered. Increments 3a and 3b continue together on branch worktree-agent-ae96dad190eb73fa0.
 <!-- SECTION:NOTES:END -->
