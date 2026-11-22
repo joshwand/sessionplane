@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11 21:16'
-updated_date: '2026-11-22 02:21'
+updated_date: '2026-11-22 02:25'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -66,4 +66,6 @@ User choice: sourcing (a), reuse existing vsagent development sessions. The clau
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Increment 3a blocker: in session 17997339 the compaction is on an abandoned branch (lines 653-654 dead-end), so the reduce.test.ts check that the active chain contains a compaction fails. Read-only check with loadSessionItems: 8700cc1b has 1 compaction on the active chain, 0ff3b75b has 2, 533515c5 has 0. Owner decision (option 1): keep 17997339 as compaction-and-patch for the patch and tool checks; move the real-data active-chain compaction check to forked.jsonl (8700cc1b) at equal strength; add a test that the abandoned-branch compaction is not rendered. Increments 3a and 3b continue together on branch worktree-agent-ae96dad190eb73fa0.
 
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Increments 3a and 3b merged (branch commits e08f29f, 11c9373). Both commits pass the transcript tests independently (247 and 248); expect() counts did not fall (reduce.test 3 removed, 10 added; search.test 8 removed, 8 added). compaction-and-patch: pins the leaf, 0 rendered compactions from the abandoned branch, and 182 items; tool, resolved and patch thresholds unchanged. forked: exactly 1 compaction on the active chain; byKind re-pinned (225 items); search pins re-pinned; private inline literals replaced. Gaps carried into increment 4: (1) the slash-command args check now pins the scrubber placeholder text, because the fixture args are scrubbed; (2) no real-data skill-preamble isMeta record remains, and the test title still names it, so add a synthetic skill-preamble case and correct the title. check:fixtures now reports 16 findings, all in subagents.jsonl and its sidecar agent-a5dba453dc0733eb1.
+
+[6e78991e-8150-4a9b-bd30-6be16b7fc01a] Increment 4 part 1 merged (branch commit 974ed40). Added synthetic skill-preamble isMeta tests in reduce.test and search.test, and retitled the real-data meta test. Transcript tests: 250 passed. Part 2: the subagents fixture was re-scrubbed from its source session (019c86c0) and staged in ~/.config/vsagent/history-rewrite/staged-subagents/. Leak check: 0 findings. All 5 dependent test files pass against the staged copy. The session has only these 2 sidecars, so sidecar choice cannot avoid the problem. Open for the owner: (1) other projects' directory names in sidecar agent-a5dba453dc0733eb1 survive scrubbing, so the proposal is a generic scrub rule that maps any non-vsagent project directory name to a placeholder; (2) skill, agent and connector-placeholder names in init and tool-list records reveal the owner's setup (the merged fixtures carry a few too); (3) sidecar line 66 echoes a user prompt from history.jsonl.
 <!-- SECTION:NOTES:END -->
