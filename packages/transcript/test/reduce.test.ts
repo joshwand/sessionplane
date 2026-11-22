@@ -141,7 +141,7 @@ describe('meta user records (CC injections) are not conversation turns', () => {
       .filter((uuid): uuid is string => uuid !== undefined);
   }
 
-  it('drops the caveat and skill-preamble records in forked.jsonl', async () => {
+  it('drops the local-command caveat and usage-limit meta records in forked.jsonl', async () => {
     const meta = metaUuids('forked.jsonl');
     expect(meta).toHaveLength(3);
 
@@ -216,6 +216,29 @@ describe('meta user records fed to ChainReducer', () => {
       }),
     );
     expect(reducer.items).toEqual([]);
+  });
+
+  it('drops a skill-preamble meta record between two typed turns', () => {
+    const reducer = new ChainReducer();
+    reducer.feed(
+      record({ type: 'user', uuid: 'u1', message: { role: 'user', content: 'run the skill' } }),
+    );
+    reducer.feed(
+      record({
+        type: 'user',
+        uuid: 'sp1',
+        parentUuid: 'u1',
+        isMeta: true,
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'Base directory for this skill: /tmp/skill\n\nSteps follow.' }],
+        },
+      }),
+    );
+    reducer.feed(
+      record({ type: 'user', uuid: 'u2', parentUuid: 'sp1', message: { role: 'user', content: 'thanks' } }),
+    );
+    expect(reducer.items.map((i) => i.id)).toEqual(['u1', 'u2']);
   });
 
   it('withholds the bubble but still resolves a tool_result riding on a meta record', () => {

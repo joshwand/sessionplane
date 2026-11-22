@@ -183,6 +183,20 @@ describe('extractSearchableText: rejection rules', () => {
     expect(extractSearchableText(record)).toEqual([]);
   });
 
+  it('extracts nothing from an isMeta skill-preamble user record', () => {
+    const record = parsed({
+      type: 'user',
+      uuid: 'sp1',
+      isMeta: true,
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text: 'Base directory for this skill: /tmp/skill\n\nSteps follow.' }],
+      },
+    });
+    expect(record.kind === 'user' && record.line.isMeta).toBe(true);
+    expect(extractSearchableText(record)).toEqual([]);
+  });
+
   it('rejects a system-reminder wrapper inside otherwise typed user text', () => {
     const record = parsed({
       type: 'user',
