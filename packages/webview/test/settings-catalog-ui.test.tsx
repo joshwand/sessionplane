@@ -107,7 +107,7 @@ describe('Settings catalog integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Primary model' }));
     const saved = screen.getAllByRole('option').find(option => option.textContent?.includes('128K tokens'));
     expect(saved?.textContent).toContain('$0.5 / $2 per M tokens');
-    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Primary model' }), { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search models' }), { key: 'Escape' });
     pick('Subagent model', 'other');
     fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
     const save = posted.find(message => message.type === 'saveProfile') as Extract<SettingsViewMessage, { type: 'saveProfile' }>;

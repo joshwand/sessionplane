@@ -243,6 +243,7 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
       </label>
       <ModelCombobox
         id="model-select"
+        variant="toolbar"
         label={MODEL_PICKER_LABEL}
         title={MODEL_PICKER_TITLE}
         placement="above"
