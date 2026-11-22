@@ -100,7 +100,7 @@ export class SettingsService {
   }
 
   /** The daemon's shortlist for a loadModels request; a missing capability or any failure yields no shortlist. */
-  private async loadShortlist(message: Extract<SettingsViewMessage, { type: 'loadModels' }>): Promise<ModelShortlist | undefined> {
+  private async loadShortlist(message: { scope: SettingsScope; provider?: AgentProvider; profileId?: string }): Promise<ModelShortlist | undefined> {
     const key = this.shortlistKey(message);
     if (key === undefined || !this.modelClient) return undefined;
     try {
@@ -108,6 +108,14 @@ export class SettingsService {
       if (status.capabilities?.modelShortlist === undefined) return undefined;
       return await this.modelClient.request('models.shortlist.get', { key });
     } catch { return undefined; }
+  }
+
+  /** The daemon's current shortlist as a webview message, used to correct an optimistic star after a failed toggle. */
+  async currentShortlist(message: { scope: SettingsScope; provider?: AgentProvider; profileId?: string }): Promise<Extract<SettingsHostMessage, { type: 'settingsModelShortlist' }> | undefined> {
+    const key = this.shortlistKey(message);
+    const shortlist = await this.loadShortlist(message);
+    if (key === undefined || shortlist === undefined) return undefined;
+    return { type: 'settingsModelShortlist', ...('provider' in key ? { provider: key.provider } : { profileId: key.profileId }), shortlist };
   }
 
   /** Validates a scope plus provider-or-profile target and returns the daemon shortlist key; only the profile ID is ever sent. */

@@ -7,6 +7,8 @@ export interface ModelComboboxItem {
   description?: string;
   contextLength?: number;
   pricing?: ModelPricing;
+  /** An ID the catalog no longer contains; listed with the saved-ID suffix and muted style. */
+  saved?: boolean;
 }
 
 /** One listed row; `missing` marks the synthetic row for a value absent from the catalog. */

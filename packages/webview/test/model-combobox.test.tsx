@@ -117,6 +117,16 @@ describe('ModelCombobox', () => {
     expect(onSelect).toHaveBeenCalledWith('anthropic/claude-sonnet');
   });
 
+  it('marks an item flagged saved with the saved label and muted style', () => {
+    const { open, onSelect } = setup({ items: [...items, { id: 'gone/model', saved: true }], savedLabel: 'saved ID' });
+    open();
+    const row = screen.getAllByRole('option').find(o => o.textContent?.includes('gone/model'))!;
+    expect(row.textContent).toContain('gone/model (saved ID)');
+    expect(row.className).toContain('missing');
+    fireEvent.click(row);
+    expect(onSelect).toHaveBeenCalledWith('gone/model');
+  });
+
   it('selects the missing row without error and closes', () => {
     const { open, onSelect } = setup({ value: 'saved-id' });
     open();

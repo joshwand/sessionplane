@@ -66,6 +66,30 @@ describe('Settings catalog integration', () => {
     expect(save).not.toHaveProperty('catalog');
   });
 
+  it('shares one profile shortlist between the primary and subagent pickers', async () => {
+    await mount(true);
+    const request = requests().at(-1)!;
+    reply({ type: 'settingsModels', requestId: request.requestId, catalog: live, source: 'live', shortlist: { starred: [], recent: [] } });
+    const starCount = (): number => document.querySelectorAll('.model-combobox-star.starred').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Primary model' }));
+    expect(starCount()).toBe(0);
+    const star = [...document.querySelectorAll<HTMLElement>('.model-combobox-star')].find(el => el.closest('[role=option]')?.textContent?.includes('Fresh model'))!;
+    fireEvent.click(star);
+    const toggle = posted.find((m): m is Extract<SettingsViewMessage, { type: 'toggleModelStar' }> => m.type === 'toggleModelStar')!;
+    expect(toggle).toMatchObject({ scope: { kind: 'user' }, profileId: 'one', modelId: 'fresh', starred: true });
+    expect(toggle).not.toHaveProperty('provider');
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    reply({ type: 'settingsModelShortlist', profileId: 'one', shortlist: { starred: ['unused'], recent: [] } });
+    for (const label of ['Primary model', 'Subagent model']) {
+      if (screen.queryByRole('combobox', { name: 'Search models' }) === null) fireEvent.click(screen.getByRole('button', { name: label }));
+      expect(starCount()).toBe(1);
+      fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search models' }), { key: 'Escape' });
+      const ids = optionIds(label);
+      expect(ids.indexOf('unused')).toBeGreaterThanOrEqual(0);
+      expect(ids.indexOf('unused')).toBeLessThan(ids.indexOf('fresh'));
+    }
+  });
+
   it('shares a saved-profile catalog, keeps refresh read-only, and persists only chosen metadata', async () => {
     await mount(true);
     const request = requests().at(-1)!;
