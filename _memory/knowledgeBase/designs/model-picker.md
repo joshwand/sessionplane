@@ -1,7 +1,7 @@
 # Model picker for large catalogs
 
-Status: partly implemented. Catalog delivery, row metadata and the shared combobox
-are implemented; the shortlist (stars and recents) is proposed. Execution is tracked
+Status: implemented. Catalog delivery, row metadata, the shared combobox and the
+starred/recent shortlist are implemented. Execution is tracked
 under TASK-143 and its subtasks.
 
 ## Problem
@@ -35,7 +35,7 @@ Approved by the user:
    catalog has more than `MODEL_PICKER_SHORTLIST_THRESHOLD` entries; below it the
    picker lists every model, as the native lists do today.
 
-## Proposed behavior
+## Behavior
 
 ### Catalog delivery to the composer
 
@@ -160,25 +160,81 @@ in the composer. `.toolbar-pickers` no longer clips (the popup would be cut off)
 picker minimum widths drop in the existing 520px and 420px composer container queries
 instead.
 
-No star toggle yet; that belongs to the shortlist. `test/model-combobox.visual.html`
+`test/model-combobox.visual.html`
 renders both variants, open and closed, in dark and light themes (`?theme=light`,
-`?open=toolbar|field|reported`) for browser screenshots. The look inside a real VS
+`?open=toolbar|field|reported|shortlist`) for browser screenshots. The look inside a real VS
 Code webview, narrow-viewport clamping and high-contrast themes are not yet checked.
 
 ### Shortlist
 
-When the catalog exceeds `MODEL_PICKER_SHORTLIST_THRESHOLD`, the composer's empty-query
-view shows the current model, then starred models, then up to
-`MODEL_PICKER_RECENTS_LIMIT` recently used models. Any query searches the full catalog.
-The settings picker always lists the full catalog and sorts starred models first.
+Implemented (TASK-143.4) in the daemon, extension, composer and settings.
 
-The daemon records a recent when a model is set on a session under that profile, and
-exposes star changes through an RPC. Shortlist state is delivered with the model list
-and re-sent when it changes. A starred or recent ID no longer in the catalog remains
-selectable and is marked as a saved ID.
+Daemon (`daemon/src/model-shortlist-store.ts`, `server.ts`):
+
+- A shortlist is `{ starred, recents }` per key: `{ profileId }` for a profiled session,
+  `{ provider }` otherwise. It is stored in `model-shortlist.json` in the vsagent
+  directory (`version: 1`, keys encoded `profile:<id>` / `provider:<p>`), loaded
+  tolerantly and saved atomically through a chained write.
+- A recent is recorded, most recent first, deduped and capped at
+  `MODEL_PICKER_RECENTS_LIMIT` (5), when a model is set on a session: `sessions.setModel`
+  and resume onto an attached runner (`setRunnerModel`), resume that attaches a runner
+  with a model, and `sessions.create` with an explicit model. Blank IDs are ignored and
+  IDs are trimmed. Quota fallback and profile switches do not record. The key comes from
+  the runner context or the resume/create profile.
+- `models.shortlist.get { key }` returns the shortlist; `models.shortlist.star
+  { key, modelId, starred }` toggles idempotently, capped at `MODEL_SHORTLIST_STAR_LIMIT`
+  (200). Every change is broadcast as `models.shortlistChanged { key, shortlist }` to all
+  connections. The capability `modelShortlist: { rpcVersion: 1 }` is advertised, so
+  `DaemonStatus.capabilities` is always present.
+- Entries for deleted profiles are not pruned.
+
+Delivery: the design originally had the shortlist ride on the model list. Profiled
+catalogs come from the extension (`models.discover`), so the extension fetches the
+shortlist separately and relays it:
+
+- Composer (`chat-panel.ts`): after each `models` post it posts
+  `{ type: 'modelShortlist', key, shortlist }` for the panel's key, and again on
+  `models.shortlistChanged` for that key. The key is the resolved profile, else the
+  session's recorded `activeProfileId`, else the provider, so profile stars never mix
+  into the provider list. Staleness uses the same generation and open-panel guards as
+  the catalog. Webview `toggleModelStar { modelId, starred }` maps to
+  `models.shortlist.star`. Nothing is posted when the daemon lacks the capability,
+  which the panels cache per connection.
+- Settings (`settings-service.ts`, `settings-panel.ts`): `settingsModels` carries
+  `shortlist` for the request's key; `toggleModelStar` is handled outside the settings
+  mutation queue and answered with `settingsModelShortlist`, which also forwards every
+  daemon change. A shortlist failure never fails the catalog reply.
+
+Webview:
+
+- `ModelCombobox` takes `starred` and `onToggleStar`: a star at each model row's right
+  edge (filled and always visible when starred), toggled by click without selecting or
+  closing, or by Alt+S on the active row (matched by key code, ignored with Ctrl, Meta
+  or Shift so AltGr input still types). Starred state is exposed as the option's
+  description.
+- `shortlistIds` switches the empty-query view to those IDs, current first, followed by
+  a non-selectable "Type to search all N models" footer; a row unstarred while open
+  stays until the popup closes. Any query searches the full catalog. An ID not in the
+  catalog is listed, selectable and marked with `savedLabel` ("saved ID").
+- Composer: `App.tsx` keeps the last `modelShortlist` and applies it only when its key
+  matches the current profile (or a provider key with no profile), so the order of the
+  `profiles` and `modelShortlist` messages does not matter; star toggles update it
+  optimistically. Above `MODEL_PICKER_SHORTLIST_THRESHOLD` (25) models it passes
+  `shortlistIds` = current, starred, recents; at or below, the full list.
+- Settings: `useSettingsModels` keeps the shortlist keyed by scope plus provider or
+  profile ID (not the settings baseline, so stars persist across saves) and exposes
+  `starred` and `onToggleStar` only once a shortlist has arrived. Toggles are optimistic;
+  catalog replies cannot overwrite the shortlist while a toggle is outstanding (cleared by
+  the reply or a 5-second settle timeout), and the host answers a failed toggle with the
+  daemon's current shortlist so the star reverts. `ModelPicker` always lists the full
+  catalog with starred models first in starred order; a starred ID missing from the
+  catalog is listed with the item's `saved` flag ("saved ID") and selected without a
+  catalog entry, while a missing selected value keeps "saved/manual ID". Disabled pickers
+  show no stars. Starring never changes the settings draft. Primary and subagent pickers
+  share the profile's shortlist; the two session-default pickers use their provider's.
 
 ## Remaining work
 
-The shortlist, including the star toggle in combobox rows and the
-`MODEL_PICKER_SHORTLIST_THRESHOLD` and `MODEL_PICKER_RECENTS_LIMIT` constants, which do
-not exist yet. Until then every catalog lists all its models with an empty query.
+None for TASK-143. Possible follow-ups: pruning shortlist entries for deleted profiles,
+caching the shortlist capability in the settings service, and a rollback signal for a
+settings star toggle when the daemon is unreachable.
