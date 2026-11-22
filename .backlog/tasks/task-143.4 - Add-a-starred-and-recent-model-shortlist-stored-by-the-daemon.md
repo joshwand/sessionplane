@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-22 02:16'
+updated_date: '2026-11-22 02:30'
 labels: []
 dependencies:
   - TASK-143.3
@@ -52,6 +52,8 @@ Contract: shortlist key is {profileId} for profiled sessions, {provider} otherwi
 
 <!-- SECTION:NOTES:BEGIN -->
 [a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice A merged as 09830b7 (8d275ec types, 1e26546 store/RPCs/notification/capability, 827ab03 capability test updates, 4ef486d trim/blank handling and extension type fix). Recents recorded in setRunnerModel (setModel, resume onto attached runner), after resume attach (key from params.profile), and after sessions.create with explicit model. capabilities is now always present. Review: no significant defects; left as-is: no pruning of entries for deleted profiles; resume without a profile records under provider (runner is unprofiled then). Full build and suite: protocol 85, session-view 75, transcript 247, webview 1155, daemon 1319 (+5 skipped) on rerun, extension 719. First full run had runner-rpc.test.ts fail to load once; it passed alone and in the daemon rerun. Slices B (extension) then C (webview) run sequentially: both need a new session-view settings message, and disk is low.
+
+[a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice B merged (b4da9ba relay, 3f8809e webview narrowing for the new settingsModelShortlist message, 0e9a4aa review fixes). Composer: modelShortlist message after each models post and on models.shortlistChanged for the panel key; toggleModelStar -> models.shortlist.star. Key is {profileId} when resolved, else the session's recorded activeProfileId, else {provider}. Capability cached per connection in the chat panels, cleared on resubscribeAll; settings-service still calls daemon.status per loadModels/toggle (no reconnect hook). Review found a stale unprofiled models.list overwriting the key after a profile switch and a leaked key on close; fixed with tests. Full build and suite: protocol 85, session-view 75, transcript 247, webview 1155, daemon 1319 (+5 skipped), extension 738.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
