@@ -1,11 +1,11 @@
 ---
 id: TASK-143.4
 title: Add a starred and recent model shortlist stored by the daemon
-status: In Progress
+status: Pending Review
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-22 02:45'
+updated_date: '2026-11-22 02:57'
 labels: []
 dependencies:
   - TASK-143.3
@@ -23,19 +23,19 @@ The composer picker should open to a short list for large catalogs: the current 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The daemon persists starred and recent model IDs per profile and delivers them with the model list, re-sending on change
-- [ ] #2 Setting a model on a session records it as a recent for that profile, capped at a named limit
-- [ ] #3 Stars can be toggled from the composer and settings pickers and survive a daemon restart
-- [ ] #4 For catalogs above a named threshold, the composer empty-query view shows current, starred, then recent models; any query searches the full catalog
-- [ ] #5 The settings picker lists the full catalog with starred models first
-- [ ] #6 A starred or recent ID no longer in the catalog stays selectable and is marked as a saved ID
-- [ ] #7 Daemon and webview tests cover persistence, ordering and the threshold boundary
+- [x] #1 The daemon persists starred and recent model IDs per profile and delivers them with the model list, re-sending on change
+- [x] #2 Setting a model on a session records it as a recent for that profile, capped at a named limit
+- [x] #3 Stars can be toggled from the composer and settings pickers and survive a daemon restart
+- [x] #4 For catalogs above a named threshold, the composer empty-query view shows current, starred, then recent models; any query searches the full catalog
+- [x] #5 The settings picker lists the full catalog with starred models first
+- [x] #6 A starred or recent ID no longer in the catalog stays selectable and is marked as a saved ID
+- [x] #7 Daemon and webview tests cover persistence, ordering and the threshold boundary
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -56,6 +56,8 @@ Contract: shortlist key is {profileId} for profiled sessions, {provider} otherwi
 [a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice B merged (b4da9ba relay, 3f8809e webview narrowing for the new settingsModelShortlist message, 0e9a4aa review fixes). Composer: modelShortlist message after each models post and on models.shortlistChanged for the panel key; toggleModelStar -> models.shortlist.star. Key is {profileId} when resolved, else the session's recorded activeProfileId, else {provider}. Capability cached per connection in the chat panels, cleared on resubscribeAll; settings-service still calls daemon.status per loadModels/toggle (no reconnect hook). Review found a stale unprofiled models.list overwriting the key after a profile switch and a leaked key on close; fixed with tests. Full build and suite: protocol 85, session-view 75, transcript 247, webview 1155, daemon 1319 (+5 skipped), extension 738.
 
 [a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice C1 merged (906c08d, 2f132b0, 8d3dcf6, be49fa0, 6d40452, 240cc0f): ModelCombobox starred/onToggleStar (star at row edge, Alt+S by code without ctrl/meta/shift), shortlistIds view with a non-selectable "Type to search all N models" footer, saved-ID rows, unstarred rows kept until close; composer passes shortlistIds above MODEL_PICKER_SHORTLIST_THRESHOLD; App applies modelShortlist only when its key matches the current profile (key added to the composer message so profiles/shortlist order does not matter). Review fixes: footer active when only row, AltGr+S, stale shortlist after a profile switch, row jump on unstar, setsize counting the footer. Visual fixture case ?open=shortlist checked in Chromium. Full build and suite: protocol 85, session-view 75, transcript 250, webview 1179, daemon 1319 (+5 skipped), extension 738.
+
+[a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice C2 merged as 20e9874 (1aaccd5 settings stars and starred-first, 5eba241 saved flag for starred-but-missing IDs, Settings-level profile test, stale-refresh protection, failed-toggle revert via the current shortlist, shortlist keyed by scope and target only). Docs: designs/model-picker.md (status implemented, Shortlist section as implemented, delivery deviation recorded, remaining follow-ups) and basicTruths/systemArchitecture.md (Model lists) in 92fa3de. Final full build and suite on main 92fa3de: protocol 85, session-view 75, transcript 250, webview 1189, daemon 1319 (+5 skipped), extension 739, all passed. AC evidence: 1 daemon model-shortlist.test.ts (persistence, notification) and extension chat-panel-shortlist/settings tests (delivery, re-send on change); 2 daemon recents order/cap/record-path tests; 3 daemon restart test, composer and settings toggle tests; 4 model-combobox and composer-toolbar shortlist tests incl. 25 vs 26 boundary; 5 settings-shortlist starred-first test; 6 saved-ID tests in combobox, composer and settings; 7 the above. Unverified: behaviour in a real VS Code window.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -68,3 +70,9 @@ session: a93f2ca5-ecfb-4e92-af21-258279a7445f
 starting: orchestrating three Sonnet briefs (daemon+protocol, extension, webview)
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Starred and recent model shortlist: the daemon stores starred and recent model IDs per profile (per provider when unprofiled) in model-shortlist.json, records a recent whenever a model is set on a session, and serves models.shortlist.get/.star with a models.shortlistChanged broadcast. The extension relays it to the composer and settings. The combobox gains star toggles (click or Alt+S); the composer opens to current, starred and recent models above 25 entries; settings lists starred first; starred or recent IDs missing from the catalog stay selectable and are marked saved ID. Merges 09830b7, ff7ea80, 486ca3d, 20e9874; docs 92fa3de. Verified by daemon, extension and webview tests and the full workspace suite on main. A live check in VS Code remains. Session a93f2ca5-ecfb-4e92-af21-258279a7445f.
+<!-- SECTION:FINAL_SUMMARY:END -->
