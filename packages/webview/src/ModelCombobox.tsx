@@ -174,7 +174,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
     if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
   }
   function choose(row: ComboboxRow | undefined): void {
-    if (row === undefined || disabled === true) return;
+    if (row === undefined || row.kind === 'footer' || disabled === true) return;
     if (row.kind === 'empty' && emptyOption?.selectable !== true) return;
     if (row.id !== value) onSelect(row.id);
     close(true);
