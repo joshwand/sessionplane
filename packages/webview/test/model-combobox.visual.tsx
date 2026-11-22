@@ -1,6 +1,6 @@
 // Browser fixture for the shared model combobox in both hosts: the composer
 // footer (toolbar variant beside native select pills) and a settings form field.
-// Query params: ?theme=light, ?open=toolbar|field|reported.
+// Query params: ?theme=light, ?open=toolbar|field|reported|shortlist.
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ModelCombobox, type ModelComboboxItem } from '../src/ModelCombobox.js';
@@ -33,7 +33,11 @@ const reportedItems: ModelComboboxItem[] = [
   { id: 'haiku', displayName: 'Haiku 5.5' },
 ];
 
+const shortlistRecents = ['claude-opus-4-1', 'gpt-5-mini', 'saved-removed-model'];
+
 function Fixture(): JSX.Element {
+  const [shortlistValue, setShortlistValue] = useState('claude-sonnet-4');
+  const [starred, setStarred] = useState<string[]>(['claude-haiku-3.5', 'vendor/model-7']);
   const [toolbarValue, setToolbarValue] = useState('claude-sonnet-4');
   const [fieldValue, setFieldValue] = useState('saved-manual-id');
   const [reportedValue, setReportedValue] = useState('claude-opus-5-5');
@@ -44,6 +48,16 @@ function Fixture(): JSX.Element {
           <ModelCombobox id="model-select" variant="toolbar" placement="above" label="Model" items={items} value={toolbarValue} onSelect={setToolbarValue} />
           <select aria-label="Permissions"><option>Ask before edits</option><option>Auto-accept edits</option></select>
           <select aria-label="Profile"><option>Anthropic</option><option>OpenRouter</option></select>
+        </div>
+      </div>
+    </div>
+    <div style={{ width: 560, height: open === 'shortlist' ? 300 : 'auto', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', background: 'var(--vscode-sideBar-background)', border: '1px solid var(--vscode-panel-border)', padding: 8, marginBottom: 24 }}>
+      <div className="composer-footer" style={{ position: 'relative' }}>
+        <div className="toolbar-pickers">
+          <ModelCombobox id="shortlist-select" variant="toolbar" placement="above" label="Model" items={items} value={shortlistValue} onSelect={setShortlistValue}
+            starred={starred} onToggleStar={(id, on) => setStarred(prev => on ? [...prev, id] : prev.filter(x => x !== id))}
+            shortlistIds={[shortlistValue, ...starred, ...shortlistRecents]} />
+          <select aria-label="Permissions"><option>Ask before edits</option></select>
         </div>
       </div>
     </div>
@@ -67,5 +81,5 @@ createRoot(document.getElementById('root')!).render(<Fixture />);
 
 if (open !== null) {
   window.setTimeout(() => console.log(JSON.stringify([...document.querySelectorAll('.model-combobox-name, .model-combobox-id, .model-combobox-input')].slice(0, 3).map(e => [e.className, getComputedStyle(e).fontFamily, getComputedStyle(e).fontSize]))), 400);
-  window.setTimeout(() => (document.getElementById(open === 'toolbar' ? 'model-select' : open === 'reported' ? 'reported-select' : 'field-model') as HTMLButtonElement | null)?.click(), 100);
+  window.setTimeout(() => (document.getElementById(open === 'toolbar' ? 'model-select' : open === 'reported' ? 'reported-select' : open === 'shortlist' ? 'shortlist-select' : 'field-model') as HTMLButtonElement | null)?.click(), 100);
 }

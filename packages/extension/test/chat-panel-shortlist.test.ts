@@ -57,6 +57,7 @@ describe('composer model shortlist', () => {
     await tick();
     expect(posted.map((m) => m.type)).toEqual(['models', 'modelShortlist']);
     expect(posted[1]!.shortlist).toEqual(SHORTLIST);
+    expect(posted[1]!.key).toEqual({ provider: 'claude' });
     expect(getCalls(calls)).toEqual([{ key: { provider: 'claude' } }]);
   });
 
@@ -109,7 +110,7 @@ describe('composer model shortlist', () => {
     panels.routeModelShortlistChanged({ profileId: 'other' }, { starred: ['y'], recents: [] });
     expect(posted).toHaveLength(before);
     panels.routeModelShortlistChanged({ provider: 'claude' }, { starred: ['z'], recents: [] });
-    expect(posted.slice(before)).toEqual([{ type: 'modelShortlist', shortlist: { starred: ['z'], recents: [] } }]);
+    expect(posted.slice(before)).toEqual([{ type: 'modelShortlist', key: { provider: 'claude' }, shortlist: { starred: ['z'], recents: [] } }]);
   });
 
   it('forwards a star toggle with the current key and ignores malformed ones', async () => {

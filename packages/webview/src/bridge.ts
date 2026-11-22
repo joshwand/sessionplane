@@ -128,6 +128,8 @@ export type HostMessage =
   | { type: 'permissionResolved'; requestId: string }
   | { type: 'commands'; commands: CommandInfo[] }
   | { type: 'models'; models: ModelChoice[] }
+  /** Starred and recent model IDs for the session's profile; absent when the daemon lacks support. */
+  | { type: 'modelShortlist'; key: import('@vsagent/protocol').ModelShortlistKey; shortlist: import('@vsagent/protocol').ModelShortlist }
   /**
    * The provider profiles serving this session's agent, plus an unprofiled
    * row, with `currentProfileId` naming the one the session is attached under
@@ -307,6 +309,8 @@ export type ViewMessage =
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }
+  /** Star or unstar a model; the host answers with a fresh `modelShortlist`. */
+  | { type: 'toggleModelStar'; modelId: string; starred: boolean }
   /**
    * Switch the session to a different provider profile (`null` for
    * unprofiled/CLI-auth). Unlike setModel this stops and reattaches the

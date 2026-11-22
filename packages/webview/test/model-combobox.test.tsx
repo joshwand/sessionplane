@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { ModelCombobox, ROW_HEIGHT_DOUBLE, ROW_HEIGHT_SINGLE, type ModelComboboxItem } from '../src/ModelCombobox.js';
+import { ModelCombobox, ROW_HEIGHT_DOUBLE, ROW_HEIGHT_FOOTER, ROW_HEIGHT_SINGLE, type ModelComboboxItem } from '../src/ModelCombobox.js';
 import {
   buildRows,
   dedupeItems,
@@ -454,5 +454,153 @@ describe('row heights, trigger toggling, names, and Shift+Tab', () => {
     expect(input.getAttribute('aria-label')).toBe('Search models');
     expect(screen.getByRole('listbox').getAttribute('aria-label')).toBe('Model options');
     expect(screen.getByRole('button', { name: 'Model' })).toBeTruthy();
+  });
+});
+
+describe('stars', () => {
+  const starButtons = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>('.model-combobox-star'));
+
+  it('shows no star control without onToggleStar', () => {
+    const { open } = setup({ starred: ['openai/gpt-5'] });
+    open();
+    expect(starButtons()).toHaveLength(0);
+    expect(screen.getByRole('combobox').getAttribute('aria-keyshortcuts')).toBeNull();
+  });
+
+  it('clicking a star toggles without selecting or closing', () => {
+    const onToggleStar = vi.fn();
+    const { open, onSelect } = setup({ starred: ['openai/gpt-5'], onToggleStar });
+    open();
+    const buttons = starButtons();
+    expect(buttons).toHaveLength(items.length);
+    const gpt = buttons.find(b => b.closest('[role="option"]')?.textContent?.includes('GPT Five'))!;
+    expect(gpt.title).toBe('Unstar (Alt+S)');
+    expect(gpt.classList.contains('starred')).toBe(true);
+    expect(fireEvent.mouseDown(gpt)).toBe(false);
+    fireEvent.click(gpt);
+    expect(onToggleStar).toHaveBeenCalledWith('openai/gpt-5', false);
+    const sonnet = buttons.find(b => b.closest('[role="option"]')?.textContent?.includes('Sonnet'))!;
+    expect(sonnet.title).toBe('Star (Alt+S)');
+    fireEvent.click(sonnet);
+    expect(onToggleStar).toHaveBeenCalledWith('anthropic/claude-sonnet', true);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.queryByRole('listbox')).not.toBeNull();
+  });
+
+  it('Alt+S toggles the active row by key code, and advertises the shortcut', () => {
+    const onToggleStar = vi.fn();
+    const { open } = setup({ onToggleStar, starred: [] });
+    const input = open();
+    expect(input.getAttribute('aria-keyshortcuts')).toBe('Alt+S');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(fireEvent.keyDown(input, { key: 'ß', code: 'KeyS', altKey: true })).toBe(false);
+    expect(onToggleStar).toHaveBeenCalledTimes(1);
+    expect(onToggleStar).toHaveBeenCalledWith('anthropic/claude-sonnet', true);
+    fireEvent.keyDown(input, { key: 's', code: 'KeyS' });
+    expect(onToggleStar).toHaveBeenCalledTimes(1);
+  });
+
+  it('describes starred rows to assistive tech', () => {
+    const { open } = setup({ onToggleStar: vi.fn(), starred: ['openai/gpt-5'] });
+    open();
+    const options = screen.getAllByRole('option');
+    const gpt = options.find(o => o.textContent?.includes('GPT Five'))!;
+    expect(gpt.getAttribute('aria-description')).toBe('starred');
+    expect(options.filter(o => o.getAttribute('aria-description') === 'starred')).toHaveLength(1);
+  });
+
+  it('never offers a star on the empty option', () => {
+    const { open } = setup({ onToggleStar: vi.fn(), emptyOption: { label: 'Default', selectable: true } });
+    open();
+    const first = screen.getAllByRole('option')[0]!;
+    expect(first.querySelector('.model-combobox-star')).toBeNull();
+  });
+});
+
+describe('shortlist view', () => {
+  const catalog: ModelComboboxItem[] = Array.from({ length: 30 }, (_, i) => ({ id: `m/${i}`, displayName: `Model ${i}` }));
+
+  it('lists only the shortlist in order with a footer, then searches the full catalog', () => {
+    const onSelect = vi.fn();
+    render(<ModelCombobox items={catalog} value="m/3" onSelect={onSelect} label="Model" shortlistIds={['m/3', 'm/9', 'm/1', 'm/9']} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    expect(optionTexts()).toEqual(['Model 3m/3', 'Model 9m/9', 'Model 1m/1', 'Type to search all 30 models']);
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'model 2' } });
+    expect(optionTexts().some(t => t.startsWith('Model 20'))).toBe(true);
+    expect(optionTexts().some(t => t.startsWith('Type to search'))).toBe(false);
+  });
+
+  it('skips the footer for keyboard navigation and refuses to select it', () => {
+    const onSelect = vi.fn();
+    render(<ModelCombobox items={catalog} value="m/3" onSelect={onSelect} label="Model" shortlistIds={['m/3', 'm/9']} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    const input = screen.getByRole('combobox');
+    fireEvent.keyDown(input, { key: 'End' });
+    expect(input.getAttribute('aria-activedescendant')).toMatch(/-opt-1$/);
+    fireEvent.click(screen.getByText('Type to search all 30 models'));
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.queryByRole('listbox')).not.toBeNull();
+  });
+
+  it('shows a shortlisted ID absent from the catalog as selectable and saved', () => {
+    const onSelect = vi.fn();
+    render(<ModelCombobox items={catalog} value="m/3" onSelect={onSelect} label="Model" shortlistIds={['m/3', 'gone/x']} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    const row = screen.getByRole('option', { name: /gone\/x/ });
+    expect(row.textContent).toContain('(saved ID)');
+    fireEvent.click(row);
+    expect(onSelect).toHaveBeenCalledWith('gone/x');
+  });
+
+  it('uses savedLabel and sizes the footer row', () => {
+    render(<ModelCombobox items={catalog} value="m/3" onSelect={vi.fn()} label="Model" savedLabel="stale" shortlistIds={['gone/x']} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    expect(screen.getByRole('option', { name: /gone\/x/ }).textContent).toContain('(stale)');
+    const footer = screen.getByText('Type to search all 30 models').closest<HTMLElement>('[role="option"]')!;
+    expect(footer.style.height).toBe(`${ROW_HEIGHT_FOOTER}px`);
+    expect(footer.getAttribute('aria-disabled')).toBe('true');
+  });
+});
+
+describe('review follow-ups', () => {
+  const catalog: ModelComboboxItem[] = Array.from({ length: 30 }, (_, i) => ({ id: `m/${i}`, displayName: `Model ${i}` }));
+
+  it('has no active row when nothing is selectable', () => {
+    render(<ModelCombobox items={catalog} value="" onSelect={vi.fn()} label="Model" shortlistIds={[]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    expect(optionTexts()).toEqual(['Type to search all 30 models']);
+    expect(document.querySelector('.model-combobox-option.active')).toBeNull();
+    expect(screen.getByRole('combobox').hasAttribute('aria-activedescendant')).toBe(false);
+  });
+
+  it('counts only selectable rows in aria-setsize and omits it on the footer', () => {
+    render(<ModelCombobox items={catalog} value="m/3" onSelect={vi.fn()} label="Model" shortlistIds={['m/3', 'm/9']} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    const options = screen.getAllByRole('option');
+    expect(options[0]!.getAttribute('aria-setsize')).toBe('2');
+    expect(options[2]!.hasAttribute('aria-setsize')).toBe(false);
+    expect(options[2]!.hasAttribute('aria-posinset')).toBe(false);
+  });
+
+  it('does not toggle on Ctrl+Alt+S (AltGr), Meta or Shift variants', () => {
+    const onToggleStar = vi.fn();
+    const { open } = setup({ onToggleStar });
+    const input = open();
+    fireEvent.keyDown(input, { code: 'KeyS', altKey: true, ctrlKey: true });
+    fireEvent.keyDown(input, { code: 'KeyS', altKey: true, metaKey: true });
+    fireEvent.keyDown(input, { code: 'KeyS', altKey: true, shiftKey: true });
+    expect(onToggleStar).not.toHaveBeenCalled();
+  });
+
+  it('keeps a row unstarred while open and drops it after reopening', () => {
+    const ids = ['m/3', 'm/9', 'm/1'];
+    const view = render(<ModelCombobox items={catalog} value="m/3" onSelect={vi.fn()} label="Model" shortlistIds={ids} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    view.rerender(<ModelCombobox items={catalog} value="m/3" onSelect={vi.fn()} label="Model" shortlistIds={['m/3', 'm/1', 'm/20']} />);
+    expect(optionTexts().map(t => t.replace(/m\/\d+$/, ''))).toEqual(['Model 3', 'Model 9', 'Model 1', 'Model 20', 'Type to search all 30 models']);
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    expect(optionTexts().map(t => t.replace(/m\/\d+$/, ''))).toEqual(['Model 3', 'Model 1', 'Model 20', 'Type to search all 30 models']);
   });
 });
