@@ -80,7 +80,7 @@ describe("ChatPanels provider profile wiring", () => {
       }
     ).postModels("session-1", panel);
 
-    expect(daemonCalls).toEqual(["models.discover"]);
+    expect(daemonCalls.filter((method) => method !== "daemon.status")).toEqual(["models.discover"]);
     expect(posted).toEqual([
       {
         type: "models",
@@ -124,6 +124,6 @@ describe("ChatPanels provider profile wiring", () => {
     ).postModels("session-1", panel);
 
     expect(posted).toEqual([{ type: "models", models }]);
-    expect(calls).toEqual([{ method: "models.list", params: { sessionId: "session-1" } }]);
+    expect(calls.filter((call) => call.method !== "daemon.status")).toEqual([{ method: "models.list", params: { sessionId: "session-1" } }]);
   });
 });

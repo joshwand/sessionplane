@@ -5,7 +5,10 @@ import {
   type RpcRequestMap,
   validateProfile,
   withCatalogOverrides,
+  type AgentProvider,
   type ModelCatalogEntry,
+  type ModelShortlist,
+  type ModelShortlistKey,
   type ProviderProfile,
 } from '@vsagent/protocol';
 import { createHash } from 'node:crypto';
@@ -39,7 +42,7 @@ export interface SettingsStorage {
 }
 
 export interface SettingsModelClient {
-  request<M extends 'models.list' | 'models.discover'>(method: M, params: RpcRequestMap[M]['params']): Promise<RpcRequestMap[M]['result']>;
+  request<M extends 'models.list' | 'models.discover' | 'daemon.status' | 'models.shortlist.get' | 'models.shortlist.star'>(method: M, params: RpcRequestMap[M]['params']): Promise<RpcRequestMap[M]['result']>;
 }
 
 type RecordValue = Record<string, unknown>;
@@ -94,7 +97,43 @@ export class SettingsService {
     return { type: 'settingsSnapshot', requestId, snapshot, baseline: await this.baseline(scope) };
   }
 
+  /** The daemon's shortlist for a loadModels request; a missing capability or any failure yields no shortlist. */
+  private async loadShortlist(message: Extract<SettingsViewMessage, { type: 'loadModels' }>): Promise<ModelShortlist | undefined> {
+    const key = this.shortlistKey(message);
+    if (key === undefined || !this.modelClient) return undefined;
+    try {
+      const status = await this.modelClient.request('daemon.status', {});
+      if (status.capabilities?.modelShortlist === undefined) return undefined;
+      return await this.modelClient.request('models.shortlist.get', { key });
+    } catch { return undefined; }
+  }
+
+  /** Validates a scope plus provider-or-profile target and returns the daemon shortlist key; only the profile ID is ever sent. */
+  private shortlistKey(message: { scope: SettingsScope; provider?: AgentProvider; profileId?: string }): ModelShortlistKey | undefined {
+    if (!this.validScope(message.scope) || (message.provider === undefined) === (message.profileId === undefined)) return undefined;
+    if (message.provider !== undefined) return message.provider === 'claude' || message.provider === 'codex' ? { provider: message.provider } : undefined;
+    if (typeof message.profileId !== 'string' || !safeProfileId(message.profileId) || !this.validScope(message.scope, message.profileId)) return undefined;
+    if (!resolveProfileDefinitions(this.config(message.scope)).profiles.some(profile => profile.id === message.profileId)) return undefined;
+    return { profileId: message.profileId };
+  }
+
+  /** Stars or unstars a model; not a settings write, so it bypasses the mutation queue. Returns undefined when rejected or unsupported. */
+  async toggleModelStar(message: Extract<SettingsViewMessage, { type: 'toggleModelStar' }>): Promise<Extract<SettingsHostMessage, { type: 'settingsModelShortlist' }> | undefined> {
+    const key = this.shortlistKey(message);
+    if (key === undefined || !this.modelClient || typeof message.modelId !== 'string' || message.modelId === '' || typeof message.starred !== 'boolean') return undefined;
+    const status = await this.modelClient.request('daemon.status', {});
+    if (status.capabilities?.modelShortlist === undefined) return undefined;
+    const shortlist = await this.modelClient.request('models.shortlist.star', { key, modelId: message.modelId, starred: message.starred });
+    return { type: 'settingsModelShortlist', ...('provider' in key ? { provider: key.provider } : { profileId: key.profileId }), shortlist };
+  }
+
   async loadModels(message: Extract<SettingsViewMessage, { type: 'loadModels' }>): Promise<Extract<SettingsHostMessage, { type: 'settingsModels' }>> {
+    const response = await this.loadCatalog(message);
+    const shortlist = await this.loadShortlist(message);
+    return shortlist === undefined ? response : { ...response, shortlist };
+  }
+
+  private async loadCatalog(message: Extract<SettingsViewMessage, { type: 'loadModels' }>): Promise<Extract<SettingsHostMessage, { type: 'settingsModels' }>> {
     const fallback = (catalog: readonly ModelCatalogEntry[] = []): Extract<SettingsHostMessage, { type: 'settingsModels' }> => ({ type: 'settingsModels', requestId: message.requestId, catalog: [...catalog], source: 'fallback', error: 'unavailable' });
     if (!this.validScope(message.scope) || (message.refresh !== undefined && typeof message.refresh !== 'boolean') || (message.provider === undefined) === (message.profileId === undefined)) return fallback();
     if (message.provider !== undefined) {

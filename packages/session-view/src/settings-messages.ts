@@ -107,6 +107,7 @@ export type SettingsViewMessage =
 
 export type SettingsHostMessage =
   | { type: 'settingsModels'; requestId: string; catalog: ModelCatalogEntry[]; source: 'live' | 'cached' | 'stale' | 'fallback'; error?: 'auth' | 'timeout' | 'unsupported' | 'unavailable'; shortlist?: ModelShortlist }
+  | { type: 'settingsModelShortlist'; provider?: AgentProvider; profileId?: string; shortlist: ModelShortlist }
   | { type: 'settingsSnapshot'; requestId: string; snapshot: SettingsSnapshot; baseline: string }
   | { type: 'settingsResult'; requestId: string; ok: true; snapshot: SettingsSnapshot; baseline: string }
   | { type: 'settingsResult'; requestId: string; ok: false; error: string; code: 'validation' | 'conflict' | 'storage' | 'notFound'; snapshot?: SettingsSnapshot; baseline?: string };

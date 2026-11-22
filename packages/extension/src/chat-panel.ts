@@ -6,7 +6,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 
 import * as vscode from 'vscode';
 
-import type { AgentProvider, Attachment, ChainSummary, ChatItem, DetachedJob, ModelCatalogEntry, ProviderProfile, RpcRequestMap, Session, TaskNode, TaskRef } from '@vsagent/protocol';
+import type { AgentProvider, Attachment, ChainSummary, ChatItem, DetachedJob, ModelCatalogEntry, ModelShortlist, ModelShortlistKey, ProviderProfile, RpcRequestMap, Session, TaskNode, TaskRef } from '@vsagent/protocol';
 import { FILE_SEARCH_LIMIT, RpcErrorCodes } from '@vsagent/protocol';
 
 import { DaemonRpcError, type DaemonClient } from './daemon-client.js';
@@ -110,6 +110,7 @@ type ViewMessage =
   | { type: 'openDiff'; path: string; toolUseId: string; timestamp?: string }
   | { type: 'setPermissionMode'; mode: string }
   | { type: 'setModel'; model: string }
+  | { type: 'toggleModelStar'; modelId: string; starred: boolean }
   | { type: 'setProfile'; profileId: string | null }
   | { type: 'getSettings' }
   | { type: 'forkFrom'; atUuid: string }
@@ -143,6 +144,11 @@ export interface SubagentView {
 export interface JumpTarget {
   uuid: string;
   cursor: string;
+}
+
+function sameShortlistKey(a: ModelShortlistKey, b: ModelShortlistKey): boolean {
+  if ('profileId' in a) return 'profileId' in b && a.profileId === b.profileId;
+  return 'provider' in b && a.provider === b.provider;
 }
 
 /** One row of the composer's provider-profile picker; mirrors the webview's ComposerProfileOption. */
@@ -232,6 +238,8 @@ export class ChatPanels {
   // Bumped whenever a session's composer catalog request starts or its profile
   // changes, so a slower discovery result can tell it has been superseded.
   private readonly modelCatalogGeneration = new Map<string, number>();
+  /** Daemon shortlist key of each open panel's current model catalog (profile when it has one, else provider). */
+  private readonly shortlistKeys = new Map<string, ModelShortlistKey>();
   /** Toasts awaiting a choice in this VS Code window. */
   private readonly permissionNotifications = new PermissionNotificationController();
   /** Session whose panel was last focused, for commands that target "the chat". */
@@ -479,16 +487,49 @@ export class ChatPanels {
       if (launch?.profile !== undefined) {
         if (!this.stillOpen(sessionId, panel) || this.modelCatalogGeneration.get(sessionId) !== generation) return;
         void panel.webview.postMessage({ type: 'models', models: composerModelRows(launch.profile.catalog) });
+        void this.postShortlist(sessionId, panel, generation, { profileId: launch.profile.id });
         this.emptyModelLists.delete(sessionId);
         void this.postDiscoveredModels(sessionId, panel, generation, launch.profile, launch.profileSecret);
         return;
       }
       const { models } = await this.client.call('models.list', { sessionId });
       void panel.webview.postMessage({ type: 'models', models });
+      void this.postShortlist(sessionId, panel, generation, { provider: this.codexSessions.has(sessionId) ? 'codex' : 'claude' });
       if (models.length === 0) this.emptyModelLists.add(sessionId);
       else this.emptyModelLists.delete(sessionId);
     } catch (error) {
       this.log(`models list failed for ${sessionId}: ${String(error)}`);
+    }
+  }
+
+  /**
+   * Record the panel's shortlist key and post its starred and recent models.
+   * Sends nothing when the daemon lacks the shortlist capability, the request
+   * fails, or a newer catalog request (such as a profile switch) supersedes it.
+   */
+  private async postShortlist(sessionId: string, panel: vscode.WebviewPanel, generation: number, key: ModelShortlistKey): Promise<void> {
+    this.shortlistKeys.set(sessionId, key);
+    try {
+      if (!(await this.shortlistSupported())) return;
+      const shortlist = await this.client.call('models.shortlist.get', { key });
+      if (!this.stillOpen(sessionId, panel) || this.modelCatalogGeneration.get(sessionId) !== generation) return;
+      void panel.webview.postMessage({ type: 'modelShortlist', shortlist });
+    } catch (error) {
+      this.log(`model shortlist failed for ${sessionId}: ${String(error)}`);
+    }
+  }
+
+  private async shortlistSupported(): Promise<boolean> {
+    const status = await this.client.call('daemon.status', {});
+    return status.capabilities?.modelShortlist !== undefined;
+  }
+
+  /** Re-post a changed shortlist to every panel whose current key matches. */
+  routeModelShortlistChanged(key: ModelShortlistKey, shortlist: ModelShortlist): void {
+    for (const [sessionId, panel] of this.panels) {
+      const current = this.shortlistKeys.get(sessionId);
+      if (current === undefined || !sameShortlistKey(current, key)) continue;
+      void panel.webview.postMessage({ type: 'modelShortlist', shortlist });
     }
   }
 
@@ -783,6 +824,7 @@ export class ChatPanels {
       this.sessionRoots.delete(sessionId);
       this.emptyModelLists.delete(sessionId);
       this.modelCatalogGeneration.delete(sessionId);
+      this.shortlistKeys.delete(sessionId);
       this.pendingSubagents.delete(sessionId);
       this.pendingJumps.delete(sessionId);
       this.readyPanels.delete(sessionId);
@@ -1031,6 +1073,17 @@ export class ChatPanels {
       case 'getSettings':
         await this.postSettings(sessionId, panel);
         break;
+      case 'toggleModelStar': {
+        const key = this.shortlistKeys.get(sessionId);
+        if (key === undefined || typeof message.modelId !== 'string' || message.modelId === '' || typeof message.starred !== 'boolean') break;
+        try {
+          if (!(await this.shortlistSupported())) break;
+          await this.client.call('models.shortlist.star', { key, modelId: message.modelId, starred: message.starred });
+        } catch (error) {
+          this.log(`model star failed for ${sessionId}: ${String(error)}`);
+        }
+        break;
+      }
       case 'setModel':
         // A session with no live runner is not resumed just to apply a model
         // pick: the pick is remembered and carried into sessions.resume the

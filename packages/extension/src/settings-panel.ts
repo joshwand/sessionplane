@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import type { ModelShortlist, ModelShortlistKey } from '@vsagent/protocol';
 import type { SettingsHostMessage, SettingsScope, SettingsViewMessage } from '@vsagent/session-view';
 import { CONFIG_SECTION } from './preferences.js';
 import { SettingsService, type SettingsStorage } from './settings-service.js';
@@ -88,6 +89,16 @@ export class SettingsPanel implements vscode.Disposable {
     this.panel.onDidDispose(() => { this.panel = undefined; });
   }
 
+  /** Forwards a daemon shortlist change to the settings webview, which filters by key. */
+  routeModelShortlistChanged(key: ModelShortlistKey, shortlist: ModelShortlist): void {
+    if (this.panel === undefined) return;
+    void this.panel.webview.postMessage({
+      type: 'settingsModelShortlist',
+      ...('provider' in key ? { provider: key.provider } : { profileId: key.profileId }),
+      shortlist,
+    });
+  }
+
   private async receive(message: unknown): Promise<void> {
     if (!isSettingsMessage(message)) return;
     const activePanel = this.panel;
@@ -102,7 +113,13 @@ export class SettingsPanel implements vscode.Disposable {
       if (this.panel === activePanel && this.modelGenerations.get(key) === generation && loadGeneration === this.loadGeneration && this.sameScope(message.scope, this.currentScope)) void activePanel.webview.postMessage(response);
       return;
     }
-    if (message.type === 'toggleModelStar') return;
+    if (message.type === 'toggleModelStar') {
+      try {
+        const reply = await this.service.toggleModelStar(message);
+        if (reply !== undefined && this.panel === activePanel) void activePanel.webview.postMessage(reply);
+      } catch { /* the shortlistChanged notification re-syncs on success; a failed toggle leaves the webview unchanged */ }
+      return;
+    }
     this.currentScope = message.scope;
     try {
       if (message.type === 'ready' || message.type === 'loadSettings') {
@@ -158,6 +175,6 @@ function isSettingsMessage(value: unknown): value is SettingsViewMessage {
   // limits the webview boundary to the concrete message family and rejects
   // malformed scope/request envelopes before any service call.
   return isRecord(value) && typeof value.type === 'string' && typeof value.requestId === 'string' && isSettingsScope(value.scope) && [
-    'ready', 'loadSettings', 'loadModels', 'setProfileEnabled', 'saveDefault', 'resetDefault', 'saveProfile', 'resetProfile', 'deleteProfile', 'setProviderKey', 'removeProviderKey', 'saveEnvironment', 'removeEnvironment', 'setPrimaryProfile',
+    'ready', 'loadSettings', 'loadModels', 'toggleModelStar', 'setProfileEnabled', 'saveDefault', 'resetDefault', 'saveProfile', 'resetProfile', 'deleteProfile', 'setProviderKey', 'removeProviderKey', 'saveEnvironment', 'removeEnvironment', 'setPrimaryProfile',
   ].includes(value.type);
 }

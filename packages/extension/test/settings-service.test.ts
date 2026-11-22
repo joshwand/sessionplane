@@ -3,6 +3,7 @@ import type { SettingsScope } from '@vsagent/session-view';
 import { SettingsService, type SettingsStorage } from '../src/settings-service.js';
 
 const user: SettingsScope = { kind: 'user' };
+const SHORTLIST_METHODS = ['daemon.status', 'models.shortlist.get', 'models.shortlist.star'];
 
 function fake() {
   const values: Record<string, unknown> = { providerProfiles: { custom: { displayName: 'Custom', baseUrl: 'https://example.test', harnesses: ['codex'], credentialEnvVar: 'CUSTOM_KEY', catalog: [{ id: 'model', canonical: 'model' }], primaryModel: 'model', subagentModel: 'model', unknownFutureField: { keep: true } } } };
@@ -374,7 +375,7 @@ describe('visibility and catalog host bridge', () => {
   it('blocks untrusted workspace discovery before keys or RPC while allowing CLI lists', async () => {
     const b = bridge(false);
     expect(await b.service.loadModels({ type: 'loadModels', requestId: 'models', scope: b.workspace, profileId: 'openrouter' })).toMatchObject({ source: 'fallback', error: 'unavailable' });
-    expect(b.reads()).toBe(0); expect(b.requests).toEqual([]);
+    expect(b.reads()).toBe(0); expect(b.requests.filter(r => !SHORTLIST_METHODS.includes(r.method))).toEqual([]);
     expect(await b.service.loadModels({ type: 'loadModels', requestId: 'cli', scope: b.workspace, provider: 'codex' })).toMatchObject({ source: 'cached', catalog: [{ id: 'cli', canonical: 'cli', displayName: 'CLI model' }] }); expect(b.reads()).toBe(0);
   });
   it('skips noAuth keys and rejects malformed or unknown selectors before RPC', async () => {
@@ -383,7 +384,7 @@ describe('visibility and catalog host bridge', () => {
     expect(b.reads()).toBe(0); expect(b.requests[0]!.params).not.toHaveProperty('credential');
     for (const target of [{ provider: 'codex', profileId: 'openrouter' }, { profileId: 'unknown' }, { provider: 'unknown' }, { profileId: 'openrouter', refresh: 'yes' }]) {
       expect(await b.service.loadModels({ type: 'loadModels', requestId: 'bad', scope: user, ...target } as never)).toMatchObject({ source: 'fallback', error: 'unavailable' });
-    } expect(b.requests).toHaveLength(1);
+    } expect(b.requests.filter(r => !SHORTLIST_METHODS.includes(r.method))).toHaveLength(1);
   });
 });
 
@@ -403,5 +404,59 @@ describe('catalog model metadata', () => {
     const loaded = await service.load(user, 'load');
     if (loaded.type !== 'settingsSnapshot') throw new Error('Expected snapshot');
     expect(loaded.snapshot.profiles.find(p => p.id === 'custom')?.fields.catalog).toEqual([entry]);
+  });
+});
+
+describe('SettingsService model shortlist', () => {
+  const SHORTLIST = { starred: ['a'], recents: ['b'] };
+  function withClient(options: { capable?: boolean; shortlistFails?: boolean } = {}) {
+    const calls: { method: string; params: unknown }[] = [];
+    const storage: SettingsStorage = { effective: () => undefined, local: () => undefined, availableScopes: () => [user], update: async () => undefined };
+    const secrets = { get: async () => undefined, store: async () => undefined, delete: async () => undefined };
+    const modelClient = {
+      request: async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        if (method === 'daemon.status') return { capabilities: options.capable === false ? {} : { modelShortlist: { rpcVersion: 1 } } };
+        if (method === 'models.list') return { models: [{ value: 'opus', displayName: 'Opus' }], source: 'live' };
+        if (options.shortlistFails) throw new Error('shortlist down');
+        return SHORTLIST;
+      },
+    };
+    return { calls, service: new SettingsService(storage, secrets, {}, modelClient as never) };
+  }
+
+  it('includes the provider shortlist in the catalog reply', async () => {
+    const { calls, service } = withClient();
+    const reply = await service.loadModels({ type: 'loadModels', requestId: 'r', scope: user, provider: 'claude' });
+    expect(reply).toMatchObject({ source: 'live', shortlist: SHORTLIST });
+    expect(calls.find((c) => c.method === 'models.shortlist.get')!.params).toEqual({ key: { provider: 'claude' } });
+  });
+
+  it('omits the shortlist without the capability', async () => {
+    const { service } = withClient({ capable: false });
+    const reply = await service.loadModels({ type: 'loadModels', requestId: 'r', scope: user, provider: 'claude' });
+    expect(reply.shortlist).toBeUndefined();
+  });
+
+  it('keeps the catalog when the shortlist fails', async () => {
+    const { service } = withClient({ shortlistFails: true });
+    const reply = await service.loadModels({ type: 'loadModels', requestId: 'r', scope: user, provider: 'claude' });
+    expect(reply.catalog).toEqual([{ id: 'opus', canonical: 'opus', displayName: 'Opus' }]);
+    expect(reply.shortlist).toBeUndefined();
+  });
+
+  it('stars a provider model and replies with the changed shortlist', async () => {
+    const { calls, service } = withClient();
+    const reply = await service.toggleModelStar({ type: 'toggleModelStar', requestId: 'r', scope: user, provider: 'codex', modelId: 'm', starred: true });
+    expect(reply).toEqual({ type: 'settingsModelShortlist', provider: 'codex', shortlist: SHORTLIST });
+    expect(calls.find((c) => c.method === 'models.shortlist.star')!.params).toEqual({ key: { provider: 'codex' }, modelId: 'm', starred: true });
+  });
+
+  it('rejects a toggle with both or neither target, or a bad profile id', async () => {
+    const { calls, service } = withClient();
+    for (const target of [{}, { provider: 'claude' as const, profileId: 'p' }, { profileId: '../x' }]) {
+      expect(await service.toggleModelStar({ type: 'toggleModelStar', requestId: 'r', scope: user, modelId: 'm', starred: true, ...target })).toBeUndefined();
+    }
+    expect(calls).toHaveLength(0);
   });
 });
