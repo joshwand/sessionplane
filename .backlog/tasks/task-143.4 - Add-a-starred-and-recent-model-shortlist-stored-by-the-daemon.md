@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-22 02:30'
+updated_date: '2026-11-22 02:45'
 labels: []
 dependencies:
   - TASK-143.3
@@ -54,6 +54,8 @@ Contract: shortlist key is {profileId} for profiled sessions, {provider} otherwi
 [a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice A merged as 09830b7 (8d275ec types, 1e26546 store/RPCs/notification/capability, 827ab03 capability test updates, 4ef486d trim/blank handling and extension type fix). Recents recorded in setRunnerModel (setModel, resume onto attached runner), after resume attach (key from params.profile), and after sessions.create with explicit model. capabilities is now always present. Review: no significant defects; left as-is: no pruning of entries for deleted profiles; resume without a profile records under provider (runner is unprofiled then). Full build and suite: protocol 85, session-view 75, transcript 247, webview 1155, daemon 1319 (+5 skipped) on rerun, extension 719. First full run had runner-rpc.test.ts fail to load once; it passed alone and in the daemon rerun. Slices B (extension) then C (webview) run sequentially: both need a new session-view settings message, and disk is low.
 
 [a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice B merged (b4da9ba relay, 3f8809e webview narrowing for the new settingsModelShortlist message, 0e9a4aa review fixes). Composer: modelShortlist message after each models post and on models.shortlistChanged for the panel key; toggleModelStar -> models.shortlist.star. Key is {profileId} when resolved, else the session's recorded activeProfileId, else {provider}. Capability cached per connection in the chat panels, cleared on resubscribeAll; settings-service still calls daemon.status per loadModels/toggle (no reconnect hook). Review found a stale unprofiled models.list overwriting the key after a profile switch and a leaked key on close; fixed with tests. Full build and suite: protocol 85, session-view 75, transcript 247, webview 1155, daemon 1319 (+5 skipped), extension 738.
+
+[a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice C1 merged (906c08d, 2f132b0, 8d3dcf6, be49fa0, 6d40452, 240cc0f): ModelCombobox starred/onToggleStar (star at row edge, Alt+S by code without ctrl/meta/shift), shortlistIds view with a non-selectable "Type to search all N models" footer, saved-ID rows, unstarred rows kept until close; composer passes shortlistIds above MODEL_PICKER_SHORTLIST_THRESHOLD; App applies modelShortlist only when its key matches the current profile (key added to the composer message so profiles/shortlist order does not matter). Review fixes: footer active when only row, AltGr+S, stale shortlist after a profile switch, row jump on unstar, setsize counting the footer. Visual fixture case ?open=shortlist checked in Chromium. Full build and suite: protocol 85, session-view 75, transcript 250, webview 1179, daemon 1319 (+5 skipped), extension 738.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
