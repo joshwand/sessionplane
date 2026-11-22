@@ -228,7 +228,7 @@ describe('ComposerToolbar: model picker', () => {
   const trigger = (): HTMLButtonElement => screen.getByRole('button', { name: 'Model' }) as HTMLButtonElement;
   const open = (): HTMLInputElement => {
     fireEvent.click(trigger());
-    return screen.getByRole('combobox', { name: 'Model' }) as HTMLInputElement;
+    return screen.getByRole('combobox', { name: 'Search models' }) as HTMLInputElement;
   };
   const optionTexts = (): string[] => within(screen.getByRole('listbox')).queryAllByRole('option').map((o) => o.textContent ?? '');
 

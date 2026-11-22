@@ -13,7 +13,7 @@ function props(overrides: Partial<ModelPickerProps> = {}): ModelPickerProps {
 const LABEL = 'Primary model';
 const open = (): HTMLInputElement => {
   fireEvent.click(screen.getByRole('button', { name: LABEL }));
-  return screen.getByRole('combobox', { name: LABEL }) as HTMLInputElement;
+  return screen.getByRole('combobox', { name: 'Search models' }) as HTMLInputElement;
 };
 const optionTexts = (): string[] => screen.queryAllByRole('option').map(option => option.textContent ?? '');
 stubElementSizes();

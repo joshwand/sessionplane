@@ -44,6 +44,9 @@ export function rowHeight(row: ComboboxRow): number {
   return row.kind === 'item' && (row.item?.displayName ?? row.id) !== row.id ? ROW_HEIGHT_DOUBLE : ROW_HEIGHT_SINGLE;
 }
 const POPUP_MIN_WIDTH = 360;
+const POPUP_MAX_PX = 480;
+const VIEWPORT_MARGIN = 8;
+const SEARCH_LABEL = 'Search models';
 const LIST_MAX_HEIGHT = 280;
 const ROW_OVERSCAN = 6;
 const IME_KEY_CODE = 229;
@@ -65,6 +68,8 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [openUp, setOpenUp] = useState(false);
+  const [shiftX, setShiftX] = useState(0);
+  const wasOpenOnPress = useRef<boolean | null>(null);
   const [triggerWidth, setTriggerWidth] = useState<number | undefined>(undefined);
   const variant = props.variant ?? 'field';
   const inputId = `${baseId}-search`;
@@ -100,10 +105,15 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
     },
     count: open ? rows.length : 0,
     getScrollElement: () => scrollRef.current,
+    getItemKey: index => { const row = rows[index]; return row === undefined ? index : `${row.kind}:${row.id}`; },
     estimateSize: index => { const row = rows[index]; return row === undefined ? ROW_HEIGHT_ESTIMATE : rowHeight(row); },
     overscan: ROW_OVERSCAN,
     initialRect: { width: 0, height: LIST_MAX_HEIGHT },
   });
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [rows, virtualizer]);
 
   useEffect(() => {
     if (open) virtualizer.scrollToIndex(activeIndex);
@@ -131,6 +141,8 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect !== undefined) {
       setTriggerWidth(rect.width > 0 ? rect.width : undefined);
+      const popupWidth = Math.min(Math.max(POPUP_MIN_WIDTH, rect.width), POPUP_MAX_PX, window.innerWidth - VIEWPORT_MARGIN * 2);
+      setShiftX(Math.min(0, window.innerWidth - VIEWPORT_MARGIN - popupWidth - rect.left));
       const below = window.innerHeight - rect.bottom;
       setOpenUp(props.placement === undefined ? below < LIST_MAX_HEIGHT && rect.top > below : props.placement === 'above');
     } else setOpenUp(props.placement === 'above');
@@ -167,6 +179,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
       case 'Home': if (open) { event.preventDefault(); setActive(firstSelectable); } break;
       case 'End': if (open) { event.preventDefault(); setActive(Math.max(firstSelectable, rows.map((_, index) => index).filter(isSelectable).pop() ?? 0)); } break;
       case 'Enter': if (open) { event.preventDefault(); choose(rows[activeIndex]); } break;
+      case 'Tab': if (open && event.shiftKey) { event.preventDefault(); close(true); } break;
       case 'Escape': if (open) { event.preventDefault(); event.stopPropagation(); event.nativeEvent.stopImmediatePropagation(); close(true); } break;
       default: break;
     }
@@ -176,22 +189,23 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
     onBlur={event => { if (open && !event.currentTarget.contains(event.relatedTarget)) close(false); }}>
     <button type="button" id={baseId} ref={triggerRef} className="model-combobox-trigger"
       aria-label={label} aria-describedby={props.ariaDescribedBy} aria-haspopup="listbox" aria-expanded={open} disabled={disabled} title={title ?? (currentItem?.displayName !== undefined && currentItem.displayName !== value ? value : undefined)}
-      onClick={() => { if (open) close(true); else openList(); }}>
+      onMouseDown={() => { wasOpenOnPress.current = open; }}
+      onClick={() => { const wasOpen = wasOpenOnPress.current ?? open; wasOpenOnPress.current = null; if (wasOpen) close(true); else openList(); }}>
       <span className="model-combobox-trigger-text">{currentText}</span>
       <svg className="model-combobox-chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
         <path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     </button>
     {open && <div className={`model-combobox-popup${openUp ? ' above' : ''}`}
-      style={{ maxWidth: POPUP_MAX_WIDTH, minWidth: Math.max(POPUP_MIN_WIDTH, triggerWidth ?? 0) }}
+      style={{ maxWidth: POPUP_MAX_WIDTH, minWidth: `min(${Math.max(POPUP_MIN_WIDTH, triggerWidth ?? 0)}px, calc(100vw - ${VIEWPORT_MARGIN * 2}px))`, left: shiftX }}
       onMouseDown={event => { if (event.target !== inputRef.current) event.preventDefault(); }}>
       <input ref={inputRef} role="combobox" type="text" className="model-combobox-input" id={inputId}
-        aria-label={label} aria-describedby={props.ariaDescribedBy} aria-expanded aria-controls={listId} aria-autocomplete="list"
+        aria-label={SEARCH_LABEL} aria-describedby={props.ariaDescribedBy} aria-expanded aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={rows.length > 0 ? optionId(activeIndex) : undefined}
         placeholder={SEARCH_PLACEHOLDER} value={query} disabled={disabled} autoComplete="off" spellCheck={false}
         onChange={event => { setQuery(event.target.value); setActive(buildRows({ items, value, query: event.target.value, ...(emptyOption !== undefined ? { emptyOption } : {}) }).firstMatchIndex); }} />
       <div ref={scrollRef} className="model-combobox-scroll" style={{ maxHeight: LIST_MAX_HEIGHT }}>
-        <div id={listId} role="listbox" aria-label={label}
+        <div id={listId} role="listbox" aria-label={`${label} options`}
           style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
           {virtualizer.getVirtualItems().map(virtual => {
             const row = rows[virtual.index];

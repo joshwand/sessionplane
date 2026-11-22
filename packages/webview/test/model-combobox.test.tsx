@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { ModelCombobox, type ModelComboboxItem } from '../src/ModelCombobox.js';
+import { ModelCombobox, ROW_HEIGHT_DOUBLE, ROW_HEIGHT_SINGLE, type ModelComboboxItem } from '../src/ModelCombobox.js';
 import {
   buildRows,
   dedupeItems,
@@ -403,5 +403,56 @@ describe('persistent trigger, checkmark, and variant', () => {
     cleanup();
     const second = setup();
     expect(second.container.querySelector('.model-combobox.field')).not.toBeNull();
+  });
+});
+
+describe('row heights, trigger toggling, names, and Shift+Tab', () => {
+  const heightItems: ModelComboboxItem[] = [
+    { id: 'two-line', displayName: 'Alpha' },
+    { id: 'one-line' },
+  ];
+  const expectHeightsMatchContent = (): void => {
+    const options = screen.getAllByRole('option');
+    for (const option of options) {
+      const expected = option.querySelector('.model-combobox-id') !== null ? ROW_HEIGHT_DOUBLE : ROW_HEIGHT_SINGLE;
+      expect((option as HTMLElement).style.height).toBe(`${expected}px`);
+    }
+  };
+
+  it('resizes rows when a same-length filter swaps a two-line row for a one-line row', () => {
+    const { open } = setup({ items: heightItems, value: '' });
+    const input = open();
+    fireEvent.change(input, { target: { value: 'two-line' } });
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expectHeightsMatchContent();
+    expect(screen.getAllByRole('option')[0]?.querySelector('.model-combobox-id')).not.toBeNull();
+    fireEvent.change(input, { target: { value: 'one-line' } });
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expectHeightsMatchContent();
+    expect(screen.getAllByRole('option')[0]?.querySelector('.model-combobox-id')).toBeNull();
+  });
+
+  it('closes on a trigger click that follows a mousedown made while open', () => {
+    const { open } = setup();
+    open();
+    const trigger = screen.getByRole('button', { name: 'Model' });
+    fireEvent.mouseDown(trigger);
+    fireEvent.click(trigger);
+    expect(screen.queryByRole('combobox')).toBeNull();
+  });
+
+  it('closes on Shift+Tab from the input', () => {
+    const { open } = setup();
+    const input = open();
+    fireEvent.keyDown(input, { key: 'Tab', shiftKey: true });
+    expect(screen.queryByRole('combobox')).toBeNull();
+  });
+
+  it('names the search input and listbox distinctly from the trigger', () => {
+    const { open } = setup();
+    const input = open();
+    expect(input.getAttribute('aria-label')).toBe('Search models');
+    expect(screen.getByRole('listbox').getAttribute('aria-label')).toBe('Model options');
+    expect(screen.getByRole('button', { name: 'Model' })).toBeTruthy();
   });
 });

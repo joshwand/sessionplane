@@ -27,14 +27,14 @@ function optionId(option: HTMLElement): string {
 export function optionIds(label: string): string[] {
   fireEvent.click(screen.getByRole('button', { name: label }));
   const ids = screen.queryAllByRole('option').map(optionId);
-  fireEvent.keyDown(screen.getByRole('combobox', { name: label }), { key: 'Escape' });
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search models' }), { key: 'Escape' });
   return ids;
 }
 
 /** Opens the combobox, filters by the ID, and clicks the row for exactly that ID. */
 export function pick(label: string, id: string): void {
   fireEvent.click(screen.getByRole('button', { name: label }));
-  fireEvent.change(screen.getByRole('combobox', { name: label }), { target: { value: id } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Search models' }), { target: { value: id } });
   const option = screen.getAllByRole('option').find(candidate => optionId(candidate) === id);
   if (option === undefined) throw new Error(`No option for ${id}`);
   fireEvent.click(option);
