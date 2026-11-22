@@ -34,7 +34,10 @@ class FakeRunner implements Runner {
   send(): void {}
   async interrupt(): Promise<void> {}
   async setPermissionMode(): Promise<void> {}
-  async setModel(): Promise<void> {}
+  static rejectSetModel = false;
+  async setModel(): Promise<void> {
+    if (FakeRunner.rejectSetModel) throw new Error('setModel failed');
+  }
   async listModels(): Promise<ModelChoice[]> {
     return [];
   }
@@ -178,6 +181,7 @@ describe('model shortlist RPCs', () => {
   const roots: string[] = [];
   const servers: DaemonServer[] = [];
   afterEach(async () => {
+    FakeRunner.rejectSetModel = false;
     await Promise.all(servers.splice(0).map((s) => s.close()));
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   });
@@ -299,5 +303,54 @@ describe('model shortlist RPCs', () => {
     await flush();
     await client.call('sessions.resume', { sessionId: plain.session.sessionId, model: 'haiku' });
     expect((await get({ provider: 'claude' })).recents[0]).toBe('haiku');
+  });
+
+  it('ignores blank models, trims padded IDs, and trims stars', async () => {
+    const { root, client } = await start();
+    const get = (key: ModelShortlistKey) => client.call<ModelShortlist>('models.shortlist.get', { key });
+    const created = await client.call<{ session: { sessionId: string } }>('sessions.create', { cwd: root });
+    const sessionId = created.session.sessionId;
+    await client.call('sessions.setModel', { sessionId, model: '   ' });
+    expect((await get({ provider: 'claude' })).recents).toEqual([]);
+    await client.call('sessions.setModel', { sessionId, model: '  opus  ' });
+    expect((await get({ provider: 'claude' })).recents).toEqual(['opus']);
+    const starred = await client.call<ModelShortlist>('models.shortlist.star', {
+      key: { provider: 'claude' },
+      modelId: ' sonnet ',
+      starred: true,
+    });
+    expect(starred.starred).toEqual(['sonnet']);
+  });
+
+  it('records a profiled resume with a model under the profile key', async () => {
+    const { root, client, runners } = await start();
+    const created = await client.call<{ session: { sessionId: string } }>('sessions.create', {
+      cwd: root,
+      profile: PROFILE,
+      profileSecret: 'secret',
+    });
+    runners[0].exit();
+    await flush();
+    await client.call('sessions.resume', {
+      sessionId: created.session.sessionId,
+      profile: PROFILE,
+      profileSecret: 'secret',
+      model: 'a/sonnet',
+    });
+    const profileList = await client.call<ModelShortlist>('models.shortlist.get', { key: { profileId: 'profile-a' } });
+    expect(profileList.recents).toEqual(['a/sonnet']);
+    const providerList = await client.call<ModelShortlist>('models.shortlist.get', { key: { provider: 'claude' } });
+    expect(providerList.recents).toEqual([]);
+  });
+
+  it('records nothing when the runner rejects setModel', async () => {
+    const { root, client } = await start();
+    const created = await client.call<{ session: { sessionId: string } }>('sessions.create', { cwd: root });
+    FakeRunner.rejectSetModel = true;
+    await expect(
+      client.call('sessions.setModel', { sessionId: created.session.sessionId, model: 'opus' }),
+    ).rejects.toThrow();
+    const list = await client.call<ModelShortlist>('models.shortlist.get', { key: { provider: 'claude' } });
+    expect(list.recents).toEqual([]);
   });
 });

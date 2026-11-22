@@ -102,6 +102,7 @@ export class SettingsPanel implements vscode.Disposable {
       if (this.panel === activePanel && this.modelGenerations.get(key) === generation && loadGeneration === this.loadGeneration && this.sameScope(message.scope, this.currentScope)) void activePanel.webview.postMessage(response);
       return;
     }
+    if (message.type === 'toggleModelStar') return;
     this.currentScope = message.scope;
     try {
       if (message.type === 'ready' || message.type === 'loadSettings') {

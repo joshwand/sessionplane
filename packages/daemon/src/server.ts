@@ -2993,8 +2993,9 @@ export class DaemonServer {
         if (!parsed.success || key === undefined) {
           throw new RpcError(RpcErrorCodes.InvalidParams, 'Invalid model shortlist star request');
         }
-        const { modelId, starred } = parsed.data;
-        if (modelId.trim() === '') throw new RpcError(RpcErrorCodes.InvalidParams, 'modelId must not be blank');
+        const { starred } = parsed.data;
+        const modelId = parsed.data.modelId.trim();
+        if (modelId === '') throw new RpcError(RpcErrorCodes.InvalidParams, 'modelId must not be blank');
         const outcome = setStarred(this.modelShortlists, key, modelId, starred);
         if (outcome === 'limit') {
           throw new RpcError(RpcErrorCodes.InvalidParams, `at most ${MODEL_SHORTLIST_STAR_LIMIT} models can be starred`);
@@ -3871,8 +3872,10 @@ export class DaemonServer {
 
   /** Record `model` as a recent for the profile (or provider, when unprofiled). */
   private recordRecentModel(provider: AgentProvider, profileId: string | undefined, model: string): void {
+    const modelId = model.trim();
+    if (modelId === '') return;
     const key: ModelShortlistKey = profileId !== undefined ? { profileId } : { provider };
-    if (recordRecent(this.modelShortlists, key, model)) this.shortlistChanged(key);
+    if (recordRecent(this.modelShortlists, key, modelId)) this.shortlistChanged(key);
   }
 
   private writeModelListStore(): Promise<void> {
