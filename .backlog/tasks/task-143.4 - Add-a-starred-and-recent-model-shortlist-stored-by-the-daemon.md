@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-22 01:55'
+updated_date: '2026-11-22 02:16'
 labels: []
 dependencies:
   - TASK-143.3
@@ -47,6 +47,12 @@ Contract: shortlist key is {profileId} for profiled sessions, {provider} otherwi
 3. Slice C (webview incl. bridge.ts, parallel with B): star toggle in ModelCombobox rows, composer shortlist view above the threshold, settings starred-first, saved-ID marking for starred/recent IDs not in the catalog; webview tests at the threshold boundary.
 4. After each: adversarial Sonnet review, full build and suite, --no-ff merge, reconcile model-picker.md and systemArchitecture.md, log here.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice A merged as 09830b7 (8d275ec types, 1e26546 store/RPCs/notification/capability, 827ab03 capability test updates, 4ef486d trim/blank handling and extension type fix). Recents recorded in setRunnerModel (setModel, resume onto attached runner), after resume attach (key from params.profile), and after sessions.create with explicit model. capabilities is now always present. Review: no significant defects; left as-is: no pruning of entries for deleted profiles; resume without a profile records under provider (runner is unprofiled then). Full build and suite: protocol 85, session-view 75, transcript 247, webview 1155, daemon 1319 (+5 skipped) on rerun, extension 719. First full run had runner-rpc.test.ts fail to load once; it passed alone and in the daemon rerun. Slices B (extension) then C (webview) run sequentially: both need a new session-view settings message, and disk is low.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
