@@ -30,15 +30,20 @@ export interface ModelComboboxProps {
   /** Suffix on a value that is not in the catalog. */
   missingLabel?: string;
   placeholder?: string;
+  /** 'toolbar' matches the composer footer pills; 'field' is a full-width form dropdown. */
+  variant?: 'toolbar' | 'field';
 }
 
-export const ROW_HEIGHT_ESTIMATE = 44;
+/** Fixed option height; the virtualizer estimate and the CSS row height both read it. */
+export const ROW_HEIGHT_ESTIMATE = 40;
+const POPUP_MIN_WIDTH = 360;
 const LIST_MAX_HEIGHT = 280;
 const ROW_OVERSCAN = 6;
 const IME_KEY_CODE = 229;
 const POPUP_MAX_WIDTH = 'min(480px, calc(100vw - 16px))';
 const DEFAULT_MISSING_LABEL = 'not in catalog';
 const DEFAULT_PLACEHOLDER = 'Choose a model';
+const ROW_HEIGHT_VAR = '--model-combobox-row-height';
 const SEARCH_PLACEHOLDER = 'Search models';
 const NO_MATCH_TEXT = 'No other matching models. Your current selection is retained.';
 
@@ -55,6 +60,8 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
   const [active, setActive] = useState(0);
   const [openUp, setOpenUp] = useState(false);
   const [triggerWidth, setTriggerWidth] = useState<number | undefined>(undefined);
+  const variant = props.variant ?? 'field';
+  const inputId = `${baseId}-search`;
   const activeRef = useRef(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -159,57 +166,64 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
     }
   }
 
-  return <div className="model-combobox" ref={rootRef} onKeyDown={onKeyDown}
+  return <div className={`model-combobox ${variant}`} ref={rootRef} onKeyDown={onKeyDown}
     onBlur={event => { if (open && !event.currentTarget.contains(event.relatedTarget)) close(false); }}>
-    {!open && <button type="button" id={baseId} ref={triggerRef} className="model-combobox-trigger"
-      aria-label={label} aria-describedby={props.ariaDescribedBy} aria-haspopup="listbox" aria-expanded={false} disabled={disabled} title={title ?? (currentItem?.displayName !== undefined && currentItem.displayName !== value ? value : undefined)}
-      onClick={openList}>{currentText}</button>}
-    {open && <>
-      <input ref={inputRef} role="combobox" type="text" className="model-combobox-input" id={baseId}
+    <button type="button" id={baseId} ref={triggerRef} className="model-combobox-trigger"
+      aria-label={label} aria-describedby={props.ariaDescribedBy} aria-haspopup="listbox" aria-expanded={open} disabled={disabled} title={title ?? (currentItem?.displayName !== undefined && currentItem.displayName !== value ? value : undefined)}
+      onClick={() => { if (open) close(true); else openList(); }}>
+      <span className="model-combobox-trigger-text">{currentText}</span>
+      <svg className="model-combobox-chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+        <path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
+    {open && <div className={`model-combobox-popup${openUp ? ' above' : ''}`}
+      style={{ maxWidth: POPUP_MAX_WIDTH, minWidth: Math.max(POPUP_MIN_WIDTH, triggerWidth ?? 0), [ROW_HEIGHT_VAR]: `${ROW_HEIGHT_ESTIMATE}px` } as React.CSSProperties}
+      onMouseDown={event => { if (event.target !== inputRef.current) event.preventDefault(); }}>
+      <input ref={inputRef} role="combobox" type="text" className="model-combobox-input" id={inputId}
         aria-label={label} aria-describedby={props.ariaDescribedBy} aria-expanded aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={rows.length > 0 ? optionId(activeIndex) : undefined}
-        placeholder={SEARCH_PLACEHOLDER} value={query} title={title} disabled={disabled}
-        style={triggerWidth !== undefined ? { width: triggerWidth } : undefined}
+        placeholder={SEARCH_PLACEHOLDER} value={query} disabled={disabled} autoComplete="off" spellCheck={false}
         onChange={event => { setQuery(event.target.value); setActive(buildRows({ items, value, query: event.target.value, ...(emptyOption !== undefined ? { emptyOption } : {}) }).firstMatchIndex); }} />
-      <div className={`model-combobox-popup${openUp ? ' above' : ''}`} style={{ maxWidth: POPUP_MAX_WIDTH }}
-        onMouseDown={event => event.preventDefault()}>
-        <div ref={scrollRef} className="model-combobox-scroll" style={{ maxHeight: LIST_MAX_HEIGHT }}>
-          <div id={listId} role="listbox" aria-label={label}
-            style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
-            {virtualizer.getVirtualItems().map(virtual => {
-              const row = rows[virtual.index];
-              if (row === undefined) return null;
-              return <div key={`${row.kind}:${row.id}`} id={optionId(virtual.index)} role="option"
-                aria-selected={virtual.index === selectedIndex && isSelectable(virtual.index)} aria-setsize={rows.length} aria-posinset={virtual.index + 1}
-                title={row.item?.description}
-                className={`model-combobox-option${virtual.index === activeIndex ? ' active' : ''}`}
-                style={{ position: 'absolute', top: 0, left: 0, right: 0, height: virtual.size,
-                  transform: `translateY(${virtual.start}px)` }}
-                onMouseDown={event => event.preventDefault()}
-                onClick={() => choose(row)}>
-                <OptionBody row={row} emptyLabel={emptyOption?.label ?? ''} missingLabel={missingLabel} />
-              </div>;
-            })}
-          </div>
+      <div ref={scrollRef} className="model-combobox-scroll" style={{ maxHeight: LIST_MAX_HEIGHT }}>
+        <div id={listId} role="listbox" aria-label={label}
+          style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+          {virtualizer.getVirtualItems().map(virtual => {
+            const row = rows[virtual.index];
+            if (row === undefined) return null;
+            const selected = virtual.index === selectedIndex && isSelectable(virtual.index);
+            return <div key={`${row.kind}:${row.id}`} id={optionId(virtual.index)} role="option"
+              aria-selected={selected} aria-setsize={rows.length} aria-posinset={virtual.index + 1}
+              title={row.item?.description}
+              className={`model-combobox-option${virtual.index === activeIndex ? ' active' : ''}${row.kind === 'empty' ? ' empty' : ''}${row.missing === true ? ' missing' : ''}`}
+              style={{ position: 'absolute', top: 0, left: 0, right: 0, height: virtual.size,
+                transform: `translateY(${virtual.start}px)` }}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => choose(row)}>
+              <span className="model-combobox-check" aria-hidden="true">{selected && <svg viewBox="0 0 16 16" width="14" height="14" focusable="false"><path d="M3 8.5l3.5 3.5L13 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>}</span>
+              <OptionBody row={row} emptyLabel={emptyOption?.label ?? ''} missingLabel={missingLabel} />
+            </div>;
+          })}
         </div>
-        {noOtherMatches && <p className="model-combobox-note muted">{NO_MATCH_TEXT}</p>}
       </div>
-    </>}
+      {noOtherMatches && <p className="model-combobox-note muted">{NO_MATCH_TEXT}</p>}
+    </div>}
   </div>;
 }
 
 function OptionBody(props: { row: ComboboxRow; emptyLabel: string; missingLabel: string }): JSX.Element {
   const { row } = props;
-  if (row.kind === 'empty') return <span className="model-combobox-name">{props.emptyLabel}</span>;
+  if (row.kind === 'empty') return <span className="model-combobox-lines"><span className="model-combobox-line"><span className="model-combobox-name">{props.emptyLabel}</span></span></span>;
   const item = row.item;
   const name = item?.displayName ?? row.id;
   const meta = [
     item?.contextLength !== undefined ? `${formatContextLength(item.contextLength)} tokens` : undefined,
     item?.pricing !== undefined ? formatPricing(item.pricing) : undefined,
   ].filter((part): part is string => part !== undefined);
-  return <>
-    <span className="model-combobox-name">{name}{row.missing === true ? ` (${props.missingLabel})` : ''}</span>
+  return <span className="model-combobox-lines">
+    <span className="model-combobox-line">
+      <span className="model-combobox-name">{name}{row.missing === true ? ` (${props.missingLabel})` : ''}</span>
+      {meta.length > 0 && <span className="model-combobox-meta">{meta.join(' · ')}</span>}
+    </span>
     {name !== row.id && <span className="model-combobox-id">{row.id}</span>}
-    {meta.length > 0 && <span className="model-combobox-meta">{meta.join(' · ')}</span>}
-  </>;
+  </span>;
 }
