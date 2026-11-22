@@ -7,6 +7,8 @@ import type {
   AgentProvider,
   ChainSummary,
   ChatItem,
+  ModelShortlist,
+  ModelShortlistKey,
   DaemonStatus,
   DetachedJob,
   DetachedJobKind,
@@ -447,6 +449,16 @@ export interface RpcRequestMap {
   'models.list': {
     params: { sessionId?: string; provider?: AgentProvider; refresh?: boolean };
     result: { models: { value: string; displayName: string; description?: string; contextLength?: number; pricing?: ModelPricing }[]; source?: CatalogDiscoverySource; error?: CatalogDiscoveryError };
+  };
+  /** Starred and recent model IDs for a profile or provider; empty arrays when unknown. */
+  'models.shortlist.get': {
+    params: { key: ModelShortlistKey };
+    result: ModelShortlist;
+  };
+  /** Idempotently star or unstar a model ID. InvalidParams for a blank ID, bad key, or exceeding MODEL_SHORTLIST_STAR_LIMIT. */
+  'models.shortlist.star': {
+    params: { key: ModelShortlistKey; modelId: string; starred: boolean };
+    result: ModelShortlist;
   };
   /** Discover a profile catalog without starting a conversational session. */
   'models.discover': {

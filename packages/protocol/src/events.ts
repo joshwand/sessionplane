@@ -1,7 +1,7 @@
 // Server -> client notifications. Every event carries a monotonically increasing
 // per-connection seq so clients can detect gaps and resubscribe.
 
-import type { ChatItem, DaemonStatus, DetachedJob, PermissionRequestPayload, Session, TaskNode, TaskRef } from './types.js';
+import type { ChatItem, ModelShortlist, ModelShortlistKey, DaemonStatus, DetachedJob, PermissionRequestPayload, Session, TaskNode, TaskRef } from './types.js';
 
 export interface EventEnvelope<T extends EventName = EventName> {
   jsonrpc: '2.0';
@@ -12,6 +12,8 @@ export interface EventEnvelope<T extends EventName = EventName> {
 export interface EventMap {
   'session.updated': { session: Session };
   'session.removed': { sessionId: string };
+  /** A key's starred or recent model IDs changed; sent to every connection. */
+  'models.shortlistChanged': { key: ModelShortlistKey; shortlist: ModelShortlist };
   /** Recursive task-tree changes; only emitted when taskTree is advertised. */
   'tasks.updated': { node: TaskNode; revision: string };
   'tasks.removed': { ref: TaskRef; revision: string };

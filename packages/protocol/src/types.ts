@@ -11,6 +11,23 @@ export interface ProjectRef {
 /** The agent runtime that owns a session. */
 export type AgentProvider = 'claude' | 'codex';
 
+/** Catalog size above which the composer picker opens on the shortlist. */
+export const MODEL_PICKER_SHORTLIST_THRESHOLD = 25;
+/** Most recent model IDs kept per shortlist key. */
+export const MODEL_PICKER_RECENTS_LIMIT = 5;
+/** Sanity cap on starred model IDs per shortlist key. */
+export const MODEL_SHORTLIST_STAR_LIMIT = 200;
+
+/** Scope of a model shortlist: a provider profile, or a provider's unprofiled CLI auth. */
+export type ModelShortlistKey = { profileId: string } | { provider: AgentProvider };
+
+export interface ModelShortlist {
+  /** In the order starred, deduped. */
+  starred: string[];
+  /** Most recent first, deduped, capped at MODEL_PICKER_RECENTS_LIMIT. */
+  recents: string[];
+}
+
 export type SessionStatus =
   | 'running' // a turn is in flight
   | 'needs-input' // permission request pending or agent asked a question
@@ -869,6 +886,8 @@ export interface DaemonCapabilities {
    * advertises support and never starts runtime sampling by itself.
    */
   detachedJobs?: { rpcVersion: 1; storeVersion: 1; periodicSampling?: boolean };
+  /** Daemon-stored starred and recent model IDs (`models.shortlist.*`). */
+  modelShortlist?: { rpcVersion: 1 };
 }
 
 export interface DaemonStatus {

@@ -118,7 +118,7 @@ export class SettingsService {
     } catch { return fallback(profile.catalog); }
   }
 
-  async handle(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' | 'loadModels' }>): Promise<SettingsHostMessage> {
+  async handle(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' | 'loadModels' | 'toggleModelStar' }>): Promise<SettingsHostMessage> {
     let release!: () => void;
     const next = new Promise<void>(resolve => { release = resolve; });
     const previous = this.mutationQueue;
@@ -127,7 +127,7 @@ export class SettingsService {
     try { return await this.handleSerialized(message); } finally { release(); }
   }
 
-  private async handleSerialized(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' | 'loadModels' }>): Promise<SettingsHostMessage> {
+  private async handleSerialized(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' | 'loadModels' | 'toggleModelStar' }>): Promise<SettingsHostMessage> {
     try {
       const profileTarget = 'profileId' in message ? message.profileId : undefined;
       if (!this.validScope(message.scope, profileTarget)) throw new SettingsFailure('That settings scope is not available for this operation.');
@@ -196,14 +196,14 @@ export class SettingsService {
     if (this.baselines.size > 200) this.baselines.delete(this.baselines.keys().next().value!);
     return token;
   }
-  private target(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' | 'loadModels' }>): string {
+  private target(message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' | 'loadModels' | 'toggleModelStar' }>): string {
     if (message.type === 'setProfileEnabled') return 'visibility';
     if (message.type === 'saveProfile' || message.type === 'resetProfile' || message.type === 'deleteProfile' || message.type === 'setProviderKey' || message.type === 'removeProviderKey') return `profile:${message.profileId}`;
     if (message.type === 'saveEnvironment' || message.type === 'removeEnvironment') return `env:${message.profileId ?? 'general'}:${message.name}`;
     if (message.type === 'saveDefault' || message.type === 'resetDefault') return `default:${message.key}`;
     return `primary:${message.provider}`;
   }
-  private async matches(scope: SettingsScope, baseline: string, message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' | 'loadModels' }>): Promise<boolean> {
+  private async matches(scope: SettingsScope, baseline: string, message: Exclude<SettingsViewMessage, { type: 'ready' | 'loadSettings' | 'loadModels' | 'toggleModelStar' }>): Promise<boolean> {
     const recorded = this.baselines.get(baseline);
     if (recorded === undefined || recorded.scope !== this.scopeKey(scope)) return false;
     const currentToken = await this.baseline(scope);
