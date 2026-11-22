@@ -37,7 +37,7 @@ import { ModelDiscoveryService } from './model-discovery.js';
 import { openAiCompatibleDiscoveryAdapter } from './discovery/openai-compatible.js';
 import { openRouterDiscoveryAdapter } from './discovery/openrouter.js';
 
-import { validateEnvironment } from '@vsagent/protocol';
+import { validateEnvironment, type ModelShortlistKey } from '@vsagent/protocol';
 import type {
   ChatItem,
   DaemonStatus,
@@ -47,7 +47,7 @@ import type {
   RpcMethod,
   RpcRequestMap,
 } from '@vsagent/protocol';
-import { isPermissionMode, PERMISSION_MODES, RpcErrorCodes, translateLiveModel, validateProfile } from '@vsagent/protocol';
+import { isPermissionMode, PERMISSION_MODES, MODEL_SHORTLIST_STAR_LIMIT, RpcErrorCodes, translateLiveModel, validateProfile } from '@vsagent/protocol';
 
 import type {
   AgentProvider,
@@ -88,6 +88,16 @@ import {
   modelListStorePath,
   saveModelListStore,
 } from './model-list-store.js';
+import {
+  loadModelShortlistStore,
+  modelShortlistStorePath,
+  parseShortlistKey,
+  recordRecent,
+  saveModelShortlistStore,
+  setStarred,
+  shortlistFor,
+  type ModelShortlistStore,
+} from './model-shortlist-store.js';
 import { ReadStateStore, readStatePath } from './read-state.js';
 import { buildActivity, type ActivityInput } from './activity.js';
 import { ColdTaskCache } from './cold-tasks.js';
@@ -209,6 +219,8 @@ const discoveryProfileSchema = z.object({
   modelDiscovery: z.object({ kind: z.literal('openai-compatible'), url: z.string().url().optional() }).optional(),
 });
 const modelsDiscoverSchema = z.object({ profile: discoveryProfileSchema, credential: z.string().optional(), refresh: z.boolean().optional() });
+const modelShortlistGetSchema = z.object({ key: z.unknown() })
+const modelShortlistStarSchema = z.object({ key: z.unknown(), modelId: z.string(), starred: z.boolean() })
 const modelsListSchema = z.object({ sessionId: z.string().optional(), provider: z.enum(['claude', 'codex']).optional(), refresh: z.boolean().optional() })
   .refine((p) => !(p.sessionId !== undefined && (p.provider !== undefined || p.refresh !== undefined)));
 
@@ -695,6 +707,9 @@ export class DaemonServer {
   /** When this daemon observed each session enter needs-input. */
   private readonly needsInputSince = new Map<string, string>();
   private modelListWrites: Promise<void> = Promise.resolve();
+  private modelShortlists: ModelShortlistStore = new Map();
+  private modelShortlistWrites: Promise<void> = Promise.resolve();
+  private readonly modelShortlistStorePath: string;
   /** See DaemonServerOptions.modelListFetchers; undefined means "compute the real gated set". */
   private readonly modelListFetcherOverrides: Partial<Record<AgentProvider, () => Promise<ModelChoice[]>>> | undefined;
   /**
@@ -798,6 +813,7 @@ export class DaemonServer {
     });
     this.profileFallbackStorePath = profileFallbackStorePath(env);
     this.modelListStorePath = modelListStorePath(env);
+    this.modelShortlistStorePath = modelShortlistStorePath(env);
     this.modelListFetcherOverrides = options.modelListFetchers;
     this.modelDiscovery = options.modelDiscoveryService ?? new ModelDiscoveryService({ logger: { warn: (message) => log('warn', message) } });
     if (!options.modelDiscoveryService) {
@@ -1162,6 +1178,7 @@ export class DaemonServer {
     const capabilities: NonNullable<DaemonStatus['capabilities']> = {};
     if (this.taskService !== undefined) capabilities.taskTree = { rpcVersion: 1, storeVersion: 1 };
     if (this.jobRegistry !== undefined && this.jobOutput !== undefined) capabilities.detachedJobs = { rpcVersion: 1, storeVersion: 1 };
+    capabilities.modelShortlist = { rpcVersion: 1 };
     if (Object.keys(capabilities).length) status.capabilities = capabilities;
     return status;
   }
@@ -2104,6 +2121,7 @@ export class DaemonServer {
   async listen(port = 0): Promise<DaemonServerInfo> {
     await this.restoreProfileFallbackStore();
     await this.restoreModelListStore();
+    this.modelShortlists = await loadModelShortlistStore(this.modelShortlistStorePath);
     this.readState = await ReadStateStore.open(readStatePath(this.env));
     // Best-effort catalog fetch for any provider with nothing cached yet
     // (TASK-97 AC #3): never awaited, so a wedged or slow CLI cannot delay
@@ -2538,7 +2556,9 @@ export class DaemonServer {
       }
       case 'sessions.create': {
         const p = params as RpcRequestMap['sessions.create']['params'];
-        return this.create(p);
+        const created = await this.create(p);
+        if (p.model !== undefined) this.recordRecentModel(p.provider ?? 'claude', p.profile?.id, p.model);
+        return created;
       }
       case 'sessions.fork': {
         const p = params as RpcRequestMap['sessions.fork']['params'];
@@ -2960,6 +2980,27 @@ export class DaemonServer {
           return { models: this.modelListCache.get(provider) ?? [], source: 'cached' };
         }
         return { models: await this.listModels(p.sessionId) };
+      }
+      case 'models.shortlist.get': {
+        const parsed = modelShortlistGetSchema.safeParse(params);
+        const key = parsed.success ? parseShortlistKey(parsed.data.key) : undefined;
+        if (key === undefined) throw new RpcError(RpcErrorCodes.InvalidParams, 'Invalid model shortlist key');
+        return shortlistFor(this.modelShortlists, key);
+      }
+      case 'models.shortlist.star': {
+        const parsed = modelShortlistStarSchema.safeParse(params);
+        const key = parsed.success ? parseShortlistKey(parsed.data.key) : undefined;
+        if (!parsed.success || key === undefined) {
+          throw new RpcError(RpcErrorCodes.InvalidParams, 'Invalid model shortlist star request');
+        }
+        const { modelId, starred } = parsed.data;
+        if (modelId.trim() === '') throw new RpcError(RpcErrorCodes.InvalidParams, 'modelId must not be blank');
+        const outcome = setStarred(this.modelShortlists, key, modelId, starred);
+        if (outcome === 'limit') {
+          throw new RpcError(RpcErrorCodes.InvalidParams, `at most ${MODEL_SHORTLIST_STAR_LIMIT} models can be starred`);
+        }
+        if (outcome === 'changed') this.shortlistChanged(key);
+        return shortlistFor(this.modelShortlists, key);
       }
       case 'models.discover': {
         const parsed = modelsDiscoverSchema.safeParse(params);
@@ -3810,6 +3851,30 @@ export class DaemonServer {
   /** Persist the current modelListCache in full. Errors are logged, not thrown: the
    *  in-memory cache stays correct either way, and a failed write here should not
    *  fail the RPC that triggered it. */
+  private writeModelShortlistStore(): void {
+    const snapshot = new Map(this.modelShortlists);
+    this.modelShortlistWrites = this.modelShortlistWrites
+      .then(() => saveModelShortlistStore(this.modelShortlistStorePath, snapshot))
+      .catch((error) => {
+        log('error', `failed to write ${this.modelShortlistStorePath}: ${String(error)}`);
+      });
+  }
+
+  /** Persist and tell every client; callers invoke this only after a real change. */
+  private shortlistChanged(key: ModelShortlistKey): void {
+    this.writeModelShortlistStore();
+    const shortlist = shortlistFor(this.modelShortlists, key);
+    for (const connection of this.connections) {
+      this.notify(connection, 'models.shortlistChanged', { key, shortlist });
+    }
+  }
+
+  /** Record `model` as a recent for the profile (or provider, when unprofiled). */
+  private recordRecentModel(provider: AgentProvider, profileId: string | undefined, model: string): void {
+    const key: ModelShortlistKey = profileId !== undefined ? { profileId } : { provider };
+    if (recordRecent(this.modelShortlists, key, model)) this.shortlistChanged(key);
+  }
+
   private writeModelListStore(): Promise<void> {
     const snapshot = new Map(this.modelListCache);
     this.modelListWrites = this.modelListWrites
@@ -3921,6 +3986,13 @@ export class DaemonServer {
       );
     }
     await runner.setModel(model);
+    const context = this.runnerContext.get(sessionId);
+    if (context !== undefined) {
+      this.recordRecentModel(context.provider, context.profileId, model);
+    } else {
+      const session = await this.findSessionAnywhere(sessionId);
+      this.recordRecentModel(session?.provider ?? 'claude', session?.activeProfileId, model);
+    }
   }
 
   private async resume(
@@ -4013,6 +4085,7 @@ export class DaemonServer {
       this.applyProfileChain(sessionId, undefined);
       throw error;
     }
+    if (params?.model !== undefined) this.recordRecentModel(provider, params.profile?.id, params.model);
     await this.broadcastSessionStatus(sessionId, 'idle');
     return { ok: true };
   }
