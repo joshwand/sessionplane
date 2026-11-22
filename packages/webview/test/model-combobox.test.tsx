@@ -562,3 +562,45 @@ describe('shortlist view', () => {
     expect(footer.getAttribute('aria-disabled')).toBe('true');
   });
 });
+
+describe('review follow-ups', () => {
+  const catalog: ModelComboboxItem[] = Array.from({ length: 30 }, (_, i) => ({ id: `m/${i}`, displayName: `Model ${i}` }));
+
+  it('has no active row when nothing is selectable', () => {
+    render(<ModelCombobox items={catalog} value="" onSelect={vi.fn()} label="Model" shortlistIds={[]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    expect(optionTexts()).toEqual(['Type to search all 30 models']);
+    expect(document.querySelector('.model-combobox-option.active')).toBeNull();
+    expect(screen.getByRole('combobox').hasAttribute('aria-activedescendant')).toBe(false);
+  });
+
+  it('counts only selectable rows in aria-setsize and omits it on the footer', () => {
+    render(<ModelCombobox items={catalog} value="m/3" onSelect={vi.fn()} label="Model" shortlistIds={['m/3', 'm/9']} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    const options = screen.getAllByRole('option');
+    expect(options[0]!.getAttribute('aria-setsize')).toBe('2');
+    expect(options[2]!.hasAttribute('aria-setsize')).toBe(false);
+    expect(options[2]!.hasAttribute('aria-posinset')).toBe(false);
+  });
+
+  it('does not toggle on Ctrl+Alt+S (AltGr), Meta or Shift variants', () => {
+    const onToggleStar = vi.fn();
+    const { open } = setup({ onToggleStar });
+    const input = open();
+    fireEvent.keyDown(input, { code: 'KeyS', altKey: true, ctrlKey: true });
+    fireEvent.keyDown(input, { code: 'KeyS', altKey: true, metaKey: true });
+    fireEvent.keyDown(input, { code: 'KeyS', altKey: true, shiftKey: true });
+    expect(onToggleStar).not.toHaveBeenCalled();
+  });
+
+  it('keeps a row unstarred while open and drops it after reopening', () => {
+    const ids = ['m/3', 'm/9', 'm/1'];
+    const view = render(<ModelCombobox items={catalog} value="m/3" onSelect={vi.fn()} label="Model" shortlistIds={ids} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    view.rerender(<ModelCombobox items={catalog} value="m/3" onSelect={vi.fn()} label="Model" shortlistIds={['m/3', 'm/1', 'm/20']} />);
+    expect(optionTexts().map(t => t.replace(/m\/\d+$/, ''))).toEqual(['Model 3', 'Model 9', 'Model 1', 'Model 20', 'Type to search all 30 models']);
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    expect(optionTexts().map(t => t.replace(/m\/\d+$/, ''))).toEqual(['Model 3', 'Model 1', 'Model 20', 'Type to search all 30 models']);
+  });
+});

@@ -133,11 +133,13 @@ export function App(): JSX.Element {
   const [permissions, setPermissions] = useState<PermissionRequestState[]>([]);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [models, setModels] = useState<ModelChoice[]>([]);
+  const currentProfileIdRef = useRef<string | null>(null);
   const [shortlist, setShortlist] = useState<ModelShortlist | undefined>(undefined);
   // undefined means no 'profiles' message has arrived for this session yet —
   // distinct from an answer that carries only the unprofiled row.
   const [profiles, setProfiles] = useState<ComposerProfileOption[] | undefined>(undefined);
   const [currentProfileId, setCurrentProfileId] = useState<string | null>(null);
+  currentProfileIdRef.current = currentProfileId;
   const [suggestions, setSuggestions] = useState<FileSuggestionState | undefined>();
   /** Attachments the next turn will carry, in the order they were added. */
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
@@ -798,6 +800,7 @@ export function App(): JSX.Element {
           setModels(message.models);
           break;
         case 'profiles':
+          if (message.currentProfileId !== currentProfileIdRef.current) setShortlist(undefined);
           setProfiles(message.profiles);
           setCurrentProfileId(message.currentProfileId);
           break;

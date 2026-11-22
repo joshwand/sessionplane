@@ -78,3 +78,21 @@ describe('App: model shortlist', () => {
     expect(document.querySelectorAll('.model-combobox-star.starred')).toHaveLength(1);
   });
 });
+
+describe('App: shortlist and profile changes', () => {
+  it('clears the shortlist when the current profile changes', () => {
+    render(<App />);
+    dispatch({ type: 'snapshot', session, items: [] });
+    dispatch({ type: 'models', models });
+    const profiles = [{ id: null, label: 'CLI auth' }, { id: 'work', label: 'Work' }];
+    dispatch({ type: 'profiles', profiles, currentProfileId: null });
+    dispatch({ type: 'modelShortlist', shortlist: shortlist(['m2']) });
+    dispatch({ type: 'profiles', profiles, currentProfileId: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    expect(stars().length).toBeGreaterThan(0);
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search models' }), { key: 'Escape' });
+    dispatch({ type: 'profiles', profiles, currentProfileId: 'work' });
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    expect(stars()).toHaveLength(0);
+  });
+});

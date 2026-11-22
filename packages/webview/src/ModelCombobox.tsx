@@ -76,7 +76,13 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
   const { items, value, onSelect, label, disabled, title, emptyOption } = props;
   const missingLabel = props.missingLabel ?? DEFAULT_MISSING_LABEL;
   const savedLabel = props.savedLabel ?? DEFAULT_SAVED_LABEL;
-  const { onToggleStar, shortlistIds } = props;
+  const { onToggleStar } = props;
+  // Shortlist IDs as of opening, so a row unstarred while the popup is open stays until it closes.
+  const [openSnapshot, setOpenSnapshot] = useState<readonly string[] | undefined>(undefined);
+  const shortlistIds = useMemo(
+    () => props.shortlistIds === undefined ? undefined : [...new Set([...(openSnapshot ?? []), ...props.shortlistIds])],
+    [props.shortlistIds, openSnapshot],
+  );
   const starredSet = useMemo(() => new Set(props.starred ?? []), [props.starred]);
   const autoId = useId();
   const baseId = props.id ?? autoId;
@@ -101,6 +107,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
     () => buildRows({ items, value, query, ...(emptyOption !== undefined ? { emptyOption } : {}), ...(shortlistIds !== undefined ? { shortlistIds } : {}) }),
     [items, value, query, emptyOption, shortlistIds],
   );
+  const optionCount = rows.filter(row => row.kind !== 'footer').length;
   const selectedIndex = rows.findIndex(row => row.id === value && (row.kind === 'item' || value === ''));
   const currentRow = rows.find(row => row.kind === 'item' && row.id === value);
   const currentItem = items.find(item => item.id === value);
@@ -111,14 +118,14 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
     const row = rows[index];
     return row !== undefined && row.kind !== 'footer' && (row.kind !== 'empty' || emptyOption?.selectable === true);
   };
-  const firstSelectable = Math.max(0, rows.findIndex((_, index) => isSelectable(index)));
+  const firstSelectable = rows.findIndex((_, index) => isSelectable(index));
   const clampedActive = Math.min(active, Math.max(0, rows.length - 1));
   const activeIndex = isSelectable(clampedActive) ? clampedActive : firstSelectable;
   activeRef.current = activeIndex;
   const virtualizer = useVirtualizer({
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      if (rows.length > 0 && !indexes.includes(activeRef.current)) indexes.push(activeRef.current);
+      if (activeRef.current >= 0 && !indexes.includes(activeRef.current)) indexes.push(activeRef.current);
       return indexes.sort((a, b) => a - b);
     },
     count: open ? rows.length : 0,
@@ -134,7 +141,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
   }, [rows, virtualizer]);
 
   useEffect(() => {
-    if (open) virtualizer.scrollToIndex(activeIndex);
+    if (open && activeIndex >= 0) virtualizer.scrollToIndex(activeIndex);
   }, [open, activeIndex, virtualizer]);
 
   useEffect(() => {
@@ -166,10 +173,12 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
     } else setOpenUp(props.placement === 'above');
     setQuery('');
     setActive(selectedIndex >= 0 && isSelectable(selectedIndex) ? selectedIndex : firstSelectable);
+    setOpenSnapshot(props.shortlistIds);
     setOpen(true);
   }
   function close(restoreFocus: boolean): void {
     setOpen(false);
+    setOpenSnapshot(undefined);
     setQuery('');
     if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
   }
@@ -196,7 +205,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
   function onKeyDown(event: React.KeyboardEvent): void {
     if (event.nativeEvent.isComposing || event.keyCode === IME_KEY_CODE) return;
     if (disabled === true) return;
-    if (open && onToggleStar !== undefined && event.altKey && event.code === STAR_KEY_CODE) {
+    if (open && onToggleStar !== undefined && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === STAR_KEY_CODE) {
       event.preventDefault();
       toggleStar(rows[activeIndex]);
       return;
@@ -230,7 +239,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
       <input ref={inputRef} role="combobox" type="text" className="model-combobox-input" id={inputId}
         aria-label={SEARCH_LABEL} aria-describedby={props.ariaDescribedBy} aria-expanded aria-controls={listId} aria-autocomplete="list"
         aria-keyshortcuts={onToggleStar !== undefined ? STAR_SHORTCUT : undefined}
-        aria-activedescendant={rows.length > 0 ? optionId(activeIndex) : undefined}
+        aria-activedescendant={activeIndex >= 0 ? optionId(activeIndex) : undefined}
         placeholder={SEARCH_PLACEHOLDER} value={query} disabled={disabled} autoComplete="off" spellCheck={false}
         onChange={event => { setQuery(event.target.value); setActive(buildRows({ items, value, query: event.target.value, ...(emptyOption !== undefined ? { emptyOption } : {}), ...(shortlistIds !== undefined ? { shortlistIds } : {}) }).firstMatchIndex); }} />
       <div ref={scrollRef} className="model-combobox-scroll" style={{ maxHeight: LIST_MAX_HEIGHT }}>
@@ -243,7 +252,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
             const isStarred = row.kind === 'item' && starredSet.has(row.id);
             return <div key={`${row.kind}:${row.id}`} id={optionId(virtual.index)} role="option"
               aria-selected={row.kind === 'footer' ? undefined : selected} aria-disabled={row.kind === 'footer' ? true : undefined}
-              aria-description={isStarred ? 'starred' : undefined} aria-setsize={rows.length} aria-posinset={virtual.index + 1}
+              aria-description={isStarred ? 'starred' : undefined} aria-setsize={row.kind === 'footer' ? undefined : optionCount} aria-posinset={row.kind === 'footer' ? undefined : virtual.index + 1}
               title={row.item?.description}
               className={`model-combobox-option${virtual.index === activeIndex ? ' active' : ''}${row.kind === 'empty' ? ' empty' : ''}${row.missing === true || row.saved === true ? ' missing' : ''}${row.kind === 'footer' ? ' footer' : ''}`}
               style={{ position: 'absolute', top: 0, left: 0, right: 0, height: virtual.size,

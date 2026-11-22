@@ -6,7 +6,7 @@
 // daemon broadcasts model/context truth via session updates, which re-sync the
 // controls.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import {
   MODEL_PICKER_SHORTLIST_THRESHOLD,
@@ -197,9 +197,13 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
   }));
 
   const shortlist = props.shortlist;
-  const shortlistIds = shortlist !== undefined && comboboxItems.length > MODEL_PICKER_SHORTLIST_THRESHOLD
-    ? [...new Set([...(current !== undefined && current !== '' ? [current] : []), ...shortlist.starred, ...shortlist.recents])]
-    : undefined;
+  const catalogSize = comboboxItems.length;
+  const shortlistIds = useMemo(
+    () => shortlist !== undefined && catalogSize > MODEL_PICKER_SHORTLIST_THRESHOLD
+      ? [...new Set([...(current !== undefined && current !== '' ? [current] : []), ...shortlist.starred, ...shortlist.recents])]
+      : undefined,
+    [shortlist, catalogSize, current],
+  );
 
   // Optimistic profile selection, re-synced whenever a new `profiles` message
   // arrives — including one that re-sends the prior current id, which is how
