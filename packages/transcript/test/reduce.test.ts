@@ -52,6 +52,13 @@ describe('reduce over real (scrubbed) transcripts', () => {
     expect(withPatch.length).toBeGreaterThan(0);
   });
 
+  it('renders the compaction that sits on the active chain of a forked session', async () => {
+    const items = await loadSessionItems(join(fixturesDir, 'forked.jsonl'));
+    const counts = byKind(items);
+    expect(counts['compaction'] ?? 0).toBeGreaterThan(0);
+    expect(counts['compaction']).toBe(1);
+  });
+
   it('pairs tool results: nearly all tool items on the active chain resolve', async () => {
     const items = await loadSessionItems(join(fixturesDir, 'compaction-and-patch.jsonl'));
     const tools = items.filter((i) => i.kind === 'tool');
@@ -136,7 +143,7 @@ describe('meta user records (CC injections) are not conversation turns', () => {
 
   it('drops the caveat and skill-preamble records in forked.jsonl', async () => {
     const meta = metaUuids('forked.jsonl');
-    expect(meta).toHaveLength(5);
+    expect(meta).toHaveLength(3);
 
     const items = await loadSessionItems(join(fixturesDir, 'forked.jsonl'));
     const userIds = new Set(items.filter((i) => i.kind === 'user').map((i) => i.id));
@@ -145,15 +152,15 @@ describe('meta user records (CC injections) are not conversation turns', () => {
     const allIds = new Set(items.map((i) => i.id));
     for (const uuid of meta) expect(allIds.has(uuid)).toBe(false);
 
-    // Pinned so a regression that re-admits the meta family is loud: before
-    // the fix this chain reduced to 143 items with 14 user messages.
-    expect(items).toHaveLength(139);
+    // Pinned so a regression that re-admits the meta family is loud.
+    expect(items).toHaveLength(225);
     expect(byKind(items)).toEqual({
-      user: 9,
-      system: 1,
-      'assistant-text': 43,
-      tool: 83,
+      user: 47,
+      system: 7,
+      'assistant-text': 68,
+      tool: 99,
       subagent: 3,
+      compaction: 1,
     });
   });
 

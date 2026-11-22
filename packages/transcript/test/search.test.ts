@@ -69,9 +69,9 @@ describe('extractSearchableText: field classification', () => {
     const customTitle = forked.find(
       (line) => line.kind === 'marker' && line.line.type === 'custom-title',
     );
-    expect(extractSearchableText(aiTitle!)).toEqual([{ field: 'title', text: 'claude' }]);
+    expect(extractSearchableText(aiTitle!)).toEqual([{ field: 'title', text: 'bug-fix-priority-planning' }]);
     expect(extractSearchableText(customTitle!)).toEqual([
-      { field: 'title', text: 'french-ai-salary-ceiling' },
+      { field: 'title', text: 'resume-build-agents' },
     ]);
   });
 
@@ -106,10 +106,10 @@ describe('extractSearchableText: field classification', () => {
   });
 
   it('extracts assistant text blocks', () => {
-    const record = byUuid('fc761cc0-63e7-4c2e-89d2-00fd6a6f496f');
+    const record = byUuid('37cd12eb-7dd4-4791-ac00-3f2448ffdb9a');
     const texts = extractSearchableText(record);
     expect(fields(texts)).toEqual(['assistant']);
-    expect(texts[0]!.text).toContain("I'll get oriented first");
+    expect(texts[0]!.text).toContain('Picking up the DP1 build');
   });
 
   it('extracts thinking blocks under their own field', () => {
@@ -137,15 +137,15 @@ describe('extractSearchableText: field classification', () => {
         line.kind === 'assistant' &&
         Array.isArray(line.line.message?.content) &&
         line.line.message.content.some(
-          (block) => block.id === 'toolu_01KXQzcyDaXJRXeem68EwDM7',
+          (block) => block.id === 'toolu_01KJcdn5R51weQW1EtiY2nda',
         ),
     );
     expect(record).toBeDefined();
     const texts = extractSearchableText(record!);
     expect(fields(texts)).toEqual(['tool_input']);
     const input = texts[0]!.text;
-    expect(input).toContain('node doctor.mjs --json');
-    expect(input).toContain('Cold-start check');
+    expect(input).toContain('git status --short && git log --oneline -3 && git worktree list');
+    expect(input).toContain('Check git state and worktrees');
     // The keys of the input object are structure, not content: searching them
     // would make every Bash call match "description".
     expect(input).not.toContain('description');
@@ -153,10 +153,10 @@ describe('extractSearchableText: field classification', () => {
   });
 
   it('extracts tool outputs from a tool_result block and its toolUseResult sibling', () => {
-    const record = byUuid('f4ad16e5-e341-4314-ba7b-e775efb41909');
+    const record = byUuid('d3c409a5-3b7d-4af8-aa7c-77a8f364e2ff');
     const texts = extractSearchableText(record);
     expect(new Set(fields(texts))).toEqual(new Set(['tool_output']));
-    expect(textOf(texts, 'tool_output')).toContain('onboardingNeeded');
+    expect(textOf(texts, 'tool_output')).toContain('/Users/dev/work/vsagent/');
   });
 });
 
@@ -177,7 +177,7 @@ describe('extractSearchableText: rejection rules', () => {
 
   it('extracts nothing from an isMeta user record', () => {
     // The slash-command caveat CC injects: a user record nobody typed.
-    const record = byUuid('66ce3366-cbf2-45d2-a84e-b328a390f452');
+    const record = byUuid('216b71df-6969-4514-a5b1-c373ad525c50');
     expect(record.kind).toBe('user');
     expect(record.kind === 'user' && record.line.isMeta).toBe(true);
     expect(extractSearchableText(record)).toEqual([]);
@@ -217,14 +217,14 @@ describe('extractSearchableText: rejection rules', () => {
   });
 
   it('keeps the slash-command text inside command-message but drops the command-name echo', () => {
-    const record = byUuid('025b0eb4-cf12-455d-a89f-d74b6006b8b6');
+    const record = byUuid('1a913dd5-5ef1-4344-a7da-05a4e437cdd7');
     const text = textOf(extractSearchableText(record), 'user');
-    expect(text).toContain('project-b');
+    expect(text).toContain('[scrubbed len=134 sha=902b57e0]');
     // The tags themselves come off, or every slash-command session in the
     // corpus would match a search for "command-message".
     expect(text).not.toContain('command-message');
 
-    const clear = byUuid('0f9197fc-4ae5-448c-8051-c7f04a420f61');
+    const clear = byUuid('916889db-90ef-4c17-9d36-2f9d0edefa5d');
     expect(textOf(extractSearchableText(clear), 'user')).not.toContain('/clear');
   });
 
@@ -235,12 +235,12 @@ describe('extractSearchableText: rejection rules', () => {
       message: {
         role: 'user',
         content:
-          '<command-name>/project-b</command-name>\n<command-message>project-b</command-message>\n<command-args>contacto hightouch</command-args>',
+          '<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>the paging test</command-args>',
       },
     });
     const text = textOf(extractSearchableText(record), 'user');
-    expect(text).toContain('contacto hightouch');
-    expect(text).not.toContain('/project-b');
+    expect(text).toContain('the paging test');
+    expect(text).not.toContain('/review');
     expect(text).not.toContain('command-args');
   });
 
