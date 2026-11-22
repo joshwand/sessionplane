@@ -10,6 +10,9 @@
 //                 user's login name (from os.userInfo()) other than the placeholder user
 //   project-dir   mangled ~/.claude/projects directory names (-Users-<name>-...)
 //                 other than the placeholder user
+//   other-project-dir  project name in a mangled project directory (-Users-dev-work-<name>,
+//                 -Users-dev-<name>) or a /Users/dev/work/<name> path, other than vsagent
+//                 (and vsagent-/vsagent-- worktree forms) and the other-project placeholder
 //
 // Output lists, per file, the rule number (1-based among non-blank rule lines) or
 // check name and the line numbers. Matched text is never printed. Line 0 means the
@@ -25,6 +28,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isOwnProjectName, MANGLED_PROJECT_DIR, OTHER_PROJECT_PLACEHOLDER, WORK_PROJECT_PATH } from './scrub-fixture.mjs';
 import { identityRulesPath, loadIdentityRules } from './sanitize-identity.mjs';
 
 const PLACEHOLDER_USER = 'dev';
@@ -56,6 +60,18 @@ function hasDisallowed(text, pattern, isAllowed) {
   return false;
 }
 
+// The bare parent directory name "work" is not a project.
+function hasOtherProjectDir(text) {
+  for (const pattern of [MANGLED_PROJECT_DIR, WORK_PROJECT_PATH]) {
+    pattern.lastIndex = 0;
+    for (const match of text.matchAll(pattern)) {
+      const name = match[2];
+      if (!isOwnProjectName(name) && name !== OTHER_PROJECT_PLACEHOLDER && name !== 'work') return true;
+    }
+  }
+  return false;
+}
+
 export function buildChecks(rules, username = userInfo().username) {
   const checks = rules.map(([pattern, replacement], index) => ({
     name: `rule ${index + 1}`,
@@ -78,6 +94,7 @@ export function buildChecks(rules, username = userInfo().username) {
       },
     },
     { name: 'project-dir', test: (t) => hasDisallowed(t, PROJECT_DIR, (u) => u === PLACEHOLDER_USER) },
+    { name: 'other-project-dir', test: hasOtherProjectDir },
   );
   return checks;
 }

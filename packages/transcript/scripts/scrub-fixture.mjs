@@ -30,6 +30,29 @@ const CONTENT_KEYS = new Set([
 ]);
 const KEEP_SHORT_LIMIT = 96;
 
+// Project directory names other than this repo's identify other projects. The
+// identity rules only replace the home-path prefix, so the project-name part of a
+// mangled ~/.claude/projects directory name (-Users-dev-work-<name>, -Users-dev-<name>)
+// and of a /Users/dev/work/<name> path is replaced here with a placeholder.
+export const OTHER_PROJECT_PLACEHOLDER = 'other-project';
+export const OWN_PROJECT_NAME = 'vsagent';
+// Capture 1: the prefix kept as is; capture 2: the project name.
+export const MANGLED_PROJECT_DIR = /(-Users-dev-(?:work-)?)([A-Za-z0-9_.-]+)/g;
+export const WORK_PROJECT_PATH = /(\/Users\/dev\/work\/)([A-Za-z0-9_.-]+)/g;
+// A bare "work" is the parent directory itself, not a project name.
+const NON_PROJECT_NAMES = new Set(['work', OTHER_PROJECT_PLACEHOLDER]);
+
+// This repo and its worktrees (vsagent-<x>, vsagent--<x>) keep their names.
+export function isOwnProjectName(name) {
+  return name === OWN_PROJECT_NAME || name.startsWith(`${OWN_PROJECT_NAME}-`);
+}
+
+export function replaceOtherProjectNames(text) {
+  const replace = (match, prefix, name) =>
+    isOwnProjectName(name) || NON_PROJECT_NAMES.has(name) ? match : prefix + OTHER_PROJECT_PLACEHOLDER;
+  return text.replace(MANGLED_PROJECT_DIR, replace).replace(WORK_PROJECT_PATH, replace);
+}
+
 function scrubString(value, keepPrefix) {
   if (value.length <= keepPrefix) return value;
   const hash = createHash('sha256').update(value).digest('hex').slice(0, 8);
@@ -40,7 +63,7 @@ function scrubString(value, keepPrefix) {
 // fragment of a home path or name cannot escape a rule that needs the whole token.
 export function scrubValue(value, key, rules) {
   if (typeof value === 'string') {
-    value = sanitizeIdentity(value, rules);
+    value = replaceOtherProjectNames(sanitizeIdentity(value, rules));
     if (key === 'signature') return '[scrubbed-signature]';
     if (key !== undefined && CONTENT_KEYS.has(key)) return scrubString(value, 48);
     // content can be a plain string body on user lines
@@ -69,7 +92,7 @@ export function scrubMeta(meta, rules = loadIdentityRules()) {
 }
 
 export function scrubMetaText(text, rules = loadIdentityRules()) {
-  return sanitizeIdentity(JSON.stringify(scrubMeta(JSON.parse(text), rules)) + '\n', rules);
+  return replaceOtherProjectNames(sanitizeIdentity(JSON.stringify(scrubMeta(JSON.parse(text), rules)) + '\n', rules));
 }
 
 function scrubJsonl(inputPath, outputPath, rules = loadIdentityRules()) {
@@ -83,7 +106,7 @@ function scrubJsonl(inputPath, outputPath, rules = loadIdentityRules()) {
       out.push(line.slice(0, 200)); // keep malformed lines malformed
     }
   }
-  writeFileSync(outputPath, sanitizeIdentity(out.join('\n') + '\n', rules));
+  writeFileSync(outputPath, replaceOtherProjectNames(sanitizeIdentity(out.join('\n') + '\n', rules)));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
