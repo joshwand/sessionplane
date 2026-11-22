@@ -34,8 +34,15 @@ export interface ModelComboboxProps {
   variant?: 'toolbar' | 'field';
 }
 
-/** Fixed option height; the virtualizer estimate and the CSS row height both read it. */
-export const ROW_HEIGHT_ESTIMATE = 40;
+/** Option heights; the virtualizer size and the rendered row height both come from rowHeight(). */
+export const ROW_HEIGHT_SINGLE = 24;
+export const ROW_HEIGHT_DOUBLE = 38;
+export const ROW_HEIGHT_ESTIMATE = ROW_HEIGHT_SINGLE;
+
+/** Two-line rows (name plus ID) are taller than name-only rows. */
+export function rowHeight(row: ComboboxRow): number {
+  return row.kind === 'item' && (row.item?.displayName ?? row.id) !== row.id ? ROW_HEIGHT_DOUBLE : ROW_HEIGHT_SINGLE;
+}
 const POPUP_MIN_WIDTH = 360;
 const LIST_MAX_HEIGHT = 280;
 const ROW_OVERSCAN = 6;
@@ -43,7 +50,6 @@ const IME_KEY_CODE = 229;
 const POPUP_MAX_WIDTH = 'min(480px, calc(100vw - 16px))';
 const DEFAULT_MISSING_LABEL = 'not in catalog';
 const DEFAULT_PLACEHOLDER = 'Choose a model';
-const ROW_HEIGHT_VAR = '--model-combobox-row-height';
 const SEARCH_PLACEHOLDER = 'Search models';
 const NO_MATCH_TEXT = 'No other matching models. Your current selection is retained.';
 
@@ -94,7 +100,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
     },
     count: open ? rows.length : 0,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT_ESTIMATE,
+    estimateSize: index => { const row = rows[index]; return row === undefined ? ROW_HEIGHT_ESTIMATE : rowHeight(row); },
     overscan: ROW_OVERSCAN,
     initialRect: { width: 0, height: LIST_MAX_HEIGHT },
   });
@@ -177,7 +183,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
       </svg>
     </button>
     {open && <div className={`model-combobox-popup${openUp ? ' above' : ''}`}
-      style={{ maxWidth: POPUP_MAX_WIDTH, minWidth: Math.max(POPUP_MIN_WIDTH, triggerWidth ?? 0), [ROW_HEIGHT_VAR]: `${ROW_HEIGHT_ESTIMATE}px` } as React.CSSProperties}
+      style={{ maxWidth: POPUP_MAX_WIDTH, minWidth: Math.max(POPUP_MIN_WIDTH, triggerWidth ?? 0) }}
       onMouseDown={event => { if (event.target !== inputRef.current) event.preventDefault(); }}>
       <input ref={inputRef} role="combobox" type="text" className="model-combobox-input" id={inputId}
         aria-label={label} aria-describedby={props.ariaDescribedBy} aria-expanded aria-controls={listId} aria-autocomplete="list"

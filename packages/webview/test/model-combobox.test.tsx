@@ -375,3 +375,33 @@ describe('review fixes', () => {
     expect(screen.getByRole('button', { name: 'Model' }).getAttribute('title')).toBe('Pick a model');
   });
 });
+
+describe('persistent trigger, checkmark, and variant', () => {
+  it('keeps the trigger rendered, expanded, and labelled while open', () => {
+    const { open } = setup({ id: 'picker' });
+    const input = open();
+    const trigger = screen.getByRole('button', { name: 'Model' });
+    expect(trigger.id).toBe('picker');
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(input.id).toBe('picker-search');
+    expect(input.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('marks only the current row with a checkmark', () => {
+    const { open } = setup({ value: 'openai/gpt-5' });
+    open();
+    const options = screen.getAllByRole('option');
+    const checked = options.filter(o => o.querySelector('.model-combobox-check svg') !== null);
+    expect(checked).toHaveLength(1);
+    expect(checked[0]?.getAttribute('aria-selected')).toBe('true');
+    expect(checked[0]?.textContent).toContain('GPT Five');
+  });
+
+  it('applies the variant class, defaulting to field', () => {
+    const { container } = setup({ variant: 'toolbar' });
+    expect(container.querySelector('.model-combobox.toolbar')).not.toBeNull();
+    cleanup();
+    const second = setup();
+    expect(second.container.querySelector('.model-combobox.field')).not.toBeNull();
+  });
+});

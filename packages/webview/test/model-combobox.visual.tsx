@@ -1,6 +1,6 @@
 // Browser fixture for the shared model combobox in both hosts: the composer
 // footer (toolbar variant beside native select pills) and a settings form field.
-// Query params: ?theme=light, ?open=toolbar|field.
+// Query params: ?theme=light, ?open=toolbar|field|reported.
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ModelCombobox, type ModelComboboxItem } from '../src/ModelCombobox.js';
@@ -25,9 +25,18 @@ const items: ModelComboboxItem[] = [
   ...Array.from({ length: 40 }, (_, i) => ({ id: `vendor/model-${i + 1}`, displayName: `Vendor Model ${i + 1}`, contextLength: 32000 * (i + 1) })),
 ];
 
+const reportedItems: ModelComboboxItem[] = [
+  { id: 'default', displayName: 'Default (recommended)' },
+  { id: 'opus', displayName: 'Opus 5.5' },
+  { id: 'fable', displayName: 'Fable 5.2' },
+  { id: 'sonnet', displayName: 'Sonnet 5.5' },
+  { id: 'haiku', displayName: 'Haiku 5.5' },
+];
+
 function Fixture(): JSX.Element {
   const [toolbarValue, setToolbarValue] = useState('claude-sonnet-4');
   const [fieldValue, setFieldValue] = useState('saved-manual-id');
+  const [reportedValue, setReportedValue] = useState('claude-opus-5-5');
   return <>
     <div style={{ width: 560, height: open === 'toolbar' ? 420 : 'auto', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', background: 'var(--vscode-sideBar-background)', border: '1px solid var(--vscode-panel-border)', padding: 8, marginBottom: 24 }}>
       <div className="composer-footer" style={{ position: 'relative' }}>
@@ -35,6 +44,14 @@ function Fixture(): JSX.Element {
           <ModelCombobox id="model-select" variant="toolbar" placement="above" label="Model" items={items} value={toolbarValue} onSelect={setToolbarValue} />
           <select aria-label="Permissions"><option>Ask before edits</option><option>Auto-accept edits</option></select>
           <select aria-label="Profile"><option>Anthropic</option><option>OpenRouter</option></select>
+        </div>
+      </div>
+    </div>
+    <div style={{ width: 400, height: open === 'reported' ? 260 : 'auto', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', background: 'var(--vscode-sideBar-background)', border: '1px solid var(--vscode-panel-border)', padding: 8, marginBottom: 24 }}>
+      <div className="composer-footer" style={{ position: 'relative' }}>
+        <div className="toolbar-pickers">
+          <ModelCombobox id="reported-select" variant="toolbar" placement="above" label="Model" items={reportedItems} value={reportedValue} onSelect={setReportedValue} />
+          <select aria-label="Mode"><option>Auto</option></select>
         </div>
       </div>
     </div>
@@ -49,5 +66,6 @@ function Fixture(): JSX.Element {
 createRoot(document.getElementById('root')!).render(<Fixture />);
 
 if (open !== null) {
-  window.setTimeout(() => (document.getElementById(open === 'toolbar' ? 'model-select' : 'field-model') as HTMLButtonElement | null)?.click(), 100);
+  window.setTimeout(() => console.log(JSON.stringify([...document.querySelectorAll('.model-combobox-name, .model-combobox-id, .model-combobox-input')].slice(0, 3).map(e => [e.className, getComputedStyle(e).fontFamily, getComputedStyle(e).fontSize]))), 400);
+  window.setTimeout(() => (document.getElementById(open === 'toolbar' ? 'model-select' : open === 'reported' ? 'reported-select' : 'field-model') as HTMLButtonElement | null)?.click(), 100);
 }
