@@ -3,7 +3,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import {
   PERMISSION_MODES,
+  MODEL_PICKER_SHORTLIST_THRESHOLD,
   PERMISSION_MODE_CHOICES,
+  type ModelShortlist,
   type Session,
 } from '@vsagent/protocol';
 
@@ -63,6 +65,8 @@ function renderToolbar(overrides: {
   session?: Session | undefined;
   permissionMode?: string;
   models?: ModelChoice[];
+  shortlist?: ModelShortlist;
+  onToggleStar?: (modelId: string, starred: boolean) => void;
   profiles?: ComposerProfileOption[] | undefined;
   currentProfileId?: string | null;
   onSetPermissionMode?: (mode: string) => void;
@@ -80,6 +84,8 @@ function renderToolbar(overrides: {
         session={session}
         permissionMode={overrides.permissionMode ?? 'default'}
         models={overrides.models ?? models}
+        shortlist={overrides.shortlist}
+        onToggleStar={overrides.onToggleStar}
         profiles={'profiles' in overrides ? overrides.profiles : profiles}
         currentProfileId={overrides.currentProfileId ?? null}
         onSetPermissionMode={overrides.onSetPermissionMode ?? (() => undefined)}
@@ -630,5 +636,71 @@ describe('ComposerToolbar: spend readout', () => {
     expect(spendText(0.004321)).toBe('$0.00+');
     expect(spendText(12.5)).toBe('$12.50+');
     expect(spendText(1234.567)).toBe('$1234.57+');
+  });
+});
+
+describe('ComposerToolbar: model shortlist', () => {
+  const trigger = (): HTMLButtonElement => screen.getByRole('button', { name: 'Model' }) as HTMLButtonElement;
+  const open = (): HTMLInputElement => {
+    fireEvent.click(trigger());
+    return screen.getByRole('combobox', { name: 'Search models' }) as HTMLInputElement;
+  };
+  const optionTexts = (): string[] => within(screen.getByRole('listbox')).queryAllByRole('option').map((o) => o.textContent ?? '');
+  const catalog = (count: number): ModelChoice[] =>
+    Array.from({ length: count }, (_, i) => ({ value: `m${i}`, displayName: `Model ${i}` }));
+  const shortlist: ModelShortlist = { starred: ['m5', 'm2'], recents: ['m7', 'm5', 'm9'] };
+  const stars = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>('.model-combobox-star'));
+
+  it('opens to current, starred and recents in order with a footer above the threshold', () => {
+    renderToolbar({ session: { ...baseSession, model: 'm1' }, models: catalog(MODEL_PICKER_SHORTLIST_THRESHOLD + 1), shortlist, onToggleStar: vi.fn() });
+    open();
+    expect(optionTexts().map((t) => t.replace(/m\d+$/, ''))).toEqual([
+      'Model 1', 'Model 5', 'Model 2', 'Model 7', 'Model 9', `Type to search all ${MODEL_PICKER_SHORTLIST_THRESHOLD + 1} models`,
+    ]);
+  });
+
+  it('a query searches the full catalog', () => {
+    renderToolbar({ session: { ...baseSession, model: 'm1' }, models: catalog(MODEL_PICKER_SHORTLIST_THRESHOLD + 1), shortlist, onToggleStar: vi.fn() });
+    const input = open();
+    fireEvent.change(input, { target: { value: 'Model 2' } });
+    expect(optionTexts().some((t) => t.startsWith('Model 20'))).toBe(true);
+  });
+
+  it('lists every model at exactly the threshold, but still offers stars', () => {
+    const onToggleStar = vi.fn();
+    renderToolbar({ session: { ...baseSession, model: 'm1' }, models: catalog(MODEL_PICKER_SHORTLIST_THRESHOLD), shortlist, onToggleStar });
+    open();
+    expect(within(screen.getByRole('listbox')).getAllByRole('option')[0]!.getAttribute('aria-setsize')).toBe(String(MODEL_PICKER_SHORTLIST_THRESHOLD));
+    expect(stars().length).toBeGreaterThan(0);
+    fireEvent.click(stars()[0]!);
+    expect(onToggleStar).toHaveBeenCalledWith('m0', true);
+  });
+
+  it('marks starred rows', () => {
+    renderToolbar({ session: { ...baseSession, model: 'm1' }, models: catalog(MODEL_PICKER_SHORTLIST_THRESHOLD), shortlist, onToggleStar: vi.fn() });
+    open();
+    expect(document.querySelectorAll('.model-combobox-star.starred')).toHaveLength(2);
+  });
+
+  it('shows a starred or recent ID missing from the catalog as a selectable saved ID', () => {
+    const onSetModel = vi.fn();
+    renderToolbar({
+      session: { ...baseSession, model: 'm1' }, models: catalog(MODEL_PICKER_SHORTLIST_THRESHOLD + 1), onSetModel,
+      shortlist: { starred: ['old/star'], recents: ['old/recent'] }, onToggleStar: vi.fn(),
+    });
+    open();
+    const row = within(screen.getByRole('listbox')).getByRole('option', { name: /old\/recent/ });
+    expect(row.textContent).toContain('(saved ID)');
+    expect(optionTexts().some((t) => t.includes('old/star') && t.includes('(saved ID)'))).toBe(true);
+    fireEvent.click(row);
+    expect(onSetModel).toHaveBeenCalledWith('old/recent');
+  });
+
+  it('behaves as before without a shortlist', () => {
+    renderToolbar({ session: { ...baseSession, model: 'm1' }, models: catalog(MODEL_PICKER_SHORTLIST_THRESHOLD + 1), onToggleStar: vi.fn() });
+    open();
+    expect(within(screen.getByRole('listbox')).getAllByRole('option')[0]!.getAttribute('aria-setsize')).toBe(String(MODEL_PICKER_SHORTLIST_THRESHOLD + 1));
+    expect(stars()).toHaveLength(0);
+    expect(screen.queryByText(/Type to search all/)).toBeNull();
   });
 });
