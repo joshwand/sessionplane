@@ -147,7 +147,7 @@ describe('detached job read-side RPC', () => {
   it('keeps an unavailable store absent rather than reporting an empty verified list', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vsagent-jobs-rpc-')); dirs.push(dir);
     const { info } = await start(dir, false); const client = await connect(info.port, info.token);
-    expect((await client.call('daemon.status')).result.capabilities).toBeUndefined();
+    expect((await client.call('daemon.status')).result.capabilities).toEqual({ modelShortlist: { rpcVersion: 1 } });
     expect((await client.call('jobs.list')).error.code).toBe(-32601);
     await client.close();
   });

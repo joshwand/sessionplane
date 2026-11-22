@@ -49,7 +49,7 @@ describe('adopted job RPC', () => {
   it('withholds detached-job capability when observed polling cannot initialize', async () => {
     const home = mkdtempSync(join(tmpdir(), 'vsagent-adopted-rpc-')); homes.push(home);
     const { info } = await start(home, { adoptedJobPollMs: 49 }); const client = await connect(info.port, info.token);
-    expect((await client.call('daemon.status')).result.capabilities).toBeUndefined();
+    expect((await client.call('daemon.status')).result.capabilities).toEqual({ modelShortlist: { rpcVersion: 1 } });
     expect((await client.call('jobs.adopt', { pid: 42 })).error.code).toBe(RpcErrorCodes.MethodNotFound);
     client.close();
   });
