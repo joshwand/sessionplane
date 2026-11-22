@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11 21:16'
-updated_date: '2026-11-12 07:24'
+updated_date: '2026-11-22 02:11'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -60,4 +60,6 @@ User choice: sourcing (a), reuse existing vsagent development sessions. The clau
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Increment 1 merged as dc1b9ff (branch commits 147be89, af4511f, 51fe46f). scrub-fixture.mjs now scrubs .meta.json files. check-fixture-leaks.mjs is run with `pnpm --filter @vsagent/transcript run check:fixtures`; a rule counts as a finding only when applying it would change the text. Orchestrator verified on main: transcript tests 22 files, 245 passed; check:fixtures reports 0 findings. Next increment: scrub-fixture must sanitize before truncating, and the leak check must catch truncated username fragments.
 
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Increment 2 merged as 7aceadf (branch commit c0632ba). The scrubber now sanitizes before it truncates, and the leak check has a username-fragment check. The rules file now has 41 rules: lines 32-39 cover the ls owner column, the claude.ai design URL, and the mail and drive connector names; the orchestrator added lines 40-41 for the calendar connector. Candidates are staged outside the repo in /tmp/task-78.7-candidates/staged/: compaction-and-patch from session 17997339 with no sidecars, and forked from 8700cc1b with sidecars agent-a030e7d39e60d8ce0, agent-a414e0f23374c802f and agent-a4585d2db42fb0c95. Staged leak check: 0 findings; all lines parse as JSON; the 4 remaining -Users-d fragments are a truncated placeholder. Verified on main: transcript tests 22 files, 247 passed. check:fixtures on the committed fixtures now reports 49 findings, all in forked.jsonl and its sidecars, which are to be replaced. Waiting for the owner to read the staged files.
+
+[6e78991e-8150-4a9b-bd30-6be16b7fc01a] Owner read and approved the staged candidate fixtures (copies in ~/.config/vsagent/history-rewrite/staged/, with .review.txt renderings). Next: increment 3a replaces compaction-and-patch; increment 3b replaces forked.
 <!-- SECTION:NOTES:END -->
