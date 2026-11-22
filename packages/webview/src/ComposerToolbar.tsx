@@ -9,8 +9,10 @@
 import { useEffect, useState } from 'react';
 
 import {
+  MODEL_PICKER_SHORTLIST_THRESHOLD,
   PERMISSION_MODE_CHOICES,
   isPermissionMode,
+  type ModelShortlist,
   type Session,
 } from '@vsagent/protocol';
 
@@ -100,6 +102,9 @@ export interface ComposerPickersProps {
   session: Session | undefined;
   permissionMode: string;
   models: ModelChoice[];
+  /** Starred and recent model IDs; undefined until the host sends one (stars and the shortlist view stay off). */
+  shortlist?: ModelShortlist | undefined;
+  onToggleStar?: (modelId: string, starred: boolean) => void;
   /**
    * Undefined until the host's `profiles` message arrives for this session —
    * distinct from an empty/unprofiled-only list, which is a real answer that
@@ -191,6 +196,11 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
     ...(m.pricing !== undefined ? { pricing: m.pricing } : {}),
   }));
 
+  const shortlist = props.shortlist;
+  const shortlistIds = shortlist !== undefined && comboboxItems.length > MODEL_PICKER_SHORTLIST_THRESHOLD
+    ? [...new Set([...(current !== undefined && current !== '' ? [current] : []), ...shortlist.starred, ...shortlist.recents])]
+    : undefined;
+
   // Optimistic profile selection, re-synced whenever a new `profiles` message
   // arrives — including one that re-sends the prior current id, which is how
   // a refused or failed switch reverts the control.
@@ -249,6 +259,8 @@ export function ComposerPickers(props: ComposerPickersProps): JSX.Element {
         placement="above"
         items={comboboxItems}
         value={current ?? ''}
+        {...(shortlist !== undefined && props.onToggleStar !== undefined ? { starred: shortlist.starred, onToggleStar: props.onToggleStar } : {})}
+        {...(shortlistIds !== undefined ? { shortlistIds } : {})}
         disabled={props.session === undefined || options.length === 0}
         onSelect={(id) => {
           setModel(id);

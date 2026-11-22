@@ -1,4 +1,4 @@
-import type { ModelPricing } from '@vsagent/protocol';
+import type { ModelPricing, ModelShortlist } from '@vsagent/protocol';
 
 /** Neutral model shape shared by every host of the combobox. */
 export interface ModelComboboxItem {
@@ -11,11 +11,18 @@ export interface ModelComboboxItem {
 
 /** One listed row; `missing` marks the synthetic row for a value absent from the catalog. */
 export interface ComboboxRow {
-  kind: 'empty' | 'item';
+  kind: 'empty' | 'item' | 'footer';
   id: string;
   item?: ModelComboboxItem;
   missing?: boolean;
+  /** An ID listed from the shortlist that the catalog does not contain. */
+  saved?: boolean;
+  /** Footer rows: size of the full catalog. */
+  total?: number;
 }
+
+/** ID of the non-selectable "Type to search all N models" row. */
+export const FOOTER_ROW_ID = '__model-combobox-footer__';
 
 const THOUSAND = 1_000;
 const MILLION = 1_000_000;
@@ -68,6 +75,8 @@ export interface BuildRowsInput {
   value: string;
   query: string;
   emptyOption?: { label: string; selectable: boolean };
+  /** With an empty query, list only these IDs (in order) followed by a footer row. */
+  shortlistIds?: readonly string[];
 }
 
 export interface BuiltRows {
@@ -79,10 +88,21 @@ export interface BuiltRows {
 }
 
 /** Rows for the listbox: optional empty row, the current value (always kept), then matches in catalog order. */
-export function buildRows({ items, value, query, emptyOption }: BuildRowsInput): BuiltRows {
+export function buildRows({ items, value, query, emptyOption, shortlistIds }: BuildRowsInput): BuiltRows {
   const unique = dedupeItems(items);
   const rows: ComboboxRow[] = [];
   if (emptyOption !== undefined) rows.push({ kind: 'empty', id: '' });
+  if (shortlistIds !== undefined && query.trim() === '') {
+    const byId = new Map(unique.map(item => [item.id, item]));
+    const ids = [...new Set([...(value !== '' ? [value] : []), ...shortlistIds])];
+    for (const id of ids) {
+      const item = byId.get(id);
+      if (item !== undefined) rows.push({ kind: 'item', id, item });
+      else rows.push(id === value ? { kind: 'item', id, missing: true } : { kind: 'item', id, saved: true });
+    }
+    rows.push({ kind: 'footer', id: FOOTER_ROW_ID, total: unique.length });
+    return { rows, noOtherMatches: false, firstMatchIndex: 0 };
+  }
   if (value !== '' && !unique.some(item => item.id === value)) rows.push({ kind: 'item', id: value, missing: true });
   let others = 0;
   let firstMatchIndex = -1;
@@ -91,4 +111,10 @@ export function buildRows({ items, value, query, emptyOption }: BuildRowsInput):
     else if (matchesQuery(item, query)) { if (firstMatchIndex < 0) firstMatchIndex = rows.length; rows.push({ kind: 'item', id: item.id, item }); others += 1; }
   }
   return { rows, noOtherMatches: query.trim() !== '' && others === 0, firstMatchIndex: Math.max(0, firstMatchIndex) };
+}
+
+/** Shortlist with `modelId` starred (appended, deduped) or unstarred; recents are untouched. */
+export function applyStar(shortlist: ModelShortlist, modelId: string, starred: boolean): ModelShortlist {
+  const rest = shortlist.starred.filter(id => id !== modelId);
+  return { ...shortlist, starred: starred ? [...rest, modelId] : rest };
 }

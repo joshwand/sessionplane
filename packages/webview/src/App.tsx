@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
-import type { ChatItem, Session, TaskSummary, TurnTokenEstimate } from '@vsagent/protocol';
+import type { ChatItem, ModelShortlist, Session, TaskSummary, TurnTokenEstimate } from '@vsagent/protocol';
 
 import {
   onHostMessage,
@@ -26,6 +26,7 @@ import {
   type PendingAttachment,
 } from './attachments.js';
 import { BlockingBar } from './BlockingBar.js';
+import { applyStar } from './model-combobox/filter.js';
 import { ChatItemView, OpenTodosProvider, ToolChainView } from './blocks.js';
 import {
   DelegationProvider,
@@ -132,6 +133,7 @@ export function App(): JSX.Element {
   const [permissions, setPermissions] = useState<PermissionRequestState[]>([]);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [models, setModels] = useState<ModelChoice[]>([]);
+  const [shortlist, setShortlist] = useState<ModelShortlist | undefined>(undefined);
   // undefined means no 'profiles' message has arrived for this session yet —
   // distinct from an answer that carries only the unprofiled row.
   const [profiles, setProfiles] = useState<ComposerProfileOption[] | undefined>(undefined);
@@ -565,6 +567,7 @@ export function App(): JSX.Element {
             // catalog masquerade as choices for this cold session while its
             // host fetch is in flight.
             setModels([]);
+            setShortlist(undefined);
             setProfiles(undefined);
             setCurrentProfileId(null);
             setSettings(undefined);
@@ -684,6 +687,7 @@ export function App(): JSX.Element {
             confirmedPermissionModeRef.current = mode;
             setPermissionMode(mode);
             setModels([]);
+            setShortlist(undefined);
             setProfiles(undefined);
             setCurrentProfileId(null);
             setSettings(undefined);
@@ -786,6 +790,9 @@ export function App(): JSX.Element {
           break;
         case 'commands':
           setCommands(message.commands);
+          break;
+        case 'modelShortlist':
+          setShortlist(message.shortlist);
           break;
         case 'models':
           setModels(message.models);
@@ -1267,6 +1274,11 @@ export function App(): JSX.Element {
               session={session}
               permissionMode={permissionMode}
               models={models}
+              shortlist={shortlist}
+              onToggleStar={(modelId, starred) => {
+                setShortlist((prev) => prev === undefined ? prev : applyStar(prev, modelId, starred));
+                vscodeApi().postMessage({ type: 'toggleModelStar', modelId, starred });
+              }}
               profiles={profiles}
               currentProfileId={currentProfileId}
               onSetPermissionMode={(mode) => {
