@@ -109,27 +109,42 @@ would emit a shared chunk stylesheet that no webview host links). Both hosts use
 - Host-neutral items: `id`, optional `displayName`, `description` (shown as the row
   title), `contextLength` and `pricing` (`ModelPricing` from protocol). Duplicate IDs
   collapse, first wins.
-- Closed, it is a trigger button showing the current display name, titled with the
-  host's `title` or else the model ID when it differs. Opening swaps in a
-  text input (`role="combobox"`, `aria-expanded`, `aria-controls`,
-  `aria-activedescendant`) over a `role="listbox"` popup of `role="option"` rows with
-  `aria-selected`, `aria-setsize` and `aria-posinset`.
+- The trigger is a button with a chevron showing the current display name, titled with
+  the host's `title` or else the model ID when it differs. It keeps the host's `id`
+  (so a host `<label htmlFor>` names it), carries `aria-haspopup="listbox"` and an
+  `aria-expanded` that follows the popup, and stays rendered while open; clicking it
+  toggles the popup.
+- `variant` chooses the trigger look: `toolbar` matches the composer's native select
+  pills, `field` (default) is a full-width form dropdown.
+- The popup holds a search input at the top (`<id>-search`, named "Search models",
+  `role="combobox"` with `aria-expanded`, `aria-controls` and `aria-activedescendant`,
+  focused on open) over a `role="listbox"` (named `<label> options`) of `role="option"`
+  rows with `aria-selected`, `aria-setsize` and `aria-posinset`.
 - Filtering is a case-insensitive substring match over ID and display name. An empty
   query lists every entry in catalog order. After a query change the active row is the
   first match other than the retained current row or the empty option.
 - Rows are virtualized with `@tanstack/react-virtual`; a range extractor keeps the
-  active row rendered so `aria-activedescendant` never dangles.
+  active row rendered so `aria-activedescendant` never dangles. Rows are 24px for a
+  name alone and 38px with an ID line (`rowHeight()`, `ROW_HEIGHT_SINGLE`,
+  `ROW_HEIGHT_DOUBLE`); the same value sets the virtualizer estimate and the inline
+  row height. Row keys follow content and sizes are re-measured when the rows change.
 - Arrow keys, Home, End, Enter and Escape operate it; non-selectable rows are skipped.
   Keys are ignored during IME composition. Escape closes without selecting, stops the
-  native event and returns focus to the trigger. Mousedown inside the popup does not
-  blur the input, so scrollbar drags keep it open.
+  native event and returns focus to the trigger; Shift+Tab also closes it. Mousedown
+  inside the popup does not blur the input, so scrollbar drags keep it open.
 - The current value is always present: a value missing from the items gets a synthetic
   first row marked with `missingLabel`, and the current row survives any query.
 - An optional `emptyOption` row selects `''`; it can be non-selectable (a placeholder).
-- Rows show display name, the ID when it differs, compact context length (`200K`,
-  `1M`) and input/output price per million tokens (`free` for 0).
+- Rows show the display name in the UI font with context length (`200K`, `1M`) and
+  input/output price per million tokens (`free` for 0) muted on the right, and the ID
+  on a smaller muted monospace second line when it differs from the name. A checkmark
+  in a gutter reserved on every row marks the current value; hover uses the list hover
+  color and the keyboard-active row the quick-input focus color, with
+  `contrastActiveBorder` as an outline in high-contrast themes.
+- The popup uses the quick-input background, widget border and widget shadow, with a
+  minimum width of 360px (or the trigger width) capped at the viewport.
 - `placement` forces the popup above or below; otherwise it opens upward when there is
-  not enough room below. Width is clamped to the viewport.
+  not enough room below. On open it shifts left to stay inside the viewport.
 - Becoming disabled while open closes it.
 
 Settings (`settings/ModelPicker.tsx`) maps catalog entries to items, uses
@@ -138,15 +153,17 @@ and wires the source/error status line through `ariaDescribedBy`. It keeps the
 manual-ID field, the "Use model ID" button and Refresh. `onChange(id, entry)` passes the
 catalog entry for a chosen ID and none for a manual or empty choice.
 
-The composer (`ComposerToolbar.tsx`) maps `ModelChoice` to items and opens the popup
-upward (`placement="above"`). It keeps optimistic selection, and it still prepends the
+The composer (`ComposerToolbar.tsx`) maps `ModelChoice` to items, uses the `toolbar`
+variant and opens the popup upward (`placement="above"`). It keeps optimistic selection, and it still prepends the
 current model as a plain item when the catalog omits it, so no missing-ID label shows
 in the composer. `.toolbar-pickers` no longer clips (the popup would be cut off); the
 picker minimum widths drop in the existing 520px and 420px composer container queries
 instead.
 
-No star toggle yet; that belongs to the shortlist. Real webview layout (popup
-placement, narrow panels) has been checked only by CSS reasoning, not in a browser.
+No star toggle yet; that belongs to the shortlist. `test/model-combobox.visual.html`
+renders both variants, open and closed, in dark and light themes (`?theme=light`,
+`?open=toolbar|field|reported`) for browser screenshots. The look inside a real VS
+Code webview, narrow-viewport clamping and high-contrast themes are not yet checked.
 
 ### Shortlist
 
