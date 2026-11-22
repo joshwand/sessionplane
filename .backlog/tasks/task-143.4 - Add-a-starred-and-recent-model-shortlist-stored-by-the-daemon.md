@@ -1,9 +1,11 @@
 ---
 id: TASK-143.4
 title: Add a starred and recent model shortlist stored by the daemon
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-11-21 20:09'
+updated_date: '2026-11-22 01:55'
 labels: []
 dependencies:
   - TASK-143.3
@@ -35,3 +37,24 @@ The composer picker should open to a short list for large catalogs: the current 
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Contract: shortlist key is {profileId} for profiled sessions, {provider} otherwise. Protocol constants MODEL_PICKER_SHORTLIST_THRESHOLD = 25 and MODEL_PICKER_RECENTS_LIMIT = 5. RPCs models.shortlist.get {key} -> {starred, recents} and models.shortlist.star {key, modelId, starred}; notification models.shortlistChanged {key, starred, recents} to all connections; capability modelShortlist {rpcVersion: 1}. Delivery deviates from the design's 'with the model list' at the RPC level: profiled catalogs come from the extension, so the extension fetches the shortlist and attaches it to the composer models message and the settingsModels message.
+1. Slice A (protocol, daemon, session-view message types): persisted model-shortlist.json store (atomic writes like model-list-store), record a recent in setRunnerModel (covers setModel and resume with model) and on create with an explicit model, star RPC, change notification, capability; daemon tests for persistence across restart, recents order and cap, star toggle, notification.
+2. Slice B (extension, after A): fetch shortlist alongside models for composer and settings, forward star toggles, re-post on models.shortlistChanged, degrade without the capability; extension tests.
+3. Slice C (webview incl. bridge.ts, parallel with B): star toggle in ModelCombobox rows, composer shortlist view above the threshold, settings starred-first, saved-ID marking for starred/recent IDs not in the catalog; webview tests at the threshold boundary.
+4. After each: adversarial Sonnet review, full build and suite, --no-ff merge, reconcile model-picker.md and systemArchitecture.md, log here.
+<!-- SECTION:PLAN:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-22 01:55
+---
+executor: claude
+session: a93f2ca5-ecfb-4e92-af21-258279a7445f
+starting: orchestrating three Sonnet briefs (daemon+protocol, extension, webview)
+---
+<!-- COMMENTS:END -->
