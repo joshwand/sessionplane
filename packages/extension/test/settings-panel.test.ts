@@ -261,3 +261,21 @@ it('handles a star toggle outside the mutation queue and forwards shortlist chan
   expect(panel.posted[1]).toEqual({ type: 'settingsModelShortlist', profileId: 'p', shortlist: { starred: [], recents: ['r'] } });
   settings.dispose();
 });
+
+it('answers a rejected star toggle with the current shortlist so the webview reverts', async () => {
+  const panel = fakePanel();
+  window.createWebviewPanel = (() => panel) as never;
+  workspaceApi.onDidChangeConfiguration = noConfigurationChange;
+  const current = { type: 'settingsModelShortlist', provider: 'claude', shortlist: { starred: [], recents: [] } };
+  const service = {
+    load: async (scope: SettingsScope, id: string) => snapshot(scope, id),
+    toggleModelStar: async () => { throw new Error('daemon down'); },
+    currentShortlist: async () => current,
+  };
+  const settings = new SettingsPanel({ asAbsolutePath: (path: string) => `/extension/${path}`, secrets: { onDidChange: () => ({ dispose: () => undefined }) } } as never, service as never);
+  settings.show();
+  panel.receive({ type: 'toggleModelStar', requestId: 't', scope: { kind: 'user' }, provider: 'claude', modelId: 'm', starred: true });
+  await settle();
+  expect(panel.posted).toEqual([current]);
+  settings.dispose();
+});

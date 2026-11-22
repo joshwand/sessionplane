@@ -52,10 +52,12 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
   const items = useMemo(() => {
     const starredIds = [...new Set(props.starred ?? [])];
     const byId = new Map(entries.map(entry => [entry.id, entry]));
-    const first = starredIds.map(starredId => { const entry = byId.get(starredId); return entry ? toItem(entry) : { id: starredId }; });
+    // The selected missing value is left to the combobox, which marks it with the saved/manual label.
+    const first = starredIds.filter(starredId => byId.has(starredId) || starredId !== props.value)
+      .map(starredId => { const entry = byId.get(starredId); return entry ? toItem(entry) : { id: starredId, saved: true }; });
     const starredSet = new Set(starredIds);
     return [...first, ...entries.filter(entry => !starredSet.has(entry.id)).map(toItem)];
-  }, [entries, props.starred]);
+  }, [entries, props.starred, props.value]);
   const emptyOption = useMemo(() => props.allowEmpty === true
     ? { label: props.emptyLabel ?? 'Use default model', selectable: true }
     : { label: props.emptyLabel ?? 'Choose a model', selectable: false }, [props.allowEmpty, props.emptyLabel]);

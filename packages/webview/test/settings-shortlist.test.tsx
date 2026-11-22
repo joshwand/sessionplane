@@ -64,6 +64,23 @@ describe('Settings model shortlist', () => {
     expect(starredCount()).toBe(1);
   });
 
+  it('keeps a toggle when an older catalog reply arrives after it, until the host answers', async () => {
+    await mount();
+    const claude = loads().find(r => r.provider === 'claude')!;
+    reply({ type: 'settingsModels', requestId: claude.requestId, catalog, source: 'live', shortlist: { starred: [], recent: [] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Claude default model' }));
+    fireEvent.click(stars().find(el => el.closest('[role=option]')?.querySelector('.model-combobox-name')?.textContent === 'a')!);
+    expect(starredCount()).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh claude default model catalog' }));
+    const refresh = loads().at(-1)!;
+    reply({ type: 'settingsModels', requestId: refresh.requestId, catalog, source: 'live', shortlist: { starred: [], recent: [] } });
+    expect(starredCount()).toBe(1);
+    reply({ type: 'settingsModelShortlist', provider: 'claude', shortlist: { starred: ['a'], recent: [] } });
+    expect(starredCount()).toBe(1);
+    reply({ type: 'settingsModelShortlist', provider: 'claude', shortlist: { starred: [], recent: [] } });
+    expect(starredCount()).toBe(0);
+  });
+
   it('renders no stars when the daemon sent no shortlist', async () => {
     await mount();
     const claude = loads().find(r => r.provider === 'claude')!;
@@ -87,8 +104,9 @@ describe('ModelPicker shortlist', () => {
   it('lists a starred ID missing from the catalog and selects it without an entry', () => {
     const p = props({ starred: ['ghost'], onToggleStar: vi.fn() });
     render(<ModelPicker {...p} />);
-    expect(optionIds(LABEL)).toEqual(['Choose a model', 'ghost', 'a', 'b', 'c']);
+    expect(optionIds(LABEL)).toEqual(['Choose a model', 'ghost (saved ID)', 'a', 'b', 'c']);
     fireEvent.click(screen.getByRole('button', { name: LABEL }));
+    expect(screen.getAllByRole('option').find(o => o.textContent?.includes('ghost'))!.textContent).toContain('ghost (saved ID)');
     fireEvent.click(screen.getAllByRole('option').find(o => o.textContent?.includes('ghost'))!);
     expect(p.onChange).toHaveBeenCalledWith('ghost', undefined);
   });

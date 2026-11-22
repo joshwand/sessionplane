@@ -254,7 +254,7 @@ export function ModelCombobox(props: ModelComboboxProps): JSX.Element {
               aria-selected={row.kind === 'footer' ? undefined : selected} aria-disabled={row.kind === 'footer' ? true : undefined}
               aria-description={isStarred ? 'starred' : undefined} aria-setsize={row.kind === 'footer' ? undefined : optionCount} aria-posinset={row.kind === 'footer' ? undefined : virtual.index + 1}
               title={row.item?.description}
-              className={`model-combobox-option${virtual.index === activeIndex ? ' active' : ''}${row.kind === 'empty' ? ' empty' : ''}${row.missing === true || row.saved === true ? ' missing' : ''}${row.kind === 'footer' ? ' footer' : ''}`}
+              className={`model-combobox-option${virtual.index === activeIndex ? ' active' : ''}${row.kind === 'empty' ? ' empty' : ''}${row.missing === true || row.saved === true || row.item?.saved === true ? ' missing' : ''}${row.kind === 'footer' ? ' footer' : ''}`}
               style={{ position: 'absolute', top: 0, left: 0, right: 0, height: virtual.size,
                 transform: `translateY(${virtual.start}px)` }}
               onMouseDown={event => event.preventDefault()}
@@ -289,7 +289,7 @@ function OptionBody(props: { row: ComboboxRow; emptyLabel: string; missingLabel:
   ].filter((part): part is string => part !== undefined);
   return <span className="model-combobox-lines">
     <span className="model-combobox-line">
-      <span className="model-combobox-name">{name}{row.missing === true ? ` (${props.missingLabel})` : row.saved === true ? ` (${props.savedLabel})` : ''}</span>
+      <span className="model-combobox-name">{name}{row.missing === true ? ` (${props.missingLabel})` : row.saved === true || item?.saved === true ? ` (${props.savedLabel})` : ''}</span>
       {meta.length > 0 && <span className="model-combobox-meta">{meta.join(' · ')}</span>}
     </span>
     {name !== row.id && <span className="model-combobox-id">{row.id}</span>}
