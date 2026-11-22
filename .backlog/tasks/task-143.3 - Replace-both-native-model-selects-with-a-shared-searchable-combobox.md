@@ -1,11 +1,11 @@
 ---
 id: TASK-143.3
 title: Replace both native model selects with a shared searchable combobox
-status: Pending Review
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-21 20:09'
-updated_date: '2026-11-22 01:38'
+updated_date: '2026-11-22 01:54'
 labels: []
 dependencies:
   - TASK-143.1
@@ -60,6 +60,8 @@ Build one webview combobox and use it in settings/ModelPicker.tsx and ComposerTo
 [a93f2ca5-ecfb-4e92-af21-258279a7445f] Slice 2 (settings) merged as 14ffaa5 (bdf259a swap and mergeLiveAndSaved, 440cdc3 tests, 5f17d88 review follow-ups: non-selectable rows skipped, trigger titled with model ID, memoized catalog, stale-response hook test; 26ba955 build fix). The first full build failed: with both entries importing ModelCombobox, Vite emitted a shared ModelCombobox.css that no webview host links (vsagent-assert-linkable-stylesheets). Fixed by @import of model-combobox.css from style.css and settings.css; rules verified in dist/main.css and dist/settings.css, absent from sidebar.css. One unreproduced failure of settings-defaults "saves only the edited setting..." in an agent full webview run; passed in 5 isolated runs and every later full run; undiagnosed. Final full build and suite on main e9b222c: protocol 85, session-view 75, transcript 247, webview 1148, daemon 1308 (+5 skipped), extension 719, all passed. AC evidence: 1 model-combobox.test.tsx filter-by-ID/name and 500-item window tests; 2 keyboard/ARIA tests (arrows, Home/End, Enter, Escape, activedescendant, setsize); 3 missing-value row tests in combobox and settings, missing current model in composer-toolbar; 4 metadata row tests in all three files; 5 settings manual ID/Refresh/status tests, composer optimistic selection and re-sync test; 6 settings lists 300 models and composer 40 with an empty query (no shortlist exists, so every size lists all); 7 settings-model-picker.test.tsx and composer-toolbar.test.tsx. Docs: designs/model-picker.md (status, problem, row metadata merge rule, Shared combobox as implemented, remaining work) and basicTruths/systemArchitecture.md (Model lists) in e9b222c. Unverified: real VS Code webview layout (popup placement above the composer, narrow-panel picker widths, settings layout); needs a manual check.
 
 [a93f2ca5-ecfb-4e92-af21-258279a7445f] User found the combobox styling poor (monospace names, 44px rows with dead space, inline name+ID, heavy selection highlight, search input replacing the trigger). Restyle merged as 70fec95 (fc25fa0, 5cae674, 033f84e): persistent chevron trigger with toolbar/field variants, search input inside the popup, quick-input popup styling, 24/38px rows in the UI font with muted right-aligned metadata and mono ID line, checkmark for current. Review found stale virtualizer sizes on same-length filter changes (fixed via getItemKey and measure()), trigger toggle on engines that do not focus buttons, Shift+Tab, triple accessible name, narrow-viewport width; all fixed with tests. Browser fixture test/model-combobox.visual.html screenshotted in Playwright Chromium, dark and light. Full build and suite on the branch: protocol 85, session-view 75, transcript 247, webview 1155, daemon 1308 (+5 skipped), extension 719. Design doc updated. Still unverified: look in a real VS Code webview, narrow-viewport clamp, high-contrast.
+
+[a93f2ca5-ecfb-4e92-af21-258279a7445f] User reviewed the restyled combobox and approved it ("much better").
 <!-- SECTION:NOTES:END -->
 
 ## Comments
