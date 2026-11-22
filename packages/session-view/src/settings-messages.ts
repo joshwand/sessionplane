@@ -2,7 +2,7 @@
 // single save request; host snapshots and results deliberately carry status,
 // never a stored secret or reference-backed value.
 
-import type { AgentProvider, ModelCatalogEntry, ModelDiscoveryConfig, PermissionMode } from '@vsagent/protocol';
+import type { AgentProvider, ModelCatalogEntry, ModelDiscoveryConfig, ModelShortlist, PermissionMode } from '@vsagent/protocol';
 
 export type SettingsScope =
   | { kind: 'user' }
@@ -90,6 +90,7 @@ export interface SettingsDefaults {
 
 export type SettingsViewMessage =
   | { type: 'loadModels'; requestId: string; scope: SettingsScope; provider?: AgentProvider; profileId?: string; refresh?: boolean }
+  | { type: 'toggleModelStar'; requestId: string; scope: SettingsScope; provider?: AgentProvider; profileId?: string; modelId: string; starred: boolean }
   | { type: 'setProfileEnabled'; requestId: string; scope: SettingsScope; profileId: string; enabled: boolean; baseline: string }
   | { type: 'saveDefault'; requestId: string; scope: SettingsScope; key: SettingsDefaultKey; value: string | string[]; baseline: string }
   | { type: 'resetDefault'; requestId: string; scope: SettingsScope; key: SettingsDefaultKey; baseline: string }
@@ -105,7 +106,7 @@ export type SettingsViewMessage =
   | { type: 'setPrimaryProfile'; requestId: string; scope: SettingsScope; provider: AgentProvider; profileId?: string; baseline: string };
 
 export type SettingsHostMessage =
-  | { type: 'settingsModels'; requestId: string; catalog: ModelCatalogEntry[]; source: 'live' | 'cached' | 'stale' | 'fallback'; error?: 'auth' | 'timeout' | 'unsupported' | 'unavailable' }
+  | { type: 'settingsModels'; requestId: string; catalog: ModelCatalogEntry[]; source: 'live' | 'cached' | 'stale' | 'fallback'; error?: 'auth' | 'timeout' | 'unsupported' | 'unavailable'; shortlist?: ModelShortlist }
   | { type: 'settingsSnapshot'; requestId: string; snapshot: SettingsSnapshot; baseline: string }
   | { type: 'settingsResult'; requestId: string; ok: true; snapshot: SettingsSnapshot; baseline: string }
   | { type: 'settingsResult'; requestId: string; ok: false; error: string; code: 'validation' | 'conflict' | 'storage' | 'notFound'; snapshot?: SettingsSnapshot; baseline?: string };
