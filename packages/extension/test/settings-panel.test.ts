@@ -238,3 +238,26 @@ it('fences catalog responses by target and scope without replacing settings stat
   expect(requests.has('wrong-scope')).toBe(false);
   settings.dispose();
 });
+
+it('handles a star toggle outside the mutation queue and forwards shortlist changes', async () => {
+  const panel = fakePanel();
+  window.createWebviewPanel = (() => panel) as never;
+  workspaceApi.onDidChangeConfiguration = noConfigurationChange;
+  const toggles: unknown[] = [];
+  const reply = { type: 'settingsModelShortlist', provider: 'claude', shortlist: { starred: ['m'], recents: [] } };
+  const service = {
+    load: async (scope: SettingsScope, id: string) => snapshot(scope, id),
+    handle: () => Promise.reject(new Error('toggle must not use the mutation queue')),
+    toggleModelStar: async (message: unknown) => { toggles.push(message); return reply; },
+  };
+  const settings = new SettingsPanel({ asAbsolutePath: (path: string) => `/extension/${path}`, secrets: { onDidChange: () => ({ dispose: () => undefined }) } } as never, service as never);
+  settings.show();
+  const scope: SettingsScope = { kind: 'user' };
+  panel.receive({ type: 'toggleModelStar', requestId: 't', scope, provider: 'claude', modelId: 'm', starred: true });
+  await settle();
+  expect(toggles).toHaveLength(1);
+  expect(panel.posted).toEqual([reply]);
+  settings.routeModelShortlistChanged({ profileId: 'p' }, { starred: [], recents: ['r'] });
+  expect(panel.posted[1]).toEqual({ type: 'settingsModelShortlist', profileId: 'p', shortlist: { starred: [], recents: ['r'] } });
+  settings.dispose();
+});

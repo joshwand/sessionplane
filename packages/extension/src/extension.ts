@@ -628,6 +628,10 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         );
       } else if (method === 'permission.resolved') {
         panels?.routePermissionResolved(params as { sessionId: string; requestId: string });
+      } else if (method === 'models.shortlistChanged') {
+        const changed = params as { key: import('@vsagent/protocol').ModelShortlistKey; shortlist: import('@vsagent/protocol').ModelShortlist };
+        panels?.routeModelShortlistChanged(changed.key, changed.shortlist);
+        settingsPanel.routeModelShortlistChanged(changed.key, changed.shortlist);
       } else if (method === 'tasks.updated' || method === 'tasks.removed' || method === 'job.updated' || method === 'job.removed') {
         panels?.routeWorkEvent(method, params as {
           node?: import('@vsagent/protocol').TaskNode;
