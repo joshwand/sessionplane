@@ -26,7 +26,7 @@ beforeAll(() => {
   mkdirSync(join(root, 'dirty'));
   writeFileSync(
     join(root, 'clean', 'a.jsonl'),
-    '{"cwd":"/Users/dev/proj","mail":"user@example.invalid","d":"-Users-dev-proj"}\n',
+    '{"cwd":"/Users/dev/proj","mail":"user@example.invalid","d":"-Users-dev-work-vsagent--claude-worktrees-x","o":"-Users-dev-work-other-project /Users/dev/work/vsagent/src"}\n',
   );
   writeFileSync(
     join(root, 'dirty', 'b.jsonl'),
@@ -58,6 +58,24 @@ describe('check-fixture-leaks', () => {
     expect(r.stdout).toContain('b.jsonl: email: line 4');
     expect(r.stdout).toContain('b.jsonl: project-dir: line 5');
     expect(r.stdout).not.toMatch(/Acme|someone|corp\.test|zebra/);
+  });
+
+  it('flags other projects in mangled directories and work paths, line numbers only', () => {
+    const dir = join(root, 'otherproj');
+    mkdirSync(dir);
+    writeFileSync(
+      join(dir, 'o.jsonl'),
+      [
+        '{"ok":"/Users/dev/work/vsagent/x -Users-dev-work-other-project"}',
+        '{"d":"-Users-dev-work-fakeproj-two"}',
+        '{"p":"/Users/dev/work/fakeproj/src"}',
+        '{"d":"-Users-dev-fakeproj"}',
+      ].join('\n') + '\n',
+    );
+    const r = run([dir]);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('o.jsonl: other-project-dir: line 2, 3, 4');
+    expect(r.stdout).not.toContain('fakeproj');
   });
 
   it('fails loudly when the rules file is missing', () => {
