@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11 21:16'
-updated_date: '2026-11-22 07:54'
+updated_date: '2026-11-22 08:01'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -22,18 +22,18 @@ Some transcript fixtures under packages/transcript/test/fixtures are scrubbed re
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each fixture containing private conversation content is identified, along with the transcript features and test assertions that depend on it
-- [ ] #2 Replacement fixtures come from real Claude Code sessions about non-private work and pass through scripts/scrub-fixture.mjs
-- [ ] #3 The replacements cover every transcript feature the old fixtures exercised; tests are updated to the new content without weakening what they assert
-- [ ] #4 No fixture contains private conversation content; a reviewer has read each new fixture
+- [x] #1 Each fixture containing private conversation content is identified, along with the transcript features and test assertions that depend on it
+- [x] #2 Replacement fixtures come from real Claude Code sessions about non-private work and pass through scripts/scrub-fixture.mjs
+- [x] #3 The replacements cover every transcript feature the old fixtures exercised; tests are updated to the new content without weakening what they assert
+- [x] #4 No fixture contains private conversation content; a reviewer has read each new fixture
 - [ ] #5 The transcript package tests and the full workspace suite pass
-- [ ] #6 The list of replaced fixture paths is recorded for the TASK-78.6 history substitution
+- [x] #6 The list of replaced fixture paths is recorded for the TASK-78.6 history substitution
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -70,4 +70,6 @@ User choice: sourcing (a), reuse existing vsagent development sessions. The clau
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Increment 4 part 1 merged (branch commit 974ed40). Added synthetic skill-preamble isMeta tests in reduce.test and search.test, and retitled the real-data meta test. Transcript tests: 250 passed. Part 2: the subagents fixture was re-scrubbed from its source session (019c86c0) and staged in ~/.config/vsagent/history-rewrite/staged-subagents/. Leak check: 0 findings. All 5 dependent test files pass against the staged copy. The session has only these 2 sidecars, so sidecar choice cannot avoid the problem. Open for the owner: (1) other projects' directory names in sidecar agent-a5dba453dc0733eb1 survive scrubbing, so the proposal is a generic scrub rule that maps any non-vsagent project directory name to a placeholder; (2) skill, agent and connector-placeholder names in init and tool-list records reveal the owner's setup (the merged fixtures carry a few too); (3) sidecar line 66 echoes a user prompt from history.jsonl.
 
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Owner decisions on the staged subagents fixture: (1) add a generic scrub step that replaces other projects' directory names (anything not vsagent) with a placeholder; (2) accept the skill, agent and connector-placeholder names as they are; (3) sidecar line 66 is acceptable.
+
+[6e78991e-8150-4a9b-bd30-6be16b7fc01a] Increment 5 merged as eb66706 (branch commits 40ba5c7, 928a4ad, plus an orchestrator commit). Added a generic other-project name scrub step (replaceOtherProjectNames) and an other-project-dir leak check. The subagents fixture was re-scrubbed from session 019c86c0: visible text changed only on the 8 owner-reviewed lines; 16 other lines changed only their [scrubbed len sha] marker. The orchestrator applied replaceOtherProjectNames to the 3 lines the check flagged in the approved fixtures (compaction-and-patch lines 187 and 282, forked sidecar agent-a030e7d39e60d8ce0 line 44); no other bytes changed. Verified on main: build ok; check:fixtures 0 findings; protocol 85, session-view 75, transcript 257, daemon 1319 + 5 skipped, extension 739 all pass; webview 1187 passed, 2 failed in sidebar-view.test.tsx "Sidebar clock". Both failures reproduce on pre-merge main (a temporary worktree at HEAD^1), the merge touches no webview files, and they match the existing TASK-42 (sidebar clock test fails near midnight). AC5 is left unchecked pending that. Paths replaced, for the TASK-78.6 history substitution: test/fixtures/compaction-and-patch.jsonl; compaction-and-patch/subagents/agent-acompact-1b6dff138f806f10.jsonl (deleted); forked.jsonl; forked/subagents/ (3 old sidecars and metas deleted, 3 new added); subagents.jsonl; subagents/subagents/agent-a5dba453dc0733eb1.{jsonl,meta.json}; subagents/subagents/agent-abf0f916d9281a89b.{jsonl,meta.json}; all under packages/transcript/. Docs updated: repoStructure.md and theTechContext.md (fixture provenance, identity rules, check:fixtures). systemArchitecture.md and designs need no change because no component behavior changed.
 <!-- SECTION:NOTES:END -->
