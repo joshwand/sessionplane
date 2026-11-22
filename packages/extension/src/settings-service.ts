@@ -48,6 +48,8 @@ export interface SettingsModelClient {
 type RecordValue = Record<string, unknown>;
 const DEFAULT_KEYS: readonly SettingsDefaultKey[] = ['claude.defaultModel', 'codex.defaultModel', 'claude.primaryProfile', 'codex.primaryProfile', 'claude.fallbackProfiles', 'codex.fallbackProfiles', 'defaultPermissionMode'];
 const PROFILE_FIELDS = ['displayName', 'baseUrl', 'harnesses', 'credentialEnvVar', 'noAuth', 'primaryModel', 'subagentModel', 'catalog', 'harnessBaseUrl', 'anthropicCredentialVar', 'modelDiscovery'] as const;
+/** Longest model ID accepted from a webview star toggle. */
+const MODEL_ID_MAX_LENGTH = 512;
 const ENV = 'env';
 const ENV_SECRETS = 'envSecrets';
 const variableName = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -120,7 +122,7 @@ export class SettingsService {
   /** Stars or unstars a model; not a settings write, so it bypasses the mutation queue. Returns undefined when rejected or unsupported. */
   async toggleModelStar(message: Extract<SettingsViewMessage, { type: 'toggleModelStar' }>): Promise<Extract<SettingsHostMessage, { type: 'settingsModelShortlist' }> | undefined> {
     const key = this.shortlistKey(message);
-    if (key === undefined || !this.modelClient || typeof message.modelId !== 'string' || message.modelId === '' || typeof message.starred !== 'boolean') return undefined;
+    if (key === undefined || !this.modelClient || typeof message.modelId !== 'string' || message.modelId === '' || message.modelId.length > MODEL_ID_MAX_LENGTH || typeof message.starred !== 'boolean') return undefined;
     const status = await this.modelClient.request('daemon.status', {});
     if (status.capabilities?.modelShortlist === undefined) return undefined;
     const shortlist = await this.modelClient.request('models.shortlist.star', { key, modelId: message.modelId, starred: message.starred });

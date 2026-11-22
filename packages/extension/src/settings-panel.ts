@@ -117,7 +117,9 @@ export class SettingsPanel implements vscode.Disposable {
       try {
         const reply = await this.service.toggleModelStar(message);
         if (reply !== undefined && this.panel === activePanel) void activePanel.webview.postMessage(reply);
-      } catch { /* the shortlistChanged notification re-syncs on success; a failed toggle leaves the webview unchanged */ }
+      } catch (error) {
+        console.error(`vsagent: model star toggle failed: ${String(error)}`);
+      }
       return;
     }
     this.currentScope = message.scope;

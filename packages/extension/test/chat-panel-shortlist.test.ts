@@ -37,6 +37,8 @@ function setup(options: { capable?: boolean; profiled?: boolean; resolve?: Sessi
     panels: Map<string, unknown>;
     sessionRoots: Map<string, string>;
     codexSessions: Set<string>;
+    latestSessions: Map<string, unknown>;
+    shortlistKeys: Map<string, unknown>;
     postModels(sessionId: string, panel: unknown): Promise<void>;
     onViewMessage(sessionId: string, panel: unknown, message: unknown): Promise<void>;
   };
@@ -127,5 +129,73 @@ describe('composer model shortlist', () => {
     await post();
     await internals.onViewMessage(SESSION, panel, { type: 'toggleModelStar', modelId: 'm1', starred: true });
     expect(calls.some((c) => c.method === 'models.shortlist.star')).toBe(false);
+  });
+
+  it('keeps the profile key when a slow unprofiled list resolves after a profile switch', async () => {
+    const gate = deferred<unknown>();
+    let profiled = false;
+    const slow = setup({ resolve: async () => (profiled ? { profile: OPENROUTER_PRESET } : {}) });
+    const clientRef = (slow.panels as unknown as { client: { call: (m: string, p: unknown) => Promise<unknown> } }).client;
+    const baseCall = clientRef.call;
+    clientRef.call = (m, p) => (m === 'models.list' ? gate.promise : baseCall(m, p));
+    const first = slow.post();
+    await tick();
+    profiled = true;
+    await slow.post();
+    await tick();
+    gate.resolve({ models: [] });
+    await first;
+    await tick();
+    expect(slow.internals.shortlistKeys.get(SESSION)).toEqual({ profileId: OPENROUTER_PRESET.id });
+    expect(slow.posted.filter((m) => m.type === 'models')).toHaveLength(1);
+  });
+
+  it('leaks no key when the panel closes during models.list', async () => {
+    const gate = deferred<unknown>();
+    const { internals, panels, posted, post } = setup();
+    const clientRef = (panels as unknown as { client: { call: (m: string, p: unknown) => Promise<unknown> } }).client;
+    const baseCall = clientRef.call;
+    clientRef.call = (m, p) => (m === 'models.list' ? gate.promise : baseCall(m, p));
+    const pending = post();
+    await tick();
+    internals.panels.delete(SESSION);
+    gate.resolve({ models: [] });
+    await pending;
+    await tick();
+    expect(internals.shortlistKeys.has(SESSION)).toBe(false);
+    expect(posted).toHaveLength(0);
+  });
+
+  it('uses the recorded profile id when the profile did not resolve', async () => {
+    const { calls, internals, post } = setup();
+    internals.latestSessions.set(SESSION, { sessionId: SESSION, activeProfileId: 'deleted-profile' });
+    await post();
+    await tick();
+    expect(getCalls(calls)).toEqual([{ key: { profileId: 'deleted-profile' } }]);
+  });
+
+  it('drops a toggle when the key changed while checking the capability', async () => {
+    const { calls, internals, panel, post } = setup();
+    await post();
+    await tick();
+    const pending = internals.onViewMessage(SESSION, panel, { type: 'toggleModelStar', modelId: 'm', starred: true });
+    internals.shortlistKeys.set(SESSION, { profileId: 'switched' });
+    await pending;
+    expect(calls.some((c) => c.method === 'models.shortlist.star')).toBe(false);
+  });
+
+  it('asks for the daemon capability once per connection and rejects oversized model ids', async () => {
+    const { calls, internals, panel, panels, post } = setup();
+    await post();
+    await tick();
+    await internals.onViewMessage(SESSION, panel, { type: 'toggleModelStar', modelId: 'm', starred: true });
+    await internals.onViewMessage(SESSION, panel, { type: 'toggleModelStar', modelId: 'x'.repeat(513), starred: true });
+    expect(calls.filter((c) => c.method === 'daemon.status')).toHaveLength(1);
+    expect(calls.filter((c) => c.method === 'models.shortlist.star')).toHaveLength(1);
+    panels.resubscribeAll();
+    await tick();
+    await post();
+    await tick();
+    expect(calls.filter((c) => c.method === 'daemon.status').length).toBeGreaterThan(1);
   });
 });

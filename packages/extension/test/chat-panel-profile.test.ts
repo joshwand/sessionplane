@@ -117,6 +117,7 @@ describe("ChatPanels provider profile wiring", () => {
       },
     };
 
+    (panels as unknown as { panels: Map<string, unknown> }).panels.set("session-1", panel);
     await (
       panels as unknown as {
         postModels(sessionId: string, panel: unknown): Promise<void>;

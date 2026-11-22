@@ -146,6 +146,9 @@ export interface JumpTarget {
   cursor: string;
 }
 
+/** Longest model ID accepted from a webview star toggle. */
+const MODEL_ID_MAX_LENGTH = 512;
+
 function sameShortlistKey(a: ModelShortlistKey, b: ModelShortlistKey): boolean {
   if ('profileId' in a) return 'profileId' in b && a.profileId === b.profileId;
   return 'provider' in b && a.provider === b.provider;
@@ -240,6 +243,7 @@ export class ChatPanels {
   private readonly modelCatalogGeneration = new Map<string, number>();
   /** Daemon shortlist key of each open panel's current model catalog (profile when it has one, else provider). */
   private readonly shortlistKeys = new Map<string, ModelShortlistKey>();
+  private shortlistCapable: boolean | undefined;
   /** Toasts awaiting a choice in this VS Code window. */
   private readonly permissionNotifications = new PermissionNotificationController();
   /** Session whose panel was last focused, for commands that target "the chat". */
@@ -493,8 +497,13 @@ export class ChatPanels {
         return;
       }
       const { models } = await this.client.call('models.list', { sessionId });
+      if (!this.stillOpen(sessionId, panel) || this.modelCatalogGeneration.get(sessionId) !== generation) return;
       void panel.webview.postMessage({ type: 'models', models });
-      void this.postShortlist(sessionId, panel, generation, { provider: this.codexSessions.has(sessionId) ? 'codex' : 'claude' });
+      // A recorded profile that did not resolve keeps its own shortlist rather than the provider's.
+      const recordedProfileId = this.latestSessions.get(sessionId)?.activeProfileId;
+      void this.postShortlist(sessionId, panel, generation, recordedProfileId !== undefined
+        ? { profileId: recordedProfileId }
+        : { provider: this.codexSessions.has(sessionId) ? 'codex' : 'claude' });
       if (models.length === 0) this.emptyModelLists.add(sessionId);
       else this.emptyModelLists.delete(sessionId);
     } catch (error) {
@@ -508,6 +517,7 @@ export class ChatPanels {
    * fails, or a newer catalog request (such as a profile switch) supersedes it.
    */
   private async postShortlist(sessionId: string, panel: vscode.WebviewPanel, generation: number, key: ModelShortlistKey): Promise<void> {
+    if (!this.stillOpen(sessionId, panel) || this.modelCatalogGeneration.get(sessionId) !== generation) return;
     this.shortlistKeys.set(sessionId, key);
     try {
       if (!(await this.shortlistSupported())) return;
@@ -519,9 +529,12 @@ export class ChatPanels {
     }
   }
 
+  /** Capability of the current daemon connection; cached after the first successful status and cleared on reconnect. */
   private async shortlistSupported(): Promise<boolean> {
+    if (this.shortlistCapable !== undefined) return this.shortlistCapable;
     const status = await this.client.call('daemon.status', {});
-    return status.capabilities?.modelShortlist !== undefined;
+    this.shortlistCapable = status.capabilities?.modelShortlist !== undefined;
+    return this.shortlistCapable;
   }
 
   /** Re-post a changed shortlist to every panel whose current key matches. */
@@ -624,6 +637,7 @@ export class ChatPanels {
 
   /** Re-establish daemon subscriptions after a reconnect. */
   resubscribeAll(): void {
+    this.shortlistCapable = undefined;
     this.resumed.clear(); // runners died with the old daemon; resume lazily on next send
     for (const [sessionId, panel] of this.panels) {
       this.invalidateWorkProjection(sessionId);
@@ -1075,9 +1089,11 @@ export class ChatPanels {
         break;
       case 'toggleModelStar': {
         const key = this.shortlistKeys.get(sessionId);
-        if (key === undefined || typeof message.modelId !== 'string' || message.modelId === '' || typeof message.starred !== 'boolean') break;
+        if (key === undefined || typeof message.modelId !== 'string' || message.modelId === '' || message.modelId.length > MODEL_ID_MAX_LENGTH || typeof message.starred !== 'boolean') break;
         try {
           if (!(await this.shortlistSupported())) break;
+          const current = this.shortlistKeys.get(sessionId);
+          if (current === undefined || !sameShortlistKey(current, key)) break;
           await this.client.call('models.shortlist.star', { key, modelId: message.modelId, starred: message.starred });
         } catch (error) {
           this.log(`model star failed for ${sessionId}: ${String(error)}`);
