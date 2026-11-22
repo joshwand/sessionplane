@@ -156,7 +156,7 @@ export function Settings(): JSX.Element {
     const initial: SettingsScope = { kind: 'user' };
     send({ type: 'ready', requestId: requestId(), scope: initial });
     return onSettingsHostMessage((message: SettingsHostMessage) => {
-      if (message.type === 'settingsModels') return;
+      if (message.type === 'settingsModels' || message.type === 'settingsModelShortlist') return;
       // Host snapshots and settled mutations invalidate in-flight catalog reads,
       // even when a dirty form retains its editing baseline or a save fails.
       setCatalogGeneration(current => current + 1);
