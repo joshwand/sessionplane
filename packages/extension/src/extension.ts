@@ -1307,7 +1307,7 @@ export async function pickWorkspaceSessionCwd(): Promise<WorkspaceSessionCwdPick
 
   const choice = await vscode.window.showQuickPick<WorkspaceFolderPickItem>(
     folders.map((folder) => ({ label: folder.name, description: folder.uri.fsPath, folder })),
-    { placeHolder: 'Workspace folder for the new session', matchOnDescription: true },
+    { placeHolder: 'Workspace folder for the new session', matchOnDescription: true, ignoreFocusOut: true },
   );
   return choice === undefined
     ? { kind: 'cancelled' }
@@ -1333,6 +1333,7 @@ async function pickSessionCwd(client: DaemonClient): Promise<string | undefined>
   const choice = await vscode.window.showQuickPick(items, {
     placeHolder: 'Project for the new session',
     matchOnDescription: true,
+    ignoreFocusOut: true,
   });
   if (choice === undefined) return undefined;
   if (choice !== browseItem) return choice.description;

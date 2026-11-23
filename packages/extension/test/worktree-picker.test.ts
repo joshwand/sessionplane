@@ -226,6 +226,17 @@ describe('pickSessionLocation', () => {
     expect(offered[0]?.filter((i) => i.location !== undefined)).toHaveLength(4);
   });
 
+  it('keeps the picker open when focus moves elsewhere', async () => {
+    const repo = gitDir(root, 'alpha');
+    let options: { ignoreFocusOut?: boolean } | undefined;
+    window.showQuickPick = ((_items: unknown, opts: { ignoreFocusOut?: boolean }) => {
+      options = opts;
+      return Promise.resolve(undefined);
+    }) as typeof window.showQuickPick;
+    await pickSessionLocation({ cwd: repo, prefs: prefStore(), listWorktrees: () => Promise.resolve([]) });
+    expect(options?.ignoreFocusOut).toBe(true);
+  });
+
   it('returns null when the pick is dismissed', async () => {
     const repo = gitDir(root, 'alpha');
     driveQuickPick(() => undefined);
