@@ -7,11 +7,12 @@ describe('registered new-session commands', () => {
     const callbacks = new Map<string, (...args: any[]) => unknown>();
     const launches: { path?: string; another: boolean; result?: PickAgentAndProfileResult }[] = [];
     const offeredCounts: number[] = [];
+    const offeredOptions: { ignoreFocusOut?: boolean }[] = [];
     const disposables = registerNewSessionCommands(async (path, another = false, mode = 'default') => {
       const result = await pickAgentAndProfile({
         config: { get: <T>(key: string) => (key === 'claude.primaryProfile' ? 'zai' : undefined) as T | undefined, inspect: () => undefined },
         secrets: { get: async () => 'stored-key', store: async () => {}, delete: async () => {} },
-        showQuickPick: async (items) => { offeredCounts.push(items.length); return items.find(item => item.provider === 'claude' && item.profile === undefined); },
+        showQuickPick: async (items, options) => { offeredCounts.push(items.length); offeredOptions.push(options); return items.find(item => item.provider === 'claude' && item.profile === undefined); },
         showInputBox: async () => { throw new Error('stored key must avoid prompting'); },
         showWarningMessage: () => {},
       }, mode);
@@ -29,5 +30,7 @@ describe('registered new-session commands', () => {
     expect(launches[3]!.result).toEqual({ provider: 'claude' });
     expect(offeredCounts.slice(0, 3)).toEqual([2, 2, 2]);
     expect(offeredCounts[3]).toBeGreaterThan(2);
+    expect(offeredOptions).toHaveLength(4);
+    expect(offeredOptions.map(options => options.ignoreFocusOut)).toEqual([true, true, true, true]);
   });
 });

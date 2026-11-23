@@ -253,6 +253,7 @@ export async function pickAgentAndProfile(
     for (const warning of warnings) deps.showWarningMessage(`vsagent: ${warning}`);
 
     let picked = await deps.showQuickPick(items, {
+      ignoreFocusOut: true,
       placeHolder: mode === "default" ? "Agent for the new session (uses your configured default provider)" : "Agent and provider for the new session",
     });
     if (picked === undefined || picked.provider === undefined) return undefined;

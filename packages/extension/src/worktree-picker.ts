@@ -165,7 +165,7 @@ export async function pickSessionLocation(args: {
   }
   const choice = await vscode.window.showQuickPick(
     worktreeChoiceItems({ cwd, repoPath, worktrees }),
-    { placeHolder: 'Where should this session work?', matchOnDetail: true },
+    { placeHolder: 'Where should this session work?', matchOnDetail: true, ignoreFocusOut: true },
   );
   if (choice?.location === undefined) return null;
   if (choice.remember !== undefined) {

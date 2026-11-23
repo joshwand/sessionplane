@@ -61,4 +61,15 @@ describe('pickWorkspaceSessionCwd', () => {
     window.showQuickPick = () => Promise.resolve(undefined);
     await expect(pickWorkspaceSessionCwd()).resolves.toEqual({ kind: 'cancelled' });
   });
+
+  it('keeps the multi-root picker open when focus moves elsewhere', async () => {
+    workspace.workspaceFolders = [folder('alpha', '/repos/alpha'), folder('beta', '/repos/beta')];
+    let options: { ignoreFocusOut?: boolean } | undefined;
+    window.showQuickPick = ((_items: unknown, opts: { ignoreFocusOut?: boolean }) => {
+      options = opts;
+      return Promise.resolve(undefined);
+    }) as typeof window.showQuickPick;
+    await pickWorkspaceSessionCwd();
+    expect(options?.ignoreFocusOut).toBe(true);
+  });
 });
