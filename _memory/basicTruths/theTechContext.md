@@ -17,6 +17,7 @@
 
 - Strict package boundaries (see projectScope.md); zod `.passthrough()` tolerance for CC schema drift.
 - Transcript fixtures are scrubbed real data from vsagent's own sessions only; regenerate with `scripts/scrub-fixture.mjs` (needs the untracked identity rules file) and verify with `check:fixtures`.
+- Git history was rewritten on 2026-11-22 to remove private identifiers and fixture content. Commit IDs quoted from before then, outside this repo, belong to the old history, which is kept in the private `joshwand/vsagent-private-archive` repository; the old-to-new map is kept untracked by the maintainer. New content must pass `check:fixtures` and must not reintroduce home paths, personal addresses or other projects' names.
 - Daemon spawned by the extension has `stdio: 'ignore'`; raw stderr is lost. The daemon logger writes bounded/rotated `daemon.log` and `daemon.log.1` under `VSAGENT_HOME`; the vsagent output channel logs client-side connection state and each chat panel open and close, with the preview flag and whether the close came from extension shutdown. Use the explicit Restart Daemon command after replacing a running bundle.
 - The live tests leave tiny throwaway sessions under temp-dir project folders in `~/.claude/projects`; harmless.
 - Screen capture covers the active desktop Space; host verification must target the relevant VS Code window.

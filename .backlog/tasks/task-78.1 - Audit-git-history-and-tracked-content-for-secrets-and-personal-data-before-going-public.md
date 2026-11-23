@@ -3,11 +3,11 @@ id: TASK-78.1
 title: >-
   Audit git history and tracked content for secrets and personal data before
   going public
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-11 18:20'
-updated_date: '2026-11-11 20:57'
+updated_date: '2026-11-23 04:54'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -24,7 +24,7 @@ The repo is going public with full history kept. Before visibility changes, ever
 <!-- AC:BEGIN -->
 - [x] #1 A secret scanner (e.g. gitleaks) has been run over all commits on all branches and its findings triaged as real or false positive
 - [x] #2 Transcript fixtures, _memory/, .backlog/, spikes/, docs/ and scripts/ have been reviewed for personal data and machine-specific paths
-- [ ] #3 Every real finding in the current tree is fixed, with fixture regeneration through scripts/scrub-fixture.mjs where fixtures are affected, and the test suite still passes
+- [x] #3 Every real finding in the current tree is fixed, with fixture regeneration through scripts/scrub-fixture.mjs where fixtures are affected, and the test suite still passes
 - [x] #4 History-only findings are listed with commit IDs and file paths in the task notes for a user decision
 - [x] #5 A findings report (without reproducing any secret value) is recorded in the task notes
 <!-- AC:END -->
@@ -43,4 +43,12 @@ The repo is going public with full history kept. Before visibility changes, ever
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] User decision: rewrite history (tracked as a separate subtask) and keep the author email. Remaining here: move sanitizer rules out of the tracked script into an untracked rules file, then merge.
 
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Sanitizer rules moved to an untracked rules file (default ~/.config/vsagent/identity-rules.txt, or VSAGENT_IDENTITY_RULES; filter-repo --replace-text format, 31 rules); scrub-fixture.mjs fails if the file is missing; example rules file tracked. Branch squashed to 16c1110; orchestrator applied every rule to the commit's added lines and message: zero hits except placeholder addresses. Merged to main as cf07e73. Orchestrator verification on merged main: build ok; pnpm -r test green (protocol 66, session-view 75, transcript 241, webview 1086, daemon 1293 + 5 skipped, extension 680). gitleaks re-run over --all: 1257 commits scanned, no leaks; git rev-list --all --no-merges gives 1259 (merge commits are not scanned by gitleaks). AC3 is still open: the private project name remains in packages/transcript/src/store.ts, two transcript/session-view tests and Agent Hub.dc.html, and home paths remain in 13 .backlog files. All are rule matches that the TASK-78.6 rewrite cleans at the tip, so this task stays open until it does.
+
+[6e78991e-8150-4a9b-bd30-6be16b7fc01a] AC3 is met by the TASK-78.6 rewrite, which cleaned the remaining current-tree identifiers (store.ts, two tests, Agent Hub.dc.html, 13 .backlog files). On rewritten main, check:fixtures reports 0 findings, and the rule scan finds no matches outside LICENSE.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[6e78991e-8150-4a9b-bd30-6be16b7fc01a] Audited history and the tracked tree for secrets and personal data. gitleaks found nothing. Private fixture content and identifiers were removed: current-tree fixes merged under this task, the rest by the TASK-78.6 rewrite, with private fixtures replaced under TASK-78.7. Sanitizer rules live in an untracked rules file, and check:fixtures guards new fixtures.
+<!-- SECTION:FINAL_SUMMARY:END -->
