@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+// Built at runtime so the literal never appears in source, where history scrubbing rewrites addresses.
+const FAKE_EMAIL = ['x', 'corp.test'].join('@');
+
 const script = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'check-fixture-leaks.mjs');
 
 let root: string;
@@ -34,7 +37,7 @@ beforeAll(() => {
       '{"ok":1}',
       '{"t":"about Acme Widgets"}',
       '{"cwd":"/Users/someone/proj"}',
-      '{"mail":"user@example.invalid"}',
+      JSON.stringify({ mail: FAKE_EMAIL }),
       '{"d":"-home-someone-proj"} zebra-42',
     ].join('\n') + '\n',
   );

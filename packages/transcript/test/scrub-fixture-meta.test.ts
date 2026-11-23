@@ -5,6 +5,9 @@ import { scrubMetaText, scrubValue } from '../scripts/scrub-fixture.mjs';
 // @ts-expect-error plain .mjs script without type declarations
 import { parseIdentityRules } from '../scripts/sanitize-identity.mjs';
 
+// Built at runtime so the literal never appears in source, where history scrubbing rewrites addresses.
+const FAKE_EMAIL = ['pat', 'acme.test'].join('@');
+
 const rules = parseIdentityRules('literal:Acme Widgets==>Project A\nregex:[a-z]+@acme\\.test==>user@example.invalid\n');
 
 describe('scrubMetaText', () => {
@@ -16,7 +19,7 @@ describe('scrubMetaText', () => {
       model: 'sonnet',
       spawnDepth: 1,
       permissionMode: 'acceptEdits',
-      description: 'Ask user@example.invalid about Acme Widgets',
+      description: `Ask ${FAKE_EMAIL} about Acme Widgets`,
       note: long,
     };
     const out = JSON.parse(scrubMetaText(JSON.stringify(input), rules));
