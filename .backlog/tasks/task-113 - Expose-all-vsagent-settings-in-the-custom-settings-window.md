@@ -46,7 +46,7 @@ Expand the custom settings window to cover all vsagent-owned configuration, incl
 <!-- SECTION:NOTES:BEGIN -->
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor: codex; working directory: project main checkout. Researched settings schema, profile resolver, permission rules, settings host and model-list paths. Preparing a concrete design for navigation and profile visibility decisions before implementation.
 
-[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent settings_host committed e197ca6. Scoped defaults save/reset, safe malformed-value snapshots, inherited/effective permission display, advanced profile fields and sparse reset validation are implemented. Parent reviewed code and independently verified targeted host tests and TypeScript. UI and catalog/visibility bridge remain next increments. Task-history merge preserved main approval and plan, with this delegated checkpoint appended through CLI.
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent settings_host committed c866be5. Scoped defaults save/reset, safe malformed-value snapshots, inherited/effective permission display, advanced profile fields and sparse reset validation are implemented. Parent reviewed code and independently verified targeted host tests and TypeScript. UI and catalog/visibility bridge remain next increments. Task-history merge preserved main approval and plan, with this delegated checkpoint appended through CLI.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex; agent settings_visibility; starting Session defaults UI increment in /private/tmp/vsagent-settings-defaults-ui.
 
@@ -54,7 +54,7 @@ Expand the custom settings window to cover all vsagent-owned configuration, incl
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] Resumed with explicit user authorization. Integrated host/defaults UI/runtime filtering/catalog APIs remain on main. Unfinished temporary worktrees were removed during interruption; no additional committed work existed on their branches. Recreating bridge, advanced UI and OpenRouter increments in persistent isolated .codex/worktrees directories. Parent executor codex; agents bridge_resume, advanced_resume, openrouter_resume. Preserve existing task114 metadata edit.
 
-[01a0fb2c-4458-7671-ac40-a8e12f26a063] agent advanced_resume committed 952f8ed: advanced endpoint/credential/discovery/catalog forms with whole-field reset semantics, manifest discovery schema, eight new tests. Agent build and42 settings tests pass. Parent integrating and checking catalog/visibility UI next. Task-history merge preserved resume checkpoint.
+[01a0fb2c-4458-7671-ac40-a8e12f26a063] agent advanced_resume committed a94612a: advanced endpoint/credential/discovery/catalog forms with whole-field reset semantics, manifest discovery schema, eight new tests. Agent build and42 settings tests pass. Parent integrating and checking catalog/visibility UI next. Task-history merge preserved resume checkpoint.
 
 [01a0fb2c-4458-7671-ac40-a8e12f26a063] executor codex parent verification: Parent independently passed full workspace build and all 3138 tests (5 opt-in live tests skipped), plus focused tests and isolated Chrome desktop/narrow light/dark settings interaction checks. Adversarial review findings fixed. Canonical reconciliation: _memory/basicTruths/systemArchitecture.md, projectScope.md, repoStructure.md; designs/custom-settings-window.md, model-catalog-discovery.md, session-profile-selection.md. Completed isolated branches merged with ancestry; worktrees cleaned. No release/install performed.
 <!-- SECTION:NOTES:END -->

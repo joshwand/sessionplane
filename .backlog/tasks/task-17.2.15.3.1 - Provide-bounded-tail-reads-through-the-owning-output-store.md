@@ -29,7 +29,7 @@ Add an internal bounded tail-read primitive and authenticated supervisor transpo
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; implementation /root/adopt_service; independent review /root/adopt_rpc; root verification/integration /root. Tail helper through e4a196e integrated preserving ancestry: bounded64KiB raw suffix scan, real UTF8-safe cursors, escaped byte/line budget, single serialization and authenticated supervisor method. Root workspace build and full daemon suite842 passed/4 skips. Added5 store regressions and1 supervisor regression; current full count also includes5 registry and9 ledger additions. Internal tail requests below6 rendered bytes reject explicitly. Formatter rewrite can now use bounded head/tail calls.
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; implementation /root/adopt_service; independent review /root/adopt_rpc; root verification/integration /root. Tail helper through 1b1ea21 integrated preserving ancestry: bounded64KiB raw suffix scan, real UTF8-safe cursors, escaped byte/line budget, single serialization and authenticated supervisor method. Root workspace build and full daemon suite842 passed/4 skips. Added5 store regressions and1 supervisor regression; current full count also includes5 registry and9 ledger additions. Internal tail requests below6 rendered bytes reject explicitly. Formatter rewrite can now use bounded head/tail calls.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

@@ -29,7 +29,7 @@ Implement a bounded resource service around the merged capacity ledger with inje
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[01a08db4-b63a-77c1-acfd-031a000dc684] /root/acceptance_provider resumed interrupted files and committed b068d01/702cec7. Resource reservation/reconciliation service compiles with10 focused tests; root review hardening applied to inventory readiness, durable migration plans, proof validation and rollback/effect race. Post-reserve failure cleanup follow-up and independent review remain; unmerged.
+[01a08db4-b63a-77c1-acfd-031a000dc684] /root/acceptance_provider resumed interrupted files and committed abc6219/8471a2a. Resource reservation/reconciliation service compiles with10 focused tests; root review hardening applied to inventory readiness, durable migration plans, proof validation and rollback/effect race. Post-reserve failure cleanup follow-up and independent review remain; unmerged.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] Root combined workspace build and full daemon suite862 passed/4 existing skips after formatter9/resource11 additions (previous842); runtime capture manager nonce-format alignment remains tracked in17.2.16.5.2.
 <!-- SECTION:NOTES:END -->

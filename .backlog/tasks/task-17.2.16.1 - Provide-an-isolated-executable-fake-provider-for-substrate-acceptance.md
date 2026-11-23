@@ -29,9 +29,9 @@ Supply a deterministic executable Codex app-server fixture with isolated persist
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[01a08db4-b63a-77c1-acfd-031a000dc684] Implementation /root/acceptance_provider checkpoints ea9ac78,c1e2cb4,f6c9bc5 provide isolated executable fixture and fresh shared state across catalog/feed/runner processes. Root workspace build and focused2 tests passed. Independent /root/adopt_rpc review requires turn-bound completion signals and condition-based waits; fixes underway before integration.
+[01a08db4-b63a-77c1-acfd-031a000dc684] Implementation /root/acceptance_provider checkpoints a6da35e,7a53088,0cefe4e provide isolated executable fixture and fresh shared state across catalog/feed/runner processes. Root workspace build and focused2 tests passed. Independent /root/adopt_rpc review requires turn-bound completion signals and condition-based waits; fixes underway before integration.
 
-[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; implementation /root/acceptance_provider; independent review /root/adopt_rpc; root verification/integration /root. Integrated branch through d06348c with ancestry preserved. Executable fixture now shares fresh state across runner/feed/catalog transports, persists exact user messages and requires matching turn identity for completion. Root workspace build passed and focused2 tests passed after final stale-turn fix. No real provider credentials/stores or production daemon used.
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; implementation /root/acceptance_provider; independent review /root/adopt_rpc; root verification/integration /root. Integrated branch through 16f15a6 with ancestry preserved. Executable fixture now shares fresh state across runner/feed/catalog transports, persists exact user messages and requires matching turn identity for completion. Root workspace build passed and focused2 tests passed after final stale-turn fix. No real provider credentials/stores or production daemon used.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

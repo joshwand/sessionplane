@@ -38,7 +38,7 @@ The sidebar status marks and the row tooltip do not let a user tell what state a
 created: 2026-09-05 05:01
 ---
 session: 786630eb-ad36-44e8-8b27-43b47376cfad
-both subtasks implemented and merged to main (7f2d9f0, 10411f4). Workspace suite green: 2066 passed, 4 skipped. Held open pending a visual check of the unknown mark in the running extension — the dashed ring is 1.5px dashes on an 8px circle and may not read at that size.
+both subtasks implemented and merged to main (3e17c2b, 5b0757b). Workspace suite green: 2066 passed, 4 skipped. Held open pending a visual check of the unknown mark in the running extension — the dashed ring is 1.5px dashes on an 8px circle and may not read at that size.
 ---
 <!-- COMMENTS:END -->
 

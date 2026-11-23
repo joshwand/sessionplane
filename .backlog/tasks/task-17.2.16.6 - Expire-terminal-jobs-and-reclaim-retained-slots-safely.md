@@ -42,13 +42,13 @@ Implement seven-day terminal record expiry after proven owner retirement, safe q
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] Registry primitive217ab10 integrated as8fce71d after independent resource_runtime approval and root41focusedcases. Root workspace build passed; full daemon882pass/1lifecyclepoll-timingfailure (isolated3lifecyclecases passed); pending fixturewait fix records1s polling versus1s assertion. Coordinatorc639038 unmerged; peerreview found phase-replay and destructive-path validation blockers, fixes underway.
 
-[01a08db4-b63a-77c1-acfd-031a000dc684] Coordinator d81d989 adds durable external registry reservation through coordinator cleanup, restart phase replay and bounded diagnostics. Worker46registry/coordinator tests/buildpass; explicit remaining fault/forgery tests and actual receipt/owner/server ports still owed. Unmerged.
+[01a08db4-b63a-77c1-acfd-031a000dc684] Coordinator efae482 adds durable external registry reservation through coordinator cleanup, restart phase replay and bounded diagnostics. Worker46registry/coordinator tests/buildpass; explicit remaining fault/forgery tests and actual receipt/owner/server ports still owed. Unmerged.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] Coordinator40a6137 passed root51 registry/service tests and peer review of released-phase safety; root found same-process external ID reservation deletion gap, fix requested before integration. Receipt cleanup and real owner runtime wiring actively delegated in separate worktrees.
 
 [01a09e92-d696-7f43-ab3e-645f349289ed] executor: codex; /root independently ran saved registry/coordinator/receipt candidate: 75 passed. Adversarial review /root/retirement_review found no additional class-level blocker, but confirmed absent runtime integration. Runtime wiring and prepared-phase supervisor retirement recovery remain in progress on codex/job-retirement-runtime; not complete.
 
-[01a09e92-d696-7f43-ab3e-645f349289ed] executor: codex; /root integrated reviewed runtime and acceptance branches in 766e433, preserving ancestry. Durable supervisor retirement proof, observed capture fencing, receipt/read/managed-poll fencing, retry-safe quarantine deletion, output cache eviction and admission recovery are wired. Root independently verified 75 primitive cases, 2 actual-server expiry/restart cases, final workspace build and 2434 passing tests/4 existing skips (daemon934, +21 vs prior913). Product tree after integration exactly matches tested branch. Unknown/unverified owners remain charged and deferred; adopted processes are never signaled.
+[01a09e92-d696-7f43-ab3e-645f349289ed] executor: codex; /root integrated reviewed runtime and acceptance branches in 44512ef, preserving ancestry. Durable supervisor retirement proof, observed capture fencing, receipt/read/managed-poll fencing, retry-safe quarantine deletion, output cache eviction and admission recovery are wired. Root independently verified 75 primitive cases, 2 actual-server expiry/restart cases, final workspace build and 2434 passing tests/4 existing skips (daemon934, +21 vs prior913). Product tree after integration exactly matches tested branch. Unknown/unverified owners remain charged and deferred; adopted processes are never signaled.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -75,5 +75,5 @@ starting: Review saved coordinator/receipt commits and finish owner runtime inte
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a09e92-d696-7f43-ab3e-645f349289ed] Completed in merge 766e433. Seven-day terminal expiry retires verified owners, quarantines metadata, cleans receipts/cache and releases capacity with restart-safe journals and revisioned removal. Actual server tests prove observed no-control expiry, list/event consistency and quarantine restart recovery. Independent build and full suite: 2,434 passed, four existing skips.
+[01a09e92-d696-7f43-ab3e-645f349289ed] Completed in merge 44512ef. Seven-day terminal expiry retires verified owners, quarantines metadata, cleans receipts/cache and releases capacity with restart-safe journals and revisioned removal. Actual server tests prove observed no-control expiry, list/event consistency and quarantine restart recovery. Independent build and full suite: 2,434 passed, four existing skips.
 <!-- SECTION:FINAL_SUMMARY:END -->

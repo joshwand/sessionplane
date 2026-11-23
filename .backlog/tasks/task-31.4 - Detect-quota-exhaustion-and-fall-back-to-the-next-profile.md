@@ -56,7 +56,7 @@ Coordination: TASK-32 (better quota timeout handling) is an empty stub with no A
 
 ## Brief 1 + Brief 2 implemented; adversarial review found blocking defects. ACs deliberately left unchecked.
 
-Commits: 0bda106 (Brief 1: RunnerStatusError on onStatus, both runners, pure classifier in packages/daemon/src/provider-fallback.ts), df528cc + 9c9da84 + fbe7d94 (Brief 2: profileFallbacks on sessions.create/resume, turn buffering, quota interception, nextFallbackEntry, activeProfileId + profileHistory).
+Commits: a49f959 (Brief 1: RunnerStatusError on onStatus, both runners, pure classifier in packages/daemon/src/provider-fallback.ts), 695cc57 + a8665fd + 7df6186 (Brief 2: profileFallbacks on sessions.create/resume, turn buffering, quota interception, nextFallbackEntry, activeProfileId + profileHistory).
 
 Full workspace suite verified by the orchestrator, not relayed: 1876 passed / 2 skipped, zero failures (baseline before this work was 1857/2). pnpm build clean across all 6 packages. packages/extension untouched.
 
@@ -85,9 +85,9 @@ All seven boxes left unchecked. Awaiting Alex's decision on fix scope; no fixes 
 
 ## Round 2: review findings fixed, then a second review found four more. Work stopped at a clean tree on session quota exhaustion (2026-08-27).
 
-Commits this round, all verified before the next: 13daf14 (HTTP 402 classified as quota), fcb51ee + 781a0b0 + b49967a (four real-runner defects), 6d0b8cf (six medium/low defects), 3338b15 (test race).
+Commits this round, all verified before the next: 6d871f0 (HTTP 402 classified as quota), a3510f9 + a4f9efe + 3c99d3d (four real-runner defects), 62a65eb (six medium/low defects), d999e94 (test race).
 
-State at stop: HEAD 3338b15, working tree clean. Full workspace suite green TWICE, run by the orchestrator not relayed: 1887 passed / 2 skipped. pnpm build clean across all 6 packages. Daemon package 492 passed / 2 skipped, re-verified after reverting a partial edit (see below).
+State at stop: HEAD d999e94, working tree clean. Full workspace suite green TWICE, run by the orchestrator not relayed: 1887 passed / 2 skipped. pnpm build clean across all 6 packages. Daemon package 492 passed / 2 skipped, re-verified after reverting a partial edit (see below).
 
 What round 2 fixed, with per-defect regression tests each confirmed FAILING against pre-fix code:
 - Superseded runner now disposed via stop(), plus a per-session runnerEpoch generation counter checked by isLive() in all 9 event closures in attach(). A first attempt using runners-map membership was discarded: it broke the legitimate case of an errored runner self-recovering without a re-attach (status-detail-rpc.test.ts).
@@ -101,7 +101,7 @@ What round 2 fixed, with per-defect regression tests each confirmed FAILING agai
 - HTTP 402 added to QUOTA_HTTP_STATUSES (OpenRouter insufficient-credits, Anthropic billing_error), sourced from provider docs with URLs in comments; 401/403 confirmed non-quota with negative tests.
 - Test race removed: CapturingRunner exposes started/stoppedPromise/waitForSendCount(n) and a FIFO nextRunnerStarted(); 7 tests rewritten to await runner state directly instead of a proxy session update. Proven under deliberate CPU load (12 `yes` processes on 12 cores), 5 consecutive green runs.
 
-### OPEN - four high-severity findings from the second adversarial review (Opus, against HEAD 3338b15). NOT FIXED. This is the next agent's work.
+### OPEN - four high-severity findings from the second adversarial review (Opus, against HEAD d999e94). NOT FIXED. This is the next agent's work.
 
 F1 (high) The epoch guard has a hole in the detach window. runnerEpoch is bumped inside attach() (server.ts:2444-2446), but handleQuotaFailure calls attach() only at :2752, after `await findSessionAnywhere` (:2705) and `await oldRunner.stop()` (:2733). Through that window the superseded runner's closures still pass isLive(). A ClaudeSdkRunner whose result carried the 429 can emit a further running then idle from its consume loop while stop() drains (claude-sdk.ts:284,315,321). The idle-after-running branch at server.ts:2493-2496 deletes bufferedTurns; the replay at :2765 then finds nothing, sends nothing, and the switch completes silently with the user's turn gone and NO error. Fix: bump the epoch at the top of handleQuotaFailure, before any await.
 
@@ -129,7 +129,7 @@ Still no live evidence for the quota path itself. The only live probe remains th
 
 ## Round 3: F1-F5 fixed and regression-tested (2026-08-27)
 
-Commits: 80d62d1 (fix, packages/daemon/src/server.ts), c7aa889 (test, packages/daemon/test/provider-fallback-rpc.test.ts).
+Commits: e5cc422 (fix, packages/daemon/src/server.ts), 951ec20 (test, packages/daemon/test/provider-fallback-rpc.test.ts).
 
 F1: runnerEpoch now bumped at the top of handleQuotaFailure, before any await, closing the detach-window hole.
 F2: oldRunner.stop() bounded by new QUOTA_SWITCH_STOP_TIMEOUT_MS (5s); switch proceeds regardless once F1's epoch bump makes a late stop() safe.
@@ -137,7 +137,7 @@ F3: pendingSendsDuringSwitch drained on all three terminal paths (chain exhauste
 F4: applyProfileChain now also clears pendingSendsDuringSwitch.
 F5 (Alex's decision, implemented as specified): clearFallbackChainState now runs on ordinary runner exit ('exited' status only, not 'error', so a non-quota error's statusDetail can still name the profile it happened on — this scoping was needed to keep the existing "does not fall back on a non-quota error" test passing).
 
-Tests: one regression test per defect (F1-F5) added to provider-fallback-rpc.test.ts, extending CapturingRunner with strayDuringStop, hangOnStop, and failStartAfterGate. All five confirmed FAILING against pre-fix code (HEAD 38b6e4c's server.ts swapped in temporarily) and passing after — F1 lost the buffered turn, F2 timed out at 5s, F3/F4 both read true where false expected, F5 read true where false expected. Full failure output captured during the session.
+Tests: one regression test per defect (F1-F5) added to provider-fallback-rpc.test.ts, extending CapturingRunner with strayDuringStop, hangOnStop, and failStartAfterGate. All five confirmed FAILING against pre-fix code (HEAD 6804d3b's server.ts swapped in temporarily) and passing after — F1 lost the buffered turn, F2 timed out at 5s, F3/F4 both read true where false expected, F5 read true where false expected. Full failure output captured during the session.
 
 Daemon suite: 497 passed / 2 skipped (baseline 492/2 + 5 new tests), full workspace suite not run by this agent per its brief (orchestrator's job).
 
@@ -145,21 +145,21 @@ NOT in this round's scope, still open from the prior review: F6 (epoch ABA via a
 
 ## Round 4: F6-F9 fixed (2026-08-28)
 
-These four were committed but never written up; this note closes that gap. Commits 5f91977, 242d182, 990f9f6, ca5d1a1, each with regression coverage in packages/daemon/test/provider-fallback-rpc.test.ts.
+These four were committed but never written up; this note closes that gap. Commits ba6baf0, ba0024a, 398a363, e9165d4, each with regression coverage in packages/daemon/test/provider-fallback-rpc.test.ts.
 
-F6 (5f91977): runnerEpoch is now drawn from a single process-global monotonic counter instead of a per-session map entry that clearFallbackChainState could delete and let attach() recompute as 1. An epoch value is never reused for any session id regardless of when the map entry is cleared, so a still-live runner from a prior epoch-1 attach can no longer pass isLive() against a new attach.
+F6 (ba6baf0): runnerEpoch is now drawn from a single process-global monotonic counter instead of a per-session map entry that clearFallbackChainState could delete and let attach() recompute as 1. An epoch value is never reused for any session id regardless of when the map entry is cleared, so a still-live runner from a prior epoch-1 attach can no longer pass isLive() against a new attach.
 
-F7 (242d182): stopRunnersUnder iterated only [...this.runners], and a session between handleQuotaFailure removing its old runner and the replacement's attach() has no entry there, so worktree teardown skipped it and the pending attach() could start a subprocess with cwd inside the just-deleted directory. It now waits out any in-flight quota switch whose session cwd falls under the target, via a new waitForQuotaSwitch/quotaSwitchWaiters pair resolved from handleQuotaFailure's finally block. After the wait the session either has the replacement runner (stopped normally) or nothing (switch failed, session already ended in error).
+F7 (ba0024a): stopRunnersUnder iterated only [...this.runners], and a session between handleQuotaFailure removing its old runner and the replacement's attach() has no entry there, so worktree teardown skipped it and the pending attach() could start a subprocess with cwd inside the just-deleted directory. It now waits out any in-flight quota switch whose session cwd falls under the target, via a new waitForQuotaSwitch/quotaSwitchWaiters pair resolved from handleQuotaFailure's finally block. After the wait the session either has the replacement runner (stopped normally) or nothing (switch failed, session already ended in error).
 
-F8 (990f9f6): sessions.interrupt and sessions.stopTask threw NotAttached for the same mid-switch window sessions.send queues into. Semantics chosen: interrupt is a request to cancel the run, so mid-switch it abandons the switch — the replacement runner still attaches, since there is no way to stop that once under way, but is interrupted the instant it does, via a new abandonedSwitches set that handleQuotaFailure consults right after its own attach() succeeds, skipping the replay and queue flush entirely. stopTask names one task id and task ids never carry across a switch even when it succeeds (RunnerState.tasks), so mid-switch it now reports TaskNotFound rather than NotAttached: accurate rather than merely non-erroring, and with no effect on the switch.
+F8 (398a363): sessions.interrupt and sessions.stopTask threw NotAttached for the same mid-switch window sessions.send queues into. Semantics chosen: interrupt is a request to cancel the run, so mid-switch it abandons the switch — the replacement runner still attaches, since there is no way to stop that once under way, but is interrupted the instant it does, via a new abandonedSwitches set that handleQuotaFailure consults right after its own attach() succeeds, skipping the replay and queue flush entirely. stopTask names one task id and task ids never carry across a switch even when it succeeds (RunnerState.tasks), so mid-switch it now reports TaskNotFound rather than NotAttached: accurate rather than merely non-erroring, and with no effect on the switch.
 
-F9 (ca5d1a1): test only, no production change needed. 'F9: no terminal status flap reaches the client during a quota switch' asserts the client sees no exited-then-starting sequence mid-switch.
+F9 (e9165d4): test only, no production change needed. 'F9: no terminal status flap reaches the client during a quota switch' asserts the client sees no exited-then-starting sequence mid-switch.
 
 Verification at this point: pnpm build clean across all 6 packages; full workspace suite 1907 passed / 2 skipped (protocol 45, session-view 73, transcript 211, webview 777, daemon 512 + 2 skipped, extension 289). Daemon's count grew from the 497/2 of round 3 as F6-F9's tests landed.
 
 ## Merge of main into the branch (2026-08-28)
 
-Merge commit 990cb06. main and task-31-provider-profiles had diverged at merge-base 7ad72ef (v0.1.11): the branch was 39 commits ahead, main 4 ahead. Three of main's four (7ede594 TASK-43 daemon.json unlink, 37d87d0 webview tooltip close-on-id, 90c461a v0.1.12) already existed on the branch under the same messages with different SHAs (ac2bc82, 7bf9c95, f19d508) and merged without conflict. The fourth, 2fb305c 'docs(backlog): record detached design and follow-ups', was backlog-only and genuinely absent from the branch.
+Merge commit fa96723. main and task-31-provider-profiles had diverged at merge-base 62c60bc (v0.1.11): the branch was 39 commits ahead, main 4 ahead. Three of main's four (c6205ae TASK-43 daemon.json unlink, aa68a78 webview tooltip close-on-id, 6b96daa v0.1.12) already existed on the branch under the same messages with different SHAs (e514e45, 3b1101d, 5a19f5c) and merged without conflict. The fourth, ef3624a 'docs(backlog): record detached design and follow-ups', was backlog-only and genuinely absent from the branch.
 
 Two conflicts, both backlog-only and both in the same shape: task-17 and task-17.2 each had an updated_date bump and an added Implementation Notes block on main against a branch-side edit elsewhere in the file. Resolved by taking main's side of each conflicted hunk while keeping the branch's auto-merged content in the rest of the file; both files re-read cleanly through the backlog CLI afterwards. No product code conflicted.
 
@@ -236,16 +236,16 @@ QUOTA_ERROR_TYPES remains empty. The Codex-harness errorType for a real quota fa
 
 Alex's call on the round-2 AC3 gap: 'it doesn't need to be highly structured, do the minimum to make sure it's persisted.' So the in-memory-only limitation is fixed and the prose-statusDetail limitation is accepted as shipped — ProfileSwitchRecord keeps its {profileId, statusDetail, at} shape and no fromProfileId field was added.
 
-Commits: 2f0f503 (persistence), 436e274 (its tests), 0297dcf (a defect in the above, plus a test de-flake).
+Commits: 8ad48cd (persistence), f3fcc1d (its tests), e354ae2 (a defect in the above, plus a test de-flake).
 
 Mechanism: a new packages/daemon/src/profile-fallback-store.ts writes ~/.vsagent/profile-fallback-history.json, mapping sessionId to {activeProfileId, profileHistory}. This mirrors registration.ts's existing read/write-JSON-under-vsagentDir idiom rather than introducing a second persistence style; a search of the daemon package confirmed no per-session durable metadata store already existed to reuse. Restored in listen(), written at the switch, and following the Codex session-id remap so a record is never orphaned under a dead id.
 
-Defect found and fixed in review of that work (0297dcf): the first implementation dropped the persisted record from clearFallbackChainState, which fires on ordinary runner exit and on worktree teardown as well as on session removal. Since a session's transcript is normally read after the session has ended, that erased the record in precisely the case it exists to serve — only an outright daemon crash left anything behind, which is why the original round-trip test had to deliberately avoid calling close(). The record is now dropped only from publishRemoved, where the session and transcript are genuinely gone, and from applyProfileChain, which installs a new chain over it.
+Defect found and fixed in review of that work (e354ae2): the first implementation dropped the persisted record from clearFallbackChainState, which fires on ordinary runner exit and on worktree teardown as well as on session removal. Since a session's transcript is normally read after the session has ended, that erased the record in precisely the case it exists to serve — only an outright daemon crash left anything behind, which is why the original round-trip test had to deliberately avoid calling close(). The record is now dropped only from publishRemoved, where the session and transcript are genuinely gone, and from applyProfileChain, which installs a new chain over it.
 
 Verification. Three tests in provider-fallback-rpc.test.ts:
 - 'persists activeProfileId/profileHistory to disk with no secret, and restores them after a restart'
 - 'follows a session-id remap: the persisted record moves with the id, not left orphaned'
-- 'keeps the persisted record after an ordinary runner exit and a clean daemon shutdown' (added with 0297dcf)
+- 'keeps the persisted record after an ordinary runner exit and a clean daemon shutdown' (added with e354ae2)
 The third was confirmed FAILING against the pre-fix code by temporarily restoring the forgetPersistedProfileFallback call in clearFallbackChainState: the store file was emptied, so reading it back raised 'Unexpected end of JSON input'. It passes after.
 
 No secret on disk, checked against the real artifact rather than asserted: the round-trip test reads the actual file with readFileSync after a switch and asserts the string contains neither PRIMARY_SECRET nor FALLBACK_SECRET before parsing it. Structurally, saveProfileFallbackStore only ever receives {activeProfileId, profileHistory}, and the plaintext-bearing profileChains map is never passed to it.
@@ -258,7 +258,7 @@ The 403 spend-cap classification gap proven by the live probe is now recorded on
 
 ## Test-suite hang: a real close() defect, not flakiness (2026-08-29)
 
-Commit 8416575. Chased because the daemon package suite intermittently hung one test in roughly two runs of four, both before and after this session's other changes.
+Commit 0309685. Chased because the daemon package suite intermittently hung one test in roughly two runs of four, both before and after this session's other changes.
 
 Symptom: 'stops the exhausted runner on switch, and a late exited from it does not detach the session' hung at await nextRunnerStarted() (provider-fallback-rpc.test.ts:486) until the test deadline, rather than failing an assertion. It passed in isolation and failed only under the concurrent load of a full-package run.
 
@@ -280,15 +280,15 @@ Preceding that, 6 consecutive daemon-package runs under deliberate 12-core CPU l
 
 [5f0c0403-87b4-4294-82f2-a75901c026b3] REOPENED: adversarial review on 2026-08-30 found the persisted fallback store does not close the restart gap it was built for. server.ts overlay() (line 905) resolves activeProfileId from the in-memory profileChains first, falling back to profileFallbackStore; both in-memory maps are empty after a daemon restart. The only path that creates a store entry is the quota-switch branch at line 2923 (line 1980 is the disk loader, 2798/2799 an id remap), so a session that ran on its primary profile and never fell back has no persisted record, and after a restart overlay() publishes activeProfileId: undefined. applyProfileChain (line 2011) compounds it by calling forgetPersistedProfileFallback unconditionally on every create and resume. The store doc comment at line 1974 claims to close exactly this gap; it closes it only for sessions already mid-fallback. This blocks TASK-31.6 AC4, which assumed the daemon half was done. Fix: persist activeProfileId when the chain is installed, not only when a switch occurs.
 
-[5f0c0403-87b4-4294-82f2-a75901c026b3] Fixed restart-persistence defect on branch fix-31.4-restart-persistence, commit dafddee (packages/daemon only, protocol untouched). Root cause: profileFallbackStore was only populated on quota switch; applyProfileChain unconditionally forgot any persisted record on every create/resume without writing a new one for the primary profile, so a session that never fell back had no disk record and overlay() published activeProfileId undefined after a restart wiped profileChains/profileChainIndex. Fix: applyProfileChain now writes activeProfileId=chain[0].profile.id with profileHistory=[] to the store the moment a chain installs, and only forgets the persisted record when chain is undefined.
+[5f0c0403-87b4-4294-82f2-a75901c026b3] Fixed restart-persistence defect on branch fix-31.4-restart-persistence, commit 18b32db (packages/daemon only, protocol untouched). Root cause: profileFallbackStore was only populated on quota switch; applyProfileChain unconditionally forgot any persisted record on every create/resume without writing a new one for the primary profile, so a session that never fell back had no disk record and overlay() published activeProfileId undefined after a restart wiped profileChains/profileChainIndex. Fix: applyProfileChain now writes activeProfileId=chain[0].profile.id with profileHistory=[] to the store the moment a chain installs, and only forgets the persisted record when chain is undefined.
 
 [5f0c0403-87b4-4294-82f2-a75901c026b3] Tests: added packages/daemon/test/provider-fallback-rpc.test.ts case 'persists activeProfileId for a session that never fell back, and restores it after a restart' - confirmed it fails against pre-fix server.ts (ENOENT, store file never written) via git stash, then passes after the fix; also asserts no PRIMARY_SECRET/FALLBACK_SECRET substring on disk. Verified: pnpm exec vitest run test/provider-fallback-rpc.test.ts -> 28/28 passed (ran 3x, no flake). Full packages/daemon suite: pnpm exec vitest run -> 516 passed, 2 skipped, no regressions. pnpm --filter @vsagent/daemon run build -> tsc -b + esbuild clean. Did not run full pnpm -r test or touch packages/extension/webview (out of scope per brief). Task left In Progress, acceptance criteria not checked, branch fix-31.4-restart-persistence not merged, no terminal status set.
 
-[5f0c0403-87b4-4294-82f2-a75901c026b3] The restart-persistence fix merged to main at 70d303a (fix commit dafddee) is not represented by any acceptance criterion on this task: AC1-AC7 all concern quota classification and switching, none covers activeProfileId surviving a daemon restart. This task needs a new AC for that before it can be finalized honestly. AC2 also remains unchecked and deferred to TASK-32, which is still an empty stub with no criteria of its own. Verified tonight: daemon suite 516 passed / 2 skipped, up from 515, exactly the one test added; the new test was proven to fail against pre-fix code by stashing server.ts, and asserts no secret reaches the persisted store file.
+[5f0c0403-87b4-4294-82f2-a75901c026b3] The restart-persistence fix merged to main at e1e7cbf (fix commit 18b32db) is not represented by any acceptance criterion on this task: AC1-AC7 all concern quota classification and switching, none covers activeProfileId surviving a daemon restart. This task needs a new AC for that before it can be finalized honestly. AC2 also remains unchecked and deferred to TASK-32, which is still an empty stub with no criteria of its own. Verified tonight: daemon suite 516 passed / 2 skipped, up from 515, exactly the one test added; the new test was proven to fail against pre-fix code by stashing server.ts, and asserts no secret reaches the persisted store file.
 
 [01a07812-63a6-7af0-9697-6335a841bf8c /root; executor: codex] Remaining-work clarification after TASK-44: the daemon accepts and tests profileFallbacks and now retains session env across supplied fallback entries. The extension still does not populate profileFallbacks on create/resume; parsing fallbackProfiles settings alone does not make UI-started sessions fall back. Track that client integration under TASK-31 AC4, including secure resolution of each fallback profile's env/credentials. TASK-32's real exhausted-key classification/acceptance gap also remains. TASK-44 completion and its synthetic/local RPC tests do not close either gap. Existing status and acceptance boxes retained.
 
-[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: closed by owner decision with AC2 unticked. Daemon side (classification, chain, history, canonical model translation) is merged and tested. Remaining: extension never sends profileFallbacks (new follow-up task) and HTTP 403 'Key limit exceeded' classification (TASK-32). Restart-persistence fix 70d303a has no AC.
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: closed by owner decision with AC2 unticked. Daemon side (classification, chain, history, canonical model translation) is merged and tested. Remaining: extension never sends profileFallbacks (new follow-up task) and HTTP 403 'Key limit exceeded' classification (TASK-32). Restart-persistence fix e1e7cbf has no AC.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

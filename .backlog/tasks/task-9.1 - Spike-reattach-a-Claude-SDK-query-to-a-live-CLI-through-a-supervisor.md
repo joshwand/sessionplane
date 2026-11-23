@@ -41,9 +41,9 @@ Decision 6.9 in agent-lifecycle.md makes a generic per-session supervisor own ru
 <!-- SECTION:NOTES:BEGIN -->
 [925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Checkpoint a/b: supervisor+driver in spikes/claude-reattach. Real model auth fails in this environment (OAuth expired), but CLI still returns synthetic turns, enough for protocol tests. A new query() process attached via spawnClaudeCodeProcess (socket-backed) to a live initialized CLI completed a further turn. CLI 2.1.287 answered a second initialize with success (no 'Already initialized' error seen) and re-emitted system init; supervisor-side interception from cached response also works.
 
-[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Checkpoint c (branch worktree-agent-a3fb71ab1ffefa85c, commit 8146299): with a local mock /v1/messages (spikes/claude-reattach/mock-api.mjs; real auth is expired here), a can_use_tool control_request issued before detach was replayed by the supervisor on reattach, the new query() invoked canUseTool, answered with the original request_id, the Bash tool ran and the turn completed (DONE). Not done: agent-lifecycle.md 6.9 edit (memory is orchestrator-owned).
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Checkpoint c (branch worktree-agent-a3fb71ab1ffefa85c, commit 7e5c2d3): with a local mock /v1/messages (spikes/claude-reattach/mock-api.mjs; real auth is expired here), a can_use_tool control_request issued before detach was replayed by the supervisor on reattach, the new query() invoked canUseTool, answered with the original request_id, the Bash tool ran and the turn completed (DONE). Not done: agent-lifecycle.md 6.9 edit (memory is orchestrator-owned).
 
-[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Orchestrator reproduced perm1/perm2 (mock API): replayed can_use_tool answered under original request_id, tool ran, turn completed. Findings in agent-lifecycle.md 6.9 'Spike results'. Prototype merged to main at 343f5ec (spikes/claude-reattach/).
+[925043ea-f30c-4ceb-90e8-3dc0cf1171c5] Orchestrator reproduced perm1/perm2 (mock API): replayed can_use_tool answered under original request_id, tool ran, turn completed. Findings in agent-lifecycle.md 6.9 'Spike results'. Prototype merged to main at 71fbe78 (spikes/claude-reattach/).
 <!-- SECTION:NOTES:END -->
 
 ## Comments

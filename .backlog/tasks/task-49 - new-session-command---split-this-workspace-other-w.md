@@ -29,7 +29,7 @@ the new session command needs to be split into two commands-- one that defaults 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[unavailable-in-codex] Subagent implemented and committed TASK-49 as f8da8cb. Changed extension command contributions/routing and added focused tests. Subagent verified extension build and 307-test suite. Root review found the focused 4 assertions pass; Vitest then hit a sandbox-only EPERM writing its cache, so final verification will run outside that restriction.
+[unavailable-in-codex] Subagent implemented and committed TASK-49 as 90e54f5. Changed extension command contributions/routing and added focused tests. Subagent verified extension build and 307-test suite. Root review found the focused 4 assertions pass; Vitest then hit a sandbox-only EPERM writing its cache, so final verification will run outside that restriction.
 
 [unavailable-in-codex] Final branch validation passed: full workspace 1,951 tests passed / 2 live tests skipped; production build passed.
 <!-- SECTION:NOTES:END -->
@@ -47,5 +47,5 @@ starting: subagent in task-49-41-37 worktree implementing the three requested UI
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Split New Session into a current-workspace default and a separate arbitrary-project command, preserving empty-window picker fallback and project-row behavior. Verified by focused routing/manifest tests, full workspace suite (1,951 passed / 2 skipped), and production build. Implemented in worktree branch task-49-41-37, commit f8da8cb.
+Split New Session into a current-workspace default and a separate arbitrary-project command, preserving empty-window picker fallback and project-row behavior. Verified by focused routing/manifest tests, full workspace suite (1,951 passed / 2 skipped), and production build. Implemented in worktree branch task-49-41-37, commit 90e54f5.
 <!-- SECTION:FINAL_SUMMARY:END -->

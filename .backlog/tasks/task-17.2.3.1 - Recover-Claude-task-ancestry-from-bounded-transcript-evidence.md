@@ -65,5 +65,5 @@ created: 2026-09-08 04:32
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a078fb-e803-7760-88fb-34eaf37d5dce] Claude historical task discovery implemented through 699fb4c. Root reviewed evidence matching and strict byte limits; workspace build/suite passed on 1c04e46 (2,134 passed/4 skipped), and root reran all 6 discovery regressions plus daemon tsc after the final unreadable-directory fix. Root-to-three-level ancestry, metadata fallback, late-parent stable identity and incomplete/ambiguous sources verified. No live runner or server wiring changed.
+[01a078fb-e803-7760-88fb-34eaf37d5dce] Claude historical task discovery implemented through 9afa458. Root reviewed evidence matching and strict byte limits; workspace build/suite passed on 944ebf7 (2,134 passed/4 skipped), and root reran all 6 discovery regressions plus daemon tsc after the final unreadable-directory fix. Root-to-three-level ancestry, metadata fallback, late-parent stable identity and incomplete/ambiguous sources verified. No live runner or server wiring changed.
 <!-- SECTION:FINAL_SUMMARY:END -->

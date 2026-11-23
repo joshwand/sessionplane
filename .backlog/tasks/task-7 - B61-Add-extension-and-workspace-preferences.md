@@ -60,7 +60,7 @@ DECIDED 2026-08-25 by Alex: both provisional answers confirmed. D1 = workspace-o
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-IMPLEMENTED on branch task-7-preferences, 5 commits 1a8f401..fa0708c (branched off 237cac8 v0.1.10, not pushed).
+IMPLEMENTED on branch task-7-preferences, 5 commits b900d18..52e8ae9 (branched off 2293b88 v0.1.10, not pushed).
 
 Files: packages/extension/package.json (+39, contributes.configuration), src/preferences.ts (new, 165 lines), src/extension.ts (+37, createSession wiring), test/preferences.test.ts (new, 19 tests).
 
@@ -69,9 +69,9 @@ Settings added, all scope 'resource': vsagent.claude.defaultModel (string, defau
 VERIFICATION run by the orchestrator, not relayed from a subagent: pnpm -r build clean across all six packages. pnpm -r test green: protocol 24, session-view 73, transcript 211, webview 777, daemon 433 (+2 skipped), extension 260. Extension rose 241 -> 260, matching 19 new preference tests.
 
 ADVERSARIAL REVIEW (Sonnet) found one real defect and two coverage gaps; all three fixed.
-- Defect, fixed in 7aaccdf: the createSession comment claimed a session started in another repo picks up that repo's folder settings. False. vscode.workspace.getConfiguration(section, uri) resolves a folder scope by matching the uri against the currently open workspace.workspaceFolders; VS Code will not read a settings file from a folder that is not open. Verified against the vscode.d.ts docs directly. Comment rewritten to state the real behavior.
-- Gap, fixed in fa0708c: no test covered the realistic fresh install where inspect() returns globalValue undefined but defaultValue present while a workspace value escalates. This is a different code path from the inspect()-returns-undefined short circuit.
-- Gap, partly fixed in fa0708c: AC#4 now has a unit test asserting key ABSENCE via 'model' in result, since key absence rather than an undefined value is what preserves the daemon's behavior.
+- Defect, fixed in 59edb77: the createSession comment claimed a session started in another repo picks up that repo's folder settings. False. vscode.workspace.getConfiguration(section, uri) resolves a folder scope by matching the uri against the currently open workspace.workspaceFolders; VS Code will not read a settings file from a folder that is not open. Verified against the vscode.d.ts docs directly. Comment rewritten to state the real behavior.
+- Gap, fixed in 52e8ae9: no test covered the realistic fresh install where inspect() returns globalValue undefined but defaultValue present while a workspace value escalates. This is a different code path from the inspect()-returns-undefined short circuit.
+- Gap, partly fixed in 52e8ae9: AC#4 now has a unit test asserting key ABSENCE via 'model' in result, since key absence rather than an undefined value is what preserves the daemon's behavior.
 
 The clamp logic itself survived attack: the reviewer could not construct a config where a workspace or folder value beats the user value. It independently confirmed the dontAsk-below-default ranking against the daemon's own ESCALATING_DEFAULT_MODES in packages/daemon/src/settings.ts, and confirmed an invalid settings value cannot reach assertSupportedPermissionMode because the extension drops unrecognized modes first.
 
@@ -83,7 +83,7 @@ AC#4: covered by the key-absence unit test plus a hand trace comparing pre- and 
 
 DECIDED by Alex 2026-08-26, resolving the two open acceptance criteria.
 
-AC#3 (workspace overrides and extension defaults resolve predictably): checked, and a follow-up filed as TASK-34 (add per-repository session defaults for repositories not open in the window). Resolution is predictable, tested, and matches how every VS Code extension behaves; the open-folder requirement is a property of the VS Code API, not of this implementation. Commit ff108e0 documents that requirement in all three settings' markdownDescription so it is visible in the Settings UI rather than left to be inferred from an override that silently does nothing.
+AC#3 (workspace overrides and extension defaults resolve predictably): checked, and a follow-up filed as TASK-34 (add per-repository session defaults for repositories not open in the window). Resolution is predictable, tested, and matches how every VS Code extension behaves; the open-folder requirement is a property of the VS Code API, not of this implementation. Commit bbe2061 documents that requirement in all three settings' markdownDescription so it is visible in the Settings UI rather than left to be inferred from an override that silently does nothing.
 
 AC#4 (existing users retain safe defaults after upgrade): checked on the key-absence unit test plus a traced comparison of the params object before and after the change. Key omission is the mechanism that actually preserves the old behavior, and it is directly tested. TASK-34 does not cover this; a wiring-level test would need a params-builder extracted out of activate, which Alex chose not to do.
 
@@ -99,7 +99,7 @@ Added the extension's first contributes.configuration block, giving vsagent thre
 
 Workspace and workspace-folder values may only de-escalate the permission mode relative to the user-level value, ranked by autonomous capability (plan < dontAsk < default < acceptEdits < auto < bypassPermissions), so a .vscode/settings.json arriving with a cloned repository cannot widen what an agent may do unasked; the user is warned when a clamp fires. Settings seed new sessions only, leaving the in-session model and permission pickers authoritative for a running session.
 
-Verified with pnpm -r build clean across all six packages and pnpm -r test green at 1778 passed, 2 skipped, including 19 new tests in packages/extension/test/preferences.test.ts covering per-provider model keys, empty and non-string model values, user-level trust, workspace de-escalation, the escalation clamp including the fresh-install case where only defaultValue is set, workspaceFolderValue precedence, unrecognized values falling through, and key absence on a fresh install. A Sonnet adversarial review attacked the clamp without finding a bypass and independently corroborated the dontAsk-below-default ranking against the daemon's own ESCALATING_DEFAULT_MODES; it did catch a false claim in a code comment about how a resource scope resolves, fixed in 7aaccdf.
+Verified with pnpm -r build clean across all six packages and pnpm -r test green at 1778 passed, 2 skipped, including 19 new tests in packages/extension/test/preferences.test.ts covering per-provider model keys, empty and non-string model values, user-level trust, workspace de-escalation, the escalation clamp including the fresh-install case where only defaultValue is set, workspaceFolderValue precedence, unrecognized values falling through, and key absence on a fresh install. A Sonnet adversarial review attacked the clamp without finding a bypass and independently corroborated the dontAsk-below-default ranking against the daemon's own ESCALATING_DEFAULT_MODES; it did catch a false claim in a code comment about how a resource scope resolves, fixed in 59edb77.
 
-Six commits on branch task-7-preferences, 1a8f401..ff108e0, branched from 237cac8 (v0.1.10) and not pushed. Follow-up TASK-34 (add per-repository session defaults for repositories not open in the window) covers the case VS Code's resource scope cannot reach.
+Six commits on branch task-7-preferences, b900d18..bbe2061, branched from 2293b88 (v0.1.10) and not pushed. Follow-up TASK-34 (add per-repository session defaults for repositories not open in the window) covers the case VS Code's resource scope cannot reach.
 <!-- SECTION:FINAL_SUMMARY:END -->

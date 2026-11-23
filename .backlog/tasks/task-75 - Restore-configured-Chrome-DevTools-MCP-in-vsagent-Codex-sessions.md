@@ -47,5 +47,5 @@ Compare CLI and app-server configuration and MCP startup; implement the evidence
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a0aaf7-5231-73b1-8a6b-150d12c45faa] Fixed daemon PATH recovery and existing asdf shim fallback. Fresh real Codex app-server using the repaired GUI environment exposed all 29 Chrome DevTools tools. Parent build and 368 extension tests passed; workspace daemon failures passed on a serial rerun of all nine affected files (139 tests). Aggregate 2490 passing tests, 4 skipped. Implementation eaac4b4 merged as 558adad. Package built; activation requires VS Code reload and daemon restart because the current daemon owns this conversation.
+[01a0aaf7-5231-73b1-8a6b-150d12c45faa] Fixed daemon PATH recovery and existing asdf shim fallback. Fresh real Codex app-server using the repaired GUI environment exposed all 29 Chrome DevTools tools. Parent build and 368 extension tests passed; workspace daemon failures passed on a serial rerun of all nine affected files (139 tests). Aggregate 2490 passing tests, 4 skipped. Implementation 883e51a merged as 461964d. Package built; activation requires VS Code reload and daemon restart because the current daemon owns this conversation.
 <!-- SECTION:FINAL_SUMMARY:END -->

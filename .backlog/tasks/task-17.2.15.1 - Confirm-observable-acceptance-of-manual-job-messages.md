@@ -37,7 +37,7 @@ Deliver the session-send confirmation boundary required by TASK-17.2.15. Explici
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; implementation /root/adopt_rpc; independent review /root/adopt_service; root verification and integration /root. Implemented exact authoritative user-item confirmation, private feed leases, unique delivery marker, stale snapshot rejection and bounded cancellation/cleanup. Reviewed checkpoint ba16d5370409c211a1dbf31f0bfc149deb0b695c merged preserving ancestry. Root workspace build passed; full daemon suite 804 passed/4 skipped (12 added); unchanged packages previously verified. No deployment.
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; implementation /root/adopt_rpc; independent review /root/adopt_service; root verification and integration /root. Implemented exact authoritative user-item confirmation, private feed leases, unique delivery marker, stale snapshot rejection and bounded cancellation/cleanup. Reviewed checkpoint bfb659d5319c4018989c97a791b80de299497e39 merged preserving ancestry. Root workspace build passed; full daemon suite 804 passed/4 skipped (12 added); unchanged packages previously verified. No deployment.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

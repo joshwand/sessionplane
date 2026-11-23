@@ -37,9 +37,9 @@ Follow-up to TASK-98. In ComposerWorkSummary.tsx, watchedAgentIds (agents seen r
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[fc72f19a-e4d2-4d59-b579-113f28f24cc7] Sonnet worktree agent implemented in cee065c (SETTLED_AGENT_GRACE_MS=30s expiry via settledAt map + single re-arming timer; chip collapse clears watched/settled/showClosed state; 3 new fake-timer tests). Orchestrator verified: composer-work-summary.test.tsx 15/15, full webview suite 48 files / 926 tests, webview build ok. Sonnet adversarial review found no defects (noted the running-row test is weak). Merged to main as b2fcd0d. Docs: systemArchitecture.md Shared work UI stays accurate (does not describe row retention); no design file covers this disclosure. Live VS Code check pending.
+[fc72f19a-e4d2-4d59-b579-113f28f24cc7] Sonnet worktree agent implemented in 28bf75c (SETTLED_AGENT_GRACE_MS=30s expiry via settledAt map + single re-arming timer; chip collapse clears watched/settled/showClosed state; 3 new fake-timer tests). Orchestrator verified: composer-work-summary.test.tsx 15/15, full webview suite 48 files / 926 tests, webview build ok. Sonnet adversarial review found no defects (noted the running-row test is weak). Merged to main as 45fb934. Docs: systemArchitecture.md Shared work UI stays accurate (does not describe row retention); no design file covers this disclosure. Live VS Code check pending.
 
-[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-20: confirmed b2fcd0d on main. Owner confirmed live behavior; ACs ticked. Docs: no update needed (systemArchitecture.md does not describe row retention; no design covers the disclosure).
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-20: confirmed 45fb934 on main. Owner confirmed live behavior; ACs ticked. Docs: no update needed (systemArchitecture.md does not describe row retention; no design covers the disclosure).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -56,5 +56,5 @@ starting: delegate grace-period + collapse-reset fix in ComposerWorkSummary.tsx 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Rows that settle while the composer Agents disclosure is open stay for SETTLED_AGENT_GRACE_MS (30s), then move behind 'Show N closed'; collapsing clears watched/settled state; running rows never hide. Merged as b2fcd0d; composer-work-summary 15/15, webview 926 pass, build ok. Confirmed by the owner in VS Code.
+Rows that settle while the composer Agents disclosure is open stay for SETTLED_AGENT_GRACE_MS (30s), then move behind 'Show N closed'; collapsing clears watched/settled state; running rows never hide. Merged as 45fb934; composer-work-summary 15/15, webview 926 pass, build ok. Confirmed by the owner in VS Code.
 <!-- SECTION:FINAL_SUMMARY:END -->

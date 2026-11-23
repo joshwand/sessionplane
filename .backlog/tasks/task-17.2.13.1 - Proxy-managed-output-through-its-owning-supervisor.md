@@ -43,11 +43,11 @@ First integration checkpoint within TASK-17.2.13: expose bounded output reads, p
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[] Checkpoint 88e32c6: supervisor now owns a job-scoped JobOutputStore and authenticated read/projection/ack endpoint; daemon reserves descriptor-owned directories before store load and fails closed when the supervisor is unavailable. Daemon build and focused real-process supervisor/RPC tests passed (12). Remaining before final review: direct daemon-to-supervisor routing integration and restore a meaningful tiny-index rollover seam.
+[] Checkpoint 35cb368: supervisor now owns a job-scoped JobOutputStore and authenticated read/projection/ack endpoint; daemon reserves descriptor-owned directories before store load and fails closed when the supervisor is unavailable. Daemon build and focused real-process supervisor/RPC tests passed (12). Remaining before final review: direct daemon-to-supervisor routing integration and restore a meaningful tiny-index rollover seam.
 
 [] Follow-up checkpoint: added durable pre-launch supervisor ownership marker, UTF-8-safe one-request socket framing, scoped index retention seam, terminal output state, and a real daemon restart/RPC proxy test. Build plus 13 focused tests pass.
 
-[01a082ce-c3d2-7080-951a-3fb9ebd97286] Root verified final checkpoint a9ef68c with workspace build and full suite: 2260 passed, four existing skips (+5 vs .11/.12 integrated baseline; +20 session baseline). Prior notes with blank brackets belong to this same parent session. Review corrections include ownership reservation before launch, immutable scoped stores, UTF-8 and once-only framing, typed/stripped response validation, approved error mapping, index/terminal retention, full escaped read, RPC restart/CAS/isolation and live-supervisor missing-descriptor refusal. Integrated ancestry-preserving branch; git diff verified packages exactly match tested branch.
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Root verified final checkpoint 5962952 with workspace build and full suite: 2260 passed, four existing skips (+5 vs .11/.12 integrated baseline; +20 session baseline). Prior notes with blank brackets belong to this same parent session. Review corrections include ownership reservation before launch, immutable scoped stores, UTF-8 and once-only framing, typed/stripped response validation, approved error mapping, index/terminal retention, full escaped read, RPC restart/CAS/isolation and live-supervisor missing-descriptor refusal. Integrated ancestry-preserving branch; git diff verified packages exactly match tested branch.
 
 [01a0ab43-0921-7b53-b9b9-60fa26895e3c] executor: codex; agent: /root; documentation maintenance only (TASK-80): canonical detached-work design moved to _memory/knowledgeBase/designs/m3-detached-work.md; doc-1 retained as a redirect. Implementation status unchanged.
 <!-- SECTION:NOTES:END -->
@@ -77,5 +77,5 @@ Provenance correction for earlier blank fields: executor codex; parent session 0
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a082ce-c3d2-7080-951a-3fb9ebd97286] Completed authenticated supervisor-owned output reads/projections/durable acknowledgements and safe daemon routing. Durable ownership markers prevent daemon writes even after descriptor loss. Six commits 88e32c6 through a9ef68c integrated; independent build/full suite passed 2260 tests with four existing skips. Public lifecycle integration remains TASK-17.2.13.2.
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Completed authenticated supervisor-owned output reads/projections/durable acknowledgements and safe daemon routing. Durable ownership markers prevent daemon writes even after descriptor loss. Six commits 35cb368 through 5962952 integrated; independent build/full suite passed 2260 tests with four existing skips. Public lifecycle integration remains TASK-17.2.13.2.
 <!-- SECTION:FINAL_SUMMARY:END -->

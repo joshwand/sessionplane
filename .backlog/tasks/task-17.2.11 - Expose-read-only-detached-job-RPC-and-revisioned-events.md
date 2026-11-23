@@ -91,5 +91,5 @@ starting: Add feature-gated store-backed read-only jobs RPC, durable acknowledge
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a082ce-c3d2-7080-951a-3fb9ebd97286] Completed gated store-backed jobs.list/get/readOutput/ackOutput with durable per-reader acknowledgement, bounded coalesced revisioned events, safe unavailable/version-skew behavior, and recoverable output-projection overlays. Independent build and full suite passed 2248 tests with four existing skips. Integrated commits 589b241 through 5e396ba via merge; supervisor/lifecycle follow in TASK-17.2.12/13.
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Completed gated store-backed jobs.list/get/readOutput/ackOutput with durable per-reader acknowledgement, bounded coalesced revisioned events, safe unavailable/version-skew behavior, and recoverable output-projection overlays. Independent build and full suite passed 2248 tests with four existing skips. Integrated commits 70c5d2e through a632cbd via merge; supervisor/lifecycle follow in TASK-17.2.12/13.
 <!-- SECTION:FINAL_SUMMARY:END -->

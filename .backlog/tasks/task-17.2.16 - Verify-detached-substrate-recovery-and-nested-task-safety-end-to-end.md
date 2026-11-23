@@ -72,5 +72,5 @@ created: 2026-09-11 00:50
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a09e92-d696-7f43-ab3e-645f349289ed] All six acceptance children complete. Built-daemon recovery/manual delivery and seven-day expiry are integrated through 766e433. Independent workspace build and 2,434 tests pass, with four existing skips. Nested routing/permission safety uses isolated fixtures; current provider recursive Stop remains unavailable. No deployment.
+[01a09e92-d696-7f43-ab3e-645f349289ed] All six acceptance children complete. Built-daemon recovery/manual delivery and seven-day expiry are integrated through 44512ef. Independent workspace build and 2,434 tests pass, with four existing skips. Nested routing/permission safety uses isolated fixtures; current provider recursive Stop remains unavailable. No deployment.
 <!-- SECTION:FINAL_SUMMARY:END -->

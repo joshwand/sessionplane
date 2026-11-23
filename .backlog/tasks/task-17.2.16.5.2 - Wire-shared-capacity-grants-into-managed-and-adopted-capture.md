@@ -31,7 +31,7 @@ Integrate the resource service and owner maintenance with server, managed launch
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; adopt_service unmerged managed checkpoints7a51811/a415d3e/a1990fd forward reserved nonce/cap; real-ledger tests prove pre-effect create rollback and ambiguous launch charge retention (14focused pass). Adopted fixture/cap wiring underway; server resource inventory/admission still owed. Fail-closed manager changes will not merge without initialized runtime service.
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; adopt_service unmerged managed checkpoints7a51811/4f5df74/8f05501 forward reserved nonce/cap; real-ledger tests prove pre-effect create rollback and ambiguous launch charge retention (14focused pass). Adopted fixture/cap wiring underway; server resource inventory/admission still owed. Fail-closed manager changes will not merge without initialized runtime service.
 
 [01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root relaunched /root/resource_runtime from50d6546 to finish bounded runtime owner inventory before server wiring. Managed14/adopted11 focused tests were last worker checkpoints; root verification pending.
 
@@ -57,5 +57,5 @@ created: 2026-09-11 06:40
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a08db4-b63a-77c1-acfd-031a000dc684] Integrated shared grants before managed launch and observed capture, authenticated bounded startup inventory/migration, terminal shrink and shutdown barriers. Root workspace build and full daemon 913 passed/4 skipped at abc6f37; final b6e73d6 runtime/server restart tests 17 passed. Independent peer review approved. Mixed real supervisor/observed restart fixture verifies stable grants and observe-only control.
+[01a08db4-b63a-77c1-acfd-031a000dc684] Integrated shared grants before managed launch and observed capture, authenticated bounded startup inventory/migration, terminal shrink and shutdown barriers. Root workspace build and full daemon 913 passed/4 skipped at a3de3bb; final 857388b runtime/server restart tests 17 passed. Independent peer review approved. Mixed real supervisor/observed restart fixture verifies stable grants and observe-only control.
 <!-- SECTION:FINAL_SUMMARY:END -->

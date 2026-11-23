@@ -42,7 +42,7 @@ Verified workaround in DevTools: setting tabIndex = -1 (with outline: none) on t
 <!-- SECTION:NOTES:BEGIN -->
 [4c1a6664-d2cb-46b1-979e-e06fdcae53c0] agent worktree-agent-a9c74febd4c6b1ea1: added tabIndex={-1} to the .scroll transcript div in App.tsx, .scroll:focus {outline:none} in style.css (no other .scroll:focus rule), and a test in test/delegation-app.test.tsx (tabIndex -1 and focus() lands on it). Focus audit: composer focus is explicit el.focus() in Composer.tsx and nothing keys on blur or activeElement outside sidebar/dock tests, so composer behaviour is unaffected by code reading (AC4 left unchecked, needs manual check). Verified: webview vitest 56 files / 1037 tests pass; webview build (tsc --noEmit + vite build) ok. Cmd-C and context-menu Copy (AC1, AC2) and no-outline/no-focus-jump (AC3) need manual VS Code verification. Docs: systemArchitecture.md and designs need no update; this adds one attribute and a CSS rule with no change to component responsibilities, data flow or interfaces.
 
-[4c1a6664-d2cb-46b1-979e-e06fdcae53c0] Merged to main as 484a4d2 (no-ff). Orchestrator re-ran on main: webview vitest 56 files / 1037 tests pass; webview build ok. Installed via install:local and verified manually in VS Code by the user: Cmd-C copies a transcript selection, context-menu Copy copies it, no focus outline or jump to the composer, composer typing/completions/history recall unchanged. No architecture or design update needed: one attribute and one CSS rule, no change to responsibilities, data flow or interfaces.
+[4c1a6664-d2cb-46b1-979e-e06fdcae53c0] Merged to main as 638768e (no-ff). Orchestrator re-ran on main: webview vitest 56 files / 1037 tests pass; webview build ok. Installed via install:local and verified manually in VS Code by the user: Cmd-C copies a transcript selection, context-menu Copy copies it, no focus outline or jump to the composer, composer typing/completions/history recall unchanged. No architecture or design update needed: one attribute and one CSS rule, no change to responsibilities, data flow or interfaces.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -57,5 +57,5 @@ executor: claude / parent session: 4c1a6664-d2cb-46b1-979e-e06fdcae53c0 / agent:
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[4c1a6664-d2cb-46b1-979e-e06fdcae53c0] The chat transcript container (.scroll in App.tsx) is now focusable (tabIndex -1, outline suppressed), so selecting text gives the webview focus and VS Code's copy command copies the selection instead of refocusing the composer. Verified by webview tests (1037 pass), webview build, and manual Cmd-C / context-menu Copy checks in VS Code. Merged as 484a4d2.
+[4c1a6664-d2cb-46b1-979e-e06fdcae53c0] The chat transcript container (.scroll in App.tsx) is now focusable (tabIndex -1, outline suppressed), so selecting text gives the webview focus and VS Code's copy command copies the selection instead of refocusing the composer. Verified by webview tests (1037 pass), webview build, and manual Cmd-C / context-menu Copy checks in VS Code. Merged as 638768e.
 <!-- SECTION:FINAL_SUMMARY:END -->

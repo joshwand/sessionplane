@@ -42,7 +42,7 @@ type: bug
 
 [01a0820b-58d7-75e1-9197-4919c1480e2f; subagent /root/fix_task70] Verified increment: ClaudeSdkRunner now always passes allowDangerouslySkipPermissions: true while retaining an explicit initial permissionMode or leaving it unset. Added mock-boundary regression cases for fresh/resumed starts with plan, bypassPermissions, and undefined initial mode; each confirms runtime setPermissionMode(bypassPermissions) reaches the SDK. Verified pnpm --filter @vsagent/daemon exec vitest run test/claude-sdk-permissions.test.ts (10 passed) and pnpm --filter @vsagent/daemon build.
 
-[01a0820b-58d7-75e1-9197-4919c1480e2f] Root reviewed launch-mode independence and SDK flag mapping; independently ran pnpm build and pnpm -r test: 2175 passed, 4 skipped. Initial sandbox test run blocked ps/local servers; authorized rerun passed. Fast-forward merged 0eb696a to main, verified identical tree. Live Claude UI not exercised.
+[01a0820b-58d7-75e1-9197-4919c1480e2f] Root reviewed launch-mode independence and SDK flag mapping; independently ran pnpm build and pnpm -r test: 2175 passed, 4 skipped. Initial sandbox test run blocked ps/local servers; authorized rerun passed. Fast-forward merged b9bf501 to main, verified identical tree. Live Claude UI not exercised.
 <!-- SECTION:NOTES:END -->
 
 <!-- SECTION:DESCRIPTION:END -->
@@ -61,5 +61,5 @@ starting: Investigate Claude launch capability required for runtime bypassPermis
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a0820b-58d7-75e1-9197-4919c1480e2f] Fixed missing Claude launch capability required for explicit runtime bypassPermissions selection. Initial permission mode is preserved for fresh and resumed sessions. Regression coverage, root build, and full suite passed (2175 passed / 4 skipped). Integrated commit: 0eb696a.
+[01a0820b-58d7-75e1-9197-4919c1480e2f] Fixed missing Claude launch capability required for explicit runtime bypassPermissions selection. Initial permission mode is preserved for fresh and resumed sessions. Regression coverage, root build, and full suite passed (2175 passed / 4 skipped). Integrated commit: b9bf501.
 <!-- SECTION:FINAL_SUMMARY:END -->

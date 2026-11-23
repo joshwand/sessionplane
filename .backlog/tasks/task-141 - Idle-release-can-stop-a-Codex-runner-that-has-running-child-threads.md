@@ -15,7 +15,7 @@ ordinal: 262152
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Follow-up to TASK-9.9 (idle runner release, merged via 60e26cb). isIdleReleasable in packages/daemon/src/server.ts decides from the runner's own status, and a Codex runner's status does not reflect its child threads (subagents), so a Codex session with running children can be released after the grace period and the children killed. Related: TASK-92 (resumed Codex session broadcast as idle while its thread is mid-turn) and TASK-59.3 (map Codex thread status onto session status); fixing either may cover this, so check them first.
+Follow-up to TASK-9.9 (idle runner release, merged via c264a45). isIdleReleasable in packages/daemon/src/server.ts decides from the runner's own status, and a Codex runner's status does not reflect its child threads (subagents), so a Codex session with running children can be released after the grace period and the children killed. Related: TASK-92 (resumed Codex session broadcast as idle while its thread is mid-turn) and TASK-59.3 (map Codex thread status onto session status); fixing either may cover this, so check them first.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

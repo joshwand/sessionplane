@@ -183,7 +183,7 @@ against a real session:
 3. `interrupt()` calls `setStatus('idle')`, which is a no-op because the raw value is
    already idle (`claude-sdk.ts:253`), so no idle event fires.
 4. `pending.yielded` is only set by an emitted idle event (`server.ts:4108-4113`),
-   so the replacement waits. Before 36c1e95 it waited indefinitely and the extension
+   so the replacement waits. Before 732d902 it waited indefinitely and the extension
    RPC timed out at 30 s; now the daemon rejects at 20 s.
 5. Meanwhile the interrupt killed the background agents (5.1).
 

@@ -87,5 +87,5 @@ starting: Implement per-job supervisor spawn, authenticated reconnect/status, du
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a082ce-c3d2-7080-951a-3fb9ebd97286] Completed independent per-job supervisors with private IPC launch environment, nonce-authenticated reconnect, identity-checked direct-child stop, bounded durable ordered output, and packaged runtime. Integrated b5430f3/0ef8377/2b88525; main build and 2255 tests pass, four existing skips. Darwin identity uses ps start plus surviving direct-child handle; supervisor replacement recovery is not supported. Safe daemon output routing follows in TASK-17.2.13.1.
+[01a082ce-c3d2-7080-951a-3fb9ebd97286] Completed independent per-job supervisors with private IPC launch environment, nonce-authenticated reconnect, identity-checked direct-child stop, bounded durable ordered output, and packaged runtime. Integrated 6428d1f/013fb52/b4b7645; main build and 2255 tests pass, four existing skips. Darwin identity uses ps start plus surviving direct-child handle; supervisor replacement recovery is not supported. Safe daemon output routing follows in TASK-17.2.13.1.
 <!-- SECTION:FINAL_SUMMARY:END -->

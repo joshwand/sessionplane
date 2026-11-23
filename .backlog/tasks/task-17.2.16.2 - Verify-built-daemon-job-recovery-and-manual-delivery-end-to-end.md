@@ -37,11 +37,11 @@ Use the built daemon and supervisor with the isolated fake provider to prove tur
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[01a08db4-b63a-77c1-acfd-031a000dc684] Built fixture81dde8d/9600dbb proves fake initiating-turn independence and supervisor restart lifecycle. Root review rejects current teardown (leaks supervisor on failure/success) and incomplete final sample/feed/secondrestart assertions; worker tasked to fix harness before rerun. Two orphaned supervisors tied to unique fixture worktree were verified/cleaned; no production processes signaled. Acceptance remains unapproved.
+[01a08db4-b63a-77c1-acfd-031a000dc684] Built fixture81dde8d/b650b7e proves fake initiating-turn independence and supervisor restart lifecycle. Root review rejects current teardown (leaks supervisor on failure/success) and incomplete final sample/feed/secondrestart assertions; worker tasked to fix harness before rerun. Two orphaned supervisors tied to unique fixture worktree were verified/cleaned; no production processes signaled. Acceptance remains unapproved.
 
-[01a09e92-d696-7f43-ab3e-645f349289ed] executor: codex; /root/acceptance_finish checkpoint b52106f completes sample, ack:false feed, explicit acknowledgement, continuing output across two restarts and terminal persistence. Root independently reran built fixture: 1 passed in 13.4s. Independent review and final workspace suite still pending; unmerged.
+[01a09e92-d696-7f43-ab3e-645f349289ed] executor: codex; /root/acceptance_finish checkpoint 0667b3f completes sample, ack:false feed, explicit acknowledgement, continuing output across two restarts and terminal persistence. Root independently reran built fixture: 1 passed in 13.4s. Independent review and final workspace suite still pending; unmerged.
 
-[01a09e92-d696-7f43-ab3e-645f349289ed] executor: codex; root integrated codex/job-acceptance-resume with ancestry after independent review and root 3/3 built-fixture checks. b6839bf/cce84c5 fix teardown to attempt all owned daemon cleanup and retain metadata on unverified cleanup; regressions cover both fault paths. Earlier reported session recovery assertion failure lacked diagnostic output and did not reproduce in three worker runs or latest root run; cause remains unassigned. Final workspace verification follows runtime expiry integration.
+[01a09e92-d696-7f43-ab3e-645f349289ed] executor: codex; root integrated codex/job-acceptance-resume with ancestry after independent review and root 3/3 built-fixture checks. 9368d08/0d8fa5b fix teardown to attempt all owned daemon cleanup and retain metadata on unverified cleanup; regressions cover both fault paths. Earlier reported session recovery assertion failure lacked diagnostic output and did not reproduce in three worker runs or latest root run; cause remains unassigned. Final workspace verification follows runtime expiry integration.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -68,5 +68,5 @@ starting: /root/acceptance_finish recovers saved fixture commits in isolated wor
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a09e92-d696-7f43-ab3e-645f349289ed] Completed in cc27554 and reverified with final runtime merge 766e433. The isolated built-daemon scenario proves turn-independent job lifetime, sample/feed/acknowledgement, continued output across two restarts and durable terminal state. Cleanup regressions preserve evidence when shutdown cannot be verified. Root focused checks: 3/3; final build and full suite: 2,434 passed, four existing skips.
+[01a09e92-d696-7f43-ab3e-645f349289ed] Completed in 86b0e2f and reverified with final runtime merge 44512ef. The isolated built-daemon scenario proves turn-independent job lifetime, sample/feed/acknowledgement, continued output across two restarts and durable terminal state. Cleanup regressions preserve evidence when shutdown cannot be verified. Root focused checks: 3/3; final build and full suite: 2,434 passed, four existing skips.
 <!-- SECTION:FINAL_SUMMARY:END -->

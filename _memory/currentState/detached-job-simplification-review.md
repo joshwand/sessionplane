@@ -1,6 +1,6 @@
 Detached-job simplification review — 2026-09-14
 
-Reviewed source at `9108d70`; executor: Codex, session `01a0a18f-a32a-78f2-8bcc-91bbf9fd1699`.
+Reviewed source at `e7378a1`; executor: Codex, session `01a0a18f-a32a-78f2-8bcc-91bbf9fd1699`.
 
 **Recommendation: keep the architecture, fix one demonstrated expiry gap, and make consolidation optional.** Restart survival and visible, durable delivery justify most of the machinery. Cleanup has avoidable bookkeeping boundaries, but removing its safety steps would trade understandable complexity for recovery bugs. A rewrite is not warranted before the background-work panel.
 

@@ -32,7 +32,7 @@ Add authenticated owner-only maintenance, durable output cap lowering and draine
 <!-- SECTION:NOTES:BEGIN -->
 [01a08db4-b63a-77c1-acfd-031a000dc684] /root/adopt_rpc resumed to8cdeeb9: per-job caps and atomic logical discard at cap0;19 focused output-store tests pass. Preliminary supervisor maintenance API is present, but proven drain/retirement/timer and dedicated supervisor tests still owed. Unmerged, no completion claimed.
 
-[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; adopt_rpc checkpoint b6781c6 compiles and elevated supervisor16tests pass. Owner cap0 disk discard and authenticated maintenance implemented; final expiry/timer/failure-drain regressions in progress. Root review requires lazy-load cap restoration and output-failure drain correctness before approval/merge.
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; adopt_rpc checkpoint 3d968ad compiles and elevated supervisor16tests pass. Owner cap0 disk discard and authenticated maintenance implemented; final expiry/timer/failure-drain regressions in progress. Root review requires lazy-load cap restoration and output-failure drain correctness before approval/merge.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -52,5 +52,5 @@ created: 2026-09-11 01:16
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root integrated f63f2fd as2c31439 after independent adopt_service approval. Root built fixture37tests pass; integrated workspace build and daemon869passed/4skips (862+3store+4supervisor). Durable per-owner caps including crash-safe cap0, lazy recovery, single-flight trusted expiry timer and drain-failure retirement refusal verified; successful authenticated retirement reply/endpoint close/process exit proven. Runtime aggregate reservation/expiry integration remains separate.
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; root integrated 5291f3c as2c31439 after independent adopt_service approval. Root built fixture37tests pass; integrated workspace build and daemon869passed/4skips (862+3store+4supervisor). Durable per-owner caps including crash-safe cap0, lazy recovery, single-flight trusted expiry timer and drain-failure retirement refusal verified; successful authenticated retirement reply/endpoint close/process exit proven. Runtime aggregate reservation/expiry integration remains separate.
 <!-- SECTION:FINAL_SUMMARY:END -->

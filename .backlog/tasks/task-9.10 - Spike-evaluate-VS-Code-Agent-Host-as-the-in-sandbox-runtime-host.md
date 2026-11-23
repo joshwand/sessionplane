@@ -42,7 +42,7 @@ agent-lifecycle.md 6.10 proposes the daemon as control plane and a runtime host 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[55965b58-8c21-4915-b1d6-cb9def4a5e8e] Spike run by a delegated Sonnet agent (worktree-agent-ac5bdc940367e7454, based on v0.4.5 so the task file was absent there and the agent could not log). Findings in spikes/agent-host/FINDINGS.md, merged to main as 84cc775; design reconciled in agent-lifecycle.md 6.10 question 1 and 6.9 item 7.
+[55965b58-8c21-4915-b1d6-cb9def4a5e8e] Spike run by a delegated Sonnet agent (worktree-agent-ac5bdc940367e7454, based on v0.4.5 so the task file was absent there and the agent could not log). Findings in spikes/agent-host/FINDINGS.md, merged to main as 1043e42; design reconciled in agent-lifecycle.md 6.10 question 1 and 6.9 item 7.
 AC1 open: headless run verified on macOS with VS Code 1.144.0; Linux not run (Docker daemon was not running).
 AC4 open: reconnect, SIGSTOP/SIGCONT and SIGKILL tested against an idle host only; no session or live turn was created, and the replay form of reconnect was not observed.
 

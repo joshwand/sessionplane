@@ -38,7 +38,7 @@ e.g. Could not open /Users/dev/work/misc/comfyui-minimax-i2v-auto-prompt-hearmem
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[01a0c0c8-1106-7fb1-a6d5-7ae3afae05f8] Implemented and merged commit 17628e9 via merge 7b1b8d7. Links without line metadata now use VS Code’s generic resource editor; explicit line links retain text navigation. Verification: pnpm build passed; extension suite passed 403/403; the full workspace run exposed six unrelated daemon timeouts under concurrent load, and all six affected files passed when rerun serially (136/136). The initial sandbox-only EPERM failures also cleared with normal test permissions. Reviewed systemArchitecture.md and affected designs; no documentation update is needed because component ownership, interfaces, and data flow are unchanged.
+[01a0c0c8-1106-7fb1-a6d5-7ae3afae05f8] Implemented and merged commit 075e2b9 via merge 9a8c114. Links without line metadata now use VS Code’s generic resource editor; explicit line links retain text navigation. Verification: pnpm build passed; extension suite passed 403/403; the full workspace run exposed six unrelated daemon timeouts under concurrent load, and all six affected files passed when rerun serially (136/136). The initial sandbox-only EPERM failures also cleared with normal test permissions. Reviewed systemArchitecture.md and affected designs; no documentation update is needed because component ownership, interfaces, and data flow are unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

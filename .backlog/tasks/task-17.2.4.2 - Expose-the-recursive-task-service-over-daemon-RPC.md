@@ -48,7 +48,7 @@ Wire the read-only recursive task service into daemon startup, tasks.list/get/st
 
 [] executor: codex agent: task_rpc_acceptance; starting isolated WS acceptance harness/tests only in codex/m3-task-rpc-tests.
 
-[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex agent: task_rpc_acceptance; merged production checkpoint e07dc73 for WS acceptance verification. Focused tests currently expose error-code and lifecycle regressions pending test diagnosis/source follow-up.
+[01a078fb-e803-7760-88fb-34eaf37d5dce] executor: codex agent: task_rpc_acceptance; merged production checkpoint a8257b5 for WS acceptance verification. Focused tests currently expose error-code and lifecycle regressions pending test diagnosis/source follow-up.
 
 [01a078fb-e803-7760-88fb-34eaf37d5dce] Root independently reviewed final source and fixture matrix, then ran pnpm build and pnpm -r test: 2161 passed, 4 existing skips. Four WS tests cover real Claude nested transcripts, injected Codex metadata/lifecycle, errors, revisions, archive/deletion, restart and disconnect. Earlier empty-bracket acceptance note belongs to this session and agent task_rpc_acceptance. No live-provider manual acceptance or user daemon restart performed; controls remain rejected.
 

@@ -36,11 +36,11 @@ Gate dock and composer work visibility on evidence of relevant session work; pre
 <!-- SECTION:NOTES:BEGIN -->
 [01a0ab34-b6c5-7b23-a8e0-37e43ba60d92] executor: codex; agent empty_background implementing isolated UI fix in /private/tmp/vsagent-empty-background.
 
-[01a0ab34-b6c5-7b23-a8e0-37e43ba60d92] Implementer /root/empty_background (codex) committed 0d2d6f5; parent reviewed and fast-forward merged to main, then removed clean worktree/branch. Parent verified workspace build; protocol 49, session-view 73, transcript 213, webview 855, extension 373 tests passed. Full daemon run: 927 passed, 7 failed, 4 skipped; all 7 failing files passed serial recheck (109 tests). Sandbox loopback restrictions required unrestricted daemon/extension tests. No test count reduction: two dock regressions added, composer obsolete empty-state expectations updated.
+[01a0ab34-b6c5-7b23-a8e0-37e43ba60d92] Implementer /root/empty_background (codex) committed d72fc08; parent reviewed and fast-forward merged to main, then removed clean worktree/branch. Parent verified workspace build; protocol 49, session-view 73, transcript 213, webview 855, extension 373 tests passed. Full daemon run: 927 passed, 7 failed, 4 skipped; all 7 failing files passed serial recheck (109 tests). Sandbox loopback restrictions required unrestricted daemon/extension tests. No test count reduction: two dock regressions added, composer obsolete empty-state expectations updated.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[01a0ab34-b6c5-7b23-a8e0-37e43ba60d92] Fixed new-session clutter: dock and category badges require actual work records; existing work diagnostics and focus behavior remain. Merged 0d2d6f5. Build and UI tests passed; seven daemon failures passed serial recheck.
+[01a0ab34-b6c5-7b23-a8e0-37e43ba60d92] Fixed new-session clutter: dock and category badges require actual work records; existing work diagnostics and focus behavior remain. Merged d72fc08. Build and UI tests passed; seven daemon failures passed serial recheck.
 <!-- SECTION:FINAL_SUMMARY:END -->

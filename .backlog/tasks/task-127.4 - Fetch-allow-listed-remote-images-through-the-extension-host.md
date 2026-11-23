@@ -36,7 +36,7 @@ Adding a host to vsagent.remoteImageHosts currently needs the chat tab reopened,
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[bd5796f9-1c95-48c6-97ee-d8e6882b4a66] Commits 23bf573, 13ed53c (host fetch, CSP back to cspSource data:, webview routing) and 15ab699 (review fixes: 4-fetch global queue with cancellation for closed panels, refuse non-default ports and URL credentials on every hop, reject IP-literal and localhost entries, allowlist check before cache and for percent-encoded hrefs, panel-level fetchImage tests). Merged as 2e3ca83. Verified on main: pnpm -r build clean, webview 58 files / 1077 tests, extension 43 files / 664 tests; chat CSP img-src is cspSource data:. Docs: chat-markdown-media.md remote section, systemArchitecture.md. Remaining: live VS Code check; proxy support of the extension host's patched fetch unconfirmed.
+[bd5796f9-1c95-48c6-97ee-d8e6882b4a66] Commits c6d548c, a1d41dd (host fetch, CSP back to cspSource data:, webview routing) and 9c493cc (review fixes: 4-fetch global queue with cancellation for closed panels, refuse non-default ports and URL credentials on every hop, reject IP-literal and localhost entries, allowlist check before cache and for percent-encoded hrefs, panel-level fetchImage tests). Merged as 8a9aeba. Verified on main: pnpm -r build clean, webview 58 files / 1077 tests, extension 43 files / 664 tests; chat CSP img-src is cspSource data:. Docs: chat-markdown-media.md remote section, systemArchitecture.md. Remaining: live VS Code check; proxy support of the extension host's patched fetch unconfirmed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

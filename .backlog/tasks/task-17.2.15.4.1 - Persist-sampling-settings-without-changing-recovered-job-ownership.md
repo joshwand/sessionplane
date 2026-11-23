@@ -29,7 +29,7 @@ Add a dedicated serialized registry sampling mutation for the manual-delivery RP
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; implementation /root/adopt_rpc; independent review /root/acceptance_provider; root verification/integration /root. Integrated e898ba6 preserving ancestry. Sampling-only mutation preserves recovered authority, lifecycle and output overlay; target switch requires replacement reader cursor and resets target-specific stats, manual/off clears old periodic interval. Root workspace build and27 focused registry tests passed (5 added). Parent server integration waits on bounded formatter; no provider or reader effects here.
+[01a08db4-b63a-77c1-acfd-031a000dc684] executor: codex; implementation /root/adopt_rpc; independent review /root/acceptance_provider; root verification/integration /root. Integrated 6cfffcf preserving ancestry. Sampling-only mutation preserves recovered authority, lifecycle and output overlay; target switch requires replacement reader cursor and resets target-specific stats, manual/off clears old periodic interval. Root workspace build and27 focused registry tests passed (5 added). Parent server integration waits on bounded formatter; no provider or reader effects here.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

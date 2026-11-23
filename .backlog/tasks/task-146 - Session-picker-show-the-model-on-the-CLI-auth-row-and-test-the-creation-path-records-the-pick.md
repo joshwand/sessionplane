@@ -17,7 +17,7 @@ ordinal: 270152
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Follow-up to TASK-31.5 (agent/profile picker, merged as 70d303a). Two gaps: (AC3) the CLI existing-auth row in pickAgentAndProfile (packages/extension/src/agent-profile-picker.ts) shows only its authentication description, not the model the choice would run on, unlike configured-profile rows; (AC6) createSession is a closure inside activate() in extension.ts, so no test proves that an explicitly picked profile is recorded via sessionProfiles.set and re-resolved after a restart; existing tests (session-profiles-restart, agent-profile-picker) cover the store primitives and the picker only. Fix needs an exported seam for the creation path.
+Follow-up to TASK-31.5 (agent/profile picker, merged as e1e7cbf). Two gaps: (AC3) the CLI existing-auth row in pickAgentAndProfile (packages/extension/src/agent-profile-picker.ts) shows only its authentication description, not the model the choice would run on, unlike configured-profile rows; (AC6) createSession is a closure inside activate() in extension.ts, so no test proves that an explicitly picked profile is recorded via sessionProfiles.set and re-resolved after a restart; existing tests (session-profiles-restart, agent-profile-picker) cover the store primitives and the picker only. Fix needs an exported seam for the creation path.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

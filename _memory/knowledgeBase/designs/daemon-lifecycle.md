@@ -1,6 +1,6 @@
 # Local daemon ownership and restart
 
-Status: implemented in TASK-82 on 2026-09-16 (43fd9d0, 44ff881, d17c669).
+Status: implemented in TASK-82 on 2026-09-16 (e175eb2, 8d2ac8a, 5a8fe19).
 This documents the shipped local protocol; remote-daemon deployment remains
 separate work under the web/remote design.
 

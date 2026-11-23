@@ -37,9 +37,9 @@ Users see session chat tabs close without explanation. Chat panels are a custom 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[64135f35-eeab-422a-9a62-478e2f3279b5] Commit 392ed07 on worktree-agent-a6cb7bd68f6393026. ChatPanels logs 'chat open', 'chat close' (reason shutdown via disposingAll flag, else closed), and 'chat tab closed' with isPreview/isPinned from tabGroups.onDidChangeTabs; listener disposed in disposeAll. Tests: test/chat-panel-close-log.test.ts; extension package 506 tests pass, tsc and build clean. Docs: systemArchitecture.md has no mention of output-channel logging or panel lifecycle at this granularity, so no update judged needed; no design change. DoD items left unchecked for orchestrator.
+[64135f35-eeab-422a-9a62-478e2f3279b5] Commit b9a8f8f on worktree-agent-a6cb7bd68f6393026. ChatPanels logs 'chat open', 'chat close' (reason shutdown via disposingAll flag, else closed), and 'chat tab closed' with isPreview/isPinned from tabGroups.onDidChangeTabs; listener disposed in disposeAll. Tests: test/chat-panel-close-log.test.ts; extension package 506 tests pass, tsc and build clean. Docs: systemArchitecture.md has no mention of output-channel logging or panel lifecycle at this granularity, so no update judged needed; no design change. DoD items left unchecked for orchestrator.
 
-[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-20: confirmed 82dd219 on main. Docs: theTechContext.md output-channel line now lists chat open/close logging; systemArchitecture.md and designs do not describe panel logging, no update needed.
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-20: confirmed 6ddf0e9 on main. Docs: theTechContext.md output-channel line now lists chat open/close logging; systemArchitecture.md and designs do not describe panel logging, no update needed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -54,5 +54,5 @@ executor: claude / session: 64135f35-eeab-422a-9a62-478e2f3279b5 / starting: add
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-ChatPanels logs 'chat open' (session id, preview flag), 'chat close' (shutdown vs closed) and 'chat tab closed' (isPreview/isPinned via tabGroups.onDidChangeTabs) to the vsagent Output channel. Merged as 82dd219; chat-panel-close-log tests, extension suite 506 pass, build clean.
+ChatPanels logs 'chat open' (session id, preview flag), 'chat close' (shutdown vs closed) and 'chat tab closed' (isPreview/isPinned via tabGroups.onDidChangeTabs) to the vsagent Output channel. Merged as 6ddf0e9; chat-panel-close-log tests, extension suite 506 pass, build clean.
 <!-- SECTION:FINAL_SUMMARY:END -->

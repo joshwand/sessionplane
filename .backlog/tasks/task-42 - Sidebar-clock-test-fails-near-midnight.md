@@ -13,7 +13,7 @@ ordinal: 60000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-packages/webview/test/sidebar-view.test.tsx, "Sidebar clock > shows current times after a hidden view is re-shown, not the ones it was parked with", fails deterministically when run close to local midnight. Observed failing at 23:50 PDT on 2026-08-27, and confirmed pre-existing: it fails identically at commit ac10115, before the TASK-31.4 provider-failover work began, so it is not caused by that work.
+packages/webview/test/sidebar-view.test.tsx, "Sidebar clock > shows current times after a hidden view is re-shown, not the ones it was parked with", fails deterministically when run close to local midnight. Observed failing at 23:50 PDT on 2026-08-27, and confirmed pre-existing: it fails identically at commit 26cbf33, before the TASK-31.4 provider-failover work began, so it is not caused by that work.
 
 The test asserts on rendered wall-clock times after re-showing a parked view. Something in it is date-boundary sensitive, so a run spanning or approaching midnight compares times across different days.
 
@@ -30,9 +30,9 @@ Related, same anti-pattern of tests racing real time rather than controlling it:
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[5f0c0403-87b4-4294-82f2-a75901c026b3] Blast radius is much larger than this task records. At 2026-08-31 00:02 PDT on merged main (70d303a), packages/webview/test/sidebar-view.test.tsx failed 77 of its 141 tests, and the webview package failed 88 of 783 overall - not the single clock test named in the description. The dominant failure is "no row rendered for session a: expected null not to be null" and "Unable to find an element with the text: session a", meaning the sidebar renders no session rows at all near midnight rather than merely showing wrong wall-clock times. Either the date-boundary sensitivity reaches the row-building path as well as the clock, or there is a second bug in the same area.
+[5f0c0403-87b4-4294-82f2-a75901c026b3] Blast radius is much larger than this task records. At 2026-08-31 00:02 PDT on merged main (e1e7cbf), packages/webview/test/sidebar-view.test.tsx failed 77 of its 141 tests, and the webview package failed 88 of 783 overall - not the single clock test named in the description. The dominant failure is "no row rendered for session a: expected null not to be null" and "Unable to find an element with the text: session a", meaning the sidebar renders no session rows at all near midnight rather than merely showing wrong wall-clock times. Either the date-boundary sensitivity reaches the row-building path as well as the clock, or there is a second bug in the same area.
 
-Proven time-dependent and not a regression: the identical files passed at roughly 23:40 PDT and failed at 00:02 PDT in the same worktree with no code change between the runs, and the commit merged in between touches no sidebar code at all (git diff --name-only 43a4762 70d303a has no sidebar match). AC1 should be read as covering the whole file, not one test.
+Proven time-dependent and not a regression: the identical files passed at roughly 23:40 PDT and failed at 00:02 PDT in the same worktree with no code change between the runs, and the commit merged in between touches no sidebar code at all (git diff --name-only 4a4492b e1e7cbf has no sidebar match). AC1 should be read as covering the whole file, not one test.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -42,6 +42,6 @@ created: 2026-11-23 04:23
 ---
 executor: claude
 session: 6e78991e-8150-4a9b-bd30-6be16b7fc01a
-Reproduced on main 2026-11-22 (pre- and post-eb66706): sidebar-view.test.tsx "Sidebar clock" > "advances the relative times on its own, with no host push" and "shows current times after a hidden view is re-shown, not the ones it was parked with" fail (2 of 150). Seen during the TASK-78.7 full-suite run; not investigated.
+Reproduced on main 2026-11-22 (pre- and post-d964ce2): sidebar-view.test.tsx "Sidebar clock" > "advances the relative times on its own, with no host push" and "shows current times after a hidden view is re-shown, not the ones it was parked with" fail (2 of 150). Seen during the TASK-78.7 full-suite run; not investigated.
 ---
 <!-- COMMENTS:END -->

@@ -35,7 +35,7 @@ packages/daemon/src/codex-catalog.ts lines 34-40 map the app-server ThreadStatus
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-[786630eb-ad36-44e8-8b27-43b47376cfad] Implemented in packages/daemon/src/codex-catalog.ts (commit 708563d on worktree-agent-a20322c04d0bc5002, not yet merged to main). Mapping left in place:
+[786630eb-ad36-44e8-8b27-43b47376cfad] Implemented in packages/daemon/src/codex-catalog.ts (commit a05f7a3 on worktree-agent-a20322c04d0bc5002, not yet merged to main). Mapping left in place:
   notLoaded -> status done, liveness cold (matches Claude's cold/done; thread/list and thread/read query the app-server live, so notLoaded just means this particular call found the thread unloaded -- the ordinary state of every catalog thread not being actively driven)
   idle -> status idle, liveness observed (the app-server DOES hold this thread live in memory, ready to continue -- matches our own idle: 'live process waiting for a prompt'. This is the deliberate call on the idle question the brief asked about: previously idle collapsed into done alongside notLoaded, which erased the one distinction the two Codex cases actually carry -- whether the app-server currently holds the thread. Now that notLoaded has its own honest mapping, idle gets its own too rather than staying merged with it.)
   systemError -> status error, liveness cold
@@ -47,7 +47,7 @@ Tests: extended packages/daemon/test/codex-catalog.test.ts with one case per Thr
 Verified: pnpm --filter @vsagent/daemon exec vitest run test/codex-catalog.test.ts -> 14 passed. pnpm --filter @vsagent/daemon test (after pnpm -r build, needed first because workspace dist wasn't built) -> 602 passed, 4 skipped, 0 failed. pnpm -r test (full workspace) -> all packages passed, 0 failures (webview 799 passed, extension 308 passed, daemon 602 passed, others green).
 Not merged to main; left as a commit on the worktree branch worktree-agent-a20322c04d0bc5002 for the orchestrator to review and merge.
 
-[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: confirmed 7f2d9f0 on main, all ACs ticked; closed by owner decision.
+[7f72e8d6-e782-46fe-a773-5b4e328826e3] Backlog audit 2026-11-21: confirmed 3e17c2b on main, all ACs ticked; closed by owner decision.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
