@@ -4,7 +4,7 @@ title: Sidebar clock test fails near midnight
 status: To Do
 assignee: []
 created_date: '2026-08-28 06:50'
-updated_date: '2026-08-31 07:09'
+updated_date: '2026-11-23 04:23'
 labels: []
 dependencies: []
 ordinal: 60000
@@ -34,3 +34,14 @@ Related, same anti-pattern of tests racing real time rather than controlling it:
 
 Proven time-dependent and not a regression: the identical files passed at roughly 23:40 PDT and failed at 00:02 PDT in the same worktree with no code change between the runs, and the commit merged in between touches no sidebar code at all (git diff --name-only 43a4762 70d303a has no sidebar match). AC1 should be read as covering the whole file, not one test.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-23 04:23
+---
+executor: claude
+session: 6e78991e-8150-4a9b-bd30-6be16b7fc01a
+Reproduced on main 2026-11-22 (pre- and post-eb66706): sidebar-view.test.tsx "Sidebar clock" > "advances the relative times on its own, with no host push" and "shows current times after a hidden view is re-shown, not the ones it was parked with" fail (2 of 150). Seen during the TASK-78.7 full-suite run; not investigated.
+---
+<!-- COMMENTS:END -->

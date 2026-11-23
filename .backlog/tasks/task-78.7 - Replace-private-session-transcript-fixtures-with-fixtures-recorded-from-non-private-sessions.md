@@ -3,11 +3,11 @@ id: TASK-78.7
 title: >-
   Replace private-session transcript fixtures with fixtures recorded from
   non-private sessions
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-11 21:16'
-updated_date: '2026-11-22 08:01'
+updated_date: '2026-11-23 04:23'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -73,3 +73,9 @@ User choice: sourcing (a), reuse existing vsagent development sessions. The clau
 
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Increment 5 merged as eb66706 (branch commits 40ba5c7, 928a4ad, plus an orchestrator commit). Added a generic other-project name scrub step (replaceOtherProjectNames) and an other-project-dir leak check. The subagents fixture was re-scrubbed from session 019c86c0: visible text changed only on the 8 owner-reviewed lines; 16 other lines changed only their [scrubbed len sha] marker. The orchestrator applied replaceOtherProjectNames to the 3 lines the check flagged in the approved fixtures (compaction-and-patch lines 187 and 282, forked sidecar agent-a030e7d39e60d8ce0 line 44); no other bytes changed. Verified on main: build ok; check:fixtures 0 findings; protocol 85, session-view 75, transcript 257, daemon 1319 + 5 skipped, extension 739 all pass; webview 1187 passed, 2 failed in sidebar-view.test.tsx "Sidebar clock". Both failures reproduce on pre-merge main (a temporary worktree at HEAD^1), the merge touches no webview files, and they match the existing TASK-42 (sidebar clock test fails near midnight). AC5 is left unchecked pending that. Paths replaced, for the TASK-78.6 history substitution: test/fixtures/compaction-and-patch.jsonl; compaction-and-patch/subagents/agent-acompact-1b6dff138f806f10.jsonl (deleted); forked.jsonl; forked/subagents/ (3 old sidecars and metas deleted, 3 new added); subagents.jsonl; subagents/subagents/agent-a5dba453dc0733eb1.{jsonl,meta.json}; subagents/subagents/agent-abf0f916d9281a89b.{jsonl,meta.json}; all under packages/transcript/. Docs updated: repoStructure.md and theTechContext.md (fixture provenance, identity rules, check:fixtures). systemArchitecture.md and designs need no change because no component behavior changed.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[6e78991e-8150-4a9b-bd30-6be16b7fc01a] Replaced the private-session transcript fixtures (compaction-and-patch, forked, subagents and their sidecars) with owner-reviewed scrubs of real vsagent development sessions (17997339, 8700cc1b, 019c86c0). Hardened the scrub tooling: .meta.json scrubbing, sanitizing before truncation, other-project name replacement, and check:fixtures leak detection. Tests were re-pinned at equal strength; the active-chain compaction check moved to forked; new tests cover an abandoned-branch compaction and a synthetic skill-preamble. Verified on main eb66706: check:fixtures 0 findings; transcript 257, protocol 85, session-view 75, daemon 1319 (+5 skipped), extension 739 pass. Webview has 2 Sidebar clock failures that reproduce on pre-merge main and belong to TASK-42; AC5 left unchecked for that reason, and the owner approved closing. Replaced paths are listed in the notes for TASK-78.6.
+<!-- SECTION:FINAL_SUMMARY:END -->
