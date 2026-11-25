@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-11 20:52'
-updated_date: '2026-11-23 04:54'
+updated_date: '2026-11-25 02:02'
 labels: []
 dependencies:
   - TASK-78.1
@@ -49,6 +49,8 @@ Old commits contain real private sessions in transcript fixtures plus home paths
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] User decisions: (1) exclude packages/extension/LICENSE from the owner-name rules. Do this with a path-aware filter-repo callback rather than a regex lookbehind, then check that LICENSE history keeps the real copyright holder. (2) Replace the private fixtures (TASK-78.7) and substitute the new content for every historical version of those paths during the rewrite.
 
 [6e78991e-8150-4a9b-bd30-6be16b7fc01a] Rewrite done on 2026-11-22. Pre-rewrite main ca11fb0a; a backup bundle of all refs and the commit and ref maps are in ~/.config/vsagent/history-rewrite/ (untracked). Refs rewritten: main, 9 other local branches and 32 tags (1670 commits in, 1668 out; 2 became empty and were pruned, including 928a4ad). Method: filter-repo --file-info-callback applying the 41 identity rules to every non-binary blob, skipping the 3 owner-name rules for LICENSE; every historical version of the replaced fixture paths substituted with the tip content, and paths absent at tip deleted; --replace-message with the same rules. Verification on the rewritten repo: 0 rule hits in 4528 blobs and all commit messages, except the LICENSE copyright line (intended); 0 fixture blobs differ from the tip; gitleaks over --all scanned 1373 commits (equal to rev-list --all --no-merges, since gitleaks skips merge commits), no leaks; tip diff limited to intended replacements in 48 files; fresh clone install, build and pnpm -r test green (protocol 85, session-view 75, transcript 257, webview 1189, daemon 1319 + 5 skipped, extension 741). Before the final run, ca11fb0a changed two leak-check tests to build fake addresses at runtime, because the email rule had broken one test in the first run. Commit references remapped in bf58d54: 750 tokens in 136 files, 0 ambiguous; 4 unresolvable (178022e, 442f6db and a838c0b were never on a retained ref; 928a4ad was pruned). GitHub: the old repo was renamed to joshwand/vsagent-private-archive (private; it keeps the old history and PR #1). A new private joshwand/vsagent was created with Actions disabled; main, worktree-release-process and all tags were pushed; the v0.5.0 release VSIX was re-uploaded. Local: branches and tags repointed; the owner ran reset --hard in each worktree (the auto-mode classifier blocked the agent from doing it); origin fetched with --prune; all worktrees clean. Still local only: refs/agents/*, refs/claude/checkpoint-*, refs/stash and refs/tmp-main keep old objects reachable until the owner deletes them and runs gc. Open owner decisions: re-enable Actions (release.yml fires on v* tags); local gc.
+
+[6e78991e-8150-4a9b-bd30-6be16b7fc01a] Post-cutover, approved by the owner: deleted the local refs refs/agents/*, refs/claude/checkpoint-8700cc1b, refs/tmp-main and the stash (all preserved in the pre-rewrite bundle), expired reflogs and ran gc --prune=now; .git went from 35M to 7.4M. A rescan of every local ref finds no rule hits outside LICENSE; the only message matches are the public noreply address in two post-rewrite commit trailers. GitHub Actions re-enabled on joshwand/vsagent.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
