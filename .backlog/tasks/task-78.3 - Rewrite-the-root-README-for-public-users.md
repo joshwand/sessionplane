@@ -5,10 +5,11 @@ status: To Do
 assignee:
   - '@claude'
 created_date: '2026-11-11 18:20'
-updated_date: '2026-11-11 18:21'
+updated_date: '2026-11-25 02:20'
 labels: []
 dependencies:
   - TASK-78.5
+  - TASK-78.8
 parent_task_id: TASK-78
 ordinal: 255152
 ---

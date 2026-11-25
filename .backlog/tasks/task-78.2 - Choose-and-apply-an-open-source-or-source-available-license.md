@@ -4,6 +4,7 @@ title: Choose and apply an open-source or source-available license
 status: To Do
 assignee: []
 created_date: '2026-11-11 18:20'
+updated_date: '2026-11-25 02:20'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -18,10 +19,11 @@ packages/extension/LICENSE is proprietary "all rights reserved", which forbids u
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The user has chosen a license
+- [x] #1 The user has chosen a license
 - [ ] #2 A root LICENSE and packages/extension/LICENSE carry the chosen license text
 - [ ] #3 The license field in every package.json matches the chosen SPDX identifier
 - [ ] #4 The packaged VSIX contains the new LICENSE
+- [ ] #5 A THIRD_PARTY_NOTICES file ships in the repo and the packaged VSIX, listing the license of every dependency bundled into the VSIX (react, react-dom, @tanstack/react-virtual, mermaid, marked, dompurify, ws, zod, and the proprietary @anthropic-ai/claude-agent-sdk with its terms link)
 <!-- AC:END -->
 
 ## Definition of Done
@@ -29,3 +31,9 @@ packages/extension/LICENSE is proprietary "all rights reserved", which forbids u
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[9ada3a9e-da1a-46f0-8ecb-091f4224997d] Decision (user): MIT. Reasons: no commercial plans; closed forks acceptable; outside contributions welcome via DCO sign-off; the product name is likely to change, so Apache-2.0's trademark clause buys little. Constraint found: packages/daemon/esbuild.mjs inlines @anthropic-ai/claude-agent-sdk (proprietary, 'All rights reserved', terms at https://code.claude.com/docs/en/legal-and-compliance) into dist/daemon.mjs, which ships in the VSIX; this rules out GPL/AGPL without a linking exception and makes a third-party notices file necessary. Not yet checked: whether Anthropic's terms permit redistributing the SDK inside a public VSIX. Copyright line names the author, not the product, so the rename (see TASK-78 rename subtask) does not block this task.
+<!-- SECTION:NOTES:END -->
