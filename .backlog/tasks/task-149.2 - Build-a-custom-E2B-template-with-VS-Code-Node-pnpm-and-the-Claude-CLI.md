@@ -4,6 +4,7 @@ title: 'Build a custom E2B template with VS Code, Node, pnpm and the Claude CLI'
 status: To Do
 assignee: []
 created_date: '2026-11-26 07:28'
+updated_date: '2026-11-26 07:39'
 labels: []
 dependencies:
   - TASK-149.1
@@ -24,6 +25,7 @@ Bake the per-run setup from the spike into an E2B template so runs start without
 - [ ] #1 Template definition is in the repo and builds reproducibly with a pinned VS Code version
 - [ ] #2 A sandbox from the template reaches a VS Code window without network downloads
 - [ ] #3 Measured cold start from the template is recorded in the design
+- [ ] #4 Launch with the smallest set of Electron flags that still renders, each removed flag tested once; result recorded in the design
 <!-- AC:END -->
 
 ## Definition of Done

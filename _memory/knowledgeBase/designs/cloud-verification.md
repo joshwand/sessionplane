@@ -1,7 +1,8 @@
 # Cloud verification runs
 
-Status: proposed. Nothing is implemented. The first task is a spike that proves
-VS Code with the vsagent VSIX boots and records inside an E2B Desktop sandbox.
+Status: proposed. A spike script (TASK-149.1) confirmed that VS Code with the
+vsagent VSIX boots and records inside an E2B Desktop sandbox. The template, the
+driver and the run script are not built.
 
 ## Goal
 
@@ -54,13 +55,37 @@ by an artifact a human can inspect.
   open until the driver task.
 - `--live` runs pass the same credential to the extension's provider CLI.
 
-## Risks to settle in the spike
+## Spike findings (TASK-149.1)
 
-- Electron under Xvfb in the sandbox VM: `--no-sandbox`, `/dev/shm` size, GPU
-  flags.
-- Cold start from a prebuilt template, and total run wall clock.
-- Whether screenshots at the sandbox resolution are legible enough for the
-  driver to read the chat webview.
+`scripts/verify-cloud/spike.mjs` proves the host. Run with
+`node --env-file="$HOME/.apikeys" scripts/verify-cloud/spike.mjs [vsix]`, or with
+`E2B_API_KEY` already exported. Artifacts go to the untracked `.verify-runs/`.
+
+- VS Code 1.105.1 (linux-x64 tarball from `update.code.visualstudio.com`) runs
+  in the stock E2B `desktop` template at 1600x900. No extra libraries were
+  needed. The VSIX installs with `code --install-extension`, and the vsagent
+  view renders.
+- Launch flags used: `--no-sandbox --disable-gpu --disable-dev-shm-usage
+  --disable-workspace-trust --skip-welcome --skip-release-notes`, plus a throwaway
+  `--user-data-dir` and `--extensions-dir`. Not yet tested: which of these are
+  actually required.
+- The view is revealed by opening the command palette through xdotool and
+  running "View: Show Agent Sessions".
+- Recording: `ffmpeg -f x11grab` (libx264, ultrafast, yuv420p, 15 fps) produces
+  a valid MP4 when stopped with SIGINT inside the sandbox.
+- Timings, one cold run with a per-run download: sandbox create 9.7 s, VS Code
+  download and VSIX install 8.7 s, VS Code window 8.1 s. The run's total
+  (88.5 s) is mostly fixed sleeps. The custom template (TASK-149.2) removes the
+  download.
+- Sidebar text is legible at 1600x900. The Codex toast "codex app-server exited
+  (1)" is expected when the provider executables are `/usr/bin/false`.
+
+## Open risks
+
+- The VS Code window opens at about 1440x900, offset by the Xfce panel. The
+  run script should maximize it.
+- Chat-webview legibility for the driver is untested until TASK-149.3 and
+  TASK-149.4 exist.
 
 ## Remaining work
 
