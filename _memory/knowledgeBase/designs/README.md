@@ -26,6 +26,7 @@ documentation check before task completion.
 - [State refresh](state-refresh.md)
 - [Transcript search](transcript-search.md)
 - [Web and remote MVP](web-remote-mvp.md)
+- [Cloud verification runs](cloud-verification.md)
 - [Sidebar implementation plan](sidebar-webview-plan.md)
 - [Sidebar visual specification](sidebar-visual-spec.md)
 - [Session view visual specification](session-view-visual-spec.md)
