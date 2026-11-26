@@ -66,6 +66,21 @@ it('uses the absolute path from the reply for a relative candidate with a line',
   expect(view.container.querySelector('a')?.getAttribute('href')).toBe('/proj/src/app.ts:7');
 });
 
+it('links a directory written with a trailing slash, keeping the slash in the text', () => {
+  const view = render(<Markdown text={'Evidence is in ~/.cache/ev/2026/ and also ~/.cache/ev/2026.'} />);
+  const [req] = requests();
+  expect(req!.paths).toEqual(['~/.cache/ev/2026']);
+  reply(req!.requestId, { '~/.cache/ev/2026': '/home/u/.cache/ev/2026' });
+  const anchors = [...view.container.querySelectorAll('a')];
+  expect(anchors.map((a) => a.textContent)).toEqual(['~/.cache/ev/2026/', '~/.cache/ev/2026']);
+  expect(anchors.every((a) => a.getAttribute('href') === '/home/u/.cache/ev/2026')).toBe(true);
+});
+
+it('does not treat a bare slash or dot-only slash paths as candidates', () => {
+  render(<Markdown text={'Use / or ../ or ./ here'} />);
+  expect(requests().flatMap((r) => r.paths)).toEqual([]);
+});
+
 it('does not treat URLs as paths', () => {
   render(<Markdown text={'Go to https://example.com/a/b.ts now'} />);
   expect(requests()).toHaveLength(0);

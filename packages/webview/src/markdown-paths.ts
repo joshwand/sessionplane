@@ -10,6 +10,8 @@ const PATH_SHAPE = /^(?:[\w.@+~-]*\/)*[\w.@+~-]+$/;
 const BARE_FILENAME = /^[\w@+-][\w.@+-]*\.[A-Za-z][\w]*$/;
 /** A slash path needs at least one word character so "/" and "../" are skipped. */
 const PATH_WITH_NAME = /\w/;
+/** A directory may be written with one trailing slash; the candidate sent to the host omits it. */
+const TRAILING_SLASH = /\/$/;
 /** Text inside these is already a link, a code block, a diagram, or an image placeholder. */
 const UNLINKABLE_ANCESTORS = 'a, pre, svg, [data-retry-image]';
 const MAX_PATHS_PER_REQUEST = 100;
@@ -42,8 +44,12 @@ export function findPathMatches(text: string): PathMatch[] {
     const trimmed = token[0].replace(TRAILING_PUNCTUATION, '');
     if (trimmed === '' || URL_SCHEME.test(trimmed)) continue;
     const suffix = LINE_COL_SUFFIX.exec(trimmed);
-    const path = suffix === null ? trimmed : trimmed.slice(0, suffix.index);
-    if (!PATH_SHAPE.test(path) || !(path.includes('/') ? PATH_WITH_NAME.test(path) : BARE_FILENAME.test(path))) continue;
+    const written = suffix === null ? trimmed : trimmed.slice(0, suffix.index);
+    const isDirectoryForm = suffix === null && TRAILING_SLASH.test(written);
+    const path = isDirectoryForm ? written.slice(0, -1) : written;
+    if (isDirectoryForm) {
+      if (!PATH_SHAPE.test(path) || !PATH_WITH_NAME.test(path)) continue;
+    } else if (!PATH_SHAPE.test(path) || !(path.includes('/') ? PATH_WITH_NAME.test(path) : BARE_FILENAME.test(path))) continue;
     const match: PathMatch = { path, start: token.index, end: token.index + trimmed.length };
     if (suffix !== null) {
       match.line = Number(suffix[1]);

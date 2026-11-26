@@ -17,6 +17,7 @@ import {
   type CapturedRange,
   type SelectionCapture,
 } from './editor-selection.js';
+import { isDirectory, pickFromDirectory } from './directory-pick.js';
 import { openFileHistoryDiff } from './file-history-diff.js';
 import { isNetworkPath, readImageAsDataUri } from './image-reader.js';
 import { resolveProjectPaths } from './resolve-paths.js';
@@ -1001,10 +1002,10 @@ export class ChatPanels {
         this.postSelection(panel);
         break;
       case 'openFile':
-        if (isAbsolute(message.path)) await this.openFile(message.path, message.line);
+        if (isAbsolute(message.path)) await this.openFileOrDirectory(sessionId, message.path, message.line);
         else {
           const root = this.sessionRoots.get(sessionId);
-          if (root !== undefined) await this.openFile(resolve(root, message.path), message.line);
+          if (root !== undefined) await this.openFileOrDirectory(sessionId, resolve(root, message.path), message.line);
           else void vscode.window.showWarningMessage('The session directory is not available yet. Retry after the conversation loads.');
         }
         break;
@@ -1873,6 +1874,16 @@ export class ChatPanels {
       this.log(`open diff failed for ${path}: ${String(error)}`);
       await this.openFile(path);
     }
+  }
+
+  /** Opens a file, or shows a quick-pick of a directory's entries when the target is a directory. */
+  private async openFileOrDirectory(sessionId: string, path: string, line?: number): Promise<void> {
+    const root = this.sessionRoots.get(sessionId);
+    if (root !== undefined && (await isDirectory(path))) {
+      await pickFromDirectory(path, { root, openFile: (file) => this.openFile(file) });
+      return;
+    }
+    await this.openFile(path, line);
   }
 
   private async openFile(path: string, line?: number): Promise<void> {
