@@ -86,21 +86,24 @@ prompt-injected, so media rendering assumes hostile input.
 
 ## File path links in prose (shipped, TASK-137)
 
-Agents often mention files without making them Markdown links. Those mentions
-become links only when the extension host confirms the file exists in the project
-or under the home directory.
+Agents often mention files and directories without making them Markdown links.
+Those mentions become links only when the extension host confirms the target exists
+in the project or under the home directory.
 
 - `webview/src/markdown-paths.ts` walks the text nodes of the sanitized HTML, after
   mermaid injection, and skips text inside `a`, `pre`, `svg` and image placeholders.
   A candidate contains a `/` or is a bare filename with an alphabetic extension, made
   of `[\w.@+~-]` characters, so paths with spaces or `%` are not detected. Trailing
-  punctuation and a `:line` or `:line:col` suffix are stripped before lookup.
+  punctuation and a `:line` or `:line:col` suffix are stripped before lookup. One
+  trailing `/` is also stripped from the candidate (so `dir/` and `dir` share a cache
+  entry and a lookup) but stays in the displayed link text. A trailing-slash token
+  needs a word character before the slash, so `/`, `../` and `./` are not candidates.
 - Candidates are posted in batches of up to 100 as `resolvePaths {requestId, paths}`.
   The chat panel calls `extension/src/resolve-paths.ts` with the session root. That
   module checks at most 200 unique candidates (16 at a time) and rejects UNC and
   URL-style locations. It expands a leading `~` or `~/` to the home directory
   (`~user/...` never resolves), resolves other relative paths against the root, and
-  accepts only regular files whose realpath lies inside the root's realpath or the
+  accepts only regular files and directories whose realpath lies inside the root's realpath or the
   home directory's realpath. Agents often write output to sibling directories under
   home, so home is in scope; `.gitignore` is not consulted. The reply is
   `pathsResolved {requestId, resolved}`, mapping each candidate to its absolute
@@ -115,6 +118,16 @@ or under the home directory.
   anchor; otherwise only the matched text is wrapped. The href is the URI-encoded
   absolute path plus any `:line[:col]` suffix. The anchor is opened by the existing
   click handler through `openFile`; the column is dropped.
+- A click on a directory link goes through the same `openFile` message. The chat
+  panel (`openFileOrDirectory`) stats the target; a directory is shown by
+  `extension/src/directory-pick.ts` as a `showQuickPick` of its entries, with
+  subdirectories first (`$(folder) name/`) and then files (`$(file) name`), each
+  group sorted by name with numeric collation. Entries are classified by following
+  symlinks; entries that cannot be stat'ed are skipped, hidden files are listed, and
+  an empty directory shows an empty pick. A picked file opens through `openFile`; a
+  picked subdirectory shows its own pick. Every listed directory and every picked file
+  must have a realpath inside the session root or home (`isWithinProjectOrHome` in
+  `resolve-paths.ts`), so symlinks cannot lead out; otherwise a warning is shown.
 - Windows drive paths are not linkified, because the click handler only opens hrefs
   that start with `/`.
 

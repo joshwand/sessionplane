@@ -14,7 +14,7 @@ export function isRemoteLocation(path: string): boolean {
   return NETWORK_PATH.test(path);
 }
 
-function isInside(root: string, target: string): boolean {
+export function isInside(root: string, target: string): boolean {
   const rel = relative(root, target);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
@@ -41,14 +41,14 @@ async function resolveOne(
     const real = await fs.realpath(absolute);
     if (!roots.some((allowed) => isInside(allowed, real))) return undefined;
     const stat = await fs.stat(real);
-    return stat.isFile() ? absolute : undefined;
+    return stat.isFile() || stat.isDirectory() ? absolute : undefined;
   } catch {
     return undefined;
   }
 }
 
 /**
- * Maps each candidate that is an existing regular file to its absolute path,
+ * Maps each candidate that is an existing regular file or directory to its absolute path,
  * provided its real path (after symlink resolution) is inside `root` or inside the
  * home directory. Relative candidates resolve against `root`; a leading `~` or `~/`
  * expands to `homeDir` (default: the current user's home), while `~user/...` never
@@ -86,4 +86,28 @@ export async function resolveProjectPaths(
   };
   await Promise.all(Array.from({ length: Math.min(RESOLVE_CONCURRENCY, unique.length) }, worker));
   return resolved;
+}
+
+/**
+ * True when the real path of `target` is inside the real path of `root` or of
+ * `homeDir`; the same containment rule `resolveProjectPaths` applies. False when
+ * the target or the root cannot be resolved.
+ */
+export async function isWithinProjectOrHome(
+  root: string,
+  target: string,
+  homeDir: string = homedir(),
+): Promise<boolean> {
+  try {
+    const real = await fs.realpath(target);
+    const allowed = [await fs.realpath(root)];
+    try {
+      allowed.push(await fs.realpath(homeDir));
+    } catch {
+      // Home is unreadable: fall back to root-only containment.
+    }
+    return allowed.some((dir) => isInside(dir, real));
+  } catch {
+    return false;
+  }
 }

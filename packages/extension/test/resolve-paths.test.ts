@@ -31,8 +31,20 @@ describe('resolveProjectPaths', () => {
     expect(await resolveProjectPaths(root, ['src/a.ts', abs], home)).toEqual({ 'src/a.ts': abs, [abs]: abs });
   });
 
-  it('omits nonexistent paths and directories', async () => {
-    expect(await resolveProjectPaths(root, ['src/missing.ts', 'src', root], home)).toEqual({});
+  it('omits nonexistent paths', async () => {
+    expect(await resolveProjectPaths(root, ['src/missing.ts', 'src/missing'], home)).toEqual({});
+  });
+
+  it('resolves existing directories inside the root or home', async () => {
+    expect(await resolveProjectPaths(root, ['src', root, '~/docs'], home)).toEqual({
+      src: join(root, 'src'),
+      [root]: root,
+      '~/docs': join(home, 'docs'),
+    });
+  });
+
+  it('omits directories outside the root and home', async () => {
+    expect(await resolveProjectPaths(root, [outside, '../outside'], home)).toEqual({});
   });
 
   it('omits paths outside the root, including ../ escapes', async () => {
@@ -65,7 +77,8 @@ describe('resolveProjectPaths', () => {
   it('expands ~ and ~/ to the home directory', async () => {
     const abs = join(home, 'docs', 'cv.pdf');
     expect(await resolveProjectPaths(root, ['~/docs/cv.pdf'], home)).toEqual({ '~/docs/cv.pdf': abs });
-    expect(await resolveProjectPaths(root, ['~'], home)).toEqual({});
+    expect(await resolveProjectPaths(root, ['~'], home)).toEqual({ '~': home });
+    expect(await resolveProjectPaths(root, ['~nobody/docs'], home)).toEqual({});
   });
 
   it('accepts a file under home that is outside the root', async () => {
