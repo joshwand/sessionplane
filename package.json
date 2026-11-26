@@ -7,6 +7,8 @@
     "build": "pnpm -r build",
     "watch": "pnpm -r --parallel watch",
     "test": "pnpm -r test",
+    "build:verify-mcp": "esbuild scripts/verify-cloud/mcp/index.ts --bundle --platform=node --format=esm --target=node20 --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\" --outfile=scripts/verify-cloud/mcp/dist/computer-use-mcp.mjs",
+    "test:verify-mcp": "vitest run --config scripts/verify-cloud/mcp/vitest.config.ts",
     "install:local": "bash scripts/install-local.sh",
     "typecheck": "tsc -b packages/protocol packages/session-view packages/transcript packages/extension",
     "release:patch": "node scripts/release.mjs patch",
@@ -15,9 +17,11 @@
   },
   "devDependencies": {
     "@e2b/desktop": "^2.5.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^22.10.0",
     "esbuild": "^0.24.0",
     "typescript": "^5.7.0",
-    "vitest": "^2.1.0"
+    "vitest": "^2.1.0",
+    "zod": "^3.25.76"
   }
 }
