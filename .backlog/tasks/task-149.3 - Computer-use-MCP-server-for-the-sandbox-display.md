@@ -1,9 +1,11 @@
 ---
 id: TASK-149.3
 title: Computer-use MCP server for the sandbox display
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-11-26 07:28'
+updated_date: '2026-11-26 08:08'
 labels: []
 dependencies:
   - TASK-149.1
@@ -31,3 +33,14 @@ Small MCP server run inside the sandbox giving Claude Code screenshot, click, do
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-26 08:08
+---
+executor: claude
+session: a2e64c46-81e2-4890-a394-c67bac0714a8
+starting: delegated to a Sonnet worktree subagent
+---
+<!-- COMMENTS:END -->
