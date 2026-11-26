@@ -1,8 +1,9 @@
 # Cloud verification runs
 
-Status: proposed. A spike script (TASK-149.1) confirmed that VS Code with the
-vsagent VSIX boots and records inside an E2B Desktop sandbox. The template, the
-driver and the run script are not built.
+Status: partly built. The spike script (TASK-149.1), the `vsagent-verify` E2B
+template (TASK-149.2) and the computer-use MCP server (TASK-149.3) exist and
+were verified in live sandboxes. The run script, driver prompt and report
+(TASK-149.4) are not built.
 
 ## Goal
 
@@ -62,30 +63,74 @@ by an artifact a human can inspect.
 `E2B_API_KEY` already exported. Artifacts go to the untracked `.verify-runs/`.
 
 - VS Code 1.105.1 (linux-x64 tarball from `update.code.visualstudio.com`) runs
-  in the stock E2B `desktop` template at 1600x900. No extra libraries were
-  needed. The VSIX installs with `code --install-extension`, and the vsagent
-  view renders.
-- Launch flags used: `--no-sandbox --disable-gpu --disable-dev-shm-usage
-  --disable-workspace-trust --skip-welcome --skip-release-notes`, plus a throwaway
-  `--user-data-dir` and `--extensions-dir`. Not yet tested: which of these are
-  actually required.
+  under the E2B desktop at 1600x900 with no extra libraries. The VSIX installs
+  with `code --install-extension`, and the vsagent view renders.
 - The view is revealed by opening the command palette through xdotool and
   running "View: Show Agent Sessions".
 - Recording: `ffmpeg -f x11grab` (libx264, ultrafast, yuv420p, 15 fps) produces
   a valid MP4 when stopped with SIGINT inside the sandbox.
-- Timings, one cold run with a per-run download: sandbox create 9.7 s, VS Code
-  download and VSIX install 8.7 s, VS Code window 8.1 s. The run's total
-  (88.5 s) is mostly fixed sleeps. The custom template (TASK-149.2) removes the
-  download.
 - Sidebar text is legible at 1600x900. The Codex toast "codex app-server exited
   (1)" is expected when the provider executables are `/usr/bin/false`.
+- Spike options: `--template NAME|stock` (default `vsagent-verify`),
+  `--drop-flag FLAG` (repeatable), `--quick` (skips the recording wait).
+
+## Template (TASK-149.2)
+
+- `scripts/verify-cloud/template/` defines `vsagent-verify`, which extends the
+  E2B `desktop` template with VS Code 1.105.1 at `/opt/vscode` (`code` on PATH),
+  Node 22, pnpm 10.12.1 and `@anthropic-ai/claude-code` 2.1.332, on 4 CPU and
+  8 GB. Build with `pnpm verify-cloud:template`. No credentials, VSIX or MCP
+  server are baked in; the run uploads them.
+- The start command is inherited from the base. Declaring
+  `setStartCmd('/start_command.sh', ...)` fails the build because that file is
+  not in the derived filesystem.
+- The stock template ships an unpinned `/usr/bin/code`, so the `stock` path
+  downloads the pinned build.
+- Launch flags: only `--disable-workspace-trust` is required; without it the
+  palette command does not reveal the view. `--skip-welcome` keeps the Welcome
+  tab out of screenshots. `--no-sandbox`, `--disable-gpu` and
+  `--disable-dev-shm-usage` were removed individually and together with no
+  change in rendering. The throwaway user-data and extensions dirs stay.
+- Window: the window manager's maximize leaves an 80 px strip and `wmctrl` is
+  absent, so the script uses `xdotool windowmove 0 27 windowsize 1600 873`.
+- Timings from the template: sandbox create 4 to 8 s, VSIX install about 3.5 s,
+  VS Code window 4 to 7.5 s. Totals (about 80 s) are dominated by fixed sleeps.
+- Artifacts land in `VERIFY_RUNS_DIR`, default `<main checkout>/.verify-runs`,
+  in directories suffixed with the process id, so worktree cleanup does not
+  delete them.
+
+## Computer-use MCP server (TASK-149.3)
+
+- `scripts/verify-cloud/mcp/` (`core.ts` with injected exec, filesystem and
+  sleep; `index.ts` stdio entry). `pnpm build:verify-mcp` bundles it into one
+  `dist/computer-use-mcp.mjs` with no runtime node_modules; `pnpm
+  test:verify-mcp` runs its unit tests.
+- Tools: `screenshot {label?}`, `click {x, y, button, double}`, `type {text}`,
+  `key {keys}` (xdotool key syntax, space-separated), `scroll {x, y, direction,
+  amount}`, `move {x, y}`, `wait {ms <= 30000}`. Inputs are validated with zod;
+  external programs run through `execFile` with argument arrays.
+- `screenshot` captures with `ffmpeg -f x11grab -frames:v 1` (ImageMagick is
+  absent). It saves the full-resolution PNG as
+  `$VERIFY_ARTIFACT_DIR/NNN-<label>.png` (default `/home/user/artifacts`; NNN
+  resumes after the highest existing step) and a model copy
+  `NNN-<label>.png.model.png` scaled to a long edge of at most 1568 px and about
+  1.15 MP. It returns the model copy as an image block plus a text block with
+  the saved path and both sizes.
+- Pointer tools map coordinates from the latest screenshot's image space back
+  to display pixels and refuse to act before a screenshot exists.
+- `live-check.mjs` proved click mapping, typing and capture in a stock
+  sandbox (typed text landed in a terminal at the predicted position).
 
 ## Open risks
 
-- The VS Code window opens at about 1440x900, offset by the Xfce panel. The
-  run script should maximize it.
-- Chat-webview legibility for the driver is untested until TASK-149.3 and
-  TASK-149.4 exist.
+- Chat-webview legibility for the driver is untested until TASK-149.4.
+- `type` and `key` have no guard against typing secrets onto the display,
+  which is recorded in the MP4.
+- The `.model.png` copies sit in the artifact directory; the uploader may skip
+  them.
+- Template pins (VS Code, claude-code, pnpm) change only through a deliberate
+  rebuild.
+- `scroll` is covered only by unit tests.
 
 ## Remaining work
 
