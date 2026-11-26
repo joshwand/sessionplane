@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-26 08:04'
-updated_date: '2026-11-26 08:04'
+updated_date: '2026-11-26 08:15'
 labels: []
 dependencies:
   - TASK-137
@@ -33,6 +33,12 @@ Agent prose often names directories (for example ~/.cache/verify-studio/evidence
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[72b8af2b-3c64-48d8-b1c9-8d7c1a64d950] Implemented by a Sonnet subagent (branch worktree-agent-a00c2161667ceb4b2, commit e872a7d), merged to main as db28bfc. The tokenizer accepts one trailing slash and strips it from the host candidate. The resolver accepts directories under the same root/home containment. New directory-pick.ts shows a quick-pick that lists subdirectories first and descends into them, and it rechecks containment for each directory and each picked file. Bare single-word names without a slash (e.g. "packages") are still not candidates. resolve-paths test "~ resolves to {}" now expects the home dir. Docs: chat-markdown-media.md path-link section and the systemArchitecture.md path-links sentence are updated. Verified on main: typecheck is clean and pnpm -r test is all green (webview 1191, extension 748, daemon 1319+5 skipped, transcript 257, session-view 75, protocol 85). Left: a live click check in a VS Code chat panel.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
