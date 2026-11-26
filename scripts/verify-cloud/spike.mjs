@@ -39,10 +39,10 @@ const REMOTE_VSIX = `${SANDBOX_HOME}/vsagent.vsix`;
 const REMOTE_MP4 = `${SANDBOX_HOME}/session.mp4`;
 const REMOTE_VSCODE_LOG = `${SANDBOX_HOME}/vscode-stdout.log`;
 const REMOTE_FFMPEG_LOG = `${SANDBOX_HOME}/ffmpeg.log`;
+// Flags measured as needed: workspace trust prompt and welcome tab otherwise
+// block the palette flow. --no-sandbox, --disable-gpu and --disable-dev-shm-usage
+// were measured as unnecessary in the custom template.
 const ALL_ELECTRON_FLAGS = [
-  "--no-sandbox",
-  "--disable-gpu",
-  "--disable-dev-shm-usage",
   "--disable-workspace-trust",
   "--skip-welcome",
   "--skip-release-notes",
@@ -101,7 +101,7 @@ async function findVsix() {
 async function main() {
   if (!process.env.E2B_API_KEY) throw new Error("E2B_API_KEY is not set");
   const vsixPath = await findVsix();
-  const runDir = join(RUNS_DIR, new Date().toISOString().replace(/[:.]/g, "-"));
+  const runDir = join(RUNS_DIR, `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}`);
   await mkdir(runDir, { recursive: true });
   console.log(`run dir: ${runDir}\nvsix: ${vsixPath}`);
 
@@ -126,7 +126,8 @@ async function main() {
 
     t = Date.now();
     await sh(`mkdir -p ${WORKSPACE_DIR}`);
-    const preinstalled = (await sbx.commands.run("command -v code", { timeoutMs: CMD_TIMEOUT_MS }).catch((e) => e)).exitCode === 0;
+    // The stock desktop template ships an unpinned /usr/bin/code, so it always downloads the pinned build.
+    const preinstalled = ARGS.template !== STOCK_TEMPLATE && (await sbx.commands.run("command -v code", { timeoutMs: CMD_TIMEOUT_MS }).catch((e) => e)).exitCode === 0;
     let VSCODE_BIN = "code";
     console.log(`template=${ARGS.template} code preinstalled=${preinstalled} dropped=${ARGS.dropFlags.join(",") || "none"}`);
     if (!preinstalled) {
@@ -149,7 +150,7 @@ async function main() {
       vsixBytes.buffer.slice(vsixBytes.byteOffset, vsixBytes.byteOffset + vsixBytes.byteLength),
     );
     const inst = await sh(
-      `${VSCODE_BIN} --no-sandbox --user-data-dir=${USER_DATA_DIR} --extensions-dir=${EXTENSIONS_DIR} --install-extension ${REMOTE_VSIX} 2>&1`,
+      `${VSCODE_BIN} --user-data-dir=${USER_DATA_DIR} --extensions-dir=${EXTENSIONS_DIR} --install-extension ${REMOTE_VSIX} 2>&1`,
     );
     console.log(inst.stdout.trim());
     mark("vscode_install", t);
