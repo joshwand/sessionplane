@@ -1,11 +1,17 @@
 #!/usr/bin/env node
 // Spike: boot Electron VS Code with the vsagent VSIX inside an E2B Desktop
 // sandbox, record the display with ffmpeg, and pull a screenshot and MP4 back.
-// Usage: E2B_API_KEY=... node scripts/verify-cloud/spike.mjs [path/to/vsagent.vsix]
+// Usage: node --env-file="$HOME/.apikeys" scripts/verify-cloud/spike.mjs [path/to/vsagent.vsix]
+//        [--template NAME|stock] [--drop-flag FLAG]... [--quick]
+// --template defaults to the custom template; "stock" uses the E2B desktop
+// template and downloads VS Code per run. --drop-flag removes one Electron flag.
+// Runs land in VERIFY_RUNS_DIR (default: <main checkout>/.verify-runs).
 import { Sandbox } from "@e2b/desktop";
 import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
 import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+import { TEMPLATE_NAME } from "./template/template.mjs";
 
 const VSCODE_VERSION = "1.105.1";
 const VSCODE_URL = `https://update.code.visualstudio.com/${VSCODE_VERSION}/linux-x64/stable`;
@@ -22,7 +28,10 @@ const AGENT_VIEW_PALETTE_ENTRY = "View: Show Agent Sessions";
 
 const SANDBOX_HOME = "/home/user";
 const VSCODE_DIR = `${SANDBOX_HOME}/vscode`;
-const VSCODE_BIN = `${VSCODE_DIR}/bin/code`;
+const DOWNLOADED_VSCODE_BIN = `${VSCODE_DIR}/bin/code`;
+const STOCK_TEMPLATE = "stock";
+const MAXIMIZE_SETTLE_MS = 1_500;
+const TOP_PANEL_PX = 27;
 const USER_DATA_DIR = `${SANDBOX_HOME}/vscode-data`;
 const EXTENSIONS_DIR = `${SANDBOX_HOME}/vscode-ext`;
 const WORKSPACE_DIR = `${SANDBOX_HOME}/workspace`;
@@ -30,7 +39,7 @@ const REMOTE_VSIX = `${SANDBOX_HOME}/vsagent.vsix`;
 const REMOTE_MP4 = `${SANDBOX_HOME}/session.mp4`;
 const REMOTE_VSCODE_LOG = `${SANDBOX_HOME}/vscode-stdout.log`;
 const REMOTE_FFMPEG_LOG = `${SANDBOX_HOME}/ffmpeg.log`;
-const ELECTRON_FLAGS = [
+const ALL_ELECTRON_FLAGS = [
   "--no-sandbox",
   "--disable-gpu",
   "--disable-dev-shm-usage",
@@ -42,13 +51,37 @@ const ELECTRON_FLAGS = [
   `--user-data-dir=${USER_DATA_DIR}`,
   `--extensions-dir=${EXTENSIONS_DIR}`,
 ];
+const THROWAWAY_FLAG_PREFIXES = ["--user-data-dir=", "--extensions-dir="];
 const EXTENSION_ENV = {
   VSAGENT_CLAUDE_EXECUTABLE: "/usr/bin/false",
   VSAGENT_CODEX_EXECUTABLE: "/usr/bin/false",
 };
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DEFAULT_VSIX_DIR = join(REPO_ROOT, "packages", "extension");
-const RUNS_DIR = join(REPO_ROOT, ".verify-runs");
+
+function defaultRunsDir() {
+  const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+  }).trim();
+  return join(dirname(common), ".verify-runs");
+}
+const RUNS_DIR = process.env.VERIFY_RUNS_DIR || defaultRunsDir();
+
+function parseArgs(argv) {
+  const out = { template: TEMPLATE_NAME, dropFlags: [], vsix: undefined };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--template") out.template = argv[++i];
+    else if (argv[i] === "--quick") out.quick = true;
+    else if (argv[i] === "--drop-flag") out.dropFlags.push(argv[++i]);
+    else out.vsix = argv[i];
+  }
+  return out;
+}
+const ARGS = parseArgs(process.argv.slice(2));
+const ELECTRON_FLAGS = ALL_ELECTRON_FLAGS.filter(
+  (f) => !ARGS.dropFlags.includes(f) || THROWAWAY_FLAG_PREFIXES.some((p) => f.startsWith(p)),
+);
 
 const t0 = Date.now();
 const timings = {};
@@ -59,7 +92,7 @@ const mark = (name, since) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function findVsix() {
-  if (process.argv[2]) return process.argv[2];
+  if (ARGS.vsix) return ARGS.vsix;
   const files = (await readdir(DEFAULT_VSIX_DIR)).filter((f) => f.endsWith(".vsix"));
   if (files.length === 0) throw new Error(`no .vsix in ${DEFAULT_VSIX_DIR}; run vsce package`);
   return join(DEFAULT_VSIX_DIR, files.sort().at(-1));
@@ -75,7 +108,10 @@ async function main() {
   let sbx;
   try {
     let t = Date.now();
-    sbx = await Sandbox.create({ resolution: RESOLUTION, timeoutMs: SANDBOX_TIMEOUT_MS });
+    sbx = await Sandbox.create(
+      ...(ARGS.template === STOCK_TEMPLATE ? [] : [ARGS.template]),
+      { resolution: RESOLUTION, timeoutMs: SANDBOX_TIMEOUT_MS },
+    );
     mark("sandbox_create", t);
 
     // Sandbox envs carry only DISPLAY; no credentials are passed in.
@@ -89,16 +125,23 @@ async function main() {
     };
 
     t = Date.now();
-    await sh(
-      `mkdir -p ${VSCODE_DIR} ${WORKSPACE_DIR} && curl -fsSL '${VSCODE_URL}' -o /tmp/vscode.tar.gz && tar -xzf /tmp/vscode.tar.gz -C ${VSCODE_DIR} --strip-components=1`,
-    );
-    const missing = await sh(`ldd ${VSCODE_DIR}/code | grep 'not found' || true`);
-    if (missing.stdout.trim()) {
-      console.log(`missing libs:\n${missing.stdout}`);
+    await sh(`mkdir -p ${WORKSPACE_DIR}`);
+    const preinstalled = (await sbx.commands.run("command -v code", { timeoutMs: CMD_TIMEOUT_MS }).catch((e) => e)).exitCode === 0;
+    let VSCODE_BIN = "code";
+    console.log(`template=${ARGS.template} code preinstalled=${preinstalled} dropped=${ARGS.dropFlags.join(",") || "none"}`);
+    if (!preinstalled) {
+      VSCODE_BIN = DOWNLOADED_VSCODE_BIN;
       await sh(
-        "apt-get update -qq && apt-get install -y -qq libnss3 libgbm1 libasound2t64 libxkbfile1 libgtk-3-0 || apt-get install -y -qq libasound2",
-        { user: "root" },
+        `mkdir -p ${VSCODE_DIR} && curl -fsSL '${VSCODE_URL}' -o /tmp/vscode.tar.gz && tar -xzf /tmp/vscode.tar.gz -C ${VSCODE_DIR} --strip-components=1`,
       );
+      const missing = await sh(`ldd ${VSCODE_DIR}/code | grep 'not found' || true`);
+      if (missing.stdout.trim()) {
+        console.log(`missing libs:\n${missing.stdout}`);
+        await sh(
+          "apt-get update -qq && apt-get install -y -qq libnss3 libgbm1 libasound2t64 libxkbfile1 libgtk-3-0 || apt-get install -y -qq libasound2",
+          { user: "root" },
+        );
+      }
     }
     const vsixBytes = await readFile(vsixPath);
     await sbx.files.write(
@@ -132,6 +175,13 @@ async function main() {
     mark("time_to_vscode_window", tWindow);
     await sleep(SETTLE_MS);
 
+    // The window manager's maximize leaves an 80px strip at the left, so size
+    // the window explicitly to the screen below the top panel.
+    await sbx.commands.run(
+      `W=$(xdotool search --onlyvisible --class code | head -1) && xdotool windowmove $W 0 ${TOP_PANEL_PX} windowsize $W ${RESOLUTION[0]} ${RESOLUTION[1] - TOP_PANEL_PX}`,
+    ).catch((e) => console.log(`maximize failed: ${e.stderr ?? e.message}`));
+    await sleep(MAXIMIZE_SETTLE_MS);
+
     // Reveal the vsagent view container via the command palette.
     await sbx.press(["ctrl", "shift", "p"]);
     await sleep(PALETTE_STEP_MS);
@@ -143,7 +193,7 @@ async function main() {
     await writeFile(join(runDir, "vsagent-sidebar.png"), await sbx.screenshot());
     console.log("screenshot saved");
 
-    await sleep(RECORD_MS);
+    if (!ARGS.quick) await sleep(RECORD_MS);
     await sbx.commands.run("pkill -INT -x ffmpeg || true");
     await Promise.race([ffmpeg.wait().catch(() => {}), sleep(FFMPEG_STOP_WAIT_MS * 3)]);
     await sleep(FFMPEG_STOP_WAIT_MS);
