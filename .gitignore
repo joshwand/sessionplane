@@ -8,3 +8,4 @@ out/
 .claude/
 .codex/
 .pnpm-store/
+.verify-runs/
