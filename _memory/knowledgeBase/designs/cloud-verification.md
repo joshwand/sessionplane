@@ -19,9 +19,16 @@ by an artifact a human can inspect.
   a view-only live stream URL, and custom templates whose start state is
   snapshotted. Daytona was the runner-up (built-in MP4 recording and an
   accessibility tree, higher cost, egress allow-list on low tiers).
-- **Driver: Claude Code inside the sandbox.** Headless `claude -p` drives the
-  desktop through a small computer-use MCP server. It also keeps Bash and Read,
-  so it can inspect `daemon.log` and the extension output channel.
+- **Driver: Claude Code on the launching host, not in the sandbox.** Headless
+  `claude -p` runs where the run script runs: the Mac, or a GitHub Actions
+  runner. The computer-use MCP server also runs on that host and performs each
+  action inside the sandbox through the E2B SDK (remote `xdotool` and `ffmpeg`
+  commands, file download for screenshots). The sandbox holds the display and
+  VS Code only, never a credential, in fixture mode. The driver reads
+  `daemon.log` and other logs after the run script downloads them.
+- **Launch hosts: the Mac and GitHub Actions.** The run script takes every
+  credential from environment variables so the same command works in both. A
+  `workflow_dispatch` workflow wraps it for CI.
 - **Session realism: both, per run.** Default runs use scrubbed transcript
   fixtures (`VSAGENT_CLAUDE_DIR`) and the fake provider CLI, so the extension
   under test has no provider credentials. `--live` runs the real `claude` CLI
@@ -49,12 +56,21 @@ by an artifact a human can inspect.
 
 ## Credentials
 
-- `E2B_API_KEY` stays on the Mac; it is never uploaded.
-- The driver needs a Claude credential inside the sandbox
-  (`CLAUDE_CODE_OAUTH_TOKEN` or an API key). That places a credential in a
-  third-party VM for every run; a capped API key limits the exposure. Choice
-  open until the driver task.
-- `--live` runs pass the same credential to the extension's provider CLI.
+- `E2B_API_KEY` and the Claude credential stay on the launching host. Neither
+  is uploaded to the sandbox in fixture mode.
+- On the Mac the driver uses the normal Claude Code login. In GitHub Actions
+  the credential is a repository secret: either a subscription token from
+  `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`, draws on the plan's usage
+  limits) or a pay-as-you-go API key whose prepaid balance, with auto-reload
+  off, caps spend. The choice is made when the workflow is built.
+- The workflow runs on `workflow_dispatch` only, so secrets never reach
+  unreviewed code; GitHub also withholds secrets from fork pull requests.
+- `--live` runs need a credential inside the sandbox for the extension's real
+  provider CLI. Which credential, and how to limit it, is decided in TASK-149.5.
+
+Rejected: running the driver inside the sandbox. It would place a Claude
+credential in a third-party VM on every run, and a Pro plan offers no per-key
+budget to limit the exposure.
 
 ## Spike findings (TASK-149.1)
 
@@ -132,8 +148,18 @@ by an artifact a human can inspect.
   rebuild.
 - `scroll` is covered only by unit tests.
 
+## Remote execution for the MCP server (proposed, TASK-149.4)
+
+`core.ts` already takes its command runner, filesystem and sleep as injected
+dependencies. A host-side entry supplies E2B-backed versions: `exec` maps to
+`sandbox.commands.run` with `DISPLAY=:0`, screenshots are captured in the
+sandbox and read back with `sandbox.files.read`, and artifacts are written on
+the host. The in-sandbox bundle remains for the live check. Per-action latency
+over the E2B API is not yet measured.
+
 ## Remaining work
 
 Tracked under the Backlog parent task "Cloud verification runs on E2B".
-Sequence: spike (boot, screenshot, MP4), template, run script, MCP server and
-driver prompt, live mode, agent workflow documentation in AGENTS.md.
+Done: spike, template, MCP server. Next: run script with the host-side MCP
+entry and driver prompt (TASK-149.4), then the GitHub Actions workflow
+(TASK-149.7), live mode (TASK-149.5) and AGENTS.md documentation (TASK-149.6).
