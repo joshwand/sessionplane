@@ -1,0 +1,3 @@
+The Agent Sessions sidebar lists at least one fixture session under its project group.
+Switching the All, Today and Active filters changes which sessions the sidebar shows.
+Opening a session from the sidebar shows its transcript in the chat panel.
