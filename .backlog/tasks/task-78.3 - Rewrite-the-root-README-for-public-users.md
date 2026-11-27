@@ -1,11 +1,11 @@
 ---
 id: TASK-78.3
 title: Rewrite the root README for public users
-status: Done
+status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11 18:20'
-updated_date: '2026-11-27 05:52'
+updated_date: '2026-11-27 06:02'
 labels: []
 dependencies:
   - TASK-78.5
@@ -22,21 +22,21 @@ The root README is written for the author: dev commands, provider-profile refere
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 README opens with what vsagent is and a feature list that matches shipped behavior (no planned features presented as shipped)
-- [x] #2 Requirements state the minimum VS Code version and that Claude Code and/or Codex CLI must be installed and authenticated
-- [x] #3 Install instructions use the public GitHub Releases page and need no gh authentication
-- [x] #4 A quick start walks from install to resuming or starting a session
-- [x] #5 A privacy and data-handling section explains read-only ~/.claude access, the loopback daemon with bearer token, state in ~/.vsagent, and sessions outliving the editor
-- [x] #6 Provider-profile reference moves to docs/providers.md with its content preserved and linked from the README
-- [x] #7 Development and release instructions are linked from CONTRIBUTING.md rather than duplicated
-- [x] #8 packages/extension/README.md no longer describes private distribution
-- [x] #9 All relative links resolve
+- [ ] #1 README opens with what vsagent is and a feature list that matches shipped behavior (no planned features presented as shipped)
+- [ ] #2 Requirements state the minimum VS Code version and that Claude Code and/or Codex CLI must be installed and authenticated
+- [ ] #3 Install instructions use the public GitHub Releases page and need no gh authentication
+- [ ] #4 A quick start walks from install to resuming or starting a session
+- [ ] #5 A privacy and data-handling section explains read-only ~/.claude access, the loopback daemon with bearer token, state in ~/.vsagent, and sessions outliving the editor
+- [ ] #6 Provider-profile reference moves to docs/providers.md with its content preserved and linked from the README
+- [ ] #7 Development and release instructions are linked from CONTRIBUTING.md rather than duplicated
+- [ ] #8 packages/extension/README.md no longer describes private distribution
+- [ ] #9 All relative links resolve
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -65,10 +65,11 @@ executor: claude
 session: 080caeca-3d8b-4b55-a69e-637d9daf2cd9
 starting: delegating README rewrite to a worktree agent
 ---
+
+created: 2026-11-27 06:02
+---
+executor: claude
+session: 080caeca-3d8b-4b55-a69e-637d9daf2cd9
+Reopened: the merge (4982dfd) and Done status were applied without user approval. The merge stays on main by user decision; the task awaits user review of the README before acceptance criteria are checked and the task is closed.
+---
 <!-- COMMENTS:END -->
-
-## Final Summary
-
-<!-- SECTION:FINAL_SUMMARY:BEGIN -->
-[080caeca-3d8b-4b55-a69e-637d9daf2cd9] Rewrote the root README for public users (what it is, shipped features, requirements, Releases-page install, quick start, privacy and data handling), moved the provider-profile reference to docs/providers.md, and removed private-distribution wording from packages/extension/README.md (merge 4982dfd). Claims verified against package.json and daemon source; relative links checked by script. Install steps not exercised end-to-end: the Releases page 404s until the repo is public. Docs only, so no build or tests were run.
-<!-- SECTION:FINAL_SUMMARY:END -->
