@@ -1,10 +1,11 @@
 ---
 id: TASK-149.8
 title: Verification evidence as markdown in the Backlog task
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-11-27 05:34'
-updated_date: '2026-11-27 05:36'
+updated_date: '2026-11-27 05:47'
 labels: []
 dependencies:
   - TASK-149.7
@@ -34,3 +35,14 @@ Every verify-cloud run produces readable evidence in the Backlog task it verifie
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-27 05:47
+---
+executor: claude
+session: a2e64c46-81e2-4890-a394-c67bac0714a8
+starting: part (a) evidence writer, --task/--no-task, local attach to a real task; part (b) CI attach command afterwards. PR-triggered flow split to TASK-149.9.
+---
+<!-- COMMENTS:END -->
