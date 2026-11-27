@@ -212,6 +212,33 @@ budget to limit the exposure.
   pnpm/action-setup at v4) target Node 20, which GitHub now forces onto Node 24
   with a deprecation warning.
 
+## Evidence in Backlog tasks (TASK-149.8)
+
+- `run.mjs` requires `--task TASK-ID`, or `--no-task` to opt out. It validates
+  the id format and checks that the task exists with `backlog task view` before
+  creating a sandbox; a usage error exits with code 2.
+- Every run writes `evidence.md` in its run directory: a header (run id, date,
+  git ref and sha, model, driver turns and cost, result), a per-item table
+  (item, status, note, inline cited screenshot) and links to `session.mp4` and
+  `report.json`. Note cells escape `|` and turn newlines into `<br>`.
+- With `--task`, only the cited full-resolution PNGs are copied to
+  `docs/verify-evidence/<TASK-ID>/<run-id>/`, and the same evidence is appended
+  to the task notes with `backlog task edit --append-notes`. Image links are
+  relative to `.backlog/tasks/` (`../../docs/verify-evidence/...`,
+  percent-encoded) so they render on GitHub and in editor previews.
+- The MP4 is never committed. Local runs link it and `report.json` with paths
+  relative to the file being written (`../../.verify-runs/<run-id>/...` from a
+  task file), labelled local only; committed notes never contain absolute or
+  home paths, and a unit test asserts it. CI runs (detected by
+  `GITHUB_RUN_ID`, `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY`) link the workflow
+  run page.
+- The script does not commit; it prints the PNG directory and task file to
+  commit. The writer is `writeEvidence({ runDir, repoRoot, taskId, env, meta })`
+  in `scripts/verify-cloud/evidence.mjs`, so an attach command can run it on a
+  downloaded CI artifact directory.
+- The first demo attached a 3/3 passing run to TASK-149.8; its three image
+  links resolve from the task file.
+
 ## Open risks
 
 - Only the all-pass path has run end to end live; failure paths are covered by
