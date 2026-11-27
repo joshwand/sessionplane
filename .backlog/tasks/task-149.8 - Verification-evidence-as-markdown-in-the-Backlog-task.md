@@ -4,6 +4,7 @@ title: Verification evidence as markdown in the Backlog task
 status: To Do
 assignee: []
 created_date: '2026-11-27 05:34'
+updated_date: '2026-11-27 05:36'
 labels: []
 dependencies:
   - TASK-149.7
@@ -16,7 +17,7 @@ ordinal: 283152
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Every verify-cloud run produces readable evidence in the Backlog task it verifies: a checklist table (status, note, inline image of the cited screenshot) plus links to the MP4 and report.json. Decisions: cited PNGs are committed to a tracked folder (docs/verify-evidence/<TASK>/<run-id>/); the run script appends the evidence to the task notes itself; --task TASK-ID is required unless --no-task is passed; CI evidence reaches the task through a local attach command that downloads the workflow artifact. MP4 storage location is an open decision. Design: _memory/knowledgeBase/designs/cloud-verification.md
+Every verify-cloud run produces readable evidence in the Backlog task it verifies: a checklist table (status, note, inline image of the cited screenshot) plus links to the MP4 and report.json. Decisions: cited PNGs are committed to a tracked folder (docs/verify-evidence/<TASK>/<run-id>/); the MP4 is not committed: local runs link to it in the untracked .verify-runs/ directory, CI runs link to the workflow artifact (expires, needs GitHub login); the run script appends the evidence to the task notes itself; --task TASK-ID is required unless --no-task is passed; CI evidence reaches the task through a local attach command that downloads the workflow artifact. Design: _memory/knowledgeBase/designs/cloud-verification.md
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
