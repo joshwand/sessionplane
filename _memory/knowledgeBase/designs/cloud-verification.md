@@ -63,7 +63,10 @@ by an artifact a human can inspect.
   the credential is a repository secret: either a subscription token from
   `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`, draws on the plan's usage
   limits) or a pay-as-you-go API key whose prepaid balance, with auto-reload
-  off, caps spend. The choice is made when the workflow is built.
+  off, caps spend. Chosen: the subscription token, stored as the
+  `CLAUDE_CODE_OAUTH_TOKEN` repository secret alongside `E2B_API_KEY`. The run
+  script passes `CLAUDE_CODE_OAUTH_TOKEN` through to the driver when it is set
+  and still strips API-key variables.
 - The workflow runs on `workflow_dispatch` only, so secrets never reach
   unreviewed code; GitHub also withholds secrets from fork pull requests.
 - `--live` runs need a credential inside the sandbox for the extension's real
