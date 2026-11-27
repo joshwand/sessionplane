@@ -148,14 +148,27 @@ budget to limit the exposure.
   rebuild.
 - `scroll` is covered only by unit tests.
 
-## Remote execution for the MCP server (proposed, TASK-149.4)
+## Remote execution for the MCP server (TASK-149.4)
 
-`core.ts` already takes its command runner, filesystem and sleep as injected
-dependencies. A host-side entry supplies E2B-backed versions: `exec` maps to
-`sandbox.commands.run` with `DISPLAY=:0`, screenshots are captured in the
-sandbox and read back with `sandbox.files.read`, and artifacts are written on
-the host. The in-sandbox bundle remains for the live check. Per-action latency
-over the E2B API is not yet measured.
+- `scripts/verify-cloud/mcp/host.ts` is a stdio MCP server that runs on the
+  launching host, built to `dist/computer-use-mcp-host.mjs` by `pnpm
+  build:verify-mcp-host`. It needs `E2B_API_KEY`, `E2B_SANDBOX_ID` and
+  `VERIFY_ARTIFACT_DIR`, and attaches with `Sandbox.connect(id)`. The sandbox
+  needs no Node, MCP server or credential.
+- `host-adapter.ts` supplies `core.ts` with E2B-backed dependencies. `exec`
+  joins program and arguments with `shellQuote` (single-quote wrapping, NUL
+  rejected) and runs them through `sandbox.commands.run` with `DISPLAY=:0`; a
+  non-zero exit becomes a tool error with stderr. Hostile-string quoting is
+  tested by a real `sh -c` round trip.
+- With the optional `Deps.capture`, `screenshot` captures under
+  `/tmp/verify-capture` in the sandbox, reads both PNGs back as bytes, and
+  writes them to `VERIFY_ARTIFACT_DIR` on the host. Without it the in-sandbox
+  path is unchanged.
+- Measured medians from a Mac: screenshot 1.04 s, click 0.39 s (two round
+  trips), type 0.16 s, key 0.15 s. Model latency dominates an agent loop.
+- `host-live-check.mjs` proved the path in a `vsagent-verify` sandbox.
+- The host entry files are not covered by the repo's typecheck; esbuild
+  bundles them.
 
 ## Remaining work
 
