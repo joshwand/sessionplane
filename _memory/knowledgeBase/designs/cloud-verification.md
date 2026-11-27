@@ -1,9 +1,10 @@
 # Cloud verification runs
 
-Status: usable from the Mac in fixture mode. The spike (TASK-149.1), the
+Status: usable from the Mac and from GitHub Actions in fixture mode. The spike (TASK-149.1), the
 `vsagent-verify` template (TASK-149.2), the computer-use MCP server
 (TASK-149.3) and the run script with host-side driver (TASK-149.4) are built and
-verified in live sandboxes. Not built: the GitHub Actions workflow (TASK-149.7),
+verified in live sandboxes, and the GitHub Actions workflow (TASK-149.7) passed a
+dispatched run. Not built: evidence markdown in tasks (TASK-149.8),
 live mode (TASK-149.5) and agent documentation (TASK-149.6).
 
 ## Goal
@@ -182,6 +183,34 @@ budget to limit the exposure.
   orchestrator's own reading of the cited screenshots agreed. Driver 10 turns,
   about $0.09, 15 s; whole run about 59 s. Failed runs cost $0.10 to $0.13.
   The extension's chat editor was legible to the driver at 1600x900.
+
+## GitHub Actions workflow (TASK-149.7)
+
+- `.github/workflows/verify-cloud.yml` is dispatch-only. Inputs: `ref`
+  (default `main`), `checklist` (optional inline text, preferred),
+  `checklist_file` (default the sidebar smoke list), `model` (default
+  `sonnet`), `max_turns` (default 60). Dispatch with
+  `gh workflow run verify-cloud.yml --ref main -f ref=<branch-or-sha>`.
+- Read-only contents permission, checkout without persisted credentials, a
+  concurrency group and a 30-minute timeout. Inputs reach shell only through
+  `env:`.
+- It installs the Claude Code CLI at the `CLAUDE_CODE_VERSION` pinned in
+  `template/template.mjs`, so the runner and the sandbox agree, and fails early
+  if `E2B_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` is empty. Secrets are exposed
+  only to the run step. `buildDriverEnv` in `run-lib.mjs` keeps
+  `CLAUDE_CODE_OAUTH_TOKEN` for the driver and strips the Anthropic API-key
+  variables.
+- Runs write to `$RUNNER_TEMP/verify-runs` (`VERIFY_RUNS_DIR`). The job writes
+  each report's summary to the step summary, checks that `mcp-config.json`
+  holds only the `${E2B_API_KEY}` placeholder, and always uploads the run
+  directory as the `verify-cloud-run` artifact (VSIX, MP4, screenshots, logs,
+  report).
+- First dispatched run: 2 min 35 s job, all three smoke items passed, driver 10
+  turns at about $0.07. The orchestrator reviewed the downloaded screenshots
+  and found no token strings in the JSON or log artifacts.
+- The pinned action versions (checkout, setup-node, upload-artifact and
+  pnpm/action-setup at v4) target Node 20, which GitHub now forces onto Node 24
+  with a deprecation warning.
 
 ## Open risks
 
