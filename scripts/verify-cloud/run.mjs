@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Checklist-driven verification of the vsagent extension in an E2B sandbox.
-// Usage: node --env-file="$HOME/.apikeys" scripts/verify-cloud/run.mjs --checklist FILE
+// Usage: node --env-file="$HOME/.apikeys" scripts/verify-cloud/run.mjs --checklist FILE (--task TASK-ID | --no-task)
 //        [--vsix PATH] [--template NAME] [--model ALIAS] [--max-turns N]
 // Credentials come from the host environment. E2B_API_KEY reaches only the E2B SDK and
 // the host MCP child process; `claude -p` uses the host's Claude login, or CLAUDE_CODE_OAUTH_TOKEN
@@ -15,8 +15,10 @@ import {
   stopRecording, launchVsCode, revealAgentView, readRemoteText, toArrayBuffer, REMOTE_FFMPEG_LOG, REMOTE_VSCODE_LOG,
 } from "./sandbox.mjs";
 import {
-  applyEvidenceRule, buildDriverEnv, driverStats, extractJsonObject, driverReportSchema, parseChecklist, reportSchema, summarize,
+  applyEvidenceRule, parseTaskArgs, buildDriverEnv, driverStats, extractJsonObject, driverReportSchema, parseChecklist, reportSchema, summarize,
 } from "./run-lib.mjs";
+
+import { viewTask, writeEvidence } from "./evidence.mjs";
 
 const HERE = import.meta.dirname;
 const DEFAULT_MODEL = "sonnet";
@@ -95,8 +97,18 @@ async function main() {
       model: { type: "string", default: DEFAULT_MODEL },
       "max-turns": { type: "string", default: String(DEFAULT_MAX_TURNS) },
       live: { type: "boolean", default: false },
+      task: { type: "string" },
+      "no-task": { type: "boolean", default: false },
     },
   });
+  let taskId;
+  try {
+    ({ taskId } = parseTaskArgs(values));
+    if (taskId) viewTask(REPO_ROOT, taskId);
+  } catch (e) {
+    console.error(`${e.message}${taskId ? `\n(task ${taskId} not found by \`backlog task view\`)` : ""}`);
+    process.exit(2);
+  }
   if (values.live) {
     console.error("--live is not implemented (TASK-149.5)");
     process.exit(2);
@@ -221,6 +233,9 @@ async function main() {
   if (report.driver.error) console.log(`driver error: ${report.driver.error}`);
   console.log(`driver: turns=${report.driver.turns} cost=${report.driver.costUsd} duration_ms=${report.driver.durationMs}`);
   console.log(`report: ${join(artifactDir, "report.json")}`);
+  const evidence = await writeEvidence({ runDir: artifactDir, repoRoot: REPO_ROOT, taskId });
+  console.log(`evidence: ${evidence.evidencePath}`);
+  if (evidence.commit.length) console.log(`appended to ${taskId}; commit these:\n  ${evidence.commit.join("\n  ")}`);
   process.exitCode = report.allPassed ? 0 : 1;
 }
 

@@ -1,6 +1,59 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain ESM module without types
-import { applyEvidenceRule, buildDriverEnv, driverStats, extractJsonObject, parseChecklist, parseDriverReport, reportSchema } from "./run-lib.mjs";
+import {
+  applyEvidenceRule, buildDriverEnv, driverStats, extractJsonObject, parseChecklist, parseDriverReport, reportSchema,
+  buildEvidenceMarkdown, parseTaskArgs, evidenceDirFor, relativeFrom, parseTaskFilePath, mp4Link, ciRunUrl, citedScreenshots,
+} from "./run-lib.mjs";
+
+describe("evidence markdown", () => {
+  const report = {
+    runId: "2026-01-01T00-00-00-000Z-1", sandboxId: null, vsix: "x", checklistFile: "c",
+    items: [
+      { index: 1, item: "a | b", status: "pass", evidence: "001-a b.png", note: "line1\nline2 | x" },
+      { index: 2, item: "two", status: "fail", evidence: null, note: "" },
+    ],
+    driver: { model: "sonnet", costUsd: 1.5, turns: 7, durationMs: 1, error: null },
+    timings: {}, allPassed: false,
+  };
+  const meta = { date: "2026-01-01", gitRef: "main", gitSha: "abc1234" };
+
+  it("validates --task and --no-task", () => {
+    expect(parseTaskArgs({ task: "task-149.8" })).toEqual({ taskId: "TASK-149.8" });
+    expect(parseTaskArgs({ "no-task": true })).toEqual({ taskId: null });
+    expect(() => parseTaskArgs({})).toThrow(/usage/);
+    expect(() => parseTaskArgs({ task: "TASK-1", "no-task": true })).toThrow(/exclusive/);
+    expect(() => parseTaskArgs({ task: "nope" })).toThrow(/not a task id/);
+  });
+
+  it("computes image paths relative to the task file", () => {
+    const png = `/repo/${evidenceDirFor("TASK-149.8", "run1")}`;
+    expect(relativeFrom("/repo/.backlog/tasks", png)).toBe("../../docs/verify-evidence/TASK-149.8/run1");
+  });
+
+  it("parses the task file path", () => {
+    expect(parseTaskFilePath("File: /r/.backlog/tasks/task-1 - x.md\n\nTask")).toBe("/r/.backlog/tasks/task-1 - x.md");
+    expect(() => parseTaskFilePath("nothing")).toThrow();
+  });
+
+  it("escapes pipes and newlines and encodes spaces in image targets", () => {
+    const md = buildEvidenceMarkdown({ report, meta, imageBase: "../../docs/e/T/r", mp4Line: "mp4", reportTarget: "report.json" });
+    expect(md).toContain("| 1 | a \\| b | pass | line1<br>line2 \\| x | ![001-a b.png](../../docs/e/T/r/001-a%20b.png) |");
+    expect(md).toContain("| 2 | two | fail | - | - |");
+    expect(md).toContain("## Verification evidence: FAIL");
+    expect(md).toContain("7 turns, cost $1.5000");
+  });
+
+  it("links the MP4 locally or to the CI run page", () => {
+    expect(mp4Link({ env: {}, mp4Path: "/a b/session.mp4" })).toContain("local only");
+    const ci = mp4Link({ env: { GITHUB_RUN_ID: "9", GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r" }, mp4Path: "/x" });
+    expect(ci).toContain("https://github.com/o/r/actions/runs/9");
+    expect(ciRunUrl({ GITHUB_RUN_ID: "9" })).toBeNull();
+  });
+
+  it("lists distinct cited screenshots", () => {
+    expect(citedScreenshots(report)).toEqual(["001-a b.png"]);
+  });
+});
 
 describe("parseChecklist", () => {
   it("keeps one item per non-empty, non-comment line", () => {
