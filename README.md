@@ -36,7 +36,7 @@ VSIX installs do not update automatically. To update, download the newer VSIX an
 
 ## Privacy and data handling
 
-vsagent runs entirely on your machine and sends nothing to a vsagent service. Details are in [SECURITY.md](SECURITY.md).
+vsagent runs on your machine and has no server of its own. Its own network requests are limited to fetching model lists from the provider profiles you configure and loading chat images from hosts you allow in `vsagent.remoteImageHosts`; the agent CLIs it launches talk to their providers as they normally do. Details are in [SECURITY.md](SECURITY.md).
 
 - Claude Code data: vsagent reads session transcripts and related files under `~/.claude` and does not write to that directory. The `claude` CLI that vsagent launches writes there as it normally does.
 - Codex data: Codex sessions are read through the `codex` CLI, which uses its own `~/.codex` directory.
