@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-27 05:34'
-updated_date: '2026-11-27 06:01'
+updated_date: '2026-11-27 06:03'
 labels: []
 dependencies:
   - TASK-149.7
@@ -26,8 +26,8 @@ Every verify-cloud run produces readable evidence in the Backlog task it verifie
 - [x] #1 run.mjs requires --task TASK-ID and exits with a usage error when neither --task nor --no-task is given
 - [x] #2 Each run writes evidence.md in the run dir with a per-item table (status, note, inline cited screenshot) and links to the MP4 and report.json
 - [x] #3 Cited PNGs are copied to docs/verify-evidence/<TASK>/<run-id>/ and the evidence is appended to the task notes via the backlog CLI with image paths that render from the task file
-- [ ] #4 pnpm verify-cloud:attach <gh-run-id> --task TASK-ID downloads a CI run artifact and attaches it the same way
-- [ ] #5 One local run and one CI run are attached to a real task and the rendered task shows the images
+- [x] #4 pnpm verify-cloud:attach <gh-run-id> --task TASK-ID downloads a CI run artifact and attaches it the same way
+- [x] #5 One local run and one CI run are attached to a real task and the rendered task shows the images
 <!-- AC:END -->
 
 ## Definition of Done
@@ -57,6 +57,25 @@ Every verify-cloud run produces readable evidence in the Backlog task it verifie
 | 3 | Opening a session from the sidebar shows its transcript in the chat panel. | pass | Clicking worktree-session-refactor opens a session tab with its transcript (user messages, Bash tool calls, replies). | ![004-session-opened.png](../../docs/verify-evidence/TASK-149.8/2026-11-27T05-50-09-343Z-93143/004-session-opened.png) |
 
 [a2e64c46-81e2-4890-a394-c67bac0714a8] Part (a) by Sonnet worktree subagent (33 + 20 tool calls): --task/--no-task, evidence.md, PNG copy, append to notes via evidence.mjs writeEvidence. First version linked the MP4/report with absolute home paths; agent fixed it to task-relative paths and rewrote the evidence commit so the paths never reach main. Branch worktree-agent-a1aec4be4c1c111f3 (e2e58a2, c889009) merged as ca5cf32; git log -p showed no /Users/ in the branch. test:verify-run 17 pass; pnpm -r test passes on main. All three image links resolve from .backlog/tasks/. AC #1-#3 met; #4 (attach command) and the CI half of #5 remain for part (b). Docs: cloud-verification.md Evidence in Backlog tasks section.
+
+## Verification evidence: PASS
+
+- Run: `2026-11-27T05-40-47-472Z-2439`
+- Date: 2026-11-27
+- Git: `main` @ `b901de5b014d`
+- Model: sonnet
+- Driver: 10 turns, cost $0.0744
+- Result: PASS (3/3 items passed)
+- Video: [session.mp4](https://github.com/joshwand/vsagent/actions/runs/45947178724) (workflow artifact `session.mp4` on the run page; expires, needs a GitHub login)
+- Report: [report.json](https://github.com/joshwand/vsagent/actions/runs/45947178724)
+
+| # | Item | Status | Note | Screenshot |
+| --- | --- | --- | --- | --- |
+| 1 | The Agent Sessions sidebar lists at least one fixture session under its project group. | pass | Sidebar lists the vsagent and proj project groups, with fixture sessions such as worktree-session-r... under them. | ![001-initial.png](../../docs/verify-evidence/TASK-149.8/2026-11-27T05-40-47-472Z-2439/001-initial.png) |
+| 2 | Switching the All, Today and Active filters changes which sessions the sidebar shows. | pass | The Active filter hides all 3 sessions ('3 sessions hidden by the Active filter'), while the All and Today filters list the 3 sessions (Today in 003-today-filter.png). | ![002-active-filter.png](../../docs/verify-evidence/TASK-149.8/2026-11-27T05-40-47-472Z-2439/002-active-filter.png) |
+| 3 | Opening a session from the sidebar shows its transcript in the chat panel. | pass | Clicking worktree-session-refactor opens a session tab whose transcript shows user messages, Bash tool calls and assistant replies. | ![004-session-opened.png](../../docs/verify-evidence/TASK-149.8/2026-11-27T05-40-47-472Z-2439/004-session-opened.png) |
+
+[a2e64c46-81e2-4890-a394-c67bac0714a8] Part (b) by Sonnet worktree subagent: scripts/verify-cloud/attach.mjs (pnpm verify-cloud:attach <gh-run-id> --task TASK-ID) downloads artifact verify-cloud-run to a temp dir, runs writeEvidence per run dir with meta from gh run view; MP4 and report link to the workflow run page. Attached CI run 45947178724 above. test:verify-run 22 pass. AC #4 and #5 met.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

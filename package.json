@@ -17,6 +17,7 @@
     "release:major": "node scripts/release.mjs major",
     "verify-cloud": "node --env-file=$HOME/.apikeys scripts/verify-cloud/run.mjs",
     "test:verify-run": "vitest run --config scripts/verify-cloud/vitest.config.ts",
+    "verify-cloud:attach": "node scripts/verify-cloud/attach.mjs",
     "verify-cloud:template": "node --env-file=$HOME/.apikeys scripts/verify-cloud/template/build.mjs"
   },
   "devDependencies": {

@@ -29,9 +29,10 @@ export function gitMeta(repoRoot, now = new Date()) {
 /**
  * Writes `<runDir>/evidence.md`. With `taskId`, also copies the cited PNGs to
  * docs/verify-evidence/<taskId>/<runId>/ and appends the evidence to the task notes.
+ * `remoteRunUrl` (attach of a CI run) makes the report link point at the workflow run page.
  * Returns the repo-relative paths the caller should commit.
  */
-export async function writeEvidence({ runDir, repoRoot, taskId = null, env = process.env, meta = gitMeta(repoRoot), append = appendNotes }) {
+export async function writeEvidence({ runDir, repoRoot, taskId = null, env = process.env, meta = gitMeta(repoRoot), append = appendNotes, remoteRunUrl = null }) {
   const report = reportSchema.parse(JSON.parse(await readFile(join(runDir, REPORT_FILE), "utf8")));
   const evidencePath = join(runDir, EVIDENCE_FILE);
   const runMp4Line = mp4Link({ env, mp4Path: MP4_FILE });
@@ -49,9 +50,11 @@ export async function writeEvidence({ runDir, repoRoot, taskId = null, env = pro
   // The run dir is untracked, so notes link to its files relative to the task file.
   const taskDir = dirname(taskFile);
   const runRel = relativeFrom(taskDir, resolve(runDir));
+  // A downloaded CI artifact lives in a temp dir, so its notes link to the workflow run page instead.
   const notesMp4Line = mp4Link({ env, mp4Path: `${runRel}/${MP4_FILE}` });
   const notes = buildEvidenceMarkdown({
-    report, meta, imageBase, mp4Line: notesMp4Line, reportTarget: `${runRel}/${REPORT_FILE}`, reportLocalOnly: !ciRunUrl(env),
+    report, meta, imageBase, mp4Line: notesMp4Line,
+    reportTarget: remoteRunUrl ?? `${runRel}/${REPORT_FILE}`, reportLocalOnly: !remoteRunUrl && !ciRunUrl(env),
   });
   await append(repoRoot, taskId, notes);
   result.commit = [relDir, taskFile];
