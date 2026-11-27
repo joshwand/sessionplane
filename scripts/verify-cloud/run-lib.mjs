@@ -100,6 +100,16 @@ export function driverStats(out) {
   };
 }
 
+// Variables the driver must not inherit: API keys would bypass the subscription login.
+// CLAUDE_CODE_OAUTH_TOKEN is deliberately kept; it is the CI credential for `claude -p`.
+export const DRIVER_STRIPPED_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+
+export function buildDriverEnv(env) {
+  const out = { ...env };
+  for (const k of DRIVER_STRIPPED_ENV) delete out[k];
+  return out;
+}
+
 export function summarize(report) {
   return report.items
     .map(
