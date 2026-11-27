@@ -212,3 +212,32 @@ export function summarize(report) {
     )
     .join("\n");
 }
+
+// ---- Attaching a GitHub Actions run -------------------------------------------------------
+
+export const GH_RUN_FIELDS = "url,headSha,headBranch,status,conclusion,createdAt";
+export const CI_ARTIFACT_NAME = "verify-cloud-run";
+const GIT_SHA_LENGTH = 12;
+
+/** Throws unless the run has finished; a failed run is still attachable (its evidence is the point). */
+export function assertRunFinished(run) {
+  if (run.status !== "completed") throw new Error(`run ${run.url} is ${run.status}, not completed; wait for it to finish`);
+}
+
+/** Maps `gh run view --json` output to the evidence meta (date, gitRef, gitSha). */
+export function metaFromGhRun(run) {
+  return { date: String(run.createdAt).slice(0, 10), gitRef: run.headBranch, gitSha: String(run.headSha).slice(0, GIT_SHA_LENGTH) };
+}
+
+/** Environment that makes `ciRunUrl` / `mp4Link` point at the given workflow run page. */
+export function envFromRunUrl(url) {
+  const m = String(url).match(/^(https?:\/\/[^/]+)\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)/);
+  if (!m) throw new Error(`not a GitHub Actions run URL: ${url}`);
+  return { GITHUB_SERVER_URL: m[1], GITHUB_REPOSITORY: m[2], GITHUB_RUN_ID: m[3] };
+}
+
+/** Parses the positional gh run id (digits only). */
+export function parseRunId(id) {
+  if (!/^\d+$/.test(String(id ?? ""))) throw new Error("usage: verify-cloud:attach <gh-run-id> --task TASK-ID");
+  return String(id);
+}

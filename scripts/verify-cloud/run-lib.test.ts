@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyEvidenceRule, buildDriverEnv, driverStats, extractJsonObject, parseChecklist, parseDriverReport, reportSchema,
   buildEvidenceMarkdown, parseTaskArgs, evidenceDirFor, relativeFrom, parseTaskFilePath, mp4Link, ciRunUrl, citedScreenshots,
+  assertRunFinished, metaFromGhRun, envFromRunUrl, parseRunId,
 } from "./run-lib.mjs";
 
 describe("evidence markdown", () => {
@@ -142,5 +143,26 @@ describe("buildDriverEnv", () => {
     const out = buildDriverEnv(input);
     expect(out).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "c", PATH: "/bin" });
     expect(input.ANTHROPIC_API_KEY).toBe("a");
+  });
+});
+
+describe("attach helpers", () => {
+  const run = { url: "https://github.com/o/r/actions/runs/123", headSha: "b901de5b014d4bac25b268109104dab30b736239", headBranch: "main", status: "completed", conclusion: "success", createdAt: "2026-11-27T01:02:03Z" };
+  it("maps gh run json to meta", () => {
+    expect(metaFromGhRun(run)).toEqual({ date: "2026-11-27", gitRef: "main", gitSha: "b901de5b014d" });
+  });
+  it("refuses unfinished runs", () => {
+    expect(() => assertRunFinished({ ...run, status: "in_progress" })).toThrow(/in_progress/);
+    expect(() => assertRunFinished(run)).not.toThrow();
+  });
+  it("derives CI env from the run url", () => {
+    const env = envFromRunUrl(run.url);
+    expect(ciRunUrl(env)).toBe(run.url);
+    expect(() => envFromRunUrl("nope")).toThrow(/run URL/);
+  });
+  it("validates the run id", () => {
+    expect(parseRunId("45947178724")).toBe("45947178724");
+    expect(() => parseRunId("abc")).toThrow(/usage/);
+    expect(() => parseRunId(undefined)).toThrow(/usage/);
   });
 });
