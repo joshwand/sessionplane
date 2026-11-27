@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain ESM module without types
-import { applyEvidenceRule, driverStats, extractJsonObject, parseChecklist, parseDriverReport, reportSchema } from "./run-lib.mjs";
+import { applyEvidenceRule, buildDriverEnv, driverStats, extractJsonObject, parseChecklist, parseDriverReport, reportSchema } from "./run-lib.mjs";
 
 describe("parseChecklist", () => {
   it("keeps one item per non-empty, non-comment line", () => {
@@ -74,5 +74,14 @@ describe("report schema and driver stats", () => {
   it("reports driver errors and tolerates missing stats", () => {
     expect(driverStats({ is_error: true, result: "boom" })).toEqual({ costUsd: null, turns: null, durationMs: null, error: "boom" });
     expect(driverStats(undefined).error).toBeNull();
+  });
+});
+
+describe("buildDriverEnv", () => {
+  it("strips API keys, keeps the OAuth token and other variables, and does not mutate the input", () => {
+    const input = { ANTHROPIC_API_KEY: "a", ANTHROPIC_AUTH_TOKEN: "b", CLAUDE_CODE_OAUTH_TOKEN: "c", PATH: "/bin" };
+    const out = buildDriverEnv(input);
+    expect(out).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "c", PATH: "/bin" });
+    expect(input.ANTHROPIC_API_KEY).toBe("a");
   });
 });

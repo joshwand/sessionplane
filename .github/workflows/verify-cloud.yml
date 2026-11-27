@@ -1,0 +1,145 @@
+name: Verify cloud
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref (branch, tag or SHA) to verify
+        default: main
+      checklist:
+        description: Checklist text, one item per line; preferred over checklist_file when given
+        required: false
+        type: string
+      checklist_file:
+        description: Checklist file in the repo, used when checklist is empty
+        default: scripts/verify-cloud/checklists/sidebar-smoke.txt
+      model:
+        description: Driver model alias
+        default: sonnet
+      max_turns:
+        description: Driver turn limit
+        default: "60"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-cloud-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Claude Code CLI
+        run: |
+          version="$(sed -n 's/^export const CLAUDE_CODE_VERSION = "\(.*\)";$/\1/p' scripts/verify-cloud/template/template.mjs)"
+          if [ -z "$version" ]; then echo "::error::CLAUDE_CODE_VERSION not found in template.mjs"; exit 1; fi
+          npm install -g "@anthropic-ai/claude-code@$version"
+          claude --version
+
+      - name: Check secrets
+        env:
+          E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          missing=0
+          for name in E2B_API_KEY CLAUDE_CODE_OAUTH_TOKEN; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is not set"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Prepare checklist
+        id: checklist
+        env:
+          CHECKLIST_TEXT: ${{ inputs.checklist }}
+          CHECKLIST_FILE: ${{ inputs.checklist_file }}
+        run: |
+          if [ -n "$CHECKLIST_TEXT" ]; then
+            path="$RUNNER_TEMP/checklist.txt"
+            printf '%s\n' "$CHECKLIST_TEXT" > "$path"
+          else
+            path="$CHECKLIST_FILE"
+          fi
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Run verification
+        env:
+          E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          VERIFY_RUNS_DIR: ${{ runner.temp }}/verify-runs
+          CHECKLIST_PATH: ${{ steps.checklist.outputs.path }}
+          MODEL: ${{ inputs.model }}
+          MAX_TURNS: ${{ inputs.max_turns }}
+        run: |
+          node scripts/verify-cloud/run.mjs \
+            --checklist "$CHECKLIST_PATH" \
+            --model "$MODEL" \
+            --max-turns "$MAX_TURNS"
+
+      - name: Summarize run
+        if: always()
+        env:
+          VERIFY_RUNS_DIR: ${{ runner.temp }}/verify-runs
+        run: |
+          {
+            echo "## Verify cloud"
+            found=0
+            for report in "$VERIFY_RUNS_DIR"/*/report.json; do
+              [ -f "$report" ] || continue
+              found=1
+              echo
+              echo '```'
+              node --input-type=module -e '
+                import { readFileSync } from "node:fs";
+                import { summarize } from "./scripts/verify-cloud/run-lib.mjs";
+                const r = JSON.parse(readFileSync(process.argv[1], "utf8"));
+                console.log(summarize(r));
+                console.log(`all passed: ${r.allPassed}`);
+              ' "$report"
+              echo '```'
+            done
+            if [ "$found" = 0 ]; then echo "No report.json was produced."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check artifacts hold no secrets
+        if: always()
+        env:
+          VERIFY_RUNS_DIR: ${{ runner.temp }}/verify-runs
+        run: |
+          for cfg in "$VERIFY_RUNS_DIR"/*/mcp-config.json; do
+            [ -f "$cfg" ] || continue
+            node -e '
+              const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+              for (const s of Object.values(c.mcpServers)) {
+                if (s.env.E2B_API_KEY !== "${E2B_API_KEY}") { console.error("mcp-config.json holds a literal E2B_API_KEY"); process.exit(1); }
+              }
+            ' "$cfg"
+          done
+
+      - name: Upload run directory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-cloud-run
+          path: ${{ runner.temp }}/verify-runs
+          if-no-files-found: warn

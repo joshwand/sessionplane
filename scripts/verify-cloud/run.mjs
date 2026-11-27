@@ -3,8 +3,8 @@
 // Usage: node --env-file="$HOME/.apikeys" scripts/verify-cloud/run.mjs --checklist FILE
 //        [--vsix PATH] [--template NAME] [--model ALIAS] [--max-turns N]
 // Credentials come from the host environment. E2B_API_KEY reaches only the E2B SDK and
-// the host MCP child process; the host's own Claude login drives `claude -p`. Nothing
-// secret is uploaded to the sandbox.
+// the host MCP child process; `claude -p` uses the host's Claude login, or CLAUDE_CODE_OAUTH_TOKEN
+// when set (CI). VERIFY_RUNS_DIR overrides the artifacts root. Nothing secret is uploaded to the sandbox.
 import { parseArgs } from "node:util";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
@@ -15,7 +15,7 @@ import {
   stopRecording, launchVsCode, revealAgentView, readRemoteText, toArrayBuffer, REMOTE_FFMPEG_LOG, REMOTE_VSCODE_LOG,
 } from "./sandbox.mjs";
 import {
-  applyEvidenceRule, driverStats, extractJsonObject, driverReportSchema, parseChecklist, reportSchema, summarize,
+  applyEvidenceRule, buildDriverEnv, driverStats, extractJsonObject, driverReportSchema, parseChecklist, reportSchema, summarize,
 } from "./run-lib.mjs";
 
 const HERE = import.meta.dirname;
@@ -36,7 +36,6 @@ const SANDBOX_CLAUDE_DIR = `${SANDBOX_HOME}/fixture-claude`;
 // The extension locates daemon.json only under ~/.vsagent and ignores VSAGENT_HOME, so the sandbox home must equal that default.
 const SANDBOX_VSAGENT_HOME = `${SANDBOX_HOME}/.vsagent`;
 const DAEMON_LOG = `${SANDBOX_VSAGENT_HOME}/daemon.log`;
-const SECRET_ENV_FOR_DRIVER = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
 
 const mangle = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, "-");
 const timings = {};
@@ -158,8 +157,7 @@ async function main() {
     );
     const systemPrompt = await readFile(PROMPT_FILE, "utf8");
     const userPrompt = `Checklist to verify:\n${checklist.map((c, i) => `${i + 1}. ${c}`).join("\n")}`;
-    const driverEnv = { ...process.env };
-    for (const k of SECRET_ENV_FOR_DRIVER) delete driverEnv[k];
+    const driverEnv = buildDriverEnv(process.env);
     const args = [
       "-p",
       "--model", values.model,
