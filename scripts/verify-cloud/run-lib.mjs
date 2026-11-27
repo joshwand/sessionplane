@@ -187,7 +187,7 @@ export function buildEvidenceMarkdown({ report, meta, imageBase, mp4Line, report
     `- Result: ${verdict} (${passed}/${report.items.length} items passed)`,
     ...(driver.error ? [`- Driver error: ${escapeCell(driver.error)}`] : []),
     `- Video: ${mp4Line}`,
-    `- Report: [report.json](${encodePath(reportTarget)})${reportLocalOnly ? " (local only, not committed)" : ""}`,
+    `- Report: [report.json](${/^https?:\/\//.test(reportTarget) ? reportTarget : encodePath(reportTarget)})${reportLocalOnly ? " (local only, not committed)" : ""}`,
     "",
     "| # | Item | Status | Note | Screenshot |",
     "| --- | --- | --- | --- | --- |",

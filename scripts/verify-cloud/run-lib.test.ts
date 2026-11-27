@@ -166,3 +166,13 @@ describe("attach helpers", () => {
     expect(() => parseRunId(undefined)).toThrow(/usage/);
   });
 });
+
+describe("remote report link", () => {
+  it("keeps an https report target unencoded", () => {
+    const md = buildEvidenceMarkdown({
+      report: { runId: "r", items: [], driver: { model: "m", costUsd: null, turns: null, error: null }, allPassed: true },
+      meta: { date: "d", gitRef: "main", gitSha: "abc" }, imageBase: "", mp4Line: "x", reportTarget: "https://github.com/o/r/actions/runs/1",
+    });
+    expect(md).toContain("[report.json](https://github.com/o/r/actions/runs/1)");
+  });
+});
