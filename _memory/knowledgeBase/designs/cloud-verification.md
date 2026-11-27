@@ -4,8 +4,8 @@ Status: usable from the Mac and from GitHub Actions in fixture mode. The spike (
 `vsagent-verify` template (TASK-149.2), the computer-use MCP server
 (TASK-149.3) and the run script with host-side driver (TASK-149.4) are built and
 verified in live sandboxes, and the GitHub Actions workflow (TASK-149.7) passed a
-dispatched run. Not built: evidence markdown in tasks (TASK-149.8),
-live mode (TASK-149.5) and agent documentation (TASK-149.6).
+dispatched run. Evidence is written into Backlog tasks (TASK-149.8). Not built: PR-triggered
+runs (TASK-149.9), live mode (TASK-149.5) and agent documentation (TASK-149.6).
 
 ## Goal
 
@@ -236,8 +236,17 @@ budget to limit the exposure.
   commit. The writer is `writeEvidence({ runDir, repoRoot, taskId, env, meta })`
   in `scripts/verify-cloud/evidence.mjs`, so an attach command can run it on a
   downloaded CI artifact directory.
-- The first demo attached a 3/3 passing run to TASK-149.8; its three image
-  links resolve from the task file.
+- `pnpm verify-cloud:attach <gh-run-id> --task TASK-ID` (`attach.mjs`)
+  attaches a finished GitHub Actions run. It needs an authenticated `gh`,
+  validates the task like `run.mjs`, refuses runs that are not completed or
+  lack a `verify-cloud-run` artifact (failed runs are attachable), downloads the
+  artifact to a temp directory outside the repo, and calls `writeEvidence` for
+  each run directory. Ref, 12-character SHA and date come from the run's
+  `headBranch`, `headSha` and `createdAt`; the Video and Report links point at
+  the workflow run page because those files exist only in the expiring
+  artifact. It prints the files to commit and does not commit.
+- TASK-149.8 carries one local and one CI evidence block. On GitHub's file
+  view all six screenshots load (relative links resolve to `raw/main/...`).
 
 ## Open risks
 

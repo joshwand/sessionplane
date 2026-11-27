@@ -1,11 +1,11 @@
 ---
 id: TASK-149.8
 title: Verification evidence as markdown in the Backlog task
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-27 05:34'
-updated_date: '2026-11-27 06:03'
+updated_date: '2026-11-27 06:10'
 labels: []
 dependencies:
   - TASK-149.7
@@ -32,8 +32,8 @@ Every verify-cloud run produces readable evidence in the Backlog task it verifie
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Notes
@@ -76,6 +76,8 @@ Every verify-cloud run produces readable evidence in the Backlog task it verifie
 | 3 | Opening a session from the sidebar shows its transcript in the chat panel. | pass | Clicking worktree-session-refactor opens a session tab whose transcript shows user messages, Bash tool calls and assistant replies. | ![004-session-opened.png](../../docs/verify-evidence/TASK-149.8/2026-11-27T05-40-47-472Z-2439/004-session-opened.png) |
 
 [a2e64c46-81e2-4890-a394-c67bac0714a8] Part (b) by Sonnet worktree subagent: scripts/verify-cloud/attach.mjs (pnpm verify-cloud:attach <gh-run-id> --task TASK-ID) downloads artifact verify-cloud-run to a temp dir, runs writeEvidence per run dir with meta from gh run view; MP4 and report link to the workflow run page. Attached CI run 45947178724 above. test:verify-run 22 pass. AC #4 and #5 met.
+
+[a2e64c46-81e2-4890-a394-c67bac0714a8] Part (b) merged as 98faa5d (branch worktree-agent-aadae439ae7a45a35: a66c458, 54886fc); history checked for home paths (none). test:verify-run 22 pass; pnpm -r test passes on main. Orchestrator opened the task file on GitHub after push: all six evidence images load at 1600x900 from raw/main/docs/verify-evidence. Docs: cloud-verification.md Evidence in Backlog tasks section; systemArchitecture.md unchanged (developer tooling).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -88,3 +90,9 @@ session: a2e64c46-81e2-4890-a394-c67bac0714a8
 starting: part (a) evidence writer, --task/--no-task, local attach to a real task; part (b) CI attach command afterwards. PR-triggered flow split to TASK-149.9.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+verify-cloud runs now write evidence.md and, with the now-required --task (or --no-task), copy cited screenshots to docs/verify-evidence and append a status/note/screenshot table to the task notes with relative links and no home paths; verify-cloud:attach does the same for GitHub Actions runs. Verified by unit tests, a local and a CI run attached to this task, and the task file rendering all six images on GitHub.
+<!-- SECTION:FINAL_SUMMARY:END -->
