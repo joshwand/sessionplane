@@ -1,7 +1,7 @@
 // Pure helpers for run.mjs: checklist parsing, driver output parsing, report
 // validation and the evidence rule. No I/O except the injected exists check.
 import { z } from "zod";
-import { basename } from "node:path";
+import { basename, posix, sep } from "node:path";
 
 export const STATUSES = ["pass", "fail", "blocked"];
 const SCREENSHOT_NAME = /^\d+-.+\.png$/;
@@ -108,6 +108,100 @@ export function buildDriverEnv(env) {
   const out = { ...env };
   for (const k of DRIVER_STRIPPED_ENV) delete out[k];
   return out;
+}
+
+// ---- Evidence markdown -------------------------------------------------------------------
+
+export const TASK_ID_PATTERN = /^TASK-\d+(\.\d+)*$/i;
+export const EVIDENCE_DIR_NAME = "docs/verify-evidence";
+export const EVIDENCE_FILE = "evidence.md";
+const EMPTY_CELL = "-";
+
+/** Validates --task / --no-task. Returns `{ taskId }` (null with --no-task) or throws a usage error. */
+export function parseTaskArgs({ task, "no-task": noTask }) {
+  if (task && noTask) throw new Error("--task and --no-task are mutually exclusive");
+  if (noTask) return { taskId: null };
+  if (!task) throw new Error("usage: pass --task TASK-ID, or --no-task to skip attaching evidence to a Backlog task");
+  if (!TASK_ID_PATTERN.test(task)) throw new Error(`--task ${task} is not a task id like TASK-12 or TASK-12.3`);
+  return { taskId: task.toUpperCase() };
+}
+
+/** Repo-relative directory that holds the committed PNGs for one run. */
+export function evidenceDirFor(taskId, runId) {
+  return `${EVIDENCE_DIR_NAME}/${taskId}/${runId}`;
+}
+
+/** Extracts the task file path from `backlog task view --plain` output. */
+export function parseTaskFilePath(plain) {
+  const m = plain.match(/^File: (.+)$/m);
+  if (!m) throw new Error("backlog task view output has no File: line");
+  return m[1].trim();
+}
+
+/** POSIX relative path from `fromDir` to `toPath`, both absolute. */
+export function relativeFrom(fromDir, toPath) {
+  return posix.relative(fromDir.split(sep).join("/"), toPath.split(sep).join("/"));
+}
+
+/** Escapes text for one markdown table cell: pipes are escaped and line breaks become <br>. */
+export function escapeCell(text) {
+  return String(text ?? "").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>").trim();
+}
+
+/** Percent-encodes a relative path for use inside a markdown link or image target. */
+export function encodePath(p) {
+  return p.split("/").map((s) => (s === ".." || s === "." ? s : encodeURIComponent(s))).join("/");
+}
+
+/** Detects a GitHub Actions run from its environment; returns the run page URL or null. */
+export function ciRunUrl(env) {
+  const { GITHUB_RUN_ID: id, GITHUB_SERVER_URL: server, GITHUB_REPOSITORY: repo } = env;
+  return id && server && repo ? `${server}/${repo}/actions/runs/${id}` : null;
+}
+
+/** Markdown for session.mp4: the workflow run page in CI, else the local-only absolute path. */
+export function mp4Link({ env, mp4Path }) {
+  // `mp4Path` is relative to the file being written, so no machine-specific path is emitted.
+  const url = ciRunUrl(env);
+  if (url) return `[session.mp4](${url}) (workflow artifact \`session.mp4\` on the run page; expires, needs a GitHub login)`;
+  return `[session.mp4](${encodePath(mp4Path)}) (local only, not committed)`;
+}
+
+/**
+ * Builds the evidence markdown. `imageBase` is the directory prefix of the cited PNGs as seen from
+ * where the markdown is read: "" for evidence.md in the run dir, the path relative to the task file for notes.
+ */
+export function buildEvidenceMarkdown({ report, meta, imageBase, mp4Line, reportTarget, reportLocalOnly = false, heading = "Verification evidence" }) {
+  const base = imageBase ? `${imageBase.replace(/\/$/, "")}/` : "";
+  const verdict = report.allPassed ? "PASS" : "FAIL";
+  const driver = report.driver;
+  const passed = report.items.filter((i) => i.status === "pass").length;
+  const lines = [
+    `## ${heading}: ${verdict}`,
+    "",
+    `- Run: \`${report.runId}\``,
+    `- Date: ${meta.date}`,
+    `- Git: \`${meta.gitRef}\` @ \`${meta.gitSha}\``,
+    `- Model: ${driver.model}`,
+    `- Driver: ${driver.turns ?? "n/a"} turns, cost ${driver.costUsd == null ? "n/a" : `$${driver.costUsd.toFixed(4)}`}`,
+    `- Result: ${verdict} (${passed}/${report.items.length} items passed)`,
+    ...(driver.error ? [`- Driver error: ${escapeCell(driver.error)}`] : []),
+    `- Video: ${mp4Line}`,
+    `- Report: [report.json](${encodePath(reportTarget)})${reportLocalOnly ? " (local only, not committed)" : ""}`,
+    "",
+    "| # | Item | Status | Note | Screenshot |",
+    "| --- | --- | --- | --- | --- |",
+  ];
+  for (const it of report.items) {
+    const shot = it.evidence ? `![${escapeCell(it.evidence)}](${encodePath(base + it.evidence)})` : EMPTY_CELL;
+    lines.push(`| ${it.index} | ${escapeCell(it.item)} | ${it.status} | ${escapeCell(it.note) || EMPTY_CELL} | ${shot} |`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/** Distinct cited screenshot names, in checklist order. */
+export function citedScreenshots(report) {
+  return [...new Set(report.items.map((i) => i.evidence).filter(Boolean))];
 }
 
 export function summarize(report) {
