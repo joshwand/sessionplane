@@ -44,7 +44,13 @@ describe("evidence markdown", () => {
   });
 
   it("links the MP4 locally or to the CI run page", () => {
-    expect(mp4Link({ env: {}, mp4Path: "/a b/session.mp4" })).toContain("local only");
+    const local = mp4Link({ env: {}, mp4Path: "../../.verify-runs/r 1/session.mp4" });
+    expect(local).toBe("[session.mp4](../../.verify-runs/r%201/session.mp4) (local only, not committed)");
+    const md = buildEvidenceMarkdown({
+      report, meta, imageBase: "../../docs/e/T/r", mp4Line: local, reportTarget: "../../.verify-runs/r/report.json", reportLocalOnly: true,
+    });
+    expect(md).not.toMatch(/file:\/\/|\(\/|`\/|\/Users\//);
+    expect(md).toContain("[report.json](../../.verify-runs/r/report.json) (local only, not committed)");
     const ci = mp4Link({ env: { GITHUB_RUN_ID: "9", GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r" }, mp4Path: "/x" });
     expect(ci).toContain("https://github.com/o/r/actions/runs/9");
     expect(ciRunUrl({ GITHUB_RUN_ID: "9" })).toBeNull();

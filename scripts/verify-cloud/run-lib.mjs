@@ -161,16 +161,17 @@ export function ciRunUrl(env) {
 
 /** Markdown for session.mp4: the workflow run page in CI, else the local-only absolute path. */
 export function mp4Link({ env, mp4Path }) {
+  // `mp4Path` is relative to the file being written, so no machine-specific path is emitted.
   const url = ciRunUrl(env);
   if (url) return `[session.mp4](${url}) (workflow artifact \`session.mp4\` on the run page; expires, needs a GitHub login)`;
-  return `[session.mp4](file://${encodePath(mp4Path)}) (local only: \`${mp4Path}\`, not committed)`;
+  return `[session.mp4](${encodePath(mp4Path)}) (local only, not committed)`;
 }
 
 /**
  * Builds the evidence markdown. `imageBase` is the directory prefix of the cited PNGs as seen from
  * where the markdown is read: "" for evidence.md in the run dir, the path relative to the task file for notes.
  */
-export function buildEvidenceMarkdown({ report, meta, imageBase, mp4Line, reportTarget, heading = "Verification evidence" }) {
+export function buildEvidenceMarkdown({ report, meta, imageBase, mp4Line, reportTarget, reportLocalOnly = false, heading = "Verification evidence" }) {
   const base = imageBase ? `${imageBase.replace(/\/$/, "")}/` : "";
   const verdict = report.allPassed ? "PASS" : "FAIL";
   const driver = report.driver;
@@ -186,9 +187,7 @@ export function buildEvidenceMarkdown({ report, meta, imageBase, mp4Line, report
     `- Result: ${verdict} (${passed}/${report.items.length} items passed)`,
     ...(driver.error ? [`- Driver error: ${escapeCell(driver.error)}`] : []),
     `- Video: ${mp4Line}`,
-    reportTarget.startsWith("/")
-      ? `- Report: [report.json](file://${encodePath(reportTarget)}) (local only: \`${reportTarget}\`, not committed)`
-      : `- Report: [report.json](${encodePath(reportTarget)})`,
+    `- Report: [report.json](${encodePath(reportTarget)})${reportLocalOnly ? " (local only, not committed)" : ""}`,
     "",
     "| # | Item | Status | Note | Screenshot |",
     "| --- | --- | --- | --- | --- |",

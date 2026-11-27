@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-27 05:34'
-updated_date: '2026-11-27 05:47'
+updated_date: '2026-11-27 05:58'
 labels: []
 dependencies:
   - TASK-149.7
@@ -35,6 +35,27 @@ Every verify-cloud run produces readable evidence in the Backlog task it verifie
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+## Verification evidence: PASS
+
+- Run: `2026-11-27T05-50-09-343Z-93143`
+- Date: 2026-11-27
+- Git: `worktree-agent-a1aec4be4c1c111f3` @ `e2e58a21c8cf`
+- Model: sonnet
+- Driver: 10 turns, cost $0.1126
+- Result: PASS (3/3 items passed)
+- Video: [session.mp4](../../.verify-runs/2026-11-27T05-50-09-343Z-93143/session.mp4) (local only, not committed)
+- Report: [report.json](../../.verify-runs/2026-11-27T05-50-09-343Z-93143/report.json) (local only, not committed)
+
+| # | Item | Status | Note | Screenshot |
+| --- | --- | --- | --- | --- |
+| 1 | The Agent Sessions sidebar lists at least one fixture session under its project group. | pass | Sidebar shows the vsagent and proj project groups with fixture sessions such as worktree-session-r… and pre-compaction q…. | ![001-initial.png](../../docs/verify-evidence/TASK-149.8/2026-11-27T05-50-09-343Z-93143/001-initial.png) |
+| 2 | Switching the All, Today and Active filters changes which sessions the sidebar shows. | pass | The Active filter hides all 3 sessions (0 active), while Today (003-filter-today.png) shows 3 sessions and All showed 3, so the filters change what is listed. | ![002-filter-active.png](../../docs/verify-evidence/TASK-149.8/2026-11-27T05-50-09-343Z-93143/002-filter-active.png) |
+| 3 | Opening a session from the sidebar shows its transcript in the chat panel. | pass | Clicking worktree-session-refactor opens a session tab with its transcript (user messages, Bash tool calls, replies). | ![004-session-opened.png](../../docs/verify-evidence/TASK-149.8/2026-11-27T05-50-09-343Z-93143/004-session-opened.png) |
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

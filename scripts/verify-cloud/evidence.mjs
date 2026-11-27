@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
-  EVIDENCE_FILE, buildEvidenceMarkdown, citedScreenshots, evidenceDirFor, mp4Link, parseTaskFilePath, relativeFrom, reportSchema,
+  EVIDENCE_FILE, ciRunUrl, buildEvidenceMarkdown, citedScreenshots, evidenceDirFor, mp4Link, parseTaskFilePath, relativeFrom, reportSchema,
 } from "./run-lib.mjs";
 
 const REPORT_FILE = "report.json";
@@ -33,9 +33,9 @@ export function gitMeta(repoRoot, now = new Date()) {
  */
 export async function writeEvidence({ runDir, repoRoot, taskId = null, env = process.env, meta = gitMeta(repoRoot), append = appendNotes }) {
   const report = reportSchema.parse(JSON.parse(await readFile(join(runDir, REPORT_FILE), "utf8")));
-  const mp4Line = mp4Link({ env, mp4Path: resolve(runDir, MP4_FILE) });
   const evidencePath = join(runDir, EVIDENCE_FILE);
-  await writeFile(evidencePath, buildEvidenceMarkdown({ report, meta, imageBase: "", mp4Line, reportTarget: REPORT_FILE }));
+  const runMp4Line = mp4Link({ env, mp4Path: MP4_FILE });
+  await writeFile(evidencePath, buildEvidenceMarkdown({ report, meta, imageBase: "", mp4Line: runMp4Line, reportTarget: REPORT_FILE }));
   const result = { evidencePath, commit: [] };
   if (!taskId) return result;
 
@@ -46,8 +46,13 @@ export async function writeEvidence({ runDir, repoRoot, taskId = null, env = pro
 
   const taskFile = parseTaskFilePath(viewTask(repoRoot, taskId));
   const imageBase = relativeFrom(dirname(taskFile), destDir);
-  // report.json is not committed, so the notes carry its absolute local path.
-  const notes = buildEvidenceMarkdown({ report, meta, imageBase, mp4Line, reportTarget: resolve(runDir, REPORT_FILE) });
+  // The run dir is untracked, so notes link to its files relative to the task file.
+  const taskDir = dirname(taskFile);
+  const runRel = relativeFrom(taskDir, resolve(runDir));
+  const notesMp4Line = mp4Link({ env, mp4Path: `${runRel}/${MP4_FILE}` });
+  const notes = buildEvidenceMarkdown({
+    report, meta, imageBase, mp4Line: notesMp4Line, reportTarget: `${runRel}/${REPORT_FILE}`, reportLocalOnly: !ciRunUrl(env),
+  });
   await append(repoRoot, taskId, notes);
   result.commit = [relDir, taskFile];
   result.taskFile = taskFile;
