@@ -8,6 +8,7 @@
     "watch": "pnpm -r --parallel watch",
     "test": "pnpm -r test",
     "build:verify-mcp": "esbuild scripts/verify-cloud/mcp/index.ts --bundle --platform=node --format=esm --target=node20 --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\" --outfile=scripts/verify-cloud/mcp/dist/computer-use-mcp.mjs",
+    "build:verify-mcp-host": "esbuild scripts/verify-cloud/mcp/host.ts --bundle --platform=node --format=esm --target=node20 --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\" --outfile=scripts/verify-cloud/mcp/dist/computer-use-mcp-host.mjs",
     "test:verify-mcp": "vitest run --config scripts/verify-cloud/mcp/vitest.config.ts",
     "install:local": "bash scripts/install-local.sh",
     "typecheck": "tsc -b packages/protocol packages/session-view packages/transcript packages/extension",

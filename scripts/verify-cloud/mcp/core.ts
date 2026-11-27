@@ -34,6 +34,15 @@ export interface FileStore {
   readFile(path: string): Promise<Buffer>;
   /** Lists file names in dir, or [] when it does not exist. */
   list(dir: string): Promise<string[]>;
+  /** Required only when captures are taken somewhere other than artifactDir. */
+  writeFile?(path: string, data: Buffer): Promise<void>;
+}
+
+/** Where screenshots are captured when that is not the artifact filesystem (e.g. a remote sandbox). */
+export interface RemoteCapture {
+  /** Directory on the capture machine that ffmpeg writes into. */
+  dir: string;
+  readFile(path: string): Promise<Buffer>;
 }
 
 export interface Deps {
@@ -42,6 +51,7 @@ export interface Deps {
   sleep: (ms: number) => Promise<void>;
   artifactDir: string;
   display?: string;
+  capture?: RemoteCapture;
 }
 
 export type ToolContent =
@@ -167,7 +177,10 @@ export class ComputerUse {
     const geometry = parseGeometry((await this.xdo(["getdisplaygeometry"])).stdout.toString());
     const image = fitSize(geometry);
     const step = ++this.step;
-    const path = `${this.deps.artifactDir}/${stepFileName(step, label)}`;
+    const name = stepFileName(step, label);
+    const path = `${this.deps.artifactDir}/${name}`;
+    const capture = this.deps.capture;
+    const grabPath = capture ? `${capture.dir}/${name}` : path;
     const scaledPath = `${path}${MODEL_IMAGE_SUFFIX}`;
     const grab = (out: string, size?: Size) =>
       this.deps.exec("ffmpeg", [
@@ -178,9 +191,23 @@ export class ComputerUse {
         ...(size ? ["-vf", `scale=${size.width}:${size.height}:flags=lanczos`] : []),
         out,
       ]);
-    await grab(path);
-    await grab(scaledPath, image);
-    const data = (await this.deps.fs.readFile(scaledPath)).toString("base64");
+    const grabScaledPath = `${grabPath}${MODEL_IMAGE_SUFFIX}`;
+    let data: string;
+    if (capture) {
+      const write = this.deps.fs.writeFile;
+      if (!write) throw new Error("fs.writeFile is required when capture is remote");
+      await this.deps.exec("mkdir", ["-p", capture.dir]);
+      await grab(grabPath);
+      await grab(grabScaledPath, image);
+      const [full, scaled] = await Promise.all([capture.readFile(grabPath), capture.readFile(grabScaledPath)]);
+      await write(path, full);
+      await write(scaledPath, scaled);
+      data = scaled.toString("base64");
+    } else {
+      await grab(path);
+      await grab(scaledPath, image);
+      data = (await this.deps.fs.readFile(scaledPath)).toString("base64");
+    }
     this.scale = { display: geometry, image };
     return {
       content: [
