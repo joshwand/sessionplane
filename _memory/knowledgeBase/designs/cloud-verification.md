@@ -1,9 +1,10 @@
 # Cloud verification runs
 
-Status: partly built. The spike script (TASK-149.1), the `vsagent-verify` E2B
-template (TASK-149.2) and the computer-use MCP server (TASK-149.3) exist and
-were verified in live sandboxes. The run script, driver prompt and report
-(TASK-149.4) are not built.
+Status: usable from the Mac in fixture mode. The spike (TASK-149.1), the
+`vsagent-verify` template (TASK-149.2), the computer-use MCP server
+(TASK-149.3) and the run script with host-side driver (TASK-149.4) are built and
+verified in live sandboxes. Not built: the GitHub Actions workflow (TASK-149.7),
+live mode (TASK-149.5) and agent documentation (TASK-149.6).
 
 ## Goal
 
@@ -137,9 +138,52 @@ budget to limit the exposure.
 - `live-check.mjs` proved click mapping, typing and capture in a stock
   sandbox (typed text landed in a terminal at the predicted position).
 
+## Run script and driver (TASK-149.4)
+
+- `scripts/verify-cloud/run.mjs` (`pnpm verify-cloud`, run with
+  `node --env-file="$HOME/.apikeys"` or exported `E2B_API_KEY`) takes
+  `--checklist FILE` (one item per line, `#` comments skipped), `--vsix`
+  (default: build from the checkout), `--template` (default `vsagent-verify`),
+  `--model` (default `sonnet`) and `--max-turns` (default 60). `--live` exits
+  with a not-implemented message until TASK-149.5. `sandbox.mjs` holds the
+  sandbox and VS Code lifecycle shared with `spike.mjs`; `run-lib.mjs` holds the
+  pure parsing, schema and evidence-rule helpers (`pnpm test:verify-run`).
+- Order: build or locate the VSIX and bundle the host MCP; create the sandbox,
+  install the extension, upload scrubbed transcript fixtures from
+  `packages/transcript/test/fixtures` as `projects/<mangled cwd>/<id>.jsonl`
+  under `/home/user/fixture-claude` (`VSAGENT_CLAUDE_DIR`); start recording;
+  launch VS Code with provider executables `/usr/bin/false`; reveal the Agent
+  Sessions view; run the driver; stop recording, download `session.mp4`,
+  `daemon.log` and the other logs; kill the sandbox in `finally`.
+- `VSAGENT_HOME` is set to `/home/user/.vsagent`, the default. The extension's
+  daemon client reads `~/.vsagent/daemon.json` regardless of `VSAGENT_HOME`, so
+  any other value leaves the sidebar on "Connecting to daemon...".
+- Driver: host-side `claude -p` with a generated `mcp-config.json` and
+  `--strict-mcp-config`. The server key is `verify-display` because Claude Code
+  reserves the name `computer-use` and silently skips a server with it.
+  `E2B_API_KEY` appears in the config as `${E2B_API_KEY}`, so the key is not
+  written to disk; it remains in the driver process environment, which is safe
+  only because every built-in tool (Bash, Read, Edit, Write, Glob, Grep, web,
+  Task) is disallowed and only the seven display tools are allowed. Anthropic
+  key and token variables are removed so the host login is used. The prompt is
+  `driver-prompt.md`, appended to the system prompt; the checklist goes on
+  stdin; the driver runs with the run directory as cwd so no project CLAUDE.md
+  loads.
+- The driver's final message is `{"items":[{"index","status","evidence",
+  "note"}]}`, validated with zod. A missing verdict, a missing or nonexistent
+  cited screenshot, or a citation of a `.model.png` or non-screenshot file
+  becomes `fail`. `report.json` records items, driver model, cost, turns,
+  duration and error, phase timings, sandbox id and `allPassed`; the script
+  exits non-zero unless every item passes.
+- Demo (`checklists/sidebar-smoke.txt`, three items): all passed, and the
+  orchestrator's own reading of the cited screenshots agreed. Driver 10 turns,
+  about $0.09, 15 s; whole run about 59 s. Failed runs cost $0.10 to $0.13.
+  The extension's chat editor was legible to the driver at 1600x900.
+
 ## Open risks
 
-- Chat-webview legibility for the driver is untested until TASK-149.4.
+- Only the all-pass path has run end to end live; failure paths are covered by
+  unit tests and by live runs that failed for other reasons.
 - `type` and `key` have no guard against typing secrets onto the display,
   which is recorded in the MP4.
 - The `.model.png` copies sit in the artifact directory; the uploader may skip
@@ -173,6 +217,6 @@ budget to limit the exposure.
 ## Remaining work
 
 Tracked under the Backlog parent task "Cloud verification runs on E2B".
-Done: spike, template, MCP server. Next: run script with the host-side MCP
-entry and driver prompt (TASK-149.4), then the GitHub Actions workflow
-(TASK-149.7), live mode (TASK-149.5) and AGENTS.md documentation (TASK-149.6).
+Done: spike, template, MCP server, run script and driver. Next: the GitHub
+Actions workflow (TASK-149.7), live mode (TASK-149.5) and AGENTS.md
+documentation (TASK-149.6).
