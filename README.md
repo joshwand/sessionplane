@@ -1,147 +1,53 @@
 # vsagent
 
-VS Code extension + standalone daemon for managing coding-agent sessions (Claude Code and friends). See `_memory/basicTruths/` for architecture and project context.
+vsagent is a VS Code extension for managing Claude Code and Codex CLI coding sessions. It lists every session on your machine in one sidebar, lets you resume or start sessions in a chat panel, and keeps sessions running in a local background daemon after you close the editor.
 
-## Development
+## Features
 
-```sh
-pnpm install
-pnpm build        # builds all packages; extension bundles daemon + webview into dist/
-pnpm test
-pnpm typecheck
-```
+- A sidebar (Agent Sessions > Sessions) listing Claude Code and Codex sessions across all projects, with filtering, transcript search, pinning, archiving and read/unread marks.
+- A chat panel per session with streaming output, inline permission prompts, plan review, a composer with slash-command and `@`-file completion, and a permission mode setting (`default`, `acceptEdits`, `plan`, `bypassPermissions`).
+- Diffs of the files an agent edited, based on Claude Code's own pre-edit backups.
+- Sessions that keep running in a detached local daemon after VS Code quits.
+- Git worktree commands to list, merge and remove the worktrees used by sessions.
+- Provider profiles that point a session at OpenRouter, Z.ai, the Anthropic API or your own gateway, with optional fallback when a provider returns a quota error. See [docs/providers.md](docs/providers.md).
+- A command to attach the current editor selection to a chat, and a settings panel for session defaults.
 
-## Provider profiles
+## Requirements
 
-By default a session uses whatever authentication the Claude or Codex CLI already has locally. A provider profile points a session at an alternate endpoint instead (OpenRouter, Z.ai, the Anthropic API directly, or your own gateway), and can name a fallback chain to switch to when the primary provider returns a quota error.
+- VS Code 1.95 or newer.
+- Claude Code and/or the Codex CLI, installed and signed in. vsagent launches the CLIs you already have rather than bundling them. It finds `claude` through your login shell's `PATH` and `codex` through `PATH`; set `VSAGENT_CLAUDE_EXECUTABLE` or `VSAGENT_CODEX_EXECUTABLE` to point at a specific binary. Codex is optional; without it only Claude sessions are available.
 
-### Shipped profiles
+## Install
 
-| id | endpoint | harnesses | key env var | primary / subagent model |
-| --- | --- | --- | --- | --- |
-| `anthropic` | `https://api.anthropic.com` | claude | `ANTHROPIC_API_KEY` | `claude-opus-5` / `claude-haiku-4-5` |
-| `openrouter` | `https://openrouter.ai/api` | claude, codex | `OPENROUTER_API_KEY` | `anthropic/claude-opus-5` / `anthropic/claude-haiku-4.5` |
-| `zai` | `https://api.z.ai/api/anthropic` | claude, codex | `ZAI_API_KEY` | `glm-4.6` / `glm-4.5-air` |
+vsagent is distributed as a VSIX file on the [GitHub Releases page](https://github.com/joshwand/vsagent/releases). It is not on the VS Code Marketplace.
 
-The `anthropic` profile serves the Claude harness only, since Anthropic speaks the Messages API and not the OpenAI-compatible wire format Codex needs.
+1. Download the `.vsix` file from the latest release in your browser. No GitHub account is needed.
+2. In VS Code, open the Command Palette and run `Extensions: Install from VSIX...`, then choose the file. Or run `code --install-extension <file>.vsix` from a terminal.
+3. Reload VS Code if prompted.
 
-### Setting one up
+VSIX installs do not update automatically. To update, download the newer VSIX and install it the same way.
 
-1. Store the API key: run `vsagent: Set Provider API Key...` from the Command Palette, pick the profile, paste the key. It goes into VS Code SecretStorage keyed by the profile id. Keys never belong in `settings.json`. If the matching environment variable is already exported in your shell, vsagent uses that and you can skip this step; `vsagent: Show Provider Credential Source...` reports which one is in play, and `vsagent: Clear Provider API Key...` removes a stored key.
+## Quick start
 
-2. Select the profile for new sessions:
+1. Click the Agent Sessions icon in the Activity Bar to open the Sessions view.
+2. To resume a session, click it in the list. Existing Claude Code and Codex sessions from your machine appear automatically. A chat panel opens with the transcript and you can continue the conversation.
+3. To start a new one, run `vsagent: New Session` from the Command Palette, or use `New Session Here` on a project in the sidebar, and pick the Claude or Codex agent when prompted. `vsagent: New Session with Provider...` lets you pick a provider profile for the new session, and `vsagent: New Session in Another Workspace...` starts one in a different workspace.
+4. Type in the composer and send. Permission requests appear in the chat for you to approve or deny.
 
-```jsonc
-{
-  "vsagent.claude.primaryProfile": "openrouter",
-  "vsagent.claude.fallbackProfiles": ["anthropic"],
-  "vsagent.codex.primaryProfile": "zai",
-  "vsagent.codex.fallbackProfiles": []
-}
-```
+## Privacy and data handling
 
-Both settings are window-scoped, so a workspace `.vscode/settings.json` can override your user settings per project. Leave `primaryProfile` empty to keep the CLI's own authentication. The new-session picker opens on the CLI-auth row; press Enter there to use local CLI auth, or explicitly choose a profile row to use its endpoint. A profile named for a harness it does not serve is rejected with a warning and the session runs unprofiled.
+vsagent runs on your machine and has no server of its own. Its own network requests are limited to fetching model lists from the provider profiles you configure and loading chat images from hosts you allow in `vsagent.remoteImageHosts`; the agent CLIs it launches talk to their providers as they normally do. Details are in [SECURITY.md](SECURITY.md).
 
-The profile is bound at session creation and recorded per session, so a restarted session re-resolves the same profile. Changing the setting affects new sessions, not running ones.
+- Claude Code data: vsagent reads session transcripts and related files under `~/.claude` and does not write to that directory. The `claude` CLI that vsagent launches writes there as it normally does.
+- Codex data: Codex sessions are read through the `codex` CLI, which uses its own `~/.codex` directory.
+- Local daemon: sessions are hosted by a daemon that listens on `127.0.0.1` only, on an OS-assigned port. Connections require a random bearer token generated when the daemon starts.
+- Daemon state: the port, process id and token are stored in `~/.vsagent/daemon.json`, written with file mode `0600`, alongside other vsagent state in `~/.vsagent`. Anyone who can read that file as your user can drive the daemon.
+- Sessions outlive the editor: the daemon is started detached, so running sessions continue after VS Code quits. It exits after 45 minutes with no connected client and no running work.
+- Credentials: provider API keys and environment secrets are kept in VS Code SecretStorage, not in `settings.json`.
+- Agents run with your user's privileges, subject to the permission mode of each session.
 
-### Session and profile environment
+## More documentation
 
-Use `vsagent.env` for non-secret variables on sessions started from a window or an open workspace folder. `vsagent.envSecrets` maps a variable name to a SecretStorage reference; it contains references only, never the secret values.
-
-```jsonc
-{
-  "vsagent.env": {
-    "HTTPS_PROXY": "http://proxy.example:8080",
-    "APP_REGION": "us-east-1"
-  },
-  "vsagent.envSecrets": {
-    "PROXY_TOKEN": "project-proxy-token"
-  }
-}
-```
-
-Run `vsagent: Set Environment Secret...`, enter `project-proxy-token`, then enter its value. `vsagent: Clear Environment Secret...` removes that stored value. A missing or malformed reference fails the launch before an agent starts; the error names the variable/reference problem, never its value.
-
-Profiles can add their own plain variables and secret references in the same way:
-
-```jsonc
-{
-  "vsagent.providerProfiles": {
-    "openrouter": {
-      "env": { "GATEWAY_REGION": "us-east-1" },
-      "envSecrets": { "GATEWAY_ROUTING_TOKEN": "gateway-routing-token" }
-    }
-  }
-}
-```
-
-The runner sees values in this order: its ambient environment, cwd-scoped `vsagent.env`/`envSecrets`, profile `env`/`envSecrets`, then variables vsagent derives for the selected profile (endpoint, credential, and harness settings). Derived profile variables win deliberately, so a settings map cannot accidentally redirect an authenticated endpoint. Changes apply when a runner starts or resumes, never to an already-running process. Folder settings apply only when the session directory is inside a folder already open in VS Code; vsagent does not read settings from an arbitrary cloned directory.
-
-### Fallback behaviour
-
-When the active provider returns a quota signal (HTTP 429 or 402, or an Anthropic SDK `rate_limit` / `billing_error` code) the daemon walks `fallbackProfiles` in order and moves the session to the first entry that can serve equivalents of both the primary and subagent models currently in use. Equivalence is by the `canonical` name in each profile's catalog, so a Claude-model session skips `zai` entirely rather than silently substituting GLM for Opus. Other failures, including auth errors and bad requests, do not trigger a switch. If nothing in the chain can serve the models, the session errors out with `provider fallback exhausted ...`.
-
-### Custom profiles
-
-Define your own under `vsagent.providerProfiles`, keyed by id:
-
-```jsonc
-{
-  "vsagent.providerProfiles": {
-    "my-gateway": {
-      "displayName": "My Gateway",
-      "baseUrl": "https://gateway.example.com/anthropic",
-      "harnessBaseUrl": { "codex": "https://gateway.example.com/v1" },
-      "harnesses": ["claude", "codex"],
-      "credentialEnvVar": "MY_GATEWAY_API_KEY",
-      "anthropicCredentialVar": "ANTHROPIC_AUTH_TOKEN",
-      "env": { "GATEWAY_REGION": "us-east-1" },
-      "envSecrets": { "GATEWAY_ROUTING_TOKEN": "gateway-routing-token" },
-      "catalog": [
-        { "id": "vendor/opus", "canonical": "claude-opus-5", "displayName": "Opus" },
-        { "id": "vendor/haiku", "canonical": "claude-haiku-4-5", "displayName": "Haiku" }
-      ],
-      "primaryModel": "vendor/opus",
-      "subagentModel": "vendor/haiku"
-    }
-  }
-}
-```
-
-Every field above except `harnessBaseUrl`, `anthropicCredentialVar`, `env`, and `envSecrets` is required for a custom profile; an incomplete one is dropped with a warning. `primaryModel` and `subagentModel` must both appear in `catalog`, and catalog `id` and `canonical` values must be unique within the profile. Use `harnessBaseUrl` when a provider serves the two wire formats at different paths: Claude Code appends `/v1/messages` to `baseUrl` itself, while Codex wants the OpenAI-compatible root. `anthropicCredentialVar` chooses between sending the key as `ANTHROPIC_API_KEY` (api-key header) or `ANTHROPIC_AUTH_TOKEN` (bearer, the default, and what most third-party endpoints want).
-
-The same key can override a shipped profile: give an entry the id `anthropic`, `openrouter`, or `zai` and supply only `catalog`, `primaryModel`, or `subagentModel`. Catalog entries merge by id; the other fields replace. An invalid override leaves the shipped profile untouched.
-
-## Releasing
-
-Run one of the release commands from a clean checkout. It runs typechecking,
-the build, and the test suite before it updates both package versions, commits,
-tags, and pushes the release.
-
-```sh
-pnpm release:patch
-# or: pnpm release:minor
-# or: pnpm release:major
-```
-
-The `Release` workflow (`.github/workflows/release.yml`) repeats typechecking,
-the build, and the test suite, then packages the extension as a self-contained
-VSIX (`vsce package --no-dependencies`; the daemon and webview bundles are
-inside) and attaches it to a GitHub Release.
-
-To build a VSIX locally without releasing:
-
-```sh
-pnpm build && pnpm --filter vsagent package
-```
-
-## Installing on another machine
-
-Requires VS Code and an authenticated `gh`; nothing else (the daemon runs on VS Code's own node).
-
-```sh
-gh release download -R joshwand/vsagent --pattern '*.vsix' -O /tmp/vsagent.vsix --clobber
-code --install-extension /tmp/vsagent.vsix
-```
-
-Or run `scripts/install.sh` from a clone. VSIX installs do not auto-update; rerun the same commands to update.
+- [docs/providers.md](docs/providers.md): provider profiles, credentials, environment variables and fallback.
+- [CONTRIBUTING.md](CONTRIBUTING.md): building, testing, packaging and releasing.
+- [SECURITY.md](SECURITY.md): reporting vulnerabilities and the local threat model.
