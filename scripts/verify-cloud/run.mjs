@@ -24,7 +24,8 @@ const DEFAULT_MAX_TURNS = 60;
 const DRIVER_TIMEOUT_MS = 20 * 60 * 1000;
 const PROMPT_FILE = join(HERE, "driver-prompt.md");
 const MCP_BUNDLE = join(HERE, "mcp", "dist", "computer-use-mcp-host.mjs");
-const MCP_SERVER_NAME = "computer-use";
+// "computer-use" is a reserved server name in Claude Code and is silently not loaded.
+const MCP_SERVER_NAME = "verify-display";
 const MCP_TOOLS = ["screenshot", "click", "type", "key", "scroll", "move", "wait"].map((t) => `mcp__${MCP_SERVER_NAME}__${t}`);
 // Built-in tools the driver must not have; the computer-use tools are its only way to act.
 const DISALLOWED_TOOLS = ["Bash", "Edit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "Task"];
@@ -32,7 +33,8 @@ const FIXTURE_DIR = join(REPO_ROOT, "packages", "transcript", "test", "fixtures"
 // Scrubbed transcripts; each file holds a single session, whose id and cwd come from its content.
 const FIXTURE_SESSIONS = ["compact-boundary.jsonl", "subagents.jsonl", "compaction-and-patch.jsonl"];
 const SANDBOX_CLAUDE_DIR = `${SANDBOX_HOME}/fixture-claude`;
-const SANDBOX_VSAGENT_HOME = `${SANDBOX_HOME}/vsagent-home`;
+// The extension locates daemon.json only under ~/.vsagent and ignores VSAGENT_HOME, so the sandbox home must equal that default.
+const SANDBOX_VSAGENT_HOME = `${SANDBOX_HOME}/.vsagent`;
 const DAEMON_LOG = `${SANDBOX_VSAGENT_HOME}/daemon.log`;
 const SECRET_ENV_FOR_DRIVER = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
 

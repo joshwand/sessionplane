@@ -17,7 +17,7 @@ export function parseChecklist(text) {
 export const driverItemSchema = z.object({
   index: z.number().int().positive(),
   status: z.enum(STATUSES),
-  evidence: z.string().min(1),
+  evidence: z.string().default(""),
   note: z.string().default(""),
 });
 export const driverReportSchema = z.object({ items: z.array(driverItemSchema) });
