@@ -1,10 +1,11 @@
 ---
 id: TASK-78.2
 title: Choose and apply an open-source or source-available license
-status: To Do
-assignee: []
-created_date: '2026-11-11 18:20'
-updated_date: '2026-11-28 06:07'
+status: In Progress
+assignee:
+  - '@claude'
+created_date: '2026-11-11T18:20:00Z'
+updated_date: '2026-11-28T07:08:22Z'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -39,3 +40,17 @@ packages/extension/LICENSE is proprietary "all rights reserved", which forbids u
 
 [080caeca-3d8b-4b55-a69e-637d9daf2cd9] User decision (during TASK-78.3): license is MIT. LICENSE files and package.json license fields not yet changed.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-28T07:08:22Z
+
+---
+
+executor: claude
+session: 080caeca-3d8b-4b55-a69e-637d9daf2cd9
+starting: delegating MIT license application to a worktree agent; copyright holder "vsagent contributors" per user
+
+---
+<!-- COMMENTS:END -->
