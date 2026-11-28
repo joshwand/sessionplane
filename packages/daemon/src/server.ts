@@ -282,8 +282,18 @@ export interface DaemonServerOptions {
   modelDiscoveryService?: ModelDiscoveryService;
 }
 
+/** Environment variable that can disable the task-tree and detached-job services. */
+export const DETACHED_JOBS_ENV_VAR = 'VSAGENT_DETACHED_JOBS';
+/** Value of DETACHED_JOBS_ENV_VAR that turns both services off; any other value leaves them on. */
+export const DETACHED_JOBS_DISABLED_VALUE = '0';
+
 /** Placeholder rootPath for sessions whose transcript never recorded a cwd. */
 const UNKNOWN_PROJECT_ROOT = '(unknown)';
+
+/** Both services default to on; the environment variable is an emergency opt-out. */
+function detachedServicesDefaultEnabled(): boolean {
+  return process.env[DETACHED_JOBS_ENV_VAR] !== DETACHED_JOBS_DISABLED_VALUE;
+}
 
 /** Appended to the source title when the store has not yet titled the fork. */
 const FORK_TITLE_SUFFIX = ' (fork)';
@@ -870,8 +880,8 @@ export class DaemonServer {
     this.scheduleTeardown = options.scheduleTeardown ?? ((fn) => setTimeout(fn, 0));
     this.waitingRefreshMs = options.waitingRefreshMs ?? WAITING_REFRESH_MS;
     this.taskRefreshMs = options.taskRefreshMs ?? TASK_REFRESH_MS;
-    this.taskTreeEnabled = options.taskTreeEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
-    this.detachedJobsEnabled = options.detachedJobsEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
+    this.taskTreeEnabled = options.taskTreeEnabled ?? detachedServicesDefaultEnabled();
+    this.detachedJobsEnabled = options.detachedJobsEnabled ?? detachedServicesDefaultEnabled();
     this.scheduleJobEventFlush = options.scheduleJobEventFlush ?? ((fn) => setTimeout(fn, 100));
     this.interruptSendTimeoutMs = options.interruptSendTimeoutMs ?? INTERRUPT_SEND_TIMEOUT_MS;
     this.idleRelease = new IdleRelease({
