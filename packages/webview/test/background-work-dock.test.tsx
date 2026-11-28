@@ -66,11 +66,44 @@ describe('BackgroundWorkDock', () => {
     expect(getAllByText('Stop task')).toHaveLength(2);
   });
 
-  it('keeps a settled background tool run in the dock, the same as a settled subagent', () => {
-    const settledAgent = { ...task('agent'), summary: { ...task('agent').summary, state: 'ok' as const } };
-    const settledRun = { ...task('run'), summary: { ...task('run').summary, kind: 'tool-run' as const, state: 'ok' as const } };
-    const { getByRole } = render(<BackgroundWorkDock state={state([settledAgent, settledRun], [])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
-    expect(getByRole('button', { name: /background work.*2 agent/i })).toBeTruthy();
+  const finished = (key: string, kind: 'subagent' | 'tool-run' = 'subagent', st: TaskNode['summary']['state'] = 'ok'): TaskNode => ({ ...task(key), summary: { ...task(key).summary, kind, state: st } });
+  const renderDock = (s: WorkProjectionState) => render(<BackgroundWorkDock state={s} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
+
+  it('counts and lists running-only background agents', () => {
+    const { getByRole, getByText } = renderDock(state([task('a'), task('b')], []));
+    fireEvent.click(getByRole('button', { name: /background work.*2 agents/i }));
+    expect(getByText('a')).toBeTruthy();
+    expect(getByText('b')).toBeTruthy();
+  });
+
+  it('hides the dock when every background agent or tool run has finished and there are no jobs', () => {
+    for (const st of ['ok', 'failed', 'cancelled', 'unknown'] as const) {
+      const { queryByRole, unmount } = renderDock(state([finished('agent', 'subagent', st), finished('run', 'tool-run', st)], []));
+      expect(queryByRole('region', { name: 'Background work' })).toBeNull();
+      unmount();
+    }
+  });
+
+  it('counts and lists only running agents when finished ones are mixed in, and keeps jobs', () => {
+    const { getByRole, queryByText, getByText } = renderDock(state([task('live'), finished('done')], [job('job')]));
+    expect(getByRole('button', { name: /background work.*1 agent.*1 job/i })).toBeTruthy();
+    fireEvent.click(getByRole('button', { name: /background work/i }));
+    expect(getByText('live')).toBeTruthy();
+    expect(queryByText('done')).toBeNull();
+  });
+
+  it('shows a finished-only agent list as job-only dock when jobs exist', () => {
+    const { getByRole } = renderDock(state([finished('done')], [job('job')]));
+    expect(getByRole('button', { name: /detached work.*0 agents.*1 job/i })).toBeTruthy();
+  });
+
+  it('restores focus to the toggle when a focused agent row disappears because the agent finished', () => {
+    const { container, getByRole, getByText, rerender } = renderDock(state([task('agent')], []));
+    fireEvent.click(getByRole('button', { name: /background work/i }));
+    container.querySelector<HTMLElement>('[data-background-work-row^="agent:"]')!.focus();
+    rerender(<BackgroundWorkDock state={state([finished('agent')], [])} output={{}} onReadOutput={() => {}} onOpenTranscript={() => {}} />);
+    expect(getByRole('button', { name: /detached work/i })).toBe(document.activeElement);
+    expect(getByText('No background work is currently visible.')).toBeTruthy();
   });
 
   it('opens canonical agent navigation and reads output without an acknowledgement action', () => {
