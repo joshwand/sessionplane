@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-28T08:56:09Z'
-updated_date: '2026-11-28T09:09:55Z'
+updated_date: '2026-11-28T09:12:54Z'
 labels:
   - m3
   - detached
@@ -36,6 +36,24 @@ With task-tree inspection on by default (TASK-17.6), the background-work dock he
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. selectBackgroundWork: keep only running agent nodes.
+2. BackgroundWorkDock: header/rows follow; check retainEmpty.
+3. Check other consumers of agents.
+4. Tests: running-only, finished-only, mixed.
+5. Update design doc section 10; review systemArchitecture.md.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[8397308f-1c2a-42fd-b874-f3d280d2385e] agent-a40a08d91ccd4400e (claude) picked up; fast-forwarded worktree to main.
+
+[8397308f-1c2a-42fd-b874-f3d280d2385e] agent-a40a08d91ccd4400e: selectBackgroundWork now keeps only running background agents (work-projection.ts); dock follows; selectWorkSummary uses only job fields from the selection, so composer/job counts unchanged. Tests: 17 dock tests incl. running-only/finished-only/mixed/focus-restore. Before fix (src reverted) 4 of the new dock tests fail (e.g. mixed: header not '1 agent 1 job'); after, 62 files / 1195 tests pass; webview build (tsc + vite) ok. Evidence (untracked): /Users/josh/Dropbox/documents/_code/vsagent/.claude/worktrees/agent-a40a08d91ccd4400e/evidence/task-17.7/before.txt and after-full.txt. No screenshots: a visual fixture exists (packages/webview/test/background-work-dock.visual.tsx) but was not run. Docs: design doc section 10 updated; systemArchitecture.md one phrase updated (running tasks). Note: fresh worktrees need 'pnpm -r --filter @vsagent/webview^... build' before webview tests resolve workspace packages.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
