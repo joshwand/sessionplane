@@ -151,8 +151,8 @@ Manual Feed/Sample, off/manual sampling and target-specific Stop are
 implemented. Empty background sections are hidden. Terminal log handoff is not
 implemented; periodic sampling remains separately gated.
 
-**Availability boundary:** recursive tasks and detached jobs default off unless
-`VSAGENT_DETACHED_JOBS=1` (tests/embedders can set the server options independently).
+**Availability boundary:** recursive tasks and detached jobs default on; `VSAGENT_DETACHED_JOBS=0`
+turns both off as an emergency opt-out (tests/embedders can set the server options independently).
 The daemon advertises capabilities only after the corresponding stores initialize.
 Clients must distinguish unsupported/unavailable from an empty projection. There is
 no periodic-sampling capability advertised. The approved contracts, delivered

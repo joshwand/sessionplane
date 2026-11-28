@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-28T07:13:08Z'
-updated_date: '2026-11-28T07:13:14Z'
+updated_date: '2026-11-28T13:11:46Z'
 labels:
   - m3
   - detached
@@ -37,6 +37,12 @@ The daemon enables recursive task-tree inspection and detached-job services only
 - [ ] #3 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #4 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[8397308f-1c2a-42fd-b874-f3d280d2385e] Merged to main as 0dd1b7f (with TASK-17.7 as 649adb9). Post-merge pnpm -r build and pnpm -r test pass on main: protocol 85, session-view 75, transcript 257, webview 1195, daemon 1324 (+5 skipped), extension 748. Docs reconciled on main: m3-detached-work.md status paragraph and rollout gate 7 (marked overridden by user decision; soak tests still outstanding), systemArchitecture.md availability boundary, theTechContext.md env override list now describe default-on with VSAGENT_DETACHED_JOBS=0 opt-out.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 

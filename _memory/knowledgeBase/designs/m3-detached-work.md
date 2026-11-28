@@ -2,8 +2,8 @@
 
 Recursive task inspection, the manual-first detached-job backend, shared work
 projection, dock inspection/controls and composer summary are implemented. Runtime
-services are opt-in through `VSAGENT_DETACHED_JOBS=1`; capability advertisement
-requires successful store initialization.
+services are on by default; `VSAGENT_DETACHED_JOBS=0` turns both off as an
+emergency opt-out. Capability advertisement requires successful store initialization.
 
 Terminal log handoff and periodic scheduling are not implemented. Terminal handoff
 requires a transport decision; periodic delivery requires explicit visible-delivery
@@ -530,7 +530,7 @@ Live opt-in test:
 4. Dock, initially read/control only; include background subagents and nested navigation, and dogfood process-job output/unread semantics.
 5. Composer eyebrow.
 6. Enable periodic sampling only after explicit acceptance of visible transcript behavior and queue semantics.
-7. Remove the flag after restart, PID identity, retention, and version-skew soak tests pass.
+7. Remove the flag after restart, PID identity, retention, and version-skew soak tests pass. Overridden by user decision (TASK-17.6): the services default on before those soak tests ran, and `VSAGENT_DETACHED_JOBS=0` remains as an emergency opt-out. The soak tests are still outstanding.
 
 Each increment is additive and independently revertible. Store records remain readable if the UI is rolled back.
 

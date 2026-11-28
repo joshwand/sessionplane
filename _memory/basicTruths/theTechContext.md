@@ -11,7 +11,7 @@
 - `node packages/extension/runTest.mjs` — in-VS Code smoke test (downloads VS Code, activates extension, daemon must list sessions).
 - F5 in VS Code — "Run Extension" profile (no preLaunchTask, `--disable-extensions`); "Run Extension (with build)" variant runs the build task first.
 
-**Env overrides (path defaults in `daemon/src/env.ts`; runtime switches near their consumers):** `VSAGENT_CLAUDE_DIR`, `VSAGENT_CLAUDE_STATE_FILE`, `VSAGENT_HOME` (fixture roots for tests), `VSAGENT_CLAUDE_EXECUTABLE` (CLI path for the SDK), `VSAGENT_DEBUG_RUNNER=1` (log SDK messages to stderr), `VSAGENT_CODEX_HOME` (falls back to `CODEX_HOME`), and `VSAGENT_DETACHED_JOBS=1` (opt-in recursive task and detached-job services; does not enable periodic sampling).
+**Env overrides (path defaults in `daemon/src/env.ts`; runtime switches near their consumers):** `VSAGENT_CLAUDE_DIR`, `VSAGENT_CLAUDE_STATE_FILE`, `VSAGENT_HOME` (fixture roots for tests), `VSAGENT_CLAUDE_EXECUTABLE` (CLI path for the SDK), `VSAGENT_DEBUG_RUNNER=1` (log SDK messages to stderr), `VSAGENT_CODEX_HOME` (falls back to `CODEX_HOME`), and `VSAGENT_DETACHED_JOBS=0` (emergency opt-out for the recursive task and detached-job services, which are on by default; periodic sampling stays off either way).
 
 **Conventions:**
 
