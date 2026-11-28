@@ -10,8 +10,8 @@ Today vsagent runs inside VS Code, with agents running on your own machine. In t
 
 vsagent fits if you:
 
-- want to run and talk to your Claude Code and Codex agents in a full chat interface inside your editor;
-- run Claude Code, Codex or both, and want all their sessions, past and present, in one searchable place, including the ones you started in a terminal;
+- want to run and talk to your agents in a full chat interface inside your editor;
+- run one or more supported harnesses, and want all their sessions, past and present, in one searchable place, including the ones you started in a terminal;
 - route agents through your own gateway, an on-prem model endpoint, or a mix of providers;
 - want agents to keep working after you close the editor, and to pick them up again later;
 - want one workflow that survives switching agent vendors.
@@ -20,23 +20,39 @@ It is not a fit **yet** if you:
 
 - need to manage agents from a phone or browser today;
 - run agents in the cloud or on remote machines;
-- use a harness other than Claude Code or Codex.
+- use a harness that is not in the [supported list](#supported-harnesses).
 
 ## Features
 
-- A full chat panel for every session: streaming output, thinking and tool calls, plan review, inline permission approval, switching permission mode mid-session, and slash-command and `@`-file completion. Codex sessions support only the `/compact` and `/rename` slash commands.
+- A full chat panel for every session: streaming output, thinking and tool calls, plan review, inline permission approval, switching permission mode mid-session, and slash-command and `@`-file completion.
 - Visibility into delegated work: each subagent a session launches appears in the chat as its own card with live status, token use and its full transcript, and the Sessions view shows each session's running tasks.
 - Start new sessions in any project, in the main checkout or a fresh worktree, with the agent and provider you choose.
 - Resume any past session, including ones started in a terminal, and continue where it left off.
 - Sessions keep running in the local daemon after you close VS Code; reopen them later.
 - The Sessions view lists every session from every project, with live status (running, needs you, idle) and full-text transcript search.
-- File diffs of what an agent edited, and attaching the current editor selection to a chat (Claude sessions only).
+- File diffs of what an agent edited, and attaching the current editor selection to a chat.
 - Git worktree commands to list, merge and remove session worktrees, from the Sessions view context menu.
 - Provider profiles that send a session through OpenRouter, Z.ai, the Anthropic API or your own gateway, with optional fallback on quota errors. See [docs/providers.md](docs/providers.md).
 
+Some features depend on the harness; see [Supported harnesses](#supported-harnesses).
+
+## Supported harnesses
+
+| Harness | History and resume | New sessions | Live chat | Approvals | Plan review | Subagents | File diffs | Attach selection | Slash commands | Fork |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Codex CLI | Yes | Yes | Yes | Yes | Partial [^plan] | Yes | No | No | Partial [^slash] | No |
+| Pi | Planned | Planned | Planned | Planned | Planned | Planned | Planned | Planned | Planned | Planned |
+| Antigravity | Planned | Planned | Planned | Planned | Planned | Planned | Planned | Planned | Planned | Planned |
+
+Model switching, provider profiles and worktrees work for both implemented harnesses. History and resume include sessions started in a terminal.
+
+[^plan]: Plan output is shown in the chat, but there is no approve-or-revise plan card.
+[^slash]: Only `/compact` and `/rename` are supported.
+
 ## Status and requirements
 
-vsagent is pre-1.0 (currently 0.5.0), so expect breaking changes between releases. macOS and Linux are supported, and Windows through WSL; native Windows is untested. You need VS Code 1.95 or newer, and Claude Code and/or the Codex CLI installed and signed in.
+vsagent is pre-1.0 (currently 0.5.0), so expect breaking changes between releases. macOS and Linux are supported, and Windows through WSL; native Windows is untested. You need VS Code 1.95 or newer, and at least one supported harness installed and signed in.
 
 ## Install
 
@@ -48,14 +64,14 @@ To update, install the newer VSIX the same way.
 
 ## Quick start
 
-1. Click the Agent Sessions icon in the Activity Bar to open the Sessions view. Your existing Claude Code and Codex sessions appear automatically.
+1. Click the Agent Sessions icon in the Activity Bar to open the Sessions view. Your existing sessions appear automatically.
 2. Click a session to open it. A single click opens a preview tab that the next click replaces. Double-click the row, or type in the composer, to keep the tab open.
 3. Run `vsagent: New Session` from the Command Palette to start a new one. It asks for a folder, then, in a git repository, whether to work in the main checkout or a worktree, then which agent to use.
 4. Type in the composer and send. Permission requests appear in the chat for you to approve or deny.
 
 ## Privacy
 
-Everything runs on your machine. vsagent has no service of its own, no telemetry and no update checks. It reads Claude Code and Codex session data and does not write to `~/.claude`. A local daemon keeps sessions running after the editor closes. See [SECURITY.md](SECURITY.md) for the daemon token, file permissions, network requests and threat model.
+Everything runs on your machine. vsagent has no service of its own, no telemetry and no update checks. It reads each harness's session data and does not write to the harnesses' own data directories. A local daemon keeps sessions running after the editor closes. See [SECURITY.md](SECURITY.md) for the daemon token, file permissions, network requests and threat model.
 
 ## Where this is going
 
