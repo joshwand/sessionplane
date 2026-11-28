@@ -39,6 +39,10 @@ jobs:
         working-directory: packages/extension
         run: npm pkg set version="${GITHUB_REF_NAME#v}"
 
+      - name: Generate third-party notices
+        working-directory: packages/extension
+        run: pnpm run notices
+
       - name: Package VSIX
         working-directory: packages/extension
         run: pnpm exec vsce package --no-dependencies -o "vsagent-${GITHUB_REF_NAME#v}.vsix"
