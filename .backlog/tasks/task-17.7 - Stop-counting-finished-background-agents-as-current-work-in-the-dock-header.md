@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-28T08:56:09Z'
-updated_date: '2026-11-28T09:12:54Z'
+updated_date: '2026-11-28T09:22:14Z'
 labels:
   - m3
   - detached
@@ -53,6 +53,8 @@ With task-tree inspection on by default (TASK-17.6), the background-work dock he
 [8397308f-1c2a-42fd-b874-f3d280d2385e] agent-a40a08d91ccd4400e (claude) picked up; fast-forwarded worktree to main.
 
 [8397308f-1c2a-42fd-b874-f3d280d2385e] agent-a40a08d91ccd4400e: selectBackgroundWork now keeps only running background agents (work-projection.ts); dock follows; selectWorkSummary uses only job fields from the selection, so composer/job counts unchanged. Tests: 17 dock tests incl. running-only/finished-only/mixed/focus-restore. Before fix (src reverted) 4 of the new dock tests fail (e.g. mixed: header not '1 agent 1 job'); after, 62 files / 1195 tests pass; webview build (tsc + vite) ok. Evidence (untracked): /Users/josh/Dropbox/documents/_code/vsagent/.claude/worktrees/agent-a40a08d91ccd4400e/evidence/task-17.7/before.txt and after-full.txt. No screenshots: a visual fixture exists (packages/webview/test/background-work-dock.visual.tsx) but was not run. Docs: design doc section 10 updated; systemArchitecture.md one phrase updated (running tasks). Note: fresh worktrees need 'pnpm -r --filter @vsagent/webview^... build' before webview tests resolve workspace packages.
+
+[8397308f-1c2a-42fd-b874-f3d280d2385e] Orchestrator verification. Visual evidence (untracked, in worktree): before /Users/josh/Dropbox/documents/_code/vsagent/.claude/worktrees/agent-a40a08d91ccd4400e/evidence/task-17.7/before.png (main's work-projection.ts: finished-only case shows '1 agent · 0 jobs · quiet', mixed case '2 agents · 1 job'); after /Users/josh/Dropbox/documents/_code/vsagent/.claude/worktrees/agent-a40a08d91ccd4400e/evidence/task-17.7/after.png (finished-only dock hidden, mixed case '1 agent · 1 job · running'). Fixture: /Users/josh/Dropbox/documents/_code/vsagent/.claude/worktrees/agent-a40a08d91ccd4400e/evidence/task-17.7/task-17-7-evidence.visual.tsx and .visual.html, served by vite from packages/webview/test. Workspace tests after pnpm -r build: protocol 85, session-view 75, transcript 257, webview 1195, daemon 1319 (+5 skipped), extension 748, all passed; full log /Users/josh/Dropbox/documents/_code/vsagent/.claude/worktrees/agent-a40a08d91ccd4400e/evidence/task-17.7/workspace-tests.txt. A first workspace run without building failed 27 daemon tests because the fresh worktree had no packages/daemon/dist; the same tests passed on main (which has dist) and in the worktree after building.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
