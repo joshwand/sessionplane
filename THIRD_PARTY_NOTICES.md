@@ -28,13 +28,13 @@ listed.
 | @tanstack/virtual-core | 3.17.7 | MIT |
 | @upsetjs/venn.js | 2.0.0 | MIT |
 | chevrotain | 13.2.0 | Apache-2.0 |
-| cose-base | 2.2.0 | MIT |
 | cose-base | 1.0.3 | MIT |
+| cose-base | 2.2.0 | MIT |
 | cytoscape | 3.34.4 | MIT |
 | cytoscape-cose-bilkent | 4.1.0 | MIT |
 | cytoscape-fcose | 2.2.0 | MIT |
-| d3-array | 3.2.4 | ISC |
 | d3-array | 2.12.1 | BSD-3-Clause |
+| d3-array | 3.2.4 | ISC |
 | d3-axis | 3.0.0 | ISC |
 | d3-color | 3.1.0 | ISC |
 | d3-dispatch | 3.0.1 | ISC |
@@ -42,14 +42,14 @@ listed.
 | d3-format | 3.1.2 | ISC |
 | d3-hierarchy | 3.1.2 | ISC |
 | d3-interpolate | 3.0.1 | ISC |
-| d3-path | 3.1.0 | ISC |
 | d3-path | 1.0.9 | BSD-3-Clause |
+| d3-path | 3.1.0 | ISC |
 | d3-sankey | 0.12.3 | BSD-3-Clause |
 | d3-scale | 4.0.2 | ISC |
 | d3-scale-chromatic | 3.1.0 | ISC |
 | d3-selection | 3.0.0 | ISC |
-| d3-shape | 3.2.0 | ISC |
 | d3-shape | 1.3.7 | BSD-3-Clause |
+| d3-shape | 3.2.0 | ISC |
 | d3-time | 3.1.0 | ISC |
 | d3-time-format | 4.1.0 | ISC |
 | d3-timer | 3.0.1 | ISC |
@@ -62,12 +62,12 @@ listed.
 | es-toolkit | 1.53.1 | MIT |
 | internmap | 2.0.3 | ISC |
 | katex | 0.18.10 | MIT |
-| khroma | 2.1.0 | MIT (license file; package.json has no license field) |
-| layout-base | 2.0.1 | MIT |
+| khroma | 2.1.0 | see license text below (package.json declares none) |
 | layout-base | 1.0.2 | MIT |
+| layout-base | 2.0.1 | MIT |
 | lodash-es | 4.18.1 | MIT |
-| marked | 16.4.2 | MIT |
 | marked | 15.0.12 | MIT |
+| marked | 16.4.2 | MIT |
 | mermaid | 12.2.0 | MIT |
 | react | 18.3.1 | MIT |
 | react-dom | 18.3.1 | MIT |
@@ -436,7 +436,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### cose-base@2.2.0, cose-base@1.0.3
+### cose-base@1.0.3, cose-base@2.2.0
 
 ```text
 MIT License
@@ -534,24 +534,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### d3-array@3.2.4
-
-```text
-Copyright 2010-2023 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-```
-
 ### d3-array@2.12.1
 
 ```text
@@ -582,6 +564,24 @@ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
 ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### d3-array@3.2.4
+
+```text
+Copyright 2010-2023 Mike Bostock
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
 ```
 
 ### d3-axis@3.0.0, d3-dispatch@3.0.1, d3-hierarchy@3.1.2, d3-interpolate@3.0.1, d3-scale@4.0.2, d3-selection@3.0.0, d3-time-format@4.1.0, d3-timer@3.0.1, d3-transition@3.0.1, d3-zoom@3.0.0
@@ -671,24 +671,6 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### d3-path@3.1.0
-
-```text
-Copyright 2015-2022 Mike Bostock
-
-Permission to use, copy, modify, and/or distribute this software for any purpose
-with or without fee is hereby granted, provided that the above copyright notice
-and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
-OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-```
-
 ### d3-path@1.0.9
 
 ```text
@@ -719,6 +701,24 @@ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
 ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### d3-path@3.1.0
+
+```text
+Copyright 2015-2022 Mike Bostock
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
 ```
 
 ### d3-sankey@0.12.3
@@ -1237,7 +1237,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### layout-base@2.0.1, layout-base@1.0.2
+### layout-base@1.0.2, layout-base@2.0.1
 
 ```text
 MIT License
@@ -1315,7 +1315,7 @@ licenses; we recommend you read them, as their terms may differ from the
 terms above.
 ```
 
-### marked@16.4.2, marked@15.0.12
+### marked@15.0.12, marked@16.4.2
 
 ```text
 # License information

@@ -619,7 +619,8 @@
     "build": "tsc -b && node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
     "test": "vitest run --passWithNoTests",
-    "package": "vsce package --no-dependencies"
+    "notices": "node ../../scripts/third-party-notices.mjs --copy-to-extension",
+    "package": "pnpm run notices && vsce package --no-dependencies"
   },
   "dependencies": {
     "@vsagent/protocol": "workspace:*",

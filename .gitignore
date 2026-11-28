@@ -9,3 +9,4 @@ out/
 .codex/
 .pnpm-store/
 .verify-runs/
+packages/extension/THIRD_PARTY_NOTICES.md

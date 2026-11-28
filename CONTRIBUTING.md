@@ -54,6 +54,8 @@ The Extension Development Host loads `packages/extension/dist`, so build before 
 pnpm build && pnpm --filter vsagent package
 ```
 
+Packaging regenerates `THIRD_PARTY_NOTICES.md` from the built source maps (`scripts/third-party-notices.mjs`) and copies it into `packages/extension` for the VSIX (that copy is git-ignored). When dependencies change, refresh the committed root copy with `node scripts/third-party-notices.mjs` after `pnpm build`.
+
 The VSIX is written to `packages/extension/` and is self-contained (`vsce package --no-dependencies`). To build, package and install it into your own VS Code in one step, run `pnpm install:local` (needs the `code` CLI on PATH, or set `CODE_BIN`). `*.vsix` files are git-ignored. `scripts/install.sh` instead installs the latest released VSIX using an authenticated `gh` and the `code` CLI.
 
 ## Releasing
