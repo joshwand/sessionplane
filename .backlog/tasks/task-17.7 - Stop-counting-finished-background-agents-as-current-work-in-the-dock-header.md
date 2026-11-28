@@ -1,10 +1,11 @@
 ---
 id: TASK-17.7
 title: Stop counting finished background agents as current work in the dock header
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-11-28T08:56:09Z'
-updated_date: '2026-11-28T08:57:28Z'
+updated_date: '2026-11-28T09:09:55Z'
 labels:
   - m3
   - detached
@@ -46,6 +47,16 @@ created: 2026-11-28T08:57:28Z
 executor: claude
 session: 8397308f-1c2a-42fd-b874-f3d280d2385e
 User decision: drop finished background agents from the dock entirely (option c); transcripts remain reachable from the sidebar task tree. Leave queued; do not start implementation yet.
+
+---
+
+created: 2026-11-28T09:09:55Z
+
+---
+
+executor: claude
+session: 8397308f-1c2a-42fd-b874-f3d280d2385e
+starting: delegating implementation to a Sonnet worktree agent
 
 ---
 <!-- COMMENTS:END -->
