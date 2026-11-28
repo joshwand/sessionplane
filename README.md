@@ -1,21 +1,22 @@
 # vsagent
 
-A command center for your coding-agent harnesses: the agent CLIs such as Claude Code and Codex. vsagent shows every session on your machine in one place, whether you started it in a terminal or in vsagent, from your first session to the one running now. You can resume, start, watch and approve them from one interface.
+A command center for your coding-agent harnesses, such as Claude Code and Codex. Each session gets a full chat interface inside your IDE, where you start, resume and steer agents, approve their requests, and review their edits. Every session on your machine is in one place, including the ones you started in a terminal, so you can pick any of them up and keep going.
 
-vsagent works with whatever authentication and LLM gateway each harness already uses, including a company proxy or an on-prem endpoint. It needs no vsagent account and works with more than one agent vendor.
+vsagent works with multiple authentication and LLM gateway options, such as a company proxy or an on-prem endpoint.
 
-Today vsagent runs inside VS Code, with agents running on your own machine. Web and phone clients, agents on remote machines, and self-hosted deployments are planned; see [Where this is going](#where-this-is-going).
+Today vsagent runs inside VS Code, with agents running on your own machine. In the future we plan to add Web and phone clients, agents on remote machines, and self-hosted deployments; see [Where this is going](#where-this-is-going).
 
 ## When to use vsagent
 
 vsagent fits if you:
 
+- want to run and talk to your Claude Code and Codex agents in a full chat interface inside your editor;
 - run Claude Code, Codex or both, and want all their sessions, past and present, in one searchable place, including the ones you started in a terminal;
-- route agents through your own gateway, an on-prem model endpoint, or a mix of providers, and need every session to use that setup;
+- route agents through your own gateway, an on-prem model endpoint, or a mix of providers;
 - want agents to keep working after you close the editor, and to pick them up again later;
 - want one workflow that survives switching agent vendors.
 
-It is not a fit yet if you:
+It is not a fit **yet** if you:
 
 - need to manage agents from a phone or browser today;
 - run agents in the cloud or on remote machines;
@@ -23,14 +24,15 @@ It is not a fit yet if you:
 
 ## Features
 
-- Session discovery, history and search: the Sessions view lists Claude Code and Codex sessions from every project, with filtering, transcript search, pinning, archiving and read/unread marks.
-- Sessions keep running in the local daemon after you close VS Code, and you can reattach later.
-- Live status for each session, with permission requests approved or denied inline.
-- A chat panel per session with streaming output, plan review and slash-command and `@`-file completion.
-- File diffs of what an agent edited, and a command to attach the current editor selection to a chat (Claude sessions only).
-- Git worktree commands to list, merge and remove the worktrees your sessions use, from the Sessions view context menu.
-- Provider profiles that send a session through OpenRouter, Z.ai, the Anthropic API or your own gateway, with optional fallback when a provider returns a quota error. See [docs/providers.md](docs/providers.md).
-- Slash commands: Claude sessions get the full set; Codex sessions support `/compact` and `/rename`.
+- A full chat panel for every session: streaming output, thinking and tool calls, plan review, inline permission approval, switching permission mode mid-session, and slash-command and `@`-file completion. Codex sessions support only the `/compact` and `/rename` slash commands.
+- Visibility into delegated work: each subagent a session launches appears in the chat as its own card with live status, token use and its full transcript, and the Sessions view shows each session's running tasks.
+- Start new sessions in any project, in the main checkout or a fresh worktree, with the agent and provider you choose.
+- Resume any past session, including ones started in a terminal, and continue where it left off.
+- Sessions keep running in the local daemon after you close VS Code; reopen them later.
+- The Sessions view lists every session from every project, with live status (running, needs you, idle) and full-text transcript search.
+- File diffs of what an agent edited, and attaching the current editor selection to a chat (Claude sessions only).
+- Git worktree commands to list, merge and remove session worktrees, from the Sessions view context menu.
+- Provider profiles that send a session through OpenRouter, Z.ai, the Anthropic API or your own gateway, with optional fallback on quota errors. See [docs/providers.md](docs/providers.md).
 
 ## Status and requirements
 
@@ -49,6 +51,7 @@ To update, install the newer VSIX the same way.
 1. Click the Agent Sessions icon in the Activity Bar to open the Sessions view. Your existing Claude Code and Codex sessions appear automatically.
 2. Click a session to open it. A single click opens a preview tab that the next click replaces. Double-click the row, or type in the composer, to keep the tab open.
 3. Run `vsagent: New Session` from the Command Palette to start a new one. It asks for a folder, then, in a git repository, whether to work in the main checkout or a worktree, then which agent to use.
+4. Type in the composer and send. Permission requests appear in the chat for you to approve or deny.
 
 ## Privacy
 
