@@ -4,7 +4,7 @@ A command center for your coding-agent harnesses, such as Claude Code and Codex.
 
 vsagent works with multiple authentication and LLM gateway options, such as a company proxy or an on-prem endpoint.
 
-Today vsagent runs inside VS Code, with agents running on your own machine. In the future we plan to add Web and phone clients, agents on remote machines, and self-hosted deployments; see [Where this is going](#where-this-is-going).
+Today vsagent runs inside VS Code, with agents running on your own machine. In the future we plan to add web and phone clients, agents on remote machines, and self-hosted deployments; see [Where this is going](#where-this-is-going).
 
 ## When to use vsagent
 
@@ -14,7 +14,7 @@ vsagent fits if you:
 - run one or more supported harnesses, and want all their sessions, past and present, in one searchable place, including the ones you started in a terminal;
 - route agents through your own gateway, an on-prem model endpoint, or a mix of providers;
 - want agents to keep working after you close the editor, and to pick them up again later;
-- want one workflow that survives switching agent vendors.
+- want to keep the same workflow when you switch agent vendors.
 
 It is not a fit **yet** if you:
 
@@ -25,12 +25,13 @@ It is not a fit **yet** if you:
 ## Features
 
 - A full chat panel for every session: streaming output, thinking and tool calls, plan review, inline permission approval, switching permission mode mid-session, and slash-command and `@`-file completion.
-- Visibility into delegated work: each subagent a session launches appears in the chat as its own card with live status, token use and its full transcript, and the Sessions view shows each session's running tasks.
+- Each subagent a session launches appears in the chat as its own card, with live status, token use and its full transcript. The Sessions view shows each session's running tasks.
 - Start new sessions in any project, in the main checkout or a fresh worktree, with the agent and provider you choose.
 - Resume any past session, including ones started in a terminal, and continue where it left off.
 - Sessions keep running in the local daemon after you close VS Code; reopen them later.
 - The Sessions view lists every session from every project, with live status (running, needs you, idle) and full-text transcript search.
-- File diffs of what an agent edited, and attaching the current editor selection to a chat.
+- File diffs of an agent's edits.
+- Attach the current editor selection to a chat.
 - Git worktree commands to list, merge and remove session worktrees, from the Sessions view context menu.
 - Provider profiles that send a session through OpenRouter, Z.ai, the Anthropic API or your own gateway, with optional fallback on quota errors. See [docs/providers.md](docs/providers.md).
 
@@ -42,8 +43,8 @@ Some features depend on the harness; see [Supported harnesses](#supported-harnes
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Claude Code | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Codex CLI | Yes | Yes | Yes | Yes | Partial [^plan] | Yes | No | No | Partial [^slash] | No |
-| Pi | Planned | Planned | Planned | Planned | Planned | Planned | Planned | Planned | Planned | Planned |
-| Antigravity | Planned | Planned | Planned | Planned | Planned | Planned | Planned | Planned | Planned | Planned |
+
+Planned: Pi, Antigravity.
 
 Model switching, provider profiles and worktrees work for both implemented harnesses. History and resume include sessions started in a terminal.
 
@@ -71,7 +72,7 @@ To update, install the newer VSIX the same way.
 
 ## Privacy
 
-Everything runs on your machine. vsagent has no service of its own, no telemetry and no update checks. It reads each harness's session data and does not write to the harnesses' own data directories. A local daemon keeps sessions running after the editor closes. See [SECURITY.md](SECURITY.md) for the daemon token, file permissions, network requests and threat model.
+Everything runs on your machine. vsagent has no service of its own and sends no telemetry or update checks. It reads each harness's session data; any changes to that data are made by the harness itself. A local daemon keeps sessions running after the editor closes. See [SECURITY.md](SECURITY.md) for the daemon token, file permissions, network requests and threat model.
 
 ## Where this is going
 
