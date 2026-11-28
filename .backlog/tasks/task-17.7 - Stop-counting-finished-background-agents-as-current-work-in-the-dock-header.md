@@ -1,11 +1,11 @@
 ---
 id: TASK-17.7
 title: Stop counting finished background agents as current work in the dock header
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-28T08:56:09Z'
-updated_date: '2026-11-28T13:11:46Z'
+updated_date: '2026-11-28T13:13:04Z'
 labels:
   - m3
   - detached
@@ -23,18 +23,18 @@ With task-tree inspection on by default (TASK-17.6), the background-work dock he
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Finished background agents (any non-running state) are not counted in or shown as rows in the background-work dock
-- [ ] #2 With no running background agents and no jobs, the dock is hidden, apart from the existing retainEmpty focus-restoration case
-- [ ] #3 Running background agents are still counted and listed; finished agents stay reachable from the sidebar task tree
-- [ ] #4 Composer chip counts and job counts are unchanged
-- [ ] #5 Webview tests cover running-only, finished-only, and mixed background agents
-- [ ] #6 Design doc section 10 describes the resulting dock behavior
+- [x] #1 Finished background agents (any non-running state) are not counted in or shown as rows in the background-work dock
+- [x] #2 With no running background agents and no jobs, the dock is hidden, apart from the existing retainEmpty focus-restoration case
+- [x] #3 Running background agents are still counted and listed; finished agents stay reachable from the sidebar task tree
+- [x] #4 Composer chip counts and job counts are unchanged
+- [x] #5 Webview tests cover running-only, finished-only, and mixed background agents
+- [x] #6 Design doc section 10 describes the resulting dock behavior
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -82,3 +82,13 @@ starting: delegating implementation to a Sonnet worktree agent
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The background-work dock now counts and lists only running background subagents and tool runs. A finished agent leaves the dock, and its transcript stays reachable from the sidebar task tree. With no running agents and no jobs the dock hides, while the retainEmpty focus restoration keeps working. The fix is a running-state filter in selectBackgroundWork (packages/webview/src/work-projection.ts). Composer chip and job counts are unchanged; no other code reads the agents list. One side effect: a running child of a finished background agent now shows as a top-level dock row.
+
+Verification: the four new dock tests fail on the pre-fix code and pass after it. Before/after screenshots from a vite fixture showed the finished-only case going from '1 agent · 0 jobs · quiet' to a hidden dock, and the mixed case going from '2 agents' to '1 agent'. The screenshots were removed with the worktree, as the user asked. On main after the merge (649adb9), pnpm -r build and pnpm -r test pass with 2684 tests.
+
+Docs: m3-detached-work.md section 10 and one phrase in systemArchitecture.md. Session 8397308f-1c2a-42fd-b874-f3d280d2385e.
+<!-- SECTION:FINAL_SUMMARY:END -->
