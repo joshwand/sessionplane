@@ -141,7 +141,7 @@ so reconnecting an active thread does not open an idle delivery window.
 **Shared work UI:** `ChatPanels` obtains task/job snapshots and routes revisioned
 notifications. One webview `WorkProjection` supplies both `BackgroundWorkDock`
 and `ComposerWorkSummary`; reconnect/sequence gaps fence controls and retain stale
-facts until refresh. The dock shows jobs and explicitly background tasks; the
+facts until refresh. The dock shows jobs and running explicitly-background tasks; the
 composer combines blocking, delegated and detached summaries without making jobs
 block Send. When task-tree inspection is unavailable, the composer uses current
 `Session.tasks` for a scoped agent count and expandable agent details. Inspection

@@ -398,7 +398,7 @@ Older daemons that do not know `jobs.list` return `MethodNotFound`. The client h
 
 ## 10. Dock UX (TASK-17.3)
 
-The dock is persistent at the bottom of the session view, outside transcript and blocking lanes, following mock 5c and the established `--va-*` theme-token policy. It combines distinct typed projections: persistent process jobs and subagent tasks explicitly reported as background. A subagent dock row links to the same task-tree identity rather than creating a duplicate job. Unknown-lifetime tasks stay in the task tree with an unknown-lifetime label.
+The dock is persistent at the bottom of the session view, outside transcript and blocking lanes, following mock 5c and the established `--va-*` theme-token policy. It combines distinct typed projections: persistent process jobs and subagent tasks explicitly reported as background. A subagent dock row links to the same task-tree identity rather than creating a duplicate job. Only background subagents and tool runs in the `running` state are counted or listed; once one finishes (any other state) it leaves the dock, and its transcript stays reachable from the sidebar task tree. With no running background agents and no jobs the dock is hidden, except for the retained empty toggle that restores focus after a focused row disappears. Composer chip counts and job counts are computed independently of this filter. Unknown-lifetime tasks stay in the task tree with an unknown-lifetime label.
 
 Collapsed one-line state:
 

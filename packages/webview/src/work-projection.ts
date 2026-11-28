@@ -210,10 +210,11 @@ const backgroundWorkTask = (node: TaskNode): boolean =>
   node.summary.kind === 'subagent' || node.summary.kind === 'tool-run';
 
 /** Explicit background lifetime is required; unknown lifetime remains in the task tree. */
+// Only running background agents are dock rows; finished ones stay in the sidebar task tree.
 export function selectBackgroundWork(state: WorkProjectionState): BackgroundWorkSelection {
   const seen = new Set<string>();
   const agents = state.tasks.filter((node) => {
-    if (!backgroundWorkTask(node) || node.lifetime !== 'background') return false;
+    if (!backgroundWorkTask(node) || node.lifetime !== 'background' || node.summary.state !== 'running') return false;
     const key = taskKey(node.ref);
     if (seen.has(key)) return false;
     seen.add(key);
@@ -224,7 +225,7 @@ export function selectBackgroundWork(state: WorkProjectionState): BackgroundWork
     jobs: state.jobs,
     attentionJobs: state.jobs.filter((job) => job.state === 'failed' || job.state === 'lost' || job.state === 'unknown'),
     unreadJobs: state.jobs.filter((job) => job.output.unreadBytes > 0),
-    hasActiveWork: agents.some((node) => node.summary.state === 'running') || state.jobs.some(activeJob),
+    hasActiveWork: agents.length > 0 || state.jobs.some(activeJob),
     partialAgents: state.taskTree !== 'ready' || !state.discoveryComplete || state.tasks.some((node) => node.parentage === 'unresolved'),
     taskAvailability: state.taskTree,
     jobAvailability: state.detachedJobs,
