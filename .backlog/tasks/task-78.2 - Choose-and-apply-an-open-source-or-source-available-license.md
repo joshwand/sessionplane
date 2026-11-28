@@ -4,7 +4,7 @@ title: Choose and apply an open-source or source-available license
 status: To Do
 assignee: []
 created_date: '2026-11-11 18:20'
-updated_date: '2026-11-25 02:20'
+updated_date: '2026-11-28 06:07'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -36,4 +36,6 @@ packages/extension/LICENSE is proprietary "all rights reserved", which forbids u
 
 <!-- SECTION:NOTES:BEGIN -->
 [9ada3a9e-da1a-46f0-8ecb-091f4224997d] Decision (user): MIT. Reasons: no commercial plans; closed forks acceptable; outside contributions welcome via DCO sign-off; the product name is likely to change, so Apache-2.0's trademark clause buys little. Constraint found: packages/daemon/esbuild.mjs inlines @anthropic-ai/claude-agent-sdk (proprietary, 'All rights reserved', terms at https://code.claude.com/docs/en/legal-and-compliance) into dist/daemon.mjs, which ships in the VSIX; this rules out GPL/AGPL without a linking exception and makes a third-party notices file necessary. Not yet checked: whether Anthropic's terms permit redistributing the SDK inside a public VSIX. Copyright line names the author, not the product, so the rename (see TASK-78 rename subtask) does not block this task.
+
+[080caeca-3d8b-4b55-a69e-637d9daf2cd9] User decision (during TASK-78.3): license is MIT. LICENSE files and package.json license fields not yet changed.
 <!-- SECTION:NOTES:END -->

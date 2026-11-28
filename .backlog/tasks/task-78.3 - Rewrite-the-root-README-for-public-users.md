@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11 18:20'
-updated_date: '2026-11-27 06:02'
+updated_date: '2026-11-28 06:07'
 labels: []
 dependencies:
   - TASK-78.5
@@ -54,6 +54,8 @@ User decisions [080caeca-3d8b-4b55-a69e-637d9daf2cd9]: proceed before TASK-78.8 
 
 <!-- SECTION:NOTES:BEGIN -->
 [080caeca-3d8b-4b55-a69e-637d9daf2cd9] Implemented by delegated Sonnet worktree agent (771a78a providers move, f15cb71 README rewrite, bf0317d extension README + CONTRIBUTING note on scripts/install.sh); orchestrator fix 601a19d replaced an overbroad "sends nothing" claim with the actual network requests (provider model discovery, allowed remote image hosts; other fetch sites are 127.0.0.1 healthz). Merged as 4982dfd. Verified: docs/providers.md equals the old README section apart from heading levels; feature list and commands checked against packages/extension/package.json; privacy claims checked in server.ts (127.0.0.1 listen, randomBytes token), registration.ts (0600), idle.ts (45 min, blocked while runners active), auth-status.ts (read-only ~/.claude). All relative links resolve (script check). Not verified: Releases URL returns 404 anonymously because the repo is still private, so the install steps can only be exercised after the visibility flip; GitHub rendering not viewed. Proceeded ahead of TASK-78.8 by user decision; README uses "vsagent" and the rename will cover it. No license section by user decision (TASK-78.2). Remaining gh-only installer: scripts/install.sh (out of scope). Docs: repoStructure.md updated with docs/providers.md; systemArchitecture.md and designs unchanged (docs-only).
+
+[080caeca-3d8b-4b55-a69e-637d9daf2cd9] Persona review (newcomer, security, fact-check, editor) and landscape research led the user to redirect the README: lead with positioning (command center for agent harnesses wherever they run, any auth or LLM gateway incl. on-prem, harness-agnostic, no vendor lock-in; IDE today, web/phone/self-hosted planned), add "When to use vsagent" and a plain-list "Where this is going", cut implementation detail (env vars, permission enum, token/file-mode detail) to docs/SECURITY.md. User decisions: license MIT (stated in README); platforms macOS, Linux, Windows via WSL supported, native Windows untested; roadmap items unlinked; a worktree agent writes the draft for user review before any merge.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
