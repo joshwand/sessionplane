@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-28 06:22'
-updated_date: '2026-11-28 06:26'
+updated_date: '2026-11-28 06:29'
 labels:
   - bug
   - ux
@@ -33,6 +33,12 @@ extension.ts shows a VS Code warning toast via codexStatusNotifier (codex-status
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[d41d8bf5-988f-4825-96b0-f38eddea0a6c] Implemented on branch worktree-agent-afcd8c3ce6564413d (45b91fb by Sonnet subagent, 0930d4e review fix). codexStatusGate in extension codex-status.ts: daemon.status reports are stored silently unless a Codex panel is open; the notice is surfaced when Codex is picked in the new-session flow or a panel opens a Codex session. Review fix: moved a doc comment the change had detached from stillOpen, dropped a second surface call in ensureResumed (it duplicated the open-time toast). Verified in worktree: extension tsc clean, vitest 49 files / 750 tests passed. Not verified in a running VS Code window. No architecture/design update needed: neither describes the Codex status toast. Awaiting user approval to merge.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
