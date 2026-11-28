@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11T18:20:00Z'
-updated_date: '2026-11-28T07:08:22Z'
+updated_date: '2026-11-28T07:14:01Z'
 labels: []
 dependencies: []
 parent_task_id: TASK-78
@@ -39,6 +39,8 @@ packages/extension/LICENSE is proprietary "all rights reserved", which forbids u
 [9ada3a9e-da1a-46f0-8ecb-091f4224997d] Decision (user): MIT. Reasons: no commercial plans; closed forks acceptable; outside contributions welcome via DCO sign-off; the product name is likely to change, so Apache-2.0's trademark clause buys little. Constraint found: packages/daemon/esbuild.mjs inlines @anthropic-ai/claude-agent-sdk (proprietary, 'All rights reserved', terms at https://code.claude.com/docs/en/legal-and-compliance) into dist/daemon.mjs, which ships in the VSIX; this rules out GPL/AGPL without a linking exception and makes a third-party notices file necessary. Not yet checked: whether Anthropic's terms permit redistributing the SDK inside a public VSIX. Copyright line names the author, not the product, so the rename (see TASK-78 rename subtask) does not block this task.
 
 [080caeca-3d8b-4b55-a69e-637d9daf2cd9] User decision (during TASK-78.3): license is MIT. LICENSE files and package.json license fields not yet changed.
+
+[080caeca-3d8b-4b55-a69e-637d9daf2cd9] Delegated worktree agent, branch worktree-agent-a1115e611d8d987ad: fe0c35a (MIT LICENSE files, license MIT in all 7 package.json), 1dc82eb (THIRD_PARTY_NOTICES.md), c45f6cd (generator scripts/third-party-notices.mjs from build sourcemaps; package script and release.yml regenerate it; only root copy tracked). Orchestrator verified: LICENSE text, all license fields, VSIX contains extension/LICENSE.txt and extension/THIRD_PARTY_NOTICES.md, generator rerun is a no-op, content diff vs the hand-run version is version ordering plus the khroma row. Notable bundled licenses: elkjs EPL-2.0, dompurify MPL-2.0 OR Apache-2.0, chevrotain Apache-2.0. Merge approved by user; pending (merge command was blocked by the permission classifier).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
