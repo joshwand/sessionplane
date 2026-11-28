@@ -4,6 +4,7 @@ title: Stop counting finished background agents as current work in the dock head
 status: To Do
 assignee: []
 created_date: '2026-11-28T08:56:09Z'
+updated_date: '2026-11-28T08:57:28Z'
 labels:
   - m3
   - detached
@@ -21,11 +22,12 @@ With task-tree inspection on by default (TASK-17.6), the background-work dock he
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With only finished background agents, the collapsed dock header does not present them as a current agent count
-- [ ] #2 Running background agents are still counted in the header, and finished ones remain inspectable per the chosen design
-- [ ] #3 Composer chip counts and job counts are unchanged
-- [ ] #4 Webview tests cover running-only, finished-only, and mixed background agents
-- [ ] #5 Design doc section 10 describes the resulting header behavior
+- [ ] #1 Finished background agents (any non-running state) are not counted in or shown as rows in the background-work dock
+- [ ] #2 With no running background agents and no jobs, the dock is hidden, apart from the existing retainEmpty focus-restoration case
+- [ ] #3 Running background agents are still counted and listed; finished agents stay reachable from the sidebar task tree
+- [ ] #4 Composer chip counts and job counts are unchanged
+- [ ] #5 Webview tests cover running-only, finished-only, and mixed background agents
+- [ ] #6 Design doc section 10 describes the resulting dock behavior
 <!-- AC:END -->
 
 ## Definition of Done
@@ -33,3 +35,17 @@ With task-tree inspection on by default (TASK-17.6), the background-work dock he
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-28T08:57:28Z
+
+---
+
+executor: claude
+session: 8397308f-1c2a-42fd-b874-f3d280d2385e
+User decision: drop finished background agents from the dock entirely (option c); transcripts remain reachable from the sidebar task tree. Leave queued; do not start implementation yet.
+
+---
+<!-- COMMENTS:END -->
