@@ -1,9 +1,11 @@
 ---
 id: TASK-157
 title: Resume Claude sessions whose last recorded cwd was deleted
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-11-29T07:00:30Z'
+updated_date: '2026-11-29T07:15:05Z'
 labels:
   - daemon
   - resume
@@ -37,3 +39,23 @@ Also worth checking: Claude Code locates the transcript for --resume via the man
 - [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+[417415cc-002b-4cec-859b-3f16a7b286f9] de12ed6 on worktree-agent-abd1f702534868d8e (agent-abd1f702534868d8e; it could not see the task because its branch predates d22955d). Adds Session.launchCwd (first cwd whose mangled path matches the transcript project dir) and daemon/src/resume-cwd.ts; sessions.resume and replaceRunner use last cwd if it exists, else launchCwd, else RpcError naming missing dirs. rootPath/grouping unchanged. Orchestrator verified in worktree: typecheck clean; pnpm -r test all pass (daemon 1325, transcript 259, webview 1191, extension 748, protocol 85, session-view 75). Not verified: real SDK resume of session 080caeca; replaceRunner failure path has no test. Review item: test/setup/fixture-cwds-exist.ts globally stubs the resolver for daemon tests. Pending: user approval to merge; _memory reconciliation after merge.
+<!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-29T07:15:05Z
+
+---
+
+executor: claude
+session: 417415cc-002b-4cec-859b-3f16a7b286f9
+starting: delegated fix to worktree agent agent-abd1f702534868d8e
+
+---
+<!-- COMMENTS:END -->
