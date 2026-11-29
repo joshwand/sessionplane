@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-29T07:00:30Z'
-updated_date: '2026-11-29T07:25:06Z'
+updated_date: '2026-11-29T07:29:40Z'
 labels:
   - daemon
   - resume
@@ -59,6 +59,8 @@ Branch daemon results:
 Baseline, installed vsagent 0.5.0 daemon (pre-fix) on the same fixtures: sessions 1 and 2 both return ok:true, then daemon.log shows "ERROR runner error on session bbbbbbbb-...-00000000000{1,2}: ReferenceError: Claude Code native binary at /Users/josh/.local/bin/claude exists but failed to launch. This usually means the binary does not match this system's libc", which is the reported failure.
 
 Findings: (a) pre-fix, resume returned ok:true and failed asynchronously; post-fix, the missing-cwd case fails synchronously in the RPC. (b) Without CLAUDE_CONFIG_DIR set, the branch daemon's spawn succeeds but the CLI reports "No conversation found" because it reads the real ~/.claude; that is a fixture artifact. Not exercised: replaceRunner (quota-switch) failure path; real session 080caeca (needs merge, rebuild, extension reload).
+
+[417415cc-002b-4cec-859b-3f16a7b286f9] Merged into main as 2e5460a (user-approved). Merged main: typecheck clean; pnpm -r test all pass (daemon 1330 passed/5 skipped, extension 757, webview 1195, transcript 259, protocol 85, session-view 75). Docs: _memory/basicTruths/systemArchitecture.md runner paragraph now describes launchCwd and resolveResumeCwd (82edc8a); agent-lifecycle.md and other designs do not cover resume cwd, so no change. Worktree and branch removed. Remaining before Done: user approval; real session 080caeca resume after extension rebuild/reload not yet exercised.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
