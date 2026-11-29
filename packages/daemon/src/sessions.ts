@@ -347,6 +347,7 @@ export class SessionService {
       lastActivityAt: new Date(meta.mtimeMs).toISOString(),
       transcriptPath: meta.transcriptPath,
     };
+    if (meta.launchCwd !== undefined) session.launchCwd = meta.launchCwd;
     // Cold worktree recovery, for a worktree vsagent made and for one made
     // outside it alike. Grouping reads repoRootPath, so this is what keeps a
     // session launched in a worktree under the repo it is a checkout of
