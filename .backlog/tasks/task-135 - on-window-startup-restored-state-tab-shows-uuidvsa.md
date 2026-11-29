@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11T20:56:00Z'
-updated_date: '2026-11-29T07:21:35Z'
+updated_date: '2026-11-29T07:27:17Z'
 labels: []
 dependencies: []
 type: bug
@@ -70,6 +70,26 @@ Approach B (user-approved): title in the chat document URI, no .vsagent-session 
 - Video: [session.mp4](../../.verify-runs/2026-11-29T07-09-40-734Z-85232/session.mp4) (local only, not committed)
 
 [54eb4b7a-02dc-4e7c-b8d0-dca445ac848c / worktree agent-a3b7f8a9548b7d312] Chat tab URI is now vsagent-session:/<id>/<title> (chatDocumentUri, sessionIdFromChatUri; legacy suffix parsed); selector gains vsagent-session:/**; openPanel reuses the resolved or restored tab URI. Extension tests 757 pass, build ok. Live window restore unverified.
+
+## Verification evidence: FAIL
+
+- Run: `2026-11-29T07-24-42-865Z-37776`
+- Date: 2026-11-29
+- Git: `main` @ `2e5460a05dca`
+- Model: sonnet
+- Driver: 23 turns, cost $0.1944
+- Result: FAIL (2/4 items passed)
+- Video: [session.mp4](../../.verify-runs/2026-11-29T07-24-42-865Z-37776/session.mp4) (local only, not committed)
+- Report: [report.json](../../.verify-runs/2026-11-29T07-24-42-865Z-37776/report.json) (local only, not committed)
+
+| # | Item | Status | Note | Screenshot |
+| --- | --- | --- | --- | --- |
+| 1 | Open the session "Build VS Code extension for coding agent session management" from the Agent Sessions sidebar and pin or double-click its tab so it stays open. The tab label starts with "Build VS Code extension". | pass | The tab 'Build VS Code extension for coding agen…' is open and pinned (non-italic after double-click). | ![003-pinned-terminal.png](../../docs/verify-evidence/TASK-135/2026-11-29T07-24-42-865Z-37776/003-pinned-terminal.png) |
+| 2 | Rename that session: open a new integrated terminal (View > Terminal, or Ctrl+`), type exactly this single command and press Enter: echo '{"type":"custom-title","customTitle":"Renamed tab check","sessionId":"019c86c0-00af-4eb6-8a40-d15421d45872"}' >> /home/user/fixture-claude/projects/-Users-dev-work-vsagent/019c86c0-00af-4eb6-8a40-d15421d45872.jsonl  Then close or hide the terminal panel and wait about 3 seconds. The chat tab label and the sidebar row now read "Renamed tab check". | fail | The sidebar row and in-panel header read 'Renamed tab check', but the chat tab label still reads 'Build VS Code extension for coding agen…' about 9 seconds after the terminal was closed. | ![006-renamed-check-later.png](../../docs/verify-evidence/TASK-135/2026-11-29T07-24-42-865Z-37776/006-renamed-check-later.png) |
+| 3 | Open the session "worktree-session-refactor" from the sidebar so it becomes the active tab, with the "Renamed tab check" tab still open beside it in the same editor group. Count the chat tabs in the tab strip: there are exactly two. | pass | With worktree-session-refactor active, the tab strip has exactly two chat tabs, but the first is still labelled 'Build VS Code extension…' rather than 'Renamed tab check'. | ![007-two-tabs.png](../../docs/verify-evidence/TASK-135/2026-11-29T07-24-42-865Z-37776/007-two-tabs.png) |
+| 4 | Click the "Renamed tab check" row in the sidebar. VS Code switches to the existing "Renamed tab check" tab, and the tab strip still has exactly two chat tabs (no second tab for that session, and no tab labelled "Build VS Code extension..."). | fail | Clicking the sidebar row switched to the existing tab and the strip still has two tabs, but that tab is labelled 'Build VS Code extension for coding agen…', which this item says must not appear. | ![008-click-renamed-row.png](../../docs/verify-evidence/TASK-135/2026-11-29T07-24-42-865Z-37776/008-click-renamed-row.png) |
+
+[54eb4b7a-02dc-4e7c-b8d0-dca445ac848c] Rename run 2026-11-29T07-24-42-865Z-37776 on merged main (7758033): reopening a renamed session reveals its existing tab with no duplicate (items 3 and 4 show two tabs). New finding: after the rename (custom-title appended to the transcript), the sidebar row and the chat header read "Renamed tab check" but the tab label stayed "Build VS Code extension for coding agen..." 9s later. routeSessionUpdate posts the session to the webview and then sets panel.title in the same call, so the header updating means panel.title was set and VS Code did not show it. Not yet known whether this predates TASK-135.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
