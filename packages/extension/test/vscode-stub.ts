@@ -30,6 +30,8 @@ export const window = {
   },
   /** Tab events. A test fires `tabEvents` with closed tabs to drive the tab listener. */
   tabGroups: {
+    /** Tab groups; a test fills `all` with groups of tabs to model restored tabs. */
+    all: [] as { tabs: readonly unknown[] }[],
     onDidChangeTabs: (listener: (event: { closed: readonly unknown[] }) => void) => {
       return tabEvents.event(listener);
     },
@@ -194,9 +196,9 @@ export const ViewColumn = { Active: -1 } as const;
 export const TextEditorRevealType = { InCenter: 2 } as const;
 
 export class Uri {
-  private constructor(readonly fsPath: string) {}
+  private constructor(readonly fsPath: string, readonly scheme = 'file') {}
   get path(): string { return this.fsPath; }
-  static from(parts: { scheme: string; path: string }): Uri { return new Uri(parts.path); }
+  static from(parts: { scheme: string; path: string }): Uri { return new Uri(parts.path, parts.scheme); }
   static file(path: string): Uri {
     return new Uri(path);
   }

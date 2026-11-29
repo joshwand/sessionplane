@@ -46,8 +46,14 @@ const OUTDATED_DAEMON_FILE_SEARCH_MESSAGE =
 const MARK_READ_DEBOUNCE_MS = 500;
 
 const CHAT_VIEW_TYPE = 'vsagent.chat';
-/** File-name suffix of the virtual document each chat panel opens. */
+/** File-name suffix of the legacy virtual document URI, still parsed so restored tabs resolve. */
 const CHAT_DOCUMENT_SUFFIX = '.vsagent-session';
+/** URI scheme of the virtual document each chat panel opens. */
+const CHAT_DOCUMENT_SCHEME = 'vsagent-session';
+/** Path separator between the session id and the title in a chat document URI. */
+const CHAT_DOCUMENT_SEPARATOR = '/';
+/** Replaces path separators and control characters inside a title used as a URI segment. */
+const TITLE_SEGMENT_REPLACEMENT = '-';
 
 /** Shown when the attach-selection command runs with no chat panel to attach to. */
 const NO_CHAT_PANEL_MESSAGE = 'Open an agent chat first, then attach the selection to it.';
@@ -84,6 +90,30 @@ export function panelTitle(title: string | undefined): string {
     .join('')
     .trimEnd();
   return `${kept}${TITLE_ELLIPSIS}`;
+}
+
+/**
+ * Document URI of a session's chat tab: `vsagent-session:/<id>/<title>`. The
+ * path ends in the title, so VS Code labels a tab it has not resolved yet
+ * (a background tab after window restore) with the title instead of an id.
+ */
+export function chatDocumentUri(sessionId: string, title: string | undefined): vscode.Uri {
+  // eslint-disable-next-line no-control-regex
+  const segment = panelTitle(title).replace(/[/\\\u0000-\u001f\u007f]/g, TITLE_SEGMENT_REPLACEMENT);
+  return vscode.Uri.from({
+    scheme: CHAT_DOCUMENT_SCHEME,
+    path: `/${encodeURIComponent(sessionId)}${CHAT_DOCUMENT_SEPARATOR}${segment}`,
+  });
+}
+
+/** Session id of a chat document URI, in the current form or the legacy `/<id>.vsagent-session` form. */
+export function sessionIdFromChatUri(uri: vscode.Uri): string {
+  const path = uri.path.startsWith('/') ? uri.path.slice(1) : uri.path;
+  const separator = path.indexOf(CHAT_DOCUMENT_SEPARATOR);
+  const encoded = separator >= 0
+    ? path.slice(0, separator)
+    : path.endsWith(CHAT_DOCUMENT_SUFFIX) ? path.slice(0, -CHAT_DOCUMENT_SUFFIX.length) : path;
+  return decodeURIComponent(encoded);
 }
 
 type ViewMessage =
@@ -293,6 +323,8 @@ export class ChatPanels {
   private readonly tabCloseSubscription: vscode.Disposable;
   /** Latest session snapshot per open panel; `unread` decides whether a mark-read RPC is needed. */
   private readonly latestSessions = new Map<string, Session>();
+  /** URI each resolved panel's document was opened with; reopening reuses it so the tab is not duplicated. */
+  private readonly documentUris = new Map<string, vscode.Uri>();
   private readonly markReadTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly windowStateSubscription: vscode.Disposable;
   /**
@@ -318,14 +350,15 @@ export class ChatPanels {
     this.tabCloseSubscription = vscode.window.tabGroups.onDidChangeTabs((event) => {
       for (const tab of event.closed) {
         if (!(tab.input instanceof vscode.TabInputCustom) || tab.input.viewType !== CHAT_VIEW_TYPE) continue;
-        const sessionId = decodeURIComponent(tab.input.uri.path.slice(1, -CHAT_DOCUMENT_SUFFIX.length));
+        const sessionId = sessionIdFromChatUri(tab.input.uri);
         this.log(`chat tab closed session=${sessionId} at=${new Date().toISOString()} reason=${this.closeReason()} isPreview=${tab.isPreview} isPinned=${tab.isPinned}`);
       }
     });
     this.editorProvider = vscode.window.registerCustomEditorProvider(CHAT_VIEW_TYPE, {
       openCustomDocument: (uri) => ({ uri, dispose() {} }),
       resolveCustomEditor: (document, panel) => {
-        const sessionId = decodeURIComponent(document.uri.path.slice(1, -CHAT_DOCUMENT_SUFFIX.length));
+        const sessionId = sessionIdFromChatUri(document.uri);
+        this.documentUris.set(sessionId, document.uri);
         this.initializePanel(sessionId, panel);
       },
     }, {
@@ -795,7 +828,7 @@ export class ChatPanels {
 
   private openPanel(sessionId: string, preview: boolean, jump?: JumpTarget, preserveFocus = preview): Promise<void> {
     const request = this.opening.then(async () => {
-      const uri = vscode.Uri.from({ scheme: 'vsagent-session', path: `/${encodeURIComponent(sessionId)}${CHAT_DOCUMENT_SUFFIX}` });
+      const uri = await this.documentUriFor(sessionId);
       const existing = this.panels.get(sessionId);
       if (jump !== undefined && existing === undefined) this.pendingJumps.set(sessionId, jump);
       this.log(`chat open session=${sessionId} preview=${preview} existing=${existing !== undefined}`);
@@ -813,6 +846,37 @@ export class ChatPanels {
     });
     this.opening = request.catch((error) => this.log(`open chat failed: ${String(error)}`));
     return request;
+  }
+
+  /**
+   * URI to open a session's chat with. A session already has at most one tab,
+   * and its URI carries the title from when it was opened, so the tab's own URI
+   * is reused (resolved panel first, then unresolved restored tabs); a new
+   * URI with the current title is built only when no tab exists.
+   */
+  private async documentUriFor(sessionId: string): Promise<vscode.Uri> {
+    const resolved = this.documentUris.get(sessionId);
+    if (resolved !== undefined) return resolved;
+    for (const group of vscode.window.tabGroups.all) {
+      for (const tab of group.tabs) {
+        if (tab.input instanceof vscode.TabInputCustom && tab.input.viewType === CHAT_VIEW_TYPE
+          && sessionIdFromChatUri(tab.input.uri) === sessionId) return tab.input.uri;
+      }
+    }
+    return chatDocumentUri(sessionId, await this.knownTitle(sessionId));
+  }
+
+  /** Best known title of a session: the open snapshot, else the daemon's session list. */
+  private async knownTitle(sessionId: string): Promise<string | undefined> {
+    const latest = this.latestSessions.get(sessionId);
+    if (latest !== undefined) return latest.title;
+    try {
+      const sessions = await this.client.call('sessions.list', {});
+      return Array.isArray(sessions) ? sessions.find((session) => session.sessionId === sessionId)?.title : undefined;
+    } catch (error) {
+      this.log(`title lookup failed for ${sessionId}: ${String(error)}`);
+      return undefined;
+    }
   }
 
   private initializePanel(sessionId: string, panel: vscode.WebviewPanel): void {
@@ -833,6 +897,7 @@ export class ChatPanels {
     panel.onDidDispose(() => {
       this.log(`chat close session=${sessionId} at=${new Date().toISOString()} reason=${this.closeReason()}`);
       this.panels.delete(sessionId);
+      this.documentUris.delete(sessionId);
       this.latestSessions.delete(sessionId);
       clearTimeout(this.markReadTimers.get(sessionId));
       this.markReadTimers.delete(sessionId);

@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11T20:56:00Z'
-updated_date: '2026-11-29T07:12:02Z'
+updated_date: '2026-11-29T07:21:35Z'
 labels: []
 dependencies: []
 type: bug
@@ -68,6 +68,8 @@ Approach B (user-approved): title in the chat document URI, no .vsagent-session 
 - After reload, background tab unclicked: ![004-after-reload-2.png](../../docs/verify-evidence/TASK-135/2026-11-29T07-09-40-734Z-85232/004-after-reload-2.png)
 - Background tab clicked: ![005-background-tab-clicked.png](../../docs/verify-evidence/TASK-135/2026-11-29T07-09-40-734Z-85232/005-background-tab-clicked.png)
 - Video: [session.mp4](../../.verify-runs/2026-11-29T07-09-40-734Z-85232/session.mp4) (local only, not committed)
+
+[54eb4b7a-02dc-4e7c-b8d0-dca445ac848c / worktree agent-a3b7f8a9548b7d312] Chat tab URI is now vsagent-session:/<id>/<title> (chatDocumentUri, sessionIdFromChatUri; legacy suffix parsed); selector gains vsagent-session:/**; openPanel reuses the resolved or restored tab URI. Extension tests 757 pass, build ok. Live window restore unverified.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

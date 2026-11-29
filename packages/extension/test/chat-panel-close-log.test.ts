@@ -77,7 +77,7 @@ describe('chat panel open and close logging', () => {
 
   it('logs preview and pinned state of closed chat tabs only', () => {
     const { panels, lines } = harness();
-    const chatUri = Uri.from({ scheme: 'vsagent-session', path: '/s1.vsagent-session' });
+    const chatUri = Uri.from({ scheme: 'vsagent-session', path: '/s1/Some title' });
     tabEvents.fire({ closed: [
       { input: new TabInputCustom(chatUri, 'vsagent.chat'), isPreview: true, isPinned: false },
       { input: new TabInputCustom(chatUri, 'other.editor'), isPreview: true, isPinned: false },
