@@ -1,11 +1,11 @@
 ---
 id: TASK-157
 title: Resume Claude sessions whose last recorded cwd was deleted
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-29T07:00:30Z'
-updated_date: '2026-11-29T07:29:40Z'
+updated_date: '2026-11-29T07:37:57Z'
 labels:
   - daemon
   - resume
@@ -28,16 +28,16 @@ Also worth checking: Claude Code locates the transcript for --resume via the man
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Resuming a Claude session whose last recorded cwd is a deleted directory starts the runner in an existing directory from which Claude Code can find the transcript (the launch cwd / transcript project dir)
-- [ ] #2 If no usable cwd exists, resume fails with a clear RPC error naming the missing directory instead of the SDK libc message
-- [ ] #3 Unit tests cover the deleted-last-cwd case and the no-usable-cwd case
-- [ ] #4 Sidebar/project grouping behavior for sessions that moved into worktrees is unchanged or any change is documented
+- [x] #1 Resuming a Claude session whose last recorded cwd is a deleted directory starts the runner in an existing directory from which Claude Code can find the transcript (the launch cwd / transcript project dir)
+- [x] #2 If no usable cwd exists, resume fails with a clear RPC error naming the missing directory instead of the SDK libc message
+- [x] #3 Unit tests cover the deleted-last-cwd case and the no-usable-cwd case
+- [x] #4 Sidebar/project grouping behavior for sessions that moved into worktrees is unchanged or any change is documented
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
-- [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
+- [x] #1 Review systemArchitecture.md and affected basic truths against the delivered work; update them or record why no update is needed.
+- [x] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
 ## Implementation Notes
@@ -76,3 +76,9 @@ starting: delegated fix to worktree agent agent-abd1f702534868d8e
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+[417415cc-002b-4cec-859b-3f16a7b286f9] Resume no longer spawns Claude Code into a deleted directory. The transcript store records launchCwd (first cwd whose mangled path names the transcript's project dir) alongside the last cwd; daemon/src/resume-cwd.ts resolves the spawn cwd for sessions.resume and the quota-switch runner replacement: last cwd if it exists, else launchCwd, else an RPC error naming the missing directories. project.rootPath and sidebar grouping are unchanged. Verified at runtime against the real claude 2.1.332 binary through the daemon's WS RPC (runner cwd = launch dir for a deleted worktree; clear error when nothing exists; live worktree still resumes in place), with the pre-fix 0.5.0 daemon reproducing the libc error on the same fixtures. Full suite passes on merged main. Docs: systemArchitecture.md updated (82edc8a); no design covers resume cwd. Risks/follow-ups: test/setup/fixture-cwds-exist.ts stubs the resolver for all daemon tests; replaceRunner failure path has no dedicated test; the real session 080caeca was not resumed on a rebuilt extension.
+<!-- SECTION:FINAL_SUMMARY:END -->
