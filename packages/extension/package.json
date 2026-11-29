@@ -26,6 +26,9 @@
         "selector": [
           {
             "filenamePattern": "*.vsagent-session"
+          },
+          {
+            "filenamePattern": "vsagent-session:/**"
           }
         ],
         "priority": "option"

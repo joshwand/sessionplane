@@ -172,7 +172,7 @@ describe('opening a subagent from outside the transcript', () => {
     const { panels } = harness(() => undefined);
     const fake = fakePanel();
     panelMap(panels).set('s1', fake.panel);
-    customPanels.set('/s1.vsagent-session', { panel: fake.panel as never, preview: false });
+    customPanels.set('/s1/Agent Chat', { panel: fake.panel as never, preview: false });
     readySet(panels).add('s1');
 
     await panels.openSubagent('s1', {

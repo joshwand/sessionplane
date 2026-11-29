@@ -91,7 +91,7 @@ describe('jumping to a search hit from outside the transcript (B43 increment 4)'
     const { panels } = harness(() => undefined);
     const fake = fakePanel();
     panelMap(panels).set('s1', fake.panel);
-    customPanels.set('/s1.vsagent-session', { panel: fake.panel as never, preview: false });
+    customPanels.set('/s1/Agent Chat', { panel: fake.panel as never, preview: false });
     readySet(panels).add('s1');
 
     await panels.open('s1', { uuid: 'rec-1', cursor: '2048' });
@@ -150,7 +150,7 @@ describe('jumping to a search hit from outside the transcript (B43 increment 4)'
     const { panels } = harness(() => undefined);
     const fake = fakePanel();
     panelMap(panels).set('s1', fake.panel);
-    customPanels.set('/s1.vsagent-session', { panel: fake.panel as never, preview: false });
+    customPanels.set('/s1/Agent Chat', { panel: fake.panel as never, preview: false });
     readySet(panels).add('s1');
 
     await panels.open('s1');
