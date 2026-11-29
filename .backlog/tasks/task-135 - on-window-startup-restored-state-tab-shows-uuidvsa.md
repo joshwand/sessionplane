@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-11T20:56:00Z'
-updated_date: '2026-11-29T07:05:59Z'
+updated_date: '2026-11-29T07:12:02Z'
 labels: []
 dependencies: []
 type: bug
@@ -57,6 +57,17 @@ Approach B (user-approved): title in the chat document URI, no .vsagent-session 
 | 2 | Run "Developer: Reload Window" from the command palette and wait for the window to finish reloading. Without clicking the background (non-active) chat tab, take a screenshot of the tab strip: the background tab's label is a readable session title, not a UUID and not a name ending in ".vsagent-session". | pass | After the reload (the codex toast and refreshed sidebar show it happened), the background tab reads 'worktree-session-refactor', not a UUID or a '.vsagent-session' name. | ![003-after-reload.png](../../docs/verify-evidence/TASK-135/2026-11-29T07-01-25-357Z-23611/003-after-reload.png) |
 | 3 | Click the background chat tab. It shows that session's transcript, and its label is still the session title. | pass | Clicking the background tab shows the worktree-session-refactor transcript, and its tab label and header still show that title. | ![004-background-tab-clicked.png](../../docs/verify-evidence/TASK-135/2026-11-29T07-01-25-357Z-23611/004-background-tab-clicked.png) |
 | 4 | Click a session in the sidebar whose tab is already open. VS Code reveals the existing tab and no duplicate tab for that session appears. | pass | Clicking the already-open 'Build VS Code extension' session in the sidebar switched to its existing tab, and the strip still has only two tabs. | ![005-reveal-existing.png](../../docs/verify-evidence/TASK-135/2026-11-29T07-01-25-357Z-23611/005-reveal-existing.png) |
+
+## Verification evidence: multi-word title (manual review)
+
+- Run: `2026-11-29T07-09-40-734Z-85232` on `worktree-agent-a3b7f8a9548b7d312` @ `eeeade3`
+- Harness result: FAIL, because the driver's final message held two JSON objects (a malformed one, then a correction) and did not parse. Its corrected verdicts were pass on all 3 items, but the driver noted it did not observe the reload.
+- Manual review of session.mp4 by the orchestrator (54eb4b7a-02dc-4e7c-b8d0-dca445ac848c): the reload happened at about 38.5s (blank workbench, then sidebar "Loading..."). In every tab-strip frame from the first one after the reload, the background tab reads "Build VS Code extension for coding agen..." with spaces, before it was clicked.
+- Tab strip across the reload, 4 fps: ![tab-strip-across-reload.png](../../docs/verify-evidence/TASK-135/2026-11-29T07-09-40-734Z-85232/tab-strip-across-reload.png)
+- Frames around the reload, 2 fps: ![reload-frames.png](../../docs/verify-evidence/TASK-135/2026-11-29T07-09-40-734Z-85232/reload-frames.png)
+- After reload, background tab unclicked: ![004-after-reload-2.png](../../docs/verify-evidence/TASK-135/2026-11-29T07-09-40-734Z-85232/004-after-reload-2.png)
+- Background tab clicked: ![005-background-tab-clicked.png](../../docs/verify-evidence/TASK-135/2026-11-29T07-09-40-734Z-85232/005-background-tab-clicked.png)
+- Video: [session.mp4](../../.verify-runs/2026-11-29T07-09-40-734Z-85232/session.mp4) (local only, not committed)
 <!-- SECTION:NOTES:END -->
 
 ## Comments
