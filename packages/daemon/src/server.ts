@@ -37,6 +37,7 @@ import { ModelDiscoveryService } from './model-discovery.js';
 import { openAiCompatibleDiscoveryAdapter } from './discovery/openai-compatible.js';
 import { openRouterDiscoveryAdapter } from './discovery/openrouter.js';
 
+import { missingCwdMessage, resolveResumeCwd } from './resume-cwd.js';
 import { validateEnvironment, type ModelShortlistKey } from '@vsagent/protocol';
 import type {
   ChatItem,
@@ -4045,7 +4046,11 @@ export class DaemonServer {
     }
 
     const provider = session.provider ?? 'claude';
-    const start: RunnerStartOptions = { sessionId, cwd: session.project.rootPath };
+    const resumeCwd = resolveResumeCwd(session);
+    if ('missing' in resumeCwd) {
+      throw new RpcError(RpcErrorCodes.InternalError, missingCwdMessage(sessionId, resumeCwd.missing));
+    }
+    const start: RunnerStartOptions = { sessionId, cwd: resumeCwd.cwd };
     // Carry the transcript-recorded permission mode into the runner so a cold
     // session resumes in the mode it was left in, not the substrate default.
     if (session.permissionMode !== undefined) start.permissionMode = session.permissionMode;
@@ -5362,10 +5367,14 @@ export class DaemonServer {
     const { statusDetail } = opts;
     try {
       const session = await this.findSessionAnywhere(sessionId);
-      const cwd = session?.project.rootPath;
-      if (cwd === undefined || cwd === UNKNOWN_PROJECT_ROOT) {
+      if (session === undefined || session.project.rootPath === UNKNOWN_PROJECT_ROOT) {
         return { ok: false, reason: `${statusDetail} (could not reattach: no known working directory)` };
       }
+      const resumeCwd = resolveResumeCwd(session);
+      if ('missing' in resumeCwd) {
+        return { ok: false, reason: `${statusDetail} (${missingCwdMessage(sessionId, resumeCwd.missing)})` };
+      }
+      const cwd = resumeCwd.cwd;
 
       const state = this.runnerState.get(sessionId);
       const permissionMode = state?.permissionMode;
