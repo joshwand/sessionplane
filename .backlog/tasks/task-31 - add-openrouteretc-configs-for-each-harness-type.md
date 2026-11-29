@@ -5,9 +5,10 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-08-26 05:14'
-updated_date: '2026-11-21 22:51'
+updated_date: '2026-11-29 06:41'
 labels: []
 dependencies: []
+ordinal: 70000
 ---
 
 ## Description
