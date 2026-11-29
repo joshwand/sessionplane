@@ -3,15 +3,15 @@ id: TASK-78.8
 title: Choose and apply a new product name before going public
 status: To Do
 assignee: []
-created_date: '2026-11-25 02:20'
-updated_date: '2026-11-25 02:25'
+created_date: '2026-11-25T02:20:00Z'
+updated_date: '2026-11-29T08:02:24Z'
 labels: []
 dependencies: []
 references:
-  - 'https://code.visualstudio.com/brand'
+  - https://code.visualstudio.com/brand
   - >-
     https://www.microsoft.com/en-us/legal/IntellectualProperty/Trademarks/EN-US.aspx
-  - 'https://code.visualstudio.com/api/references/extension-manifest'
+  - https://code.visualstudio.com/api/references/extension-manifest
   - _memory/knowledgeBase/designs/web-remote-mvp.md
 parent_task_id: TASK-78
 ordinal: 272152
@@ -44,4 +44,6 @@ The name "vsagent" conflicts with Microsoft VS Code brand guidelines (https://co
 [9ada3a9e-da1a-46f0-8ecb-091f4224997d] Created from TASK-78.2 license discussion; user agreed the vsagent name should change before the public flip.
 
 [9ada3a9e-da1a-46f0-8ecb-091f4224997d] User direction: the "for Visual Studio Code" form applies only to the extension listing; the product name must stay editor-neutral because of the planned move toward web-native clients (TASK-16).
+
+[9301883a-fea1-4c26-942f-6424d74368d2 / step-1 agent] Step 1 done on branch worktree-agent-afbf953c696d648d3: renamed @vsagent/{daemon,protocol,session-view,transcript,webview} to @sessionplane/*, root vsagent-monorepo to sessionplane-monorepo, regenerated pnpm-lock.yaml via pnpm install. git grep '@vsagent/' outside .backlog/_memory is empty. Tests before and after identical: protocol 85, session-view 75, transcript 257, webview 1189 pass + 2 pre-existing failures (sidebar-view.test.tsx Sidebar clock), daemon 1319 pass/5 skipped, extension 748. Left: later steps (extension ID, settings/command IDs, ~/.vsagent, env vars, UI strings) and _memory updates by orchestrator.
 <!-- SECTION:NOTES:END -->
