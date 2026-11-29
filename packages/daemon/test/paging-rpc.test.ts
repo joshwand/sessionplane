@@ -10,8 +10,8 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import type { ChatItem, Session } from '@vsagent/protocol';
-import { loadSessionItems } from '@vsagent/transcript';
+import type { ChatItem, Session } from '@sessionplane/protocol';
+import { loadSessionItems } from '@sessionplane/transcript';
 
 import { DaemonServer } from '../src/server.js';
 import type { DaemonEnv } from '../src/env.js';

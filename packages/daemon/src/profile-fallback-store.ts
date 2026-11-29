@@ -1,5 +1,5 @@
 // Durable record of provider-fallback state, so a session's activeProfileId
-// and profileHistory (see Session in @vsagent/protocol) survive a daemon
+// and profileHistory (see Session in @sessionplane/protocol) survive a daemon
 // restart instead of living only in DaemonServer's in-memory maps.
 //
 // Deliberately minimal: one JSON file under the daemon's own state dir,
@@ -13,7 +13,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-import type { ProfileSwitchRecord } from '@vsagent/protocol';
+import type { ProfileSwitchRecord } from '@sessionplane/protocol';
 
 import type { DaemonEnv } from './env.js';
 

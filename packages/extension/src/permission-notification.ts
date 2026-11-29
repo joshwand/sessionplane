@@ -14,7 +14,7 @@ import {
   askUserQuestionInput,
   parseAskUserQuestion,
   type AskUserQuestion,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 /** Button that takes the user to the chat panel, where any question is answerable. */
 export const OPEN_CHAT_LABEL = 'Open Chat';

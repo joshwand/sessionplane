@@ -1,4 +1,4 @@
-import type { ChatItem } from '@vsagent/protocol';
+import type { ChatItem } from '@sessionplane/protocol';
 import { codexItemToChatItem } from './codex-items.js';
 
 export type CodexRequest = (method: string, params: unknown) => Promise<unknown>;

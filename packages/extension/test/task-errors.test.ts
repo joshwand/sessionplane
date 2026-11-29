@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { RpcErrorCodes } from '@vsagent/protocol';
+import { RpcErrorCodes } from '@sessionplane/protocol';
 
 import { DaemonRpcError } from '../src/daemon-client.js';
 import {

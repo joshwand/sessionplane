@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import type { Session } from '@vsagent/protocol';
+import type { Session } from '@sessionplane/protocol';
 import { codexItemToChatItem } from '../src/codex-items.js';
 import { searchCodexSession } from '../src/codex-search.js';
 import { CodexTaskTracker } from '../src/codex-session-features.js';

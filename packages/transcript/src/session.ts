@@ -7,7 +7,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
-import type { ChatItem } from '@vsagent/protocol';
+import type { ChatItem } from '@sessionplane/protocol';
 
 import { readHeadLines, readTailLines } from './io.js';
 import { parseLine, type ParsedLine } from './parser.js';

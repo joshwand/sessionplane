@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { Session, TaskSummary } from '@vsagent/protocol';
+import type { Session, TaskSummary } from '@sessionplane/protocol';
 
 import {
   buildSessionTree,

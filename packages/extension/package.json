@@ -622,16 +622,16 @@
     "package": "vsce package --no-dependencies"
   },
   "dependencies": {
-    "@vsagent/protocol": "workspace:*",
-    "@vsagent/session-view": "workspace:*",
+    "@sessionplane/protocol": "workspace:*",
+    "@sessionplane/session-view": "workspace:*",
     "ws": "^8.21.3"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
     "@types/vscode": "^1.95.0",
     "@types/ws": "^8.18.1",
-    "@vsagent/daemon": "workspace:*",
-    "@vsagent/webview": "workspace:*",
+    "@sessionplane/daemon": "workspace:*",
+    "@sessionplane/webview": "workspace:*",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^3.2.1",
     "mocha": "^11.8.0"

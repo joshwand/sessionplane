@@ -7,7 +7,7 @@ import * as assert from 'node:assert/strict';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 
-import type { ChatItem, DetachedJob, Session, TaskNode, TaskRef } from '@vsagent/protocol';
+import type { ChatItem, DetachedJob, Session, TaskNode, TaskRef } from '@sessionplane/protocol';
 
 import { ChatPanels } from '../chat-panel.js';
 import { DaemonClient } from '../daemon-client.js';

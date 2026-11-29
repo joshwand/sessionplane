@@ -7,8 +7,8 @@
 // only draws the two shapes, the open card and the line a superseded one
 // collapses to.
 
-import { formatTodoProgress, todoProgress } from '@vsagent/protocol';
-import type { TodoEntry, TodoStatus } from '@vsagent/protocol';
+import { formatTodoProgress, todoProgress } from '@sessionplane/protocol';
+import type { TodoEntry, TodoStatus } from '@sessionplane/protocol';
 
 /**
  * How each state is marked. Filled, half, and empty read as a progression at a

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { validateProfile, type ProviderProfile } from '@vsagent/protocol';
+import { validateProfile, type ProviderProfile } from '@sessionplane/protocol';
 
 import {
   ModelDiscoveryService,

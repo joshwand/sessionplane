@@ -1,7 +1,7 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { ChatItem, ProfileSwitchRecord, Session } from '@vsagent/protocol';
+import type { ChatItem, ProfileSwitchRecord, Session } from '@sessionplane/protocol';
 
 import {
   SessionHeader,

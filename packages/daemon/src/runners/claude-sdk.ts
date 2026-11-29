@@ -16,7 +16,7 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 
-import { isPermissionMode, type TaskSummary } from '@vsagent/protocol';
+import { isPermissionMode, type TaskSummary } from '@sessionplane/protocol';
 
 import { describeError, log } from '../log.js';
 

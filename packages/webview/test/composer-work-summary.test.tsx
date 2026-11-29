@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import type { DetachedJob, Session, TaskNode, TaskSummary } from '@vsagent/protocol';
+import type { DetachedJob, Session, TaskNode, TaskSummary } from '@sessionplane/protocol';
 
 import { App } from '../src/App.js';
 import { ComposerWorkSummary, SETTLED_AGENT_GRACE_MS } from '../src/ComposerWorkSummary.js';

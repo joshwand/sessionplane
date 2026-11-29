@@ -3,8 +3,8 @@ import { dirname, join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import type { ChatItem } from '@vsagent/protocol';
-import { formatChainSummary, formatDuration } from '@vsagent/protocol';
+import type { ChatItem } from '@sessionplane/protocol';
+import { formatChainSummary, formatDuration } from '@sessionplane/protocol';
 
 import { summarizeChain } from '../src/summary.js';
 import { loadSessionItems } from '../src/session.js';

@@ -1,6 +1,6 @@
 // Sidebar view state, and the row list the view renders from it. Both halves
 // are pure so they can be tested without a DOM. The grouping, scope and
-// archive rules come from the @vsagent/session-view package; what lives here is
+// archive rules come from the @sessionplane/session-view package; what lives here is
 // the shape the mocks ask for — a group row with a count pill over session rows
 // of up to three lines, each of which nests its delegated work as task rows.
 
@@ -15,7 +15,7 @@ import {
   type TaskKind,
   type TaskState,
   type TaskSummary,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 import { contextMeterText, formatTokens } from '../context-meter.js';
 import {
   ARCHIVED_GROUP_ID,
@@ -47,7 +47,7 @@ import {
   type SidebarSearchScope,
   type SidebarSearchStats,
   type TimeBucketId,
-} from '@vsagent/session-view';
+} from '@sessionplane/session-view';
 
 import type { SidebarHostMessage } from './bridge.js';
 
@@ -1375,7 +1375,7 @@ export const SEARCH_MAX_HITS_PER_SESSION = 5;
 
 /**
  * What the two results-header toggles start on, matching the daemon's own
- * defaults (`DEFAULT_SEARCH_FIELDS` in `@vsagent/transcript`): tool output is
+ * defaults (`DEFAULT_SEARCH_FIELDS` in `@sessionplane/transcript`): tool output is
  * most of the store's bytes and its noise, so it starts off; thinking is a
  * cheap field that is often the thing half-remembered, so it starts on.
  */
@@ -1521,7 +1521,7 @@ export function searchScope(
 /**
  * The same question the workspace chip asks of the list: is any of the paths
  * this session works in beneath a folder the window has open. Kept in step
- * with @vsagent/session-view's own rule, which is not exported.
+ * with @sessionplane/session-view's own rule, which is not exported.
  */
 function isInWorkspace(session: Session, roots: readonly string[]): boolean {
   const paths = [session.project.rootPath, session.repoRootPath, session.worktreePath].filter(

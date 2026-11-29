@@ -12,8 +12,8 @@ import { execFile } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import type { SessionStatus } from '@vsagent/protocol';
-import { readTailLines, watchPath } from '@vsagent/transcript';
+import type { SessionStatus } from '@sessionplane/protocol';
+import { readTailLines, watchPath } from '@sessionplane/transcript';
 
 import type { DaemonEnv } from './env.js';
 import { readAuthRequired } from './auth-status.js';

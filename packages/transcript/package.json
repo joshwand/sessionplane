@@ -1,5 +1,5 @@
 {
-  "name": "@vsagent/transcript",
+  "name": "@sessionplane/transcript",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -19,7 +19,7 @@
     "check:fixtures": "node scripts/check-fixture-leaks.mjs"
   },
   "dependencies": {
-    "@vsagent/protocol": "workspace:*",
+    "@sessionplane/protocol": "workspace:*",
     "zod": "^3.24.0"
   }
 }

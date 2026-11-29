@@ -19,7 +19,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 
-import type { SidebarSearchFields } from '@vsagent/session-view';
+import type { SidebarSearchFields } from '@sessionplane/session-view';
 
 import { RunningGlyph } from '../RunningGlyph.js';
 import { onSidebarHostMessage, sidebarVscodeApi, type SidebarViewMessage } from './bridge.js';

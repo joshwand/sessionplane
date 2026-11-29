@@ -10,7 +10,7 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import type { ChatItem, TaskSummary } from '@vsagent/protocol';
+import type { ChatItem, TaskSummary } from '@sessionplane/protocol';
 
 import { ChatItemView } from '../src/blocks.js';
 import {

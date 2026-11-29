@@ -1,7 +1,7 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { ChatItem, DiffHunk, ToolResultView } from '@vsagent/protocol';
+import type { ChatItem, DiffHunk, ToolResultView } from '@sessionplane/protocol';
 
 import { ChatItemView, toolOutputSegments, toolOutputText } from '../src/blocks.js';
 import { DiffCard, diffStatText, diffTotals, hunkCountText, showLinesText } from '../src/ResultCards.js';

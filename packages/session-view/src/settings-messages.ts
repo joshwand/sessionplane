@@ -2,7 +2,7 @@
 // single save request; host snapshots and results deliberately carry status,
 // never a stored secret or reference-backed value.
 
-import type { AgentProvider, ModelCatalogEntry, ModelDiscoveryConfig, ModelShortlist, PermissionMode } from '@vsagent/protocol';
+import type { AgentProvider, ModelCatalogEntry, ModelDiscoveryConfig, ModelShortlist, PermissionMode } from '@sessionplane/protocol';
 
 export type SettingsScope =
   | { kind: 'user' }

@@ -9,8 +9,8 @@ import { dirname, join } from 'node:path';
 
 import { WebSocket } from 'ws';
 
-import { RpcErrorCodes } from '@vsagent/protocol';
-import type { EventMap, EventName, RpcMethod, RpcRequestMap } from '@vsagent/protocol';
+import { RpcErrorCodes } from '@sessionplane/protocol';
+import type { EventMap, EventName, RpcMethod, RpcRequestMap } from '@sessionplane/protocol';
 import { withLoginShellPath } from './login-shell-path.js';
 
 const CONNECT_TIMEOUT_MS = 5_000;

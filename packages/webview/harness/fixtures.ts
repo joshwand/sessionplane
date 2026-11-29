@@ -1,4 +1,4 @@
-import type { ChatItem, Session } from '@vsagent/protocol';
+import type { ChatItem, Session } from '@sessionplane/protocol';
 
 import type { ModelChoice } from '../src/bridge.js';
 

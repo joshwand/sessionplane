@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { SettingsSnapshot, SettingsViewMessage, SettingsScopedValue } from '@vsagent/session-view';
+import type { SettingsSnapshot, SettingsViewMessage, SettingsScopedValue } from '@sessionplane/session-view';
 import { Settings } from '../src/settings/Settings.js';
 
 const posted: SettingsViewMessage[] = [];

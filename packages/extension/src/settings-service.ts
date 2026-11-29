@@ -10,7 +10,7 @@ import {
   type ModelShortlist,
   type ModelShortlistKey,
   type ProviderProfile,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 import { createHash } from 'node:crypto';
 import type {
   SettingsDefaultKey,
@@ -22,7 +22,7 @@ import type {
   SettingsScope,
   SettingsSnapshot,
   SettingsViewMessage,
-} from '@vsagent/session-view';
+} from '@sessionplane/session-view';
 
 import { resolvePermissionMode, PERMISSION_MODE_KEY } from './preferences.js';
 import { ENVIRONMENT_SECRET_PREFIX, environmentSecretKey, parsePlainEnvironmentMap, setEnvironmentSecret } from './environment-settings.js';

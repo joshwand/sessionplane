@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { RpcErrorCodes } from '@vsagent/protocol';
-import type { DaemonStatus } from '@vsagent/protocol';
+import { RpcErrorCodes } from '@sessionplane/protocol';
+import type { DaemonStatus } from '@sessionplane/protocol';
 
 import { DEV_BUILD_ID } from '../src/build-info.js';
 import { DaemonServer } from '../src/server.js';

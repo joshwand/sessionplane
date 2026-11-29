@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ProviderProfile } from '@vsagent/protocol';
+import type { ProviderProfile } from '@sessionplane/protocol';
 
 import { ModelDiscoveryService } from '../../src/model-discovery.js';
 import {

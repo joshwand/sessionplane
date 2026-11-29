@@ -19,7 +19,7 @@ import type {
   RunnerStartOptions,
   RunnerStatus,
 } from '../src/runners/runner.js';
-import type { Session } from '@vsagent/protocol';
+import type { Session } from '@sessionplane/protocol';
 
 const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-status-cache-'));
 const PROJECT_CWD = join(fixtureRoot, 'repo');

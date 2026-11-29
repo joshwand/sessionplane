@@ -5,8 +5,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
-import type { AgentProvider, ProjectRef, Session, SessionStatus } from '@vsagent/protocol';
-import { ClaudeStore, type LastToolUse, type SessionMeta } from '@vsagent/transcript';
+import type { AgentProvider, ProjectRef, Session, SessionStatus } from '@sessionplane/protocol';
+import { ClaudeStore, type LastToolUse, type SessionMeta } from '@sessionplane/transcript';
 
 import type { DaemonEnv } from './env.js';
 import { readAuthRequired } from './auth-status.js';

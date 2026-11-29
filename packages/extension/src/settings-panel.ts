@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
-import type { ModelShortlist, ModelShortlistKey } from '@vsagent/protocol';
-import type { SettingsHostMessage, SettingsScope, SettingsViewMessage } from '@vsagent/session-view';
+import type { ModelShortlist, ModelShortlistKey } from '@sessionplane/protocol';
+import type { SettingsHostMessage, SettingsScope, SettingsViewMessage } from '@sessionplane/session-view';
 import { CONFIG_SECTION } from './preferences.js';
 import { SettingsService, type SettingsStorage } from './settings-service.js';
 import { webviewHtml } from './webview-html.js';

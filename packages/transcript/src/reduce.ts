@@ -14,7 +14,7 @@ import {
   type TodoStatus,
   type ToolFileView,
   type ToolResultView,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 import type { RawAssistantLine, RawContentBlock, RawToolUseResult } from './raw.js';
 import { summarizeChain } from './summary.js';

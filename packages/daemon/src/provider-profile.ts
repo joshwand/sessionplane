@@ -1,6 +1,6 @@
 // Turning a provider profile into the launch settings a runner needs.
 //
-// The profile itself is harness-neutral data in @vsagent/protocol. This module
+// The profile itself is harness-neutral data in @sessionplane/protocol. This module
 // is where it becomes concrete, because the two harnesses take the same three
 // facts — endpoint, credential, model — through different doors:
 //
@@ -32,7 +32,7 @@ import {
   NO_AUTH_CREDENTIAL_PLACEHOLDER,
   type AgentProvider,
   type ProviderProfile,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 /**
  * Where a profile's credential came from, for display and for diagnosis.

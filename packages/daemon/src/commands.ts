@@ -4,7 +4,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import type { AgentProvider } from '@vsagent/protocol';
+import type { AgentProvider } from '@sessionplane/protocol';
 
 export interface SlashCommand {
   name: string;

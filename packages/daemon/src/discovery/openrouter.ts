@@ -1,4 +1,4 @@
-import { baseUrlFor, isValidContextLength, isValidPrice, type ModelPricing, type ProviderProfile } from '@vsagent/protocol';
+import { baseUrlFor, isValidContextLength, isValidPrice, type ModelPricing, type ProviderProfile } from '@sessionplane/protocol';
 
 import { DiscoveryError, type CatalogDiscoveryAdapter, type DiscoveredCatalogEntry } from '../model-discovery.js';
 

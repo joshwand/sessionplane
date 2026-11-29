@@ -7,7 +7,7 @@ import * as assert from 'node:assert';
 
 import * as vscode from 'vscode';
 
-import type { ProviderProfile } from '@vsagent/protocol';
+import type { ProviderProfile } from '@sessionplane/protocol';
 
 import {
   clearProfileSecret,

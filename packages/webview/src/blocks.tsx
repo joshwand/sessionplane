@@ -10,7 +10,7 @@ import {
   type ChatAttachment,
   type ChatItem,
   type ToolResultView,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 import { formatBytes } from './attachments.js';
 import { useIsCodex } from './provider.js';

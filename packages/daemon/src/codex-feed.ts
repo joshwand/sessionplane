@@ -1,5 +1,5 @@
-import type { ChatItem } from '@vsagent/protocol';
-import { summarizeChain } from '@vsagent/transcript';
+import type { ChatItem } from '@sessionplane/protocol';
+import { summarizeChain } from '@sessionplane/transcript';
 
 import { loadCodexPage } from './codex-history.js';
 import { codexItemToChatItem, codexThreadToChatItems } from './codex-items.js';

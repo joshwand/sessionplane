@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 
-import type { CodexAvailability, ProjectRef, Session } from '@vsagent/protocol';
+import type { CodexAvailability, ProjectRef, Session } from '@sessionplane/protocol';
 
 import { CODEX_NOT_INSTALLED_MESSAGE, CodexAppServerTransport } from './runners/codex-app-server.js';
 

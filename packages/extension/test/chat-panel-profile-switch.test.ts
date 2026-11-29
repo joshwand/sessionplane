@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { OPENROUTER_PRESET, RpcErrorCodes } from '@vsagent/protocol';
+import { OPENROUTER_PRESET, RpcErrorCodes } from '@sessionplane/protocol';
 
 import { ChatPanels, type ComposerProfileOption, type SetProfileResolution } from '../src/chat-panel.js';
 import { DaemonRpcError } from '../src/daemon-client.js';

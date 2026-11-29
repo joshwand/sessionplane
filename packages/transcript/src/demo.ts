@@ -1,5 +1,5 @@
 // Manual smoke harness: prints real projects/sessions from ~/.claude.
-// Run with: pnpm --filter @vsagent/transcript demo
+// Run with: pnpm --filter @sessionplane/transcript demo
 
 import { ClaudeStore } from './store.js';
 

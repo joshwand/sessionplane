@@ -6,8 +6,8 @@
 
 import { stat } from 'node:fs/promises';
 
-import { listSidecars, subagentsDirFor, type SidecarRef } from '@vsagent/transcript';
-import type { TaskSummary } from '@vsagent/protocol';
+import { listSidecars, subagentsDirFor, type SidecarRef } from '@sessionplane/transcript';
+import type { TaskSummary } from '@sessionplane/protocol';
 
 /** How a directory looked when the tasks were last derived from it. */
 interface DirStamp {

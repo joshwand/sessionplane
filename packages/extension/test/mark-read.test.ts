@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Session } from '@vsagent/protocol';
+import type { Session } from '@sessionplane/protocol';
 
 import { ChatPanels } from '../src/chat-panel.js';
 import { markSessionsRead } from '../src/extension.js';

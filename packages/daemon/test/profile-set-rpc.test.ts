@@ -10,8 +10,8 @@ import { dirname, join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { transcriptPathFor } from '@vsagent/transcript';
-import type { Session, ProviderProfile } from '@vsagent/protocol';
+import { transcriptPathFor } from '@sessionplane/transcript';
+import type { Session, ProviderProfile } from '@sessionplane/protocol';
 
 import { DaemonServer } from '../src/server.js';
 import type {

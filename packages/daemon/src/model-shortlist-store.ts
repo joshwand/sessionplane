@@ -11,7 +11,7 @@ import {
   MODEL_SHORTLIST_STAR_LIMIT,
   type ModelShortlist,
   type ModelShortlistKey,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 import type { DaemonEnv } from './env.js';
 

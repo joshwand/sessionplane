@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { TaskSummary } from '@vsagent/protocol';
+import type { TaskSummary } from '@sessionplane/protocol';
 import { codexUserInput, codexPermissionPolicies, codexContextUsage, CodexTaskTracker } from '../codex-session-features.js';
 
 import type { ThreadSettingsUpdateParams } from '../generated/codex/v2/ThreadSettingsUpdateParams.js';

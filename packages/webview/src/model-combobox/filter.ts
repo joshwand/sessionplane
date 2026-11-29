@@ -1,4 +1,4 @@
-import type { ModelPricing, ModelShortlist } from '@vsagent/protocol';
+import type { ModelPricing, ModelShortlist } from '@sessionplane/protocol';
 
 /** Neutral model shape shared by every host of the combobox. */
 export interface ModelComboboxItem {

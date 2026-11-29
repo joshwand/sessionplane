@@ -1,4 +1,4 @@
-import type { ChatItem } from '@vsagent/protocol';
+import type { ChatItem } from '@sessionplane/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { JobSessionDelivery, JobSessionDeliveryError, type JobMessageFeedLease } from '../src/job-session-delivery.js';
 

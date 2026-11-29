@@ -4,7 +4,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import type { ModelShortlist, Session } from '@vsagent/protocol';
+import type { ModelShortlist, Session } from '@sessionplane/protocol';
 
 import { App } from '../src/App.js';
 import type { HostMessage, ModelChoice, ViewMessage } from '../src/bridge.js';

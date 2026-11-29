@@ -8,7 +8,7 @@
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
-import type { TurnTokenEstimate } from '@vsagent/protocol';
+import type { TurnTokenEstimate } from '@sessionplane/protocol';
 
 import { AttachmentChips } from './AttachmentChips.js';
 import { FILE_INPUT_ACCEPT, mentionToken, type PendingAttachment } from './attachments.js';

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import type { ChatItem } from '@vsagent/protocol';
+import type { ChatItem } from '@sessionplane/protocol';
 
 import { loadSessionItems, loadSubagents } from '../src/session.js';
 import { ChainReducer, type SubagentSource } from '../src/reduce.js';

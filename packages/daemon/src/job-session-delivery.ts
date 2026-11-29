@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatItem } from '@vsagent/protocol';
+import type { ChatItem } from '@sessionplane/protocol';
 import type { Runner } from './runners/runner.js';
 
 export type JobMessageReceipt = { deliveryId: string; sessionId: string; provider: 'claude' | 'codex'; itemId: string; text: string; observedAt: string };

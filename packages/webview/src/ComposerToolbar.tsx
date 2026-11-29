@@ -14,7 +14,7 @@ import {
   isPermissionMode,
   type ModelShortlist,
   type Session,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 import type { ComposerProfileOption, ModelChoice } from './bridge.js';
 import { ModelCombobox, type ModelComboboxItem } from './ModelCombobox.js';

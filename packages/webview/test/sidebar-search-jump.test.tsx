@@ -8,7 +8,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { SearchHit } from '@vsagent/protocol';
+import type { SearchHit } from '@sessionplane/protocol';
 
 import { Sidebar } from '../src/sidebar/Sidebar.js';
 import type { SidebarHostMessage, SidebarViewMessage } from '../src/sidebar/bridge.js';

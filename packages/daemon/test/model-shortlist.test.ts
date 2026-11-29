@@ -11,7 +11,7 @@ import {
   type ModelShortlist,
   type ModelShortlistKey,
   type ProviderProfile,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 import {
   loadModelShortlistStore,

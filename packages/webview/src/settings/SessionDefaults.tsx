@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { PERMISSION_MODES, type AgentProvider } from '@vsagent/protocol';
-import type { SettingsDefaultKey, SettingsScopedValue, SettingsSnapshot, SettingsViewMessage } from '@vsagent/session-view';
+import { PERMISSION_MODES, type AgentProvider } from '@sessionplane/protocol';
+import type { SettingsDefaultKey, SettingsScopedValue, SettingsSnapshot, SettingsViewMessage } from '@sessionplane/session-view';
 
 import { ModelPicker } from './ModelPicker.js';
 import { useSettingsModels } from './useSettingsModels.js';

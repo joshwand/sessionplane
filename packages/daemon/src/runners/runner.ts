@@ -6,7 +6,7 @@
 // external sessions. The runner owns lifecycle, input, streaming deltas,
 // permission requests, and turn status.
 
-import type { TaskSummary } from '@vsagent/protocol';
+import type { TaskSummary } from '@sessionplane/protocol';
 
 import type { UserContentBlock } from '../attachments.js';
 import type { ResolvedProfile } from '../provider-profile.js';
@@ -48,11 +48,11 @@ export interface ModelChoice {
   /** Context window in tokens, only when the provider reports it. */
   contextLength?: number;
   /** Token prices in USD per million tokens, only when the provider reports both. */
-  pricing?: import('@vsagent/protocol').ModelPricing;
+  pricing?: import('@sessionplane/protocol').ModelPricing;
 }
 
 /** Context-window occupancy for the attached session. */
-export type RunnerContextUsage = import('@vsagent/protocol').ContextUsage;
+export type RunnerContextUsage = import('@sessionplane/protocol').ContextUsage;
 
 export interface RunnerEvents {
   /** A user-visible informational notice from a provider capability fallback. */

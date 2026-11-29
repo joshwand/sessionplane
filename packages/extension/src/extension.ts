@@ -4,9 +4,9 @@ import { basename, join } from 'node:path';
 
 import * as vscode from 'vscode';
 
-import { RpcErrorCodes } from '@vsagent/protocol';
-import type { AgentProvider, ProviderProfile, Session } from '@vsagent/protocol';
-import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from '@vsagent/session-view';
+import { RpcErrorCodes } from '@sessionplane/protocol';
+import type { AgentProvider, ProviderProfile, Session } from '@sessionplane/protocol';
+import { SCOPE_LABELS, SESSION_SCOPES, type SessionScope } from '@sessionplane/session-view';
 
 import { pickAgentAndProfile, resolvePickedProfile, resolveConfiguredSessionPick } from './agent-profile-picker.js';
 import { ChatPanels, type SetProfileResolution } from './chat-panel.js';
@@ -580,7 +580,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     onSequenceGap: () => panels?.workProjectionSequenceGap(),
     onEvent: (method, params) => {
       if (method === 'session.updated') {
-        const session = (params as { session: import('@vsagent/protocol').Session }).session;
+        const session = (params as { session: import('@sessionplane/protocol').Session }).session;
         sessionsView.upsert(session);
         panels?.routeSessionUpdate(session);
       } else if (method === 'session.removed') {
@@ -602,7 +602,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
           method,
           params as {
             sessionId: string;
-            item: import('@vsagent/protocol').ChatItem;
+            item: import('@sessionplane/protocol').ChatItem;
           },
         );
       } else if (method === 'chat.delta') {
@@ -629,14 +629,14 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       } else if (method === 'permission.resolved') {
         panels?.routePermissionResolved(params as { sessionId: string; requestId: string });
       } else if (method === 'models.shortlistChanged') {
-        const changed = params as { key: import('@vsagent/protocol').ModelShortlistKey; shortlist: import('@vsagent/protocol').ModelShortlist };
+        const changed = params as { key: import('@sessionplane/protocol').ModelShortlistKey; shortlist: import('@sessionplane/protocol').ModelShortlist };
         panels?.routeModelShortlistChanged(changed.key, changed.shortlist);
         settingsPanel.routeModelShortlistChanged(changed.key, changed.shortlist);
       } else if (method === 'tasks.updated' || method === 'tasks.removed' || method === 'job.updated' || method === 'job.removed') {
         panels?.routeWorkEvent(method, params as {
-          node?: import('@vsagent/protocol').TaskNode;
-          ref?: import('@vsagent/protocol').TaskRef;
-          job?: import('@vsagent/protocol').DetachedJob;
+          node?: import('@sessionplane/protocol').TaskNode;
+          ref?: import('@sessionplane/protocol').TaskRef;
+          job?: import('@sessionplane/protocol').DetachedJob;
           jobId?: string;
           revision: string;
         });

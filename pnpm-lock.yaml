@@ -38,10 +38,10 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: ^0.3.283
         version: 0.3.283(@anthropic-ai/sdk@0.116.0(zod@3.25.76))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@3.25.76))(zod@3.25.76)
-      '@vsagent/protocol':
+      '@sessionplane/protocol':
         specifier: workspace:*
         version: link:../protocol
-      '@vsagent/transcript':
+      '@sessionplane/transcript':
         specifier: workspace:*
         version: link:../transcript
       ws:
@@ -57,16 +57,22 @@ importers:
 
   packages/extension:
     dependencies:
-      '@vsagent/protocol':
+      '@sessionplane/protocol':
         specifier: workspace:*
         version: link:../protocol
-      '@vsagent/session-view':
+      '@sessionplane/session-view':
         specifier: workspace:*
         version: link:../session-view
       ws:
         specifier: ^8.21.3
         version: 8.21.3
     devDependencies:
+      '@sessionplane/daemon':
+        specifier: workspace:*
+        version: link:../daemon
+      '@sessionplane/webview':
+        specifier: workspace:*
+        version: link:../webview
       '@types/mocha':
         specifier: ^10.0.10
         version: 10.0.10
@@ -76,12 +82,6 @@ importers:
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.1
-      '@vsagent/daemon':
-        specifier: workspace:*
-        version: link:../daemon
-      '@vsagent/webview':
-        specifier: workspace:*
-        version: link:../webview
       '@vscode/test-electron':
         specifier: ^3.1.0
         version: 3.1.0(supports-color@8.1.1)
@@ -100,13 +100,13 @@ importers:
 
   packages/session-view:
     dependencies:
-      '@vsagent/protocol':
+      '@sessionplane/protocol':
         specifier: workspace:*
         version: link:../protocol
 
   packages/transcript:
     dependencies:
-      '@vsagent/protocol':
+      '@sessionplane/protocol':
         specifier: workspace:*
         version: link:../protocol
       zod:
@@ -115,15 +115,15 @@ importers:
 
   packages/webview:
     dependencies:
+      '@sessionplane/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@sessionplane/session-view':
+        specifier: workspace:*
+        version: link:../session-view
       '@tanstack/react-virtual':
         specifier: ^3.10.9
         version: 3.14.9(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      '@vsagent/protocol':
-        specifier: workspace:*
-        version: link:../protocol
-      '@vsagent/session-view':
-        specifier: workspace:*
-        version: link:../session-view
       dompurify:
         specifier: ^3.2.3
         version: 3.4.13
@@ -140,6 +140,9 @@ importers:
         specifier: ^18.3.1
         version: 18.3.1(react@18.3.1)
     devDependencies:
+      '@sessionplane/transcript':
+        specifier: workspace:*
+        version: link:../transcript
       '@testing-library/dom':
         specifier: ^10.4.1
         version: 10.4.1
@@ -155,9 +158,6 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^4.3.4
         version: 4.7.0(supports-color@8.1.1)(vite@6.4.3(@types/node@22.20.1))
-      '@vsagent/transcript':
-        specifier: workspace:*
-        version: link:../transcript
       jsdom:
         specifier: ^30.0.1
         version: 30.0.1
@@ -1162,6 +1162,7 @@ packages:
   '@secretlint/secretlint-rule-preset-recommend@10.2.2':
     resolution: {integrity: sha512-K3jPqjva8bQndDKJqctnGfwuAxU2n9XNCPtbXVI5JvC7FnQiNg/yWlQPbMUlBXtBoBGFYp08A94m6fvtc9v+zA==}
     engines: {node: '>=20.0.0'}
+    deprecated: Built into secretlint v14 and later. Remove this package; the rule id still works. https://github.com/secretlint/secretlint/blob/HEAD/docs/rules/preset-recommend.md
 
   '@secretlint/source-creator@10.2.2':
     resolution: {integrity: sha512-h6I87xJfwfUTgQ7irWq7UTdq/Bm1RuQ/fYhA3dtTIAop5BwSFmZyrchph4WcoEvbN460BWKmk4RYSvPElIIvxw==}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import type { SettingsEnvironmentRow, SettingsScope, SettingsViewMessage } from '@vsagent/session-view';
+import type { SettingsEnvironmentRow, SettingsScope, SettingsViewMessage } from '@sessionplane/session-view';
 
 type SaveEnvironment = Extract<SettingsViewMessage, { type: 'saveEnvironment' }>;
 type RemoveEnvironment = Extract<SettingsViewMessage, { type: 'removeEnvironment' }>;

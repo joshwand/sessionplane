@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { DetachedJob, TaskNode, TaskSummary } from '@vsagent/protocol';
+import type { DetachedJob, TaskNode, TaskSummary } from '@sessionplane/protocol';
 import { WorkProjection, selectComposerWorkSummary, selectWorkSummary } from '../src/work-projection.js';
 
 const task = (key: string, state: TaskNode['summary']['state'] = 'running', lifetime: TaskNode['lifetime'] = 'background'): TaskNode => ({

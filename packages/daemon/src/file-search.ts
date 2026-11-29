@@ -10,7 +10,7 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { FILE_SEARCH_LIMIT, type FileSuggestion } from '@vsagent/protocol';
+import { FILE_SEARCH_LIMIT, type FileSuggestion } from '@sessionplane/protocol';
 
 export { FILE_SEARCH_LIMIT };
 

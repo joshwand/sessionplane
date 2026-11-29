@@ -4,7 +4,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { DEFAULT_SIDECAR_MAX_BYTES } from '@vsagent/transcript';
+import { DEFAULT_SIDECAR_MAX_BYTES } from '@sessionplane/transcript';
 
 export interface DaemonEnv {
   /** Claude Code home (default ~/.claude). */

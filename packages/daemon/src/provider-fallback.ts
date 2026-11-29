@@ -9,7 +9,7 @@
 // the substrate's own committed contract. See runner.ts's RunnerStatusError
 // for the payload shape and where each runner sources it.
 
-import { translateModelId, type ProviderProfile } from '@vsagent/protocol';
+import { translateModelId, type ProviderProfile } from '@sessionplane/protocol';
 
 import type { RunnerStatusError } from './runners/runner.js';
 

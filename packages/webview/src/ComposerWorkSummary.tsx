@@ -3,7 +3,7 @@
 
 import { useEffect, useId, useMemo, useState } from 'react';
 
-import { formatDuration, type TaskSummary } from '@vsagent/protocol';
+import { formatDuration, type TaskSummary } from '@sessionplane/protocol';
 
 import { formatTokenCount } from './delegation.js';
 import { selectComposerWorkSummary, type WorkProjectionState } from './work-projection.js';

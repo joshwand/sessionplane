@@ -2,7 +2,7 @@
 // differently. Kept free of the vscode module so it can be unit tested;
 // chat-panel.ts posts whatever these return straight to the webview.
 
-import { RpcErrorCodes } from '@vsagent/protocol';
+import { RpcErrorCodes } from '@sessionplane/protocol';
 
 import { DaemonRpcError } from './daemon-client.js';
 

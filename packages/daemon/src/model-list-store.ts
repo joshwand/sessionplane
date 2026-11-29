@@ -12,7 +12,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-import type { AgentProvider } from '@vsagent/protocol';
+import type { AgentProvider } from '@sessionplane/protocol';
 
 import type { DaemonEnv } from './env.js';
 import type { ModelChoice } from './runners/runner.js';

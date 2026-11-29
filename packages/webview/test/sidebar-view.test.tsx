@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Session } from '@vsagent/protocol';
+import type { Session } from '@sessionplane/protocol';
 
 import { PENDING_FOCUS_TTL_MS, STOP_ERROR_TTL_MS, Sidebar } from '../src/sidebar/Sidebar.js';
 import type { SidebarHostMessage, SidebarViewMessage } from '../src/sidebar/bridge.js';

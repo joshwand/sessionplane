@@ -11,8 +11,8 @@ thread and consumes account usage; the temporary workspace and daemon state are
 removed afterward, while the thread remains in Codex history.
 
 ```sh
-pnpm --filter @vsagent/daemon build
-VSAGENT_CODEX_LIVE=1 pnpm --filter @vsagent/daemon test -- test/codex-live.test.ts
+pnpm --filter @sessionplane/daemon build
+VSAGENT_CODEX_LIVE=1 pnpm --filter @sessionplane/daemon test -- test/codex-live.test.ts
 ```
 
 Optionally set `VSAGENT_CODEX_MODEL` to a model available to the account.

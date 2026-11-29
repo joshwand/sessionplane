@@ -13,7 +13,7 @@ import {
   type Session,
   type SessionStatus,
   type TextAttachment,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 import { App } from '../src/App.js';
 import type { FileSuggestion, HostMessage, ViewMessage } from '../src/bridge.js';

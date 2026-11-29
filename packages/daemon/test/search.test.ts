@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { ClaudeStore } from '@vsagent/transcript';
+import { ClaudeStore } from '@sessionplane/transcript';
 
 import {
   SearchAbortedError,

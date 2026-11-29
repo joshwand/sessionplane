@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
-import type { Session } from '@vsagent/protocol';
+import type { Session } from '@sessionplane/protocol';
 import { Composer } from '../src/Composer.js';
 import { ChatItemView } from '../src/blocks.js';
 import { DiffCard } from '../src/ResultCards.js';

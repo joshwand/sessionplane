@@ -1,4 +1,4 @@
-import type { DetachedJob } from '@vsagent/protocol';
+import type { DetachedJob } from '@sessionplane/protocol';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { RpcErrorCodes } from '@vsagent/protocol';
+import { RpcErrorCodes } from '@sessionplane/protocol';
 
 import { window, customPanels } from '../test/vscode-stub.js';
 

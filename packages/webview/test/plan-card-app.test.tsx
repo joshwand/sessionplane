@@ -6,7 +6,7 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import type { ChatItem, Session, TodoEntry } from '@vsagent/protocol';
+import type { ChatItem, Session, TodoEntry } from '@sessionplane/protocol';
 
 import { App } from '../src/App.js';
 import type { HostMessage, ViewMessage } from '../src/bridge.js';

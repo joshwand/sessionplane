@@ -30,7 +30,7 @@ import {
   type AttachmentTokenEstimate,
   type ImageMediaType,
   type TurnTokenEstimate,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 /** A rejected attachment. Callers map this onto their own error surface. */
 export class AttachmentError extends Error {}
@@ -41,7 +41,7 @@ export class AttachmentError extends Error {}
  * so the runner boundary stays a plain JSON shape.
  */
 export type UserContentBlock =
-  | import('@vsagent/protocol').CodexNativeInput
+  | import('@sessionplane/protocol').CodexNativeInput
   | { type: 'text'; text: string }
   | {
       type: 'image';

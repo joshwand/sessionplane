@@ -9,8 +9,8 @@
 // `baseUrl`, the harness list, or the preset id: a wrong guess means sending
 // a request to an endpoint that never asked for it.
 
-import type { ProviderProfile } from '@vsagent/protocol';
-import { baseUrlFor, isValidContextLength } from '@vsagent/protocol';
+import type { ProviderProfile } from '@sessionplane/protocol';
+import { baseUrlFor, isValidContextLength } from '@sessionplane/protocol';
 
 import { DiscoveryError, type CatalogDiscoveryAdapter, type DiscoveredCatalogEntry } from '../model-discovery.js';
 

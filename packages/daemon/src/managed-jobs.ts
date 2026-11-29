@@ -6,7 +6,7 @@
 import { access, lstat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { DetachedJob, DetachedJobKind, DetachedJobProvenance, TaskRef } from '@vsagent/protocol';
+import type { DetachedJob, DetachedJobKind, DetachedJobProvenance, TaskRef } from '@sessionplane/protocol';
 import { JobRegistry, JobRegistryError, type CreateJobInput, type OutputUpdate } from './job-registry.js';
 import { JobSupervisorConnection, JobSupervisorError, launchSupervisor, verifyProcessIdentity, type ProcessIdentity, type SupervisorLaunch, type SupervisorStatus } from './job-supervisor.js';
 import type { OutputProjection } from './job-output-store.js';

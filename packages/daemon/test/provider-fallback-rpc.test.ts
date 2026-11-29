@@ -12,8 +12,8 @@ import { dirname, join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ProviderProfile } from '@vsagent/protocol';
-import { transcriptPathFor } from '@vsagent/transcript';
+import type { ProviderProfile } from '@sessionplane/protocol';
+import { transcriptPathFor } from '@sessionplane/transcript';
 
 import { DaemonServer } from '../src/server.js';
 import type {
@@ -1447,7 +1447,7 @@ describe('provider fallback chain over RPC', () => {
     client.close();
 
     // sessions.list on a restarted daemon discovers a session by scanning
-    // real Claude Code transcript files (@vsagent/transcript's ClaudeStore),
+    // real Claude Code transcript files (@sessionplane/transcript's ClaudeStore),
     // not through any in-memory record — the CapturingRunner in this suite
     // never writes one, since it stands in for a real SDK/CLI runner. Write
     // the minimal transcript CC itself would have produced, at the exact

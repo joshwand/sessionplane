@@ -28,7 +28,7 @@ import {
   type RawEnvelope,
   type RawMessage,
   type TailWindow,
-} from '@vsagent/transcript';
+} from '@sessionplane/transcript';
 
 import { forkSession } from '@anthropic-ai/claude-agent-sdk';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -37,7 +37,7 @@ import { ModelDiscoveryService } from './model-discovery.js';
 import { openAiCompatibleDiscoveryAdapter } from './discovery/openai-compatible.js';
 import { openRouterDiscoveryAdapter } from './discovery/openrouter.js';
 
-import { validateEnvironment, type ModelShortlistKey } from '@vsagent/protocol';
+import { validateEnvironment, type ModelShortlistKey } from '@sessionplane/protocol';
 import type {
   ChatItem,
   DaemonStatus,
@@ -46,8 +46,8 @@ import type {
   JsonRpcRequest,
   RpcMethod,
   RpcRequestMap,
-} from '@vsagent/protocol';
-import { isPermissionMode, PERMISSION_MODES, MODEL_SHORTLIST_STAR_LIMIT, RpcErrorCodes, translateLiveModel, validateProfile } from '@vsagent/protocol';
+} from '@sessionplane/protocol';
+import { isPermissionMode, PERMISSION_MODES, MODEL_SHORTLIST_STAR_LIMIT, RpcErrorCodes, translateLiveModel, validateProfile } from '@sessionplane/protocol';
 
 import type {
   AgentProvider,
@@ -57,7 +57,7 @@ import type {
   Session,
   SessionStatus,
   TaskSummary,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 import { AttachmentError, validateAttachments, type UserContentBlock, type ValidatedAttachments } from './attachments.js';
 import {
@@ -1428,14 +1428,14 @@ export class DaemonServer {
     return pending.finally(() => { set.delete(pending); if (set.size === 0) this.jobReadActivities.delete(jobId); });
   }
 
-  private async validateManagedJobProvenance(provenance: import('@vsagent/protocol').DetachedJobProvenance): Promise<boolean> {
+  private async validateManagedJobProvenance(provenance: import('@sessionplane/protocol').DetachedJobProvenance): Promise<boolean> {
     const task = provenance.task;
     if (task === undefined) return true;
     if (provenance.sessionId !== task.rootSessionId || await this.findSessionAnywhere(task.rootSessionId) === undefined) return false;
     return (await this.taskService?.get(task)) !== undefined;
   }
 
-  private async resolveAdoptionProvenance(value: unknown): Promise<{ provenance: import('@vsagent/protocol').DetachedJobProvenance; logRoots: string[] }> {
+  private async resolveAdoptionProvenance(value: unknown): Promise<{ provenance: import('@sessionplane/protocol').DetachedJobProvenance; logRoots: string[] }> {
     if (value !== undefined && !plainManagedProvenance(value)) throw new RpcError(RpcErrorCodes.InvalidParams, 'invalid adopted job provenance');
     const supplied = value as { sessionId?: string; turnId?: string; task?: { rootSessionId: string; taskKey: string } } | undefined;
     if (supplied?.task !== undefined && supplied.sessionId !== supplied.task.rootSessionId)
@@ -1454,7 +1454,7 @@ export class DaemonServer {
     };
   }
 
-  private async projectedJob(job: import('@vsagent/protocol').DetachedJob, sessionId?: string): Promise<import('@vsagent/protocol').DetachedJob> {
+  private async projectedJob(job: import('@sessionplane/protocol').DetachedJob, sessionId?: string): Promise<import('@sessionplane/protocol').DetachedJob> {
     const target = sessionId ?? job.sampling.targetSessionId ?? job.provenance.sessionId;
     try {
       const projection = await this.jobOutputProjection(job.jobId, target);
@@ -1552,7 +1552,7 @@ export class DaemonServer {
     return undefined;
   }
 
-  private async deliverJobSample(job: import('@vsagent/protocol').DetachedJob, sessionId: string, instruction: string, range: { after?: string; before?: string }, ack: boolean, completionId?: string) {
+  private async deliverJobSample(job: import('@sessionplane/protocol').DetachedJob, sessionId: string, instruction: string, range: { after?: string; before?: string }, ack: boolean, completionId?: string) {
     if (job.ownership === 'observed' && job.stale?.reason === 'store-error')
       throw new RpcError(RpcErrorCodes.JobOutputUnavailable, 'adopted job output is unavailable');
     const receipts = this.jobDeliveryReceipts;
@@ -1582,7 +1582,7 @@ export class DaemonServer {
     return { accepted: true as const, deliveredThrough: through, queued: false, job: this.withOutputProjection(latest, projected, sessionId) };
   }
 
-  private withOutputProjection(job: import('@vsagent/protocol').DetachedJob, projection: OutputProjection, responseTarget?: string) {
+  private withOutputProjection(job: import('@sessionplane/protocol').DetachedJob, projection: OutputProjection, responseTarget?: string) {
     return {
       ...job,
       sampling: { ...job.sampling, sampledCursor: projection.readerCursor, ...(responseTarget === undefined ? {} : { targetSessionId: responseTarget }) },

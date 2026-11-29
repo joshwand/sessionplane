@@ -12,8 +12,8 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { RpcErrorCodes } from '@vsagent/protocol';
-import { mangleProjectPath } from '@vsagent/transcript';
+import { RpcErrorCodes } from '@sessionplane/protocol';
+import { mangleProjectPath } from '@sessionplane/transcript';
 
 import { DaemonServer } from '../src/server.js';
 

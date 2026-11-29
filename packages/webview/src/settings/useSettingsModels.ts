@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentProvider, CatalogDiscoveryError, CatalogDiscoverySource, ModelCatalogEntry, ModelShortlist } from '@vsagent/protocol';
-import type { SettingsScope, SettingsViewMessage } from '@vsagent/session-view';
+import type { AgentProvider, CatalogDiscoveryError, CatalogDiscoverySource, ModelCatalogEntry, ModelShortlist } from '@sessionplane/protocol';
+import type { SettingsScope, SettingsViewMessage } from '@sessionplane/session-view';
 import { applyStar } from '../model-combobox/filter.js';
 import { onSettingsHostMessage, settingsVscodeApi } from './bridge.js';
 

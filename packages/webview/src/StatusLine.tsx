@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from 'react';
 
-import { formatDuration } from '@vsagent/protocol';
+import { formatDuration } from '@sessionplane/protocol';
 
 import {
   statusLineElapsedMs,

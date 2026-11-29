@@ -6,7 +6,7 @@
 
 import * as vscode from "vscode";
 
-import type { AgentProvider, ProviderProfile } from "@vsagent/protocol";
+import type { AgentProvider, ProviderProfile } from "@sessionplane/protocol";
 
 import type { ConfigurationReader } from "./preferences.js";
 import {

@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { Session } from '@vsagent/protocol';
+import type { Session } from '@sessionplane/protocol';
 
 const ProviderContext = createContext<Session['provider']>(undefined);
 export const SessionProvider = ProviderContext.Provider;

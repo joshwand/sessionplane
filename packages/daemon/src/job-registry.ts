@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
-import type { DetachedJob, DetachedJobCompletion, DetachedJobKind, DetachedJobOwnership, DetachedJobProvenance, DetachedJobState, TaskRef } from '@vsagent/protocol';
+import type { DetachedJob, DetachedJobCompletion, DetachedJobKind, DetachedJobOwnership, DetachedJobProvenance, DetachedJobState, TaskRef } from '@sessionplane/protocol';
 
 const STORE_VERSION = 1;
 const MAX_RECORD_BYTES = 1_048_576;

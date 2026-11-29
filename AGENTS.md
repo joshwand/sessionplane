@@ -101,7 +101,7 @@ unavailable tool does not waive isolation, review, verification, or task logging
 - During an edit loop, run the narrowest command that can fail. A single test file is
   about a second and a few hundred bytes of output:
 
-      pnpm --filter @vsagent/webview exec vitest run test/sidebar-model.test.ts
+      pnpm --filter @sessionplane/webview exec vitest run test/sidebar-model.test.ts
 
   The whole workspace is 18 seconds and 17KB, which is 1,755 tests across six packages:
 

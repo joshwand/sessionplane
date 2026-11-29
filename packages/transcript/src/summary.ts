@@ -3,7 +3,7 @@
 // already owns the chain, so this runs where the records are rather than
 // making every client re-walk the items it was just sent.
 
-import { TODO_WRITE_TOOL, chainTokens, type ChainSummary, type ChatItem } from '@vsagent/protocol';
+import { TODO_WRITE_TOOL, chainTokens, type ChainSummary, type ChatItem } from '@sessionplane/protocol';
 
 /**
  * Summarize a chain of reduced items — a subagent's conversation, or a run of

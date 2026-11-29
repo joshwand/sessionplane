@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { DetachedJob } from '@vsagent/protocol';
+import type { DetachedJob } from '@sessionplane/protocol';
 import { JobCompletionDelivery, type JobCompletionPorts } from '../src/job-completion-delivery.js';
 import type { CompletionDeliveryOutcome } from '../src/job-delivery-receipts.js';
 

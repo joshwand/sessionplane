@@ -15,7 +15,7 @@ import { useIsCodex, useSessionRoot } from './provider.js';
 // resolve something it does not; reverting an edit — the counterpart that
 // would make Keep mean something — needs a write path we do not have.
 
-import type { DiffHunk } from '@vsagent/protocol';
+import type { DiffHunk } from '@sessionplane/protocol';
 
 import { vscodeApi } from './bridge.js';
 import {

@@ -1,7 +1,7 @@
 // Browser fixture for the background-work dock: dark, light, and forced-colour
 // runs can load this production component without a daemon connection.
 import { createRoot } from 'react-dom/client';
-import type { DetachedJob, TaskNode } from '@vsagent/protocol';
+import type { DetachedJob, TaskNode } from '@sessionplane/protocol';
 import { BackgroundWorkDock } from '../src/BackgroundWorkDock.js';
 import '../src/style.css';
 

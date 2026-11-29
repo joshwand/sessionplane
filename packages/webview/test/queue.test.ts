@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { SessionStatus } from '@vsagent/protocol';
+import type { SessionStatus } from '@sessionplane/protocol';
 
 import {
   EMPTY_QUEUE,

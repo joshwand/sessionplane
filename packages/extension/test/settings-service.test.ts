@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { SettingsScope } from '@vsagent/session-view';
+import type { SettingsScope } from '@sessionplane/session-view';
 import { SettingsService, type SettingsStorage } from '../src/settings-service.js';
 
 const user: SettingsScope = { kind: 'user' };

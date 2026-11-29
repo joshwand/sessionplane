@@ -14,7 +14,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionService } from '../src/sessions.js';
 import type { DaemonEnv } from '../src/env.js';
-import type { SessionMeta, StoreScan } from '@vsagent/transcript';
+import type { SessionMeta, StoreScan } from '@sessionplane/transcript';
 
 const root = mkdtempSync(join(tmpdir(), 'vsagent-scan-cache-'));
 const claudeDir = join(root, '.claude');

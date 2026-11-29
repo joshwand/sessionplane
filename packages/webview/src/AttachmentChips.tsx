@@ -8,7 +8,7 @@
 
 import { useState } from 'react';
 
-import type { TurnTokenEstimate } from '@vsagent/protocol';
+import type { TurnTokenEstimate } from '@sessionplane/protocol';
 
 import { chipDetail, estimateAttachments, type PendingAttachment } from './attachments.js';
 import { formatTokens } from './ComposerToolbar.js';

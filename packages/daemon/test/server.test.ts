@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import type { ChatItem, Session } from '@vsagent/protocol';
+import type { ChatItem, Session } from '@sessionplane/protocol';
 
 import { DaemonServer } from '../src/server.js';
 import { backupHashForPath } from '../src/file-history.js';
