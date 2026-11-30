@@ -12,7 +12,7 @@ use the same default behavior. Empty primary means CLI authentication. A missing
 disabled or incompatible default refuses creation with repair guidance. Configuration
 is rechecked before launch; a changed default identity requires starting again.
 
-**New Session with Provider…** (`vsagent.newSessionWithProvider`) uses
+**New Session with Provider…** (`sessionplane.newSessionWithProvider`) uses
 `agent-profile-picker.ts` to offer explicit choices grouped by Claude and Codex.
 Each enabled configured primary comes first, followed by CLI authentication and
 other eligible profiles. Without an available primary, CLI authentication comes
@@ -38,7 +38,7 @@ the supplied profile again; an explicit CLI-auth launch clears the previous iden
 
 ## Launch environment and fallback boundary
 
-The extension resolves `vsagent.env`/secret references and per-profile environment
+The extension resolves `sessionplane.env`/secret references and per-profile environment
 settings using the session's available VS Code resource scope. Repositories outside
 open workspace folders do not have their `.vscode/settings.json` independently read.
 Secrets are supplied for launch, not stored in session/profile-history files.
@@ -69,7 +69,7 @@ selection is absent. TASK-31.6 is Done.
 
 ## Machine-local profile visibility
 
-`vsagent.disabledProviderProfiles` is a machine-scoped string array. Profile
+`sessionplane.disabledProviderProfiles` is a machine-scoped string array. Profile
 resolution retains all definitions and saved primary/fallback references; selection
 surfaces filter disabled IDs. New-session selection and the switch host reject
 disabled IDs even if a previously displayed choice has become stale. Session
@@ -224,7 +224,7 @@ webview `SessionHeader.tsx`, `ComposerToolbar.tsx`; extension `composer-profiles
 - Should the creation picker remember the last agent+profile per project, MRU-style,
   rather than always sorting the settings default first? Cheap to add later on top of
   the same picker; deliberately not in the first cut.
-- Should `vsagent.newSession` have a keybinding? None exists today.
+- Should `sessionplane.newSession` have a keybinding? None exists today.
 - The composer now has three `<select>` elements. They share a shrink rule with a
   minimum width and ellipsis; real narrow-width appearance has not been checked in
   a running panel.

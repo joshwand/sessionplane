@@ -100,7 +100,7 @@ over once a shipped preset or a provider-declared canonical names it.
 `GET /models` list, including LiteLLM proxies, LM Studio, llama.cpp server and vLLM.
 
 - Opt-in is explicit. A profile carries `modelDiscovery: { kind: 'openai-compatible';
-  url?: string }`, set in the `vsagent.providerProfiles` settings JSON for a custom
+  url?: string }`, set in the `sessionplane.providerProfiles` settings JSON for a custom
   profile or a preset override. It is validated by `validateProfile` and by the
   extension parser. The adapter never infers compatibility from the URL, the harness
   list or the preset ID. The settings editor exposes this in Advanced fields.

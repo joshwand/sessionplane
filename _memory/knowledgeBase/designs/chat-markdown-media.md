@@ -59,7 +59,7 @@ prompt-injected, so media rendering assumes hostile input.
 
 ## Remote images (shipped, TASK-127.3 and TASK-127.4)
 
-- Setting `vsagent.remoteImageHosts` (machine scope, so a repository's workspace
+- Setting `sessionplane.remoteImageHosts` (machine scope, so a repository's workspace
   settings cannot add hosts; default empty). Entries are bare hostnames or `*.host`
   wildcards matching subdomains, with at least two labels after `*.`. Schemes, ports,
   paths, a lone `*`, IP literals, `localhost` and `*.localhost` are ignored with a log

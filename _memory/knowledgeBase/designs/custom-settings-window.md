@@ -251,12 +251,12 @@ or a requirement to redefine existing TypeScript types.
 
 | Data | Existing storage | Meaning |
 | --- | --- | --- |
-| Profile definitions | `vsagent.providerProfiles[profileId]` | Built-in overrides or custom definitions |
-| Plain variables | `vsagent.env` or profile `env` | Variable name to literal value |
-| Secret variables | `vsagent.envSecrets` or profile `envSecrets` | Variable name to secret reference |
+| Profile definitions | `sessionplane.providerProfiles[profileId]` | Built-in overrides or custom definitions |
+| Plain variables | `sessionplane.env` or profile `env` | Variable name to literal value |
+| Secret variables | `sessionplane.envSecrets` or profile `envSecrets` | Variable name to secret reference |
 | Provider key | SecretStorage key `profileId` | Trimmed nonempty API key |
-| Environment secret | SecretStorage key `vsagent.environment.` + reference | Exact secret bytes |
-| Primary provider | `vsagent.claude.primaryProfile` / `vsagent.codex.primaryProfile` | Profile ID; empty means CLI login |
+| Environment secret | SecretStorage key `sessionplane.environment.` + reference | Exact secret bytes |
+| Primary provider | `sessionplane.claude.primaryProfile` / `sessionplane.codex.primaryProfile` | Profile ID; empty means CLI login |
 
 A profile definition contains:
 
@@ -303,12 +303,12 @@ For example, settings contain:
 
 ```json
 {
-  "vsagent.env": { "REGION": "us-east-1" },
-  "vsagent.envSecrets": { "GITHUB_TOKEN": "managed-<uuid>" }
+  "sessionplane.env": { "REGION": "us-east-1" },
+  "sessionplane.envSecrets": { "GITHUB_TOKEN": "managed-<uuid>" }
 }
 ```
 
-The token itself is stored only under `vsagent.environment.managed-<uuid>`.
+The token itself is stored only under `sessionplane.environment.managed-<uuid>`.
 
 The panel needs concrete profile and environment-row data: editable local values,
 inherited entries, credential presence, and errors. Form state holds original values,

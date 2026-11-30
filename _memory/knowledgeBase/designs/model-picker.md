@@ -30,7 +30,7 @@ Approved by the user:
    from ID strings.
 5. Stars and recents are stored by the daemon, keyed by profile ID (by provider for
    unprofiled sessions), so every client sees the same shortlist. They are usage state
-   and stay out of `vsagent.providerProfiles`.
+   and stay out of `sessionplane.providerProfiles`.
 6. Unprofiled sessions use the same combobox. The shortlist view applies only when the
    catalog has more than `MODEL_PICKER_SHORTLIST_THRESHOLD` entries; below it the
    picker lists every model, as the native lists do today.
