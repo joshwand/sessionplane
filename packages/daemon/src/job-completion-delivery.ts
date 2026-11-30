@@ -1,4 +1,4 @@
-import type { DetachedJob, DetachedJobCompletion } from '@vsagent/protocol';
+import type { DetachedJob, DetachedJobCompletion } from '@sessionplane/protocol';
 import type { CompletionDeliveryOutcome } from './job-delivery-receipts.js';
 
 export interface JobCompletionPorts {

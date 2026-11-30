@@ -13,7 +13,7 @@ import {
   type ModelCatalogEntry,
   type ModelDiscoveryConfig,
   type ProviderProfile,
-} from "@vsagent/protocol";
+} from "@sessionplane/protocol";
 
 import { parsePlainEnvironmentMap } from "./environment-settings.js";
 

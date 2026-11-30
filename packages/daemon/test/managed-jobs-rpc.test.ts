@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RpcErrorCodes } from '@vsagent/protocol';
+import { RpcErrorCodes } from '@sessionplane/protocol';
 import { DaemonServer } from '../src/server.js';
 import { IdleGovernor } from '../src/idle.js';
 import { JobSupervisorConnection, processIdentity } from '../src/job-supervisor.js';

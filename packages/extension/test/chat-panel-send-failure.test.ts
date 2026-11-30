@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { RpcErrorCodes, type Attachment } from '@vsagent/protocol';
+import { RpcErrorCodes, type Attachment } from '@sessionplane/protocol';
 
 import { ChatPanels } from '../src/chat-panel.js';
 import { DaemonRpcError } from '../src/daemon-client.js';

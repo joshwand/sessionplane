@@ -33,9 +33,9 @@ import {
   type SearchableText,
   type SearchField,
   type SessionMeta,
-} from '@vsagent/transcript';
+} from '@sessionplane/transcript';
 
-import type { SearchHit } from '@vsagent/protocol';
+import type { SearchHit } from '@sessionplane/protocol';
 
 /** Total hits returned when the caller names no cap. */
 export const SEARCH_MAX_HITS = 200;

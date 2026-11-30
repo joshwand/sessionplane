@@ -9,7 +9,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-import type { AgentProvider, SessionStatus } from '@vsagent/protocol';
+import type { AgentProvider, SessionStatus } from '@sessionplane/protocol';
 
 import type { DaemonEnv } from './env.js';
 

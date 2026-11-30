@@ -5,7 +5,7 @@
 // session's totals for a small transcript, and the daemon's incremental index,
 // which handles the transcripts too large for that scan.
 
-import type { SessionDiffStat } from '@vsagent/protocol';
+import type { SessionDiffStat } from '@sessionplane/protocol';
 
 import type { RawStructuredPatchHunk } from './raw.js';
 

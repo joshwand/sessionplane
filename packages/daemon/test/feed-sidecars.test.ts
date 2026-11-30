@@ -17,10 +17,10 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { ChatItem } from '@vsagent/protocol';
+import type { ChatItem } from '@sessionplane/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { SIDECAR_TRUNCATION_SUBTYPE } from '@vsagent/transcript';
+import { SIDECAR_TRUNCATION_SUBTYPE } from '@sessionplane/transcript';
 
 import { SessionFeed } from '../src/feed.js';
 import { SIDECAR_MAX_BYTES_ENV } from '../src/env.js';

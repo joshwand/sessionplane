@@ -1,7 +1,7 @@
 // Browser fixture for the production settings panel. Snapshots intentionally
 // contain secret status only; no fixture, state, or rendered DOM has key bytes.
 import { createRoot } from 'react-dom/client';
-import type { SettingsSnapshot, SettingsViewMessage, SettingsScopedValue } from '@vsagent/session-view';
+import type { SettingsSnapshot, SettingsViewMessage, SettingsScopedValue } from '@sessionplane/session-view';
 import { Settings } from '../src/settings/Settings.js';
 import '../src/settings.css';
 

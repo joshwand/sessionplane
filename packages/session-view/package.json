@@ -1,5 +1,5 @@
 {
-  "name": "@vsagent/session-view",
+  "name": "@sessionplane/session-view",
   "version": "0.0.1",
   "license": "MIT",
   "private": true,
@@ -18,6 +18,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@vsagent/protocol": "workspace:*"
+    "@sessionplane/protocol": "workspace:*"
   }
 }

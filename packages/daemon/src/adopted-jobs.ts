@@ -7,7 +7,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { DetachedJob, DetachedJobProvenance } from '@vsagent/protocol';
+import type { DetachedJob, DetachedJobProvenance } from '@sessionplane/protocol';
 import { JobRegistry, MAX_RETAINED_JOBS, type OutputUpdate } from './job-registry.js';
 import { JobOutputStore, type OutputProjection } from './job-output-store.js';
 import { processIdentity, type ProcessIdentity } from './job-supervisor.js';

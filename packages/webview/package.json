@@ -1,5 +1,5 @@
 {
-  "name": "@vsagent/webview",
+  "name": "@sessionplane/webview",
   "version": "0.0.1",
   "license": "MIT",
   "private": true,
@@ -12,8 +12,8 @@
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.10.9",
-    "@vsagent/protocol": "workspace:*",
-    "@vsagent/session-view": "workspace:*",
+    "@sessionplane/protocol": "workspace:*",
+    "@sessionplane/session-view": "workspace:*",
     "dompurify": "^3.2.3",
     "marked": "^15.0.4",
     "mermaid": "^12.2.0",
@@ -26,7 +26,7 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
-    "@vsagent/transcript": "workspace:*",
+    "@sessionplane/transcript": "workspace:*",
     "jsdom": "^30.0.1",
     "vite": "^6.0.0"
   }

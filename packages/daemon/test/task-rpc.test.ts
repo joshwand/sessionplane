@@ -9,8 +9,8 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { mangleProjectPath } from '@vsagent/transcript';
-import type { ChainSummary, ChatItem, TaskSummary } from '@vsagent/protocol';
+import { mangleProjectPath } from '@sessionplane/transcript';
+import type { ChainSummary, ChatItem, TaskSummary } from '@sessionplane/protocol';
 
 import { DaemonServer } from '../src/server.js';
 import type {

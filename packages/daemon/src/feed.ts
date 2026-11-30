@@ -4,7 +4,7 @@
 
 import { stat } from 'node:fs/promises';
 
-import type { ChatItem } from '@vsagent/protocol';
+import type { ChatItem } from '@sessionplane/protocol';
 import {
   ChainReducer,
   JsonlTailReader,
@@ -23,7 +23,7 @@ import {
   type ParsedLine,
   type SidecarRef,
   type SubagentSource,
-} from '@vsagent/transcript';
+} from '@sessionplane/transcript';
 
 import { envInt, resolveSidecarMaxBytes } from './env.js';
 import { describeError, log } from './log.js';

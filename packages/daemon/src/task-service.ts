@@ -1,5 +1,5 @@
 // Provider-independent, read-only reconciliation over the durable task registry.
-import type { TaskNode, TaskRef, TaskTranscriptResolution } from '@vsagent/protocol';
+import type { TaskNode, TaskRef, TaskTranscriptResolution } from '@sessionplane/protocol';
 
 import { TaskRegistry, type ProviderTaskIdentity, type TaskObservation, type TaskRegistryEvent } from './task-registry.js';
 

@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { ClaudeSdkRunner } from '../src/runners/claude-sdk.js';
 import type { RunnerEvents } from '../src/runners/runner.js';
 import type { RunnerStatus } from '../src/runners/runner.js';
-import type { TaskSummary } from '@vsagent/protocol';
+import type { TaskSummary } from '@sessionplane/protocol';
 
 const TASK_ID = 'a44f128d479fc688e';
 

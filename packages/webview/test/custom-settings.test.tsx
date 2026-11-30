@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SettingsSnapshot } from '@vsagent/session-view';
+import type { SettingsSnapshot } from '@sessionplane/session-view';
 import { pick, stubElementSizes } from './model-picker-helpers.js';
 import { Settings } from '../src/settings/Settings.js';
-import { DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR, DEFAULT_CODEX_CREDENTIAL_ENV_VAR } from '@vsagent/protocol';
+import { DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR, DEFAULT_CODEX_CREDENTIAL_ENV_VAR } from '@sessionplane/protocol';
 
 stubElementSizes();
 const posted: unknown[] = [];

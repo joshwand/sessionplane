@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { FILE_SEARCH_LIMIT, MAX_ATTACHMENT_BYTES, RpcErrorCodes } from '@vsagent/protocol';
+import { FILE_SEARCH_LIMIT, MAX_ATTACHMENT_BYTES, RpcErrorCodes } from '@sessionplane/protocol';
 
 import { ChatPanels } from '../src/chat-panel.js';
 import { DaemonRpcError } from '../src/daemon-client.js';

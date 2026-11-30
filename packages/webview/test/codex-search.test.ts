@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { SearchHit } from '@vsagent/protocol';
+import type { SearchHit } from '@sessionplane/protocol';
 import { applySearchMessage, searchRows, startSearch } from '../src/sidebar/model.js';
 const hit = (id: string, provider: 'claude' | 'codex'): SearchHit => ({ sessionId: id, provider, projectPath: '/tmp', sessionTitle: id, uuid: 'u', field: 'user', snippet: 'query', ranges: [[0, 5]], cursor: '0', score: 1 });
 it('segments Codex and Claude results and preserves provider-failure warnings', () => {

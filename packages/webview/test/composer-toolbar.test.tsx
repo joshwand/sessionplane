@@ -7,7 +7,7 @@ import {
   PERMISSION_MODE_CHOICES,
   type ModelShortlist,
   type Session,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 import {
   ComposerPickers,

@@ -20,7 +20,7 @@
 // is missing or unreadable.
 //
 // Usage: node check-fixture-leaks.mjs [path...]   (default: ../test/fixtures)
-//        pnpm --filter @vsagent/transcript run check:fixtures
+//        pnpm --filter @sessionplane/transcript run check:fixtures
 // Scrub a transcript into a fixture (including sidecar meta files) with
 // scrub-fixture.mjs.
 

@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { MAX_ATTACHMENT_BYTES } from '@vsagent/protocol';
+import { MAX_ATTACHMENT_BYTES } from '@sessionplane/protocol';
 
 // Resolved through the same alias the extension's `vscode` import uses.
 import { window, workspace } from './vscode-stub.js';

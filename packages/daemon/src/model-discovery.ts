@@ -4,7 +4,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { isValidContextLength, parseModelPricing, withCatalogOverrides, type ModelPricing, type CatalogDiscoveryError, type CatalogDiscoverySource, type ModelCatalogEntry, type ProviderProfile } from '@vsagent/protocol';
+import { isValidContextLength, parseModelPricing, withCatalogOverrides, type ModelPricing, type CatalogDiscoveryError, type CatalogDiscoverySource, type ModelCatalogEntry, type ProviderProfile } from '@sessionplane/protocol';
 
 /** How long a fetched catalog is reused before a lookup refetches it. */
 export const DISCOVERY_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes

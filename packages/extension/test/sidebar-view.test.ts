@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import type { SearchHit, Session } from '@vsagent/protocol';
+import type { SearchHit, Session } from '@sessionplane/protocol';
 
 import { commands, window, workspace } from '../test/vscode-stub.js';
 

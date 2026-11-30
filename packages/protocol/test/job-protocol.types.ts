@@ -1,4 +1,4 @@
-// This fixture is compiled by `pnpm --filter @vsagent/protocol test`.
+// This fixture is compiled by `pnpm --filter @sessionplane/protocol test`.
 // It covers the additive detached-job surface without requiring a daemon.
 import type { DetachedJob, EventMap, RpcRequestMap, TaskNode } from '../src/index.js';
 

@@ -16,7 +16,7 @@ import { resolve } from 'node:path';
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import type { ChatItem } from '@vsagent/protocol';
+import type { ChatItem } from '@sessionplane/protocol';
 
 import { ChatItemView } from '../src/blocks.js';
 import { SUMMARY_ARG_MAX } from '../src/toolText.js';

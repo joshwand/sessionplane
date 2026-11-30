@@ -12,7 +12,7 @@ import {
   askUserQuestionInput,
   parseAskUserQuestion,
   type AskUserQuestion,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 import { vscodeApi } from './bridge.js';
 import { Markdown } from './markdown.js';
@@ -91,7 +91,7 @@ function GenericPermissionCard({ request }: { request: PermissionRequestState })
 }
 
 /**
- * The wire shape and its parser live in @vsagent/protocol: the extension's
+ * The wire shape and its parser live in @sessionplane/protocol: the extension's
  * notification path answers the same tool call, and one parser keeps the two
  * from drifting. Re-exported under the name this webview's callers already use.
  */

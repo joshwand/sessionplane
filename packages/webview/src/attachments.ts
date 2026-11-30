@@ -32,7 +32,7 @@ import {
   type Attachment,
   type AttachmentTokenEstimate,
   type TurnTokenEstimate,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 /** Where an attachment came from, which is what its chip says it is. */
 export type AttachmentSource = 'paste' | 'file' | 'selection';

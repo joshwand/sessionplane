@@ -1,7 +1,7 @@
 import { act, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { ChatItem, TaskSummary } from '@vsagent/protocol';
+import type { ChatItem, TaskSummary } from '@sessionplane/protocol';
 
 import { StatusLine } from '../src/StatusLine.js';
 import {

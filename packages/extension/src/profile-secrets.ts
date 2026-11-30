@@ -1,4 +1,4 @@
-import { effectiveCredentialEnvVar, type AgentProvider, type ProviderProfile } from "@vsagent/protocol";
+import { effectiveCredentialEnvVar, type AgentProvider, type ProviderProfile } from "@sessionplane/protocol";
 
 /**
  * The credential variable the profile uses for `harness`, defaulting to the

@@ -11,9 +11,9 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { ChatItem } from '@vsagent/protocol';
-import { SIDECAR_TRUNCATION_SUBTYPE as TRANSCRIPT_TRUNCATION_SUBTYPE } from '@vsagent/transcript';
-import { summarizeChain } from '@vsagent/transcript';
+import type { ChatItem } from '@sessionplane/protocol';
+import { SIDECAR_TRUNCATION_SUBTYPE as TRANSCRIPT_TRUNCATION_SUBTYPE } from '@sessionplane/transcript';
+import { summarizeChain } from '@sessionplane/transcript';
 
 import { SIDECAR_TRUNCATION_SUBTYPE } from '../src/blocks.js';
 import { summarizeItems } from '../src/folds.js';

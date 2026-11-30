@@ -1,4 +1,4 @@
-import type { SettingsHostMessage, SettingsViewMessage } from '@vsagent/session-view';
+import type { SettingsHostMessage, SettingsViewMessage } from '@sessionplane/session-view';
 
 export type { SettingsHostMessage, SettingsViewMessage };
 

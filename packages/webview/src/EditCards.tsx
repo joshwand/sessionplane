@@ -1,4 +1,4 @@
-import type { ChatItem, ToolFileView } from '@vsagent/protocol';
+import type { ChatItem, ToolFileView } from '@sessionplane/protocol';
 import { DiffCard } from './ResultCards.js';
 import { toolFiles } from './toolText.js';
 

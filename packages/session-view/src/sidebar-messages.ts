@@ -5,7 +5,7 @@
 // This lives with the other wire contracts rather than in either endpoint,
 // which is what keeps the two ends from drifting apart silently.
 
-import type { SearchHit, Session } from '@vsagent/protocol';
+import type { SearchHit, Session } from '@sessionplane/protocol';
 import type { SessionScope } from './session-view.js';
 
 /**

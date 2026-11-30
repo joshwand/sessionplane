@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, expect, it } from 'vitest';
-import type { Session } from '@vsagent/protocol';
+import type { Session } from '@sessionplane/protocol';
 import { App } from '../src/App.js';
 import type { HostMessage, ViewMessage } from '../src/bridge.js';
 const posted: ViewMessage[] = [];

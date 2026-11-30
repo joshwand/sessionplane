@@ -27,7 +27,7 @@ pnpm watch        # rebuilds packages in watch mode
 While editing, run the narrowest test that can fail:
 
 ```sh
-pnpm --filter @vsagent/webview exec vitest run test/<file>.test.ts
+pnpm --filter @sessionplane/webview exec vitest run test/<file>.test.ts
 ```
 
 Run the whole workspace once before opening a pull request:

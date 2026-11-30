@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { SettingsHostMessage, SettingsScope } from '@vsagent/session-view';
+import type { SettingsHostMessage, SettingsScope } from '@sessionplane/session-view';
 
 import { SettingsPanel, VsCodeSettingsStorage } from '../src/settings-panel.js';
 import { env, window, workspace } from './vscode-stub.js';

@@ -2,9 +2,9 @@
 // host. Separate from the chat panel's bridge: the two webviews carry
 // different traffic, and each acquires its own vscode api handle.
 
-// The message unions themselves are defined once, in @vsagent/session-view, and
+// The message unions themselves are defined once, in @sessionplane/session-view, and
 // both ends of the bridge compile against that one definition.
-import type { SidebarHostMessage, SidebarViewMessage } from '@vsagent/session-view';
+import type { SidebarHostMessage, SidebarViewMessage } from '@sessionplane/session-view';
 
 export type { SidebarHostMessage, SidebarViewMessage };
 

@@ -8,7 +8,7 @@
 // reinvented here — `formatChainSummary` from the protocol package owns that,
 // so a folded tool run and a folded subagent read identically.
 
-import { TODO_WRITE_TOOL, chainTokens, type ChainSummary, type ChatItem } from '@vsagent/protocol';
+import { TODO_WRITE_TOOL, chainTokens, type ChainSummary, type ChatItem } from '@sessionplane/protocol';
 import { isFileEdit, toolFiles, toolLabel } from './toolText.js';
 
 export type ToolItem = Extract<ChatItem, { kind: 'tool' }>;

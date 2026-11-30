@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { EnvironmentEditor } from '../src/settings/EnvironmentEditor.js';
-import type { SettingsEnvironmentRow } from '@vsagent/session-view';
+import type { SettingsEnvironmentRow } from '@sessionplane/session-view';
 
 afterEach(cleanup);
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { OPENROUTER_PRESET, type ModelShortlistKey } from '@vsagent/protocol';
+import { OPENROUTER_PRESET, type ModelShortlistKey } from '@sessionplane/protocol';
 
 import { ChatPanels, type SessionProfileAccess } from '../src/chat-panel.js';
 

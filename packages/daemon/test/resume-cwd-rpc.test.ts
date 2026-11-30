@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.unmock('../src/resume-cwd.js');
 
-import { mangleProjectPath } from '@vsagent/transcript';
+import { mangleProjectPath } from '@sessionplane/transcript';
 
 import { DaemonServer } from '../src/server.js';
 import type { Runner, RunnerEvents, RunnerStartOptions, RunnerStatus } from '../src/runners/runner.js';

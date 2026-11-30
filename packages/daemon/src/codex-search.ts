@@ -1,5 +1,5 @@
-import type { SearchHit, Session } from '@vsagent/protocol';
-import { buildSnippet, matchRecord, parseQuery } from '@vsagent/transcript';
+import type { SearchHit, Session } from '@sessionplane/protocol';
+import { buildSnippet, matchRecord, parseQuery } from '@sessionplane/transcript';
 import { loadCodexPage } from './codex-history.js';
 import type { CodexRequest } from './codex-history.js';
 import { SearchAbortedError, type SearchParams, type SearchResult } from './search.js';

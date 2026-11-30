@@ -8,7 +8,7 @@ import { deflateSync, crc32 } from 'node:zlib';
 import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { RpcErrorCodes, type TurnTokenEstimate } from '@vsagent/protocol';
+import { RpcErrorCodes, type TurnTokenEstimate } from '@sessionplane/protocol';
 
 import { DaemonServer } from '../src/server.js';
 import type { UserContentBlock } from '../src/attachments.js';

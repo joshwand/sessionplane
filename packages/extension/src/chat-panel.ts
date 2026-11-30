@@ -6,8 +6,8 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 
 import * as vscode from 'vscode';
 
-import type { AgentProvider, Attachment, ChainSummary, ChatItem, DetachedJob, ModelCatalogEntry, ModelShortlist, ModelShortlistKey, ProviderProfile, RpcRequestMap, Session, TaskNode, TaskRef } from '@vsagent/protocol';
-import { FILE_SEARCH_LIMIT, RpcErrorCodes } from '@vsagent/protocol';
+import type { AgentProvider, Attachment, ChainSummary, ChatItem, DetachedJob, ModelCatalogEntry, ModelShortlist, ModelShortlistKey, ProviderProfile, RpcRequestMap, Session, TaskNode, TaskRef } from '@sessionplane/protocol';
+import { FILE_SEARCH_LIMIT, RpcErrorCodes } from '@sessionplane/protocol';
 
 import { DaemonRpcError, type DaemonClient } from './daemon-client.js';
 import {

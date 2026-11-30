@@ -10,7 +10,7 @@
 // Usage: node scrub-fixture.mjs <transcript.jsonl> <output-dir> [fixture-name]
 //
 // Check committed fixtures for leftover private content with
-// check-fixture-leaks.mjs (`pnpm --filter @vsagent/transcript run check:fixtures`).
+// check-fixture-leaks.mjs (`pnpm --filter @sessionplane/transcript run check:fixtures`).
 
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';

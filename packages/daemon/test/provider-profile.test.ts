@@ -4,7 +4,7 @@ import {
   OPENROUTER_PRESET,
   ZAI_PRESET,
   type ProviderProfile,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {

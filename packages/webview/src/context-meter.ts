@@ -3,7 +3,7 @@
 // pure model module has no business importing a React component to get at a
 // string formatter.
 
-import type { ContextUsage } from '@vsagent/protocol';
+import type { ContextUsage } from '@sessionplane/protocol';
 
 /** Token counts at or above this render in thousands ("12k"). */
 const TOKENS_PER_KILOTOKEN = 1000;

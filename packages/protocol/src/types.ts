@@ -1063,5 +1063,5 @@ export interface SearchHit {
   score: number;
 }
 
-/** Where a search hit's text came from. Mirrors @vsagent/transcript's SearchField. */
+/** Where a search hit's text came from. Mirrors @sessionplane/transcript's SearchField. */
 export type SearchField = 'title' | 'user' | 'assistant' | 'thinking' | 'tool_input' | 'tool_output';

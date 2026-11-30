@@ -21,14 +21,14 @@
 // and one scan in flight at a time — so listing sessions never waits on IO it
 // did not already need. Sessions outside those bounds simply have no diffStat.
 
-import type { SessionDiffStat } from '@vsagent/protocol';
-import { diffStatOfToolResult, JsonlTailReader, parseLine } from '@vsagent/transcript';
+import type { SessionDiffStat } from '@sessionplane/protocol';
+import { diffStatOfToolResult, JsonlTailReader, parseLine } from '@sessionplane/transcript';
 
-// The per-result arithmetic lives in @vsagent/transcript so the store's
+// The per-result arithmetic lives in @sessionplane/transcript so the store's
 // bounded head scan can compute an exact footprint for small transcripts;
 // this index only covers the ones too large for that scan. Re-exported here
 // because the daemon's callers and tests have always found it at this path.
-export { diffStatOfToolResult } from '@vsagent/transcript';
+export { diffStatOfToolResult } from '@sessionplane/transcript';
 
 /** Transcripts idle longer than this are never scanned. */
 const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;

@@ -1,4 +1,4 @@
-import type { ChatItem, DiffHunk, ToolResultView } from '@vsagent/protocol';
+import type { ChatItem, DiffHunk, ToolResultView } from '@sessionplane/protocol';
 import type { ThreadItem } from './generated/codex/v2/ThreadItem.js';
 
 // Compile-time coverage check when the vendored protocol grows.

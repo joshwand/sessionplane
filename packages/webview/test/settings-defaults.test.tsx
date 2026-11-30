@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { SettingsSnapshot, SettingsScopedValue, SettingsViewMessage } from '@vsagent/session-view';
+import type { SettingsSnapshot, SettingsScopedValue, SettingsViewMessage } from '@sessionplane/session-view';
 import { optionIds, pick, shown, stubElementSizes } from './model-picker-helpers.js';
 import { Settings } from '../src/settings/Settings.js';
 import { SessionDefaults } from '../src/settings/SessionDefaults.js';

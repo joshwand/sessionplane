@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
-import type { TaskNode, TaskParent, TaskRef, TaskSummary, TaskTranscriptResolution, TaskTranscriptTarget } from '@vsagent/protocol';
+import type { TaskNode, TaskParent, TaskRef, TaskSummary, TaskTranscriptResolution, TaskTranscriptTarget } from '@sessionplane/protocol';
 
 const STORE_VERSION = 1;
 const DEFAULT_PAGE_SIZE = 200;

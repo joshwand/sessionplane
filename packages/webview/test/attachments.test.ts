@@ -10,7 +10,7 @@ import {
   MAX_TURN_ATTACHMENT_BYTES,
   estimateImageTokens,
   estimateTextTokens,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 import {
   attachmentFromFile,

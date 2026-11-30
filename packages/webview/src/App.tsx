@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
-import type { ChatItem, ModelShortlist, ModelShortlistKey, Session, TaskSummary, TurnTokenEstimate } from '@vsagent/protocol';
+import type { ChatItem, ModelShortlist, ModelShortlistKey, Session, TaskSummary, TurnTokenEstimate } from '@sessionplane/protocol';
 
 import {
   onHostMessage,

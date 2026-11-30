@@ -7,7 +7,7 @@
 // only what it was told: with no operation named it says the session is
 // working, never a guess at which one.
 
-import type { ChatItem, SessionStatus, TaskSummary } from '@vsagent/protocol';
+import type { ChatItem, SessionStatus, TaskSummary } from '@sessionplane/protocol';
 
 import { primaryArg, truncateMiddle } from './toolText.js';
 

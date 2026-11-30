@@ -7,7 +7,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { Session } from '@vsagent/protocol';
+import type { Session } from '@sessionplane/protocol';
 
 import { ChatPanels, panelTitle } from '../src/chat-panel.js';
 import { customEditorProviderOptions, window } from './vscode-stub.js';

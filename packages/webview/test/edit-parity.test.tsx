@@ -1,6 +1,6 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import type { ChatItem, ToolFileView } from '@vsagent/protocol';
+import type { ChatItem, ToolFileView } from '@sessionplane/protocol';
 import { ChatItemView, ToolChainView } from '../src/blocks.js';
 import { SessionProvider, SessionRoot } from '../src/provider.js';
 import { groupRows, summarizeItems } from '../src/folds.js';

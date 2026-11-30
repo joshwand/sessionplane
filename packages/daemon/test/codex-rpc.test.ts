@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Session } from '@vsagent/protocol';
+import type { Session } from '@sessionplane/protocol';
 
 import { CodexAppServerTransport, CodexRpcError } from '../src/runners/codex-app-server.js';
 import { CodexFeed, type CodexFeedEvents } from '../src/codex-feed.js';

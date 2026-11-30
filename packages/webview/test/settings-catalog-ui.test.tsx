@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { SettingsSnapshot, SettingsViewMessage, SettingsScopedValue } from '@vsagent/session-view';
-import { OPENROUTER_PRESET } from '@vsagent/protocol';
+import type { SettingsSnapshot, SettingsViewMessage, SettingsScopedValue } from '@sessionplane/session-view';
+import { OPENROUTER_PRESET } from '@sessionplane/protocol';
 import { optionIds, pick, shown, stubElementSizes } from './model-picker-helpers.js';
 import { Settings } from '../src/settings/Settings.js';
 import { useSettingsModels } from '../src/settings/useSettingsModels.js';

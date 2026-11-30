@@ -5,7 +5,7 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { ChatItem, TodoEntry } from '@vsagent/protocol';
+import type { ChatItem, TodoEntry } from '@sessionplane/protocol';
 
 import { ChatItemView, OpenTodosProvider } from '../src/blocks.js';
 import { groupRows, openTodoIds, summarizeItems } from '../src/folds.js';

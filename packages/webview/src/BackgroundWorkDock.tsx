@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 
-import type { DetachedJob, DetachedJobOutputChunk, TaskNode, TaskRef } from '@vsagent/protocol';
+import type { DetachedJob, DetachedJobOutputChunk, TaskNode, TaskRef } from '@sessionplane/protocol';
 
 import { selectBackgroundWork, type WorkProjectionState } from './work-projection.js';
 

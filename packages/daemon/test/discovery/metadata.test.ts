@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OPENROUTER_PRESET, type ProviderProfile } from '@vsagent/protocol';
+import { OPENROUTER_PRESET, type ProviderProfile } from '@sessionplane/protocol';
 import { ModelDiscoveryService, type DiscoveryFetch } from '../../src/model-discovery.js';
 import { openRouterDiscoveryAdapter } from '../../src/discovery/openrouter.js';
 import { openAiCompatibleDiscoveryAdapter } from '../../src/discovery/openai-compatible.js';

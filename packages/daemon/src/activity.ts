@@ -2,8 +2,8 @@
 // The daemon owns the wording so every client renders the same sentence, and
 // it is built in one place so the phrasing can only change here.
 
-import type { SessionActivity, SessionDiffStat, SessionStatus } from '@vsagent/protocol';
-import type { LastToolUse } from '@vsagent/transcript';
+import type { SessionActivity, SessionDiffStat, SessionStatus } from '@sessionplane/protocol';
+import type { LastToolUse } from '@sessionplane/transcript';
 
 /** Separator between the clauses of a subtitle. */
 const CLAUSE_SEPARATOR = ' · ';

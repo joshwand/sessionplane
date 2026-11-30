@@ -1,6 +1,6 @@
 // Browser fixture for mock 13a. Uses the production renderer and stylesheet.
 import { createRoot } from 'react-dom/client';
-import type { ChatItem, ToolFileView } from '@vsagent/protocol';
+import type { ChatItem, ToolFileView } from '@sessionplane/protocol';
 import { ChatItemView } from '../src/blocks.js';
 import { SessionProvider, SessionRoot } from '../src/provider.js';
 import '../src/style.css';

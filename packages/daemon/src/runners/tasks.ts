@@ -10,7 +10,7 @@
 // Kept out of the SDK runner so it can be tested against recorded event
 // shapes without spawning a CLI.
 
-import type { TaskKind, TaskState, TaskSummary } from '@vsagent/protocol';
+import type { TaskKind, TaskState, TaskSummary } from '@sessionplane/protocol';
 
 /**
  * How many tasks a runner remembers. Settled tasks are kept so a client can

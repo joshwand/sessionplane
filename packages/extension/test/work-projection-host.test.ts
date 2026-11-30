@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { RpcErrorCodes, type DetachedJob, type TaskNode } from '@vsagent/protocol';
+import { RpcErrorCodes, type DetachedJob, type TaskNode } from '@sessionplane/protocol';
 
 import { ChatPanels } from '../src/chat-panel.js';
 import { DaemonRpcError } from '../src/daemon-client.js';

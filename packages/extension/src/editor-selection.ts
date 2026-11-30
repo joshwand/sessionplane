@@ -11,7 +11,7 @@
 
 import * as vscode from 'vscode';
 
-import { MAX_ATTACHMENT_BYTES, type TextAttachment } from '@vsagent/protocol';
+import { MAX_ATTACHMENT_BYTES, type TextAttachment } from '@sessionplane/protocol';
 
 /** No editor has been focused since the window opened, or the last one closed. */
 export const NO_ACTIVE_EDITOR_MESSAGE =

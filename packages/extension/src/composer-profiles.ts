@@ -9,7 +9,7 @@ import {
   translateLiveModel,
   type AgentProvider,
   type ProviderProfile,
-} from "@vsagent/protocol";
+} from "@sessionplane/protocol";
 
 import { credentialStatusForProfile } from "./agent-profile-picker.js";
 import type { ConfigurationReader } from "./preferences.js";

@@ -1,7 +1,7 @@
 // Shared, UI-free work facts. The dock and composer deliberately derive from
 // this one projection so a task visible in both places is never counted twice.
 
-import type { DetachedJob, TaskNode, TaskRef, TaskSummary } from '@vsagent/protocol';
+import type { DetachedJob, TaskNode, TaskRef, TaskSummary } from '@sessionplane/protocol';
 
 export type ProjectionAvailability = 'loading' | 'ready' | 'stale' | 'unsupported' | 'error';
 

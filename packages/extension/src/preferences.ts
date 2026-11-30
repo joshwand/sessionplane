@@ -8,7 +8,7 @@
 // are things a user expects to find in the Settings UI and to be able to pin
 // per workspace.
 
-import { PERMISSION_MODES, type AgentProvider, type PermissionMode } from '@vsagent/protocol';
+import { PERMISSION_MODES, type AgentProvider, type PermissionMode } from '@sessionplane/protocol';
 
 /** Configuration section these settings sit under. */
 export const CONFIG_SECTION = 'vsagent';

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import type { CatalogDiscoveryError, CatalogDiscoverySource, ModelCatalogEntry } from '@vsagent/protocol';
+import type { CatalogDiscoveryError, CatalogDiscoverySource, ModelCatalogEntry } from '@sessionplane/protocol';
 
 import { ModelCombobox, type ModelComboboxItem } from '../ModelCombobox.js';
 

@@ -2,7 +2,7 @@
 // line: the one argument worth showing for a tool call, and the truncation
 // every one-line row uses.
 
-import type { ChatItem, ToolFileView } from '@vsagent/protocol';
+import type { ChatItem, ToolFileView } from '@sessionplane/protocol';
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 export function isFileEdit(item: ChatItem): boolean {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { OPENROUTER_PRESET } from "@vsagent/protocol";
+import { OPENROUTER_PRESET } from "@sessionplane/protocol";
 
 import { ChatPanels } from "../src/chat-panel.js";
 

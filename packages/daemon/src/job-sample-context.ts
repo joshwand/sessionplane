@@ -1,4 +1,4 @@
-import type { DetachedJob, DetachedJobProvenance } from '@vsagent/protocol';
+import type { DetachedJob, DetachedJobProvenance } from '@sessionplane/protocol';
 import { cursorDistance, type OutputChunk, type OutputProjection, type ReadOutputRequest, type ReadOutputResult } from './job-output-store.js';
 
 /** The delivery bridge appends two lines containing a UUID marker. */

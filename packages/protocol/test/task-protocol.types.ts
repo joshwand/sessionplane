@@ -1,4 +1,4 @@
-// This fixture is compiled by `pnpm --filter @vsagent/protocol test`, rather
+// This fixture is compiled by `pnpm --filter @sessionplane/protocol test`, rather
 // than merely transpiled by Vitest. Keep it free of test-runner imports.
 import type { EventMap, RpcRequestMap, Session, TaskNode } from '../src/index.js';
 

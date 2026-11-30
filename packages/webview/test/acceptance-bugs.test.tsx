@@ -4,7 +4,7 @@ import { ChatItemView } from '../src/blocks.js';
 import { SessionProvider } from '../src/provider.js';
 import { DelegationProvider } from '../src/delegation.js';
 import { editedPaths } from '../src/SessionHeader.js';
-import type { ChatItem } from '@vsagent/protocol';
+import type { ChatItem } from '@sessionplane/protocol';
 
 const postMessage = vi.fn();
 beforeAll(() => { (globalThis as Record<string, unknown>)['acquireVsCodeApi'] = () => ({ postMessage }); });

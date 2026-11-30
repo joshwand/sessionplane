@@ -13,8 +13,8 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { mangleProjectPath } from '@vsagent/transcript';
-import type { Session, TaskSummary } from '@vsagent/protocol';
+import { mangleProjectPath } from '@sessionplane/transcript';
+import type { Session, TaskSummary } from '@sessionplane/protocol';
 
 import { DaemonServer } from '../src/server.js';
 import { clearWorktreeCache } from '../src/worktree.js';

@@ -1,7 +1,7 @@
 // Bounded, historical Claude subagent discovery.  This has no server or
 // TaskRegistry dependency: callers reconcile these provider sightings later.
 import { readdir } from 'node:fs/promises';
-import { agentIdFromToolResult, listSidecars, readHead, readTailLines, subagentsDirFor, type SidecarRef } from '@vsagent/transcript';
+import { agentIdFromToolResult, listSidecars, readHead, readTailLines, subagentsDirFor, type SidecarRef } from '@sessionplane/transcript';
 
 import type { TaskObservation } from './task-registry.js';
 

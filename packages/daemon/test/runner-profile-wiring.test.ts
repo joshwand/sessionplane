@@ -15,7 +15,7 @@ import { appServerArgs, CodexAppServerTransport } from '../src/runners/codex-app
 import { CodexRunner } from '../src/runners/codex.js';
 import { resolveProfile } from '../src/provider-profile.js';
 import type { RunnerEvents } from '../src/runners/runner.js';
-import { OPENROUTER_PRESET } from '@vsagent/protocol';
+import { OPENROUTER_PRESET } from '@sessionplane/protocol';
 
 const queryCalls: { options: Record<string, unknown> }[] = [];
 

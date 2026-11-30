@@ -1,7 +1,7 @@
 import { act, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { ChainSummary, ChatItem, TaskSummary } from '@vsagent/protocol';
+import type { ChainSummary, ChatItem, TaskSummary } from '@sessionplane/protocol';
 
 import { ChatItemView, SIDECAR_TRUNCATION_SUBTYPE, ToolChainView } from '../src/blocks.js';
 import { vscodeApi } from '../src/bridge.js';

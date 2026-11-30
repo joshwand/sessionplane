@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { ProviderProfile } from '@vsagent/protocol';
+import type { ProviderProfile } from '@sessionplane/protocol';
 
 import { DaemonServer } from '../src/server.js';
 import { stopRunnerWithDeadline } from '../src/runner-process-control.js';

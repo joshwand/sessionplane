@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-11-29T07:54:15Z'
+updated_date: '2026-11-30T07:08:38Z'
 labels: []
 dependencies: []
 references:
@@ -65,6 +65,8 @@ Agent roles: Sonnet implements and reviews; Haiku may apply mechanical replaceme
 [9301883a-fea1-4c26-942f-6424d74368d2] Name chosen by user: SessionPlane (lowercase id sessionplane). Selection criteria from user: descriptive name, domain free in a mainstream TLD (.com/.dev/.app/.ai/.io/.sh); trademark search not required. RDAP lookups 2026-11-28: sessionplane.com registered; .io, .sh, .ai, .dev, .app unregistered (premium pricing not checked). No VS Code Marketplace extension named or displayed as SessionPlane. GitHub: one empty repo named sessionplane, no agent-related repos. npm: unscoped 'sessionplane' unregistered. Rejected along the way: every agent-* descriptive name (agenthub, agentplane, agentboard and ~40 more have all six TLDs registered); crewplane (existing AI-agent project); sessiond (confusable with the SessionDeck Marketplace extension, a Claude Code/Codex session monitor). Domains not yet registered.
 
 [9301883a-fea1-4c26-942f-6424d74368d2] User decisions: (1) extension-scoped globalState and SecretStorage under joshwand.vsagent are dropped, not migrated; user re-pins sessions and re-enters secrets once (satisfies AC #4 by explicit acceptance for that state; ~/.vsagent state dir and vsagent.* settings are still migrated per plan steps 2-3). (2) Clean break: no VSAGENT_* env fallbacks and no legacy vsagent-session: URI support after the rename. (3) Start step 1 (workspace package rename).
+
+[9301883a-fea1-4c26-942f-6424d74368d2 / step-1 agent] Step 1 done on branch worktree-agent-afbf953c696d648d3: renamed @vsagent/{daemon,protocol,session-view,transcript,webview} to @sessionplane/*, root vsagent-monorepo to sessionplane-monorepo, regenerated pnpm-lock.yaml via pnpm install. git grep '@vsagent/' outside .backlog/_memory is empty. Branch merged with main afterwards. Left: later steps (extension ID, settings/command IDs, ~/.vsagent, env vars, UI strings) and _memory updates by orchestrator.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

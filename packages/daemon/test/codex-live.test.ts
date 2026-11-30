@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ChatItem, Session } from '@vsagent/protocol';
+import type { ChatItem, Session } from '@sessionplane/protocol';
 const live = process.env['VSAGENT_CODEX_LIVE'] === '1' ? describe : describe.skip;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 let daemon: ChildProcess | undefined;

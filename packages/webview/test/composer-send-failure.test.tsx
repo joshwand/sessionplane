@@ -6,7 +6,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import type { Session, SessionStatus } from '@vsagent/protocol';
+import type { Session, SessionStatus } from '@sessionplane/protocol';
 
 import { App } from '../src/App.js';
 import type { HostMessage, ViewMessage } from '../src/bridge.js';

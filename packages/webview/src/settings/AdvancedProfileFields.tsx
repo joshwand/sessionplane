@@ -1,4 +1,4 @@
-import type { SettingsProfileFields } from '@vsagent/session-view';
+import type { SettingsProfileFields } from '@sessionplane/session-view';
 
 type Props = {
   fields: SettingsProfileFields;

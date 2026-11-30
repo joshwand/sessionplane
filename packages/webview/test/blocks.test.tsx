@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import type { ChatItem } from '@vsagent/protocol';
+import type { ChatItem } from '@sessionplane/protocol';
 
 import { ChatItemView, elisionText } from '../src/blocks.js';
 import { vscodeApi } from '../src/bridge.js';

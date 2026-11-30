@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { PERMISSION_MODES } from '@vsagent/protocol';
+import { PERMISSION_MODES } from '@sessionplane/protocol';
 
 import { DaemonServer } from '../src/server.js';
 import type {

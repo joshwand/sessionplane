@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { OPENROUTER_PRESET, translateLiveModel, ZAI_PRESET, type ProviderProfile } from "@vsagent/protocol";
+import { OPENROUTER_PRESET, translateLiveModel, ZAI_PRESET, type ProviderProfile } from "@sessionplane/protocol";
 
 import { credentialStatusForProfile } from "../src/agent-profile-picker.js";
 import { buildComposerProfileOptions } from "../src/composer-profiles.js";

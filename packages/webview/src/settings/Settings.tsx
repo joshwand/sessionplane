@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AgentProvider,
   ModelCatalogEntry,
-} from '@vsagent/protocol';
-import { DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR, DEFAULT_CODEX_CREDENTIAL_ENV_VAR, presetById } from '@vsagent/protocol';
+} from '@sessionplane/protocol';
+import { DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR, DEFAULT_CODEX_CREDENTIAL_ENV_VAR, presetById } from '@sessionplane/protocol';
 import type {
   SettingsHostMessage,
   SettingsProfile,
@@ -11,7 +11,7 @@ import type {
   SettingsScope,
   SettingsSnapshot,
   SettingsViewMessage,
-} from '@vsagent/session-view';
+} from '@sessionplane/session-view';
 import { onSettingsHostMessage, settingsVscodeApi } from './bridge.js';
 import { EnvironmentEditor } from './EnvironmentEditor.js';
 import { AdvancedProfileFields } from './AdvancedProfileFields.js';

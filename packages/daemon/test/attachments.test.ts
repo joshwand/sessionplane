@@ -11,7 +11,7 @@ import {
   MAX_IMAGE_DIMENSION,
   MAX_TURN_ATTACHMENT_BYTES,
   type Attachment,
-} from '@vsagent/protocol';
+} from '@sessionplane/protocol';
 
 import {
   AttachmentError,

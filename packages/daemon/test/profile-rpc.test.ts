@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { OPENROUTER_PRESET, ZAI_PRESET } from '@vsagent/protocol';
+import { OPENROUTER_PRESET, ZAI_PRESET } from '@sessionplane/protocol';
 
 import { DaemonServer } from '../src/server.js';
 import type {

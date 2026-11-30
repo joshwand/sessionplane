@@ -5,7 +5,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
-import type { SessionDiffStat } from '@vsagent/protocol';
+import type { SessionDiffStat } from '@sessionplane/protocol';
 
 import { parseLine, type ParsedLine } from './parser.js';
 import { diffStatFilePath, diffStatOfToolResult } from './diff-stat.js';

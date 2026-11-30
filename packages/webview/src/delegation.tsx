@@ -9,7 +9,7 @@
 
 import { createContext, useContext, type ReactNode } from 'react';
 
-import type { ChainSummary, ChatItem, TaskSummary } from '@vsagent/protocol';
+import type { ChainSummary, ChatItem, TaskSummary } from '@sessionplane/protocol';
 
 import { vscodeApi } from './bridge.js';
 

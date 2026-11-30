@@ -2,11 +2,11 @@
 // the view renders (sessions, pins, scope, workspace roots, connection status)
 // and pushing it across the bridge. The view itself lives in the webview
 // package's sidebar bundle; the shaping rules both sides use come from
-// @vsagent/session-view.
+// @sessionplane/session-view.
 
 import * as vscode from 'vscode';
 
-import { type SearchHit, type Session } from '@vsagent/protocol';
+import { type SearchHit, type Session } from '@sessionplane/protocol';
 import {
   DEFAULT_SCOPE,
   SESSION_SCOPES,
@@ -16,7 +16,7 @@ import {
   type SidebarSearchScope,
   type SidebarSearchStats,
   type SidebarViewMessage,
-} from '@vsagent/session-view';
+} from '@sessionplane/session-view';
 
 import { webviewHtml } from './webview-html.js';
 

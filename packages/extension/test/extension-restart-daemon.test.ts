@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RpcErrorCodes, type Session } from '@vsagent/protocol';
+import { RpcErrorCodes, type Session } from '@sessionplane/protocol';
 
 import { DaemonRpcError } from '../src/daemon-client.js';
 import { restartDaemonFromCommand } from '../src/extension.js';

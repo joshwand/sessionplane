@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Session } from '@vsagent/protocol';
-import { mangleProjectPath } from '@vsagent/transcript';
+import type { Session } from '@sessionplane/protocol';
+import { mangleProjectPath } from '@sessionplane/transcript';
 import type { CodexCatalog } from '../src/codex-catalog.js';
 import { DaemonServer } from '../src/server.js';
 

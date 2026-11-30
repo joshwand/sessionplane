@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { DetachedJob, TaskNode } from '@vsagent/protocol';
+import type { DetachedJob, TaskNode } from '@sessionplane/protocol';
 
 import { BackgroundWorkDock } from '../src/BackgroundWorkDock.js';
 import type { WorkProjectionState } from '../src/work-projection.js';

@@ -7,8 +7,8 @@
 // renders as nothing rather than as a zero or a placeholder, so the strip
 // shrinks to whatever is actually known — down to empty.
 
-import type { ChatItem, ContextUsage, ProfileSwitchRecord, Session } from '@vsagent/protocol';
-import { presetById } from '@vsagent/protocol';
+import type { ChatItem, ContextUsage, ProfileSwitchRecord, Session } from '@sessionplane/protocol';
+import { presetById } from '@sessionplane/protocol';
 
 import { SPEND_TITLE, contextMeterText, readCostUsd, spendText } from './ComposerToolbar.js';
 

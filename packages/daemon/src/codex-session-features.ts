@@ -1,4 +1,4 @@
-import type { ContextUsage, TaskSummary, TokenUsageBreakdown } from '@vsagent/protocol';
+import type { ContextUsage, TaskSummary, TokenUsageBreakdown } from '@sessionplane/protocol';
 import type { UserContentBlock } from './attachments.js';
 import type { UserInput } from './generated/codex/v2/UserInput.js';
 import type { ApprovalsReviewer } from './generated/codex/v2/ApprovalsReviewer.js';
@@ -76,7 +76,7 @@ export class CodexTaskTracker {
   }
 }
 
-export function validateCodexNativeInputs(value: unknown): import('@vsagent/protocol').CodexNativeInput[] {
+export function validateCodexNativeInputs(value: unknown): import('@sessionplane/protocol').CodexNativeInput[] {
   if (!Array.isArray(value) || value.length > 20) throw new Error('nativeInputs must be an array of at most 20 references');
   return value.map(raw => {
     const input = record(raw);

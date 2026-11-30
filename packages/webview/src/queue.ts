@@ -12,7 +12,7 @@
 // head. And an unacknowledged message blocks further releases, so a burst of
 // fast submissions cannot start several turns at once.
 
-import type { SessionStatus } from '@vsagent/protocol';
+import type { SessionStatus } from '@sessionplane/protocol';
 
 import type { PendingAttachment } from './attachments.js';
 
