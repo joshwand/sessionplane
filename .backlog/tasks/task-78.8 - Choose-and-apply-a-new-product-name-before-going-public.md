@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-11-30T07:25:07Z'
+updated_date: '2026-11-30T07:31:16Z'
 labels: []
 dependencies: []
 references:
@@ -73,6 +73,8 @@ Revision: step 2 is split into 2a (rename the state dir default, SESSIONPLANE_* 
 [9301883a-fea1-4c26-942f-6424d74368d2] Step 1 merged to main (merge of worktree-agent-afbf953c696d648d3 at c993861; branch merged current main first to resolve a stale base). Orchestrator verification on the merged branch: pnpm -r build passes; pnpm -r --no-bail test: protocol 85, session-view 75, transcript 259, webview 1195, daemon 1330 (+5 skipped), extension 757, no failures; pnpm install --frozen-lockfile clean; no @vsagent/ references outside .backlog/_memory. Independent Sonnet review: no missed references, no out-of-scope or behavioural changes. Memory updated on main: repoStructure.md, designs/model-catalog-discovery.md, designs/sidebar-webview-plan.md, reference/claude-store-facts.md (package scope only; VSAGENT_* and ~/.vsagent wording waits for step 2). systemArchitecture.md has no package-scope references. Next: step 2 (daemon runtime identity).
 
 [9301883a-fea1-4c26-942f-6424d74368d2 / step-2a agent] Step 2a on branch worktree-agent-a597f555294f00257: default state dir ~/.sessionplane (daemon env.ts and extension daemon-client agree), vsagentDir renamed stateDir, all VSAGENT_* env vars now SESSIONPLANE_*, identity rules path ~/.config/sessionplane/identity-rules.txt, runtime prefixes/markers (temp dirs, codex socket dir, sessionplane-path, sessionplane-delivery) renamed. Verified: pnpm -r build clean; pnpm -r test all green (protocol 85, session-view 75, transcript 259, webview 1195, daemon 1330+5 skipped, extension 757). Left for other steps/ambiguous: vsagent-fh scheme, vsagent-no-auth placeholder, vsagent-smoke-test-profile, vsagent-preview-test, vite plugin name, vsagent-verify E2B template, fixture worktree-name strings, vsagent-monorepo, release vsix names. Not done: state migration (2b), _memory updates (orchestrator).
+
+[9301883a-fea1-4c26-942f-6424d74368d2] Step 2a merged to main (worktree-agent-a597f555294f00257 at 928c765). Orchestrator verification on the branch: pnpm -r build passes; pnpm -r --no-bail test counts identical to post-step-1 main (85/75/259/1195/1330+5 skipped/757), no failures; no VSAGENT_ or ~/.vsagent outside .backlog/_memory except recorded transcript fixtures. Independent Sonnet review: no defects; every renamed marker/prefix has one shared constant for producer and consumer. Memory updated on main (env var names, state dir, identity-rules path, codex socket prefix) in basicTruths (projectScope, repoStructure, theTechContext, systemArchitecture) and designs (vsagent-plan, daemon-lifecycle, m3-detached-work, agent-lifecycle, cloud-verification, detached-job-completion-delivery, web-remote-mvp, custom-settings-window). Step 2b decisions (user): new daemon finding ~/.vsagent and no ~/.sessionplane moves it automatically only when the old daemon and every old job supervisor have stopped; otherwise it refuses to start and tells the user to stop the old one first. The migration also removes leftover vsagent-codex-* temp socket dirs. Deferred to step 5 or later decision: vsagent-no-auth placeholder, vsagent-fh URI scheme, vsagent-verify E2B template, test fixture extension names.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

@@ -2,7 +2,7 @@
 
 Recursive task inspection, the manual-first detached-job backend, shared work
 projection, dock inspection/controls and composer summary are implemented. Runtime
-services are on by default; `VSAGENT_DETACHED_JOBS=0` turns both off as an
+services are on by default; `SESSIONPLANE_DETACHED_JOBS=0` turns both off as an
 emergency opt-out. Capability advertisement requires successful store initialization.
 
 Terminal log handoff and periodic scheduling are not implemented. Terminal handoff
@@ -78,7 +78,7 @@ interface TaskNode {
 }
 ```
 
-The daemon maps provider identity, owning session/thread, and execution identity to `taskKey`, persists that mapping under `VSAGENT_HOME`, and deduplicates live and historical sightings. Never key children by label, sibling position, or an unqualified `taskId`. A retry creates a new execution record; revisiting a transcript preserves its original key. Provider adapters must supply evidence for parent edges and capabilities. Unknown parentage stays unresolved rather than being guessed from timestamps or directory layout.
+The daemon maps provider identity, owning session/thread, and execution identity to `taskKey`, persists that mapping under `SESSIONPLANE_HOME`, and deduplicates live and historical sightings. Never key children by label, sibling position, or an unqualified `taskId`. A retry creates a new execution record; revisiting a transcript preserves its original key. Provider adapters must supply evidence for parent edges and capabilities. Unknown parentage stays unresolved rather than being guessed from timestamps or directory layout.
 
 There is no product depth limit: traversal is iterative and pages bounded sets of nodes. Reject cycles and cross-root parent edges; preserve the affected node as unresolved with diagnostics. A child seen before its parent remains visible under an unresolved-parent group and moves when the verified edge arrives. Retain ancestor stubs while retained descendants reference them. Tool runs can be represented for transcript/status purposes, but sidebar rows remain sessions and subagents only.
 
@@ -171,7 +171,7 @@ The public command is argv-shaped, not a single shell string. A shell wrapper ma
 
 ### 4.2 Durable private record
 
-Each job lives under `${VSAGENT_HOME}/jobs/<jobId>/` (normally `~/.vsagent/jobs`), separate from Claude Code's `~/.claude/jobs`, which the current observer reads for external session status.
+Each job lives under `${SESSIONPLANE_HOME}/jobs/<jobId>/` (normally `~/.sessionplane/jobs`), separate from Claude Code's `~/.claude/jobs`, which the current observer reads for external session status.
 
 - `job.json`: versioned immutable identity/provenance plus current lifecycle projection, written atomically by temp-file + rename.
 - `events.jsonl`: append-only state/control audit entries with monotonically increasing `revision`.
@@ -520,17 +520,17 @@ Extension/webview tests:
 
 Live opt-in test:
 
-- Start a tiny watcher through the built daemon, finish the initiating turn, restart the daemon, append/read/sample output, stop it, and verify the persisted terminal record. Use an isolated `VSAGENT_HOME`; never depend on or mutate real `~/.claude/jobs`.
+- Start a tiny watcher through the built daemon, finish the initiating turn, restart the daemon, append/read/sample output, stop it, and verify the persisted terminal record. Use an isolated `SESSIONPLANE_HOME`; never depend on or mutate real `~/.claude/jobs`.
 
 ## 16. Rollout increments and gates
 
-1. Read-only recursive task projection and provider fixtures, with nested navigation and restart reconciliation. Read-only registry/capability behind `VSAGENT_DETACHED_JOBS=1`; no process mutation.
+1. Read-only recursive task projection and provider fixtures, with nested navigation and restart reconciliation. Read-only registry/capability behind `SESSIONPLANE_DETACHED_JOBS=1`; no process mutation.
 2. Capability-gated nested task controls as a separate checkpoint, including permission routing and stop-scope tests. Managed spawn/stop with supervisor, tests, and CLI/RPC-only inspection; feature flag remains.
 3. Adoption + manual sample/feed. Periodic sampling stays off.
 4. Dock, initially read/control only; include background subagents and nested navigation, and dogfood process-job output/unread semantics.
 5. Composer eyebrow.
 6. Enable periodic sampling only after explicit acceptance of visible transcript behavior and queue semantics.
-7. Remove the flag after restart, PID identity, retention, and version-skew soak tests pass. Overridden by user decision (TASK-17.6): the services default on before those soak tests ran, and `VSAGENT_DETACHED_JOBS=0` remains as an emergency opt-out. The soak tests are still outstanding.
+7. Remove the flag after restart, PID identity, retention, and version-skew soak tests pass. Overridden by user decision (TASK-17.6): the services default on before those soak tests ran, and `SESSIONPLANE_DETACHED_JOBS=0` remains as an emergency opt-out. The soak tests are still outstanding.
 
 Each increment is additive and independently revertible. Store records remain readable if the UI is rolled back.
 
@@ -554,7 +554,7 @@ Each increment is additive and independently revertible. Store records remain re
 - Mock source of truth: `_memory/knowledgeBase/reference/Agent Hub.dc.html`, especially 5a (lane obligations), 5b (dock placement), and 5c (expanded dock/sampling state).
 - Visual constraints: `_memory/knowledgeBase/designs/sidebar-visual-spec.md` and `session-view-visual-spec.md`; detached process jobs do not nest beneath sessions; subagents retain recursive session/task containment and dock links. Both reuse the centralized theme-token/type-scale rules.
 - Architecture: `packages/protocol/src/{types,rpc,events}.ts`; `packages/daemon/src/server.ts`; runner task tracking in `packages/daemon/src/runners/tasks.ts`; external process identity checks in `packages/daemon/src/observer.ts`; extension daemon/bridge code; webview `App`/`Composer` and sidebar projection patterns.
-- Existing observer terminology warning: `~/.claude/jobs/*/state.json` describes Claude Code background-agent session status. M3's detached job registry is vsagent-owned under `VSAGENT_HOME` and must use distinct code/types to avoid conflating the two.
+- Existing observer terminology warning: `~/.claude/jobs/*/state.json` describes Claude Code background-agent session status. M3's detached job registry is vsagent-owned under `SESSIONPLANE_HOME` and must use distinct code/types to avoid conflating the two.
 
 ## 19. Component ownership and remaining work
 

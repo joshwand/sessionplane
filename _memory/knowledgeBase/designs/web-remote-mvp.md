@@ -50,7 +50,7 @@ sandboxes that suspend between turns.
 
 **Tier 0 — ssh port-forward.** Zero daemon code; already works in principle:
 `ssh -L <port>:127.0.0.1:<port> box` plus the token from the remote
-`~/.vsagent/daemon.json`. The only MVP code is a "connect to host:port + token"
+`~/.sessionplane/daemon.json`. The only MVP code is a "connect to host:port + token"
 entry point in the client, replacing the single-file local discovery in
 `daemon-client.ts`.
 
@@ -62,7 +62,7 @@ entry point in the client, replacing the single-file local discovery in
    the daemon. Raw `wss` support deliberately out of the MVP.
 3. Durable token replacing the per-process random one, so a daemon restart does not
    require re-fetching `daemon.json` from the remote box.
-4. Client-side roster: `~/.vsagent/daemons.json` listing named endpoints (local,
+4. Client-side roster: `~/.sessionplane/daemons.json` listing named endpoints (local,
    cloud-box), read by both extension and web client. First multi-daemon concept in
    the codebase.
 5. Headless-daemon fixes: disable or lengthen `IdleGovernor` when remote (a remote

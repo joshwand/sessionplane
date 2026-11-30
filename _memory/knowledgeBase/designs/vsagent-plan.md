@@ -18,7 +18,7 @@ identify delivered capabilities, remaining work and acceptance gates.
 - Protocol and daemon code never import VS Code; webview code never imports Node.
   Shared session presentation belongs in the platform-neutral `session-view` package.
 - Provider-owned history is read-only to the store. vsagent metadata belongs under
-  `VSAGENT_HOME`; profile/environment secrets are resolved for launch and excluded
+  `SESSIONPLANE_HOME`; profile/environment secrets are resolved for launch and excluded
   from persisted session-history metadata.
 - Transcript reads are bounded and incremental. Real transcripts can exceed 250 MB;
   whole-file buffering is not an acceptable navigation or indexing strategy.

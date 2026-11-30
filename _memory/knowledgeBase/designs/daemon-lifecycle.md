@@ -6,7 +6,7 @@ separate work under the web/remote design.
 
 ## Scope and prior behavior
 
-VS Code windows share one local daemon per `VSAGENT_HOME` (normally `~/.vsagent`).
+VS Code windows share one local daemon per `SESSIONPLANE_HOME` (normally `~/.sessionplane`).
 Clients discover its random loopback RPC port and bearer token through
 `daemon.json`; the file is private (0600). A window is a client, not a daemon owner.
 

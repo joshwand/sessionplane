@@ -32,7 +32,7 @@ by an artifact a human can inspect.
   credential from environment variables so the same command works in both. A
   `workflow_dispatch` workflow wraps it for CI.
 - **Session realism: both, per run.** Default runs use scrubbed transcript
-  fixtures (`VSAGENT_CLAUDE_DIR`) and the fake provider CLI, so the extension
+  fixtures (`SESSIONPLANE_CLAUDE_DIR`) and the fake provider CLI, so the extension
   under test has no provider credentials. `--live` runs the real `claude` CLI
   for tiny haiku sessions, for streaming and permission-prompt checks.
 - **Trigger: agents on demand.** An agent runs one command with a branch or
@@ -155,12 +155,12 @@ budget to limit the exposure.
 - Order: build or locate the VSIX and bundle the host MCP; create the sandbox,
   install the extension, upload scrubbed transcript fixtures from
   `packages/transcript/test/fixtures` as `projects/<mangled cwd>/<id>.jsonl`
-  under `/home/user/fixture-claude` (`VSAGENT_CLAUDE_DIR`); start recording;
+  under `/home/user/fixture-claude` (`SESSIONPLANE_CLAUDE_DIR`); start recording;
   launch VS Code with provider executables `/usr/bin/false`; reveal the Agent
   Sessions view; run the driver; stop recording, download `session.mp4`,
   `daemon.log` and the other logs; kill the sandbox in `finally`.
-- `VSAGENT_HOME` is set to `/home/user/.vsagent`, the default. The extension's
-  daemon client reads `~/.vsagent/daemon.json` regardless of `VSAGENT_HOME`, so
+- `SESSIONPLANE_HOME` is set to `/home/user/.sessionplane`, the default. The extension's
+  daemon client reads `~/.sessionplane/daemon.json` regardless of `SESSIONPLANE_HOME`, so
   any other value leaves the sidebar on "Connecting to daemon...".
 - Driver: host-side `claude -p` with a generated `mcp-config.json` and
   `--strict-mcp-config`. The server key is `verify-display` because Claude Code

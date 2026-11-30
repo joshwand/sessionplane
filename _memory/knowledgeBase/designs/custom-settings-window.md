@@ -291,7 +291,7 @@ authentication required" checkbox hides the credential and API key fields; new k
 submissions are rejected and existing keys are retained. Launch and discovery ignore
 them; conflict baselines may still digest stored keys. The daemon sends the `NO_AUTH_CREDENTIAL_PLACEHOLDER` constant
 from `protocol/providers.ts` as the Claude bearer token (clearing `ANTHROPIC_API_KEY`)
-or in the Codex `env_key` variable, defaulting to `VSAGENT_NO_AUTH_TOKEN` when none is
+or in the Codex `env_key` variable, defaulting to `SESSIONPLANE_NO_AUTH_TOKEN` when none is
 named. Credential status for such a profile is `none` and is never reported missing. Reuse current validation. Profile IDs are map
 keys; they must not collide with the environment-secret key namespace. Catalog model
 IDs and canonical IDs must each be unique within a profile.

@@ -419,7 +419,7 @@ Decided:
    done and not attached. The next send fails NotAttached and the extension resumes
    and retries with the session's stored profile. The grace period is
    `DEFAULT_IDLE_RELEASE_GRACE_MS` (30 minutes), overridden by
-   `VSAGENT_IDLE_RELEASE_GRACE_MS`; 0 disables. A Codex runner's idle status does not
+   `SESSIONPLANE_IDLE_RELEASE_GRACE_MS`; 0 disables. A Codex runner's idle status does not
    account for child threads, so a Codex session with running children can be
    released. TASK-9.5 carries the rule to supervised runners (detach instead of stop).
 

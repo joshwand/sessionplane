@@ -31,7 +31,7 @@ configuration, with daemon-backed model catalogs. Do not equate an approved desi
 
 **Hard constraints:**
 
-- Never write to `~/.claude.json` or anything CC-owned under `~/.claude`. The store is read-only for us; our own state lives in `~/.vsagent`.
+- Never write to `~/.claude.json` or anything CC-owned under `~/.claude`. The store is read-only for us; our own state lives in `~/.sessionplane`.
 - The transcript parser must never throw on unknown input; unknown line types render as collapsed raw JSON.
 - No code path may ever read a whole transcript into one buffer (real files reach 251MB); tail-loading with byte offsets is mandatory.
 - Package boundaries: daemon and protocol never import `vscode`; webview never imports Node builtins. This separation is what makes the later web/mobile port possible.
