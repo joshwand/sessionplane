@@ -3,7 +3,7 @@
 import * as vscode from 'vscode';
 
 /** Configuration section and key holding the allowlist. */
-export const REMOTE_IMAGE_HOSTS_SECTION = 'vsagent';
+export const REMOTE_IMAGE_HOSTS_SECTION = 'sessionplane';
 export const REMOTE_IMAGE_HOSTS_KEY = 'remoteImageHosts';
 export const REMOTE_IMAGE_HOSTS_SETTING = `${REMOTE_IMAGE_HOSTS_SECTION}.${REMOTE_IMAGE_HOSTS_KEY}`;
 

@@ -5,12 +5,12 @@
 import type { ConfigurationReader } from './preferences.js';
 import type { ProfileSecretStore } from './profile-secrets.js';
 
-/** Config keys relative to the `vsagent` section. */
+/** Config keys relative to the `sessionplane` section. */
 export const SESSION_ENV_KEY = 'env';
 export const SESSION_ENV_SECRETS_KEY = 'envSecrets';
 
 /** Keeps generic environment-secret references separate from profile API keys. */
-export const ENVIRONMENT_SECRET_PREFIX = 'vsagent.environment.';
+export const ENVIRONMENT_SECRET_PREFIX = 'sessionplane.environment.';
 
 export type EnvironmentMap = Record<string, string>;
 
@@ -69,7 +69,7 @@ export function resolveSessionEnvironment(
     config.get<unknown>(SESSION_ENV_KEY),
     config.get<unknown>(SESSION_ENV_SECRETS_KEY),
     secrets,
-    'vsagent.env',
+    'sessionplane.env',
   );
 }
 

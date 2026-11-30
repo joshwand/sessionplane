@@ -299,7 +299,7 @@ describe('DaemonClient restartDaemon respawn-race handling (TASK-104)', () => {
     await client.connect();
 
     await expect(client.restartDaemon()).rejects.toThrow(
-      /another vs code window with an older vsagent extension/i,
+      /another vs code window with an older SessionPlane extension/i,
     );
 
     // One shutdown to end the connect()-time daemon, plus one per bounded

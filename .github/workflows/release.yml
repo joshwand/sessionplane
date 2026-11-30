@@ -45,7 +45,7 @@ jobs:
 
       - name: Package VSIX
         working-directory: packages/extension
-        run: pnpm exec vsce package --no-dependencies -o "vsagent-${GITHUB_REF_NAME#v}.vsix"
+        run: pnpm exec vsce package --no-dependencies -o "sessionplane-${GITHUB_REF_NAME#v}.vsix"
 
       - name: Create GitHub Release
         env:
@@ -54,4 +54,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             --title "$GITHUB_REF_NAME" \
             --generate-notes \
-            packages/extension/vsagent-*.vsix
+            packages/extension/sessionplane-*.vsix

@@ -41,7 +41,7 @@ export function getDisabledProfileIds(config: ConfigurationReader): string[] {
 }
 
 export function disabledProfileSelectionError(profileId: string): string {
-  return `Provider profile '${profileId}' is disabled on this machine. Re-enable it in vsagent Settings or explicitly choose another provider.`;
+  return `Provider profile '${profileId}' is disabled on this machine. Re-enable it in SessionPlane Settings or explicitly choose another provider.`;
 }
 
 export const PRIMARY_PROFILE_KEYS: Readonly<Record<AgentProvider, string>> = {
@@ -315,7 +315,7 @@ function resolveProfiles(
   const definitions = raw === undefined ? {} : raw;
   if (!isRecord(definitions)) {
     warnings.push(
-      `vsagent.${PROFILE_DEFINITIONS_KEY} must be an object; ignoring it.`,
+      `sessionplane.${PROFILE_DEFINITIONS_KEY} must be an object; ignoring it.`,
     );
     return {
       profiles: [...PROVIDER_PRESETS],
@@ -460,7 +460,7 @@ export function resolveProfilePreferences(
     requestedFallbacks === undefined
   ) {
     warnings.push(
-      `vsagent.${FALLBACK_PROFILE_KEYS[harness]} must be an array of profile ids; ignoring it.`,
+      `sessionplane.${FALLBACK_PROFILE_KEYS[harness]} must be an array of profile ids; ignoring it.`,
     );
   }
   const seen = new Set(primaryProfile === undefined ? [] : [primaryProfile.id]);
@@ -468,7 +468,7 @@ export function resolveProfilePreferences(
     if (seen.has(id)) continue;
     seen.add(id);
     if (disabledProfileIds.includes(id)) {
-      warnings.push(`Fallback ${harness} profile '${id}' is disabled on this machine. Re-enable it or remove its fallback reference in vsagent Settings.`);
+      warnings.push(`Fallback ${harness} profile '${id}' is disabled on this machine. Re-enable it or remove its fallback reference in SessionPlane Settings.`);
     }
     const profile = byId.get(id);
     if (profile === undefined) {
@@ -503,7 +503,7 @@ export function resolveProfilePreferences(
       } else {
         model = primaryProfile.primaryModel;
         warnings.push(
-          `vsagent.${DEFAULT_MODEL_KEYS[harness]} '${legacyModel}' is not in profile '${primaryProfile.id}'; using '${model}'.`,
+          `sessionplane.${DEFAULT_MODEL_KEYS[harness]} '${legacyModel}' is not in profile '${primaryProfile.id}'; using '${model}'.`,
         );
       }
     }

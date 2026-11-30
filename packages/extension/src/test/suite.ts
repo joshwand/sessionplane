@@ -16,8 +16,8 @@ import {
 } from '../profile-secrets.js';
 
 export async function run(): Promise<void> {
-  const extension = vscode.extensions.getExtension('joshwand.vsagent');
-  assert.ok(extension, 'extension joshwand.vsagent not found');
+  const extension = vscode.extensions.getExtension('joshwand.sessionplane');
+  assert.ok(extension, 'extension joshwand.sessionplane not found');
   await extension.activate();
   assert.ok(extension.isActive, 'extension failed to activate');
   // activate() returns its ExtensionContext; the host ignores the value, but
@@ -27,16 +27,16 @@ export async function run(): Promise<void> {
 
   const commands = await vscode.commands.getCommands(true);
   for (const command of [
-    'vsagent.refreshSessions',
-    'vsagent.restartDaemon',
-    'vsagent.openChat',
-    'vsagent.revealTranscript',
-    'vsagent.copySessionId',
-    'vsagent.setProviderApiKey',
-    'vsagent.clearProviderApiKey',
-    'vsagent.showProviderCredentialSource',
-    'vsagent.setEnvironmentSecret',
-    'vsagent.clearEnvironmentSecret',
+    'sessionplane.refreshSessions',
+    'sessionplane.restartDaemon',
+    'sessionplane.openChat',
+    'sessionplane.revealTranscript',
+    'sessionplane.copySessionId',
+    'sessionplane.setProviderApiKey',
+    'sessionplane.clearProviderApiKey',
+    'sessionplane.showProviderCredentialSource',
+    'sessionplane.setEnvironmentSecret',
+    'sessionplane.clearEnvironmentSecret',
   ]) {
     assert.ok(commands.includes(command), `command ${command} missing`);
   }
@@ -88,7 +88,7 @@ export async function run(): Promise<void> {
   // the vitest suites cannot do (they stub vscode), and is the evidence that a
   // stored key is retrievable and that storing it touches no settings file.
   const smokeProfile: ProviderProfile = {
-    id: 'vsagent-smoke-test-profile',
+    id: 'sessionplane-smoke-test-profile',
     displayName: 'Smoke Test',
     baseUrl: 'https://smoke.invalid',
     harnesses: ['claude'],

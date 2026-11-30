@@ -82,6 +82,6 @@ describe('restartDaemonFromCommand', () => {
     await restartDaemonFromCommand(clientFor([], restart), log);
 
     expect(log).toHaveBeenCalledWith('daemon restart failed: shutdown failed');
-    expect(window.errors).toEqual(['vsagent: daemon restart failed — see the vsagent output.']);
+    expect(window.errors).toEqual(['SessionPlane: daemon restart failed — see the SessionPlane output.']);
   });
 });

@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 /** Where the user-set card height is kept, on the same storage-with-fallback
     pattern as the composer height: without localStorage the height is only
     forgotten on reload. */
-export const BLOCKING_CARD_HEIGHT_STORAGE_KEY = 'vsagent.blockingCardHeight';
+export const BLOCKING_CARD_HEIGHT_STORAGE_KEY = 'sessionplane.blockingCardHeight';
 /** Smallest a dragged card can shrink to; room for header, actions and a bit of body. */
 export const BLOCKING_CARD_MIN_HEIGHT_PX = 120;
 /** Largest a dragged card can grow to, as a fraction of the window; matches the composer's ceiling so the dock keeps room for the rest. */

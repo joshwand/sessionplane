@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-11-30T18:13:58Z'
+updated_date: '2026-11-30T18:21:47Z'
 labels: []
 dependencies: []
 references:
@@ -83,6 +83,8 @@ Revision: step 3 is split into 3a (extension ID joshwand.sessionplane, displayNa
 [9301883a-fea1-4c26-942f-6424d74368d2 / step-2b agent] Review fixes: rename error re-checks paths (concurrent startup => skipped), lock owner procStart verified via verifyProcessIdentity, startedAt comparison only for darwin lstart format, startRefusal cleared per connectOnce, stderr comments updated. state-migration tests 19, daemon-client-startup 11; pnpm -r build clean.
 
 [9301883a-fea1-4c26-942f-6424d74368d2] Step 2b merged to main (worktree-agent-aa1f42d4847aa90ba at 78e1847, after review fixes for the concurrent-rename race, lock-owner procStart, Linux start-time format, stale refusal state and comments). Orchestrator full run on the branch: build passes; protocol 85, session-view 75, transcript 259, webview 1194/1195, daemon 1349 (+5 skipped), extension 758. The one webview failure is the TASK-42 Sidebar clock test, which failed identically on unmodified main at 23:52 PST. Known gap: the repeat-reconnect refusal-report assertion was dropped; de-duplication is still guarded by reportedRefusal and covered on first connect. Not yet exercised against a real ~/.vsagent (planned in step 6). Memory updated on main: daemon-lifecycle.md (new Legacy state migration section) and systemArchitecture.md (daemon lifecycle line). Next: step 3 (extension ID, settings/commands/views, URI schemes, one-time settings copy).
+
+[9301883a-fea1-4c26-942f-6424d74368d2 / step-3a agent] Step 3a done on branch worktree-agent-a1e3845b3196e9629: extension name sessionplane (ID joshwand.sessionplane), all contributed IDs/context keys/state keys/schemes (sessionplane-session, sessionplane-fh) renamed, legacy chat URI parsing removed, NO_AUTH placeholder renamed (env-only, not persisted). Baseline and final tests equal except extension 758 -> 757 (legacy-URI test removed). VSIX sessionplane-0.5.0.vsix. Manifest consistency script: 0 errors. Settings copy (3b) keys: sessionplane.{claude,codex}.{defaultModel,fallbackProfiles,primaryProfile}, defaultPermissionMode, disabledProviderProfiles, env, envSecrets, providerProfiles, remoteImageHosts.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

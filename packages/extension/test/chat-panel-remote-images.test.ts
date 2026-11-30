@@ -50,7 +50,7 @@ function setup(initialHosts: unknown) {
     ready: () => messageListener({ type: 'ready' }),
     send: (message: unknown) => messageListener(message),
     close: () => disposeListener(),
-    setHosts: (next: unknown) => { hosts = next; configListener({ affectsConfiguration: (s) => s === 'vsagent.remoteImageHosts' }); },
+    setHosts: (next: unknown) => { hosts = next; configListener({ affectsConfiguration: (s) => s === 'sessionplane.remoteImageHosts' }); },
   };
 }
 
@@ -64,7 +64,7 @@ describe('chat panel remote image hosts', () => {
     expect(/img-src ([^;]+)/.exec(csp)?.[1]).toBe('vscode-webview://host data:');
     h.ready();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(h.lines.some((line) => line.includes('ignoring invalid vsagent.remoteImageHosts entry: "https://bad.example"'))).toBe(true);
+    expect(h.lines.some((line) => line.includes('ignoring invalid sessionplane.remoteImageHosts entry: "https://bad.example"'))).toBe(true);
     h.panels.disposeAll();
   });
 
@@ -99,7 +99,7 @@ describe('chat panel remote image hosts', () => {
       await tick();
       const second = imageResults(h.posted)[1];
       expect(second).toMatchObject({ requestId: 'r2', ok: false });
-      expect(second?.reason).toContain('img.example.com is not in vsagent.remoteImageHosts');
+      expect(second?.reason).toContain('img.example.com is not in sessionplane.remoteImageHosts');
       expect(fetchMock).toHaveBeenCalledTimes(1);
       h.panels.disposeAll();
     });

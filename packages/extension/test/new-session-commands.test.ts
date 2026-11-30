@@ -20,10 +20,10 @@ describe('registered new-session commands', () => {
     }, (name, callback) => { callbacks.set(name, callback); return { dispose() {} }; });
 
     expect(disposables).toHaveLength(4);
-    await callbacks.get('vsagent.newSession')!();
-    await callbacks.get('vsagent.newSessionInAnotherWorkspace')!();
-    await callbacks.get('vsagent.newSessionInProject')!({ projectPath: '/repo' });
-    await callbacks.get('vsagent.newSessionWithProvider')!();
+    await callbacks.get('sessionplane.newSession')!();
+    await callbacks.get('sessionplane.newSessionInAnotherWorkspace')!();
+    await callbacks.get('sessionplane.newSessionInProject')!({ projectPath: '/repo' });
+    await callbacks.get('sessionplane.newSessionWithProvider')!();
     expect(launches.slice(0, 3).map(launch => launch.result?.profile?.id)).toEqual(['zai', 'zai', 'zai']);
     expect(launches[1]!.another).toBe(true);
     expect(launches[2]!.path).toBe('/repo');

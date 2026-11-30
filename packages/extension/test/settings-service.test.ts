@@ -35,7 +35,7 @@ describe('SettingsService', () => {
   it('uses the normalized key for a legacy whitespace-padded secret reference', async () => {
     const { service, values, secretValues } = fake();
     values.envSecrets = { TOKEN: ' legacy-reference ' };
-    secretValues.set('vsagent.environment.legacy-reference', 'stored-secret');
+    secretValues.set('sessionplane.environment.legacy-reference', 'stored-secret');
     const loaded = await service.load(user);
     expect(loaded).toMatchObject({ type: 'settingsSnapshot', snapshot: { environment: [expect.objectContaining({ name: 'TOKEN', kind: 'secret', secretStatus: 'saved' })] } });
     expect(JSON.stringify(loaded)).not.toContain('stored-secret');

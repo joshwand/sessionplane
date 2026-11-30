@@ -259,8 +259,8 @@ export function Settings(): JSX.Element {
   const editable = selected?.source !== 'inherited' || overriding || newProfile;
   const providerLocked = busy || environmentDirty || externalConflict;
   return <main className="vs-settings">
-    <nav className="vs-settings-nav" aria-label="vsagent settings sections">
-      <h1>vsagent Settings</h1>
+    <nav className="vs-settings-nav" aria-label="SessionPlane settings sections">
+      <h1>SessionPlane Settings</h1>
       <div className="settings-nav-section"><button className="settings-nav-section-button" disabled={busy} aria-current={tab === 'defaults' ? 'page' : undefined} onClick={() => { if (dirty) setDirtyBlocked(true); else { setShowAddChoices(false); setTab('defaults'); } }}>Session defaults</button></div>
       <div className="settings-nav-section">
         <button className="settings-nav-section-button" disabled={busy || snapshot?.scope.kind === 'folder'} onClick={() => { if (dirty) setDirtyBlocked(true); else if (snapshot?.scope.kind !== 'folder') { setShowAddChoices(false); setTab('providers'); } }}>Providers</button>

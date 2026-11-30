@@ -270,8 +270,8 @@ export const PENDING_FOCUS_TTL_MS = 1_000;
  * in data-vscode-context to the command as its argument, so these keys are
  * both the menu's filter and the command's parameters.
  */
-const SESSION_MENU_SECTION = 'vsagentSession';
-const PROJECT_MENU_SECTION = 'vsagentProject';
+const SESSION_MENU_SECTION = 'sessionplaneSession';
+const PROJECT_MENU_SECTION = 'sessionplaneProject';
 
 /** Context object for a session row's native menu. */
 function sessionMenuContext(row: SidebarSessionRow): string {
@@ -279,21 +279,21 @@ function sessionMenuContext(row: SidebarSessionRow): string {
     webviewSection: SESSION_MENU_SECTION,
     preventDefaultContextMenuItems: true,
     sessionId: row.sessionId,
-    vsagentPinned: row.pinned,
-    vsagentArchived: row.archived,
-    ...(row.unread === undefined ? {} : { vsagentReadState: row.unread ? 'unread' : 'read' }),
-    vsagentWorktree: row.isWorktree,
-    vsagentNoTranscript: row.hasTranscript === false,
+    sessionplanePinned: row.pinned,
+    sessionplaneArchived: row.archived,
+    ...(row.unread === undefined ? {} : { sessionplaneReadState: row.unread ? 'unread' : 'read' }),
+    sessionplaneWorktree: row.isWorktree,
+    sessionplaneNoTranscript: row.hasTranscript === false,
   });
 }
 
 /**
  * Context object for a project row's native menu, or none for other groups.
  *
- * `vsagentHasUnread` likewise gates Mark All Read, whose ids are
- * `unreadSessionIds`. `vsagentArchivable` is what the bulk-archive command's
+ * `sessionplaneHasUnread` likewise gates Mark All Read, whose ids are
+ * `unreadSessionIds`. `sessionplaneArchivable` is what the bulk-archive command's
  * when-clause gates
- * on: the section is `vsagentProject` on both a project header and the
+ * on: the section is `sessionplaneProject` on both a project header and the
  * hidden-project footer beneath a collapsed scope, and only the header has
  * sessions actually listed under it for the command to act on. `sessionIds`
  * and `projectName` ride along as the command's own arguments — the ids to
@@ -308,9 +308,9 @@ function groupMenuContext(row: SidebarGroupRow): string | undefined {
     projectPath: row.projectPath,
     projectName: row.label,
     sessionIds: row.sessionIds,
-    vsagentArchivable: row.variant === 'project' && row.sessionIds.length > 0,
+    sessionplaneArchivable: row.variant === 'project' && row.sessionIds.length > 0,
     unreadSessionIds: row.unreadSessionIds,
-    vsagentHasUnread: row.variant === 'project' && row.unreadSessionIds.length > 0,
+    sessionplaneHasUnread: row.variant === 'project' && row.unreadSessionIds.length > 0,
   });
 }
 
@@ -1244,7 +1244,7 @@ export function Sidebar(): JSX.Element {
  * Mock 4a hides search behind a `⌕` button in its own header bar, but a
  * webview view does not draw its header: VS Code draws the title bar and fills
  * it from the `view/title` menu. So the button lives there, as the
- * `vsagent.searchSessions` command, and asks the view to reveal this field —
+ * `sessionplane.searchSessions` command, and asks the view to reveal this field —
  * which is also what a printable keystroke in the list does. The chips stay
  * in view, where they replace the scope label the tree carried in its
  * description.

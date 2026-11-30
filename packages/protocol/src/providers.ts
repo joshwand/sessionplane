@@ -146,7 +146,7 @@ export type ModelDiscoveryConfig = {
  * SecretStorage, treated as a secret in logs, or offered for the user to
  * edit like a real credential.
  */
-export const NO_AUTH_CREDENTIAL_PLACEHOLDER = 'vsagent-no-auth';
+export const NO_AUTH_CREDENTIAL_PLACEHOLDER = 'sessionplane-no-auth';
 
 /**
  * Credential environment variable name used for a `noAuth` profile that

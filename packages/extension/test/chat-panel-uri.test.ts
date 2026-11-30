@@ -9,7 +9,7 @@ const SESSION_ID = '6f1c0a52-1111-4222-8333-944455556666';
 describe('chat document URI helpers', () => {
   it('round-trips the session id and puts the title last', () => {
     const uri = chatDocumentUri(SESSION_ID, 'Fix the build');
-    expect(uri.scheme).toBe('vsagent-session');
+    expect(uri.scheme).toBe('sessionplane-session');
     expect(uri.path).toBe(`/${SESSION_ID}/Fix the build`);
     expect(sessionIdFromChatUri(uri)).toBe(SESSION_ID);
   });
@@ -32,11 +32,6 @@ describe('chat document URI helpers', () => {
   it('truncates long titles', () => {
     const segment = chatDocumentUri(SESSION_ID, 'x'.repeat(200)).path.split('/')[2]!;
     expect([...segment].length).toBeLessThanOrEqual(40);
-  });
-
-  it('parses the legacy suffix form', () => {
-    const legacy = Uri.from({ scheme: 'vsagent-session', path: `/${encodeURIComponent(SESSION_ID)}.vsagent-session` });
-    expect(sessionIdFromChatUri(legacy)).toBe(SESSION_ID);
   });
 });
 
@@ -75,16 +70,15 @@ describe('chat tab reuse', () => {
     expect(openedPaths()).toEqual([resolved.path]);
   });
 
-  it('reuses the URI of an unresolved restored tab, legacy or current', async () => {
+  it('reuses the URI of an unresolved restored tab', async () => {
     const restoredUris = [
-      Uri.from({ scheme: 'vsagent-session', path: `/${SESSION_ID}.vsagent-session` }),
       chatDocumentUri(SESSION_ID, 'Stale title'),
     ];
     for (const restored of restoredUris) {
       commands.executed.length = 0;
       window.tabGroups.all = [{ tabs: [
         { input: new TabInputCustom(restored, 'other.editor') },
-        { input: new TabInputCustom(restored, 'vsagent.chat') },
+        { input: new TabInputCustom(restored, 'sessionplane.chat') },
       ] }];
       await harness('Renamed').open(SESSION_ID).catch(() => undefined);
       expect(openedPaths()).toEqual([restored.path]);

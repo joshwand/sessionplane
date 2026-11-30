@@ -8,13 +8,13 @@ import { join, sep } from 'node:path';
 import * as vscode from 'vscode';
 
 /** globalState key: map of absolute repo root path -> worktree preference. */
-export const WORKTREE_PREF_KEY = 'vsagent.worktreePreferences';
+export const WORKTREE_PREF_KEY = 'sessionplane.worktreePreferences';
 
 export type WorktreePreference = 'always' | 'never';
 export type WorktreePrefs = Record<string, WorktreePreference>;
 
 /**
- * The path segment vsagent's managed worktrees sit under. The daemon writes
+ * The path segment SessionPlane's managed worktrees sit under. The daemon writes
  * them to <repo>/.claude/worktrees/<name> and lists only worktrees under that
  * prefix, so the same convention read backwards gives the repo root of a
  * managed worktree without asking the daemon or shelling out to git.

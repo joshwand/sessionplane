@@ -11,7 +11,7 @@
 import { PERMISSION_MODES, type AgentProvider, type PermissionMode } from '@sessionplane/protocol';
 
 /** Configuration section these settings sit under. */
-export const CONFIG_SECTION = 'vsagent';
+export const CONFIG_SECTION = 'sessionplane';
 
 /** Setting key holding the permission mode a new session starts in. */
 export const PERMISSION_MODE_KEY = 'defaultPermissionMode';

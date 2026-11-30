@@ -38,7 +38,7 @@ export async function run(): Promise<void> {
   // Exercise the real editor shell without starting a daemon or a chat turn.
   (panels as unknown as { html: () => string }).html = () => '<html><body>Preview test</body></html>';
   const tabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs)
-    .filter((tab) => tab.input instanceof vscode.TabInputCustom && tab.input.viewType === 'vsagent.chat');
+    .filter((tab) => tab.input instanceof vscode.TabInputCustom && tab.input.viewType === 'sessionplane.chat');
   const settle = async (check: () => boolean) => {
     const deadline = Date.now() + 5000;
     while (!check() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));

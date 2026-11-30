@@ -14,16 +14,16 @@ The `anthropic` profile serves the Claude harness only, since Anthropic speaks t
 
 ## Setting one up
 
-1. Store the API key: run `vsagent: Set Provider API Key...` from the Command Palette, pick the profile, paste the key. It goes into VS Code SecretStorage keyed by the profile id. Keys never belong in `settings.json`. If the matching environment variable is already exported in your shell, vsagent uses that and you can skip this step; `vsagent: Show Provider Credential Source...` reports which one is in play, and `vsagent: Clear Provider API Key...` removes a stored key.
+1. Store the API key: run `SessionPlane: Set Provider API Key...` from the Command Palette, pick the profile, paste the key. It goes into VS Code SecretStorage keyed by the profile id. Keys never belong in `settings.json`. If the matching environment variable is already exported in your shell, vsagent uses that and you can skip this step; `SessionPlane: Show Provider Credential Source...` reports which one is in play, and `SessionPlane: Clear Provider API Key...` removes a stored key.
 
 2. Select the profile for new sessions:
 
 ```jsonc
 {
-  "vsagent.claude.primaryProfile": "openrouter",
-  "vsagent.claude.fallbackProfiles": ["anthropic"],
-  "vsagent.codex.primaryProfile": "zai",
-  "vsagent.codex.fallbackProfiles": []
+  "sessionplane.claude.primaryProfile": "openrouter",
+  "sessionplane.claude.fallbackProfiles": ["anthropic"],
+  "sessionplane.codex.primaryProfile": "zai",
+  "sessionplane.codex.fallbackProfiles": []
 }
 ```
 
@@ -33,27 +33,27 @@ The profile is bound at session creation and recorded per session, so a restarte
 
 ## Session and profile environment
 
-Use `vsagent.env` for non-secret variables on sessions started from a window or an open workspace folder. `vsagent.envSecrets` maps a variable name to a SecretStorage reference; it contains references only, never the secret values.
+Use `sessionplane.env` for non-secret variables on sessions started from a window or an open workspace folder. `sessionplane.envSecrets` maps a variable name to a SecretStorage reference; it contains references only, never the secret values.
 
 ```jsonc
 {
-  "vsagent.env": {
+  "sessionplane.env": {
     "HTTPS_PROXY": "http://proxy.example:8080",
     "APP_REGION": "us-east-1"
   },
-  "vsagent.envSecrets": {
+  "sessionplane.envSecrets": {
     "PROXY_TOKEN": "project-proxy-token"
   }
 }
 ```
 
-Run `vsagent: Set Environment Secret...`, enter `project-proxy-token`, then enter its value. `vsagent: Clear Environment Secret...` removes that stored value. A missing or malformed reference fails the launch before an agent starts; the error names the variable/reference problem, never its value.
+Run `SessionPlane: Set Environment Secret...`, enter `project-proxy-token`, then enter its value. `SessionPlane: Clear Environment Secret...` removes that stored value. A missing or malformed reference fails the launch before an agent starts; the error names the variable/reference problem, never its value.
 
 Profiles can add their own plain variables and secret references in the same way:
 
 ```jsonc
 {
-  "vsagent.providerProfiles": {
+  "sessionplane.providerProfiles": {
     "openrouter": {
       "env": { "GATEWAY_REGION": "us-east-1" },
       "envSecrets": { "GATEWAY_ROUTING_TOKEN": "gateway-routing-token" }
@@ -62,7 +62,7 @@ Profiles can add their own plain variables and secret references in the same way
 }
 ```
 
-The runner sees values in this order: its ambient environment, cwd-scoped `vsagent.env`/`envSecrets`, profile `env`/`envSecrets`, then variables vsagent derives for the selected profile (endpoint, credential, and harness settings). Derived profile variables win deliberately, so a settings map cannot accidentally redirect an authenticated endpoint. Changes apply when a runner starts or resumes, never to an already-running process. Folder settings apply only when the session directory is inside a folder already open in VS Code; vsagent does not read settings from an arbitrary cloned directory.
+The runner sees values in this order: its ambient environment, cwd-scoped `sessionplane.env`/`envSecrets`, profile `env`/`envSecrets`, then variables vsagent derives for the selected profile (endpoint, credential, and harness settings). Derived profile variables win deliberately, so a settings map cannot accidentally redirect an authenticated endpoint. Changes apply when a runner starts or resumes, never to an already-running process. Folder settings apply only when the session directory is inside a folder already open in VS Code; vsagent does not read settings from an arbitrary cloned directory.
 
 ## Fallback behaviour
 
@@ -70,11 +70,11 @@ When the active provider returns a quota signal (HTTP 429 or 402, or an Anthropi
 
 ## Custom profiles
 
-Define your own under `vsagent.providerProfiles`, keyed by id:
+Define your own under `sessionplane.providerProfiles`, keyed by id:
 
 ```jsonc
 {
-  "vsagent.providerProfiles": {
+  "sessionplane.providerProfiles": {
     "my-gateway": {
       "displayName": "My Gateway",
       "baseUrl": "https://gateway.example.com/anthropic",

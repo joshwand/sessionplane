@@ -51,7 +51,7 @@ The Extension Development Host loads `packages/extension/dist`, so build before 
 ## Packaging a VSIX
 
 ```sh
-pnpm build && pnpm --filter vsagent package
+pnpm build && pnpm --filter sessionplane package
 ```
 
 Packaging regenerates `THIRD_PARTY_NOTICES.md` from the built source maps (`scripts/third-party-notices.mjs`) and copies it into `packages/extension` for the VSIX (that copy is git-ignored). When dependencies change, refresh the committed root copy with `node scripts/third-party-notices.mjs` after `pnpm build`.
@@ -91,7 +91,7 @@ vsagent launches the agent CLIs already installed on your machine.
 
 - Claude Code: the daemon runs `/bin/sh -lc 'command -v claude'`, so `claude` must be on the `PATH` of your login shell. Set `SESSIONPLANE_CLAUDE_EXECUTABLE` to the full path of a binary to override the lookup.
 - Codex: the daemon finds `codex` on `PATH`. Set `SESSIONPLANE_CODEX_EXECUTABLE` to the full path of a binary to override it. Without Codex, only Claude sessions are available.
-- Environment variables must be visible to the process that starts the daemon, which is VS Code. Restart the daemon with the `vsagent: Restart Daemon` command after changing them.
+- Environment variables must be visible to the process that starts the daemon, which is VS Code. Restart the daemon with the `SessionPlane: Restart Daemon` command after changing them.
 
 ## AI-agent contributors
 

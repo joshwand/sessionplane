@@ -44,7 +44,7 @@ const SUBAGENT_TRANSCRIPT_BAD_REQUEST =
 
 /** Anything else. The raw failure goes to the log, not into the panel. */
 const SUBAGENT_TRANSCRIPT_FAILED =
-  'Could not read the subagent transcript. The vsagent log has the details.';
+  'Could not read the subagent transcript. The SessionPlane log has the details.';
 
 /**
  * A send the daemon refused before it reached a runner. The only refusal it

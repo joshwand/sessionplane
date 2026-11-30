@@ -20,7 +20,7 @@ import {
 
 import { webviewHtml } from './webview-html.js';
 
-export const SIDEBAR_VIEW_ID = 'vsagent.sessions';
+export const SIDEBAR_VIEW_ID = 'sessionplane.sessions';
 
 /**
  * The command VS Code contributes for every contributed view, which resolves
@@ -37,14 +37,14 @@ export const CONNECTING_STATUS = 'Connecting to daemon…';
  * What a row command says when the session its row named is no longer one the
  * sidebar holds — removed by the daemon, or dropped when the connection did.
  */
-export const SESSION_GONE_MESSAGE = 'vsagent: that session is no longer in the list';
+export const SESSION_GONE_MESSAGE = 'SessionPlane: that session is no longer in the list';
 
 /**
  * workspaceState key holding the scope chip the user last chose. Scope is a
  * property of the window's work, not of the machine, so it rides in the
  * workspace state rather than globalState.
  */
-export const SCOPE_STATE_KEY = 'vsagent.sessionScope';
+export const SCOPE_STATE_KEY = 'sessionplane.sessionScope';
 
 /** Tooltip on the activity-bar badge, which carries the needs-you count. */
 function badgeTooltip(count: number): string {
@@ -475,7 +475,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
 }
 
 /** Context key that is true while any session is unread; gates the overflow Mark All Read. */
-export const HAS_UNREAD_CONTEXT_KEY = 'vsagent.hasUnread';
+export const HAS_UNREAD_CONTEXT_KEY = 'sessionplane.hasUnread';
 
 /**
  * The unread session ids a project group's Mark All Read command was invoked
@@ -599,7 +599,7 @@ export function rowFolderPath(
 }
 
 /** What a folder command says when the row it was invoked on names no folder. */
-export const NO_FOLDER_MESSAGE = 'vsagent: that row has no folder on disk';
+export const NO_FOLDER_MESSAGE = 'SessionPlane: that row has no folder on disk';
 
 /** Absolute paths of the open workspace folders. */
 export function workspaceRoots(): string[] {

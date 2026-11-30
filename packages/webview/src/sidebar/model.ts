@@ -1191,7 +1191,7 @@ const NO_MATCHES_HINT = 'Clear the search box to see the whole list.';
  * or it renders as a blank panel that reads as broken.
  */
 const NO_SESSIONS_TEXT = 'No agent sessions yet.';
-const NO_SESSIONS_HINT = 'Run "vsagent: New Session" to start one.';
+const NO_SESSIONS_HINT = 'Run "SessionPlane: New Session" to start one.';
 
 /**
  * Said when the daemon knows about sessions but the scope filter is holding all
@@ -1200,7 +1200,7 @@ const NO_SESSIONS_HINT = 'Run "vsagent: New Session" to start one.';
  * counts the sessions and names the active filter; this covers the remainder.
  */
 const ALL_HIDDEN_TEXT = 'No sessions match the current filter.';
-const ALL_HIDDEN_HINT = 'Widen it with "vsagent: Filter Sessions".';
+const ALL_HIDDEN_HINT = 'Widen it with "SessionPlane: Filter Sessions".';
 
 /**
  * The archived bucket's label. buildSessionTree's own node for this group

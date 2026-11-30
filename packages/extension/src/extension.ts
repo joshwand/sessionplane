@@ -55,10 +55,10 @@ export function registerNewSessionCommands(
   register: (command: string, callback: (...args: any[]) => unknown) => vscode.Disposable = vscode.commands.registerCommand,
 ): vscode.Disposable[] {
   return [
-    register('vsagent.newSession', () => createSession()),
-    register('vsagent.newSessionWithProvider', () => createSession(undefined, false, 'explicit')),
-    register('vsagent.newSessionInAnotherWorkspace', () => createSession(undefined, true)),
-    register('vsagent.newSessionInProject', (argument: unknown) => {
+    register('sessionplane.newSession', () => createSession()),
+    register('sessionplane.newSessionWithProvider', () => createSession(undefined, false, 'explicit')),
+    register('sessionplane.newSessionInAnotherWorkspace', () => createSession(undefined, true)),
+    register('sessionplane.newSessionInProject', (argument: unknown) => {
       const { projectPath } = rowCommandTarget(argument);
       if (projectPath === undefined) return Promise.resolve();
       return createSession(projectPath);
@@ -67,17 +67,17 @@ export function registerNewSessionCommands(
 }
 
 /** globalState key: session ids the user pinned to the top of the tree. */
-const PINNED_SESSIONS_KEY = 'vsagent.pinnedSessions';
+const PINNED_SESSIONS_KEY = 'sessionplane.pinnedSessions';
 
 /** globalState key: session ids the user manually archived. */
-const ARCHIVED_SESSIONS_KEY = 'vsagent.archivedSessions';
+const ARCHIVED_SESSIONS_KEY = 'sessionplane.archivedSessions';
 
 /**
  * globalState key: session ids the user manually exempted from auto-archive.
  * Filed separately from a plain "not archived" so the auto-archive heuristic
  * does not re-archive a session the user deliberately pulled back out.
  */
-const UNARCHIVED_SESSIONS_KEY = 'vsagent.unarchivedSessions';
+const UNARCHIVED_SESSIONS_KEY = 'sessionplane.unarchivedSessions';
 
 /**
  * VS Code's own commands for the two things a row's folder can be handed to.
@@ -340,7 +340,7 @@ async function offerDaemonRestart(
   const action =
     midTurn.length > 0
       ? await vscode.window.showWarningMessage(
-          `vsagent daemon is running an older build (${running}; installed ${skew.expectedBuildId}). ` +
+          `SessionPlane daemon is running an older build (${running}; installed ${skew.expectedBuildId}). ` +
             `${midTurn.length} session(s) are mid-turn — restarting interrupts the current turn. ` +
             'Transcripts are preserved and sessions can be resumed.',
           { modal: false },
@@ -348,7 +348,7 @@ async function offerDaemonRestart(
           LATER,
         )
       : await vscode.window.showWarningMessage(
-          `vsagent daemon is running an older build (${running}; installed ${skew.expectedBuildId}). Restart it?`,
+          `SessionPlane daemon is running an older build (${running}; installed ${skew.expectedBuildId}). Restart it?`,
           RESTART,
           LATER,
         );
@@ -372,7 +372,7 @@ async function restartDaemonAfterConfirmation(
   const LATER = 'Not now';
   try {
     await daemon.restartDaemon(force);
-    void vscode.window.showInformationMessage('vsagent daemon restarted on the current build.');
+    void vscode.window.showInformationMessage('SessionPlane daemon restarted on the current build.');
   } catch (error) {
     if (!force && error instanceof DaemonRpcError && error.code === RpcErrorCodes.DaemonBusy) {
       // A turn started between the session check and the shutdown request.
@@ -384,7 +384,7 @@ async function restartDaemonAfterConfirmation(
       if (retry !== RESTART_ANYWAY) return;
       try {
         await daemon.restartDaemon(true);
-        void vscode.window.showInformationMessage('vsagent daemon restarted on the current build.');
+        void vscode.window.showInformationMessage('SessionPlane daemon restarted on the current build.');
         return;
       } catch (forced) {
         log(`daemon restart failed: ${errorMessage(forced)}`);
@@ -392,7 +392,7 @@ async function restartDaemonAfterConfirmation(
     } else {
       log(`daemon restart failed: ${errorMessage(error)}`);
     }
-    void vscode.window.showErrorMessage('vsagent: daemon restart failed — see the vsagent output.');
+    void vscode.window.showErrorMessage('SessionPlane: daemon restart failed — see the SessionPlane output.');
   }
 }
 
@@ -442,7 +442,7 @@ function findDaemonScript(context: vscode.ExtensionContext): string | undefined 
 // Returns the context so the smoke suite (src/test/suite.ts) can reach the
 // real extension-host SecretStorage; the host ignores the return value.
 export function activate(context: vscode.ExtensionContext): vscode.ExtensionContext {
-  const output = vscode.window.createOutputChannel('vsagent');
+  const output = vscode.window.createOutputChannel('SessionPlane');
   const settingsPanel = new SettingsPanel(context, new SettingsService(new VsCodeSettingsStorage(), context.secrets, process.env, { request: (method, params) => { if (!client) return Promise.reject(new Error('Daemon unavailable')); return client.call(method, params); } }));
   const sessionProfiles = new SessionProfiles(context.globalState);
   // Declared before the view so its handlers can call it; the view only calls
@@ -463,7 +463,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         void panels?.openSoft(sessionId);
         return;
       }
-      void vscode.commands.executeCommand('vsagent.openChat', sessionId);
+      void vscode.commands.executeCommand('sessionplane.openChat', sessionId);
     },
     setPinned: (sessionId, pinned) => {
       void sessionState.setPinned(sessionId, pinned);
@@ -490,7 +490,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     },
     searchTranscripts: async (params) => {
       if (client === undefined || !client.connected) {
-        throw new Error('not connected to the vsagent daemon');
+        throw new Error('not connected to the SessionPlane daemon');
       }
       return client.call('sessions.search', params);
     },
@@ -512,7 +512,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
   context.subscriptions.push(viewRegistration, sessionsView, output, settingsPanel);
   // Settings persists through VS Code configuration and SecretStorage; it is
   // useful even while a development build has no daemon bundle yet.
-  context.subscriptions.push(vscode.commands.registerCommand('vsagent.openSettings', () => settingsPanel.show()));
+  context.subscriptions.push(vscode.commands.registerCommand('sessionplane.openSettings', () => settingsPanel.show()));
 
   const daemonScriptPath = findDaemonScript(context);
   if (daemonScriptPath === undefined) {
@@ -560,7 +560,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
     daemonScriptPath,
     log: (m) => output.appendLine(m),
     onConnectStalled: (error) => {
-      sessionsView.setMessage('Could not start daemon — retrying; see vsagent output');
+      sessionsView.setMessage('Could not start daemon — retrying; see SessionPlane output');
       output.appendLine(`daemon connect stalled: ${String(error)}`);
     },
     onStartRefused: (message) => {
@@ -783,7 +783,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
    */
   const createSession = async (projectPath?: string, pickAnotherWorkspace = false, providerMode: 'default' | 'explicit' = 'default'): Promise<void> => {
     if (client === undefined || !client.connected) {
-      void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
+      void vscode.window.showWarningMessage('SessionPlane: daemon not connected yet');
       return;
     }
     const rpc = client;
@@ -849,7 +849,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       const defaults = resolveSessionDefaults(configuration, provider);
       const profilePreferences = resolveProfilePreferences(configuration, provider);
       for (const warning of profilePreferences.warnings) {
-        void vscode.window.showWarningMessage(`vsagent: ${warning}`);
+        void vscode.window.showWarningMessage(`SessionPlane: ${warning}`);
       }
       // The picker was built against this same cwd-scoped configuration so
       // env/envSecrets can satisfy a credential without a redundant key
@@ -858,7 +858,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       const resolvedPick = providerMode === 'default' ? resolveConfiguredSessionPick(picked, configuration) : resolvePickedProfile(picked, profilePreferences);
       if (!resolvedPick.ok) {
         void vscode.window.showErrorMessage(
-          `vsagent: ${resolvedPick.error}; session was not started. ` +
+          `SessionPlane: ${resolvedPick.error}; session was not started. ` +
             'Check the configured default or use New Session with Provider to choose another profile.',
         );
         return;
@@ -880,7 +880,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       if (defaults.permissionMode !== undefined) params.permissionMode = defaults.permissionMode;
       if (defaults.clamp !== undefined) {
         void vscode.window.showWarningMessage(
-          `vsagent: workspace settings asked for permission mode "${defaults.clamp.requested}", ` +
+          `SessionPlane: workspace settings asked for permission mode "${defaults.clamp.requested}", ` +
             `which grants more than your user setting "${defaults.clamp.applied}". ` +
             `Started in "${defaults.clamp.applied}" instead.`,
         );
@@ -892,36 +892,36 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
         } catch (error) {
           output.appendLine(`profile mapping persistence failed for ${session.sessionId}: ${String(error)}`);
           void vscode.window.showWarningMessage(
-            'vsagent: the session started, but its provider profile could not be persisted for a future restart.',
+            'SessionPlane: the session started, but its provider profile could not be persisted for a future restart.',
           );
         }
       }
       sessionsView.upsert(session);
       await panels?.open(session.sessionId);
     } catch (error) {
-      void vscode.window.showErrorMessage(`vsagent: could not create session: ${String(error)}`);
+      void vscode.window.showErrorMessage(`SessionPlane: could not create session: ${String(error)}`);
     }
   };
 
   context.subscriptions.push(
     ...registerNewSessionCommands(createSession),
-    vscode.commands.registerCommand('vsagent.searchSessions', () => sessionsView.focusSearch()),
-    vscode.commands.registerCommand('vsagent.refreshSessions', () => void refresh()),
-    vscode.commands.registerCommand('vsagent.restartDaemon', async () => {
+    vscode.commands.registerCommand('sessionplane.searchSessions', () => sessionsView.focusSearch()),
+    vscode.commands.registerCommand('sessionplane.refreshSessions', () => void refresh()),
+    vscode.commands.registerCommand('sessionplane.restartDaemon', async () => {
       if (client === undefined || !client.connected) {
-        void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
+        void vscode.window.showWarningMessage('SessionPlane: daemon not connected yet');
         return;
       }
       await restartDaemonFromCommand(client, (m) => output.appendLine(m));
     }),
-    vscode.commands.registerCommand('vsagent.recentActivity', async () => {
+    vscode.commands.registerCommand('sessionplane.recentActivity', async () => {
       if (client === undefined || !client.connected) {
-        void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
+        void vscode.window.showWarningMessage('SessionPlane: daemon not connected yet');
         return;
       }
       await showRecentActivityQuickPick(client, sessionsView);
     }),
-    vscode.commands.registerCommand('vsagent.setProviderApiKey', async () => {
+    vscode.commands.registerCommand('sessionplane.setProviderApiKey', async () => {
       const profile = await pickProviderProfile();
       if (profile === undefined) return;
       const value = await vscode.window.showInputBox({
@@ -932,9 +932,9 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       });
       if (value === undefined) return;
       await setProfileSecret(context.secrets, profile, value);
-      void vscode.window.showInformationMessage(`vsagent: ${profile.displayName} key stored securely in VS Code.`);
+      void vscode.window.showInformationMessage(`SessionPlane: ${profile.displayName} key stored securely in VS Code.`);
     }),
-    vscode.commands.registerCommand('vsagent.clearProviderApiKey', async () => {
+    vscode.commands.registerCommand('sessionplane.clearProviderApiKey', async () => {
       const profile = await pickProviderProfile();
       if (profile === undefined) return;
       const confirmed = await vscode.window.showWarningMessage(
@@ -945,18 +945,18 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       if (confirmed !== 'Clear') return;
       await clearProfileSecret(context.secrets, profile);
       const status = await profileCredentialStatus(context.secrets, profile);
-      void vscode.window.showInformationMessage(`vsagent: ${profile.displayName}: ${status.description}.`);
+      void vscode.window.showInformationMessage(`SessionPlane: ${profile.displayName}: ${status.description}.`);
     }),
-    vscode.commands.registerCommand('vsagent.showProviderCredentialSource', async () => {
+    vscode.commands.registerCommand('sessionplane.showProviderCredentialSource', async () => {
       const profile = await pickProviderProfile();
       if (profile === undefined) return;
       const status = await profileCredentialStatus(context.secrets, profile);
-      void vscode.window.showInformationMessage(`vsagent: ${profile.displayName}: ${status.description}.`);
+      void vscode.window.showInformationMessage(`SessionPlane: ${profile.displayName}: ${status.description}.`);
     }),
-    vscode.commands.registerCommand('vsagent.setEnvironmentSecret', async () => {
+    vscode.commands.registerCommand('sessionplane.setEnvironmentSecret', async () => {
       const reference = await vscode.window.showInputBox({
         ignoreFocusOut: true,
-        prompt: 'Secret reference from vsagent.envSecrets or providerProfiles.<id>.envSecrets',
+        prompt: 'Secret reference from sessionplane.envSecrets or providerProfiles.<id>.envSecrets',
         validateInput: (candidate) => (candidate.trim() === '' ? 'Secret reference cannot be empty' : undefined),
       });
       if (reference === undefined) return;
@@ -971,9 +971,9 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       });
       if (value === undefined) return;
       await setEnvironmentSecret(context.secrets, reference, value);
-      void vscode.window.showInformationMessage(`vsagent: environment secret '${reference.trim()}' stored securely in VS Code.`);
+      void vscode.window.showInformationMessage(`SessionPlane: environment secret '${reference.trim()}' stored securely in VS Code.`);
     }),
-    vscode.commands.registerCommand('vsagent.clearEnvironmentSecret', async () => {
+    vscode.commands.registerCommand('sessionplane.clearEnvironmentSecret', async () => {
       const reference = await vscode.window.showInputBox({
         ignoreFocusOut: true,
         prompt: 'Environment secret reference to clear',
@@ -987,54 +987,54 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       );
       if (confirmed !== 'Clear') return;
       await clearEnvironmentSecret(context.secrets, reference);
-      void vscode.window.showInformationMessage(`vsagent: environment secret '${reference.trim()}' cleared.`);
+      void vscode.window.showInformationMessage(`SessionPlane: environment secret '${reference.trim()}' cleared.`);
     }),
-    vscode.commands.registerCommand('vsagent.openChat', (sessionId: string) => {
+    vscode.commands.registerCommand('sessionplane.openChat', (sessionId: string) => {
       void panels?.open(sessionId);
     }),
-    vscode.commands.registerCommand('vsagent.attachSelection', () => {
+    vscode.commands.registerCommand('sessionplane.attachSelection', () => {
       if (panels === undefined) {
-        void vscode.window.showWarningMessage('vsagent: daemon not connected yet');
+        void vscode.window.showWarningMessage('SessionPlane: daemon not connected yet');
         return;
       }
       panels.attachSelectionToChat();
     }),
-    vscode.commands.registerCommand('vsagent.revealTranscript', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.revealTranscript', async (argument: unknown) => {
       const session = resolveRowSession(sessionsView, argument);
       if (session === undefined) return;
       if (session.transcriptPath === undefined || session.transcriptPath.startsWith('codex:')) {
-        void vscode.window.showWarningMessage('vsagent: this session has no transcript on disk');
+        void vscode.window.showWarningMessage('SessionPlane: this session has no transcript on disk');
         return;
       }
       const doc = await vscode.workspace.openTextDocument(session.transcriptPath);
       await vscode.window.showTextDocument(doc, { preview: true });
     }),
-    vscode.commands.registerCommand('vsagent.copySessionId', (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.copySessionId', (argument: unknown) => {
       const { sessionId } = rowCommandTarget(argument);
       if (sessionId !== undefined) void vscode.env.clipboard.writeText(sessionId);
     }),
-    vscode.commands.registerCommand('vsagent.worktrees', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.worktrees', async (argument: unknown) => {
       const { projectPath } = rowCommandTarget(argument);
       if (projectPath === undefined || client === undefined || !client.connected) return;
       await showWorktreesQuickPick(client, projectPath, refresh);
     }),
-    vscode.commands.registerCommand('vsagent.worktreeMerge', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.worktreeMerge', async (argument: unknown) => {
       if (client === undefined || !client.connected) return;
       const session = resolveRowSession(sessionsView, argument);
       if (session === undefined) return;
       if (session.repoRootPath === undefined || session.gitBranch === undefined || session.gitBranch === '') {
-        void vscode.window.showWarningMessage('vsagent: this session has no worktree branch to merge');
+        void vscode.window.showWarningMessage('SessionPlane: this session has no worktree branch to merge');
         return;
       }
       const merged = await mergeWorktreeBranch(client, session.repoRootPath, session.gitBranch);
       if (merged) void refresh();
     }),
-    vscode.commands.registerCommand('vsagent.worktreeRemove', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.worktreeRemove', async (argument: unknown) => {
       if (client === undefined || !client.connected) return;
       const session = resolveRowSession(sessionsView, argument);
       if (session === undefined) return;
       if (session.repoRootPath === undefined || session.worktreePath === undefined) {
-        void vscode.window.showWarningMessage('vsagent: this session has no worktree to remove');
+        void vscode.window.showWarningMessage('SessionPlane: this session has no worktree to remove');
         return;
       }
       const removed = await removeWorktree(client, {
@@ -1045,64 +1045,64 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       });
       if (removed) void refresh();
     }),
-    vscode.commands.registerCommand('vsagent.revealInFinder', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.revealInFinder', async (argument: unknown) => {
       const folder = rowFolderPath(sessionsView, argument);
       if (folder === undefined) return;
       await vscode.commands.executeCommand(REVEAL_IN_OS_COMMAND, vscode.Uri.file(folder));
     }),
-    vscode.commands.registerCommand('vsagent.openInNewWindow', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.openInNewWindow', async (argument: unknown) => {
       const folder = rowFolderPath(sessionsView, argument);
       if (folder === undefined) return;
       await vscode.commands.executeCommand(OPEN_FOLDER_COMMAND, vscode.Uri.file(folder), {
         forceNewWindow: true,
       });
     }),
-    vscode.commands.registerCommand('vsagent.pinSession', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.pinSession', async (argument: unknown) => {
       const { sessionId } = rowCommandTarget(argument);
       if (sessionId === undefined) return;
       await sessionState.setPinned(sessionId, true);
     }),
-    vscode.commands.registerCommand('vsagent.unpinSession', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.unpinSession', async (argument: unknown) => {
       const { sessionId } = rowCommandTarget(argument);
       if (sessionId === undefined) return;
       await sessionState.setPinned(sessionId, false);
     }),
-    vscode.commands.registerCommand('vsagent.archiveSession', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.archiveSession', async (argument: unknown) => {
       const { sessionId } = rowCommandTarget(argument);
       if (sessionId === undefined) return;
       await sessionState.setArchived(sessionId, true);
     }),
-    vscode.commands.registerCommand('vsagent.unarchiveSession', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.unarchiveSession', async (argument: unknown) => {
       const { sessionId } = rowCommandTarget(argument);
       if (sessionId === undefined) return;
       await sessionState.setArchived(sessionId, false);
     }),
-    vscode.commands.registerCommand('vsagent.markSessionRead', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.markSessionRead', async (argument: unknown) => {
       const { sessionId } = rowCommandTarget(argument);
       if (sessionId === undefined) return;
       await markSessionsRead(client, [sessionId], true, (m) => output.appendLine(m));
     }),
-    vscode.commands.registerCommand('vsagent.markSessionUnread', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.markSessionUnread', async (argument: unknown) => {
       const { sessionId } = rowCommandTarget(argument);
       if (sessionId === undefined) return;
       await markSessionsRead(client, [sessionId], false, (m) => output.appendLine(m));
     }),
-    vscode.commands.registerCommand('vsagent.markProjectSessionsRead', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.markProjectSessionsRead', async (argument: unknown) => {
       const sessionIds = unreadIdsTarget(argument);
       if (sessionIds.length === 0) return;
       await markSessionsRead(client, sessionIds, true, (m) => output.appendLine(m));
     }),
-    vscode.commands.registerCommand('vsagent.markAllSessionsRead', async () => {
+    vscode.commands.registerCommand('sessionplane.markAllSessionsRead', async () => {
       const sessionIds = sessionsView.unreadSessionIds();
       if (sessionIds.length === 0) return;
       await markSessionsRead(client, sessionIds, true, (m) => output.appendLine(m));
     }),
-    vscode.commands.registerCommand('vsagent.archiveProjectSessions', async (argument: unknown) => {
+    vscode.commands.registerCommand('sessionplane.archiveProjectSessions', async (argument: unknown) => {
       const { projectName, sessionIds } = groupCommandTarget(argument);
       if (projectName === undefined || sessionIds.length === 0) return;
       await archiveGroupWithConfirm(sessionState, confirmArchiveGroup, projectName, sessionIds);
     }),
-    vscode.commands.registerCommand('vsagent.filterSessions', async (preset: unknown) => {
+    vscode.commands.registerCommand('sessionplane.filterSessions', async (preset: unknown) => {
       const direct = typeof preset === 'string' ? SESSION_SCOPES.find((scope) => scope === preset) : undefined;
       if (direct !== undefined) {
         await sessionsView.setScope(direct);
@@ -1120,11 +1120,11 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       if (picked === undefined) return;
       await sessionsView.setScope(picked.scope);
     }),
-    vscode.commands.registerCommand('vsagent.resetWorktreePreference', async () => {
+    vscode.commands.registerCommand('sessionplane.resetWorktreePreference', async () => {
       const prefs = context.globalState.get<WorktreePrefs>(WORKTREE_PREF_KEY, {});
       const paths = Object.keys(prefs);
       if (paths.length === 0) {
-        void vscode.window.showInformationMessage('vsagent: no stored worktree preferences');
+        void vscode.window.showInformationMessage('SessionPlane: no stored worktree preferences');
         return;
       }
       const choice = await vscode.window.showQuickPick(
@@ -1139,7 +1139,7 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       const next = { ...prefs };
       delete next[choice.path];
       await context.globalState.update(WORKTREE_PREF_KEY, next);
-      void vscode.window.showInformationMessage(`vsagent: cleared worktree preference for ${choice.label}`);
+      void vscode.window.showInformationMessage(`SessionPlane: cleared worktree preference for ${choice.label}`);
     }),
   );
 
@@ -1175,14 +1175,14 @@ export async function markSessionsRead(
   log: (message: string) => void,
 ): Promise<void> {
   if (daemon === undefined || !daemon.connected) {
-    void vscode.window.showWarningMessage(`vsagent: ${DAEMON_NOT_CONNECTED_MESSAGE}`);
+    void vscode.window.showWarningMessage(`SessionPlane: ${DAEMON_NOT_CONNECTED_MESSAGE}`);
     return;
   }
   try {
     await daemon.call('sessions.markRead', { sessionIds, read });
   } catch (error) {
     log(`mark ${read ? 'read' : 'unread'} failed for ${sessionIds.length} session(s): ${String(error)}`);
-    void vscode.window.showWarningMessage(`vsagent: could not mark sessions ${read ? 'read' : 'unread'}: ${String(error)}`);
+    void vscode.window.showWarningMessage(`SessionPlane: could not mark sessions ${read ? 'read' : 'unread'}: ${String(error)}`);
   }
 }
 
@@ -1193,7 +1193,7 @@ async function stopSessionTask(
   onFailure: (message: string) => void,
 ): Promise<void> {
   const fail = (message: string): void => {
-    void vscode.window.showWarningMessage(`vsagent: ${message}`);
+    void vscode.window.showWarningMessage(`SessionPlane: ${message}`);
     onFailure(message);
   };
   if (client === undefined || !client.connected) {
@@ -1243,11 +1243,11 @@ async function showRecentActivityQuickPick(client: DaemonClient, sessionsView: S
   try {
     ({ entries } = await client.call('history.list', {}));
   } catch (error) {
-    void vscode.window.showErrorMessage(`vsagent: could not load recent activity: ${errorMessage(error)}`);
+    void vscode.window.showErrorMessage(`SessionPlane: could not load recent activity: ${errorMessage(error)}`);
     return;
   }
   if (entries.length === 0) {
-    void vscode.window.showInformationMessage('vsagent: no recent activity found');
+    void vscode.window.showInformationMessage('SessionPlane: no recent activity found');
     return;
   }
   const picked = await vscode.window.showQuickPick(
@@ -1268,14 +1268,14 @@ async function showRecentActivityQuickPick(client: DaemonClient, sessionsView: S
     const session = sessions.find((s) => s.sessionId === picked.sessionId);
     if (session === undefined) {
       void vscode.window.showWarningMessage(
-        `vsagent: session for "${picked.label}" was not found (its transcript may have been removed)`,
+        `SessionPlane: session for "${picked.label}" was not found (its transcript may have been removed)`,
       );
       return;
     }
     sessionsView.upsert(session);
     await panels?.open(session.sessionId);
   } catch (error) {
-    void vscode.window.showErrorMessage(`vsagent: could not open session: ${errorMessage(error)}`);
+    void vscode.window.showErrorMessage(`SessionPlane: could not open session: ${errorMessage(error)}`);
   }
 }
 
@@ -1283,7 +1283,7 @@ async function showRecentActivityQuickPick(client: DaemonClient, sessionsView: S
 async function pickProviderProfile(): Promise<ProviderProfile | undefined> {
   const { profiles, warnings } = resolveProfileDefinitions(vscode.workspace.getConfiguration(CONFIG_SECTION));
   for (const warning of warnings) {
-    void vscode.window.showWarningMessage(`vsagent: ${warning}`);
+    void vscode.window.showWarningMessage(`SessionPlane: ${warning}`);
   }
   const choice = await vscode.window.showQuickPick(
     profiles.map((profile) => ({
@@ -1434,22 +1434,22 @@ async function removeWorktree(client: DaemonClient, args: RemoveWorktreeArgs): P
         await client.call('worktrees.remove', { ...params, force: true });
       } catch (forceError) {
         if (isBranchNotMerged(forceError)) {
-          void vscode.window.showWarningMessage(`vsagent: ${errorMessage(forceError)}`);
+          void vscode.window.showWarningMessage(`SessionPlane: ${errorMessage(forceError)}`);
           return true;
         }
-        void vscode.window.showErrorMessage(`vsagent: could not remove worktree: ${errorMessage(forceError)}`);
+        void vscode.window.showErrorMessage(`SessionPlane: could not remove worktree: ${errorMessage(forceError)}`);
         return false;
       }
     } else if (isBranchNotMerged(error)) {
       // The worktree itself was removed; only the branch deletion was refused.
-      void vscode.window.showWarningMessage(`vsagent: ${errorMessage(error)}`);
+      void vscode.window.showWarningMessage(`SessionPlane: ${errorMessage(error)}`);
       return true;
     } else {
-      void vscode.window.showErrorMessage(`vsagent: could not remove worktree: ${errorMessage(error)}`);
+      void vscode.window.showErrorMessage(`SessionPlane: could not remove worktree: ${errorMessage(error)}`);
       return false;
     }
   }
-  void vscode.window.showInformationMessage(`vsagent: removed worktree ${name}`);
+  void vscode.window.showInformationMessage(`SessionPlane: removed worktree ${name}`);
   return true;
 }
 
@@ -1464,16 +1464,16 @@ async function mergeWorktreeBranch(client: DaemonClient, repoPath: string, branc
       repoPath,
       branch,
     });
-    void vscode.window.showInformationMessage(`vsagent: merged ${branch} (${commit.slice(0, SHORT_HEAD_LENGTH)})`);
+    void vscode.window.showInformationMessage(`SessionPlane: merged ${branch} (${commit.slice(0, SHORT_HEAD_LENGTH)})`);
     return true;
   } catch (error) {
     if (
       error instanceof DaemonRpcError &&
       (error.code === RpcErrorCodes.RepoDirty || error.code === RpcErrorCodes.MergeConflict)
     ) {
-      void vscode.window.showErrorMessage(`vsagent: ${error.message}`);
+      void vscode.window.showErrorMessage(`SessionPlane: ${error.message}`);
     } else {
-      void vscode.window.showErrorMessage(`vsagent: merge failed: ${errorMessage(error)}`);
+      void vscode.window.showErrorMessage(`SessionPlane: merge failed: ${errorMessage(error)}`);
     }
     return false;
   }
@@ -1492,11 +1492,11 @@ async function showWorktreesQuickPick(
   try {
     ({ worktrees } = await client.call('worktrees.list', { repoPath }));
   } catch (error) {
-    void vscode.window.showErrorMessage(`vsagent: could not list worktrees: ${errorMessage(error)}`);
+    void vscode.window.showErrorMessage(`SessionPlane: could not list worktrees: ${errorMessage(error)}`);
     return;
   }
   if (worktrees.length === 0) {
-    void vscode.window.showInformationMessage('vsagent: no managed worktrees for this project');
+    void vscode.window.showInformationMessage('SessionPlane: no managed worktrees for this project');
     return;
   }
   const picked = await vscode.window.showQuickPick(
