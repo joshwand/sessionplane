@@ -70,7 +70,7 @@ interface PendingRequest {
 
 /** Surfaced whenever a Codex operation is attempted without the CLI installed. */
 export const CODEX_NOT_INSTALLED_MESSAGE =
-  'The Codex CLI was not found on PATH. Install Codex, or set VSAGENT_CODEX_EXECUTABLE to its path.';
+  'The Codex CLI was not found on PATH. Install Codex, or set SESSIONPLANE_CODEX_EXECUTABLE to its path.';
 
 /**
  * Argument vector for the app-server child. Config overrides become `-c`

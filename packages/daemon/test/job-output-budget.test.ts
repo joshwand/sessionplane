@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { JobOutputBudget, JobOutputBudgetError, MAX_AGGREGATE_OUTPUT_GRANT_BYTES, MAX_OWNER_OUTPUT_GRANT_BYTES } from '../src/job-output-budget.js';
 
 const roots: string[] = [];
-function root() { const value = mkdtempSync(join(tmpdir(), 'vsagent-output-budget-')); roots.push(value); return value; }
+function root() { const value = mkdtempSync(join(tmpdir(), 'sessionplane-output-budget-')); roots.push(value); return value; }
 const owner = (index: number) => ({ ownerId: `owner-${index}`, identity: `pid:${index}:start` });
 afterEach(() => { for (const value of roots.splice(0)) rmSync(value, { recursive: true, force: true }); });
 

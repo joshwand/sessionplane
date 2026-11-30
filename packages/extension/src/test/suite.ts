@@ -52,7 +52,7 @@ export async function run(): Promise<void> {
   while (Date.now() < deadline && info === undefined) {
     try {
       info = JSON.parse(
-        await readFile(join(homedir(), '.vsagent', 'daemon.json'), 'utf8'),
+        await readFile(join(homedir(), '.sessionplane', 'daemon.json'), 'utf8'),
       ) as { port: number; token: string };
       const health = await fetch(`http://127.0.0.1:${info.port}/healthz`);
       if (!health.ok) info = undefined;
@@ -92,7 +92,7 @@ export async function run(): Promise<void> {
     displayName: 'Smoke Test',
     baseUrl: 'https://smoke.invalid',
     harnesses: ['claude'],
-    credentialEnvVar: 'VSAGENT_SMOKE_TEST_UNSET',
+    credentialEnvVar: 'SESSIONPLANE_SMOKE_TEST_UNSET',
     catalog: [{ id: 'smoke-model', canonical: 'smoke-model' }],
     primaryModel: 'smoke-model',
     subagentModel: 'smoke-model',

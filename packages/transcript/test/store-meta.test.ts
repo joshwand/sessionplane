@@ -11,7 +11,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { ClaudeStore } from '../src/store.js';
 
-const scratchDir = mkdtempSync(join(tmpdir(), 'vsagent-store-meta-'));
+const scratchDir = mkdtempSync(join(tmpdir(), 'sessionplane-store-meta-'));
 const store = new ClaudeStore({ claudeDir: scratchDir });
 
 afterAll(() => {

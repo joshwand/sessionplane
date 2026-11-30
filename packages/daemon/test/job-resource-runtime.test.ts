@@ -13,7 +13,7 @@ const homes: string[] = [];
 afterEach(async () => { await Promise.all(homes.splice(0).map(async (home) => (await import('node:fs/promises')).rm(home, { recursive: true, force: true }))); });
 const nonce = (tail: string) => `nonce-${tail.padEnd(40, 'x')}`;
 async function fixture() {
-  const home = await mkdtemp(join(tmpdir(), 'vsagent-resource-runtime-')); homes.push(home);
+  const home = await mkdtemp(join(tmpdir(), 'sessionplane-resource-runtime-')); homes.push(home);
   const registry = new JobRegistry(home); await registry.load(); const output = new JobOutputStore(home); await output.load();
   return { home, registry, output };
 }

@@ -19,7 +19,7 @@ import type {
 } from '../src/runners/runner.js';
 import type { Session } from '@sessionplane/protocol';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-waiting-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-waiting-'));
 const PROJECT_CWD = join(fixtureRoot, 'repo');
 const TICK_MS = 60;
 
@@ -70,7 +70,7 @@ beforeAll(async () => {
     {
       claudeDir: join(fixtureRoot, '.claude'),
       claudeStateFile: join(fixtureRoot, '.claude.json'),
-      vsagentDir: join(fixtureRoot, '.vsagent'),
+      stateDir: join(fixtureRoot, '.sessionplane'),
     },
     undefined,
     { waitingRefreshMs: TICK_MS },

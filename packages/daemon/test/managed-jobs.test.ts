@@ -17,7 +17,7 @@ const homes: string[] = [];
 afterEach(async () => { await Promise.all(homes.splice(0).map((path) => import('node:fs/promises').then(({ rm }) => rm(path, { recursive: true, force: true })))); });
 
 async function fixture(status?: SupervisorStatus) {
-  const home = await mkdtemp(join(tmpdir(), 'vsagent-managed-jobs-')); homes.push(home);
+  const home = await mkdtemp(join(tmpdir(), 'sessionplane-managed-jobs-')); homes.push(home);
   const executable = join(home, 'command'); await writeFile(executable, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   const registry = new JobRegistry(home); await registry.load();
   let current = status ?? { state: 'running' as const, supervisor: identity, child: identity }; let stops = 0;
@@ -66,7 +66,7 @@ describe('managed job orchestration', () => {
 
   it('fails closed without resource admission', async () => {
     const { executable, registry, manager } = await fixture();
-    const absent = new ManagedJobs((manager as any).vsagentDir, registry, { ...(manager as any).hooks, resources: undefined });
+    const absent = new ManagedJobs((manager as any).stateDir, registry, { ...(manager as any).hooks, resources: undefined });
     await expect(absent.spawn(spawn(executable))).rejects.toMatchObject({ code: 'Unavailable' });
     await manager.dispose(); await absent.dispose();
   });
@@ -123,7 +123,7 @@ describe('managed job orchestration', () => {
   it('reports a pending spawn as busy and dispose waits for its launch transition', async () => {
     const { executable, registry, manager } = await fixture();
     let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; });
-    const delayed = new ManagedJobs((manager as any).vsagentDir, registry, { supervisorScript: 'test-script', launch: async () => { await held; return connection; }, pollMs: 60_000, resources: (manager as any).hooks.resources });
+    const delayed = new ManagedJobs((manager as any).stateDir, registry, { supervisorScript: 'test-script', launch: async () => { await held; return connection; }, pollMs: 60_000, resources: (manager as any).hooks.resources });
     // Validation is asynchronous; wait until the registry has the starting record.
     const creating = delayed.spawn(spawn(executable)); await vi.waitFor(() => expect(registry.list().jobs.length).toBe(1));
     expect(delayed.hasLiveWork).toBe(true); let disposed = false; const closing = delayed.dispose().then(() => { disposed = true; });

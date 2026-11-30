@@ -1,4 +1,4 @@
-// Opt-in: build first, then VSAGENT_CODEX_LIVE=1 vitest run test/codex-live.test.ts.
+// Opt-in: build first, then SESSIONPLANE_CODEX_LIVE=1 vitest run test/codex-live.test.ts.
 // Uses the real installed CLI/account and leaves a saved thread in Codex history.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ChatItem, Session } from '@sessionplane/protocol';
-const live = process.env['VSAGENT_CODEX_LIVE'] === '1' ? describe : describe.skip;
+const live = process.env['SESSIONPLANE_CODEX_LIVE'] === '1' ? describe : describe.skip;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 let daemon: ChildProcess | undefined;
 let socket: WebSocket | undefined;
@@ -38,7 +38,7 @@ async function until(check: () => boolean, message: string, timeout = 120_000): 
 }
 async function launchDaemon(): Promise<void> {
     const bundle = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'daemon.js');
-    daemon = spawn(process.execPath, [bundle], { env: { ...process.env, VSAGENT_HOME: home }, stdio: ['ignore', 'inherit', 'inherit'] });
+    daemon = spawn(process.execPath, [bundle], { env: { ...process.env, SESSIONPLANE_HOME: home }, stdio: ['ignore', 'inherit', 'inherit'] });
     let info: { port: number; token: string } | undefined;
     await until(() => {
       if (daemon?.exitCode !== null) throw new Error('production daemon exited during startup');
@@ -67,8 +67,8 @@ async function stopDaemon(): Promise<void> {
 live('real Codex through the production daemon', () => {
   beforeAll(async () => {
     console.log(execFileSync('codex', ['--version'], { encoding: 'utf8' }).trim());
-    cwd = realpathSync(mkdtempSync(join(tmpdir(), 'vsagent-codex-live-')));
-    home = mkdtempSync(join(tmpdir(), 'vsagent-codex-live-home-'));
+    cwd = realpathSync(mkdtempSync(join(tmpdir(), 'sessionplane-codex-live-')));
+    home = mkdtempSync(join(tmpdir(), 'sessionplane-codex-live-home-'));
     execFileSync('git', ['init', '-q'], { cwd });
     await launchDaemon();
   }, 30_000);
@@ -80,7 +80,7 @@ live('real Codex through the production daemon', () => {
     if (home) rmSync(home, { recursive: true, force: true });
   });
   it('runs streaming, images, interrupt, history, search and token accounting', async () => {
-    const { session } = await call<{ session: Session }>('sessions.create', { cwd, provider: 'codex', permissionMode: 'plan', ...(process.env['VSAGENT_CODEX_MODEL'] ? { model: process.env['VSAGENT_CODEX_MODEL'] } : {}) });
+    const { session } = await call<{ session: Session }>('sessions.create', { cwd, provider: 'codex', permissionMode: 'plan', ...(process.env['SESSIONPLANE_CODEX_MODEL'] ? { model: process.env['SESSIONPLANE_CODEX_MODEL'] } : {}) });
     expect(session.provider).toBe('codex');
     const sessionId = session.sessionId;
     targetSessionId = sessionId;
@@ -174,7 +174,7 @@ live('real Codex through the production daemon', () => {
   it('honors Auto permissions and switches back to human approval', async () => {
     const { session } = await call<{ session: Session }>('sessions.create', {
       cwd, provider: 'codex', permissionMode: 'auto',
-      ...(process.env['VSAGENT_CODEX_MODEL'] ? { model: process.env['VSAGENT_CODEX_MODEL'] } : {}),
+      ...(process.env['SESSIONPLANE_CODEX_MODEL'] ? { model: process.env['SESSIONPLANE_CODEX_MODEL'] } : {}),
     });
     const sessionId = session.sessionId;
     targetSessionId = sessionId;
@@ -207,7 +207,7 @@ live('real Codex through the production daemon', () => {
   it('compacts a disposable thread through the native lifecycle', async () => {
     const { session } = await call<{ session: Session }>('sessions.create', {
       cwd, provider: 'codex', permissionMode: 'plan',
-      ...(process.env['VSAGENT_CODEX_MODEL'] ? { model: process.env['VSAGENT_CODEX_MODEL'] } : {}),
+      ...(process.env['SESSIONPLANE_CODEX_MODEL'] ? { model: process.env['SESSIONPLANE_CODEX_MODEL'] } : {}),
     });
     const sessionId = session.sessionId;
     targetSessionId = sessionId;

@@ -17,7 +17,7 @@ import { mangleProjectPath } from '@sessionplane/transcript';
 
 import { DaemonServer } from '../src/server.js';
 
-const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'vsagent-file-search-rpc-')));
+const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'sessionplane-file-search-rpc-')));
 const CLAUDE_DIR = join(fixtureRoot, '.claude');
 
 /** The repo a client would have open — deliberately not any session's cwd. */
@@ -95,7 +95,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: CLAUDE_DIR,
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   const info = await server.listen();
   port = info.port;

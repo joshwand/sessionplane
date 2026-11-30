@@ -183,7 +183,7 @@ async function connect(port: number, token: string) {
 }
 
 describe('sessions.interruptAndSend: turnActive and sendsAfterInterruptAck', () => {
-  const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-interrupt-turnactive-'));
+  const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-interrupt-turnactive-'));
   let server: DaemonServer;
   let port: number;
   let token: string;
@@ -194,7 +194,7 @@ describe('sessions.interruptAndSend: turnActive and sendsAfterInterruptAck', () 
       {
         claudeDir: join(fixtureRoot, '.claude'),
         claudeStateFile: join(fixtureRoot, '.claude.json'),
-        vsagentDir: join(fixtureRoot, '.vsagent'),
+        stateDir: join(fixtureRoot, '.sessionplane'),
       },
       undefined,
       { interruptSendTimeoutMs: SHORT_TIMEOUT_MS },
@@ -312,7 +312,7 @@ describe('sessions.interruptAndSend: turnActive and sendsAfterInterruptAck', () 
 });
 
 describe('sessions.interruptAndSend: Codex-like runner without sendsAfterInterruptAck', () => {
-  const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-interrupt-codexlike-'));
+  const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-interrupt-codexlike-'));
   let server: DaemonServer;
   let port: number;
   let token: string;
@@ -323,7 +323,7 @@ describe('sessions.interruptAndSend: Codex-like runner without sendsAfterInterru
       {
         claudeDir: join(fixtureRoot, '.claude'),
         claudeStateFile: join(fixtureRoot, '.claude.json'),
-        vsagentDir: join(fixtureRoot, '.vsagent'),
+        stateDir: join(fixtureRoot, '.sessionplane'),
       },
       undefined,
       { interruptSendTimeoutMs: SHORT_TIMEOUT_MS },

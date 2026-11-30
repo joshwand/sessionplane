@@ -33,7 +33,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 const { ClaudeStore } = await import('../src/store.js');
 
-const scratchDir = mkdtempSync(join(tmpdir(), 'vsagent-head-window-'));
+const scratchDir = mkdtempSync(join(tmpdir(), 'sessionplane-head-window-'));
 const store = new ClaudeStore({ claudeDir: scratchDir });
 
 afterAll(() => rmSync(scratchDir, { recursive: true, force: true }));

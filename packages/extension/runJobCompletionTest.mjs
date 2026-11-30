@@ -9,8 +9,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { runTests } from '@vscode/test-electron';
 
-const fakeCodex = process.env.VSAGENT_COMPLETION_FAKE_CODEX === '1';
-if (process.env.VSAGENT_LIVE !== '1' && !fakeCodex) throw new Error('Refusing provider use: run VSAGENT_LIVE=1 node packages/extension/runJobCompletionTest.mjs');
+const fakeCodex = process.env.SESSIONPLANE_COMPLETION_FAKE_CODEX === '1';
+if (process.env.SESSIONPLANE_LIVE !== '1' && !fakeCodex) throw new Error('Refusing provider use: run SESSIONPLANE_LIVE=1 node packages/extension/runJobCompletionTest.mjs');
 const extensionRoot = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(extensionRoot, '../..');
 const daemon = join(repositoryRoot, 'packages', 'daemon', 'dist', 'daemon.js');
@@ -18,8 +18,8 @@ const fakeCodexExecutable = join(repositoryRoot, 'packages', 'daemon', 'test', '
 await access(daemon, constants.R_OK).catch(() => { throw new Error(`Missing ${daemon}; build the reviewed daemon first.`); });
 await access(join(extensionRoot, 'dist', 'webview'), constants.R_OK).catch(() => { throw new Error(`Missing ${join(extensionRoot, 'dist', 'webview')}; build the reviewed webview first.`); });
 if (fakeCodex) await access(fakeCodexExecutable, constants.R_OK);
-const root = await mkdtemp(join(tmpdir(), 'vsagent-job-completion-'));
-const fixtureExtension = join(root, 'extension'); const home = join(root, 'vsagent-home'); let child;
+const root = await mkdtemp(join(tmpdir(), 'sessionplane-job-completion-'));
+const fixtureExtension = join(root, 'extension'); const home = join(root, 'sessionplane-home'); let child;
 let supervisorTools;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function cleanupSupervisors() {
@@ -68,10 +68,10 @@ try {
   await mkdir(fixtureExtension, { recursive: true });
   await writeFile(join(fixtureExtension, 'package.json'), JSON.stringify({ name: 'vsagent-job-completion-test', publisher: 'joshwand', version: '0.0.1', engines: { vscode: '^1.95.0' }, main: './suite.js', contributes: { customEditors: [{ viewType: 'vsagent.chat', displayName: 'Agent Chat', selector: [{ filenamePattern: '*.vsagent-session' }, { filenamePattern: 'vsagent-session:/**' }], priority: 'option' }] } }));
   await build({ entryPoints: [join(extensionRoot, 'src', 'test', 'job-completion-suite.ts')], outfile: join(fixtureExtension, 'suite.js'), bundle: true, platform: 'node', format: 'cjs', external: ['vscode'] });
-  child = spawn(process.execPath, [daemon], { cwd: repositoryRoot, env: { ...process.env, VSAGENT_HOME: home, VSAGENT_DETACHED_JOBS: '1', ...(fakeCodex ? { VSAGENT_CODEX_HOME: join(root, 'codex'), CODEX_HOME: join(root, 'codex'), VSAGENT_FAKE_CODEX_ROOT: join(root, 'fake-codex'), VSAGENT_CODEX_EXECUTABLE: fakeCodexExecutable, VSAGENT_FAKE_CODEX_TURN_MODE: 'auto' } : {}) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  child = spawn(process.execPath, [daemon], { cwd: repositoryRoot, env: { ...process.env, SESSIONPLANE_HOME: home, SESSIONPLANE_DETACHED_JOBS: '1', ...(fakeCodex ? { SESSIONPLANE_CODEX_HOME: join(root, 'codex'), CODEX_HOME: join(root, 'codex'), SESSIONPLANE_FAKE_CODEX_ROOT: join(root, 'fake-codex'), SESSIONPLANE_CODEX_EXECUTABLE: fakeCodexExecutable, SESSIONPLANE_FAKE_CODEX_TURN_MODE: 'auto' } : {}) }, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stderr.on('data', (chunk) => process.stderr.write(`[completion-daemon] ${chunk}`)); await waitForDaemon();
   delete process.env.ELECTRON_RUN_AS_NODE;
-  await runTests({ vscodeExecutablePath: process.env.VSCODE_EXECUTABLE, extensionDevelopmentPath: fixtureExtension, extensionTestsPath: join(fixtureExtension, 'suite.js'), extensionTestsEnv: { ...(fakeCodex ? { VSAGENT_COMPLETION_FAKE_CODEX: '1' } : { VSAGENT_LIVE: '1' }), VSAGENT_COMPLETION_HOME: home, VSAGENT_COMPLETION_DAEMON: daemon, VSAGENT_COMPLETION_EXTENSION_ROOT: extensionRoot, VSAGENT_COMPLETION_NODE: process.execPath }, launchArgs: ['--user-data-dir', join(root, 'data'), '--extensions-dir', join(root, 'extensions'), '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-extensions'] });
+  await runTests({ vscodeExecutablePath: process.env.VSCODE_EXECUTABLE, extensionDevelopmentPath: fixtureExtension, extensionTestsPath: join(fixtureExtension, 'suite.js'), extensionTestsEnv: { ...(fakeCodex ? { SESSIONPLANE_COMPLETION_FAKE_CODEX: '1' } : { SESSIONPLANE_LIVE: '1' }), SESSIONPLANE_COMPLETION_HOME: home, SESSIONPLANE_COMPLETION_DAEMON: daemon, SESSIONPLANE_COMPLETION_EXTENSION_ROOT: extensionRoot, SESSIONPLANE_COMPLETION_NODE: process.execPath }, launchArgs: ['--user-data-dir', join(root, 'data'), '--extensions-dir', join(root, 'extensions'), '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-extensions'] });
 } finally {
   const errors = [];
   if (child !== undefined && child.exitCode === null && child.signalCode === null) {

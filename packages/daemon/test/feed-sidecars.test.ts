@@ -40,7 +40,7 @@ interface Fixture {
 const fixtures: string[] = [];
 
 function makeFixture(): Fixture {
-  const root = mkdtempSync(join(tmpdir(), 'vsagent-feed-sidecars-'));
+  const root = mkdtempSync(join(tmpdir(), 'sessionplane-feed-sidecars-'));
   fixtures.push(root);
   const transcriptPath = join(root, `${SESSION_ID}.jsonl`);
   const subagentsDir = join(root, SESSION_ID, 'subagents');

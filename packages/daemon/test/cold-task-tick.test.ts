@@ -18,7 +18,7 @@ import type { Session, TaskSummary } from '@sessionplane/protocol';
 import { DaemonServer } from '../src/server.js';
 import { SIDECAR_RUNNING_WINDOW_MS } from '../src/cold-tasks.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-cold-tick-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-cold-tick-'));
 const CLAUDE_DIR = join(fixtureRoot, '.claude');
 const PROJECT_CWD = '/Users/test/coldtick';
 const SESSION = 'f1f1f1f1-2222-3333-4444-555555555555';
@@ -86,7 +86,7 @@ beforeAll(async () => {
     {
       claudeDir: CLAUDE_DIR,
       claudeStateFile: join(fixtureRoot, '.claude.json'),
-      vsagentDir: join(fixtureRoot, '.vsagent'),
+      stateDir: join(fixtureRoot, '.sessionplane'),
     },
     undefined,
     { waitingRefreshMs: TICK_MS },

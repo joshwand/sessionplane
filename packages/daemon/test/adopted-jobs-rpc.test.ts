@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 async function start(home: string, options: DaemonServerOptions = {}) {
-  const server = new DaemonServer({ claudeDir: join(home, '.claude'), claudeStateFile: join(home, '.claude.json'), vsagentDir: join(home, '.vsagent') }, undefined, {
+  const server = new DaemonServer({ claudeDir: join(home, '.claude'), claudeStateFile: join(home, '.claude.json'), stateDir: join(home, '.sessionplane') }, undefined, {
     detachedJobsEnabled: true,
     supervisorScript: 'test-script',
     adoptedJobIdentity: async () => ({ kind: 'matched', identity }),
@@ -47,7 +47,7 @@ function writeSession(home: string, sessionId: string, cwd: string) {
 
 describe('adopted job RPC', () => {
   it('withholds detached-job capability when observed polling cannot initialize', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'vsagent-adopted-rpc-')); homes.push(home);
+    const home = mkdtempSync(join(tmpdir(), 'sessionplane-adopted-rpc-')); homes.push(home);
     const { info } = await start(home, { adoptedJobPollMs: 49, taskTreeEnabled: false }); const client = await connect(info.port, info.token);
     expect((await client.call('daemon.status')).result.capabilities).toEqual({ modelShortlist: { rpcVersion: 1 } });
     expect((await client.call('jobs.adopt', { pid: 42 })).error.code).toBe(RpcErrorCodes.MethodNotFound);
@@ -55,7 +55,7 @@ describe('adopted job RPC', () => {
   });
 
   it('projects an injected observed process through get/list, rejects stop, and relays lifecycle updates', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'vsagent-adopted-rpc-')); homes.push(home);
+    const home = mkdtempSync(join(tmpdir(), 'sessionplane-adopted-rpc-')); homes.push(home);
     const { info } = await start(home); const client = await connect(info.port, info.token);
     const adopted = await client.call('jobs.adopt', { pid: 42, procStart: identity.procStart, label: 'fixture process' });
     expect(adopted.result.job).toMatchObject({ kind: 'adopted-process', ownership: 'observed', process: identity, control: { canStop: false }, output: { startCursor: 'g0:0', endCursor: 'g0:0' } });
@@ -67,7 +67,7 @@ describe('adopted job RPC', () => {
   });
 
   it('derives an adopted log root only from verified session provenance and rejects an unrooted log', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'vsagent-adopted-rpc-')); homes.push(home); const logs = join(home, 'approved-cwd'); mkdirSync(logs);
+    const home = mkdtempSync(join(tmpdir(), 'sessionplane-adopted-rpc-')); homes.push(home); const logs = join(home, 'approved-cwd'); mkdirSync(logs);
     const log = join(logs, 'fixture.log'); writeFileSync(log, 'before\n'); const sessionId = '11111111-2222-3333-4444-555555555555'; writeSession(home, sessionId, logs);
     const { info } = await start(home); const client = await connect(info.port, info.token);
     expect((await client.call('jobs.adopt', { pid: 42, logPath: log })).error.code).toBe(RpcErrorCodes.JobOutputUnavailable);

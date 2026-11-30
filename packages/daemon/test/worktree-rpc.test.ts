@@ -13,7 +13,7 @@ import { DaemonServer } from '../src/server.js';
 import { createWorktree } from '../src/worktree.js';
 import type { Runner, RunnerEvents, RunnerStatus } from '../src/runners/runner.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-worktree-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-worktree-'));
 const COLD_SESSION = 'eeeeeeee-1111-2222-3333-444444444444';
 const COLD_DEEP_SESSION = 'ffffffff-1111-2222-3333-444444444444';
 const COLD_REPO = '/Users/test/coldproj';
@@ -117,7 +117,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => {
     lastRunner = new NullRunner(events);

@@ -13,7 +13,7 @@ const homes: string[] = [];
 afterEach(async () => { await Promise.all(homes.splice(0).map(async (home) => (await import('node:fs/promises')).rm(home, { recursive: true, force: true }))); });
 
 async function fixture(result: IdentityResult = { kind: 'matched', identity: { pid: 42, procStart: 'start-a', verifiedAt: '2026-01-01T00:00:00.000Z' } }) {
-  const home = await mkdtemp(join(tmpdir(), 'vsagent-adopted-jobs-')); homes.push(home);
+  const home = await mkdtemp(join(tmpdir(), 'sessionplane-adopted-jobs-')); homes.push(home);
   const registry = new JobRegistry(home); await registry.load();
   const output = new JobOutputStore(home); await output.load();
   const budget = new JobOutputBudget(home);
@@ -62,7 +62,7 @@ describe('observe-only adopted processes', () => {
   });
 
   it('uses only read-only liveness probes for the default identity inspector', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'vsagent-adopted-default-')); homes.push(home);
+    const home = await mkdtemp(join(tmpdir(), 'sessionplane-adopted-default-')); homes.push(home);
     const registry = new JobRegistry(home); await registry.load(); const output = new JobOutputStore(home); await output.load();
     const budget = new JobOutputBudget(home); const resources = new JobResourceService(home, { ledger: budget, inventory: async () => ({ complete: true, ledgerPresent: false, owners: [] }), maintain: async () => ({ durableCapBytes: 0, retainedBytes: 0 }) }); await resources.initialize();
     const service = new AdoptedJobs(home, registry, output, { resources });
@@ -135,7 +135,7 @@ describe('observe-only adopted processes', () => {
   });
 
   it('fails closed when resource admission has not been initialized', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'vsagent-adopted-unavailable-')); homes.push(home);
+    const home = await mkdtemp(join(tmpdir(), 'sessionplane-adopted-unavailable-')); homes.push(home);
     const registry = new JobRegistry(home); await registry.load(); const output = new JobOutputStore(home); await output.load();
     const service = new AdoptedJobs(home, registry, output, { identity: async () => ({ kind: 'matched', identity: { pid: 42, procStart: 'start-a', verifiedAt: '2026-01-01T00:00:00.000Z' } }) });
     await expect(service.adopt(request())).rejects.toMatchObject({ code: 'Unavailable' });

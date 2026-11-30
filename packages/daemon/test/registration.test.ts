@@ -16,7 +16,7 @@ let dir: string;
 let infoPath: string;
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'vsagent-registration-'));
+  dir = await mkdtemp(join(tmpdir(), 'sessionplane-registration-'));
   infoPath = join(dir, 'daemon.json');
 });
 

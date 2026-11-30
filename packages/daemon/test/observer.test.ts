@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { Observer } from '../src/observer.js';
 import type { DaemonEnv } from '../src/env.js';
 
-const root = mkdtempSync(join(tmpdir(), 'vsagent-observer-'));
+const root = mkdtempSync(join(tmpdir(), 'sessionplane-observer-'));
 const claudeDir = join(root, '.claude');
 mkdirSync(join(claudeDir, 'sessions'), { recursive: true });
 mkdirSync(join(claudeDir, 'jobs'), { recursive: true });
@@ -16,7 +16,7 @@ mkdirSync(join(claudeDir, 'jobs'), { recursive: true });
 const env: DaemonEnv = {
   claudeDir,
   claudeStateFile: join(root, '.claude.json'),
-  vsagentDir: join(root, '.vsagent'),
+  stateDir: join(root, '.sessionplane'),
 };
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));

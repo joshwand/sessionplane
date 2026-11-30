@@ -10,9 +10,9 @@ import { CodexAppServerTransport } from '../src/runners/codex-app-server.js';
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-codex-app-server.mjs');
 const roots: string[] = [];
 const closers: Array<() => void> = [];
-function root() { const value = mkdtempSync(join(tmpdir(), 'vsagent-fake-codex-')); roots.push(value); return value; }
+function root() { const value = mkdtempSync(join(tmpdir(), 'sessionplane-fake-codex-')); roots.push(value); return value; }
 function transport(storage: string, notifications: string[] = []) {
-  const value = new CodexAppServerTransport({ env: { VSAGENT_FAKE_CODEX_ROOT: storage }, onNotification: ({ method }) => notifications.push(method) });
+  const value = new CodexAppServerTransport({ env: { SESSIONPLANE_FAKE_CODEX_ROOT: storage }, onNotification: ({ method }) => notifications.push(method) });
   closers.push(() => value.close());
   return value;
 }
@@ -22,11 +22,11 @@ afterEach(() => {
 });
 
 describe('fake Codex app-server fixture', () => {
-  const previousExecutable = process.env.VSAGENT_CODEX_EXECUTABLE;
-  beforeEach(() => { process.env.VSAGENT_CODEX_EXECUTABLE = fixture; });
+  const previousExecutable = process.env.SESSIONPLANE_CODEX_EXECUTABLE;
+  beforeEach(() => { process.env.SESSIONPLANE_CODEX_EXECUTABLE = fixture; });
   afterEach(() => {
-    if (previousExecutable === undefined) delete process.env.VSAGENT_CODEX_EXECUTABLE;
-    else process.env.VSAGENT_CODEX_EXECUTABLE = previousExecutable;
+    if (previousExecutable === undefined) delete process.env.SESSIONPLANE_CODEX_EXECUTABLE;
+    else process.env.SESSIONPLANE_CODEX_EXECUTABLE = previousExecutable;
   });
 
   it('is executable, persists authoritative user messages, and completes a resumed turn', async () => {

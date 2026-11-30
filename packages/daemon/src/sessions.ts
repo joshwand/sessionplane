@@ -301,7 +301,7 @@ export class SessionService {
       return await this.codexCatalog?.findSession(sessionId);
     } catch (error) {
       // Claude remains usable when Codex is not installed or not signed in.
-      if (process.env['VSAGENT_DEBUG_RUNNER'] === '1') {
+      if (process.env['SESSIONPLANE_DEBUG_RUNNER'] === '1') {
         console.error(`[codex-catalog] ${String(error)}`);
       }
       return undefined;
@@ -324,7 +324,7 @@ export class SessionService {
       return { sessions: await this.codexCatalog.listSessions(projectPath), complete: true };
     } catch (error) {
       // Claude remains usable when Codex is not installed or not signed in.
-      if (process.env['VSAGENT_DEBUG_RUNNER'] === '1') {
+      if (process.env['SESSIONPLANE_DEBUG_RUNNER'] === '1') {
         console.error(`[codex-catalog] ${String(error)}`);
       }
       return { sessions: [], complete: false };

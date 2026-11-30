@@ -31,14 +31,14 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function publishDaemon(): void {
   writeFileSync(
-    join(root, '.vsagent', 'daemon.json'),
+    join(root, '.sessionplane', 'daemon.json'),
     JSON.stringify({ port, token: 'test-token', pid: process.pid }),
   );
 }
 
 /** Lays down a daemon.lock whose owner is this (live) test process. */
 function holdLock(): void {
-  const lockDir = join(root, '.vsagent', 'daemon.lock');
+  const lockDir = join(root, '.sessionplane', 'daemon.lock');
   mkdirSync(lockDir, { recursive: true });
   writeFileSync(join(lockDir, 'owner-test.json'), JSON.stringify({ pid: process.pid }));
 }
@@ -46,7 +46,7 @@ function holdLock(): void {
 function makeClient(extra: Partial<DaemonClientOptions> = {}): DaemonClient {
   const client = new DaemonClient({
     daemonScriptPath: join(root, 'bundle', 'daemon.mjs'),
-    vsagentDir: join(root, '.vsagent'),
+    stateDir: join(root, '.sessionplane'),
     reconnectBaseMs: RETRY_BASE_MS,
     ...extra,
   });
@@ -63,8 +63,8 @@ async function waitUntil(predicate: () => boolean): Promise<void> {
 }
 
 beforeEach(async () => {
-  root = mkdtempSync(join(tmpdir(), 'vsagent-startup-'));
-  mkdirSync(join(root, '.vsagent'), { recursive: true });
+  root = mkdtempSync(join(tmpdir(), 'sessionplane-startup-'));
+  mkdirSync(join(root, '.sessionplane'), { recursive: true });
   mkdirSync(join(root, 'bundle'), { recursive: true });
   // The stand-in daemon bundle records that it was spawned.
   writeFileSync(

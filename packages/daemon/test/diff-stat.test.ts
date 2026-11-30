@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { DiffStatIndex, diffStatOfToolResult } from '../src/diff-stat.js';
 
-const root = mkdtempSync(join(tmpdir(), 'vsagent-diffstat-'));
+const root = mkdtempSync(join(tmpdir(), 'sessionplane-diffstat-'));
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 

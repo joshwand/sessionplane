@@ -77,10 +77,10 @@ interface Journal {
   index: { stage: string; hash: string };
 }
 
-export function jobOutputDirectory(vsagentDir: string, jobId: string): string {
+export function jobOutputDirectory(stateDir: string, jobId: string): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(jobId))
     throw new JobOutputDiskError("Invalid job id.", "Invalid");
-  return join(vsagentDir, "jobs", jobId);
+  return join(stateDir, "jobs", jobId);
 }
 
 /** Serialized operations are enough because the daemon is this store's sole writer. */
@@ -101,11 +101,11 @@ export class JobOutputDisk {
     this.journalPath = join(directory, JOURNAL_NAME);
   }
   static forJob(
-    vsagentDir: string,
+    stateDir: string,
     jobId: string,
     options?: JobOutputDiskOptions,
   ) {
-    return new JobOutputDisk(jobOutputDirectory(vsagentDir, jobId), options);
+    return new JobOutputDisk(jobOutputDirectory(stateDir, jobId), options);
   }
   async load(): Promise<OutputManifest> {
     return this.serial(async () => {

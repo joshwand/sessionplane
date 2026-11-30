@@ -2,7 +2,7 @@
 // Detects private content left in committed test fixtures.
 //
 // Applies every rule of the private identity rules file (see sanitize-identity.mjs;
-// $VSAGENT_IDENTITY_RULES, default ~/.config/vsagent/identity-rules.txt) as a
+// $SESSIONPLANE_IDENTITY_RULES, default ~/.config/sessionplane/identity-rules.txt) as a
 // detector (a match counts only if applying the rule would change the text), and adds generic checks:
 //   home-path     absolute /Users/<name> or /home/<name> other than the placeholder user
 //   email         e-mail addresses outside example.invalid and example.com

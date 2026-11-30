@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { JobOutputStore } from '../src/job-output-store.js';
 
 async function store(options: ConstructorParameters<typeof JobOutputStore>[1] = {}) {
-  const home = await mkdtemp(join(tmpdir(), 'vsagent-output-regressions-'));
+  const home = await mkdtemp(join(tmpdir(), 'sessionplane-output-regressions-'));
   const value = new JobOutputStore(home, options);
   await value.load();
   return { home, value };

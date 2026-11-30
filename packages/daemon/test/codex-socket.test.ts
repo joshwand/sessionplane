@@ -16,7 +16,7 @@ import { appServerSocketArgs } from '../src/runners/codex-socket.js';
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-codex-app-server.mjs');
 const roots: string[] = [];
 const closers: Array<() => void> = [];
-function root(): string { const value = mkdtempSync(join(tmpdir(), 'vsagent-socket-test-')); roots.push(value); return value; }
+function root(): string { const value = mkdtempSync(join(tmpdir(), 'sessionplane-socket-test-')); roots.push(value); return value; }
 afterEach(() => {
   for (const close of closers.splice(0)) close();
   for (const value of roots.splice(0)) rmSync(value, { recursive: true, force: true });
@@ -33,7 +33,7 @@ describe('Codex socket transport', () => {
     const transport = new CodexAppServerTransport({
       executable: fixture,
       socketPath: join(storage, 's.sock'),
-      env: { VSAGENT_FAKE_CODEX_ROOT: storage },
+      env: { SESSIONPLANE_FAKE_CODEX_ROOT: storage },
       onExit: (error) => exits.push(error.message),
     });
     closers.push(() => transport.close());
@@ -47,8 +47,8 @@ describe('Codex socket transport', () => {
   it('reports a server exit as a transport failure', async () => {
     const storage = root();
     const exits: string[] = [];
-    // Without VSAGENT_FAKE_CODEX_ROOT the fixture exits immediately.
-    const transport = new CodexAppServerTransport({ executable: fixture, socketPath: join(storage, 's.sock'), env: { VSAGENT_FAKE_CODEX_ROOT: '' }, onExit: (error) => exits.push(error.message) });
+    // Without SESSIONPLANE_FAKE_CODEX_ROOT the fixture exits immediately.
+    const transport = new CodexAppServerTransport({ executable: fixture, socketPath: join(storage, 's.sock'), env: { SESSIONPLANE_FAKE_CODEX_ROOT: '' }, onExit: (error) => exits.push(error.message) });
     await expect(transport.connect()).rejects.toThrow(/exited/);
     transport.close();
   });
@@ -71,7 +71,7 @@ describe('Codex socket transport', () => {
   it('does not deliver a late exit after close', async () => {
     const storage = root();
     const exits: string[] = [];
-    const transport = new CodexAppServerTransport({ executable: fixture, socketPath: join(storage, 's.sock'), env: { VSAGENT_FAKE_CODEX_ROOT: storage }, onExit: (error) => exits.push(error.message) });
+    const transport = new CodexAppServerTransport({ executable: fixture, socketPath: join(storage, 's.sock'), env: { SESSIONPLANE_FAKE_CODEX_ROOT: storage }, onExit: (error) => exits.push(error.message) });
     await transport.connect();
     transport.close();
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -161,7 +161,7 @@ function fakeChild(options: { stderr?: string; exitAfterMs?: number } = {}): Cod
 /** A pool over the real transport that records each launch's socket directory. */
 function trackedPool(storage: string): { pool: CodexConnectionPool; dirs: string[] } {
   const dirs: string[] = [];
-  const pool = new CodexConnectionPool({ executable: fixture, env: { VSAGENT_FAKE_CODEX_ROOT: storage } }, (options) => {
+  const pool = new CodexConnectionPool({ executable: fixture, env: { SESSIONPLANE_FAKE_CODEX_ROOT: storage } }, (options) => {
     dirs.push(dirname(options.socketPath!));
     return new CodexAppServerTransport(options);
   });

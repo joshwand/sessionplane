@@ -91,8 +91,8 @@ describe('resolveProfile for a noAuth profile', () => {
 
   it('launches Codex with the placeholder in a default env_key when credentialEnvVar is empty', () => {
     const resolved = resolveProfile({ harness: 'codex', profile: localProxy, ambient: {} });
-    expect(resolved.env['VSAGENT_NO_AUTH_TOKEN']).toBe(NO_AUTH_CREDENTIAL_PLACEHOLDER);
-    expect(resolved.configOverrides).toContain('model_providers.local-proxy.env_key=VSAGENT_NO_AUTH_TOKEN');
+    expect(resolved.env['SESSIONPLANE_NO_AUTH_TOKEN']).toBe(NO_AUTH_CREDENTIAL_PLACEHOLDER);
+    expect(resolved.configOverrides).toContain('model_providers.local-proxy.env_key=SESSIONPLANE_NO_AUTH_TOKEN');
   });
 });
 

@@ -4,13 +4,13 @@ import { loginShellPath, recoverLoginShellPath, withAsdfShims } from '../src/log
 
 describe('loginShellPath', () => {
   it('takes the marked PATH after shell startup output', () => {
-    expect(loginShellPath('welcome\n\u001evsagent-path:/one:/two\u001f')).toBe('/one:/two');
+    expect(loginShellPath('welcome\n\u001esessionplane-path:/one:/two\u001f')).toBe('/one:/two');
   });
 
   it('uses the last marker and rejects malformed values', () => {
-    expect(loginShellPath('\u001evsagent-path:/old\u001fnoise\u001evsagent-path:/new\u001f')).toBe('/new');
+    expect(loginShellPath('\u001esessionplane-path:/old\u001fnoise\u001esessionplane-path:/new\u001f')).toBe('/new');
     expect(loginShellPath('no marker')).toBeUndefined();
-    expect(loginShellPath('\u001evsagent-path:/bad\n\u001f')).toBeUndefined();
+    expect(loginShellPath('\u001esessionplane-path:/bad\n\u001f')).toBeUndefined();
   });
 });
 
@@ -20,7 +20,7 @@ describe('recoverLoginShellPath', () => {
     let seen: { shell: string; args: readonly string[]; env: NodeJS.ProcessEnv } | undefined;
     const result = await recoverLoginShellPath(env, env.SHELL, async (shell, args, childEnv) => {
       seen = { shell, args, env: childEnv };
-      return 'startup chatter\u001evsagent-path:/shell/bin:/gui/bin\u001f';
+      return 'startup chatter\u001esessionplane-path:/shell/bin:/gui/bin\u001f';
     });
     expect(result).toEqual({ ...env, PATH: '/shell/bin:/gui/bin' });
     expect(seen?.shell).toBe('/bin/zsh');

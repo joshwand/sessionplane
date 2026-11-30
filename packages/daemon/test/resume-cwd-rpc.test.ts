@@ -14,7 +14,7 @@ import { mangleProjectPath } from '@sessionplane/transcript';
 import { DaemonServer } from '../src/server.js';
 import type { Runner, RunnerEvents, RunnerStartOptions, RunnerStatus } from '../src/runners/runner.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-resume-cwd-rpc-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-resume-cwd-rpc-'));
 const LIVE_LAUNCH = join(fixtureRoot, 'repo');
 const GONE_LAUNCH = join(fixtureRoot, 'gone-repo');
 const DELETED_WORKTREE = join(LIVE_LAUNCH, '.claude', 'worktrees', 'agent-gone');
@@ -69,7 +69,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => {
     lastRunner = new CapturingRunner(events);

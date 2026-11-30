@@ -23,7 +23,7 @@ const KNOWN_PROVIDERS = ['claude', 'codex'];
 export type ModelShortlistStore = Map<string, ModelShortlist>;
 
 export function modelShortlistStorePath(env: DaemonEnv): string {
-  return join(env.vsagentDir, 'model-shortlist.json');
+  return join(env.stateDir, 'model-shortlist.json');
 }
 
 /** The one place the key encoding lives. */

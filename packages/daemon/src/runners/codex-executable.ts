@@ -7,7 +7,7 @@ import { accessSync, constants } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 
 /** Overrides the command name or path used to launch Codex. */
-export const CODEX_EXECUTABLE_ENV = 'VSAGENT_CODEX_EXECUTABLE';
+export const CODEX_EXECUTABLE_ENV = 'SESSIONPLANE_CODEX_EXECUTABLE';
 
 /** The command name Codex installs on PATH. */
 export const DEFAULT_CODEX_EXECUTABLE = 'codex';

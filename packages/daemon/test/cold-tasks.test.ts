@@ -17,7 +17,7 @@ import {
   SIDECAR_RUNNING_WINDOW_MS,
 } from '../src/cold-tasks.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-cold-tasks-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-cold-tasks-'));
 const SESSION = 'cccccccc-1111-2222-3333-444444444444';
 const EMPTY_SESSION = 'dddddddd-1111-2222-3333-444444444444';
 const AGENT_WITH_META = 'b1010101010101010';

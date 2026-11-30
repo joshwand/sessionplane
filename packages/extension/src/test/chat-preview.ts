@@ -6,7 +6,7 @@ import { ChatPanels } from '../chat-panel.js';
 export function activate(): void {}
 
 async function tabFontStyles(): Promise<string[]> {
-  const targets = await (await fetch(`http://127.0.0.1:${process.env.VSAGENT_PREVIEW_DEBUG_PORT}/json`)).json() as
+  const targets = await (await fetch(`http://127.0.0.1:${process.env.SESSIONPLANE_PREVIEW_DEBUG_PORT}/json`)).json() as
     { type: string; url: string; webSocketDebuggerUrl: string }[];
   const target = targets.find((entry) => entry.type === 'page' && entry.url.includes('workbench'));
   assert.ok(target, 'workbench renderer not found');

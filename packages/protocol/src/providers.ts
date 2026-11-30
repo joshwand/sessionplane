@@ -154,7 +154,7 @@ export const NO_AUTH_CREDENTIAL_PLACEHOLDER = 'vsagent-no-auth';
  * whose `env_key` config must name some variable; the Claude harness instead
  * always uses `anthropicCredentialVar` (defaulting to `ANTHROPIC_AUTH_TOKEN`).
  */
-export const DEFAULT_NO_AUTH_CREDENTIAL_ENV_VAR = 'VSAGENT_NO_AUTH_TOKEN';
+export const DEFAULT_NO_AUTH_CREDENTIAL_ENV_VAR = 'SESSIONPLANE_NO_AUTH_TOKEN';
 
 /** Credential variable the Claude harness reads when a profile names none and sets no `anthropicCredentialVar`. */
 export const DEFAULT_CLAUDE_CREDENTIAL_ENV_VAR = 'ANTHROPIC_AUTH_TOKEN';

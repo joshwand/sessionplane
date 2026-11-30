@@ -12,7 +12,7 @@ import {
 import { CODEX_NOT_INSTALLED_MESSAGE, CodexAppServerTransport } from '../src/runners/codex-app-server.js';
 
 function dirWithExecutable(name: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'vsagent-codex-exe-'));
+  const dir = mkdtempSync(join(tmpdir(), 'sessionplane-codex-exe-'));
   const file = join(dir, name);
   writeFileSync(file, '#!/bin/sh\nexit 0\n');
   chmodSync(file, 0o755);
@@ -26,7 +26,7 @@ describe('codex executable resolution', () => {
   });
 
   it('returns undefined when the command is absent', () => {
-    expect(findExecutable('codex', { PATH: mkdtempSync(join(tmpdir(), 'vsagent-empty-')) })).toBeUndefined();
+    expect(findExecutable('codex', { PATH: mkdtempSync(join(tmpdir(), 'sessionplane-empty-')) })).toBeUndefined();
   });
 
   it('honours an explicit executable path', () => {
@@ -38,7 +38,7 @@ describe('codex executable resolution', () => {
 
   it('reports a missing CLI instead of spawning it', async () => {
     const transport = new CodexAppServerTransport({
-      executable: join(mkdtempSync(join(tmpdir(), 'vsagent-empty-')), 'codex'),
+      executable: join(mkdtempSync(join(tmpdir(), 'sessionplane-empty-')), 'codex'),
     });
     await expect(transport.connect()).rejects.toThrow(CODEX_NOT_INSTALLED_MESSAGE);
   });

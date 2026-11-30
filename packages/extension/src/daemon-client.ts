@@ -1,5 +1,5 @@
 // Spawn-or-connect daemon client. Discovers a running daemon via
-// ~/.vsagent/daemon.json (pid-validated), spawns the bundled daemon detached
+// ~/.sessionplane/daemon.json (pid-validated), spawns the bundled daemon detached
 // when absent, and maintains a WS JSON-RPC connection with reconnect backoff.
 
 import { spawn } from 'node:child_process';
@@ -115,7 +115,7 @@ type EventListener = <E extends EventName>(method: E, params: EventMap[E] & { se
 export interface DaemonClientOptions {
   /** Absolute path to the bundled daemon.js to spawn when none is running. */
   daemonScriptPath: string;
-  vsagentDir?: string;
+  stateDir?: string;
   onStateChange?: (state: 'connected' | 'connecting' | 'disconnected') => void;
   onEvent?: EventListener;
   /** Called before routing an event when the connection-wide notification stream skipped. */
@@ -166,7 +166,7 @@ export class DaemonClient {
    * a spawned daemon either reclaims a stale lock or exits as a losing contender.
    */
   private lockWaitExhausted = false;
-  private readonly vsagentDir: string;
+  private readonly stateDir: string;
   /** Cached sidecar stamp; the bundle on disk cannot change while we run. */
   private expectedBuildId: string | undefined | null = null;
   /** Running build already reported as skewed, so reconnects stay quiet. */
@@ -175,7 +175,7 @@ export class DaemonClient {
   private lastEventSeq: number | undefined;
 
   constructor(private readonly options: DaemonClientOptions) {
-    this.vsagentDir = options.vsagentDir ?? join(homedir(), '.vsagent');
+    this.stateDir = options.stateDir ?? join(homedir(), '.sessionplane');
     this.reconnectDelay = options.reconnectBaseMs ?? RECONNECT_BASE_MS;
   }
 
@@ -441,7 +441,7 @@ export class DaemonClient {
 
   private async readInfo(): Promise<DaemonInfo | undefined> {
     try {
-      const raw = await readFile(join(this.vsagentDir, 'daemon.json'), 'utf8');
+      const raw = await readFile(join(this.stateDir, 'daemon.json'), 'utf8');
       const info = JSON.parse(raw) as DaemonInfo;
       if (typeof info.port !== 'number' || typeof info.token !== 'string') return undefined;
       return info;
@@ -474,7 +474,7 @@ export class DaemonClient {
 
   /** True when daemon.lock holds an owner file whose pid is a live process. */
   private async lockOwnerLive(): Promise<boolean> {
-    const lockDir = join(this.vsagentDir, DAEMON_LOCK_DIRECTORY);
+    const lockDir = join(this.stateDir, DAEMON_LOCK_DIRECTORY);
     let names: string[];
     try {
       names = await readdir(lockDir);

@@ -22,7 +22,7 @@ import type {
   RunnerStatus,
 } from '../src/runners/runner.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-removed-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-removed-'));
 const claudeDir = join(fixtureRoot, '.claude');
 const PROJECT_CWD = '/Users/test/removed';
 const projectDir = join(claudeDir, 'projects', '-Users-test-removed');
@@ -88,7 +88,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir,
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
     codexHome: undefined,
   });
   server.runnerFactory = (events) => {

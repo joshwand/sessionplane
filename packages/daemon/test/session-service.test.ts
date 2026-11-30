@@ -19,7 +19,7 @@ mkdirSync(projectDir, { recursive: true });
 const env: DaemonEnv = {
   claudeDir,
   claudeStateFile: join(root, '.claude.json'),
-  vsagentDir: join(root, '.vsagent'),
+  stateDir: join(root, '.sessionplane'),
 };
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));

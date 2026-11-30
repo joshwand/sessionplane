@@ -19,7 +19,7 @@ const UNREADABLE_MODE = 0o000;
 const roots: string[] = [];
 
 function makeStore(): { store: ClaudeStore; projectsDir: string; projectDir: string } {
-  const root = mkdtempSync(join(tmpdir(), 'vsagent-store-scan-'));
+  const root = mkdtempSync(join(tmpdir(), 'sessionplane-store-scan-'));
   roots.push(root);
   const claudeDir = join(root, '.claude');
   const projectsDir = join(claudeDir, 'projects');
@@ -58,7 +58,7 @@ describe('ClaudeStore.scanAllSessions', () => {
   });
 
   it('reports a complete scan when the store has no projects dir at all', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'vsagent-store-empty-'));
+    const root = mkdtempSync(join(tmpdir(), 'sessionplane-store-empty-'));
     const store = new ClaudeStore({
       claudeDir: join(root, '.claude'),
       claudeStateFile: join(root, '.claude.json'),

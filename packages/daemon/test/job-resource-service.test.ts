@@ -7,7 +7,7 @@ import { JobResourceError, JobResourceService, ownerIdFor, type JobResourcePorts
 import { MAX_OWNER_OUTPUT_GRANT_BYTES, type OutputGrant } from '../src/job-output-budget.js';
 
 const roots: string[] = [];
-function root() { const value = mkdtempSync(join(tmpdir(), 'vsagent-resource-service-')); roots.push(value); return value; }
+function root() { const value = mkdtempSync(join(tmpdir(), 'sessionplane-resource-service-')); roots.push(value); return value; }
 afterEach(() => { for (const value of roots.splice(0)) rmSync(value, { recursive: true, force: true }); });
 
 function fixture(inventory: ResourceInventory) {

@@ -6,7 +6,7 @@
 // modules that never see the daemon's env (runners in particular are built by
 // a factory that hands them only their events). DaemonServer configures it
 // from the env it was constructed with, so tests pointed at a temp
-// VSAGENT_HOME write their log there and never touch a real home directory.
+// SESSIONPLANE_HOME write their log there and never touch a real home directory.
 
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -28,7 +28,7 @@ let logPath: string | undefined;
 
 /** Absolute path of the log file for a given daemon env. */
 export function daemonLogPath(env: DaemonEnv): string {
-  return join(env.vsagentDir, LOG_FILE);
+  return join(env.stateDir, LOG_FILE);
 }
 
 /**
@@ -49,8 +49,8 @@ export function configureLog(env: DaemonEnv): void {
   const path = daemonLogPath(env);
   if (path === logPath) return;
   try {
-    mkdirSync(env.vsagentDir, { recursive: true });
-    if (statSync(path).size > 0) renameSync(path, join(env.vsagentDir, ROTATED_FILE));
+    mkdirSync(env.stateDir, { recursive: true });
+    if (statSync(path).size > 0) renameSync(path, join(env.stateDir, ROTATED_FILE));
   } catch {
     // No file yet, or an unwritable state dir: the first append decides.
   }

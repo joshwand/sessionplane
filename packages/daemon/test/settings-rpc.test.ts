@@ -23,7 +23,7 @@ import type {
   RunnerStatus,
 } from '../src/runners/runner.js';
 
-const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'vsagent-settings-')));
+const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'sessionplane-settings-')));
 const CLAUDE_DIR = join(fixtureRoot, '.claude');
 const CHAIN_PROJECT = join(fixtureRoot, 'chain');
 const MODE_PROJECT = join(fixtureRoot, 'mode');
@@ -127,7 +127,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: CLAUDE_DIR,
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => new FakeRunner(events);
   const info = await server.listen();

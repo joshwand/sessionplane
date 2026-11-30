@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { JsonlTailReader, readTailWindow, readWindowBefore } from '../src/jsonl-tail.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'vsagent-tail-'));
+const dir = mkdtempSync(join(tmpdir(), 'sessionplane-tail-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function line(i: number, pad = 0): string {

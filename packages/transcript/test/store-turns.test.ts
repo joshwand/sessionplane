@@ -11,7 +11,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { ClaudeStore } from '../src/store.js';
 
-const scratchDir = mkdtempSync(join(tmpdir(), 'vsagent-store-turns-'));
+const scratchDir = mkdtempSync(join(tmpdir(), 'sessionplane-store-turns-'));
 const store = new ClaudeStore({ claudeDir: scratchDir });
 
 afterAll(() => rmSync(scratchDir, { recursive: true, force: true }));

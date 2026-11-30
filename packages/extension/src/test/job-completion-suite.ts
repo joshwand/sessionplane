@@ -1,5 +1,5 @@
 // Opt-in real Extension Host/provider acceptance harness for TASK-17.5.
-// The launcher supplies a throwaway VSAGENT_HOME; Claude authentication remains
+// The launcher supplies a throwaway SESSIONPLANE_HOME; Claude authentication remains
 // the developer's ordinary CLI authentication and this suite uses its default
 // permission policy.
 
@@ -12,12 +12,12 @@ import type { ChatItem, DetachedJob, Session, TaskNode, TaskRef } from '@session
 import { ChatPanels } from '../chat-panel.js';
 import { DaemonClient } from '../daemon-client.js';
 
-const home = process.env.VSAGENT_COMPLETION_HOME;
-const daemonScriptPath = process.env.VSAGENT_COMPLETION_DAEMON;
-const extensionRoot = process.env.VSAGENT_COMPLETION_EXTENSION_ROOT;
-const nodeExecutable = process.env.VSAGENT_COMPLETION_NODE;
-const fakeCodex = process.env.VSAGENT_COMPLETION_FAKE_CODEX === '1';
-const marker = 'VSAGENT-COMPLETION-HARNESS-OUTPUT';
+const home = process.env.SESSIONPLANE_COMPLETION_HOME;
+const daemonScriptPath = process.env.SESSIONPLANE_COMPLETION_DAEMON;
+const extensionRoot = process.env.SESSIONPLANE_COMPLETION_EXTENSION_ROOT;
+const nodeExecutable = process.env.SESSIONPLANE_COMPLETION_NODE;
+const fakeCodex = process.env.SESSIONPLANE_COMPLETION_FAKE_CODEX === '1';
+const marker = 'SESSIONPLANE-COMPLETION-HARNESS-OUTPUT';
 
 function pause(ms: number): Promise<void> { return new Promise((resolve) => setTimeout(resolve, ms)); }
 async function eventually(check: () => boolean | Promise<boolean>, message: string, timeoutMs = 120_000): Promise<void> {
@@ -29,16 +29,16 @@ async function eventually(check: () => boolean | Promise<boolean>, message: stri
 export function activate(): void {}
 
 export async function run(): Promise<void> {
-  assert.ok(process.env.VSAGENT_LIVE === '1' || fakeCodex, 'Refusing provider use: rerun with VSAGENT_LIVE=1.');
-  assert.ok(home, 'VSAGENT_COMPLETION_HOME is required');
-  assert.ok(daemonScriptPath, 'VSAGENT_COMPLETION_DAEMON is required');
-  assert.ok(extensionRoot, 'VSAGENT_COMPLETION_EXTENSION_ROOT is required');
-  assert.ok(nodeExecutable, 'VSAGENT_COMPLETION_NODE is required');
+  assert.ok(process.env.SESSIONPLANE_LIVE === '1' || fakeCodex, 'Refusing provider use: rerun with SESSIONPLANE_LIVE=1.');
+  assert.ok(home, 'SESSIONPLANE_COMPLETION_HOME is required');
+  assert.ok(daemonScriptPath, 'SESSIONPLANE_COMPLETION_DAEMON is required');
+  assert.ok(extensionRoot, 'SESSIONPLANE_COMPLETION_EXTENSION_ROOT is required');
+  assert.ok(nodeExecutable, 'SESSIONPLANE_COMPLETION_NODE is required');
   let panels: ChatPanels | undefined;
   const observed: ChatItem[] = [];
   let renderedCompletion = false;
   const client = new DaemonClient({
-    daemonScriptPath, vsagentDir: home, log: (line) => console.log(`daemon-client: ${line}`),
+    daemonScriptPath, stateDir: home, log: (line) => console.log(`daemon-client: ${line}`),
     onEvent: (method, params) => {
       if (method === 'session.updated') panels?.routeSessionUpdate((params as { session: Session }).session);
       else if (method === 'chat.append' || method === 'chat.replace') {

@@ -36,14 +36,14 @@ interface Fixture {
 
 /** A fresh claudeDir plus the SessionService/SearchService pair server.ts wires. */
 function newFixture(): Fixture {
-  const root = mkdtempSync(join(tmpdir(), 'vsagent-search-listing-'));
+  const root = mkdtempSync(join(tmpdir(), 'sessionplane-search-listing-'));
   roots.push(root);
   const claudeDir = join(root, '.claude');
   mkdirSync(join(claudeDir, 'projects'), { recursive: true });
   const env: DaemonEnv = {
     claudeDir,
     claudeStateFile: join(root, '.claude.json'),
-    vsagentDir: join(root, '.vsagent'),
+    stateDir: join(root, '.sessionplane'),
   };
   const sessions = new SessionService(env, { codexCatalog: null });
   const search = new SearchService(sessions.store, {

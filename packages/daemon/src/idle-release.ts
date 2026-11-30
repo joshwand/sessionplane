@@ -8,7 +8,7 @@
 export const DEFAULT_IDLE_RELEASE_GRACE_MS = 30 * 60 * 1000;
 
 /** Env var overriding the idle-release grace period in milliseconds; 0 disables release. */
-export const IDLE_RELEASE_GRACE_ENV = 'VSAGENT_IDLE_RELEASE_GRACE_MS';
+export const IDLE_RELEASE_GRACE_ENV = 'SESSIONPLANE_IDLE_RELEASE_GRACE_MS';
 
 /** Grace period from the environment: a non-negative integer, else the default. */
 export function resolveIdleReleaseGraceMs(env: NodeJS.ProcessEnv = process.env): number {

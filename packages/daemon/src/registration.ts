@@ -1,4 +1,4 @@
-// Registration integrity for ~/.vsagent/daemon.json. The file is the single
+// Registration integrity for ~/.sessionplane/daemon.json. The file is the single
 // source of truth for which daemon clients should connect to, and two things
 // can corrupt it: an exiting daemon unlinking a registration another daemon
 // has since written, and a daemon serving on after losing its registration.
@@ -158,7 +158,7 @@ async function reclaimStaleStartupLock(path: string): Promise<boolean> {
 }
 
 /**
- * Atomically elects one daemon for this VSAGENT_HOME.
+ * Atomically elects one daemon for this SESSIONPLANE_HOME.
  *
  * The owner record is written in a private staging directory before that
  * nonempty directory is renamed into place. Therefore a contender never sees

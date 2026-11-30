@@ -82,12 +82,12 @@ export interface SamplingUpdate {
 export interface CompletionUpdate extends DetachedJobCompletion {}
 
 /** Return a safe path for a job record. IDs are deliberately not arbitrary paths. */
-export function jobRegistryDirectory(vsagentDir: string): string { return join(vsagentDir, 'jobs'); }
-export function jobRecordPath(vsagentDir: string, jobId: string): string {
+export function jobRegistryDirectory(stateDir: string): string { return join(stateDir, 'jobs'); }
+export function jobRecordPath(stateDir: string, jobId: string): string {
   if (!jobIdSchema.safeParse(jobId).success) throw new JobRegistryError('Invalid detached job id.', 'JobRegistryInvalid');
-  return join(jobRegistryDirectory(vsagentDir), jobId, 'job.json');
+  return join(jobRegistryDirectory(stateDir), jobId, 'job.json');
 }
-function outputOverlayPath(vsagentDir: string, jobId: string): string { return join(jobRegistryDirectory(vsagentDir), jobId, 'output-projection.json'); }
+function outputOverlayPath(stateDir: string, jobId: string): string { return join(jobRegistryDirectory(stateDir), jobId, 'output-projection.json'); }
 
 export class JobRegistry {
   private readonly root: string;
@@ -113,8 +113,8 @@ export class JobRegistry {
   private nextRevision = 1;
   private diagnosticList: string[] = [];
 
-  constructor(vsagentDir: string, options: JobRegistryOptions = {}) {
-    this.root = jobRegistryDirectory(vsagentDir); this.now = options.now ?? (() => new Date()); this.newId = options.newId ?? randomUUID;
+  constructor(stateDir: string, options: JobRegistryOptions = {}) {
+    this.root = jobRegistryDirectory(stateDir); this.now = options.now ?? (() => new Date()); this.newId = options.newId ?? randomUUID;
     this.daemonBuild = options.daemonBuild ?? 'unknown'; this.validator = options.provenanceValidator; this.persist = options.persist ?? atomicWrite; this.auditAppend = options.appendAudit ?? appendAudit; this.retirementPersist = options.retirementPersist ?? durableAtomicWrite; this.retirementRename = options.retirementRename ?? rename;
   }
 

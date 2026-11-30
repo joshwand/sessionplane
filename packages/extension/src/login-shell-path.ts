@@ -9,7 +9,7 @@ import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFile = promisify(execFileCallback);
-const START = '\u001evsagent-path:';
+const START = '\u001esessionplane-path:';
 const END = '\u001f';
 const MAX_PATH_BYTES = 32 * 1024;
 

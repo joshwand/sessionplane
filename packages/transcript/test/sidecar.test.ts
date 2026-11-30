@@ -34,7 +34,7 @@ function jsonl(records: Record<string, unknown>[]): string {
 }
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), 'vsagent-sidecar-'));
+  root = mkdtempSync(join(tmpdir(), 'sessionplane-sidecar-'));
   transcriptPath = join(root, `${SESSION}.jsonl`);
   writeFileSync(
     transcriptPath,
@@ -280,7 +280,7 @@ describe('loadSidecarChain start recovery', () => {
     // shared fixture above cannot show this: its keyed sidecar is small enough
     // to be read whole, so a start read from the head and a start read from
     // the items would agree there whether or not the head read exists.
-    const ownRoot = mkdtempSync(join(tmpdir(), 'vsagent-sidecar-truncated-'));
+    const ownRoot = mkdtempSync(join(tmpdir(), 'sessionplane-sidecar-truncated-'));
     truncatedRoots.push(ownRoot);
     const ownTranscript = join(ownRoot, `${SESSION}.jsonl`);
     writeFileSync(ownTranscript, jsonl([{ type: 'user', uuid: 'u1', parentUuid: null }]));

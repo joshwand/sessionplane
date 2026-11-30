@@ -27,7 +27,7 @@ import type {
 } from '../src/runners/runner.js';
 import type { UserContentBlock } from '../src/attachments.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-interrupt-timeout-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-interrupt-timeout-'));
 const SHORT_TIMEOUT_MS = 60;
 
 /** Minimal runner whose interrupt() can be held open indefinitely, standing in for a turn that never yields. */
@@ -96,7 +96,7 @@ beforeAll(async () => {
     {
       claudeDir: join(fixtureRoot, '.claude'),
       claudeStateFile: join(fixtureRoot, '.claude.json'),
-      vsagentDir: join(fixtureRoot, '.vsagent'),
+      stateDir: join(fixtureRoot, '.sessionplane'),
     },
     undefined,
     { interruptSendTimeoutMs: SHORT_TIMEOUT_MS },

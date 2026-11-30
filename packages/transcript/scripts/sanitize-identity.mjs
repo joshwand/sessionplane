@@ -3,8 +3,8 @@
 //
 // The rules are private and live outside the repository, in the format read by
 // `git filter-repo --replace-text`, so history rewriting and fixture scrubbing
-// share one file. Location: $VSAGENT_IDENTITY_RULES, defaulting to
-// ~/.config/vsagent/identity-rules.txt. See identity-rules.example.txt for the
+// share one file. Location: $SESSIONPLANE_IDENTITY_RULES, defaulting to
+// ~/.config/sessionplane/identity-rules.txt. See identity-rules.example.txt for the
 // format. Rules apply in file order. A missing file is an error.
 //
 // Imported by scrub-fixture.mjs; also usable in place on committed fixtures:
@@ -16,7 +16,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const RULES_ENV_VAR = 'VSAGENT_IDENTITY_RULES';
+export const RULES_ENV_VAR = 'SESSIONPLANE_IDENTITY_RULES';
 export const DEFAULT_RULES_PATH = join(homedir(), '.config', 'vsagent', 'identity-rules.txt');
 const DEFAULT_REPLACEMENT = '***REMOVED***';
 const REPLACEMENT_SEPARATOR = '==>';

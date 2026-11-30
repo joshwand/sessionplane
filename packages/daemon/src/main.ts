@@ -1,5 +1,5 @@
 // Daemon entry point. Writes connection info (port/token/pid) to
-// ~/.vsagent/daemon.json for clients to discover, then serves until idle.
+// ~/.sessionplane/daemon.json for clients to discover, then serves until idle.
 // Spawned detached by the extension so it survives editor quit.
 
 import { mkdir, readFile } from 'node:fs/promises';
@@ -13,7 +13,7 @@ import { DaemonServer } from './server.js';
 
 async function main(): Promise<void> {
   const env = resolveEnv();
-  await mkdir(env.vsagentDir, { recursive: true });
+  await mkdir(env.stateDir, { recursive: true });
 
   const infoPath = daemonInfoPath(env);
   // Refuse to clobber a live daemon. A PID by itself is not enough: it may
@@ -30,7 +30,7 @@ async function main(): Promise<void> {
   // lock and cannot be made mutually exclusive after the fact.
   const startupLock = await acquireDaemonStartupLock(infoPath);
   if (startupLock === undefined) {
-    console.error('another daemon startup owns this VSAGENT_HOME; exiting');
+    console.error('another daemon startup owns this SESSIONPLANE_HOME; exiting');
     return;
   }
   // A pre-lock read cannot see an older bundle that begins publishing at the

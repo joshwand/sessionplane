@@ -214,7 +214,7 @@ export class CodexRunner implements Runner {
       onNotification: (notification) => this.onNotification(notification),
       onRequest: (request) => this.onRequest(request),
       onStderr: (text) => {
-        if (process.env['VSAGENT_DEBUG_RUNNER'] === '1') console.error(`[codex] ${text.trimEnd()}`);
+        if (process.env['SESSIONPLANE_DEBUG_RUNNER'] === '1') console.error(`[codex] ${text.trimEnd()}`);
       },
       onExit: (error) => {
         this.naming?.abort(error);

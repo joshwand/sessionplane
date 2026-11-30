@@ -1,5 +1,5 @@
 // Backward paging (sessions.loadEarlier) and the recent-activity history RPC.
-// The tail-window snapshot path is forced with small VSAGENT_ env overrides so
+// The tail-window snapshot path is forced with small SESSIONPLANE_ env overrides so
 // a compact fixture exercises the same code as an 8 MiB transcript.
 
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,7 +22,7 @@ const TURN_COUNT = 12;
 /** Transcript lines per fixture turn: user prompt, assistant tool_use, tool_result. */
 const LINES_PER_TURN = 3;
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-paging-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-paging-'));
 const claudeDir = join(fixtureRoot, '.claude');
 const SESSION_ID = 'cccccccc-1111-2222-3333-444444444444';
 const PROJECT_DIR = '-Users-test-projects-paging';
@@ -121,8 +121,8 @@ function turnLines(
 
 beforeAll(async () => {
   // Force the tail-window snapshot path for the small fixture.
-  process.env['VSAGENT_FULL_LOAD_LIMIT_BYTES'] = '1024';
-  process.env['VSAGENT_TAIL_SNAPSHOT_LINES'] = String(WINDOW_LINES);
+  process.env['SESSIONPLANE_FULL_LOAD_LIMIT_BYTES'] = '1024';
+  process.env['SESSIONPLANE_TAIL_SNAPSHOT_LINES'] = String(WINDOW_LINES);
 
   mkdirSync(join(claudeDir, 'projects', PROJECT_DIR), { recursive: true });
   let content = '';
@@ -210,7 +210,7 @@ beforeAll(async () => {
   const env: DaemonEnv = {
     claudeDir,
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   };
   server = new DaemonServer(env);
   const info = await server.listen();
@@ -219,8 +219,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  delete process.env['VSAGENT_FULL_LOAD_LIMIT_BYTES'];
-  delete process.env['VSAGENT_TAIL_SNAPSHOT_LINES'];
+  delete process.env['SESSIONPLANE_FULL_LOAD_LIMIT_BYTES'];
+  delete process.env['SESSIONPLANE_TAIL_SNAPSHOT_LINES'];
   await server.close();
   rmSync(fixtureRoot, { recursive: true, force: true });
 });
@@ -418,7 +418,7 @@ describe('sessions.loadEarlier snap growth (turn longer than the page)', () => {
 describe('sessions.loadEarlier oversized lines', () => {
   it('pages past a line larger than the window budget without dropping the cursor', async () => {
     // Shrink the scan budget to one block so the giant line overflows it.
-    process.env['VSAGENT_WINDOW_MAX_BYTES'] = String(SCAN_BLOCK_BYTES);
+    process.env['SESSIONPLANE_WINDOW_MAX_BYTES'] = String(SCAN_BLOCK_BYTES);
     const client = await connect();
     try {
       const snapshot = await client.call<SubscribeResult>('sessions.subscribe', {
@@ -446,7 +446,7 @@ describe('sessions.loadEarlier oversized lines', () => {
       expect(texts).toContain('prompt number 1');
       expect(firstPage.earlier).toBeUndefined();
     } finally {
-      delete process.env['VSAGENT_WINDOW_MAX_BYTES'];
+      delete process.env['SESSIONPLANE_WINDOW_MAX_BYTES'];
       client.close();
     }
   });

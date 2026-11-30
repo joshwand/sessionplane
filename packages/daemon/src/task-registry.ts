@@ -101,8 +101,8 @@ export interface TaskRegistryOptions {
   persist?: (path: string, contents: string) => Promise<void>;
 }
 
-export function taskRegistryPath(vsagentDir: string): string {
-  return join(vsagentDir, 'task-registry.json');
+export function taskRegistryPath(stateDir: string): string {
+  return join(stateDir, 'task-registry.json');
 }
 
 export class TaskRegistry {

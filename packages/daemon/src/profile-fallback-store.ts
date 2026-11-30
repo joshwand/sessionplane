@@ -26,7 +26,7 @@ type ProfileFallbackStoreShape = Record<string, PersistedProfileState>;
 
 /** File name chosen to read as "the fallback history file" next to daemon.json. */
 export function profileFallbackStorePath(env: DaemonEnv): string {
-  return join(env.vsagentDir, 'profile-fallback-history.json');
+  return join(env.stateDir, 'profile-fallback-history.json');
 }
 
 /**

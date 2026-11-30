@@ -23,7 +23,7 @@ import type {
   RunnerStatus,
 } from '../src/runners/runner.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-profile-rpc-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-profile-rpc-'));
 const SESSION = 'eeeeeeee-1111-2222-3333-666666666666';
 const SECRET = 'sk-profile-rpc-secret';
 
@@ -72,7 +72,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => {
     lastRunner = new CapturingRunner(events);
@@ -117,8 +117,8 @@ async function connect() {
 describe('sessions.resume with a profile', () => {
   it('passes session env through an unprofiled resume and rejects malformed env before launch', async () => {
     const client = await connect();
-    await client.call('sessions.resume', { sessionId: SESSION, env: { VSAGENT_TEST_ENV: 'claude' } });
-    expect(lastRunner?.startedWith?.profile?.env).toMatchObject({ VSAGENT_TEST_ENV: 'claude' });
+    await client.call('sessions.resume', { sessionId: SESSION, env: { SESSIONPLANE_TEST_ENV: 'claude' } });
+    expect(lastRunner?.startedWith?.profile?.env).toMatchObject({ SESSIONPLANE_TEST_ENV: 'claude' });
     await lastRunner?.stop();
     lastRunner = undefined;
     const bad = client.call('sessions.resume', { sessionId: SESSION, env: { 'bad-name': 'secret-sentinel' } });

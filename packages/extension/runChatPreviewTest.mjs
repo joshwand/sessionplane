@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { runTests } from '@vscode/test-electron';
 
-const root = await mkdtemp(join(tmpdir(), 'vsagent-preview-'));
+const root = await mkdtemp(join(tmpdir(), 'sessionplane-preview-'));
 const extension = join(root, 'extension');
 await mkdir(extension);
 await writeFile(join(extension, 'package.json'), JSON.stringify({
@@ -27,7 +27,7 @@ await runTests({
   vscodeExecutablePath: process.env.VSCODE_EXECUTABLE,
   extensionDevelopmentPath: extension,
   extensionTestsPath: join(extension, 'suite.js'),
-  extensionTestsEnv: { VSAGENT_PREVIEW_DEBUG_PORT: String(debugPort) },
+  extensionTestsEnv: { SESSIONPLANE_PREVIEW_DEBUG_PORT: String(debugPort) },
   launchArgs: ['--user-data-dir', join(root, 'data'), '--extensions-dir', join(root, 'extensions'),
     `--remote-debugging-port=${debugPort}`,
     '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-extensions'],

@@ -12,7 +12,7 @@ const fixtures: Array<{ home: string; connection: JobSupervisorConnection }> = [
 afterEach(async () => { await Promise.all(fixtures.splice(0).map(async ({ home, connection }) => { try { const status = await connection.status(); if (status.state === 'running' || status.state === 'stopping') await connection.stop(); } catch {} try { const raw = JSON.parse(await readFile(join(home, 'jobs', 'managed-job', 'supervisor.json'), 'utf8')); process.kill(raw.supervisor.pid, 'SIGKILL'); } catch {} await rm(home, { recursive: true, force: true }); })); });
 
 async function launch(args: string[], graceMs = 100, limits: Pick<import('../src/job-supervisor.js').SupervisorLaunch, 'maxOutputIndexEntries' | 'outputFlushMs'> = {}, supervisorScript = resolve(process.cwd(), 'dist/job-supervisor.js')) {
-  const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-'));
+  const home = await mkdtemp(join(tmpdir(), 'sessionplane-supervisor-'));
   const connection = await launchSupervisor({
     jobId: 'managed-job', jobDirectory: join(home, 'jobs', 'managed-job'), executable: process.execPath, args,
     cwd: home, graceMs, supervisorScript,
@@ -66,7 +66,7 @@ describe('managed job supervisor (real subprocess)', () => {
   });
 
   it('continues durable output after the process that launched it exits', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-parent-'));
+    const home = await mkdtemp(join(tmpdir(), 'sessionplane-supervisor-parent-'));
     const modulePath = resolve(process.cwd(), 'out/job-supervisor.js');
     const supervisorScript = resolve(process.cwd(), 'dist/job-supervisor.js');
     const childCode = "setTimeout(() => console.log('after-parent'), 100)";
@@ -126,7 +126,7 @@ describe('managed job supervisor (real subprocess)', () => {
   });
 
   it('rejects malformed status, stop, and output authenticated success payloads', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-schema-'));
+    const home = await mkdtemp(join(tmpdir(), 'sessionplane-supervisor-schema-'));
     const identity = await processIdentity(process.pid);
     if (!identity) throw new Error('test process identity unavailable');
     const jobDirectory = join(home, 'jobs', 'managed-job'); const nonce = 'b'.repeat(43);
@@ -161,7 +161,7 @@ describe('managed job supervisor (real subprocess)', () => {
   });
 
   it('reports unknown while final output persistence is pending, then publishes terminal output', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-paused-terminal-'));
+    const home = await mkdtemp(join(tmpdir(), 'sessionplane-supervisor-paused-terminal-'));
     const entry = await pausedTerminalSupervisor(home);
     const connection = await launchSupervisor({ jobId: 'managed-job', jobDirectory: join(home, 'jobs', 'managed-job'), executable: process.execPath, args: ['-e', "process.stdout.write('tail')"], cwd: home, supervisorScript: entry });
     fixtures.push({ home, connection });
@@ -197,7 +197,7 @@ describe('managed job supervisor (real subprocess)', () => {
   });
 
   it('refuses a sibling supervisor descriptor copied into another job directory without touching either child', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-binding-'));
+    const home = await mkdtemp(join(tmpdir(), 'sessionplane-supervisor-binding-'));
     const launchBound = (jobId: string) => launchSupervisor({ jobId, jobDirectory: join(home, 'jobs', jobId), executable: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: home, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js') });
     const left = await launchBound('left-job'); const right = await launchBound('right-job');
     const leftDescriptor = await readFile(left.descriptorPath, 'utf8');
@@ -214,7 +214,7 @@ describe('managed job supervisor (real subprocess)', () => {
   });
 
   it('publishes a reconnectable terminal failure when the child cannot launch', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-failure-'));
+    const home = await mkdtemp(join(tmpdir(), 'sessionplane-supervisor-failure-'));
     const failed = await launchSupervisor({ jobId: 'managed-job', jobDirectory: join(home, 'jobs', 'managed-job'), executable: join(home, 'missing-command'), args: [], cwd: home, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js') });
     fixtures.push({ home, connection: failed });
     expect((await eventually(() => failed.status(), (status) => status.state === 'failed')).exit?.reason).toMatch(/verify|spawn|ENOENT/i);
@@ -238,7 +238,7 @@ describe('managed job supervisor (real subprocess)', () => {
   });
 
   it('expires terminal bytes on its trusted maintenance clock and replies before retirement closes', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-expiry-'));
+    const home = await mkdtemp(join(tmpdir(), 'sessionplane-supervisor-expiry-'));
     const connection = await launchSupervisor({ jobId: 'managed-job', jobDirectory: join(home, 'jobs', 'managed-job'), executable: process.execPath, args: ['-e', 'process.stdout.write("old")'], cwd: home, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js'), maintenanceIntervalMs: 10, maintenanceNowMs: Date.now() + 8 * 24 * 60 * 60 * 1000 });
     fixtures.push({ home, connection });
     const terminal = await eventually(() => connection.status(), (status) => status.state === 'exited');
@@ -250,7 +250,7 @@ describe('managed job supervisor (real subprocess)', () => {
   });
 
   it('never claims drain or permits retirement when terminal persistence fails', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'vsagent-supervisor-terminal-fail-'));
+    const home = await mkdtemp(join(tmpdir(), 'sessionplane-supervisor-terminal-fail-'));
     const connection = await launchSupervisor({ jobId: 'managed-job', jobDirectory: join(home, 'jobs', 'managed-job'), executable: process.execPath, args: ['-e', ''], cwd: home, supervisorScript: resolve(process.cwd(), 'dist/job-supervisor.js'), failTerminalPersistence: true, maintenanceNowMs: Date.now() + 8 * 24 * 60 * 60 * 1000 });
     fixtures.push({ home, connection });
     await eventually(() => connection.status(), (status) => status.state === 'exited');

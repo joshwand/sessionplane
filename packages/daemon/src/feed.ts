@@ -130,9 +130,9 @@ export class SessionFeed {
     options: SessionFeedOptions = {},
   ) {
     this.fullLoadLimitBytes =
-      options.fullLoadLimitBytes ?? envInt('VSAGENT_FULL_LOAD_LIMIT_BYTES') ?? FULL_LOAD_LIMIT_BYTES;
+      options.fullLoadLimitBytes ?? envInt('SESSIONPLANE_FULL_LOAD_LIMIT_BYTES') ?? FULL_LOAD_LIMIT_BYTES;
     this.tailSnapshotLines =
-      options.tailSnapshotLines ?? envInt('VSAGENT_TAIL_SNAPSHOT_LINES') ?? TAIL_SNAPSHOT_LINES;
+      options.tailSnapshotLines ?? envInt('SESSIONPLANE_TAIL_SNAPSHOT_LINES') ?? TAIL_SNAPSHOT_LINES;
     this.sidecarDebounceMs = options.sidecarDebounceMs ?? SIDECAR_REFRESH_DEBOUNCE_MS;
     this.sidecarMaxWaitMs = options.sidecarMaxWaitMs ?? SIDECAR_REFRESH_MAX_WAIT_MS;
     this.sidecarPollIntervalMs = options.sidecarPollIntervalMs ?? SIDECAR_POLL_INTERVAL_MS;

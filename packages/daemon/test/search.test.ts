@@ -31,7 +31,7 @@ afterAll(() => {
 
 /** A fresh, empty claudeDir nobody else writes to. */
 function newStoreRoot(): string {
-  const root = mkdtempSync(join(tmpdir(), 'vsagent-search-'));
+  const root = mkdtempSync(join(tmpdir(), 'sessionplane-search-'));
   roots.push(root);
   mkdirSync(join(root, '.claude', 'projects'), { recursive: true });
   return join(root, '.claude');

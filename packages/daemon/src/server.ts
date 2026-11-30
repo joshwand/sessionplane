@@ -237,7 +237,7 @@ export interface DaemonServerOptions {
   scheduleTeardown?: (fn: () => void) => void;
   /** Overrides WAITING_REFRESH_MS; tests use a short interval. */
   waitingRefreshMs?: number;
-  /** Overrides the idle-release grace period (env VSAGENT_IDLE_RELEASE_GRACE_MS); 0 disables release. */
+  /** Overrides the idle-release grace period (env SESSIONPLANE_IDLE_RELEASE_GRACE_MS); 0 disables release. */
   idleReleaseGraceMs?: number;
   /** Override/disable Codex discovery; primarily an integration-test seam. */
   codexCatalog?: CodexCatalog | null;
@@ -284,7 +284,7 @@ export interface DaemonServerOptions {
 }
 
 /** Environment variable that can disable the task-tree and detached-job services. */
-export const DETACHED_JOBS_ENV_VAR = 'VSAGENT_DETACHED_JOBS';
+export const DETACHED_JOBS_ENV_VAR = 'SESSIONPLANE_DETACHED_JOBS';
 /** Value of DETACHED_JOBS_ENV_VAR that turns both services off; any other value leaves them on. */
 export const DETACHED_JOBS_DISABLED_VALUE = '0';
 
@@ -1197,7 +1197,7 @@ export class DaemonServer {
   /** Feature-gated, and deliberately before listen: a corrupt store is inert. */
   private async initializeTaskTree(): Promise<void> {
     if (!this.taskTreeEnabled) return;
-    const registry = new TaskRegistry(taskRegistryPath(this.env.vsagentDir));
+    const registry = new TaskRegistry(taskRegistryPath(this.env.stateDir));
     try {
       await registry.load();
     } catch (error) {
@@ -1219,10 +1219,10 @@ export class DaemonServer {
   /** Feature-gated before listening so an unreadable durable store is inert. */
   private async initializeDetachedJobs(): Promise<void> {
     if (!this.detachedJobsEnabled) return;
-    const registry = new JobRegistry(this.env.vsagentDir);
+    const registry = new JobRegistry(this.env.stateDir);
     try {
       await registry.load();
-      const manager = new ManagedJobs(this.env.vsagentDir, registry, {
+      const manager = new ManagedJobs(this.env.stateDir, registry, {
         supervisorScript: this.supervisorScript,
         validateProvenance: (provenance) => this.validateManagedJobProvenance(provenance),
         onUpdated: (job) => { this.scheduleJobUpdated(job.jobId); this.jobCompletionDelivery?.request(); },
@@ -1231,7 +1231,7 @@ export class DaemonServer {
       // Reserve every durable supervisor directory, even terminal/orphaned
       // records the manager does not reconnect. The daemon store must never
       // open a supervisor-owned log merely because registry metadata changed.
-      const jobsRoot = join(this.env.vsagentDir, 'jobs');
+      const jobsRoot = join(this.env.stateDir, 'jobs');
       try {
         for (const id of readdirSync(jobsRoot, { withFileTypes: true })) {
           if (id.isDirectory() && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id.name)
@@ -1243,12 +1243,12 @@ export class DaemonServer {
       // The manager discovers durable supervisor-owner markers before the
       // daemon store opens anything.  It is the exact exclusion set, so a
       // recovered supervisor remains the sole output writer.
-      const output = new JobOutputStore(this.env.vsagentDir, { excludeJobIds: manager.supervisorOwnedOutput });
+      const output = new JobOutputStore(this.env.stateDir, { excludeJobIds: manager.supervisorOwnedOutput });
       await output.load();
       this.supervisorOwnedOutput = manager.supervisorOwnedOutput;
       this.jobRegistry = registry;
       this.jobOutput = output;
-      const adopted = new AdoptedJobs(this.env.vsagentDir, registry, output, {
+      const adopted = new AdoptedJobs(this.env.stateDir, registry, output, {
         allowedLogRoots: this.adoptedJobLogRoots,
         ...(this.adoptedJobIdentity === undefined ? {} : { identity: this.adoptedJobIdentity }),
         ...(this.adoptedJobPollMs === undefined ? {} : { pollMs: this.adoptedJobPollMs }),
@@ -1256,7 +1256,7 @@ export class DaemonServer {
         onOutput: (jobId, projection) => this.onManagedJobOutput(jobId, projection),
       });
       this.adoptedJobs = adopted;
-      const resources = new JobResourceRuntime(this.env.vsagentDir, registry, output, { observedDrain: (jobId) => adopted.terminalDrainState(jobId) });
+      const resources = new JobResourceRuntime(this.env.stateDir, registry, output, { observedDrain: (jobId) => adopted.terminalDrainState(jobId) });
       let admissionReady = false;
       try {
         // Reconcile the complete owner/ledger inventory before any capture
@@ -1267,7 +1267,7 @@ export class DaemonServer {
         // Lifecycle/read/control remains useful; only new writers are closed.
         console.error(`job output admission unavailable: ${error instanceof Error ? error.name : 'unknown error'}`);
       }
-      const receipts = new JobDeliveryReceipts(this.env.vsagentDir, {
+      const receipts = new JobDeliveryReceipts(this.env.stateDir, {
         projection: (jobId, sessionId) => this.jobOutputProjection(jobId, sessionId),
         acknowledge: async (request) => { await this.ackJobOutput(request); },
         prepare: async (jobId, sessionId, text) => {
@@ -1298,7 +1298,7 @@ export class DaemonServer {
       // returned and therefore cannot be resent during startup.
       for (const receipt of await receipts.recoverable()) if (!this.retiringJobs.has(receipt.jobId)) await receipts.reconcile(receipt.jobId, receipt.sessionId).catch(() => undefined);
       if (this.jobResources !== undefined) {
-        const retirement = new JobRetirementService(this.env.vsagentDir, registry, {
+        const retirement = new JobRetirementService(this.env.stateDir, registry, {
           resource: async (jobId) => this.jobResources ? await this.jobResources.retirementResource(jobId) : undefined,
           currentGrant: async (ownerId) => this.jobResources ? await this.jobResources.ledger.get(ownerId) : undefined,
           quiesce: (jobId) => this.quiesceRetiringJob(jobId),
@@ -1367,7 +1367,7 @@ export class DaemonServer {
    * shape remains charged until the expiry coordinator can prove cleanup. */
   private hasPendingExternalRetirementState(): boolean {
     for (const name of ['job-retirement-service', 'job-quarantine']) {
-      const path = join(this.env.vsagentDir, name);
+      const path = join(this.env.stateDir, name);
       try { const stat = lstatSync(path); if (!stat.isDirectory() || stat.isSymbolicLink() || readdirSync(path).length !== 0) return true; }
       catch (error: any) { if (error?.code !== 'ENOENT') return true; }
     }
@@ -1415,7 +1415,7 @@ export class DaemonServer {
   }
 
   private async deleteRetirementQuarantine(path: string): Promise<void> {
-    const root = join(this.env.vsagentDir, 'job-quarantine'); const resolved = resolve(path);
+    const root = join(this.env.stateDir, 'job-quarantine'); const resolved = resolve(path);
     if (!resolved.startsWith(`${root}${sep}`)) throw new Error('unsafe retirement quarantine path');
     const parent = await lstat(root);
     if (!parent.isDirectory() || parent.isSymbolicLink()) throw new Error('unsafe retirement quarantine directory');
@@ -1485,7 +1485,7 @@ export class DaemonServer {
    * Do not fall back to the daemon store on an unavailable/mismatched endpoint. */
   private async supervisorOutput(jobId: string): Promise<JobSupervisorConnection | undefined> {
     this.assertJobNotRetiring(jobId);
-    const descriptor = join(this.env.vsagentDir, 'jobs', jobId, 'supervisor.json');
+    const descriptor = join(this.env.stateDir, 'jobs', jobId, 'supervisor.json');
     if (!existsSync(descriptor)) {
       if (this.supervisorOwnedOutput.has(jobId))
         throw new RpcError(RpcErrorCodes.JobOutputUnavailable, 'managed job supervisor output is unavailable');
@@ -3260,7 +3260,7 @@ export class DaemonServer {
         `lines must be a positive integer at most ${LOAD_EARLIER_MAX_LINES}, got ${JSON.stringify(params.lines)}`,
       );
     }
-    const windowMaxBytes = envInt('VSAGENT_WINDOW_MAX_BYTES') ?? DEFAULT_WINDOW_MAX_BYTES;
+    const windowMaxBytes = envInt('SESSIONPLANE_WINDOW_MAX_BYTES') ?? DEFAULT_WINDOW_MAX_BYTES;
     const readPage = (lineCount: number): Promise<TailWindow> =>
       // readWindowBefore clamps the cursor to the file size.
       readWindowBefore(session.transcriptPath, offset, lineCount, windowMaxBytes);

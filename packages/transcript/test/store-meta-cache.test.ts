@@ -33,7 +33,7 @@ function transcript(prompt: string): string {
 }
 
 function makeStore(prompt: string): { store: ClaudeStore; file: string; projectDir: string } {
-  const root = mkdtempSync(join(tmpdir(), 'vsagent-store-cache-'));
+  const root = mkdtempSync(join(tmpdir(), 'sessionplane-store-cache-'));
   roots.push(root);
   const claudeDir = join(root, '.claude');
   const projectDir = join(claudeDir, 'projects', PROJECT_DIR);

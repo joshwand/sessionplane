@@ -25,7 +25,7 @@ function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
 
 describe('watchPath trigger source', () => {
   it('reports watch for an fs event', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-watch-'));
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-watch-'));
     dirs.push(dir);
     const file = join(dir, 'a.jsonl');
     writeFileSync(file, 'x\n');
@@ -39,7 +39,7 @@ describe('watchPath trigger source', () => {
   });
 
   it('reports poll when only the poll backstop sees the change', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'vsagent-watch-'));
+    const dir = mkdtempSync(join(tmpdir(), 'sessionplane-watch-'));
     dirs.push(dir);
     const file = join(dir, 'missing.jsonl');
     const sources: WatchTrigger[] = [];

@@ -17,8 +17,8 @@ export const REMOTE_VSCODE_LOG = `${SANDBOX_HOME}/vscode-stdout.log`;
 export const REMOTE_FFMPEG_LOG = `${SANDBOX_HOME}/ffmpeg.log`;
 export const AGENT_VIEW_PALETTE_ENTRY = "View: Show Agent Sessions";
 export const PROVIDER_STUB_ENV = {
-  VSAGENT_CLAUDE_EXECUTABLE: "/usr/bin/false",
-  VSAGENT_CODEX_EXECUTABLE: "/usr/bin/false",
+  SESSIONPLANE_CLAUDE_EXECUTABLE: "/usr/bin/false",
+  SESSIONPLANE_CODEX_EXECUTABLE: "/usr/bin/false",
 };
 
 const FRAMERATE = 15;

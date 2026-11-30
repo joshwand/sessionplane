@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cursorDistance, JobOutputStore, JobOutputStoreError } from '../src/job-output-store.js';
 async function store(options: ConstructorParameters<typeof JobOutputStore>[1] = {}) {
-  const home = await mkdtemp(join(tmpdir(), 'vsagent-output-store-'));
+  const home = await mkdtemp(join(tmpdir(), 'sessionplane-output-store-'));
   const value = new JobOutputStore(home, options);
   await value.load();
   return { home, value };

@@ -38,7 +38,7 @@ export class JobSessionDelivery {
     if (options.signal?.aborted) throw new JobSessionDeliveryError('Job message preparation was cancelled.', 'Refused', false);
     this.readyRunner();
     const deliveryId = randomUUID();
-    const visibleText = `${text}\n\n[vsagent-delivery:${deliveryId}]`;
+    const visibleText = `${text}\n\n[sessionplane-delivery:${deliveryId}]`;
     let lease: JobMessageFeedLease;
     const acquiring = Promise.resolve().then(() => this.target.acquireFeed());
     let clearAcquireWait: (() => void) | undefined;

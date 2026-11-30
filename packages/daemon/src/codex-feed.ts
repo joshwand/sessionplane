@@ -322,7 +322,7 @@ export class CodexFeed {
     }
     // Refresh only at a persistence boundary, never once per streaming token.
     if (method === 'turn/completed') void this.refresh().catch((error) => {
-      if (process.env['VSAGENT_DEBUG_RUNNER'] === '1') console.error(`[codex-feed] ${String(error)}`);
+      if (process.env['SESSIONPLANE_DEBUG_RUNNER'] === '1') console.error(`[codex-feed] ${String(error)}`);
     });
   }
 
@@ -405,7 +405,7 @@ export class CodexFeed {
       child.hydrating = true;
       this.childHydrations++;
       void this.hydrateChild(next).catch((error) => {
-        if (process.env['VSAGENT_DEBUG_RUNNER'] === '1') console.error(`[codex-feed] child hydration: ${String(error)}`);
+        if (process.env['SESSIONPLANE_DEBUG_RUNNER'] === '1') console.error(`[codex-feed] child hydration: ${String(error)}`);
       }).finally(() => {
         child.hydrating = false;
         for (const resolve of child.waiters.splice(0)) resolve();

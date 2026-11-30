@@ -22,7 +22,7 @@ import type {
   RunnerStatus,
 } from '../src/runners/runner.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-lifecycle-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-lifecycle-'));
 const SESSION = 'dddddddd-1111-2222-3333-555555555555';
 
 /** Runner whose status the test drives directly; no turn scripting needed. */
@@ -84,7 +84,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => {
     lastRunner = new StatusRunner(events);

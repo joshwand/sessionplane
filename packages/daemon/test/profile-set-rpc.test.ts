@@ -144,13 +144,13 @@ async function waitForSwitchToSettle(daemon: DaemonServer, sessionId: string): P
 }
 
 beforeEach(async () => {
-  fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-profile-set-rpc-'));
+  fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-profile-set-rpc-'));
   runners = [];
   runnerCreatedResolvers = [];
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => {
     const runner = new CapturingRunner(events);
@@ -443,7 +443,7 @@ describe('profiles.set', () => {
       profileSecret: SECONDARY_SECRET,
     });
 
-    const storePath = join(fixtureRoot, '.vsagent', 'profile-fallback-history.json');
+    const storePath = join(fixtureRoot, '.sessionplane', 'profile-fallback-history.json');
     const onDisk = readFileSync(storePath, 'utf8');
     expect(onDisk).not.toContain(PRIMARY_SECRET);
     expect(onDisk).not.toContain(SECONDARY_SECRET);
@@ -653,10 +653,10 @@ describe('selected provider identity through session lifecycle', () => {
     mkdirSync(dirname(transcript), { recursive: true });
     writeFileSync(transcript, JSON.stringify({ type: 'user', uuid: 'u1', parentUuid: null, sessionId: session.sessionId, cwd: fixtureRoot, timestamp: '2026-08-01T00:00:00.000Z', message: { role: 'user', content: 'hello' } }) + '\n');
     await server.close();
-    const persisted = readFileSync(join(fixtureRoot, '.vsagent', 'profile-fallback-history.json'), 'utf8');
+    const persisted = readFileSync(join(fixtureRoot, '.sessionplane', 'profile-fallback-history.json'), 'utf8');
     expect(JSON.parse(persisted)[session.sessionId]).toEqual({ activeProfileId: PRIMARY.id, profileHistory: [] });
     expect(persisted).not.toContain(PRIMARY_SECRET); expect(persisted).not.toContain(SECONDARY_SECRET);
-    server = new DaemonServer({ claudeDir: join(fixtureRoot, '.claude'), claudeStateFile: join(fixtureRoot, '.claude.json'), vsagentDir: join(fixtureRoot, '.vsagent') });
+    server = new DaemonServer({ claudeDir: join(fixtureRoot, '.claude'), claudeStateFile: join(fixtureRoot, '.claude.json'), stateDir: join(fixtureRoot, '.sessionplane') });
     server.runnerFactory = events => { const runner = new CapturingRunner(events); pushRunner(runner); return runner; };
     const info = await server.listen(); port = info.port; token = info.token;
     const cold = await connect();
@@ -689,7 +689,7 @@ describe('selected provider identity through session lifecycle', () => {
     expect(runners[0]?.startedWith?.profile?.env['PRIMARY_API_KEY']).toBe(PRIMARY_SECRET);
     expect((await client.call<Session[]>('sessions.list')).find(s => s.sessionId === session.sessionId)?.activeProfileId).toBe(PRIMARY.id);
     client.close(); await server.close();
-    const persisted = readFileSync(join(fixtureRoot, '.vsagent', 'profile-fallback-history.json'), 'utf8');
+    const persisted = readFileSync(join(fixtureRoot, '.sessionplane', 'profile-fallback-history.json'), 'utf8');
     const entries = JSON.parse(persisted);
     expect(entries[session.sessionId]).toEqual({ activeProfileId: PRIMARY.id, profileHistory: [] });
     expect(entries[temporaryId!]).toBeUndefined(); expect(persisted).not.toContain(PRIMARY_SECRET);

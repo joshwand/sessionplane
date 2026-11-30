@@ -20,7 +20,7 @@ import type {
   RunnerStatus,
 } from '../src/runners/runner.js';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-send-attach-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-send-attach-'));
 const SESSION = 'dddddddd-1111-2222-3333-444444444444';
 
 function pngChunk(type: string, data: Buffer): Buffer {
@@ -111,7 +111,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => {
     lastRunner = new CapturingRunner(events);

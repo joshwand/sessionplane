@@ -19,7 +19,7 @@ import type {
 } from '../src/runners/runner.js';
 import type { Session } from '@sessionplane/protocol';
 
-const fixtureRoot = mkdtempSync(join(tmpdir(), 'vsagent-activity-'));
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'sessionplane-activity-'));
 const SESSION = 'dddddddd-1111-2222-3333-444444444444';
 const PROJECT_CWD = '/Users/test/beta';
 
@@ -111,7 +111,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: join(fixtureRoot, '.claude'),
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => {
     lastRunner = new FakeRunner(events);

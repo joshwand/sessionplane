@@ -29,7 +29,7 @@ import type {
 // git records the worktree's gitdir as a resolved path, and on macOS the temp
 // dir is reached through a symlink — so the fixture works in resolved paths
 // throughout, the way a repository under a user's home directory already is.
-const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'vsagent-wt-group-')));
+const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'sessionplane-wt-group-')));
 const CLAUDE_DIR = join(fixtureRoot, '.claude');
 const REPO = join(fixtureRoot, 'repo');
 /** Where `git worktree add` puts it: outside the repo, no naming convention. */
@@ -109,7 +109,7 @@ beforeAll(async () => {
   server = new DaemonServer({
     claudeDir: CLAUDE_DIR,
     claudeStateFile: join(fixtureRoot, '.claude.json'),
-    vsagentDir: join(fixtureRoot, '.vsagent'),
+    stateDir: join(fixtureRoot, '.sessionplane'),
   });
   server.runnerFactory = (events) => new StubRunner(events);
   const info = await server.listen();

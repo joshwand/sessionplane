@@ -9,7 +9,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { ClaudeStore, mangleProjectPath } from '../src/store.js';
 
-const scratchDir = mkdtempSync(join(tmpdir(), 'vsagent-launch-cwd-'));
+const scratchDir = mkdtempSync(join(tmpdir(), 'sessionplane-launch-cwd-'));
 const store = new ClaudeStore({ claudeDir: scratchDir });
 
 afterAll(() => {
