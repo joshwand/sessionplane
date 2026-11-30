@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-11-30T07:17:06Z'
+updated_date: '2026-11-30T07:25:07Z'
 labels: []
 dependencies: []
 references:
@@ -71,6 +71,8 @@ Revision: step 2 is split into 2a (rename the state dir default, SESSIONPLANE_* 
 [9301883a-fea1-4c26-942f-6424d74368d2 / step-1 agent] Step 1 done on branch worktree-agent-afbf953c696d648d3: renamed @vsagent/{daemon,protocol,session-view,transcript,webview} to @sessionplane/*, root vsagent-monorepo to sessionplane-monorepo, regenerated pnpm-lock.yaml via pnpm install. git grep '@vsagent/' outside .backlog/_memory is empty. Branch merged with main afterwards. Left: later steps (extension ID, settings/command IDs, ~/.vsagent, env vars, UI strings) and _memory updates by orchestrator.
 
 [9301883a-fea1-4c26-942f-6424d74368d2] Step 1 merged to main (merge of worktree-agent-afbf953c696d648d3 at c993861; branch merged current main first to resolve a stale base). Orchestrator verification on the merged branch: pnpm -r build passes; pnpm -r --no-bail test: protocol 85, session-view 75, transcript 259, webview 1195, daemon 1330 (+5 skipped), extension 757, no failures; pnpm install --frozen-lockfile clean; no @vsagent/ references outside .backlog/_memory. Independent Sonnet review: no missed references, no out-of-scope or behavioural changes. Memory updated on main: repoStructure.md, designs/model-catalog-discovery.md, designs/sidebar-webview-plan.md, reference/claude-store-facts.md (package scope only; VSAGENT_* and ~/.vsagent wording waits for step 2). systemArchitecture.md has no package-scope references. Next: step 2 (daemon runtime identity).
+
+[9301883a-fea1-4c26-942f-6424d74368d2 / step-2a agent] Step 2a on branch worktree-agent-a597f555294f00257: default state dir ~/.sessionplane (daemon env.ts and extension daemon-client agree), vsagentDir renamed stateDir, all VSAGENT_* env vars now SESSIONPLANE_*, identity rules path ~/.config/sessionplane/identity-rules.txt, runtime prefixes/markers (temp dirs, codex socket dir, sessionplane-path, sessionplane-delivery) renamed. Verified: pnpm -r build clean; pnpm -r test all green (protocol 85, session-view 75, transcript 259, webview 1195, daemon 1330+5 skipped, extension 757). Left for other steps/ambiguous: vsagent-fh scheme, vsagent-no-auth placeholder, vsagent-smoke-test-profile, vsagent-preview-test, vite plugin name, vsagent-verify E2B template, fixture worktree-name strings, vsagent-monorepo, release vsix names. Not done: state migration (2b), _memory updates (orchestrator).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
