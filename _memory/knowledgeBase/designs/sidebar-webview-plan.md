@@ -2,7 +2,7 @@
 
 The sidebar is a React webview hosted by `SidebarViewProvider`. It shares
 platform-neutral grouping and presentation helpers with the extension through
-`@vsagent/session-view`.
+`@sessionplane/session-view`.
 
 ## Layout and interaction
 

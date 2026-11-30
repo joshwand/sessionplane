@@ -19,7 +19,7 @@ outside this design.
 
 ## Components
 
-All discovery code lives in the daemon, because `@vsagent/protocol` must stay free of
+All discovery code lives in the daemon, because `@sessionplane/protocol` must stay free of
 Node APIs. Protocol contributes only the data types and `withCatalogOverrides()`.
 
 - `CatalogDiscoveryAdapter`: one per provider. Declares which profiles it

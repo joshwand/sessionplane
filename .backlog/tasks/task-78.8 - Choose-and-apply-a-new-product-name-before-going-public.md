@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-11-30T07:08:38Z'
+updated_date: '2026-11-30T07:16:20Z'
 labels: []
 dependencies: []
 references:
@@ -67,6 +67,8 @@ Agent roles: Sonnet implements and reviews; Haiku may apply mechanical replaceme
 [9301883a-fea1-4c26-942f-6424d74368d2] User decisions: (1) extension-scoped globalState and SecretStorage under joshwand.vsagent are dropped, not migrated; user re-pins sessions and re-enters secrets once (satisfies AC #4 by explicit acceptance for that state; ~/.vsagent state dir and vsagent.* settings are still migrated per plan steps 2-3). (2) Clean break: no VSAGENT_* env fallbacks and no legacy vsagent-session: URI support after the rename. (3) Start step 1 (workspace package rename).
 
 [9301883a-fea1-4c26-942f-6424d74368d2 / step-1 agent] Step 1 done on branch worktree-agent-afbf953c696d648d3: renamed @vsagent/{daemon,protocol,session-view,transcript,webview} to @sessionplane/*, root vsagent-monorepo to sessionplane-monorepo, regenerated pnpm-lock.yaml via pnpm install. git grep '@vsagent/' outside .backlog/_memory is empty. Branch merged with main afterwards. Left: later steps (extension ID, settings/command IDs, ~/.vsagent, env vars, UI strings) and _memory updates by orchestrator.
+
+[9301883a-fea1-4c26-942f-6424d74368d2] Step 1 merged to main (merge of worktree-agent-afbf953c696d648d3 at c993861; branch merged current main first to resolve a stale base). Orchestrator verification on the merged branch: pnpm -r build passes; pnpm -r --no-bail test: protocol 85, session-view 75, transcript 259, webview 1195, daemon 1330 (+5 skipped), extension 757, no failures; pnpm install --frozen-lockfile clean; no @vsagent/ references outside .backlog/_memory. Independent Sonnet review: no missed references, no out-of-scope or behavioural changes. Memory updated on main: repoStructure.md, designs/model-catalog-discovery.md, designs/sidebar-webview-plan.md, reference/claude-store-facts.md (package scope only; VSAGENT_* and ~/.vsagent wording waits for step 2). systemArchitecture.md has no package-scope references. Next: step 2 (daemon runtime identity).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
