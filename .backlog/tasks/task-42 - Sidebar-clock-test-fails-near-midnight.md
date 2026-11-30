@@ -3,8 +3,8 @@ id: TASK-42
 title: Sidebar clock test fails near midnight
 status: To Do
 assignee: []
-created_date: '2026-08-28 06:50'
-updated_date: '2026-11-23 04:23'
+created_date: '2026-08-28T06:50:00Z'
+updated_date: '2026-11-30T07:08:41Z'
 labels: []
 dependencies: []
 ordinal: 60000
@@ -39,9 +39,22 @@ Proven time-dependent and not a regression: the identical files passed at roughl
 
 <!-- COMMENTS:BEGIN -->
 created: 2026-11-23 04:23
+
 ---
+
 executor: claude
 session: 6e78991e-8150-4a9b-bd30-6be16b7fc01a
 Reproduced on main 2026-11-22 (pre- and post-d964ce2): sidebar-view.test.tsx "Sidebar clock" > "advances the relative times on its own, with no host push" and "shows current times after a hidden view is re-shown, not the ones it was parked with" fail (2 of 150). Seen during the TASK-78.7 full-suite run; not investigated.
+
+---
+
+created: 2026-11-30T07:08:41Z
+
+---
+
+executor: claude
+session: 9301883a-fea1-4c26-942f-6424d74368d2
+Seen again 2026-11-28/29 during TASK-78.8 step 1: the same two "Sidebar clock" tests failed in both the baseline and final runs of a worktree agent (unmodified and renamed trees), then passed (1191/1191) in an orchestrator rerun shortly after, around the local date change. Consistent with the time-of-day dependence described here. A failure also stops plain `pnpm -r test` before daemon and extension run; agents need `--no-bail` to see the full suite.
+
 ---
 <!-- COMMENTS:END -->
