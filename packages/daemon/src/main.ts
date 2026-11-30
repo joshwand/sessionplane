@@ -10,8 +10,16 @@ import { IdleGovernor } from './idle.js';
 import { acquireDaemonStartupLock, RegistrationWatchdog, removeRegistrationIfOwned, writeRegistration } from './registration.js';
 import { configureLog, describeError, log } from './log.js';
 import { DaemonServer } from './server.js';
+import { migrateLegacyState, STATE_MIGRATION_REFUSAL_MARKER } from './state-migration.js';
 
 async function main(): Promise<void> {
+  // Before the state dir is created or locked: moves a legacy ~/.vsagent aside to ~/.sessionplane.
+  const migration = await migrateLegacyState();
+  if (migration.outcome === 'refused') {
+    // The extension reads this line from the daemon's stderr and shows it to the user.
+    console.error(`${STATE_MIGRATION_REFUSAL_MARKER}${migration.message}`);
+    process.exit(1);
+  }
   const env = resolveEnv();
   await mkdir(env.stateDir, { recursive: true });
 
@@ -46,8 +54,8 @@ async function main(): Promise<void> {
   // both find no live daemon and both spawn; the loser exits above, and had it
   // configured the log first it would have rotated away the lines the winner
   // was already writing.
-  // The extension spawns us with stdio: 'ignore', so from here on a line that
-  // only reaches stderr reaches nobody.
+  // The extension pipes our stderr and drains it without logging it, so from
+  // here on a line that only reaches stderr reaches nobody.
   configureLog(env);
 
   let server: DaemonServer | undefined;

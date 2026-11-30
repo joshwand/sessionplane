@@ -73,3 +73,31 @@ export function sweepOrphanedCodexServers(base: string = tmpdir()): SweepResult 
   }
   return result;
 }
+
+/**
+ * Removes socket directories named `prefix*` under `base` whose app-server and
+ * owning daemon are both gone. Never signals a process: a directory whose server
+ * or owner is still alive, or whose launch may be in progress, is left alone.
+ * Returns the removed directories.
+ */
+export function removeDeadCodexSocketDirs(prefix: string, base: string = tmpdir()): string[] {
+  const removed: string[] = [];
+  const uid = process.getuid?.();
+  let names: string[];
+  try { names = readdirSync(base).filter((name) => name.startsWith(prefix)); } catch { return removed; }
+  for (const name of names) {
+    const dir = join(base, name);
+    try {
+      const stat = statSync(dir);
+      if (uid !== undefined && stat.uid !== uid) continue;
+      let record: { server?: ProcessIdentity; owner?: ProcessIdentity } | undefined;
+      try { record = JSON.parse(readFileSync(join(dir, PIDFILE_NAME), 'utf8')) as typeof record; } catch { record = undefined; }
+      if (record === undefined && Date.now() - stat.mtimeMs < UNRECORDED_DIR_MIN_AGE_MS) continue;
+      if (record?.owner !== undefined && isSame(record.owner)) continue;
+      if (record?.server !== undefined && isSame(record.server)) continue;
+      rmSync(dir, { recursive: true, force: true });
+      removed.push(dir);
+    } catch { /* leave directories that cannot be inspected */ }
+  }
+  return removed;
+}
