@@ -80,8 +80,8 @@ describe('environment settings', () => {
       { 'not-valid': 'value' },
       undefined,
       secretStore().store,
-      'vsagent.env',
-    )).resolves.toEqual({ ok: false, error: 'vsagent.env values has an invalid environment variable name' });
+      'sessionplane.env',
+    )).resolves.toEqual({ ok: false, error: 'sessionplane.env values has an invalid environment variable name' });
   });
 
   it('merges layers into a fresh object, with later profile values winning', () => {
@@ -97,7 +97,7 @@ describe('environment settings', () => {
     const plain = JSON.parse('{"__proto__":"plain-value"}');
     const references = JSON.parse('{"__proto__":"proto-secret"}');
     const { store } = secretStore({ [environmentSecretKey('proto-secret')]: 'secret-value' });
-    const resolved = await resolveEnvironmentLayer(plain, references, store, 'vsagent.env');
+    const resolved = await resolveEnvironmentLayer(plain, references, store, 'sessionplane.env');
     expect(resolved).toMatchObject({ ok: true });
     const env = (resolved as { env: Record<string, string> }).env;
     expect(Object.getOwnPropertyDescriptor(env, '__proto__')?.value).toBe('secret-value');
@@ -109,7 +109,7 @@ describe('environment settings', () => {
   it('namespaces environment secrets and preserves meaningful whitespace exactly', async () => {
     const { store, values } = secretStore();
     await setEnvironmentSecret(store, ' proxy-token ', '  saved-value  \n');
-    expect([...values.entries()]).toEqual([['vsagent.environment.proxy-token', '  saved-value  \n']]);
+    expect([...values.entries()]).toEqual([['sessionplane.environment.proxy-token', '  saved-value  \n']]);
     await clearEnvironmentSecret(store, 'proxy-token');
     expect(values.size).toBe(0);
     await expect(setEnvironmentSecret(store, ' ', 'value')).rejects.toThrow('reference cannot be empty');

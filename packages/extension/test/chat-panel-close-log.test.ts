@@ -77,9 +77,9 @@ describe('chat panel open and close logging', () => {
 
   it('logs preview and pinned state of closed chat tabs only', () => {
     const { panels, lines } = harness();
-    const chatUri = Uri.from({ scheme: 'vsagent-session', path: '/s1/Some title' });
+    const chatUri = Uri.from({ scheme: 'sessionplane-session', path: '/s1/Some title' });
     tabEvents.fire({ closed: [
-      { input: new TabInputCustom(chatUri, 'vsagent.chat'), isPreview: true, isPinned: false },
+      { input: new TabInputCustom(chatUri, 'sessionplane.chat'), isPreview: true, isPinned: false },
       { input: new TabInputCustom(chatUri, 'other.editor'), isPreview: true, isPinned: false },
       { input: {}, isPreview: false, isPinned: false },
     ] });
@@ -87,7 +87,7 @@ describe('chat panel open and close logging', () => {
     expect(tabLines).toHaveLength(1);
     expect(tabLines[0]).toMatch(/session=s1 at=\S+ reason=closed isPreview=true isPinned=false$/);
     panels.disposeAll();
-    tabEvents.fire({ closed: [{ input: new TabInputCustom(chatUri, 'vsagent.chat'), isPreview: false, isPinned: true }] });
+    tabEvents.fire({ closed: [{ input: new TabInputCustom(chatUri, 'sessionplane.chat'), isPreview: false, isPinned: true }] });
     expect(lines.filter((line) => line.startsWith('chat tab closed'))).toHaveLength(1);
   });
 });

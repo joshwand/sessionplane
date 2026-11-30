@@ -860,7 +860,7 @@ describe('SidebarViewProvider', () => {
     });
 
     it('posts searchFailed, not a thrown error, when the handler rejects', async () => {
-      searchAnswer = () => Promise.reject(new Error('not connected to the vsagent daemon'));
+      searchAnswer = () => Promise.reject(new Error('not connected to the SessionPlane daemon'));
       const p = provider();
       const fake = fakeView();
       p.resolveWebviewView(fake.view as unknown as import('vscode').WebviewView);
@@ -879,7 +879,7 @@ describe('SidebarViewProvider', () => {
       expect(failures[0]).toMatchObject({
         requestId: 'r1',
         query: 'rpc',
-        message: 'not connected to the vsagent daemon',
+        message: 'not connected to the SessionPlane daemon',
       });
       expect(fake.typesOf('searchResults')).toHaveLength(0);
     });
@@ -1003,11 +1003,11 @@ describe('the built webview dist the document points at', () => {
 
 describe('rowCommandTarget', () => {
   it('reads the context object a native webview menu hands the command', () => {
-    expect(rowCommandTarget({ webviewSection: 'vsagentSession', sessionId: 'a' })).toEqual({
+    expect(rowCommandTarget({ webviewSection: 'sessionplaneSession', sessionId: 'a' })).toEqual({
       sessionId: 'a',
       projectPath: undefined,
     });
-    expect(rowCommandTarget({ webviewSection: 'vsagentProject', projectPath: '/repos/alpha' })).toEqual(
+    expect(rowCommandTarget({ webviewSection: 'sessionplaneProject', projectPath: '/repos/alpha' })).toEqual(
       { sessionId: undefined, projectPath: '/repos/alpha' },
     );
   });
@@ -1029,7 +1029,7 @@ describe('groupCommandTarget', () => {
   it('reads the project name and session ids a group row’s native menu hands the command', () => {
     expect(
       groupCommandTarget({
-        webviewSection: 'vsagentProject',
+        webviewSection: 'sessionplaneProject',
         projectName: 'alpha',
         sessionIds: ['a', 'b'],
       }),
@@ -1075,41 +1075,41 @@ describe('the Mark Read menu contributions', () => {
   it('contributes the four commands and hides the context-only ones from the palette', () => {
     const known = new Set(manifest.contributes.commands.map((c) => c.command));
     for (const command of [
-      'vsagent.markSessionRead',
-      'vsagent.markSessionUnread',
-      'vsagent.markProjectSessionsRead',
-      'vsagent.markAllSessionsRead',
+      'sessionplane.markSessionRead',
+      'sessionplane.markSessionUnread',
+      'sessionplane.markProjectSessionsRead',
+      'sessionplane.markAllSessionsRead',
     ]) {
       expect(known.has(command), command).toBe(true);
     }
     for (const command of [
-      'vsagent.markSessionRead',
-      'vsagent.markSessionUnread',
-      'vsagent.markProjectSessionsRead',
+      'sessionplane.markSessionRead',
+      'sessionplane.markSessionUnread',
+      'sessionplane.markProjectSessionsRead',
     ]) {
       expect(whenOf('commandPalette', command), command).toBe('false');
     }
-    expect(whenOf('commandPalette', 'vsagent.markAllSessionsRead')).toBe(HAS_UNREAD_CONTEXT_KEY);
+    expect(whenOf('commandPalette', 'sessionplane.markAllSessionsRead')).toBe(HAS_UNREAD_CONTEXT_KEY);
   });
 
   it('offers Mark Read on unread rows and Mark Unread on read rows, neither when unknown', () => {
-    expect(whenOf('webview/context', 'vsagent.markSessionRead')).toContain(
-      "vsagentReadState == 'unread'",
+    expect(whenOf('webview/context', 'sessionplane.markSessionRead')).toContain(
+      "sessionplaneReadState == 'unread'",
     );
-    expect(whenOf('webview/context', 'vsagent.markSessionUnread')).toContain(
-      "vsagentReadState == 'read'",
+    expect(whenOf('webview/context', 'sessionplane.markSessionUnread')).toContain(
+      "sessionplaneReadState == 'read'",
     );
   });
 
   it('offers group Mark All Read only on a group with unread sessions', () => {
-    const when = whenOf('webview/context', 'vsagent.markProjectSessionsRead');
-    expect(when).toContain("webviewSection == 'vsagentProject'");
-    expect(when).toContain('vsagentHasUnread');
+    const when = whenOf('webview/context', 'sessionplane.markProjectSessionsRead');
+    expect(when).toContain("webviewSection == 'sessionplaneProject'");
+    expect(when).toContain('sessionplaneHasUnread');
   });
 
   it('puts overflow Mark All Read in the overflow menu, shown only while something is unread', () => {
-    const item = menus['view/title'].find((i) => i.command === 'vsagent.markAllSessionsRead');
-    expect(item?.when).toBe(`view == vsagent.sessions && ${HAS_UNREAD_CONTEXT_KEY}`);
+    const item = menus['view/title'].find((i) => i.command === 'sessionplane.markAllSessionsRead');
+    expect(item?.when).toBe(`view == sessionplane.sessions && ${HAS_UNREAD_CONTEXT_KEY}`);
     expect(item?.group?.startsWith('navigation')).toBe(false);
   });
 });
@@ -1171,7 +1171,7 @@ describe('rowFolderPath', () => {
 
   it('takes a project row at its word', () => {
     expect(
-      rowFolderPath(view([]), { webviewSection: 'vsagentProject', projectPath: '/repos/alpha' }),
+      rowFolderPath(view([]), { webviewSection: 'sessionplaneProject', projectPath: '/repos/alpha' }),
     ).toBe('/repos/alpha');
     expect(window.warnings).toEqual([]);
   });
@@ -1209,7 +1209,7 @@ describe('rowFolderPath', () => {
     // An empty string reaching Uri.file names the process's own working
     // directory, which is a folder nobody asked for.
     expect(
-      rowFolderPath(view([]), { webviewSection: 'vsagentProject', projectPath: '' }),
+      rowFolderPath(view([]), { webviewSection: 'sessionplaneProject', projectPath: '' }),
     ).toBeUndefined();
     expect(window.warnings).toEqual([NO_FOLDER_MESSAGE]);
 
@@ -1248,58 +1248,58 @@ describe('the webview/context menu contributions', () => {
     const sections = new Set(
       menu.map((item) => /webviewSection == '([^']+)'/.exec(item.when)?.[1]),
     );
-    expect(sections).toEqual(new Set(['vsagentSession', 'vsagentProject']));
+    expect(sections).toEqual(new Set(['sessionplaneSession', 'sessionplaneProject']));
   });
 
   it('offers pin and unpin on opposite sides of the same fact', () => {
     const whenOf = (command: string): string =>
       menu.find((item) => item.command === command)?.when ?? '';
-    expect(whenOf('vsagent.pinSession')).toContain('!vsagentPinned');
-    expect(whenOf('vsagent.unpinSession')).toContain('&& vsagentPinned');
+    expect(whenOf('sessionplane.pinSession')).toContain('!sessionplanePinned');
+    expect(whenOf('sessionplane.unpinSession')).toContain('&& sessionplanePinned');
   });
 
   it('offers archive and unarchive on opposite sides of the same fact', () => {
     const whenOf = (command: string): string =>
       menu.find((item) => item.command === command)?.when ?? '';
-    expect(whenOf('vsagent.archiveSession')).toContain('!vsagentArchived');
-    expect(whenOf('vsagent.unarchiveSession')).toContain('&& vsagentArchived');
+    expect(whenOf('sessionplane.archiveSession')).toContain('!sessionplaneArchived');
+    expect(whenOf('sessionplane.unarchiveSession')).toContain('&& sessionplaneArchived');
   });
 
   it('offers the bulk archive command only on an archivable group row', () => {
     const whenOf = (command: string): string =>
       menu.find((item) => item.command === command)?.when ?? '';
-    const when = whenOf('vsagent.archiveProjectSessions');
-    expect(when).toContain("webviewSection == 'vsagentProject'");
-    expect(when).toContain('vsagentArchivable');
+    const when = whenOf('sessionplane.archiveProjectSessions');
+    expect(when).toContain("webviewSection == 'sessionplaneProject'");
+    expect(when).toContain('sessionplaneArchivable');
   });
 
   it('keeps the bulk archive command out of the command palette', () => {
     const palette = manifest.contributes.menus.commandPalette;
-    expect(palette.find((item) => item.command === 'vsagent.archiveProjectSessions')?.when).toBe(
+    expect(palette.find((item) => item.command === 'sessionplane.archiveProjectSessions')?.when).toBe(
       'false',
     );
   });
 
   it('offers the worktree commands only where there is a worktree', () => {
-    for (const command of ['vsagent.worktreeMerge', 'vsagent.worktreeRemove']) {
-      expect(menu.find((item) => item.command === command)?.when).toContain('vsagentWorktree');
+    for (const command of ['sessionplane.worktreeMerge', 'sessionplane.worktreeRemove']) {
+      expect(menu.find((item) => item.command === command)?.when).toContain('sessionplaneWorktree');
     }
   });
 
   it('offers the folder commands on both kinds of row', () => {
     // A project row and a session row both stand for a directory, and both are
     // places the user reaches for Finder or a second window from.
-    for (const command of ['vsagent.revealInFinder', 'vsagent.openInNewWindow']) {
+    for (const command of ['sessionplane.revealInFinder', 'sessionplane.openInNewWindow']) {
       const sections = menu
         .filter((item) => item.command === command)
         .map((item) => /webviewSection == '([^']+)'/.exec(item.when)?.[1]);
-      expect(new Set(sections), command).toEqual(new Set(['vsagentSession', 'vsagentProject']));
+      expect(new Set(sections), command).toEqual(new Set(['sessionplaneSession', 'sessionplaneProject']));
     }
   });
 
   it('keeps the folder commands out of the palette, where they would name nothing', () => {
     const palette = manifest.contributes.menus.commandPalette;
-    for (const command of ['vsagent.revealInFinder', 'vsagent.openInNewWindow']) {
+    for (const command of ['sessionplane.revealInFinder', 'sessionplane.openInNewWindow']) {
       expect(palette.find((item) => item.command === command)?.when, command).toBe('false');
     }
   });
@@ -1311,9 +1311,9 @@ describe('the webview/context menu contributions', () => {
   it('keeps the command ids the smoke suite asserts', () => {
     const known = new Set(manifest.contributes.commands.map((c) => c.command));
     for (const command of [
-      'vsagent.refreshSessions',
-      'vsagent.revealTranscript',
-      'vsagent.copySessionId',
+      'sessionplane.refreshSessions',
+      'sessionplane.revealTranscript',
+      'sessionplane.copySessionId',
     ]) {
       expect(known.has(command), command).toBe(true);
     }

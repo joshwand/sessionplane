@@ -118,9 +118,9 @@ describe('the history list itself', () => {
   });
 
   it('ignores stored junk instead of failing the composer', () => {
-    window.localStorage.setItem('vsagent.promptHistory', '{not json');
+    window.localStorage.setItem('sessionplane.promptHistory', '{not json');
     expect(readPromptHistory()).toEqual([]);
-    window.localStorage.setItem('vsagent.promptHistory', '["ok", 7, null]');
+    window.localStorage.setItem('sessionplane.promptHistory', '["ok", 7, null]');
     expect(readPromptHistory()).toEqual(['ok']);
   });
 });
@@ -202,7 +202,7 @@ describe('recalling an earlier prompt', () => {
     const first = renderComposer();
     send(first, 'from the last panel');
     // In storage, not merely in a module the next render would share.
-    expect(window.localStorage.getItem('vsagent.promptHistory')).toBe('["from the last panel"]');
+    expect(window.localStorage.getItem('sessionplane.promptHistory')).toBe('["from the last panel"]');
     cleanup();
     const second = renderComposer();
     press(second, 'ArrowUp', 0);

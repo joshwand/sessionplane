@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Composer } from '../src/Composer.js';
 import type { CommandInfo, FileSuggestionState } from '../src/bridge.js';
 
-const HEIGHT_KEY = 'vsagent.composerHeight';
+const HEIGHT_KEY = 'sessionplane.composerHeight';
 
 const commands: CommandInfo[] = [{ name: 'plan', description: 'Plan the work', source: 'builtin' }];
 const suggestions: FileSuggestionState = { query: '', files: [], truncated: false, limit: 20 };

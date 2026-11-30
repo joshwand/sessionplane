@@ -168,11 +168,11 @@ describe('what the panel tells the webview when a send does not land', () => {
     // failure never reaches sessions.send at all — and still has to come back
     // as sendFailed rather than as a silent drop.
     const { panels, posted, panel } = harness(() => {
-      throw new Error('connect ECONNREFUSED /tmp/vsagent.sock');
+      throw new Error('connect ECONNREFUSED /tmp/sessionplane.sock');
     });
     await send(panels, panel, 'keep me');
     expect(failure(posted).message).toBe(
-      'Could not send the message: connect ECONNREFUSED /tmp/vsagent.sock',
+      'Could not send the message: connect ECONNREFUSED /tmp/sessionplane.sock',
     );
   });
 });

@@ -217,9 +217,9 @@ export function resolveConfiguredSessionProfile(
   const preferences = resolveProfilePreferences(config, provider);
   if (id !== "") {
     if (preferences.disabledProfileIds.includes(id)) return { ok: false, error: disabledProfileSelectionError(id) };
-    if (preferences.primaryProfile?.id !== id) return { ok: false, error: `Configured ${provider} default profile '${id}' is unavailable. Fix the default in vsagent Settings or use New Session with Provider.` };
+    if (preferences.primaryProfile?.id !== id) return { ok: false, error: `Configured ${provider} default profile '${id}' is unavailable. Fix the default in SessionPlane Settings or use New Session with Provider.` };
   } else if (requested !== undefined && typeof requested !== "string") {
-    return { ok: false, error: `Configured ${provider} default profile is invalid. Fix it in vsagent Settings.` };
+    return { ok: false, error: `Configured ${provider} default profile is invalid. Fix it in SessionPlane Settings.` };
   }
   return { ok: true, ...(preferences.primaryProfile ? { profile: preferences.primaryProfile } : {}), ...(preferences.model !== undefined ? { model: preferences.model } : {}) };
 }
@@ -250,7 +250,7 @@ export async function pickAgentAndProfile(
       if (mode === "default") items.push({ label: AGENT_LABELS[provider], provider });
       else items.push(...(await buildAgentSection(provider, deps, warnings)));
     }
-    for (const warning of warnings) deps.showWarningMessage(`vsagent: ${warning}`);
+    for (const warning of warnings) deps.showWarningMessage(`SessionPlane: ${warning}`);
 
     let picked = await deps.showQuickPick(items, {
       ignoreFocusOut: true,
@@ -260,13 +260,13 @@ export async function pickAgentAndProfile(
     const provider = picked.provider;
     if (mode === "default") {
       const resolved = resolveConfiguredSessionProfile(deps.config, picked.provider);
-      if (!resolved.ok) { deps.showWarningMessage(`vsagent: ${resolved.error}`); return undefined; }
+      if (!resolved.ok) { deps.showWarningMessage(`SessionPlane: ${resolved.error}`); return undefined; }
       picked = { label: picked.label, provider: picked.provider, ...(resolved.profile ? { profile: resolved.profile } : {}), ...(resolved.model !== undefined ? { model: resolved.model } : {}) };
     }
 
     if (picked.profile !== undefined) {
       if (getDisabledProfileIds(deps.config).includes(picked.profile.id)) {
-        deps.showWarningMessage(`vsagent: ${disabledProfileSelectionError(picked.profile.id)}`);
+        deps.showWarningMessage(`SessionPlane: ${disabledProfileSelectionError(picked.profile.id)}`);
         continue;
       }
       const status = await credentialStatusForProfile(picked.profile, deps, warnings);

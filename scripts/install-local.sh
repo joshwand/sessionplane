@@ -15,7 +15,7 @@ fi
 pnpm -r build
 
 rm -f "$EXTENSION_DIR"/*.vsix
-pnpm --filter vsagent package
+pnpm --filter sessionplane package
 
 VSIX="$(ls -t "$EXTENSION_DIR"/*.vsix | head -1)"
 if [ -z "$VSIX" ]; then

@@ -16,7 +16,7 @@ const ENTRY_STYLESHEETS = ['main.css', 'sidebar.css', 'settings.css'];
  */
 function assertLinkableStylesheets(): Plugin {
   return {
-    name: 'vsagent-assert-linkable-stylesheets',
+    name: 'sessionplane-assert-linkable-stylesheets',
     generateBundle(_options, bundle) {
       const stray = Object.keys(bundle).filter(
         (name) => name.endsWith('.css') && !ENTRY_STYLESHEETS.includes(name),

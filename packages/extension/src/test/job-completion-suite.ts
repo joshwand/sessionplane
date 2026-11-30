@@ -70,7 +70,7 @@ export async function run(): Promise<void> {
       </script><script type="module"`);
     };
     await panels.open(sessionId);
-    await eventually(() => vscode.window.tabGroups.all.some((group) => group.tabs.some((tab) => tab.input instanceof vscode.TabInputCustom && tab.input.viewType === 'vsagent.chat' && tab.label === 'Agent Chat')), 'ChatPanels did not open a visible Agent Chat editor');
+    await eventually(() => vscode.window.tabGroups.all.some((group) => group.tabs.some((tab) => tab.input instanceof vscode.TabInputCustom && tab.input.viewType === 'sessionplane.chat' && tab.label === 'Agent Chat')), 'ChatPanels did not open a visible Agent Chat editor');
     await eventually(() => harnessPanels.readyPanels.has(sessionId), 'ChatPanels webview did not complete its ready handshake');
     const panel = harnessPanels.panels.get(sessionId); assert.ok(panel, 'ChatPanels did not retain the opened webview');
     panel.webview.onDidReceiveMessage((message: unknown) => { if ((message as { type?: string })?.type === 'completionHarnessRendered') renderedCompletion = true; });

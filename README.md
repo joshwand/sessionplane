@@ -67,7 +67,7 @@ To update, install the newer VSIX the same way.
 
 1. Click the Agent Sessions icon in the Activity Bar to open the Sessions view. Your existing sessions appear automatically.
 2. Click a session to open it. A single click opens a preview tab that the next click replaces. Double-click the row, or type in the composer, to keep the tab open.
-3. Run `vsagent: New Session` from the Command Palette to start a new one. It asks for a folder, then, in a git repository, whether to work in the main checkout or a worktree, then which agent to use.
+3. Run `SessionPlane: New Session` from the Command Palette to start a new one. It asks for a folder, then, in a git repository, whether to work in the main checkout or a worktree, then which agent to use.
 4. Type in the composer and send. Permission requests appear in the chat for you to approve or deny.
 
 ## Privacy

@@ -57,7 +57,7 @@ function checkAllowed(raw: string, hosts: readonly string[]): URL | string {
   if (url.protocol !== 'https:') return 'only https images are loaded';
   if (url.port !== '' && url.port !== HTTPS_DEFAULT_PORT) return 'only the default https port is allowed';
   if (url.username !== '' || url.password !== '') return 'URLs with credentials are refused';
-  if (!isAllowedRemoteImageUrl(url, hosts)) return `${url.hostname} is not in vsagent.remoteImageHosts`;
+  if (!isAllowedRemoteImageUrl(url, hosts)) return `${url.hostname} is not in sessionplane.remoteImageHosts`;
   return url;
 }
 

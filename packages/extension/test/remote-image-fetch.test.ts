@@ -42,7 +42,7 @@ describe('fetchRemoteImageAsDataUri', () => {
   it('refuses a host that is not listed without fetching', async () => {
     const s = scripted(image());
     const result = await fetchRemoteImageAsDataUri('https://evil.example.net/a.png', { hosts: HOSTS, fetchImpl: s.fetchImpl });
-    expect(result).toEqual({ ok: false, reason: 'evil.example.net is not in vsagent.remoteImageHosts' });
+    expect(result).toEqual({ ok: false, reason: 'evil.example.net is not in sessionplane.remoteImageHosts' });
     expect(s.urls).toEqual([]);
   });
 
@@ -63,7 +63,7 @@ describe('fetchRemoteImageAsDataUri', () => {
   it('refuses a redirect to an unlisted host or to http', async () => {
     const unlisted = scripted(redirect('https://evil.example.net/x.png'), image());
     const first = await fetchRemoteImageAsDataUri('https://img.example.com/a.png', { hosts: HOSTS, fetchImpl: unlisted.fetchImpl });
-    expect(first).toEqual({ ok: false, reason: 'redirect refused: evil.example.net is not in vsagent.remoteImageHosts' });
+    expect(first).toEqual({ ok: false, reason: 'redirect refused: evil.example.net is not in sessionplane.remoteImageHosts' });
     expect(unlisted.urls).toHaveLength(1);
     const plain = scripted(redirect('http://img.example.com/x.png'), image());
     const second = await fetchRemoteImageAsDataUri('https://img.example.com/a.png', { hosts: HOSTS, fetchImpl: plain.fetchImpl });

@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
 
 import type { DaemonClient } from './daemon-client.js';
 
-export const FILE_HISTORY_SCHEME = 'vsagent-fh';
+export const FILE_HISTORY_SCHEME = 'sessionplane-fh';
 
 /**
  * The tool item's timestamp is the assistant tool_use line; the backup is

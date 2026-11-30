@@ -20,6 +20,6 @@ it('shows version skew once', () => {
 
 it('retains the effective Selection menu gate in the parsed extension manifest', () => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  expect(manifest.contributes.menus.commandPalette.find((entry: { command: string }) => entry.command === 'vsagent.attachSelection')).toMatchObject({ when: '!vsagent.codexChat' });
-  expect(manifest.contributes.commands.find((entry: { command: string }) => entry.command === 'vsagent.attachSelection')).toMatchObject({ enablement: '!vsagent.codexChat' });
+  expect(manifest.contributes.menus.commandPalette.find((entry: { command: string }) => entry.command === 'sessionplane.attachSelection')).toMatchObject({ when: '!sessionplane.codexChat' });
+  expect(manifest.contributes.commands.find((entry: { command: string }) => entry.command === 'sessionplane.attachSelection')).toMatchObject({ enablement: '!sessionplane.codexChat' });
 });

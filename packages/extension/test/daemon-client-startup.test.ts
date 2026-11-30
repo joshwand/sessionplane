@@ -114,7 +114,7 @@ describe('DaemonClient initial connect', () => {
 
   it('gives up a wait with no lock owner after the base spawn wait', async () => {
     const client = makeClient({ spawnWaitMs: SHORT_SPAWN_WAIT_MS });
-    await expect(client.connect()).rejects.toThrow('vsagent daemon did not start');
+    await expect(client.connect()).rejects.toThrow('SessionPlane daemon did not start');
   });
 
   it('keeps retrying after a failed first connect and recovers without a restart', async () => {
@@ -159,9 +159,9 @@ describe('DaemonClient initial connect', () => {
     // The owner pid is a live, unrelated process and no daemon ever publishes.
     holdLock();
     const client = makeClient({ spawnWaitMs: 50, spawnWaitMaxMs: 120 });
-    await expect(client.connect()).rejects.toThrow('vsagent daemon did not start');
+    await expect(client.connect()).rejects.toThrow('SessionPlane daemon did not start');
     expect(existsSync(join(root, 'spawned'))).toBe(false);
-    await expect(client.connect()).rejects.toThrow('vsagent daemon did not start');
+    await expect(client.connect()).rejects.toThrow('SessionPlane daemon did not start');
     await waitUntil(() => existsSync(join(root, 'spawned')));
   });
 
@@ -171,8 +171,8 @@ describe('DaemonClient initial connect', () => {
     const first = client.connect();
     await waitUntil(() => existsSync(join(root, 'spawned')));
     rmSync(join(root, 'spawned'));
-    await expect(first).rejects.toThrow('vsagent daemon did not start');
-    await expect(client.connect()).rejects.toThrow('vsagent daemon did not start');
+    await expect(first).rejects.toThrow('SessionPlane daemon did not start');
+    await expect(client.connect()).rejects.toThrow('SessionPlane daemon did not start');
     expect(existsSync(join(root, 'spawned'))).toBe(false);
   });
 
@@ -197,7 +197,7 @@ describe('DaemonClient initial connect', () => {
   });
 
   it('surfaces a daemon start refusal from stderr once, and fails fast with its message', async () => {
-    const refusal = 'SessionPlane cannot migrate ~/.vsagent: old daemon pid 4242 still running. Stop it.';
+    const refusal = 'SessionPlane cannot migrate ~/.SessionPlane: old daemon pid 4242 still running. Stop it.';
     writeFileSync(
       join(root, 'bundle', 'daemon.mjs'),
       `console.error(${JSON.stringify('SESSIONPLANE_STATE_MIGRATION_REFUSED: ' + refusal)}); process.exit(1);`,

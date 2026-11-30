@@ -5,7 +5,7 @@ import { CONFIG_SECTION } from './preferences.js';
 import { SettingsService, type SettingsStorage } from './settings-service.js';
 import { webviewHtml } from './webview-html.js';
 
-const SETTINGS_VIEW_TYPE = 'vsagent.settings';
+const SETTINGS_VIEW_TYPE = 'sessionplane.settings';
 
 function scopeUri(scope: SettingsScope): vscode.Uri | undefined {
   return scope.kind === 'folder' ? vscode.Uri.parse(scope.uri) : undefined;
@@ -78,7 +78,7 @@ export class SettingsPanel implements vscode.Disposable {
 
   show(): void {
     if (this.panel !== undefined) { this.panel.reveal(this.panel.viewColumn); return; }
-    this.panel = vscode.window.createWebviewPanel(SETTINGS_VIEW_TYPE, 'vsagent Settings', vscode.ViewColumn.Active, {
+    this.panel = vscode.window.createWebviewPanel(SETTINGS_VIEW_TYPE, 'SessionPlane Settings', vscode.ViewColumn.Active, {
       enableScripts: true,
       enableCommandUris: ['workbench.action.openSettings'],
       retainContextWhenHidden: true,
@@ -118,7 +118,7 @@ export class SettingsPanel implements vscode.Disposable {
       try {
         reply = await this.service.toggleModelStar(message);
       } catch (error) {
-        console.error(`vsagent: model star toggle failed: ${String(error)}`);
+        console.error(`SessionPlane: model star toggle failed: ${String(error)}`);
       }
       // A rejected or failed toggle is answered with the daemon's current shortlist so the webview's optimistic star reverts.
       if (reply === undefined) {

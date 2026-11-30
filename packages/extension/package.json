@@ -1,6 +1,6 @@
 {
-  "name": "vsagent",
-  "displayName": "vsagent",
+  "name": "sessionplane",
+  "displayName": "SessionPlane for Visual Studio Code",
   "description": "Manage coding-agent sessions (Claude Code and friends) from VS Code",
   "version": "0.5.0",
   "publisher": "joshwand",
@@ -21,14 +21,14 @@
   "contributes": {
     "customEditors": [
       {
-        "viewType": "vsagent.chat",
+        "viewType": "sessionplane.chat",
         "displayName": "Agent Chat",
         "selector": [
           {
-            "filenamePattern": "*.vsagent-session"
+            "filenamePattern": "*.sessionplane-session"
           },
           {
-            "filenamePattern": "vsagent-session:/**"
+            "filenamePattern": "sessionplane-session:/**"
           }
         ],
         "priority": "option"
@@ -37,16 +37,16 @@
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "vsagent",
+          "id": "sessionplane",
           "title": "Agent Sessions",
           "icon": "media/activity-icon.svg"
         }
       ]
     },
     "views": {
-      "vsagent": [
+      "sessionplane": [
         {
-          "id": "vsagent.sessions",
+          "id": "sessionplane.sessions",
           "name": "Sessions",
           "type": "webview",
           "icon": "media/activity-icon.svg"
@@ -55,351 +55,351 @@
     },
     "commands": [
       {
-        "command": "vsagent.newSession",
-        "title": "vsagent: New Session",
+        "command": "sessionplane.newSession",
+        "title": "SessionPlane: New Session",
         "icon": "$(add)"
       },
       {
-        "command": "vsagent.newSessionWithProvider",
-        "title": "vsagent: New Session with Provider…"
+        "command": "sessionplane.newSessionWithProvider",
+        "title": "SessionPlane: New Session with Provider…"
       },
       {
-        "command": "vsagent.newSessionInAnotherWorkspace",
-        "title": "vsagent: New Session in Another Workspace…"
+        "command": "sessionplane.newSessionInAnotherWorkspace",
+        "title": "SessionPlane: New Session in Another Workspace…"
       },
       {
-        "command": "vsagent.refreshSessions",
-        "title": "vsagent: Refresh Sessions",
+        "command": "sessionplane.refreshSessions",
+        "title": "SessionPlane: Refresh Sessions",
         "icon": "$(refresh)"
       },
       {
-        "command": "vsagent.openSettings",
-        "title": "vsagent: Open Settings",
+        "command": "sessionplane.openSettings",
+        "title": "SessionPlane: Open Settings",
         "icon": "$(gear)"
       },
       {
-        "command": "vsagent.restartDaemon",
-        "title": "vsagent: Restart Daemon"
+        "command": "sessionplane.restartDaemon",
+        "title": "SessionPlane: Restart Daemon"
       },
       {
-        "command": "vsagent.recentActivity",
-        "title": "vsagent: Recent Claude Activity..."
+        "command": "sessionplane.recentActivity",
+        "title": "SessionPlane: Recent Claude Activity..."
       },
       {
-        "command": "vsagent.setProviderApiKey",
-        "title": "vsagent: Set Provider API Key..."
+        "command": "sessionplane.setProviderApiKey",
+        "title": "SessionPlane: Set Provider API Key..."
       },
       {
-        "command": "vsagent.clearProviderApiKey",
-        "title": "vsagent: Clear Provider API Key..."
+        "command": "sessionplane.clearProviderApiKey",
+        "title": "SessionPlane: Clear Provider API Key..."
       },
       {
-        "command": "vsagent.showProviderCredentialSource",
-        "title": "vsagent: Show Provider Credential Source..."
+        "command": "sessionplane.showProviderCredentialSource",
+        "title": "SessionPlane: Show Provider Credential Source..."
       },
       {
-        "command": "vsagent.setEnvironmentSecret",
-        "title": "vsagent: Set Environment Secret..."
+        "command": "sessionplane.setEnvironmentSecret",
+        "title": "SessionPlane: Set Environment Secret..."
       },
       {
-        "command": "vsagent.clearEnvironmentSecret",
-        "title": "vsagent: Clear Environment Secret..."
+        "command": "sessionplane.clearEnvironmentSecret",
+        "title": "SessionPlane: Clear Environment Secret..."
       },
       {
-        "command": "vsagent.attachSelection",
-        "title": "vsagent: Attach Editor Selection to Chat",
-        "enablement": "!vsagent.codexChat"
+        "command": "sessionplane.attachSelection",
+        "title": "SessionPlane: Attach Editor Selection to Chat",
+        "enablement": "!sessionplane.codexChat"
       },
       {
-        "command": "vsagent.revealTranscript",
+        "command": "sessionplane.revealTranscript",
         "title": "Reveal Transcript"
       },
       {
-        "command": "vsagent.copySessionId",
+        "command": "sessionplane.copySessionId",
         "title": "Copy Session ID"
       },
       {
-        "command": "vsagent.worktrees",
+        "command": "sessionplane.worktrees",
         "title": "Worktrees..."
       },
       {
-        "command": "vsagent.worktreeMerge",
+        "command": "sessionplane.worktreeMerge",
         "title": "Merge Worktree Branch"
       },
       {
-        "command": "vsagent.worktreeRemove",
+        "command": "sessionplane.worktreeRemove",
         "title": "Remove Worktree"
       },
       {
-        "command": "vsagent.resetWorktreePreference",
-        "title": "vsagent: Reset Worktree Preference"
+        "command": "sessionplane.resetWorktreePreference",
+        "title": "SessionPlane: Reset Worktree Preference"
       },
       {
-        "command": "vsagent.filterSessions",
-        "title": "vsagent: Filter Sessions",
+        "command": "sessionplane.filterSessions",
+        "title": "SessionPlane: Filter Sessions",
         "icon": "$(filter)"
       },
       {
-        "command": "vsagent.pinSession",
+        "command": "sessionplane.pinSession",
         "title": "Pin Session",
         "icon": "$(pin)"
       },
       {
-        "command": "vsagent.unpinSession",
+        "command": "sessionplane.unpinSession",
         "title": "Unpin Session",
         "icon": "$(pinned)"
       },
       {
-        "command": "vsagent.archiveSession",
+        "command": "sessionplane.archiveSession",
         "title": "Archive Session",
         "icon": "$(archive)"
       },
       {
-        "command": "vsagent.unarchiveSession",
+        "command": "sessionplane.unarchiveSession",
         "title": "Unarchive Session"
       },
       {
-        "command": "vsagent.markSessionRead",
+        "command": "sessionplane.markSessionRead",
         "title": "Mark Read"
       },
       {
-        "command": "vsagent.markSessionUnread",
+        "command": "sessionplane.markSessionUnread",
         "title": "Mark Unread"
       },
       {
-        "command": "vsagent.markProjectSessionsRead",
+        "command": "sessionplane.markProjectSessionsRead",
         "title": "Mark All Read"
       },
       {
-        "command": "vsagent.markAllSessionsRead",
+        "command": "sessionplane.markAllSessionsRead",
         "title": "Mark All Read"
       },
       {
-        "command": "vsagent.archiveProjectSessions",
+        "command": "sessionplane.archiveProjectSessions",
         "title": "Archive All Sessions",
         "icon": "$(archive)"
       },
       {
-        "command": "vsagent.newSessionInProject",
+        "command": "sessionplane.newSessionInProject",
         "title": "New Session Here"
       },
       {
-        "command": "vsagent.searchSessions",
-        "title": "vsagent: Search Sessions",
+        "command": "sessionplane.searchSessions",
+        "title": "SessionPlane: Search Sessions",
         "icon": "$(search)"
       },
       {
-        "command": "vsagent.revealInFinder",
+        "command": "sessionplane.revealInFinder",
         "title": "Reveal in Finder"
       },
       {
-        "command": "vsagent.openInNewWindow",
+        "command": "sessionplane.openInNewWindow",
         "title": "Open in New Window"
       }
     ],
     "menus": {
       "view/title": [
         {
-          "command": "vsagent.markAllSessionsRead",
-          "when": "view == vsagent.sessions && vsagent.hasUnread",
+          "command": "sessionplane.markAllSessionsRead",
+          "when": "view == sessionplane.sessions && sessionplane.hasUnread",
           "group": "1_read"
         },
         {
-          "command": "vsagent.newSession",
-          "when": "view == vsagent.sessions",
+          "command": "sessionplane.newSession",
+          "when": "view == sessionplane.sessions",
           "group": "navigation@1"
         },
         {
-          "command": "vsagent.searchSessions",
-          "when": "view == vsagent.sessions",
+          "command": "sessionplane.searchSessions",
+          "when": "view == sessionplane.sessions",
           "group": "navigation@2"
         },
         {
-          "command": "vsagent.filterSessions",
-          "when": "view == vsagent.sessions",
+          "command": "sessionplane.filterSessions",
+          "when": "view == sessionplane.sessions",
           "group": "navigation@3"
         },
         {
-          "command": "vsagent.refreshSessions",
-          "when": "view == vsagent.sessions",
+          "command": "sessionplane.refreshSessions",
+          "when": "view == sessionplane.sessions",
           "group": "navigation"
         },
         {
-          "command": "vsagent.openSettings",
-          "when": "view == vsagent.sessions",
+          "command": "sessionplane.openSettings",
+          "when": "view == sessionplane.sessions",
           "group": "navigation"
         }
       ],
       "editor/context": [
         {
-          "command": "vsagent.attachSelection",
-          "when": "editorTextFocus && !vsagent.codexChat",
+          "command": "sessionplane.attachSelection",
+          "when": "editorTextFocus && !sessionplane.codexChat",
           "group": "9_cutcopypaste"
         }
       ],
       "webview/context": [
         {
-          "command": "vsagent.pinSession",
-          "when": "webviewSection == 'vsagentSession' && !vsagentPinned",
+          "command": "sessionplane.pinSession",
+          "when": "webviewSection == 'sessionplaneSession' && !sessionplanePinned",
           "group": "1_pin"
         },
         {
-          "command": "vsagent.unpinSession",
-          "when": "webviewSection == 'vsagentSession' && vsagentPinned",
+          "command": "sessionplane.unpinSession",
+          "when": "webviewSection == 'sessionplaneSession' && sessionplanePinned",
           "group": "1_pin"
         },
         {
-          "command": "vsagent.archiveSession",
-          "when": "webviewSection == 'vsagentSession' && !vsagentArchived",
+          "command": "sessionplane.archiveSession",
+          "when": "webviewSection == 'sessionplaneSession' && !sessionplaneArchived",
           "group": "1_archive"
         },
         {
-          "command": "vsagent.unarchiveSession",
-          "when": "webviewSection == 'vsagentSession' && vsagentArchived",
+          "command": "sessionplane.unarchiveSession",
+          "when": "webviewSection == 'sessionplaneSession' && sessionplaneArchived",
           "group": "1_archive"
         },
         {
-          "command": "vsagent.markSessionRead",
-          "when": "webviewSection == 'vsagentSession' && vsagentReadState == 'unread'",
+          "command": "sessionplane.markSessionRead",
+          "when": "webviewSection == 'sessionplaneSession' && sessionplaneReadState == 'unread'",
           "group": "1_read"
         },
         {
-          "command": "vsagent.markSessionUnread",
-          "when": "webviewSection == 'vsagentSession' && vsagentReadState == 'read'",
+          "command": "sessionplane.markSessionUnread",
+          "when": "webviewSection == 'sessionplaneSession' && sessionplaneReadState == 'read'",
           "group": "1_read"
         },
         {
-          "command": "vsagent.revealTranscript",
-          "when": "webviewSection == 'vsagentSession' && !vsagentNoTranscript",
+          "command": "sessionplane.revealTranscript",
+          "when": "webviewSection == 'sessionplaneSession' && !sessionplaneNoTranscript",
           "group": "2_session"
         },
         {
-          "command": "vsagent.copySessionId",
-          "when": "webviewSection == 'vsagentSession'",
+          "command": "sessionplane.copySessionId",
+          "when": "webviewSection == 'sessionplaneSession'",
           "group": "2_session"
         },
         {
-          "command": "vsagent.revealInFinder",
-          "when": "webviewSection == 'vsagentSession'",
+          "command": "sessionplane.revealInFinder",
+          "when": "webviewSection == 'sessionplaneSession'",
           "group": "4_folder"
         },
         {
-          "command": "vsagent.openInNewWindow",
-          "when": "webviewSection == 'vsagentSession'",
+          "command": "sessionplane.openInNewWindow",
+          "when": "webviewSection == 'sessionplaneSession'",
           "group": "4_folder"
         },
         {
-          "command": "vsagent.worktreeMerge",
-          "when": "webviewSection == 'vsagentSession' && vsagentWorktree",
+          "command": "sessionplane.worktreeMerge",
+          "when": "webviewSection == 'sessionplaneSession' && sessionplaneWorktree",
           "group": "3_worktree"
         },
         {
-          "command": "vsagent.worktreeRemove",
-          "when": "webviewSection == 'vsagentSession' && vsagentWorktree",
+          "command": "sessionplane.worktreeRemove",
+          "when": "webviewSection == 'sessionplaneSession' && sessionplaneWorktree",
           "group": "3_worktree"
         },
         {
-          "command": "vsagent.newSessionInProject",
-          "when": "webviewSection == 'vsagentProject'",
+          "command": "sessionplane.newSessionInProject",
+          "when": "webviewSection == 'sessionplaneProject'",
           "group": "1_new"
         },
         {
-          "command": "vsagent.markProjectSessionsRead",
-          "when": "webviewSection == 'vsagentProject' && vsagentHasUnread",
+          "command": "sessionplane.markProjectSessionsRead",
+          "when": "webviewSection == 'sessionplaneProject' && sessionplaneHasUnread",
           "group": "1_read"
         },
         {
-          "command": "vsagent.archiveProjectSessions",
-          "when": "webviewSection == 'vsagentProject' && vsagentArchivable",
+          "command": "sessionplane.archiveProjectSessions",
+          "when": "webviewSection == 'sessionplaneProject' && sessionplaneArchivable",
           "group": "1_archive"
         },
         {
-          "command": "vsagent.worktrees",
-          "when": "webviewSection == 'vsagentProject'",
+          "command": "sessionplane.worktrees",
+          "when": "webviewSection == 'sessionplaneProject'",
           "group": "3_worktree"
         },
         {
-          "command": "vsagent.revealInFinder",
-          "when": "webviewSection == 'vsagentProject'",
+          "command": "sessionplane.revealInFinder",
+          "when": "webviewSection == 'sessionplaneProject'",
           "group": "4_folder"
         },
         {
-          "command": "vsagent.openInNewWindow",
-          "when": "webviewSection == 'vsagentProject'",
+          "command": "sessionplane.openInNewWindow",
+          "when": "webviewSection == 'sessionplaneProject'",
           "group": "4_folder"
         }
       ],
       "commandPalette": [
         {
-          "command": "vsagent.attachSelection",
-          "when": "!vsagent.codexChat"
+          "command": "sessionplane.attachSelection",
+          "when": "!sessionplane.codexChat"
         },
         {
-          "command": "vsagent.pinSession",
+          "command": "sessionplane.pinSession",
           "when": "false"
         },
         {
-          "command": "vsagent.unpinSession",
+          "command": "sessionplane.unpinSession",
           "when": "false"
         },
         {
-          "command": "vsagent.archiveSession",
+          "command": "sessionplane.archiveSession",
           "when": "false"
         },
         {
-          "command": "vsagent.unarchiveSession",
+          "command": "sessionplane.unarchiveSession",
           "when": "false"
         },
         {
-          "command": "vsagent.markSessionRead",
+          "command": "sessionplane.markSessionRead",
           "when": "false"
         },
         {
-          "command": "vsagent.markSessionUnread",
+          "command": "sessionplane.markSessionUnread",
           "when": "false"
         },
         {
-          "command": "vsagent.markProjectSessionsRead",
+          "command": "sessionplane.markProjectSessionsRead",
           "when": "false"
         },
         {
-          "command": "vsagent.markAllSessionsRead",
-          "when": "vsagent.hasUnread"
+          "command": "sessionplane.markAllSessionsRead",
+          "when": "sessionplane.hasUnread"
         },
         {
-          "command": "vsagent.archiveProjectSessions",
+          "command": "sessionplane.archiveProjectSessions",
           "when": "false"
         },
         {
-          "command": "vsagent.worktrees",
+          "command": "sessionplane.worktrees",
           "when": "false"
         },
         {
-          "command": "vsagent.worktreeMerge",
+          "command": "sessionplane.worktreeMerge",
           "when": "false"
         },
         {
-          "command": "vsagent.worktreeRemove",
+          "command": "sessionplane.worktreeRemove",
           "when": "false"
         },
         {
-          "command": "vsagent.newSessionInProject",
+          "command": "sessionplane.newSessionInProject",
           "when": "false"
         },
         {
-          "command": "vsagent.revealInFinder",
+          "command": "sessionplane.revealInFinder",
           "when": "false"
         },
         {
-          "command": "vsagent.openInNewWindow",
+          "command": "sessionplane.openInNewWindow",
           "when": "false"
         }
       ]
     },
     "configuration": {
-      "title": "vsagent",
+      "title": "SessionPlane",
       "properties": {
-        "vsagent.remoteImageHosts": {
+        "sessionplane.remoteImageHosts": {
           "type": "array",
           "items": {
             "type": "string"
@@ -408,19 +408,19 @@
           "scope": "machine",
           "markdownDescription": "Hostnames chat Markdown may load remote images from, for example `example.com` or `*.example.com` (subdomains only). Only `https://` images from these hosts load; every other remote image shows its alt text and URL as a link. Entries must be bare hostnames: no scheme, path, port or lone `*`. Wildcards need at least two labels after `*.` (`*.example.com`, not `*.com`). A listed host can receive data an agent puts in an image URL, so list only hosts you trust, and avoid wildcards on domains that serve user content. The extension host fetches these images and hands them to the chat as data, so changes apply immediately to open tabs. This setting is not read from workspace settings."
         },
-        "vsagent.claude.defaultModel": {
+        "sessionplane.claude.defaultModel": {
           "type": "string",
           "default": "",
           "scope": "resource",
           "markdownDescription": "Model a new Claude session starts on, for example `claude-sonnet-4-5`. Leave empty to use whatever the Claude Agent SDK picks by default. This only seeds a new session; the model picker in an existing session still overrides it.\n\nA workspace or folder value only applies when the session's working directory sits inside a folder open in this window. VS Code resolves a folder scope by matching against the folders currently open, and vsagent never reads a `.vscode/settings.json` off disk on its own account, so a session started in a repository that is not open falls back to your user setting."
         },
-        "vsagent.codex.defaultModel": {
+        "sessionplane.codex.defaultModel": {
           "type": "string",
           "default": "",
           "scope": "resource",
           "markdownDescription": "Model a new Codex session starts on, for example `gpt-5-codex`. Leave empty to use whatever the Codex CLI picks by default. This only seeds a new session; the model picker in an existing session still overrides it.\n\nA workspace or folder value only applies when the session's working directory sits inside a folder open in this window. VS Code resolves a folder scope by matching against the folders currently open, and vsagent never reads a `.vscode/settings.json` off disk on its own account, so a session started in a repository that is not open falls back to your user setting."
         },
-        "vsagent.claude.primaryProfile": {
+        "sessionplane.claude.primaryProfile": {
           "type": "string",
           "examples": [
             "openrouter",
@@ -429,9 +429,9 @@
           ],
           "default": "",
           "scope": "window",
-          "markdownDescription": "Provider profile id used for new Claude sessions. Shipped ids are `openrouter`, `anthropic`, and `zai`; custom ids come from `vsagent.providerProfiles`. Leave empty to keep using the Claude CLI's existing authentication."
+          "markdownDescription": "Provider profile id used for new Claude sessions. Shipped ids are `openrouter`, `anthropic`, and `zai`; custom ids come from `sessionplane.providerProfiles`. Leave empty to keep using the Claude CLI's existing authentication."
         },
-        "vsagent.claude.fallbackProfiles": {
+        "sessionplane.claude.fallbackProfiles": {
           "type": "array",
           "items": {
             "type": "string"
@@ -441,7 +441,7 @@
           "scope": "window",
           "markdownDescription": "Ordered provider profiles tried after the primary profile is quota-exhausted. Automatic switching is delivered by TASK-31.4."
         },
-        "vsagent.codex.primaryProfile": {
+        "sessionplane.codex.primaryProfile": {
           "type": "string",
           "examples": [
             "openrouter",
@@ -449,9 +449,9 @@
           ],
           "default": "",
           "scope": "window",
-          "markdownDescription": "Provider profile id used for new Codex sessions. Shipped ids are `openrouter` and `zai`; custom ids come from `vsagent.providerProfiles`. Leave empty to keep using the Codex CLI's existing authentication."
+          "markdownDescription": "Provider profile id used for new Codex sessions. Shipped ids are `openrouter` and `zai`; custom ids come from `sessionplane.providerProfiles`. Leave empty to keep using the Codex CLI's existing authentication."
         },
-        "vsagent.codex.fallbackProfiles": {
+        "sessionplane.codex.fallbackProfiles": {
           "type": "array",
           "items": {
             "type": "string"
@@ -461,7 +461,7 @@
           "scope": "window",
           "markdownDescription": "Ordered provider profiles tried after the primary profile is quota-exhausted. Automatic switching is delivered by TASK-31.4."
         },
-        "vsagent.disabledProviderProfiles": {
+        "sessionplane.disabledProviderProfiles": {
           "type": "array",
           "items": {
             "type": "string"
@@ -470,11 +470,11 @@
           "scope": "machine",
           "markdownDescription": "Provider profile IDs hidden from new selections on this machine. This setting is not synced and cannot be overridden by workspaces. Definitions, credentials, and existing session resume are retained. Remove primary/fallback references before disabling a profile."
         },
-        "vsagent.providerProfiles": {
+        "sessionplane.providerProfiles": {
           "type": "object",
           "default": {},
           "scope": "window",
-          "markdownDescription": "Provider profiles keyed by id. Use [vsagent Settings](command:vsagent.openSettings) for provider setup and secure API keys. Shipped profiles may override `catalog`, `primaryModel`, or `subagentModel`; custom profiles also provide `displayName`, `baseUrl`, and `harnesses`; `credentialEnvVar` is optional and overrides the per-harness default variable. Set `noAuth` to `true` for an endpoint that needs no credential, such as a local proxy with no key. API keys never belong here and remain in VS Code SecretStorage.",
+          "markdownDescription": "Provider profiles keyed by id. Use [SessionPlane Settings](command:sessionplane.openSettings) for provider setup and secure API keys. Shipped profiles may override `catalog`, `primaryModel`, or `subagentModel`; custom profiles also provide `displayName`, `baseUrl`, and `harnesses`; `credentialEnvVar` is optional and overrides the per-harness default variable. Set `noAuth` to `true` for an endpoint that needs no credential, such as a local proxy with no key. API keys never belong here and remain in VS Code SecretStorage.",
           "additionalProperties": {
             "type": "object",
             "properties": {
@@ -563,37 +563,37 @@
                 "additionalProperties": {
                   "type": "string"
                 },
-                "markdownDescription": "Plain environment values applied when this profile launches. Use [vsagent Settings](command:vsagent.openSettings) to edit profile values; secret values belong in `envSecrets`, not here."
+                "markdownDescription": "Plain environment values applied when this profile launches. Use [SessionPlane Settings](command:sessionplane.openSettings) to edit profile values; secret values belong in `envSecrets`, not here."
               },
               "envSecrets": {
                 "type": "object",
                 "additionalProperties": {
                   "type": "string"
                 },
-                "markdownDescription": "Environment variable to VS Code SecretStorage reference map. Use [vsagent Settings](command:vsagent.openSettings) to manage it. References, never secret values, are stored in settings."
+                "markdownDescription": "Environment variable to VS Code SecretStorage reference map. Use [SessionPlane Settings](command:sessionplane.openSettings) to manage it. References, never secret values, are stored in settings."
               }
             }
           }
         },
-        "vsagent.env": {
+        "sessionplane.env": {
           "type": "object",
           "default": {},
           "scope": "resource",
           "additionalProperties": {
             "type": "string"
           },
-          "markdownDescription": "Plain environment variables for newly started sessions. Folder values apply only when the session directory is inside an open workspace folder. Use [vsagent Settings](command:vsagent.openSettings) to add plain or secret values; `vsagent.envSecrets` stores references, never secret bytes."
+          "markdownDescription": "Plain environment variables for newly started sessions. Folder values apply only when the session directory is inside an open workspace folder. Use [SessionPlane Settings](command:sessionplane.openSettings) to add plain or secret values; `sessionplane.envSecrets` stores references, never secret bytes."
         },
-        "vsagent.envSecrets": {
+        "sessionplane.envSecrets": {
           "type": "object",
           "default": {},
           "scope": "resource",
           "additionalProperties": {
             "type": "string"
           },
-          "markdownDescription": "Environment variable to VS Code SecretStorage reference map for newly started sessions. Use [vsagent Settings](command:vsagent.openSettings) to create and manage references; put references here, never secret values."
+          "markdownDescription": "Environment variable to VS Code SecretStorage reference map for newly started sessions. Use [SessionPlane Settings](command:sessionplane.openSettings) to create and manage references; put references here, never secret values."
         },
-        "vsagent.defaultPermissionMode": {
+        "sessionplane.defaultPermissionMode": {
           "type": "string",
           "enum": [
             "default",

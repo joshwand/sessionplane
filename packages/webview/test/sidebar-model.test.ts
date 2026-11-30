@@ -789,7 +789,7 @@ describe('sidebarRows', () => {
         kind: 'message',
         id: 'empty',
         text: 'No agent sessions yet.',
-        hint: 'Run "vsagent: New Session" to start one.',
+        hint: 'Run "SessionPlane: New Session" to start one.',
       },
     ]);
   });
@@ -1078,10 +1078,10 @@ describe('transcript search (B43 increment 3)', () => {
       type: 'searchFailed',
       requestId: 'r1',
       query: 'rpc',
-      message: 'not connected to the vsagent daemon',
+      message: 'not connected to the SessionPlane daemon',
     };
     const next = applySearchMessage(search, message);
-    expect(next).toMatchObject({ phase: 'error', message: 'not connected to the vsagent daemon' });
+    expect(next).toMatchObject({ phase: 'error', message: 'not connected to the SessionPlane daemon' });
   });
 
   it('searchScope resolves Active and This workspace to session ids, and Today to a local midnight', () => {
@@ -1136,11 +1136,11 @@ describe('transcript search (B43 increment 3)', () => {
     const search: SidebarSearch = {
       ...startSearch({ query: 'rpc', requestId: 'r1', scope: 'all' }),
       phase: 'error',
-      message: 'not connected to the vsagent daemon',
+      message: 'not connected to the SessionPlane daemon',
     };
     const rows = searchRows(search, NOW);
     expect(rows[0].kind === 'message' && rows[0].isError).toBe(true);
-    expect(rows[0].kind === 'message' && rows[0].hint).toBe('not connected to the vsagent daemon');
+    expect(rows[0].kind === 'message' && rows[0].hint).toBe('not connected to the SessionPlane daemon');
   });
 
   it('searchRows groups hits by session, ordered by first appearance (the score order the daemon sent)', () => {

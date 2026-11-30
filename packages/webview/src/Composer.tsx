@@ -34,7 +34,7 @@ const SUGGESTION_ROWS = 8;
  * outright. Every access is guarded: a webview that refuses storage falls back
  * to a list that lives as long as the page, rather than losing the feature.
  */
-const HISTORY_STORAGE_KEY = 'vsagent.promptHistory';
+const HISTORY_STORAGE_KEY = 'sessionplane.promptHistory';
 /** How far back the walk goes. Older prompts fall off the end. */
 const HISTORY_LIMIT = 100;
 /** Index meaning "not walking history": the composer holds the live draft. */
@@ -124,7 +124,7 @@ export function recordPrompt(prompt: string): void {
  * pattern as the prompt history above: a webview without localStorage still
  * gets a resizable composer, it just forgets the height on reload.
  */
-const COMPOSER_HEIGHT_STORAGE_KEY = 'vsagent.composerHeight';
+const COMPOSER_HEIGHT_STORAGE_KEY = 'sessionplane.composerHeight';
 /** Smallest a dragged composer can shrink to. */
 const COMPOSER_MIN_HEIGHT_PX = 24;
 /** Largest a dragged composer can grow to, as a fraction of the window. */

@@ -11,7 +11,7 @@
     {
       "label": "package vsix",
       "type": "shell",
-      "command": "asdf exec pnpm --filter vsagent package",
+      "command": "asdf exec pnpm --filter sessionplane package",
       "dependsOn": ["build"],
       "group": "build",
       "problemMatcher": []

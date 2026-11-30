@@ -434,7 +434,7 @@ describe("machine-local provider visibility", () => {
 
 it("declares visibility as machine-only and unsynced with all profiles enabled by default", () => {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  expect(manifest.contributes.configuration.properties["vsagent.disabledProviderProfiles"]).toMatchObject({
+  expect(manifest.contributes.configuration.properties["sessionplane.disabledProviderProfiles"]).toMatchObject({
     type: "array", default: [], scope: "machine",
   });
 });

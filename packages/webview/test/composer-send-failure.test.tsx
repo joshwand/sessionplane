@@ -47,7 +47,7 @@ const FAILURES = {
   rejected: 'That message was not sent. attachment 1: unreadable',
   noRunner:
     'This session has no running agent, so the message was not sent. Try again to restart it.',
-  daemonGone: 'Could not send the message: connect ECONNREFUSED /tmp/vsagent.sock',
+  daemonGone: 'Could not send the message: connect ECONNREFUSED /tmp/sessionplane.sock',
 } as const;
 
 const baseSession: Session = {

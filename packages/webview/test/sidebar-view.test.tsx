@@ -560,7 +560,7 @@ describe('Sidebar empty state', () => {
     render(<Sidebar />);
     push({ type: 'sessions', sessions: [] });
     expect(screen.getByText('No agent sessions yet.')).toBeDefined();
-    expect(screen.getByText('Run "vsagent: New Session" to start one.')).toBeDefined();
+    expect(screen.getByText('Run "SessionPlane: New Session" to start one.')).toBeDefined();
   });
 
   it('says instead that the scope is hiding everything, when that is what happened', () => {
@@ -584,7 +584,7 @@ describe('Sidebar empty state', () => {
     const status = document.querySelector('[role="status"]');
     expect(status).not.toBeNull();
     expect(status?.contains(message)).toBe(true);
-    expect(status?.textContent).toContain('Run "vsagent: New Session" to start one.');
+    expect(status?.textContent).toContain('Run "SessionPlane: New Session" to start one.');
   });
 
   it('says a search matched nothing outside the tree too', () => {
@@ -1643,19 +1643,19 @@ describe('Sidebar native context menus', () => {
     const context = (sessionId: string): Record<string, unknown> =>
       JSON.parse(row(sessionId).dataset.vscodeContext ?? '{}') as Record<string, unknown>;
     expect(context('a')).toEqual({
-      webviewSection: 'vsagentSession',
+      webviewSection: 'sessionplaneSession',
       preventDefaultContextMenuItems: true,
       sessionId: 'a',
-      vsagentPinned: false,
-      vsagentArchived: false,
-      vsagentWorktree: true,
-      vsagentNoTranscript: false,
+      sessionplanePinned: false,
+      sessionplaneArchived: false,
+      sessionplaneWorktree: true,
+      sessionplaneNoTranscript: false,
     });
-    expect(context('b').vsagentPinned).toBe(true);
-    expect(context('b').vsagentWorktree).toBe(false);
+    expect(context('b').sessionplanePinned).toBe(true);
+    expect(context('b').sessionplaneWorktree).toBe(false);
   });
 
-  it('carries vsagentReadState only when the daemon reports unread, and lists a group\'s unread ids', () => {
+  it('carries sessionplaneReadState only when the daemon reports unread, and lists a group\'s unread ids', () => {
     render(<Sidebar />);
     push({
       type: 'sessions',
@@ -1667,15 +1667,15 @@ describe('Sidebar native context menus', () => {
     });
     const context = (sessionId: string): Record<string, unknown> =>
       JSON.parse(row(sessionId).dataset.vscodeContext ?? '{}') as Record<string, unknown>;
-    expect(context('u').vsagentReadState).toBe('unread');
-    expect(context('r').vsagentReadState).toBe('read');
-    expect('vsagentReadState' in context('old')).toBe(false);
+    expect(context('u').sessionplaneReadState).toBe('unread');
+    expect(context('r').sessionplaneReadState).toBe('read');
+    expect('sessionplaneReadState' in context('old')).toBe(false);
     const group = JSON.parse(groupRow('alpha').dataset.vscodeContext ?? '{}') as Record<string, unknown>;
     expect(group.unreadSessionIds).toEqual(['u']);
-    expect(group.vsagentHasUnread).toBe(true);
+    expect(group.sessionplaneHasUnread).toBe(true);
   });
 
-  it('marks a session in the Archived bucket as vsagentArchived', () => {
+  it('marks a session in the Archived bucket as sessionplaneArchived', () => {
     render(<Sidebar />);
     push({
       type: 'sessions',
@@ -1693,8 +1693,8 @@ describe('Sidebar native context menus', () => {
     const context = (sessionId: string): Record<string, unknown> =>
       JSON.parse(row(sessionId).dataset.vscodeContext ?? '{}') as Record<string, unknown>;
     fireEvent.click(groupRow('Archived'));
-    expect(context('a').vsagentArchived).toBe(false);
-    expect(context('stale').vsagentArchived).toBe(true);
+    expect(context('a').sessionplaneArchived).toBe(false);
+    expect(context('stale').sessionplaneArchived).toBe(true);
   });
 
   it('reports a pinned session pulled into Archived as not pinned', () => {
@@ -1718,8 +1718,8 @@ describe('Sidebar native context menus', () => {
     const context = (sessionId: string): Record<string, unknown> =>
       JSON.parse(row(sessionId).dataset.vscodeContext ?? '{}') as Record<string, unknown>;
     fireEvent.click(groupRow('Archived'));
-    expect(context('stale').vsagentArchived).toBe(true);
-    expect(context('stale').vsagentPinned).toBe(false);
+    expect(context('stale').sessionplaneArchived).toBe(true);
+    expect(context('stale').sessionplanePinned).toBe(false);
   });
 
   it('names the repo on a project row, and offers no menu on the buckets', () => {
@@ -1741,14 +1741,14 @@ describe('Sidebar native context menus', () => {
     // itself), so the alpha project group lists only 'a' by the time this
     // reads its sessionIds.
     expect(JSON.parse(groupRow('alpha').dataset.vscodeContext ?? '{}')).toEqual({
-      webviewSection: 'vsagentProject',
+      webviewSection: 'sessionplaneProject',
       preventDefaultContextMenuItems: true,
       projectPath: '/repos/alpha',
       projectName: 'alpha',
       sessionIds: ['a'],
-      vsagentArchivable: true,
+      sessionplaneArchivable: true,
       unreadSessionIds: [],
-      vsagentHasUnread: false,
+      sessionplaneHasUnread: false,
     });
     expect(groupRow('Archived').dataset.vscodeContext).toBeUndefined();
   });
@@ -2089,7 +2089,7 @@ describe('Sidebar bulk archive on a project group', () => {
     const context = JSON.parse(
       groupRow('alpha').dataset.vscodeContext ?? '{}',
     ) as Record<string, unknown>;
-    expect(context.vsagentArchivable).toBe(true);
+    expect(context.sessionplaneArchivable).toBe(true);
     expect(context.sessionIds).toEqual(['a', 'b']);
     expect(context.projectName).toBe('alpha');
   });
@@ -2111,8 +2111,8 @@ describe('Sidebar bulk archive on a project group', () => {
     const context = JSON.parse(
       groupRow('beta').dataset.vscodeContext ?? '{}',
     ) as Record<string, unknown>;
-    expect(context.webviewSection).toBe('vsagentProject');
-    expect(context.vsagentArchivable).toBe(false);
+    expect(context.webviewSection).toBe('sessionplaneProject');
+    expect(context.sessionplaneArchivable).toBe(false);
     expect(context.sessionIds).toEqual([]);
   });
 });

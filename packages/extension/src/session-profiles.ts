@@ -5,7 +5,7 @@
 // stale copy of the profile itself into persistence.
 
 /** globalState key: session id -> provider profile id. */
-export const SESSION_PROFILES_KEY = "vsagent.sessionProfiles";
+export const SESSION_PROFILES_KEY = "sessionplane.sessionProfiles";
 
 /** The small slice of vscode.Memento used here, kept structural for tests. */
 export interface SessionProfileState {

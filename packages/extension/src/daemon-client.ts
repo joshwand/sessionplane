@@ -271,7 +271,7 @@ export class DaemonClient {
       }
     }
     if (this.closed) throw new Error(CLIENT_DISPOSED_MESSAGE);
-    if (info === undefined) throw new Error('vsagent daemon did not start');
+    if (info === undefined) throw new Error('SessionPlane daemon did not start');
     await this.open(info);
     await this.checkVersionSkew(info);
   }
@@ -334,8 +334,8 @@ export class DaemonClient {
       const expected = await this.readExpectedBuildId();
       if (expected !== undefined && isNewerBuild(info.buildId, expected)) {
         throw new Error(
-          `vsagent daemon is running a newer build (${info.buildId}) than this window's ` +
-            `vsagent extension (${expected}). Reload this window to pick up the newer ` +
+          `SessionPlane daemon is running a newer build (${info.buildId}) than this window's ` +
+            `SessionPlane extension (${expected}). Reload this window to pick up the newer ` +
             'extension before restarting.',
         );
       }
@@ -425,8 +425,8 @@ export class DaemonClient {
     const stillRunning = await this.readInfo();
     const runningBuild = stillRunning?.buildId ?? PRE_STAMP_BUILD_KEY;
     throw new Error(
-      `vsagent daemon restart could not end on build ${expected}: build ${runningBuild} keeps ` +
-        'running. Another VS Code window with an older vsagent extension is probably respawning ' +
+      `SessionPlane daemon restart could not end on build ${expected}: build ${runningBuild} keeps ` +
+        'running. Another VS Code window with an older SessionPlane extension is probably respawning ' +
         'it as fast as this one shuts it down — reload or close that window and restart again.',
     );
   }

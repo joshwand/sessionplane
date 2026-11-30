@@ -108,7 +108,7 @@ describe('subagentTranscriptFailureMessage', () => {
     const message = subagentTranscriptFailureMessage(
       new DaemonRpcError(RpcErrorCodes.InternalError, 'EACCES'),
     );
-    expect(message).toBe('Could not read the subagent transcript. The vsagent log has the details.');
+    expect(message).toBe('Could not read the subagent transcript. The SessionPlane log has the details.');
     expect(subagentTranscriptFailureMessage(new Error('socket hang up'))).toBe(message);
   });
 });

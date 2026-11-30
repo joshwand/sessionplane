@@ -48,9 +48,9 @@ describe('createSessionStateController', () => {
 
   it('pushes the state already in globalState on activation', () => {
     const context = fakeContext({
-      'vsagent.pinnedSessions': ['a'],
-      'vsagent.archivedSessions': ['b'],
-      'vsagent.unarchivedSessions': ['c'],
+      'sessionplane.pinnedSessions': ['a'],
+      'sessionplane.archivedSessions': ['b'],
+      'sessionplane.unarchivedSessions': ['c'],
     });
     controller(context).pushInitial();
 
@@ -66,11 +66,11 @@ describe('createSessionStateController', () => {
     await c.setPinned('a', false);
 
     expect(pinPushes).toEqual([['a'], ['a', 'b'], ['b']]);
-    expect(context.globalState.get('vsagent.pinnedSessions', [])).toEqual(['b']);
+    expect(context.globalState.get('sessionplane.pinnedSessions', [])).toEqual(['b']);
   });
 
   it('does not write or push when a pin is already in the state asked for', async () => {
-    const context = fakeContext({ 'vsagent.pinnedSessions': ['a'] });
+    const context = fakeContext({ 'sessionplane.pinnedSessions': ['a'] });
     const c = controller(context);
     await c.setPinned('a', true);
     await c.setPinned('gone', false);
@@ -79,17 +79,17 @@ describe('createSessionStateController', () => {
   });
 
   it('archives a session onto the archived list and off the unarchived one', async () => {
-    const context = fakeContext({ 'vsagent.unarchivedSessions': ['a'] });
+    const context = fakeContext({ 'sessionplane.unarchivedSessions': ['a'] });
     const c = controller(context);
     await c.setArchived('a', true);
 
     expect(archivePushes).toEqual([{ archived: ['a'], unarchived: [] }]);
-    expect(context.globalState.get('vsagent.archivedSessions', [])).toEqual(['a']);
-    expect(context.globalState.get('vsagent.unarchivedSessions', [])).toEqual([]);
+    expect(context.globalState.get('sessionplane.archivedSessions', [])).toEqual(['a']);
+    expect(context.globalState.get('sessionplane.unarchivedSessions', [])).toEqual([]);
   });
 
   it('unarchives a session onto the unarchived list and off the archived one', async () => {
-    const context = fakeContext({ 'vsagent.archivedSessions': ['a'] });
+    const context = fakeContext({ 'sessionplane.archivedSessions': ['a'] });
     const c = controller(context);
     await c.setArchived('a', false);
 
@@ -97,7 +97,7 @@ describe('createSessionStateController', () => {
   });
 
   it('does not write or push when a session already has the archive state asked for', async () => {
-    const context = fakeContext({ 'vsagent.archivedSessions': ['a'] });
+    const context = fakeContext({ 'sessionplane.archivedSessions': ['a'] });
     const c = controller(context);
     await c.setArchived('a', true);
 
@@ -105,13 +105,13 @@ describe('createSessionStateController', () => {
   });
 
   it('unpins a session when archiving it, through the pin setter so the view is pushed for both', async () => {
-    const context = fakeContext({ 'vsagent.pinnedSessions': ['a'] });
+    const context = fakeContext({ 'sessionplane.pinnedSessions': ['a'] });
     const c = controller(context);
     await c.setArchived('a', true);
 
     expect(archivePushes).toEqual([{ archived: ['a'], unarchived: [] }]);
     expect(pinPushes).toEqual([[]]);
-    expect(context.globalState.get('vsagent.pinnedSessions', [])).toEqual([]);
+    expect(context.globalState.get('sessionplane.pinnedSessions', [])).toEqual([]);
   });
 
   it('leaves an unpinned session unpinned when archiving it: no redundant pin push', async () => {
@@ -123,12 +123,12 @@ describe('createSessionStateController', () => {
   });
 
   it('does not touch pins when unarchiving', async () => {
-    const context = fakeContext({ 'vsagent.pinnedSessions': ['a'], 'vsagent.archivedSessions': ['a'] });
+    const context = fakeContext({ 'sessionplane.pinnedSessions': ['a'], 'sessionplane.archivedSessions': ['a'] });
     const c = controller(context);
     await c.setArchived('a', false);
 
     expect(pinPushes).toEqual([]);
-    expect(context.globalState.get('vsagent.pinnedSessions', [])).toEqual(['a']);
+    expect(context.globalState.get('sessionplane.pinnedSessions', [])).toEqual(['a']);
   });
 
   it('unarchives a session that is in neither list, recording the exemption', async () => {
@@ -141,7 +141,7 @@ describe('createSessionStateController', () => {
     await c.setArchived('a', false);
 
     expect(archivePushes).toEqual([{ archived: [], unarchived: ['a'] }]);
-    expect(context.globalState.get('vsagent.unarchivedSessions', [])).toEqual(['a']);
+    expect(context.globalState.get('sessionplane.unarchivedSessions', [])).toEqual(['a']);
   });
 
   it('does not write or push when re-issuing that same unarchive call', async () => {
@@ -155,8 +155,8 @@ describe('createSessionStateController', () => {
 
   it('drops a removed session from both archive lists without moving it to the other', async () => {
     const context = fakeContext({
-      'vsagent.archivedSessions': ['a', 'b'],
-      'vsagent.unarchivedSessions': ['c'],
+      'sessionplane.archivedSessions': ['a', 'b'],
+      'sessionplane.unarchivedSessions': ['c'],
     });
     const c = controller(context);
     await c.dropArchived('a');
@@ -166,7 +166,7 @@ describe('createSessionStateController', () => {
   });
 
   it('does not write or push when the removed session named neither archive list', async () => {
-    const context = fakeContext({ 'vsagent.archivedSessions': ['a'] });
+    const context = fakeContext({ 'sessionplane.archivedSessions': ['a'] });
     const c = controller(context);
     await c.dropArchived('gone');
 
@@ -175,9 +175,9 @@ describe('createSessionStateController', () => {
 
   it('prunes ids from all three lists that no live session still names', async () => {
     const context = fakeContext({
-      'vsagent.pinnedSessions': ['a', 'gone-pin'],
-      'vsagent.archivedSessions': ['b', 'gone-archived'],
-      'vsagent.unarchivedSessions': ['c', 'gone-unarchived'],
+      'sessionplane.pinnedSessions': ['a', 'gone-pin'],
+      'sessionplane.archivedSessions': ['b', 'gone-archived'],
+      'sessionplane.unarchivedSessions': ['c', 'gone-unarchived'],
     });
     const c = controller(context);
     await c.pruneAgainst([{ sessionId: 'a' }, { sessionId: 'b' }, { sessionId: 'c' }]);
@@ -188,9 +188,9 @@ describe('createSessionStateController', () => {
 
   it('does not write or push when nothing in any list is dead', async () => {
     const context = fakeContext({
-      'vsagent.pinnedSessions': ['a'],
-      'vsagent.archivedSessions': ['b'],
-      'vsagent.unarchivedSessions': ['c'],
+      'sessionplane.pinnedSessions': ['a'],
+      'sessionplane.archivedSessions': ['b'],
+      'sessionplane.unarchivedSessions': ['c'],
     });
     const c = controller(context);
     await c.pruneAgainst([{ sessionId: 'a' }, { sessionId: 'b' }, { sessionId: 'c' }]);
@@ -201,22 +201,22 @@ describe('createSessionStateController', () => {
 
   describe('archiveMany', () => {
     it('archives every id in one write and one push, not one of each per id', async () => {
-      const context = fakeContext({ 'vsagent.unarchivedSessions': ['a'] });
+      const context = fakeContext({ 'sessionplane.unarchivedSessions': ['a'] });
       const c = controller(context);
       await c.archiveMany(['a', 'b', 'c']);
 
       expect(archivePushes).toEqual([{ archived: ['a', 'b', 'c'], unarchived: [] }]);
-      expect(context.globalState.get('vsagent.archivedSessions', [])).toEqual(['a', 'b', 'c']);
-      expect(context.globalState.get('vsagent.unarchivedSessions', [])).toEqual([]);
+      expect(context.globalState.get('sessionplane.archivedSessions', [])).toEqual(['a', 'b', 'c']);
+      expect(context.globalState.get('sessionplane.unarchivedSessions', [])).toEqual([]);
     });
 
     it('unpins every id that was pinned, through the same bulk pin setter, in one push', async () => {
-      const context = fakeContext({ 'vsagent.pinnedSessions': ['a', 'b', 'keep'] });
+      const context = fakeContext({ 'sessionplane.pinnedSessions': ['a', 'b', 'keep'] });
       const c = controller(context);
       await c.archiveMany(['a', 'b']);
 
       expect(pinPushes).toEqual([['keep']]);
-      expect(context.globalState.get('vsagent.pinnedSessions', [])).toEqual(['keep']);
+      expect(context.globalState.get('sessionplane.pinnedSessions', [])).toEqual(['keep']);
     });
 
     it('leaves already-pinned-nothing alone: no redundant pin push', async () => {
@@ -228,7 +228,7 @@ describe('createSessionStateController', () => {
     });
 
     it('does not write or push when every id already reads as archived', async () => {
-      const context = fakeContext({ 'vsagent.archivedSessions': ['a', 'b'] });
+      const context = fakeContext({ 'sessionplane.archivedSessions': ['a', 'b'] });
       const c = controller(context);
       await c.archiveMany(['a', 'b']);
 
@@ -245,11 +245,11 @@ describe('createSessionStateController', () => {
     });
 
     it('stores a duplicate id once, whether repeated within the call or already archived', async () => {
-      const context = fakeContext({ 'vsagent.archivedSessions': ['a'] });
+      const context = fakeContext({ 'sessionplane.archivedSessions': ['a'] });
       const c = controller(context);
       await c.archiveMany(['a', 'b', 'b']);
 
-      expect(context.globalState.get('vsagent.archivedSessions', [])).toEqual(['a', 'b']);
+      expect(context.globalState.get('sessionplane.archivedSessions', [])).toEqual(['a', 'b']);
       expect(archivePushes).toEqual([{ archived: ['a', 'b'], unarchived: [] }]);
     });
 
@@ -258,13 +258,13 @@ describe('createSessionStateController', () => {
       const c = controller(context);
       await c.archiveMany(['dead']);
 
-      expect(context.globalState.get('vsagent.archivedSessions', [])).toEqual(['dead']);
+      expect(context.globalState.get('sessionplane.archivedSessions', [])).toEqual(['dead']);
 
       archivePushes = [];
       pinPushes = [];
       await c.pruneAgainst([{ sessionId: 'a' }]);
 
-      expect(context.globalState.get('vsagent.archivedSessions', [])).toEqual([]);
+      expect(context.globalState.get('sessionplane.archivedSessions', [])).toEqual([]);
       expect(archivePushes).toEqual([{ archived: [], unarchived: [] }]);
     });
   });

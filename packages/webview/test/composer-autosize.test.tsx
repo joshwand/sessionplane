@@ -9,7 +9,7 @@ import { Composer } from '../src/Composer.js';
 
 const WINDOW_HEIGHT = 800;
 const CEILING = WINDOW_HEIGHT / 2;
-const HEIGHT_KEY = 'vsagent.composerHeight';
+const HEIGHT_KEY = 'sessionplane.composerHeight';
 const LINE_HEIGHT = 20;
 
 let contentHeight = 0;

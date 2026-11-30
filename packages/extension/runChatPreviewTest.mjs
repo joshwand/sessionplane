@@ -11,10 +11,10 @@ const root = await mkdtemp(join(tmpdir(), 'sessionplane-preview-'));
 const extension = join(root, 'extension');
 await mkdir(extension);
 await writeFile(join(extension, 'package.json'), JSON.stringify({
-  name: 'vsagent-preview-test', publisher: 'joshwand', version: '0.0.1', engines: { vscode: '^1.95.0' },
+  name: 'sessionplane-preview-test', publisher: 'joshwand', version: '0.0.1', engines: { vscode: '^1.95.0' },
   main: './suite.js',
-  contributes: { customEditors: [{ viewType: 'vsagent.chat', displayName: 'Agent Chat',
-    selector: [{ filenamePattern: '*.vsagent-session' }, { filenamePattern: 'vsagent-session:/**' }], priority: 'option' }] },
+  contributes: { customEditors: [{ viewType: 'sessionplane.chat', displayName: 'Agent Chat',
+    selector: [{ filenamePattern: '*.sessionplane-session' }, { filenamePattern: 'sessionplane-session:/**' }], priority: 'option' }] },
 }));
 await build({ entryPoints: [fileURLToPath(new URL('src/test/chat-preview.ts', import.meta.url))],
   outfile: join(extension, 'suite.js'), bundle: true, platform: 'node', format: 'cjs', external: ['vscode'] });

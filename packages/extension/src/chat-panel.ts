@@ -45,11 +45,9 @@ const OUTDATED_DAEMON_FILE_SEARCH_MESSAGE =
 /** Delay before a viewed, unread session is marked read, so bursts of updates cost one RPC. */
 const MARK_READ_DEBOUNCE_MS = 500;
 
-const CHAT_VIEW_TYPE = 'vsagent.chat';
-/** File-name suffix of the legacy virtual document URI, still parsed so restored tabs resolve. */
-const CHAT_DOCUMENT_SUFFIX = '.vsagent-session';
+const CHAT_VIEW_TYPE = 'sessionplane.chat';
 /** URI scheme of the virtual document each chat panel opens. */
-const CHAT_DOCUMENT_SCHEME = 'vsagent-session';
+const CHAT_DOCUMENT_SCHEME = 'sessionplane-session';
 /** Path separator between the session id and the title in a chat document URI. */
 const CHAT_DOCUMENT_SEPARATOR = '/';
 /** Replaces path separators and control characters inside a title used as a URI segment. */
@@ -93,7 +91,7 @@ export function panelTitle(title: string | undefined): string {
 }
 
 /**
- * Document URI of a session's chat tab: `vsagent-session:/<id>/<title>`. The
+ * Document URI of a session's chat tab: `sessionplane-session:/<id>/<title>`. The
  * path ends in the title, so VS Code labels a tab it has not resolved yet
  * (a background tab after window restore) with the title instead of an id.
  */
@@ -106,13 +104,11 @@ export function chatDocumentUri(sessionId: string, title: string | undefined): v
   });
 }
 
-/** Session id of a chat document URI, in the current form or the legacy `/<id>.vsagent-session` form. */
+/** Session id of a chat document URI (`/<id><separator><title>`). */
 export function sessionIdFromChatUri(uri: vscode.Uri): string {
   const path = uri.path.startsWith('/') ? uri.path.slice(1) : uri.path;
   const separator = path.indexOf(CHAT_DOCUMENT_SEPARATOR);
-  const encoded = separator >= 0
-    ? path.slice(0, separator)
-    : path.endsWith(CHAT_DOCUMENT_SUFFIX) ? path.slice(0, -CHAT_DOCUMENT_SUFFIX.length) : path;
+  const encoded = separator >= 0 ? path.slice(0, separator) : path;
   return decodeURIComponent(encoded);
 }
 
@@ -891,7 +887,7 @@ export class ChatPanels {
       this.scheduleMarkRead(sessionId);
       if (panel.active) {
         this.lastFocusedSessionId = sessionId;
-        void vscode.commands.executeCommand('setContext', 'vsagent.codexChat', this.codexSessions.has(sessionId));
+        void vscode.commands.executeCommand('setContext', 'sessionplane.codexChat', this.codexSessions.has(sessionId));
       }
     });
     panel.onDidDispose(() => {
@@ -911,7 +907,7 @@ export class ChatPanels {
       this.codexSessions.delete(sessionId);
       if (this.lastFocusedSessionId === sessionId) {
         this.lastFocusedSessionId = undefined;
-        void vscode.commands.executeCommand('setContext', 'vsagent.codexChat', false);
+        void vscode.commands.executeCommand('setContext', 'sessionplane.codexChat', false);
       }
       void this.client.call('sessions.unsubscribe', { sessionId }).catch(() => undefined);
     });
@@ -1299,7 +1295,7 @@ export class ChatPanels {
       this.sessionRoots.set(sessionId, snapshot.session.project.rootPath);
       if (snapshot.session.provider === 'codex') this.codexSessions.add(sessionId);
       else this.codexSessions.delete(sessionId);
-      if (this.lastFocusedSessionId === sessionId) void vscode.commands.executeCommand('setContext', 'vsagent.codexChat', snapshot.session.provider === 'codex');
+      if (this.lastFocusedSessionId === sessionId) void vscode.commands.executeCommand('setContext', 'sessionplane.codexChat', snapshot.session.provider === 'codex');
       this.setPanelTitle(panel, snapshot.session.title);
       this.latestSessions.set(sessionId, snapshot.session);
       this.scheduleMarkRead(sessionId);
@@ -1766,7 +1762,7 @@ export class ChatPanels {
       } catch (copyError) {
         this.log(`profile copy failed for fork ${session.sessionId}: ${String(copyError)}`);
         void vscode.window.showWarningMessage(
-          `vsagent: could not carry the provider profile onto the forked session. It will use local CLI authentication.`,
+          `SessionPlane: could not carry the provider profile onto the forked session. It will use local CLI authentication.`,
         );
       }
       await this.open(session.sessionId);
