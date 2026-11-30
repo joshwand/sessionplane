@@ -12,7 +12,7 @@ export default defineConfig({
     // DaemonServerOptions.modelListFetchers override spawns the real,
     // installed claude/codex CLIs at listen() time. See the setup file for
     // what it mocks and guards, and why.
-    setupFiles: ['./test/setup/no-real-provider-cli.ts'],
+    setupFiles: ['./test/setup/no-real-provider-cli.ts', './test/setup/fixture-cwds-exist.ts'],
     // TASK-110: vitest externalizes third-party node_modules packages by
     // default, loading them through Node's own module resolver rather than
     // vitest's mocked one -- so the setup file's vi.mock('child_process'/

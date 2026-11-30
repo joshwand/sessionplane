@@ -2,8 +2,8 @@
 
 Recursive task inspection, the manual-first detached-job backend, shared work
 projection, dock inspection/controls and composer summary are implemented. Runtime
-services are opt-in through `VSAGENT_DETACHED_JOBS=1`; capability advertisement
-requires successful store initialization.
+services are on by default; `VSAGENT_DETACHED_JOBS=0` turns both off as an
+emergency opt-out. Capability advertisement requires successful store initialization.
 
 Terminal log handoff and periodic scheduling are not implemented. Terminal handoff
 requires a transport decision; periodic delivery requires explicit visible-delivery
@@ -398,7 +398,7 @@ Older daemons that do not know `jobs.list` return `MethodNotFound`. The client h
 
 ## 10. Dock UX (TASK-17.3)
 
-The dock is persistent at the bottom of the session view, outside transcript and blocking lanes, following mock 5c and the established `--va-*` theme-token policy. It combines distinct typed projections: persistent process jobs and subagent tasks explicitly reported as background. A subagent dock row links to the same task-tree identity rather than creating a duplicate job. Unknown-lifetime tasks stay in the task tree with an unknown-lifetime label.
+The dock is persistent at the bottom of the session view, outside transcript and blocking lanes, following mock 5c and the established `--va-*` theme-token policy. It combines distinct typed projections: persistent process jobs and subagent tasks explicitly reported as background. A subagent dock row links to the same task-tree identity rather than creating a duplicate job. Only background subagents and tool runs in the `running` state are counted or listed; once one finishes (any other state) it leaves the dock, and its transcript stays reachable from the sidebar task tree. With no running background agents and no jobs the dock is hidden, except for the retained empty toggle that restores focus after a focused row disappears. Composer chip counts and job counts are computed independently of this filter. Unknown-lifetime tasks stay in the task tree with an unknown-lifetime label.
 
 Collapsed one-line state:
 
@@ -530,7 +530,7 @@ Live opt-in test:
 4. Dock, initially read/control only; include background subagents and nested navigation, and dogfood process-job output/unread semantics.
 5. Composer eyebrow.
 6. Enable periodic sampling only after explicit acceptance of visible transcript behavior and queue semantics.
-7. Remove the flag after restart, PID identity, retention, and version-skew soak tests pass.
+7. Remove the flag after restart, PID identity, retention, and version-skew soak tests pass. Overridden by user decision (TASK-17.6): the services default on before those soak tests ran, and `VSAGENT_DETACHED_JOBS=0` remains as an emergency opt-out. The soak tests are still outstanding.
 
 Each increment is additive and independently revertible. Store records remain readable if the UI is rolled back.
 

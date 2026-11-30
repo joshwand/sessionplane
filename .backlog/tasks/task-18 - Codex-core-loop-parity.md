@@ -1,17 +1,17 @@
 ---
 id: TASK-18
 title: Codex core-loop parity
-status: Pending Review
+type: feature
+status: To Do
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:05'
-updated_date: '2026-09-05 02:46'
+updated_date: '2026-11-29 06:41'
 labels:
   - codex
   - parity
 dependencies: []
-type: feature
-ordinal: 18000
+ordinal: 1000
 ---
 
 ## Description

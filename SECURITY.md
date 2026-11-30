@@ -15,4 +15,8 @@ vsagent runs entirely on your machine. As implemented:
 - The daemon is started detached and outlives VS Code. It exits after 45 minutes with no connected client and no running work (`IDLE_EXIT_MS`), and a running or permission-blocked turn keeps it alive longer. Sessions can therefore continue after VS Code quits.
 - Agent sessions run with your user's privileges, as Claude Code and Codex do, subject to the permission mode you choose for each session.
 
+- Network requests made by vsagent itself: model-list requests go to the endpoint configured on a provider profile and carry that profile's API key. Chat images are loaded from remote hosts only when the host is listed in `vsagent.remoteImageHosts`. Image URLs attached to a Claude message are fetched by Anthropic, not by vsagent. The agent CLIs talk to their providers as they normally do.
+- File permissions: only `daemon.json` is written with mode `0600`. The `~/.vsagent` directory and its other files (logs, read state and similar) are created with your default umask.
+- Claude sessions load the user, project and local Claude Code settings for the session's working directory, including the repository's `.claude` settings and any hooks defined there. Opening a session in an untrusted repository runs that repository's hooks with your privileges.
+
 Reports about these boundaries, such as token exposure, access from other hosts, or secrets leaking into settings or logs, are in scope.

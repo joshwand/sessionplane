@@ -54,6 +54,8 @@ The Extension Development Host loads `packages/extension/dist`, so build before 
 pnpm build && pnpm --filter vsagent package
 ```
 
+Packaging regenerates `THIRD_PARTY_NOTICES.md` from the built source maps (`scripts/third-party-notices.mjs`) and copies it into `packages/extension` for the VSIX (that copy is git-ignored). When dependencies change, refresh the committed root copy with `node scripts/third-party-notices.mjs` after `pnpm build`.
+
 The VSIX is written to `packages/extension/` and is self-contained (`vsce package --no-dependencies`). To build, package and install it into your own VS Code in one step, run `pnpm install:local` (needs the `code` CLI on PATH, or set `CODE_BIN`). `*.vsix` files are git-ignored. `scripts/install.sh` instead installs the latest released VSIX using an authenticated `gh` and the `code` CLI.
 
 ## Releasing
@@ -82,6 +84,14 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which repeats typec
 | `packages/extension` | VS Code extension; bundles the daemon and webview |
 
 See [_memory/basicTruths/repoStructure.md](_memory/basicTruths/repoStructure.md) for more detail.
+
+## Troubleshooting
+
+vsagent launches the agent CLIs already installed on your machine.
+
+- Claude Code: the daemon runs `/bin/sh -lc 'command -v claude'`, so `claude` must be on the `PATH` of your login shell. Set `VSAGENT_CLAUDE_EXECUTABLE` to the full path of a binary to override the lookup.
+- Codex: the daemon finds `codex` on `PATH`. Set `VSAGENT_CODEX_EXECUTABLE` to the full path of a binary to override it. Without Codex, only Claude sessions are available.
+- Environment variables must be visible to the process that starts the daemon, which is VS Code. Restart the daemon with the `vsagent: Restart Daemon` command after changing them.
 
 ## AI-agent contributors
 

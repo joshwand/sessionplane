@@ -37,6 +37,7 @@ import { ModelDiscoveryService } from './model-discovery.js';
 import { openAiCompatibleDiscoveryAdapter } from './discovery/openai-compatible.js';
 import { openRouterDiscoveryAdapter } from './discovery/openrouter.js';
 
+import { missingCwdMessage, resolveResumeCwd } from './resume-cwd.js';
 import { validateEnvironment, type ModelShortlistKey } from '@sessionplane/protocol';
 import type {
   ChatItem,
@@ -282,8 +283,18 @@ export interface DaemonServerOptions {
   modelDiscoveryService?: ModelDiscoveryService;
 }
 
+/** Environment variable that can disable the task-tree and detached-job services. */
+export const DETACHED_JOBS_ENV_VAR = 'VSAGENT_DETACHED_JOBS';
+/** Value of DETACHED_JOBS_ENV_VAR that turns both services off; any other value leaves them on. */
+export const DETACHED_JOBS_DISABLED_VALUE = '0';
+
 /** Placeholder rootPath for sessions whose transcript never recorded a cwd. */
 const UNKNOWN_PROJECT_ROOT = '(unknown)';
+
+/** Both services default to on; the environment variable is an emergency opt-out. */
+function detachedServicesDefaultEnabled(): boolean {
+  return process.env[DETACHED_JOBS_ENV_VAR] !== DETACHED_JOBS_DISABLED_VALUE;
+}
 
 /** Appended to the source title when the store has not yet titled the fork. */
 const FORK_TITLE_SUFFIX = ' (fork)';
@@ -870,8 +881,8 @@ export class DaemonServer {
     this.scheduleTeardown = options.scheduleTeardown ?? ((fn) => setTimeout(fn, 0));
     this.waitingRefreshMs = options.waitingRefreshMs ?? WAITING_REFRESH_MS;
     this.taskRefreshMs = options.taskRefreshMs ?? TASK_REFRESH_MS;
-    this.taskTreeEnabled = options.taskTreeEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
-    this.detachedJobsEnabled = options.detachedJobsEnabled ?? process.env['VSAGENT_DETACHED_JOBS'] === '1';
+    this.taskTreeEnabled = options.taskTreeEnabled ?? detachedServicesDefaultEnabled();
+    this.detachedJobsEnabled = options.detachedJobsEnabled ?? detachedServicesDefaultEnabled();
     this.scheduleJobEventFlush = options.scheduleJobEventFlush ?? ((fn) => setTimeout(fn, 100));
     this.interruptSendTimeoutMs = options.interruptSendTimeoutMs ?? INTERRUPT_SEND_TIMEOUT_MS;
     this.idleRelease = new IdleRelease({
@@ -4045,7 +4056,11 @@ export class DaemonServer {
     }
 
     const provider = session.provider ?? 'claude';
-    const start: RunnerStartOptions = { sessionId, cwd: session.project.rootPath };
+    const resumeCwd = resolveResumeCwd(session);
+    if ('missing' in resumeCwd) {
+      throw new RpcError(RpcErrorCodes.InternalError, missingCwdMessage(sessionId, resumeCwd.missing));
+    }
+    const start: RunnerStartOptions = { sessionId, cwd: resumeCwd.cwd };
     // Carry the transcript-recorded permission mode into the runner so a cold
     // session resumes in the mode it was left in, not the substrate default.
     if (session.permissionMode !== undefined) start.permissionMode = session.permissionMode;
@@ -5362,10 +5377,14 @@ export class DaemonServer {
     const { statusDetail } = opts;
     try {
       const session = await this.findSessionAnywhere(sessionId);
-      const cwd = session?.project.rootPath;
-      if (cwd === undefined || cwd === UNKNOWN_PROJECT_ROOT) {
+      if (session === undefined || session.project.rootPath === UNKNOWN_PROJECT_ROOT) {
         return { ok: false, reason: `${statusDetail} (could not reattach: no known working directory)` };
       }
+      const resumeCwd = resolveResumeCwd(session);
+      if ('missing' in resumeCwd) {
+        return { ok: false, reason: `${statusDetail} (${missingCwdMessage(sessionId, resumeCwd.missing)})` };
+      }
+      const cwd = resumeCwd.cwd;
 
       const state = this.runnerState.get(sessionId);
       const permissionMode = state?.permissionMode;

@@ -1,15 +1,15 @@
 ---
 id: TASK-151
 title: Linkify directory paths in agent chat Markdown and open them as a quick-pick
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-11-26 08:04'
-updated_date: '2026-11-26 08:15'
+updated_date: '2026-11-29 06:41'
 labels: []
 dependencies:
   - TASK-137
-ordinal: 280152
+ordinal: 71000
 ---
 
 ## Description

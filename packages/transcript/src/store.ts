@@ -86,6 +86,13 @@ export interface SessionMeta {
   transcriptPath: string;
   /** Real cwd from record envelopes ('' when the transcript had no full records). */
   cwd: string;
+  /**
+   * The cwd the session was launched from: the first recorded cwd whose
+   * mangled form names the transcript's project directory. Claude Code finds a
+   * transcript for resume through that directory, so this is the cwd a resume
+   * can always fall back to when the last recorded cwd has been deleted.
+   */
+  launchCwd?: string;
   title: string;
   gitBranch?: string;
   model?: string;
@@ -399,6 +406,8 @@ export class ClaudeStore {
 
     const titles: TitleParts = {};
     let cwd = '';
+    let launchCwd: string | undefined;
+    const projectDirName = basename(dirname(transcriptPath));
     let gitBranch: string | undefined;
     let model: string | undefined;
     let permissionMode: string | undefined;
@@ -418,7 +427,10 @@ export class ClaudeStore {
         this.absorbMeta(
           parsed,
           titles,
-          (v) => (cwd = v),
+          (v) => {
+            cwd = v;
+            if (launchCwd === undefined && mangleProjectPath(v) === projectDirName) launchCwd = v;
+          },
           (v) => (gitBranch = v),
           (v) => (permissionMode = v),
         );
@@ -473,6 +485,7 @@ export class ClaudeStore {
       mtimeMs: fileStat.mtimeMs,
       endedWithAssistant,
     };
+    if (launchCwd !== undefined) meta.launchCwd = launchCwd;
     if (gitBranch !== undefined) meta.gitBranch = gitBranch;
     if (model !== undefined) meta.model = model;
     if (permissionMode !== undefined) meta.permissionMode = permissionMode;

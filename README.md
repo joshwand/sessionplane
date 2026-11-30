@@ -1,53 +1,93 @@
 # vsagent
 
-vsagent is a VS Code extension for managing Claude Code and Codex CLI coding sessions. It lists every session on your machine in one sidebar, lets you resume or start sessions in a chat panel, and keeps sessions running in a local background daemon after you close the editor.
+A command center for your coding-agent harnesses, such as Claude Code and Codex. Each session gets a full chat interface inside your IDE, where you start, resume and steer agents, approve their requests, and review their edits. Every session on your machine is in one place, including the ones you started in a terminal, so you can pick any of them up and keep going.
+
+vsagent works with multiple authentication and LLM gateway options, such as a company proxy or an on-prem endpoint.
+
+Today vsagent runs inside VS Code, with agents running on your own machine. In the future we plan to add web and phone clients, agents on remote machines, and self-hosted deployments; see [Where this is going](#where-this-is-going).
+
+## When to use vsagent
+
+vsagent fits if you:
+
+- want to run and talk to your agents in a full chat interface inside your editor;
+- run one or more supported harnesses, and want all their sessions, past and present, in one searchable place, including the ones you started in a terminal;
+- route agents through your own gateway, an on-prem model endpoint, or a mix of providers;
+- want agents to keep working after you close the editor, and to pick them up again later;
+- want to keep the same workflow when you switch agent vendors.
+
+It is not a fit **yet** if you:
+
+- need to manage agents from a phone or browser today;
+- run agents in the cloud or on remote machines;
+- use a harness that is not in the [supported list](#supported-harnesses).
 
 ## Features
 
-- A sidebar (Agent Sessions > Sessions) listing Claude Code and Codex sessions across all projects, with filtering, transcript search, pinning, archiving and read/unread marks.
-- A chat panel per session with streaming output, inline permission prompts, plan review, a composer with slash-command and `@`-file completion, and a permission mode setting (`default`, `acceptEdits`, `plan`, `bypassPermissions`).
-- Diffs of the files an agent edited, based on Claude Code's own pre-edit backups.
-- Sessions that keep running in a detached local daemon after VS Code quits.
-- Git worktree commands to list, merge and remove the worktrees used by sessions.
-- Provider profiles that point a session at OpenRouter, Z.ai, the Anthropic API or your own gateway, with optional fallback when a provider returns a quota error. See [docs/providers.md](docs/providers.md).
-- A command to attach the current editor selection to a chat, and a settings panel for session defaults.
+- A full chat panel for every session: streaming output, thinking and tool calls, plan review, inline permission approval, switching permission mode mid-session, and slash-command and `@`-file completion.
+- Each subagent a session launches appears in the chat as its own card, with live status, token use and its full transcript. The Sessions view shows each session's running tasks.
+- Start new sessions in any project, in the main checkout or a fresh worktree, with the agent and provider you choose.
+- Resume any past session, including ones started in a terminal, and continue where it left off.
+- Sessions keep running in the local daemon after you close VS Code; reopen them later.
+- The Sessions view lists every session from every project, with live status (running, needs you, idle) and full-text transcript search.
+- File diffs of an agent's edits.
+- Attach the current editor selection to a chat.
+- Git worktree commands to list, merge and remove session worktrees, from the Sessions view context menu.
+- Provider profiles that send a session through OpenRouter, Z.ai, the Anthropic API or your own gateway, with optional fallback on quota errors. See [docs/providers.md](docs/providers.md).
 
-## Requirements
+Some features depend on the harness; see [Supported harnesses](#supported-harnesses).
 
-- VS Code 1.95 or newer.
-- Claude Code and/or the Codex CLI, installed and signed in. vsagent launches the CLIs you already have rather than bundling them. It finds `claude` through your login shell's `PATH` and `codex` through `PATH`; set `VSAGENT_CLAUDE_EXECUTABLE` or `VSAGENT_CODEX_EXECUTABLE` to point at a specific binary. Codex is optional; without it only Claude sessions are available.
+## Supported harnesses
+
+| Harness | History and resume | New sessions | Live chat | Approvals | Plan review | Subagents | File diffs | Attach selection | Slash commands | Fork |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Codex CLI | Yes | Yes | Yes | Yes | Partial [^plan] | Yes | No | No | Partial [^slash] | No |
+
+Planned: Pi, Antigravity.
+
+Model switching, provider profiles and worktrees work for both implemented harnesses. History and resume include sessions started in a terminal.
+
+[^plan]: Plan output is shown in the chat, but there is no approve-or-revise plan card.
+[^slash]: Only `/compact` and `/rename` are supported.
+
+## Status and requirements
+
+vsagent is pre-1.0 (currently 0.5.0), so expect breaking changes between releases. macOS and Linux are supported, and Windows through WSL; native Windows is untested. You need VS Code 1.95 or newer, and at least one supported harness installed and signed in.
 
 ## Install
 
-vsagent is distributed as a VSIX file on the [GitHub Releases page](https://github.com/joshwand/vsagent/releases). It is not on the VS Code Marketplace.
+1. Download the `.vsix` file from the [GitHub Releases page](https://github.com/joshwand/vsagent/releases) in a browser. No GitHub account is needed.
+2. In VS Code, run `Extensions: Install from VSIX...` from the Command Palette and choose the file.
+3. Confirm that the Agent Sessions icon appears in the Activity Bar.
 
-1. Download the `.vsix` file from the latest release in your browser. No GitHub account is needed.
-2. In VS Code, open the Command Palette and run `Extensions: Install from VSIX...`, then choose the file. Or run `code --install-extension <file>.vsix` from a terminal.
-3. Reload VS Code if prompted.
-
-VSIX installs do not update automatically. To update, download the newer VSIX and install it the same way.
+To update, install the newer VSIX the same way.
 
 ## Quick start
 
-1. Click the Agent Sessions icon in the Activity Bar to open the Sessions view.
-2. To resume a session, click it in the list. Existing Claude Code and Codex sessions from your machine appear automatically. A chat panel opens with the transcript and you can continue the conversation.
-3. To start a new one, run `vsagent: New Session` from the Command Palette, or use `New Session Here` on a project in the sidebar, and pick the Claude or Codex agent when prompted. `vsagent: New Session with Provider...` lets you pick a provider profile for the new session, and `vsagent: New Session in Another Workspace...` starts one in a different workspace.
+1. Click the Agent Sessions icon in the Activity Bar to open the Sessions view. Your existing sessions appear automatically.
+2. Click a session to open it. A single click opens a preview tab that the next click replaces. Double-click the row, or type in the composer, to keep the tab open.
+3. Run `vsagent: New Session` from the Command Palette to start a new one. It asks for a folder, then, in a git repository, whether to work in the main checkout or a worktree, then which agent to use.
 4. Type in the composer and send. Permission requests appear in the chat for you to approve or deny.
 
-## Privacy and data handling
+## Privacy
 
-vsagent runs on your machine and has no server of its own. Its own network requests are limited to fetching model lists from the provider profiles you configure and loading chat images from hosts you allow in `vsagent.remoteImageHosts`; the agent CLIs it launches talk to their providers as they normally do. Details are in [SECURITY.md](SECURITY.md).
+Everything runs on your machine. vsagent has no service of its own and sends no telemetry or update checks. It reads each harness's session data; any changes to that data are made by the harness itself. A local daemon keeps sessions running after the editor closes. See [SECURITY.md](SECURITY.md) for the daemon token, file permissions, network requests and threat model.
 
-- Claude Code data: vsagent reads session transcripts and related files under `~/.claude` and does not write to that directory. The `claude` CLI that vsagent launches writes there as it normally does.
-- Codex data: Codex sessions are read through the `codex` CLI, which uses its own `~/.codex` directory.
-- Local daemon: sessions are hosted by a daemon that listens on `127.0.0.1` only, on an OS-assigned port. Connections require a random bearer token generated when the daemon starts.
-- Daemon state: the port, process id and token are stored in `~/.vsagent/daemon.json`, written with file mode `0600`, alongside other vsagent state in `~/.vsagent`. Anyone who can read that file as your user can drive the daemon.
-- Sessions outlive the editor: the daemon is started detached, so running sessions continue after VS Code quits. It exits after 45 minutes with no connected client and no running work.
-- Credentials: provider API keys and environment secrets are kept in VS Code SecretStorage, not in `settings.json`.
-- Agents run with your user's privileges, subject to the permission mode of each session.
+## Where this is going
 
-## More documentation
+- Web and phone clients for the same sessions
+- Agents on remote machines, and self-hosted deployments
+- More harnesses
+- A board that orders your agents by which one needs you next
 
-- [docs/providers.md](docs/providers.md): provider profiles, credentials, environment variables and fallback.
-- [CONTRIBUTING.md](CONTRIBUTING.md): building, testing, packaging and releasing.
+## License
+
+MIT
+
+## Links
+
+- [docs/providers.md](docs/providers.md): provider profiles, credentials and fallback.
+- [CONTRIBUTING.md](CONTRIBUTING.md): building, testing and releasing, plus [troubleshooting](CONTRIBUTING.md#troubleshooting).
 - [SECURITY.md](SECURITY.md): reporting vulnerabilities and the local threat model.
+- [GitHub Issues](https://github.com/joshwand/vsagent/issues): bugs and requests.

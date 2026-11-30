@@ -193,6 +193,12 @@ export interface Session {
   profileHistory?: ProfileSwitchRecord[];
   /** Path to the transcript file backing this session. */
   transcriptPath: string;
+  /**
+   * The cwd the session was launched from, when the transcript records one
+   * that matches its project directory. Resume falls back to it when
+   * `project.rootPath` (the last recorded cwd) no longer exists.
+   */
+  launchCwd?: string;
 }
 
 /**

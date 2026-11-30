@@ -1,10 +1,11 @@
 ---
 id: TASK-78.8
 title: Choose and apply a new product name before going public
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-11-29T08:02:24Z'
+updated_date: '2026-11-30T07:08:38Z'
 labels: []
 dependencies: []
 references:
@@ -38,6 +39,22 @@ The name "vsagent" conflicts with Microsoft VS Code brand guidelines (https://co
 - [ ] #2 Record new component designs and reconcile affected design status, decisions, deviations, and remaining gates in _memory/knowledgeBase/designs/; link updates in task notes or explain why no design update is needed.
 <!-- DOD:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Name: SessionPlane. Lowercase id sessionplane; env prefix SESSIONPLANE_; state dir ~/.sessionplane; packages @sessionplane/*; extension joshwand.sessionplane, displayName "SessionPlane for Visual Studio Code". Rename surface measured 2026-11-28: 3,914 occurrences in 386 tracked files outside .backlog/ and _memory/ (daemon 163 files, webview 88, extension 65, transcript 34).
+
+One brief per step, each in its own worktree, sequenced because steps 1-3 overlap in imports and the daemon-client:
+1. Workspace packages: rename @vsagent/* to @sessionplane/* (package.json names, imports, tsconfig/vitest/esbuild config, pnpm-lock). Verify pnpm -r build and pnpm -r test, same test count.
+2. Daemon runtime identity: ~/.vsagent to ~/.sessionplane, VSAGENT_* env vars to SESSIONPLANE_*, socket/marker prefixes (vsagent-codex-, vsagent-path:, vsagent-supervisor etc.), log/process names. Includes state-dir migration per the step-4 decision, and orphan cleanup that still recognises old-prefix sockets. Daemon and extension daemon-client tests.
+3. Extension manifest and IDs: extension name, displayName/description, vsagent.* settings, commands, views, view containers, custom editor viewType, vsagent-session URI scheme and file suffix; all TS references and tests. Reads old vsagent.* user/workspace settings and writes them under sessionplane.* once.
+4. Extension-scoped state: globalState (pinned/archived sessions, worktree prefs) and SecretStorage (provider profile keys, environment secrets) are keyed by extension ID and do not carry over to joshwand.sessionplane. Approach per user decision (see open question).
+5. User-facing text and docs: UI strings, README, docs/, SECURITY.md, LICENSE, THIRD_PARTY_NOTICES, scripts (install.sh, install-local.sh, release asset names), spikes. Repo-wide search leaves only intentional historical references (git history, Backlog records, dated memory).
+6. Integration (orchestrator on main): rename GitHub repo joshwand/vsagent to joshwand/sessionplane (user action) and update origin; reconcile _memory/ (systemArchitecture, repoStructure, productContext, theTechContext, designs incl. vsagent-plan.md) on main; package the VSIX, install it, confirm it runs under the new name and that migrated state and settings appear. Full build and suite run once here.
+
+Agent roles: Sonnet implements and reviews; Haiku may apply mechanical replacements. Budget ~40 tool calls per brief; commit at each verified checkpoint.
+<!-- SECTION:PLAN:END -->
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
@@ -45,5 +62,23 @@ The name "vsagent" conflicts with Microsoft VS Code brand guidelines (https://co
 
 [9ada3a9e-da1a-46f0-8ecb-091f4224997d] User direction: the "for Visual Studio Code" form applies only to the extension listing; the product name must stay editor-neutral because of the planned move toward web-native clients (TASK-16).
 
-[9301883a-fea1-4c26-942f-6424d74368d2 / step-1 agent] Step 1 done on branch worktree-agent-afbf953c696d648d3: renamed @vsagent/{daemon,protocol,session-view,transcript,webview} to @sessionplane/*, root vsagent-monorepo to sessionplane-monorepo, regenerated pnpm-lock.yaml via pnpm install. git grep '@vsagent/' outside .backlog/_memory is empty. Tests before and after identical: protocol 85, session-view 75, transcript 257, webview 1189 pass + 2 pre-existing failures (sidebar-view.test.tsx Sidebar clock), daemon 1319 pass/5 skipped, extension 748. Left: later steps (extension ID, settings/command IDs, ~/.vsagent, env vars, UI strings) and _memory updates by orchestrator.
+[9301883a-fea1-4c26-942f-6424d74368d2] Name chosen by user: SessionPlane (lowercase id sessionplane). Selection criteria from user: descriptive name, domain free in a mainstream TLD (.com/.dev/.app/.ai/.io/.sh); trademark search not required. RDAP lookups 2026-11-28: sessionplane.com registered; .io, .sh, .ai, .dev, .app unregistered (premium pricing not checked). No VS Code Marketplace extension named or displayed as SessionPlane. GitHub: one empty repo named sessionplane, no agent-related repos. npm: unscoped 'sessionplane' unregistered. Rejected along the way: every agent-* descriptive name (agenthub, agentplane, agentboard and ~40 more have all six TLDs registered); crewplane (existing AI-agent project); sessiond (confusable with the SessionDeck Marketplace extension, a Claude Code/Codex session monitor). Domains not yet registered.
+
+[9301883a-fea1-4c26-942f-6424d74368d2] User decisions: (1) extension-scoped globalState and SecretStorage under joshwand.vsagent are dropped, not migrated; user re-pins sessions and re-enters secrets once (satisfies AC #4 by explicit acceptance for that state; ~/.vsagent state dir and vsagent.* settings are still migrated per plan steps 2-3). (2) Clean break: no VSAGENT_* env fallbacks and no legacy vsagent-session: URI support after the rename. (3) Start step 1 (workspace package rename).
+
+[9301883a-fea1-4c26-942f-6424d74368d2 / step-1 agent] Step 1 done on branch worktree-agent-afbf953c696d648d3: renamed @vsagent/{daemon,protocol,session-view,transcript,webview} to @sessionplane/*, root vsagent-monorepo to sessionplane-monorepo, regenerated pnpm-lock.yaml via pnpm install. git grep '@vsagent/' outside .backlog/_memory is empty. Branch merged with main afterwards. Left: later steps (extension ID, settings/command IDs, ~/.vsagent, env vars, UI strings) and _memory updates by orchestrator.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-29T07:52:32Z
+
+---
+
+executor: claude
+session: 9301883a-fea1-4c26-942f-6424d74368d2
+starting: recording the chosen name (SessionPlane) and drafting the rename plan
+
+---
+<!-- COMMENTS:END -->
