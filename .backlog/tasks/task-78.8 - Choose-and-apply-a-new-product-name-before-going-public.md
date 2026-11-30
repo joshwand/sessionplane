@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-11-30T07:53:29Z'
+updated_date: '2026-11-30T18:13:20Z'
 labels: []
 dependencies: []
 references:
@@ -79,6 +79,8 @@ Revision: step 2 is split into 2a (rename the state dir default, SESSIONPLANE_* 
 [9301883a-fea1-4c26-942f-6424d74368d2 / step-2b agent] Step 2b: added packages/daemon/src/state-migration.ts (one-time rename ~/.vsagent -> ~/.sessionplane at daemon start, before mkdir/lock; skipped when SESSIONPLANE_HOME set, no legacy dir, or new dir exists). Refuses (daemon exits 1, prints SESSIONPLANE_STATE_MIGRATION_REFUSED line on stderr) if old daemon (daemon.json, daemon.lock owners) or any jobs/*/supervisor.json supervisor is alive or unverifiable, or rename fails. Temp sweep of dead vsagent-codex-* via new removeDeadCodexSocketDirs in runners/codex-orphans.ts. Extension daemon-client spawns daemon with stderr piped, reads the marker line, fails fast and calls onStartRefused -> showErrorMessage + sidebar message. Tests: daemon/test/state-migration.test.ts (16), extension daemon-client-startup (+1). Verified: pnpm -r build; tests protocol 85, session-view 75, transcript 259, webview 1195, daemon 1346+5 skipped, extension 758. Not done: runner-supervisor status.json dirs (supervisor/discovery.ts) are not scanned; docs update left to orchestrator.
 
 [9301883a-fea1-4c26-942f-6424d74368d2 / step-2b agent] Review fixes: rename error re-checks paths (concurrent startup => skipped), lock owner procStart verified via verifyProcessIdentity, startedAt comparison only for darwin lstart format, startRefusal cleared per connectOnce, stderr comments updated. state-migration tests 19, daemon-client-startup 11; pnpm -r build clean.
+
+[9301883a-fea1-4c26-942f-6424d74368d2] Step 2b merged to main (worktree-agent-aa1f42d4847aa90ba at 78e1847, after review fixes for the concurrent-rename race, lock-owner procStart, Linux start-time format, stale refusal state and comments). Orchestrator full run on the branch: build passes; protocol 85, session-view 75, transcript 259, webview 1194/1195, daemon 1349 (+5 skipped), extension 758. The one webview failure is the TASK-42 Sidebar clock test, which failed identically on unmodified main at 23:52 PST. Known gap: the repeat-reconnect refusal-report assertion was dropped; de-duplication is still guarded by reportedRefusal and covered on first connect. Not yet exercised against a real ~/.vsagent (planned in step 6). Memory updated on main: daemon-lifecycle.md (new Legacy state migration section) and systemArchitecture.md (daemon lifecycle line). Next: step 3 (extension ID, settings/commands/views, URI schemes, one-time settings copy).
 <!-- SECTION:NOTES:END -->
 
 ## Comments

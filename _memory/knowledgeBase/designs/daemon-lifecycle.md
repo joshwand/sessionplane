@@ -80,6 +80,30 @@ connect, successful open, and dispose. A disposed client abandons an in-flight
 attempt before spawning or opening a socket. `restartDaemon()` still calls
 `connect()` directly and surfaces its failure to the caller.
 
+## Legacy state migration
+
+Before resolving its environment, creating the state directory or taking the
+startup lock, the daemon runs `state-migration.ts` once. When `SESSIONPLANE_HOME`
+is unset, `~/.vsagent` exists and `~/.sessionplane` does not, it renames the old
+directory into place with a single same-filesystem `rename`; there is no copy
+fallback. It first confirms that nothing from the old installation is alive: the
+old `daemon.json` daemon (pid, `/healthz`, and a start-time check against
+`startedAt` on macOS), every `daemon.lock` owner (pid plus recorded `procStart`),
+and every `jobs/*/supervisor.json` supervisor (`verifyProcessIdentity`).
+Liveness it cannot establish counts as alive. Per-session runner supervisors
+under `supervisor/` are not scanned because nothing in production starts them.
+After a successful move it removes dead `vsagent-codex-*` socket directories
+under the temp directory. If a concurrent daemon already moved the directory, the
+loser treats the migration as done.
+
+If anything may still be running, or the rename fails, the daemon creates
+nothing, writes a `SESSIONPLANE_STATE_MIGRATION_REFUSED:` line to stderr and
+exits 1. The extension spawns the daemon with stderr piped (drained, size-capped,
+unref'd), fails the connect as soon as that line appears, and shows the message
+once per distinct text as an error notification, sidebar message and output
+line; the normal retry backoff continues, so the daemon starts once the old one
+is stopped. VS Code settings, globalState and secrets are outside this migration.
+
 ## Build changes and legacy windows
 
 The extension detects disagreement between the registered daemon's build stamp
