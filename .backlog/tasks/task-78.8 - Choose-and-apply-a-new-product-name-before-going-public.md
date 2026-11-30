@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-11-30T19:29:13Z'
+updated_date: '2026-11-30T19:39:56Z'
 labels: []
 dependencies: []
 references:
@@ -89,6 +89,8 @@ Revision: step 3 is split into 3a (extension ID joshwand.sessionplane, displayNa
 [9301883a-fea1-4c26-942f-6424d74368d2] Step 3a merged to main (worktree-agent-a1e3845b3196e9629 at 89a0915). Orchestrator full run: build passes; 85/75/259/1195/1349 (+5 skipped)/757, no failures; extension -1 is the removed legacy chat-URI test (clean break). VSIX sessionplane-0.5.0.vsix packaged by the agent. Independent Sonnet review: manifest parity one-to-one with main (33 commands, 12 settings, same when clauses), no split identifiers. Also lost on upgrade, by the extension-ID change: webview localStorage prompt history and composer/blocking-card heights (user informed). Memory updated on main: contributed IDs, extension ID and URI schemes in 9 basicTruths/design/reference docs. User decision: rename SessionOrigin wire value 'vsagent' to 'sessionplane' in step 5. Step 5 also covers: three setting markdownDescriptions, .github ISSUE_TEMPLATE, verify-cloud VSIX names, daemon log/message prose. Next: step 3b settings copy for the 12 sessionplane.* keys.
 
 [9301883a-fea1-4c26-942f-6424d74368d2 / step-3b agent] Legacy settings import: packages/extension/src/legacy-settings.ts (+ legacy-settings-host.ts, called early in activate). inspect() returns globalValue/workspaceValue/workspaceFolderValue for undeclared vsagent.* keys, proven in a real Extension Host (node packages/extension/runLegacySettingsTest.mjs). Flags: globalState sessionplane.legacySettingsImported.user; workspaceState ...workspace and ...folders (URI list, multi-root only). Finding: machine/window-scoped new keys (remoteImageHosts, providerProfiles, etc.) reject folder-level writes; failure is logged and the pass continues. Tests: extension 767 (757+10), others at baseline.
+
+[9301883a-fea1-4c26-942f-6424d74368d2 / step-3b agent] Review fixes: scope table (machine/window/resource) skips incompatible writes; pass flag not recorded after a real failure; Extension Host runner uses temp HOME plus --use-mock-keychain and tightened kill check. DaemonClient config is read per request, no import-before-connect needed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

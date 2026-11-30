@@ -14,9 +14,13 @@
 //   - workspace-folder settings (multi-root workspaces only): the URIs of the
 //     folders already imported, as a list in workspaceState, so a folder added
 //     to the workspace later is still imported once.
-// A flag is written only after its pass has finished, even when some keys
-// failed, so one unwritable settings file cannot make every activation retry.
+// A flag is written only after its pass has finished without a real failure
+// (such as a read-only settings file); copied keys stay copied and a retry is
+// safe because a key that now has a new value is skipped. Keys whose declared
+// scope cannot hold a value at a given level are skipped without being a failure.
 // Extension-scoped globalState and secrets are deliberately not migrated.
+
+export type LegacyScope = 'user' | 'workspace' | 'folder';
 
 export const LEGACY_SECTION = 'vsagent';
 export const CURRENT_SECTION = 'sessionplane';
@@ -37,14 +41,36 @@ export const LEGACY_SETTING_SUFFIXES: readonly string[] = [
   'remoteImageHosts',
 ];
 
+/**
+ * Where each new key may be written, matching the `scope` declared for it in
+ * package.json: machine keys are user-only, window keys are user or workspace,
+ * and resource keys are valid at every level.
+ */
+const MACHINE_SCOPES: readonly LegacyScope[] = ['user'];
+const WINDOW_SCOPES: readonly LegacyScope[] = ['user', 'workspace'];
+const RESOURCE_SCOPES: readonly LegacyScope[] = ['user', 'workspace', 'folder'];
+
+export const LEGACY_SETTING_SCOPES: Readonly<Record<string, readonly LegacyScope[]>> = {
+  'claude.defaultModel': RESOURCE_SCOPES,
+  'claude.fallbackProfiles': WINDOW_SCOPES,
+  'claude.primaryProfile': WINDOW_SCOPES,
+  'codex.defaultModel': RESOURCE_SCOPES,
+  'codex.fallbackProfiles': WINDOW_SCOPES,
+  'codex.primaryProfile': WINDOW_SCOPES,
+  defaultPermissionMode: RESOURCE_SCOPES,
+  disabledProviderProfiles: MACHINE_SCOPES,
+  env: RESOURCE_SCOPES,
+  envSecrets: RESOURCE_SCOPES,
+  providerProfiles: WINDOW_SCOPES,
+  remoteImageHosts: MACHINE_SCOPES,
+};
+
 export const GLOBAL_IMPORT_FLAG = 'sessionplane.legacySettingsImported.user';
 export const WORKSPACE_IMPORT_FLAG = 'sessionplane.legacySettingsImported.workspace';
 export const FOLDER_IMPORT_LIST = 'sessionplane.legacySettingsImported.folders';
 
 export const IMPORT_NOTICE =
   'SessionPlane imported your settings from vsagent. Saved secrets and pinned or archived sessions must be re-entered.';
-
-export type LegacyScope = 'user' | 'workspace' | 'folder';
 
 /** Values stored for one setting at each scope; undefined means not set there. */
 export interface ScopedValues {
@@ -76,6 +102,7 @@ export interface LegacySettingsEnvironment {
 
 export interface LegacyImportResult {
   readonly copied: readonly string[];
+  readonly skipped: readonly string[];
   readonly failed: readonly string[];
 }
 
@@ -135,14 +162,20 @@ function buildPasses(env: LegacySettingsEnvironment): ScopePass[] {
  */
 export async function importLegacySettings(env: LegacySettingsEnvironment): Promise<LegacyImportResult> {
   const copied: string[] = [];
+  const skipped: string[] = [];
   const failed: string[] = [];
   try {
     for (const pass of buildPasses(env)) {
+      const failuresBefore = failed.length;
       for (const suffix of LEGACY_SETTING_SUFFIXES) {
         const name = `${suffix} [${pass.label}]`;
         try {
           const legacy = pass.pick(env.configuration.inspect(LEGACY_SECTION, suffix, pass.folderUri));
           if (legacy === undefined) continue;
+          if (!LEGACY_SETTING_SCOPES[suffix]?.includes(pass.scope)) {
+            skipped.push(`${name} (scope does not allow ${pass.scope} values)`);
+            continue;
+          }
           if (pass.pick(env.configuration.inspect(CURRENT_SECTION, suffix, pass.folderUri)) !== undefined) continue;
           await env.configuration.update(CURRENT_SECTION, suffix, legacy, pass.scope, pass.folderUri);
           copied.push(name);
@@ -150,6 +183,7 @@ export async function importLegacySettings(env: LegacySettingsEnvironment): Prom
           failed.push(`${name}: ${describeError(error)}`);
         }
       }
+      if (failed.length > failuresBefore) continue;
       try {
         await pass.markDone();
       } catch (error) {
@@ -159,11 +193,12 @@ export async function importLegacySettings(env: LegacySettingsEnvironment): Prom
   } catch (error) {
     failed.push(describeError(error));
   }
-  if (copied.length > 0 || failed.length > 0) {
+  if (copied.length > 0 || skipped.length > 0 || failed.length > 0) {
     const parts = [`legacy settings import: copied ${copied.length === 0 ? 'none' : copied.join(', ')}`];
+    if (skipped.length > 0) parts.push(`skipped ${skipped.join(', ')}`);
     if (failed.length > 0) parts.push(`failed ${failed.join('; ')}`);
     env.log(parts.join('; '));
   }
   if (copied.length > 0) env.notify(IMPORT_NOTICE);
-  return { copied, failed };
+  return { copied, skipped, failed };
 }

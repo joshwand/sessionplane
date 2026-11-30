@@ -19,13 +19,13 @@ function inspect(section: string, suffix: string, resource?: vscode.Uri) {
   return vscode.workspace.getConfiguration(section, resource).inspect<unknown>(suffix);
 }
 
-async function eventually(check: () => boolean, message: string, timeoutMs = 30_000): Promise<void> {
+async function eventually(check: () => boolean, message: string | (() => string), timeoutMs = 30_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (check()) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error(message);
+  throw new Error(typeof message === 'function' ? message() : message);
 }
 
 export async function run(): Promise<void> {
@@ -41,7 +41,7 @@ export async function run(): Promise<void> {
     () => context.globalState.get(GLOBAL_IMPORT_FLAG) === true
       && context.workspaceState.get(WORKSPACE_IMPORT_FLAG) === true
       && (context.workspaceState.get<string[]>(FOLDER_IMPORT_LIST) ?? []).length === 2,
-    'legacy settings import did not record all three scopes',
+    () => `legacy settings import did not record all three scopes: ${JSON.stringify([context.globalState.get(GLOBAL_IMPORT_FLAG), context.workspaceState.get(WORKSPACE_IMPORT_FLAG), context.workspaceState.get(FOLDER_IMPORT_LIST)])}`,
   );
 
   // The old keys are undeclared, yet inspect still reports their stored values.
@@ -61,8 +61,10 @@ export async function run(): Promise<void> {
   // Folder scope.
   assert.deepEqual(inspect('sessionplane', 'env', folderB)?.workspaceFolderValue, { FROM: 'folder' });
   assert.equal(inspect('sessionplane', 'env', folders[0]!.uri)?.workspaceFolderValue, undefined);
-  // remoteImageHosts is machine-scoped, so VS Code refuses a folder-level write: the
-  // failure is logged, the pass still completes and the old entry stays.
+  // remoteImageHosts is machine-scoped, so workspace and folder values are skipped
+  // and the old entries stay.
+  assert.deepEqual(inspect('vsagent', 'remoteImageHosts')?.workspaceValue, ['workspace.example.com']);
+  assert.equal(inspect('sessionplane', 'remoteImageHosts')?.workspaceValue, undefined);
   assert.deepEqual(inspect('vsagent', 'remoteImageHosts', folderB)?.workspaceFolderValue, ['folder.example.com']);
   assert.equal(inspect('sessionplane', 'remoteImageHosts', folderB)?.workspaceFolderValue, undefined);
 
