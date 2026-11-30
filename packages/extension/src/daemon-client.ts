@@ -241,6 +241,7 @@ export class DaemonClient {
 
   private async connectOnce(): Promise<void> {
     this.closed = false;
+    this.startRefusal = undefined;
     // Re-entry (a manual reconnect, or a restart) must not leave the previous
     // socket open: the daemon would keep counting it as an attached client.
     this.dropSocket();

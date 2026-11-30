@@ -54,8 +54,8 @@ async function main(): Promise<void> {
   // both find no live daemon and both spawn; the loser exits above, and had it
   // configured the log first it would have rotated away the lines the winner
   // was already writing.
-  // The extension spawns us with stdio: 'ignore', so from here on a line that
-  // only reaches stderr reaches nobody.
+  // The extension pipes our stderr and drains it without logging it, so from
+  // here on a line that only reaches stderr reaches nobody.
   configureLog(env);
 
   let server: DaemonServer | undefined;

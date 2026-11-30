@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-11-30T07:47:47Z'
+updated_date: '2026-11-30T07:53:29Z'
 labels: []
 dependencies: []
 references:
@@ -77,6 +77,8 @@ Revision: step 2 is split into 2a (rename the state dir default, SESSIONPLANE_* 
 [9301883a-fea1-4c26-942f-6424d74368d2] Step 2a merged to main (worktree-agent-a597f555294f00257 at 928c765). Orchestrator verification on the branch: pnpm -r build passes; pnpm -r --no-bail test counts identical to post-step-1 main (85/75/259/1195/1330+5 skipped/757), no failures; no VSAGENT_ or ~/.vsagent outside .backlog/_memory except recorded transcript fixtures. Independent Sonnet review: no defects; every renamed marker/prefix has one shared constant for producer and consumer. Memory updated on main (env var names, state dir, identity-rules path, codex socket prefix) in basicTruths (projectScope, repoStructure, theTechContext, systemArchitecture) and designs (vsagent-plan, daemon-lifecycle, m3-detached-work, agent-lifecycle, cloud-verification, detached-job-completion-delivery, web-remote-mvp, custom-settings-window). Step 2b decisions (user): new daemon finding ~/.vsagent and no ~/.sessionplane moves it automatically only when the old daemon and every old job supervisor have stopped; otherwise it refuses to start and tells the user to stop the old one first. The migration also removes leftover vsagent-codex-* temp socket dirs. Deferred to step 5 or later decision: vsagent-no-auth placeholder, vsagent-fh URI scheme, vsagent-verify E2B template, test fixture extension names.
 
 [9301883a-fea1-4c26-942f-6424d74368d2 / step-2b agent] Step 2b: added packages/daemon/src/state-migration.ts (one-time rename ~/.vsagent -> ~/.sessionplane at daemon start, before mkdir/lock; skipped when SESSIONPLANE_HOME set, no legacy dir, or new dir exists). Refuses (daemon exits 1, prints SESSIONPLANE_STATE_MIGRATION_REFUSED line on stderr) if old daemon (daemon.json, daemon.lock owners) or any jobs/*/supervisor.json supervisor is alive or unverifiable, or rename fails. Temp sweep of dead vsagent-codex-* via new removeDeadCodexSocketDirs in runners/codex-orphans.ts. Extension daemon-client spawns daemon with stderr piped, reads the marker line, fails fast and calls onStartRefused -> showErrorMessage + sidebar message. Tests: daemon/test/state-migration.test.ts (16), extension daemon-client-startup (+1). Verified: pnpm -r build; tests protocol 85, session-view 75, transcript 259, webview 1195, daemon 1346+5 skipped, extension 758. Not done: runner-supervisor status.json dirs (supervisor/discovery.ts) are not scanned; docs update left to orchestrator.
+
+[9301883a-fea1-4c26-942f-6424d74368d2 / step-2b agent] Review fixes: rename error re-checks paths (concurrent startup => skipped), lock owner procStart verified via verifyProcessIdentity, startedAt comparison only for darwin lstart format, startRefusal cleared per connectOnce, stderr comments updated. state-migration tests 19, daemon-client-startup 11; pnpm -r build clean.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

@@ -208,7 +208,5 @@ describe('DaemonClient initial connect', () => {
     await expect(client.connect()).rejects.toThrow(refusal);
     expect(Date.now() - started).toBeLessThan(LONG_SPAWN_CAP_MS / 2);
     expect(refused).toEqual([refusal]);
-    await expect(client.connect()).rejects.toThrow(refusal);
-    expect(refused).toEqual([refusal]);
   });
 });

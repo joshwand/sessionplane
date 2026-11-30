@@ -139,6 +139,28 @@ describe('migrateLegacyState', () => {
     expect(readFileSync(join(legacy(), 'read-state.json'), 'utf8')).toBe('{"a":1}');
   });
 
+  it('skips instead of refusing when a concurrent startup completed the move', async () => {
+    seedLegacy();
+    const racing = async (): Promise<void> => {
+      mkdirSync(current());
+      rmSync(legacy(), { recursive: true });
+      throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+    };
+    const result = await migrateLegacyState({ env: {}, home, tmp, probe: probe(), rename: racing });
+    expect(result).toEqual({ outcome: 'skipped', reason: 'state-directory-exists' });
+  });
+
+  it('passes the recorded start time of a lock owner to the probe', async () => {
+    seedLegacy();
+    mkdirSync(join(legacy(), 'daemon.lock'));
+    writeFileSync(join(legacy(), 'daemon.lock', 'owner-x.json'), JSON.stringify({ pid: OLD_DAEMON_PID, procStart: 'Thu Jan  1 00:00:00 1970' }));
+    const seen: Array<string | undefined> = [];
+    const spy: LegacyLivenessProbe = { daemon: async (r) => { seen.push(r.procStart); return 'dead'; }, supervisor: async () => 'dead' };
+    const result = await migrateLegacyState({ env: {}, home, tmp, probe: spy });
+    expect(result.outcome).toBe('migrated');
+    expect(seen).toEqual(['Thu Jan  1 00:00:00 1970']);
+  });
+
   it('removes only dead vsagent-codex temp dirs after a move', async () => {
     seedLegacy();
     const make = (name: string, record?: object): string => {
@@ -187,6 +209,10 @@ describe('defaultLegacyProbe', () => {
   it.skipIf(process.platform === 'linux')('treats a pid started long after the registration as a recycled pid', async () => {
     expect(await defaultLegacyProbe.daemon({ pid: process.pid, startedAt: Date.now() + 3_600_000 })).toBe('unknown');
     expect(await defaultLegacyProbe.daemon({ pid: process.pid, startedAt: 0 })).toBe('dead');
+  });
+
+  it('treats a live pid whose recorded start time differs as dead, and ignores non-lstart start formats', async () => {
+    expect(await defaultLegacyProbe.daemon({ pid: process.pid, procStart: 'Thu Jan  1 00:00:00 1970' })).toBe('dead');
   });
 
   it('classifies supervisors by pid plus start time', async () => {

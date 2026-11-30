@@ -1,5 +1,5 @@
-// Daemon log file. The extension spawns the daemon detached with
-// stdio: 'ignore', so anything written to stderr is lost; without a file on
+// Daemon log file. The extension spawns the daemon detached with stderr piped
+// and only scans it for a startup refusal, so other stderr output is lost; without a file on
 // disk a runner crash leaves nothing behind but a status colour.
 //
 // The sink is a process-wide singleton because the writers are spread across

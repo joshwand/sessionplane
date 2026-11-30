@@ -26,10 +26,12 @@ const LOCK_OWNER_PREFIX = 'owner-';
 const HEALTH_PROBE_TIMEOUT_MS = 1_500;
 /** A recycled pid is recognized when its start time is later than the registration by more than this (ps start times have one-second resolution). */
 const START_SKEW_TOLERANCE_MS = 5_000;
+/** Shape of `ps lstart` on darwin ("Thu Jan  1 00:00:00 1970"); any other start-time format is not comparable to startedAt. */
+const LSTART_FORMAT = /^[A-Za-z]{3} [A-Za-z]{3}\s+\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/;
 
 export type Liveness = 'alive' | 'dead' | 'unknown';
 
-export interface LegacyDaemonRecord { pid: number; port?: number | undefined; startedAt?: number | undefined }
+export interface LegacyDaemonRecord { pid: number; port?: number | undefined; startedAt?: number | undefined; procStart?: string | undefined }
 export interface LegacySupervisorRecord { pid: number; procStart: string }
 
 /** Injectable liveness checks; each answers 'unknown' when it cannot decide. */
@@ -82,10 +84,14 @@ async function defaultHealthy(port: number): Promise<boolean> {
 export const defaultLegacyProbe: LegacyLivenessProbe = {
   async daemon(record) {
     if (!processAlive(record.pid)) return 'dead';
+    if (record.procStart !== undefined) {
+      const verdict = await verifyProcessIdentity({ pid: record.pid, procStart: record.procStart, verifiedAt: '' });
+      return verdict === 'matched' ? 'alive' : verdict === 'unavailable' ? 'unknown' : 'dead';
+    }
     if (record.port !== undefined && await defaultHealthy(record.port)) return 'alive';
     if (record.startedAt !== undefined) {
       const started = await processStartTime(record.pid);
-      const parsed = started === undefined ? Number.NaN : Date.parse(`${started} UTC`);
+      const parsed = started !== undefined && LSTART_FORMAT.test(started) ? Date.parse(`${started} UTC`) : Number.NaN;
       if (Number.isFinite(parsed) && parsed > record.startedAt + START_SKEW_TOLERANCE_MS) return 'dead';
     }
     return 'unknown';
@@ -130,9 +136,11 @@ async function findBlockers(legacyDir: string, probe: LegacyLivenessProbe): Prom
     const owner = await readJson(join(lockDir, entry));
     const pid = pidOf(owner.value);
     if (pid === undefined) blockers.push({ kind: 'unreadable', description: `${DAEMON_LOCK_DIRECTORY}/${entry} is unreadable or has no pid` });
-    else await check('daemon', `old daemon pid ${pid} (startup lock)`, probe.daemon({ pid }));
+    else await check('daemon', `old daemon pid ${pid} (startup lock)`, probe.daemon({ pid, procStart: typeof (owner.value as { procStart?: unknown }).procStart === 'string' ? (owner.value as { procStart: string }).procStart : undefined }));
   }
 
+  // Only detached job supervisors (jobs/<id>/supervisor.json) are scanned. The runner
+  // supervisors under supervisor/ have no production importers, so no old directory holds them.
   let jobIds: string[] = [];
   try { jobIds = (await readdir(join(legacyDir, JOBS_DIRECTORY), { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name).sort(); } catch { /* no jobs */ }
   for (const jobId of jobIds) {
@@ -175,6 +183,8 @@ export async function migrateLegacyState(options: StateMigrationOptions = {}): P
   try {
     await (options.rename ?? rename)(legacyDir, stateDir);
   } catch (error) {
+    // A concurrent daemon startup may have performed the same move first.
+    if (!(await exists(legacyDir)) && await exists(stateDir)) return { outcome: 'skipped', reason: 'state-directory-exists' };
     return refusal(legacyDir, `renaming it to ${stateDir} failed (${(error as NodeJS.ErrnoException).code ?? String(error)}); both directories are unchanged. Move the directory manually`);
   }
   return { outcome: 'migrated', from: legacyDir, to: stateDir, removedTempDirs: removeDeadCodexSocketDirs(LEGACY_CODEX_DIR_PREFIX, options.tmp ?? tmpdir()) };
