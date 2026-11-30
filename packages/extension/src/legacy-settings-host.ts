@@ -9,11 +9,10 @@ import {
   type LegacyScope,
 } from './legacy-settings.js';
 
-const TARGETS: Record<LegacyScope, vscode.ConfigurationTarget> = {
-  user: vscode.ConfigurationTarget.Global,
-  workspace: vscode.ConfigurationTarget.Workspace,
-  folder: vscode.ConfigurationTarget.WorkspaceFolder,
-};
+function target(scope: LegacyScope): vscode.ConfigurationTarget {
+  if (scope === 'user') return vscode.ConfigurationTarget.Global;
+  return scope === 'workspace' ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.WorkspaceFolder;
+}
 
 export const vsCodeLegacyConfiguration: LegacyConfiguration = {
   inspect(section, suffix, folderUri) {
@@ -27,7 +26,7 @@ export const vsCodeLegacyConfiguration: LegacyConfiguration = {
   },
   update(section, suffix, value, scope, folderUri) {
     const resource = folderUri === undefined ? undefined : vscode.Uri.parse(folderUri);
-    return vscode.workspace.getConfiguration(section, resource).update(suffix, value, TARGETS[scope]);
+    return vscode.workspace.getConfiguration(section, resource).update(suffix, value, target(scope));
   },
 };
 
