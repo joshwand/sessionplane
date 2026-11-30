@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-25T02:20:00Z'
-updated_date: '2026-11-30T18:13:20Z'
+updated_date: '2026-11-30T18:13:58Z'
 labels: []
 dependencies: []
 references:
@@ -55,6 +55,8 @@ One brief per step, each in its own worktree, sequenced because steps 1-3 overla
 Agent roles: Sonnet implements and reviews; Haiku may apply mechanical replacements. Budget ~40 tool calls per brief; commit at each verified checkpoint.
 
 Revision: step 2 is split into 2a (rename the state dir default, SESSIONPLANE_* env vars and runtime prefixes; no migration) and 2b (one-time migration of ~/.vsagent to ~/.sessionplane, designed from 2a's inventory of durable vs ephemeral state; never moves state from under a live old daemon). Each is one brief. Agents must confirm their worktree is based on current main before editing.
+
+Revision: step 3 is split into 3a (extension ID joshwand.sessionplane, displayName, all contributed vsagent.* IDs, sessionplane-session and sessionplane-fh URI schemes, VSIX/install names) and 3b (one-time copy of old vsagent.* user/workspace settings to sessionplane.*, using 3a's key list).
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
