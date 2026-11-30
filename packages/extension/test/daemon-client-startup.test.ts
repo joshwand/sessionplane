@@ -195,4 +195,20 @@ describe('DaemonClient initial connect', () => {
     await Promise.all([client.connect(), client.connect()]);
     expect(accepted.length).toBe(1);
   });
+
+  it('surfaces a daemon start refusal from stderr once, and fails fast with its message', async () => {
+    const refusal = 'SessionPlane cannot migrate ~/.vsagent: old daemon pid 4242 still running. Stop it.';
+    writeFileSync(
+      join(root, 'bundle', 'daemon.mjs'),
+      `console.error(${JSON.stringify('SESSIONPLANE_STATE_MIGRATION_REFUSED: ' + refusal)}); process.exit(1);`,
+    );
+    const refused: string[] = [];
+    const client = makeClient({ spawnWaitMs: LONG_SPAWN_CAP_MS, onStartRefused: (m) => refused.push(m) });
+    const started = Date.now();
+    await expect(client.connect()).rejects.toThrow(refusal);
+    expect(Date.now() - started).toBeLessThan(LONG_SPAWN_CAP_MS / 2);
+    expect(refused).toEqual([refusal]);
+    await expect(client.connect()).rejects.toThrow(refusal);
+    expect(refused).toEqual([refusal]);
+  });
 });

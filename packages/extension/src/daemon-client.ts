@@ -34,6 +34,11 @@ const RECONNECT_MAX_MS = 15_000;
 const RPC_TIMEOUT_MS = 30_000;
 /** How long restartDaemon waits for the old process to release daemon.json. */
 const SHUTDOWN_WAIT_MS = 5_000;
+/** Prefix of the stderr line a daemon writes when the state migration refuses; mirrors STATE_MIGRATION_REFUSAL_MARKER in the daemon. */
+const STATE_MIGRATION_REFUSAL_MARKER = 'SESSIONPLANE_STATE_MIGRATION_REFUSED: ';
+/** Cap on stderr text kept while looking for a refusal line. */
+const STDERR_CAPTURE_MAX_CHARS = 16_384;
+
 /** Poll interval while waiting for spawn or shutdown to take effect. */
 const POLL_INTERVAL_MS = 200;
 /** Build stamp written next to the daemon bundle by the daemon's esbuild step. */
@@ -131,6 +136,12 @@ export interface DaemonClientOptions {
    * `connectStallMs`. Retrying continues afterwards.
    */
   onConnectStalled?: (error: unknown) => void;
+  /**
+   * Called when a spawned daemon refuses to start and says why on stderr (the
+   * one-time state migration refusing while an old daemon is still running).
+   * Reported once per distinct message; retrying continues.
+   */
+  onStartRefused?: (message: string) => void;
   /** Base spawn wait; defaults to SPAWN_WAIT_MS. */
   spawnWaitMs?: number;
   /** Cap on a lock-extended spawn wait; defaults to SPAWN_WAIT_MAX_MS. */
@@ -166,6 +177,9 @@ export class DaemonClient {
    * a spawned daemon either reclaims a stale lock or exits as a losing contender.
    */
   private lockWaitExhausted = false;
+  /** Reason the most recently spawned daemon gave for refusing to start, read from its stderr. */
+  private startRefusal: string | undefined;
+  private reportedRefusal: string | undefined;
   private readonly stateDir: string;
   /** Cached sidecar stamp; the bundle on disk cannot change while we run. */
   private expectedBuildId: string | undefined | null = null;
@@ -241,6 +255,14 @@ export class DaemonClient {
         await this.spawnDaemon();
       }
       info = await this.waitForInfo();
+      if (info === undefined && this.startRefusal !== undefined) {
+        const message = this.startRefusal;
+        if (this.reportedRefusal !== message) {
+          this.reportedRefusal = message;
+          this.options.onStartRefused?.(message);
+        }
+        throw new Error(message);
+      }
       if (info === undefined) {
         this.lockWaitExhausted = true;
         // A daemon that outlasted the wait gets one more base wait before a retry respawns.
@@ -507,11 +529,26 @@ export class DaemonClient {
     // Recover PATH only after scrubbing: the shell subprocess must not load
     // VS Code's debugger either.
     const env = await withLoginShellPath(cleanEnv);
+    this.startRefusal = undefined;
+    // stderr stays piped for the life of the daemon so its refusal reason is readable; it is always drained.
     const child = spawn(process.execPath, [this.options.daemonScriptPath], {
       detached: true,
-      stdio: 'ignore',
+      stdio: ['ignore', 'ignore', 'pipe'],
       env,
     });
+    let stderrText = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      if (stderrText.length >= STDERR_CAPTURE_MAX_CHARS) return;
+      stderrText += chunk;
+      const at = stderrText.indexOf(STATE_MIGRATION_REFUSAL_MARKER);
+      if (at < 0) return;
+      const rest = stderrText.slice(at + STATE_MIGRATION_REFUSAL_MARKER.length);
+      const end = rest.indexOf('\n');
+      if (end >= 0) this.startRefusal = rest.slice(0, end).trim();
+    });
+    // The pipe is a socket; unref so it never keeps the extension host's event loop alive.
+    (child.stderr as unknown as { unref(): void }).unref();
     child.unref();
   }
 
@@ -522,7 +559,7 @@ export class DaemonClient {
     for (;;) {
       const info = await this.readInfo();
       if (info !== undefined && (await this.probe(info))) return info;
-      if (this.closed) return undefined;
+      if (this.closed || this.startRefusal !== undefined) return undefined;
       const now = Date.now();
       if (now >= hardDeadline) return undefined;
       if (now >= baseDeadline && !(await this.lockOwnerLive())) return undefined;

@@ -10,8 +10,16 @@ import { IdleGovernor } from './idle.js';
 import { acquireDaemonStartupLock, RegistrationWatchdog, removeRegistrationIfOwned, writeRegistration } from './registration.js';
 import { configureLog, describeError, log } from './log.js';
 import { DaemonServer } from './server.js';
+import { migrateLegacyState, STATE_MIGRATION_REFUSAL_MARKER } from './state-migration.js';
 
 async function main(): Promise<void> {
+  // Before the state dir is created or locked: moves a legacy ~/.vsagent aside to ~/.sessionplane.
+  const migration = await migrateLegacyState();
+  if (migration.outcome === 'refused') {
+    // The extension reads this line from the daemon's stderr and shows it to the user.
+    console.error(`${STATE_MIGRATION_REFUSAL_MARKER}${migration.message}`);
+    process.exit(1);
+  }
   const env = resolveEnv();
   await mkdir(env.stateDir, { recursive: true });
 

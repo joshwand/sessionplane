@@ -563,6 +563,11 @@ export function activate(context: vscode.ExtensionContext): vscode.ExtensionCont
       sessionsView.setMessage('Could not start daemon — retrying; see vsagent output');
       output.appendLine(`daemon connect stalled: ${String(error)}`);
     },
+    onStartRefused: (message) => {
+      sessionsView.setMessage(message);
+      output.appendLine(`daemon start refused: ${message}`);
+      void vscode.window.showErrorMessage(message);
+    },
     onVersionSkew: (skew) => {
       if (client === undefined) return;
       void offerDaemonRestart(skew, client, (m) => output.appendLine(m));
